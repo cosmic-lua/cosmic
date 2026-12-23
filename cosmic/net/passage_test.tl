@@ -57,6 +57,46 @@ local function test_a_dialled_connection_names_its_peer()
   end)
 end
 
+--- A cancelled task's accept leaves what is passed to the next call, and
+--- a loop that always has a connection to take can be cancelled.
+local function test_a_busy_accept_loop_can_be_cancelled()
+  Poll.run(function()
+    local gate <close> = assert(Passage.open())
+    local listener <close> = child_side(gate)
+    gate:started()
+    local near: mut {Net.Conn} = {}
+    for _ = 1, 10 do
+      local conn = assert(gate:dial())
+      near[#near + 1] = conn
+    end
+    local kind, taken = "", 0
+    local task = Poll.spawn(function()
+      while taken < #near do
+        local conn, why = listener:accept()
+        if conn == nil then
+          kind = why.kind
+          return
+        end
+        taken = taken + 1
+        assert(conn:close())
+        -- Work that waits for nothing, longer in all than a task may hold the run.
+        local began = Clock.monotonic_ns()
+        while Clock.monotonic_ns() - began < Clock.ms(10) do end
+      end
+    end)
+    assert(Clock.sleep(Clock.ms(1)))
+    task:cancel()
+    assert(task:join())
+    assert(kind == "cancelled", kind)
+    for _ = taken + 1, #near do
+      assert(assert(listener:accept(0)):close())
+    end
+    for _, conn in ipairs(near) do
+      assert(conn:close())
+    end
+  end)
+end
+
 --- The starter holds each end it sent until the child says it took it
 --- (macOS shuts a socket in flight that no process holds), and lets go
 --- then; a child that writes anything but that word is gone.

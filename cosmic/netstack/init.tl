@@ -75,6 +75,16 @@ local Connection = require("internal.cosmic.connection")
 local Heap = require("internal.cosmic.heap")
 local Tickers = require("internal.cosmic.ticker")
 local tcp = require("cosmic.netstack.tcp")
+local Waits = require("internal.cosmic.waits")
+
+--- Asked each time before accept or receive takes what is queued: one that finds
+--- something there never waits, where a cancel is otherwise seen, and
+--- one whose wait has ended may be cancelled before it goes on.
+local task_cancelled = assert(Waits.cancelled, "netstack: cosmic.poll sets cancelled as it loads")
+
+--- Called before accept or receive takes anything: a loop that always has
+--- something queued never waits, so no other task could run to cancel it.
+local give_way = assert(Waits.give_way, "netstack: cosmic.poll sets give_way as it loads")
 
 --- The longest read a connection gives by default.
 local DEFAULT_READ <const> = 64 * 1024
@@ -435,12 +445,16 @@ local class Listener is Net.Acceptor
 
   --- The next connection, waiting as long as `wait_ns` (this call's, or
   --- the listener's). Nil and a [`Failure`] where none comes: "timeout",
-  --- "cancelled", or "other" for a closed listener.
+  --- "cancelled", or "closed" for a closed listener. A cancelled task's
+  --- call fails so even where a connection is there to take, and leaves
+  --- it to the next call.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
     local wait = wait_ns or self.limit
+    give_way()
     local deadline: integer? = if wait ~= nil then Clock.monotonic_ns() + wait else nil end
     while true do
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if not self.open then return nil, Failure.closed("netstack: the listener is closed") end
       while #self.queue > 0 do
         local tcb = table.remove(self.queue, 1)!
@@ -557,11 +571,14 @@ local class Datagram
 
   --- The next datagram, with the address it came from, waiting as long
   --- as `wait_ns` (this call's or the socket's). Nil and a [`Failure`]
-  --- where none comes.
+  --- where none comes. A cancelled task's call fails so even where a
+  --- datagram is there to take, and leaves it to the next call.
   function receive(self, wait_ns?: integer): (Net.Packet) | (nil, Failure)
     Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
     local wait = wait_ns or self.limit
+    give_way()
     while true do
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if not self.open then return nil, Failure.new("netstack: the socket is closed") end
       if #self.queue > 0 then return table.remove(self.queue, 1)! end
       local ok, why = self.waiters:wait(wait)

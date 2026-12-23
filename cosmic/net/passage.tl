@@ -65,6 +65,16 @@ local raw = require("internal.cosmic.socket")
 local Splice = require("internal.cosmic.splice")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
+local Waits = require("internal.cosmic.waits")
+
+--- Asked each time before accept takes what is queued: one that finds
+--- something there never waits, where a cancel is otherwise seen, and
+--- one whose wait has ended may be cancelled before it goes on.
+local task_cancelled = assert(Waits.cancelled, "passage: cosmic.poll sets cancelled as it loads")
+
+--- Called before accept takes anything: a loop that always has
+--- something queued never waits, so no other task could run to cancel it.
+local give_way = assert(Waits.give_way, "passage: cosmic.poll sets give_way as it loads")
 
 --- The most bytes of the line that opens a passed connection, whois
 --- included: a connection whose line would be longer is not passed.
@@ -200,11 +210,15 @@ local class Listener is Net.Acceptor
   --- Nil and a [`Failure`] where none comes in time, the starter has
   --- closed its end, or what came is no connection of this protocol,
   --- whose end is closed, as one there was no descriptor free for is.
+  --- A cancelled task's call fails "cancelled" even where a connection
+  --- is there to take, and leaves it to the next call.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "wait_ns", 2)
     local wait = wait_ns or self.limit
+    give_way()
     local deadline: integer? = if wait ~= nil then Clock.monotonic_ns() + wait else nil end
     while self.open do
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       -- Where the starter is gone, receiving says so.
       local _, _ = self:tell()
       local errno = 0
