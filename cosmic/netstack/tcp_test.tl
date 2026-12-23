@@ -920,6 +920,19 @@ local function drained(conn: Net.Conn): string
   return table.concat(got)
 end
 
+--- That the runs `tcb` keeps are those its held segments make.
+local function assert_runs(tcb: tcp.Tcb)
+  local at: mut {integer} = {}
+  local ends: mut {integer} = {}
+  for i, start in ipairs(tcb.ooo_at) do
+    if ends[#ends] == start then table.remove(ends) else at[#at + 1] = start end
+    ends[#ends + 1] = start + #tcb.ooo_data[i]!
+  end
+  local want = table.concat(at, " ") .. " to " .. table.concat(ends, " ")
+  local got = table.concat(tcb.runs_at, " ") .. " to " .. table.concat(tcb.runs_end, " ")
+  assert(got == want, got .. ", not " .. want)
+end
+
 local function test_overlapping_out_of_order_segments_hold_no_more_than_the_window()
   local b, conn, seq = handshaken()
   local tcb = only_tcb(b)
@@ -969,6 +982,7 @@ local function test_out_of_order_segments_in_any_order_arrive_whole()
     local from, to = piece[1]!, piece[2]!
     b:input(raw(A4, B4, 5000, 80, seq + from - 1, tcb.snd_nxt, tcp.ACK, 65535, data:sub(from, to)))
     assert(tcb.ooo_bytes <= #data)
+    assert_runs(tcb)
   end
   b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_nxt, tcp.ACK, 65535, data:sub(1, 1)))
   assert(drained(conn) == data)
@@ -982,6 +996,22 @@ local function test_tiny_out_of_order_segments_are_held_only_so_many()
     b:input(raw(A4, B4, 5000, 80, seq + 2 * at, tcb.snd_nxt, tcp.ACK, 65535, "x"))
   end
   assert(#tcb.ooo_at == 1024, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+  -- The first two holes fill, each by a segment that ends in a run or
+  -- where one starts; then one segment covers many.
+  b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_nxt, tcp.ACK, 65535, "xx"))
+  assert(#tcb.ooo_at == 1023, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+  b:input(raw(A4, B4, 5000, 80, seq + 3, tcb.snd_nxt, tcp.ACK, 65535, "xx"))
+  assert(#tcb.ooo_at == 1022, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+  b:input(raw(A4, B4, 5000, 80, seq + 101, tcb.snd_nxt, tcp.ACK, 65535, ("x"):rep(1000)))
+  assert(#tcb.ooo_at == 523 and #tcb.runs_at == 522, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+  -- What fills the way to it takes the run whole.
+  b:input(raw(A4, B4, 5000, 80, seq + 5, tcb.snd_nxt, tcp.ACK, 65535, ("x"):rep(96)))
+  assert(#tcb.ooo_at == 474, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
 end
 
 local function test_a_closed_connection_stops_probing_a_window_held_shut()
