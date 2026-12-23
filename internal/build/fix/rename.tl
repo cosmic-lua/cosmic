@@ -282,7 +282,7 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
       for _, problem in ipairs(result.errors) do
         local code, msg = tostring(problem.code), problem.msg
         local at: integer? = nil
-        -- The checker words the refusal of a union so: ``no field `open` on `Pot`, a member of `Pot | Jar` ``.
+        -- The checker words the refusal of a union so: `open` is not a field of `Pot`, a member of `Jar | Pot`.
         local union = msg:find(", a member of `", 1, true) ~= nil
         if not union and msg:find(owner, 1, true) ~= nil and msg:find(field, 1, true) ~= nil then
           if code == "literal_unknown" then
