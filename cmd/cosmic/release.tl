@@ -78,8 +78,8 @@
 ---   A file already there whose sha256 is the digest is kept, and
 ---   made executable, as a run cut off before its chmod would leave it.
 --- * `pin <file>`: writes the three pin lines there, once the binary's
----   bytes are verified: streamed and hashed when neither `-o` nor
----   `--cache` keeps them.
+---   bytes are verified: in memory, as for a device, when neither `-o`
+---   nor `--cache` keeps them.
 --- * `launcher <file>`: sets a project up to run on the release. It
 ---   writes the pin as `pin <file>.pin` does, then at `<file>`, mode
 ---   0755, the shell script that fetches, verifies, caches and runs the
@@ -104,7 +104,6 @@
 local bare = require("internal.build.bare")
 local Verb = require("cmd.cosmic.help.release")
 local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -181,7 +180,7 @@ local max_tags <const> = 10
 local max_pages <const> = 100
 --- What SHA256SUMS or source.json may weigh; each is a line or two.
 local max_small <const> = 65536
---- The most a binary written in place is held to in memory, while its
+--- The most a binary that no file keeps is held to in memory, while its
 --- digest is checked: many times a release's size.
 local max_binary <const> = 256 * 1024 * 1024
 
@@ -739,31 +738,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     if looked == nil then return undone(tostring(look_trouble)) end
     in_place = looked
   end
-  if target ~= nil and in_place then
-    -- A device, a FIFO or one of the process's own descriptors (`-o
-    -- /dev/stdout`) takes the binary in place ([`Fs.output`]): a rename
-    -- would put a regular file where it was. Nothing reaches it until
-    -- the whole binary is in memory and matches its digest.
-    local response, open_trouble = Http.open(binary, opening())
-    if response == nil then return undone(binary .. ": " .. tostring(open_trouble)) end
-    if response.status < 200 or response.status >= 300 then
-      local _, _ = response:close()
-      return undone(binary .. ": HTTP " .. tostring(response.status))
-    end
-    local body, over = Stream.read_at_most(response, max_binary)
-    local _, _ = response:close()
-    if body == nil then return undone(binary .. ": " .. tostring(over)) end
-    if over then
-      return undone(binary .. ": more than " .. plural.count(max_binary, "byte"))
-    end
-    local got = Hash.hex_sha256(body)
-    if got ~= digest then
-      return fail(binary .. ": sha256 mismatch: want " .. digest .. ", got " .. got)
-    end
-    -- 0755 where the target turned into a file since the look.
-    local ok, write_trouble = Fs.write_output(target, body, 0x1ed)
-    if not ok then return undone(tostring(write_trouble)) end
-  elseif target ~= nil then
+  if target ~= nil and not in_place then
     local miss = download(target)
     if miss ~= nil then
       complain(miss.why)
@@ -786,23 +761,31 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     kept = path
   else
-    -- Only the pin is kept, so the bytes are hashed as they arrive.
+    -- Only the pin is kept, of a binary that is what the release says; or
+    -- a device, a FIFO or one of the process's own descriptors (`-o
+    -- /dev/stdout`) takes the binary in place ([`Fs.output`]): a rename
+    -- would put a regular file where it was. Nothing reaches it until
+    -- the whole binary is in memory and matches its digest.
     local response, open_trouble = Http.open(binary, opening())
     if response == nil then return undone(binary .. ": " .. tostring(open_trouble)) end
-    local hashing = assert(Stream.hashing("sha256"))
-    local copied, copy_trouble: integer?, string = nil, ""
-    if response.status >= 200 and response.status < 300 then
-      local copied_got, copy_trouble_failure = Stream.copy(response, hashing)
-      copied, copy_trouble = copied_got, if copied_got == nil then tostring(copy_trouble_failure) else "" end
-    end
-    local _, _ = response:close()
     if response.status < 200 or response.status >= 300 then
+      local _, _ = response:close()
       return undone(binary .. ": HTTP " .. tostring(response.status))
     end
-    if copied == nil then return undone(binary .. ": " .. copy_trouble) end
-    local got = Codec.hex((assert(hashing:digest())))
+    local body, over = Stream.read_at_most(response, max_binary)
+    local _, _ = response:close()
+    if body == nil then return undone(binary .. ": " .. tostring(over)) end
+    if over then
+      return undone(binary .. ": more than " .. plural.count(max_binary, "byte"))
+    end
+    local got = Hash.hex_sha256(body)
     if got ~= digest then
       return fail(binary .. ": sha256 mismatch: want " .. digest .. ", got " .. got)
+    end
+    if target ~= nil then
+      -- 0755 where the target turned into a file since the look.
+      local ok, write_trouble = Fs.write_output(target, body, 0x1ed)
+      if not ok then return undone(tostring(write_trouble)) end
     end
   end
 
