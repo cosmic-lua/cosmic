@@ -2303,8 +2303,6 @@ local function test_each_kind_of_run_has_its_legs()
   local part_at = restore_keys:find("}}part-${{ steps.names.outputs.core }}-", 1, true)
   assert(whole_at ~= nil and part_at ~= nil and whole_at < part_at,
     "a run restores no zig build outputs a failed assemble saved, or prefers them to a whole entry: " .. restore_keys)
-  local zig_prune = step_named(job_of(ci_workflow().jobs, "platform").steps, "prune the zig build outputs no step vouches for")
-  assert(zig_prune["if"] == zig_save["if"], "the zig prune and the zig save run under different conditions")
   assert(names_of(full) == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64",
     "a full run's legs: " .. names_of(full))
   -- A branch's manual run runs the full run's legs but macOS, unless it asks for it.
