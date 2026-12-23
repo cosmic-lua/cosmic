@@ -115,9 +115,7 @@ local function test_the_slowest_tests_come_first_and_as_many_as_asked()
   assert(test.slowest({}, 5) == "")
 end
 
---- The census says a key's harness parts as one word, which a report
---- compares whole (ci/report.tl) and reads as the rest of a
---- part, up to a space: a bump of the epoch says a moved harness, as
+--- The census says a key's harness parts as one word: a bump of the epoch says a moved harness, as
 --- another timeout does.
 local function test_the_census_says_each_bump_of_the_epoch_apart()
   local word = test_key.harness_word("2026-12-23-072f7458", Clock.seconds(30))
