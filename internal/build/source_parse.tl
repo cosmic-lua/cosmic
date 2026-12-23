@@ -71,7 +71,8 @@ local record SourceParse
   record Problem
     --- `error`, or the kind of the warning (`unused`, `unread`, `branch`, `hint`).
     kind: string
-    --- The stage that found an error: `syntax`, `scoped`, `declared` or `checked`; `warning` for a warning.
+    --- The stage that found an error: `syntax`, `scoped`, `declared` or `checked`; `build` for a refusal of
+    --- the build's own ([`internal.build.build_codes`]); `warning` for a warning.
     stage: string
     code: string
     msg: string

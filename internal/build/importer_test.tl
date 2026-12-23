@@ -2153,7 +2153,7 @@ local function test_compile_rejects_a_dropped_error_slot()
   work.close(handle)
   assert(result ~= nil, trouble)
   local refused = table.concat(result.refused, "\n")
-  assert(refused:find("cosmic/dropped.tl:4: get: its error slot is dropped", 1, true), refused)
+  assert(refused:find("cosmic/dropped.tl:4:10: get: its error slot is dropped (failure_dropped)", 1, true), refused)
 end
 
 --- [`cosmic.sys`]'s documentation points into the header it is generated
@@ -2499,6 +2499,7 @@ local function test_the_writer_modules_are_closed_under_require()
     ["internal.build.library_record"] = "reads what the binary records of the library for the importer's check of positions, " ..
       "which refuses a build and fills no row",
     ["internal.build.code_identity"] = "names the code that reads, which only the compile's key holds",
+    ["internal.build.build_codes"] = "words the build's own refusals, held by the compile's key through the code that reads",
     ["internal.build.error_catalog"] = "writes the catalog of the checker's codes, held by the compile's key through the code that reads",
     ["internal.build.reads.analyzer"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.receivers"] = "a declaration of what text a module reads, which a test's store follows; no code",
@@ -2659,7 +2660,7 @@ local function test_an_unjudged_compile_is_judged_by_the_next()
   work.close(handle)
   assert(result ~= nil, trouble)
   local refused = table.concat(result.refused, "\n")
-  assert(refused:find("cosmic/casting.tl:4: get: its error slot is dropped", 1, true), refused)
+  assert(refused:find("cosmic/casting.tl:4:10: get: its error slot is dropped (failure_dropped)", 1, true), refused)
 end
 
 --- `count` locals of a main chunk, each read.

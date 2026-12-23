@@ -1105,7 +1105,7 @@ local function test_a_snippet_requires_a_module_of_the_working_directory_and_see
       "  if n < 0 then return nil, 1 end\n  return n * 2, 0\nend\nreturn U\n"))
   local held = run(w, "local U = require(\"util\")\nreturn { n = U.twice(1) }\n", nil, dir)
   local said = Json.to_array(held["refused"])!
-  assert(tostring(said[1]):find("^util%.tl:3: U%.twice: a failure's reason is exactly a string") ~= nil, shown(held))
+  assert(tostring(said[1]):find("^util%.tl:3:1: U%.twice: a failure's reason is exactly a string") ~= nil, shown(held))
   worker_close(w)
 end
 

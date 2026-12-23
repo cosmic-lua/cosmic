@@ -43,30 +43,23 @@
 --- (core/surface.c's `surface_require`), so this check reports in the words of the checker what the core refuses at run
 --- time.
 local Ast = require("lang.ast")
+local BuildCodes = require("internal.build.build_codes")
 local Node = require("internal.build.syntax_node")
+local type Positions = require("internal.build.positions")
 local Scopes = require("lang.scopes")
+local type SourceParse = require("internal.build.source_parse")
 
 local record ProjectRefusals
-  --- Each place in `chunk` (the parse of the file `file`, `scoped` its names resolved) that says what a project may not, as
-  --- `<file>:<line>:<column>: <what>`, in source order. A name that is declared by the program itself (`local package`) is
-  --- no use of the global and is not told. `kept`, where given, returns what is told of a `require` of a module the
-  --- standard library keeps to its directory, and nil of any other: a file checked alone is given it, since no check of
-  --- positions runs over one ([`internal.build.positions`]'s `kept`). `placed`, where given, returns the line and column in the
-  --- file of a byte of the text `chunk` was read from, where a build put pieces in it.
-  check: function(file: string, chunk: Ast.Chunk, scoped: Scopes.Scoped, kept?: function(name: string): string?,
-    placed?: function(offset: integer): (integer, integer)): {string}
-  --- The same places, each as its line, column and what is told, for a caller that lays them out itself.
-  places: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, kept?: function(name: string): string?): {ProjectRefusals.Place}
+  --- Each place in `chunk` (`scoped` its names resolved) that says what a project may not, in source order, as a place of
+  --- the text `chunk` was read from. A name that is declared by the program itself (`local package`) is no use of the
+  --- global and is not told. `kept`, where given, returns what is told of a `require` of a module the standard library
+  --- keeps to its directory, and nil of any other: a file checked alone is given it, since no check of positions runs over
+  --- one ([`Positions.kept`]).
+  places: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, kept?: function(name: string): Positions.Kept?):
+    {SourceParse.Problem}
   --- The tool's modules that run a name, a text, a file or a store they are handed as chunks of the tree, which reach the
   --- modules under `internal.cosmic`: core/surface.c's `tree_loaders`, refused there to a chunk that `load` built.
   loaders: {string}
-  record Place
-    y: integer
-    x: integer
-    --- The byte the place begins at, from 1.
-    offset: integer
-    text: string
-  end
 end
 
 ProjectRefusals.loaders = {
@@ -81,16 +74,24 @@ local INTERNAL <const> = "internal.cosmic"
 local STORE <const> = "cosmic.store"
 local GATED: {string: boolean} = { attach = true, seal = true }
 
+--- What is told of a global that is refused whole.
+local record Whole
+  msg: string
+  fix: string
+end
+
+local BY_LITERAL <const> = "require a module by a literal name instead"
+local BY_NAME <const> = "use the globals by their names"
+
 --- The globals that are refused whole, with what is told of them.
-local whole: {string: string} = {
-  package = "`package` holds the loaded modules and the searchers that hand out the core's raw tables: require a module " ..
-    "by a literal name instead",
-  _G = "`_G` is the table of the globals, which holds `load`, `require` and `package` under any name: use the globals by their names",
-  _ENV = "`_ENV` is the table of the globals, which holds `load`, `require` and `package` under any name: use the globals by their names",
-  debug = "`debug` reads the registry, the upvalues and the metatables of the core's own functions, which hand out what the " ..
-    "types keep from a project: use the library's modules instead",
-  loadfile = "`loadfile` reads a chunk no checker read: require a module by a literal name instead",
-  dofile = "`dofile` runs a chunk no checker read: require a module by a literal name instead",
+local whole: {string: Whole} = {
+  package = { msg = "`package` holds the loaded modules and the searchers that hand out the core's raw tables", fix = BY_LITERAL },
+  _G = { msg = "`_G` is the table of the globals, which holds `load`, `require` and `package` under any name", fix = BY_NAME },
+  _ENV = { msg = "`_ENV` is the table of the globals, which holds `load`, `require` and `package` under any name", fix = BY_NAME },
+  debug = { msg = "`debug` reads the registry, the upvalues and the metatables of the core's own functions, which hand out " ..
+      "what the types keep from a project", fix = "use the library's modules instead" },
+  loadfile = { msg = "`loadfile` reads a chunk no checker read", fix = BY_LITERAL },
+  dofile = { msg = "`dofile` runs a chunk no checker read", fix = BY_LITERAL },
 }
 
 --- Whether `name` is a module under `internal.cosmic` or one of [`ProjectRefusals.loaders`], however its dots are written.
@@ -139,7 +140,8 @@ end
 
 --- Tells each use of the store module that reaches its loader other than by its fields, and each call of `attach` and `seal`
 --- that does not say what it takes. `watched` is the ids of the names of the watched globals.
-local function store_uses(chunk: Ast.Chunk, scoped: Scopes.Scoped, watched: {integer: string}, say: function(Ast.Node, string))
+local function store_uses(chunk: Ast.Chunk, scoped: Scopes.Scoped, watched: {integer: string},
+                          say: function(node: Ast.Node, msg: string, fix: string))
   local function is_global(callee: Ast.Exp, name: string): boolean
     return callee.kind == "Name" and watched[callee.id] == name
   end
@@ -199,18 +201,18 @@ local function store_uses(chunk: Ast.Chunk, scoped: Scopes.Scoped, watched: {int
   local parents = Node.parents(chunk)
   local function by_value(node: Ast.Node)
     say(node, "the store module is used as a value, which may reach `" .. STORE .. "`'s `attach` and `seal` by a name this " ..
-        "check cannot read: use it by its fields (`Store.alone(...)`), and `attach` and `seal` as calls where they are written")
+        "check cannot read", "use it by its fields (`Store.alone(...)`), and `attach` and `seal` as calls where they are written")
   end
   --- The call of the gated field `name` written at `field`, which must be the callee of a call that says what it takes.
   local function gated(field: Ast.Node, name: string)
     local call = parents[Node.base(field).id]
     if call == nil or call.kind ~= "Call" or call.callee ~= field then
       say(field, "`" .. STORE .. "`'s `" .. name .. "` is used as a value, which loads bytecode no checker read by a name " ..
-          "this check cannot read: call it where it is written")
+          "this check cannot read", "call it where it is written")
     elseif name == "attach" then
       if #call.args ~= 2 or not flagged(call.args[2]) then
-        say(call, "`attach` loads the bytecode of a database as it finds it, which nothing checks: a project does not " ..
-            "attach one, or says so as `attach(path, { unchecked_bytecode = true })` with the option as a literal table")
+        say(call, "`attach` loads the bytecode of a database as it finds it, which nothing checks",
+          "attach none, or say so as `attach(path, { unchecked_bytecode = true })` with the option as a literal table")
       end
     else
       local count = #call.args
@@ -218,8 +220,8 @@ local function store_uses(chunk: Ast.Chunk, scoped: Scopes.Scoped, watched: {int
       local opts = call.args[3]
       if (opts ~= nil and not without_extra(opts)) or
           (count < 3 and last ~= nil and (last.kind == "Call" or last.kind == "MethodCall" or last.kind == "Vararg")) then
-        say(call, "`seal` carries bytecode no checker read when it is given an `extra`: a project gives it its options as a " ..
-            "literal table of fields none of which is `extra`")
+        say(call, "`seal` carries bytecode no checker read when it is given an `extra`",
+          "give it its options as a literal table of fields none of which is `extra`")
       end
     end
   end
@@ -264,7 +266,7 @@ local function store_uses(chunk: Ast.Chunk, scoped: Scopes.Scoped, watched: {int
 end
 
 function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
-                                kept?: function(name: string): string?): {ProjectRefusals.Place}
+                                kept?: function(name: string): Positions.Kept?): {SourceParse.Problem}
   local watched: mut {integer: string} = {}
   local any = false
   for _, name in ipairs({ "package", "debug", "loadfile", "dofile", "_G", "_ENV", "require", "load", "pcall" }) do
@@ -277,11 +279,11 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
   if not any and (kept == nil or #chunk.requires == 0) then
     return {}
   end
-  local out: mut {ProjectRefusals.Place} = {}
+  local out: mut {SourceParse.Problem} = {}
   local spoken: mut {integer: boolean} = {}
-  local function say(node: Ast.Node, text: string)
-    local at = Node.span(chunk, node)
-    table.insert(out, { y = at.y, x = at.x, offset = Node.range(chunk, node).first, text = text })
+  local function say(node: Ast.Node, msg: string, fix: string)
+    local base = Node.base(node)
+    table.insert(out, BuildCodes.problem("project_refusal", chunk.tokens, base.first, base.last, msg, fix))
   end
   --- `callee` is the global `name` and so is called here: the use is judged by the call, not as a name.
   local function is_global(callee: Ast.Exp, name: string): boolean
@@ -290,14 +292,15 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
   --- A `require` named by `literal`, called at `node`.
   local function required(node: Ast.Node, literal: Ast.Exp?)
     if literal == nil or literal.kind ~= "String" then
-      say(node, "`require` takes one literal module name here: a name that is computed is a module the build cannot see")
+      say(node, "`require` takes one literal module name here",
+        "write the name out: a name that is computed is a module the build cannot see")
     elseif internal(literal.value) then
-      say(node, "`" .. literal.value .. "` is not a module a project may require: " .. INTERNAL ..
-          " and the tool's loaders are the tool's own, which are not its interface")
+      say(node, "`" .. literal.value .. "` is not a module a project may require",
+        "require a public module instead: " .. INTERNAL .. " and the tool's loaders are the tool's own, which are not its interface")
     elseif kept ~= nil then
       local told = kept(literal.value)
       if told ~= nil then
-        say(node, told)
+        say(node, told.msg, told.fix)
       end
     end
   end
@@ -307,7 +310,7 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
       if is_global(callee, "require") then
         spoken[callee.id] = true
         if #node.args ~= 1 then
-          say(node, "`require` takes one literal module name here")
+          say(node, "`require` takes one literal module name here", "call it as `require(\"m\")`")
         else
           required(node, node.args[1])
         end
@@ -316,7 +319,7 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
         if first ~= nil and is_global(first, "require") then
           spoken[first.id] = true
           if #node.args ~= 2 then
-            say(node, "`pcall(require, ...)` takes one literal module name here")
+            say(node, "`pcall(require, ...)` takes one literal module name here", "call it as `pcall(require, \"m\")`")
           else
             required(node, node.args[2])
           end
@@ -327,10 +330,11 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
         local mode = node.args[3]
         local last = node.args[count]
         if count >= 3 and not (mode ~= nil and mode.kind == "String" and mode.value == "t") then
-          say(node, "`load` takes the mode `\"t\"` here, as a literal: a chunk of bytecode no checker read is not one a project loads")
+          say(node, "`load` takes the mode `\"t\"` here, as a literal",
+            "write `\"t\"`: a chunk of bytecode no checker read is not one a project loads")
         elseif count < 3 and last ~= nil and (last.kind == "Call" or last.kind == "MethodCall" or last.kind == "Vararg") then
-          say(node, "`load` is given a last argument that may supply a mode and an environment: wrap a call in parentheses " ..
-              "(`load((f()))`) to pass its first value alone")
+          say(node, "`load` is given a last argument that may supply a mode and an environment",
+            "wrap a call in parentheses (`load((f()))`) to pass its first value alone")
         end
       end
     elseif node.kind == "Import" then
@@ -339,7 +343,7 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
       if kept ~= nil then
         local told = kept(node.module)
         if told ~= nil then
-          say(node, told)
+          say(node, told.msg, told.fix)
         end
       end
     elseif node.kind == "Name" then
@@ -347,27 +351,15 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
       if name ~= nil and spoken[node.id] ~= true then
         local why = whole[name]
         if why ~= nil then
-          say(node, why)
+          say(node, why.msg, why.fix)
         elseif name == "require" or name == "load" then
-          say(node, "`" .. name .. "` is used as a value, which may call it by a name this check cannot read: call it " ..
-              "directly (`require` as `require(\"m\")` or `pcall(require, \"m\")`)")
+          say(node, "`" .. name .. "` is used as a value, which may call it by a name this check cannot read",
+            "call it directly (`require` as `require(\"m\")` or `pcall(require, \"m\")`)")
         end
       end
     end
   end)
   store_uses(chunk, scoped, watched, say)
-  return out
-end
-
-function ProjectRefusals.check(file: string, chunk: Ast.Chunk, scoped: Scopes.Scoped,
-                               kept?: function(name: string): string?,
-                               placed?: function(offset: integer): (integer, integer)): {string}
-  local out: mut {string} = {}
-  for _, at in ipairs(ProjectRefusals.places(chunk, scoped, kept)) do
-    local y, x = at.y, at.x
-    if placed ~= nil then y, x = placed(at.offset) end
-    out[#out + 1] = file .. ":" .. tostring(y) .. ":" .. tostring(x) .. ": " .. at.text
-  end
   return out
 end
 
