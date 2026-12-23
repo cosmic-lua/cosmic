@@ -997,6 +997,13 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   local failure = ""
   for i = 1, #args do
     local want = parameter_at(c, off, i)
+    local written = args[i]
+    -- A table literal that is a `T` is held to the `T` that a function of several lists answers. One that is a part of it
+    -- (`{T}`), a string and a function may be wider, so each is typed on its own.
+    if loud and prep.pending[i] == true and want ~= nil and store:non_nil(want).tag == "var" and written ~= nil and
+        peel(written).kind == "Table" then
+      Generics.settle_lists(solver)
+    end
     if prep.pending[i] == true and want ~= nil and Generics.unsolved(solver, want) then
       local a = assert(args[i], "an argument is within the count")
       local e = peel(a)
@@ -1015,6 +1022,9 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       end
     end
   end
+  -- A guess, so it does not choose among overloads: the candidate after it may fit without one. The functions written as
+  -- arguments have a type now.
+  if loud then Generics.settle_lists(solver) end
   local given: mut {Type} = {}
   local unbound: mut {integer} = {}
   local holes: mut {integer} = {}
@@ -1025,8 +1035,6 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
     if held == nil and to_any and #bounds == 0 and solver.tainted[i] ~= true and solver.invalid_at[i] ~= true then
       held = store.any
     end
-    -- A guess, so it does not choose among overloads: the candidate after it may fit without one.
-    if held == nil and loud then held = Generics.from_lists(solver, i) end
     if held ~= nil then
       given[#given + 1] = held
     else
