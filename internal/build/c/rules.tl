@@ -54,7 +54,8 @@
 ---   read.
 --- - "single-file": a function a header declares is referred to by no
 ---   translation unit but the one defining it, so it belongs to that file,
----   static, out of the header. It is decided over a whole tree at once
+---   static, out of the header. It is decided over a whole tree at once,
+---   under every variant the core is built for
 ---   ([`rules.unit`], [`rules.single_file`]), so `internal.build.c` finds it only when
 ---   every C file is checked together.
 ---
@@ -131,11 +132,6 @@ local record rules
   end
 end
 
---- Why a function the checked core alone refers to is still in a header.
-local checked_only <const> = "every file refers to it through a macro of its header " ..
-  "that names it only in the checked core (COSMIC_CHECKED); the check compiles " ..
-  "the others as a release core does, where the macro names libc's or nothing"
-
 --- The findings a rule cannot see past, and why each is not one, by
 --- `"<file> <function> <rule>"`.
 local exempt: {string: string} = {
@@ -161,14 +157,6 @@ local exempt: {string: string} = {
   ["core/syscalls_fs.c cosmic_sys_open_temporary held-across-raise"] =
     "its answer, and the answer's \"fd\" key, exist before the file is opened, " ..
     "so setting the descriptor into it allocates nothing",
-  ["core/sandbox.h restored_descriptor_limit single-file"] =
-    "core/spawn.c's spawn_program calls it off Linux, before posix_spawn, " ..
-    "which the check's Linux compile does not see",
-  ["core/memory.h cosmic_malloc single-file"] = checked_only,
-  ["core/memory.h cosmic_calloc single-file"] = checked_only,
-  ["core/memory.h cosmic_realloc single-file"] = checked_only,
-  ["core/memory.h cosmic_free single-file"] = checked_only,
-  ["core/fault.h cosmic_fault single-file"] = checked_only,
   ["core/syscalls.h cosmic_sys_sandbox_platform true-alone"] =
     "its other branch, compiled off Linux, answers false with ENOSYS, which " ..
     "the check's Linux compile does not see",
@@ -1465,29 +1453,40 @@ function rules.unit(decls: {Node}, file: string,
   return u
 end
 
---- The functions a header declares that no translation unit but the one
---- defining it refers to, over `units`, every translation unit of a tree:
---- such a function is the defining file's own, and belongs in it as
---- `static`, out of the header. What `exempt` excuses is left out.
-function rules.single_file(units: {rules.Unit}): {rules.Finding}
-  local out: mut {rules.Finding} = {}
-  for _, u in ipairs(units) do
-    for name, prototype in pairs(u.defines) do
-      local elsewhere = false
-      for _, other in ipairs(units) do
-        if other.file ~= u.file and other.refers[name] == true then
-          elsewhere = true
-          break
+--- The functions a header declares that the file at `position` defines and no other translation unit needs: under no
+--- variant does a file refer to one that it does not define there itself. Such a function is the file's own, and belongs
+--- in it as `static`, out of the header. `variants` holds, for each variant, the unit of every file of the tree, in one
+--- order. What `exempt` excuses is left out.
+function rules.single_file(position: integer, variants: {{rules.Unit}}): {rules.Finding}
+  local places: mut {string: rules.Place} = {}
+  local file = ""
+  for _, units in ipairs(variants) do
+    local own = units[position]
+    if own ~= nil then
+      file = own.file
+      for name, place in pairs(own.defines) do
+        if places[name] == nil then places[name] = place end
+      end
+    end
+  end
+  local shared: mut {string: boolean} = {}
+  for _, units in ipairs(variants) do
+    for i, other in ipairs(units) do
+      if i ~= position then
+        for name in pairs(places) do
+          if other.refers[name] == true and other.defines[name] == nil then shared[name] = true end
         end
       end
-      local file, line = prototype.file, prototype.line
-      if not elsewhere and exempt[file .. " " .. name .. " single-file"] == nil then
-        out[#out + 1] = {
-          file = file, line = line, rule = "single-file", within = name,
-          message = name .. " is used only by " .. u.file .. ", which defines it: " ..
-            "make it static there and take it out of the header",
-        }
-      end
+    end
+  end
+  local out: mut {rules.Finding} = {}
+  for name, place in pairs(places) do
+    if shared[name] ~= true and exempt[place.file .. " " .. name .. " single-file"] == nil then
+      out[#out + 1] = {
+        file = place.file, line = place.line, rule = "single-file", within = name,
+        message = name .. " is used only by " .. file .. ", which defines it: " ..
+          "make it static there and take it out of the header",
+      }
     end
   end
   table.sort(out, function(a: rules.Finding, b: rules.Finding): boolean

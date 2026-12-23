@@ -358,12 +358,8 @@ build. C only when two things hold. a benchmark on a real scenario
 says the Teal is too slow, and a fuzzed, vendorable C implementation
 exists.
 
-- HTTP/1.1 framing and DNS started in C on the second half of that
-  rule. curl and c-ares are each fuzzed upstream (OSS-Fuzz).
-  [`cosmic.http`] needed a TLS client, AWS-LC under curl, before a
-  Teal one could be written and fuzzed. its client is Teal now, over
-  [`cosmic.net`]. curl stays in the tree until that client has served
-  one driver pin.
+- DNS starts in C on the second half of that rule. c-ares is fuzzed
+  upstream (OSS-Fuzz). HTTP is Teal, over [`cosmic.net`].
 - JSON starts in C on the same half. every program that talks to a
   service parses it. yyjson is fuzzed upstream (OSS-Fuzz) and keeps
   64-bit integers exact. it reads RFC 8259, unless a caller names
@@ -637,10 +633,12 @@ input to the build, never to the runtime. one database holds:
   `catalog_fts`, is where an uncaught error's message is looked up. a
   row's own text prints as guidance. a row with none prints one line
   naming the function the message came from and `cosmic docs
-  <symbol>`, which shows its doc comment. the runtime also prints the
-  Teal line the error was raised on. tl's generated Lua keeps the line
-  numbers of the Teal it came from. so the line a Lua error names is a
-  line of the module's own source, read straight out of `modules`.
+  <symbol>`, which shows its doc comment. where functions share a
+  message, the line names three of them at most and counts the rest,
+  and leaves `cosmic docs` out. the runtime also prints the Teal line
+  the error was raised on. tl's generated Lua keeps the line numbers of
+  the Teal it came from. so the line a Lua error names is a line of the
+  module's own source, read straight out of `modules`.
 
 A module has one type source. A `foo.d.tl` is the declaration of a
 module whose code is C. it says so with the line `--- @kind binding`
@@ -1403,7 +1401,7 @@ tree.
 
 the boot checks that the first stage equals the second wherever the
 generator writes what the release's does. it fails, naming the files,
-unless `lang/SEED_DIFFERS` lists them (one path a line) as declared to
+unless [`lang/SEED_DIFFERS`] lists them (one path a line) as declared to
 differ: a generator change ahead of the pin. a file listed that does
 not differ fails too, unless `COSMIC_BOOTSTRAP` names the seed instead
 of the pin. the sources are in the compiler's identity, and so in
@@ -1669,8 +1667,7 @@ later addition that rewrites no bindings.
 AWS-LC, vendored whole and built by [`internal/build/vendor_libs.zig`] from
 its own source lists and its pre-generated assembly
 ([`internal/build/aws_lc.zig`]), with no CMake. it serves TLS with post-quantum key exchange. cosmic pins its
-own policy, for both curl and [`core/tls.c`] (`cosmic_tls_policy` in
-[`core/http.c`], the lists in [`core/http.h`]), rather than take
+own policy (`tls_policy` and the lists beside it in [`core/tls.c`]), rather than take
 AWS-LC's defaults, which a vendor bump could change unseen. by default
 a connection takes TLS 1.3 and the hybrid ML-KEM groups only
 (`COSMIC_TLS_HYBRID_GROUPS`), so a recorded session stays closed to a
@@ -2074,7 +2071,6 @@ with the status `proposed`.
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
-[`core/http.c`]: ../core/http.c
 [`core/trust.c`]: ../core/trust.c
 [`core/unzstd.c`]: ../core/unzstd.c
 [`core/process.h`]: ../core/process.h
@@ -2142,7 +2138,6 @@ with the status `proposed`.
 [`Test.policy`]: ../cosmic/test.tl
 
 [`Child.start`]: ../cosmic/child/init.tl
-[`core/http.h`]: ../core/http.h
 [`core/lexer.c`]: ../core/lexer.c
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
@@ -2201,6 +2196,7 @@ with the status `proposed`.
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl
+[`lang/SEED_DIFFERS`]: ../lang/SEED_DIFFERS
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl
 [`Store.holds`]: ../cosmic/store.tl

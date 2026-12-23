@@ -209,7 +209,8 @@ local SYNC <const>: {string: boolean} = {
 
 --- The deepest nesting of blocks, expressions and types the parser follows,
 --- the size of Lua's limit on syntax levels (which counts its C levels, so the
---- two differ by a few): deeper input is an error, not a stack overflow.
+--- two differ by a few): deeper input is an error, not a stack overflow. A loop over an array is two of Lua's levels
+--- ([`lang.codegen`]), so about a hundred of them nested are Lua's own error, at the load.
 local MAX_NESTING <const> = 200
 
 local RENAME <const>: {string: string} = {

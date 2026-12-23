@@ -230,9 +230,9 @@ local function refreshing(values: {string:string}): Refreshing?, string
     local given = values["--" .. dataset.name]
     if given == "-" then
       local read, read_why = Flags.read("-")
-      if read == nil then return nil, "--" .. dataset.name .. ": " .. read_why end
+      if read == nil then return nil, "--" .. dataset.name .. ": " .. tostring(read_why) end
       local spooled, spool_why = Flags.spool(read, dataset.name)
-      if spooled == nil then return nil, "--" .. dataset.name .. ": " .. spool_why end
+      if spooled == nil then return nil, "--" .. dataset.name .. ": " .. tostring(spool_why) end
       spool = spooled
       given = spooled.path
     end
@@ -310,7 +310,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
     bytes = file.bytes!
   else
     local read, read_trouble = Flags.read(path)
-    if read == nil then return fail(read_trouble) end
+    if read == nil then return fail(tostring(read_trouble)) end
     bytes = read
   end
   if out ~= nil and out ~= "-" and path ~= "-" and refresh.same_file(path, out) then
@@ -402,7 +402,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
     said[#said + 1] = written.said
   end
   local ok, write_trouble = Flags.write(out, bytes, 0x1ed)
-  if not ok then return fail(write_trouble) end
+  if not ok then return fail(tostring(write_trouble)) end
   if out ~= "-" then log:say(out) end
   local _, _ = logger.summary("pack", "wrote " .. (if #said > 0 then table.concat(said, "; ") else "a copy" end) ..
       ", " .. clock.took(started))
