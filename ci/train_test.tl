@@ -1313,8 +1313,8 @@ local function test_a_broken_main_puts_nobody_off()
   assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/train/main-6-1:") == nil, "main alone goes while it speaks for main")
 end
 
---- Where a search ends with main at fault, a run of main alone that fails the same holds them all, whichever suite it was.
-local function test_a_main_that_a_search_names_puts_nobody_off()
+--- Where a search blames no change, as main fails the test too, a run of main alone that fails the same holds them all.
+local function test_a_search_that_blames_no_change_puts_nobody_off()
   local w = search({ ["0 main"] = true, ["1 #1"] = true, ["2 #2"] = true, ["3 #3"] = true }, 2)
   failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
   main_alone(w, "2/4", "completed", "failure", 1)
