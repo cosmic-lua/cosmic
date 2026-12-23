@@ -31,8 +31,7 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 -- Every module that opens a raw module, required so that it is of the closure
--- and has made the raw module ready, as cosmic.http loads the CA roots its
--- raw `open` needs. The store's searcher, asked by hand for a wrapper in
+-- and has made the raw module ready. The store's searcher, asked by hand for a wrapper in
 -- `wrappers` below, hands its raw value only for a module the closure holds.
 local type _artifact = require("internal.build.artifact")
 local type _assertions = require("internal.build.assertions")
@@ -345,10 +344,6 @@ local function nothing() end
 
 local preloaded <const>: {string: boolean} = { compiled = true, errors = true, globals = true, testing = true }
 
-local function reply(): string
-  return "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-end
-
 --- One of each userdata and table a raw module makes, by record name, and
 --- what releases them.
 local record Made
@@ -377,12 +372,6 @@ local makers: {string: function(raw: {string: any}): Made} = {
       SafeResourceUrl = call(raw["trust_resource_url"], "/app.js"), SafeSelector = call(raw["trust_selector"], "p"),
       SafeTrigger = call(raw["trust_trigger"], "click") },
       release = nothing }
-  end,
-  http = function(raw: {string: any}): Made
-    local handle = assert(call(raw["open"], "http://declarations.invalid/",
-      { script = { reply() } }))
-    return { instances = { Handle = handle, Roots = assert(call(raw["roots"])) },
-      release = function() call(members(handle)["close"], handle) end }
   end,
   json = function(raw: {string: any}): Made
     return { instances = { Null = raw["null"], Number = call(raw["number"], "1") }, release = nothing }
@@ -452,6 +441,9 @@ local makers: {string: function(raw: {string: any}): Made} = {
   end,
   regex = function(raw: {string: any}): Made
     return { instances = { Program = call(raw["compile"], "a") }, release = nothing }
+  end,
+  x509 = function(raw: {string: any}): Made
+    return { instances = { Roots = assert(call(raw["roots"])) }, release = nothing }
   end,
   xml = function(raw: {string: any}): Made
     local parser = assert(call(raw["parser"]))
