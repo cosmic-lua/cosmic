@@ -76,6 +76,22 @@ local function test_rounds_of_rewrites_around_a_spliced_call_each_land(tmp: stri
       "print(pick(true, \"a\", \"b\"), ITEM)\n", out .. "\n" .. text)
 end
 
+--- Each syntax error of a file is told once, by the file's own check or by the build, however the file is named.
+local function test_each_syntax_error_of_a_file_is_told_once(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/user.tl", "local t = { 1; 2 }\nlocal x = = #t\nlocal y = = x\n"))
+  -- the build reads the file for this one
+  assert(Fs.write(root .. "/uses.tl", "local _ = require(\"user\")\n"))
+  for _, named in ipairs({ "user.tl", "./user.tl", root .. "/user.tl" }) do
+    local out = fix(root, { named, "uses.tl" }, "check")
+    for _, place in ipairs({ "user%.tl:1:14: ", "user%.tl:2:11: ", "user%.tl:3:11: " }) do
+      local _, times = out:gsub(place, "")
+      assert(times == 1, named .. ": " .. place .. " is told " .. tostring(times) .. " times: " .. out)
+    end
+  end
+end
+
 --- The run tells each rewrite and writes it; a finding a marker holds is left. `cosmic check` writes nothing.
 local function test_a_refused_file_gets_the_checkers_rewrites(tmp: string)
   local root = tmp .. "/project"
