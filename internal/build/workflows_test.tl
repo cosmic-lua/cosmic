@@ -27,6 +27,10 @@ Test.policy{
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
+    -- mcp-conformance.yml's path filter names them.
+    { path = "test/mcp_conformance", letters = "r" },
+    { path = "cosmic/mcp", letters = "r" },
+    { path = "cosmic/oauth.tl", letters = "r" },
   },
 }
 
