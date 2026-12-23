@@ -1051,10 +1051,8 @@ does run runs in a process of its own.
 
   it parses only what no sibling has, too. a source's parse is shared
   under the analyzer that made it and the source's hash. a boot names
-  its analyzer by the very parse it has yet to make. so it takes an
-  analyzer's parses only where the `requires` rows that analyzer found
-  name it again over this tree ([`internal/build/importer.tl`]'s
-  `shared_analyzer`).
+  its analyzer from the tree's sources, before it parses one
+  ([`internal/build/importer.tl`]'s `tree_code`).
 
   the boot bridge's own compiles share the file too, in a table of
   their own ([`core/bridge.lua`]). they are the compiler's, and every

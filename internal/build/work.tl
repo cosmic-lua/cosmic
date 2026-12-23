@@ -418,6 +418,8 @@ local function create(db: Sqlite.Handle, path: string, wait: boolean, doing?: st
     -- A table an older tool made, of each compile's bytecode deflated, which no projection carries. Left
     -- where another run holds the database: it is dead weight and no more, and the next open takes it out.
     local _, _ = db:exec("DROP TABLE IF EXISTS deflated_bytecode")
+    -- And one of the code hashes alone, in place of which `lexed_code` holds them.
+    local _, _ = db:exec("DROP TABLE IF EXISTS code_hashes")
     -- A view whose stored text is not the schema's is made again, dropped and created in one transaction, so a run
     -- reading it meets one definition or the other and never none: `CREATE VIEW IF NOT EXISTS` alone would keep the
     -- other for good. The transaction is begun as the run's is ([`begin_waiting`]), so an open that waits for no

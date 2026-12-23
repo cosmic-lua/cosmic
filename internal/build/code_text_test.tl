@@ -38,3 +38,15 @@ local function test_a_line_joined_moves_the_code_text()
   assert(not same("local s = [[a\nb]] x()\n", "local s = [[a\nb]]\nx()\n"),
     "a token on the line a long string ends was taken for one that begins a line")
 end
+
+--- The requires of a source as its tokens name them: every form the parser takes, and nothing that only looks like one.
+local function test_the_requires_are_read_from_the_tokens()
+  local read = assert(code_text.requires(
+    'local Fs = require("cosmic.fs")\nlocal type J = require "cosmic.json"\nlocal ok, M = pcall(require, [[a.b]])\n' ..
+      'local schema Notes = "CREATE TABLE notes (id INTEGER)"\nlocal schema = 1\n' ..
+      '-- require("in.a.comment")\nlocal s = "require(\\"in.a.string\\")"\nlocal t = x.require("a.field")\n' ..
+      'local u = x:require("a.method")\nlocal v = require(("b.c"))\nlocal o, w = pcall(require, ("d.e"))\n' ..
+      'local schema: integer = 1\nlocal schema names\n', "a.tl"))
+  assert(table.concat(read, " ") == "cosmic.fs cosmic.json a.b cosmic.sqlite b.c d.e", table.concat(read, " "))
+  assert(code_text.requires('local s = "unterminated\n', "a.tl") == nil)
+end
