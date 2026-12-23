@@ -14,6 +14,8 @@ local Store = require("cosmic.store")
 local Format = require("internal.build.fix.format")
 local FormatFixture = require("internal.build.fix.format_fixture")
 local laid = require("internal.build.fix.laid")
+local fanout = require("internal.build.compile_fanout")
+local type Landed = require("internal.build.landed")
 local SyntaxNode = require("internal.build.syntax_node")
 local support = require("internal.build.test_support_fixture")
 local build_paths = require("internal.build.paths")
@@ -1047,4 +1049,30 @@ local function test_a_whole_run_parses_again_only_what_the_read_memo_does_not_ho
   -- `--changed` naming c alone parses none of the others.
   local changed = read(picked({ support.nth(files, 3) }, picked(files)))
   assert(changed.parsed == 0, "a run of --changed parsed " .. tostring(changed.parsed))
+end
+
+--- A run over the whole of cosmic's own tree asks what main's checks passed; a project's run, and one over some files,
+--- do not.
+local function test_only_a_whole_run_of_the_own_tree_asks_what_main_checked(tmp: string)
+  assert(Fs.mkdirs(Fs.dirname(build_paths.resolve(tmp).translate_check)))
+  local files: mut {string} = {}
+  for i = 1, fanout.least do
+    local file = tmp .. "/file" .. tostring(i) .. ".tl"
+    assert(Fs.write(file, "local   x = " .. tostring(i) .. "\nreturn x\n"))
+    files[#files + 1] = file
+  end
+  local function asked(own: boolean, whole: boolean): integer
+    local count = 0
+    local run: fix.Chosen = { files = files, c_files = {}, flow_files = {}, checked = {}, refused = {}, templates = {},
+      whole = whole }
+    local read = fix.read_teal({ root = tmp, files = files, picked = run, checking = true, own = own, failed = false,
+      landed = function(): Landed?
+        count = count + 1
+        return nil
+      end })
+    assert(#read.unlaid == #files)
+    return count
+  end
+  assert(asked(false, true) == 0 and asked(true, false) == 0, "a run that is not whole, or not cosmic's, asked main")
+  assert(asked(true, true) == 1)
 end

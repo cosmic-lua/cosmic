@@ -478,14 +478,21 @@ local record Net
   --- while it was asked; a connect the file's bits refuse fails
   --- "Permission denied", and a file that is no socket file, a symlink
   --- included, which is never followed, "Not a socket" (ENOTSOCK).
-  --- Each file is left alone. One starter at a time: a listener bound
-  --- but not yet listening reads as stale, so two that replace one name
-  --- at once can take it from each other, and the one that lost fails
-  --- "Address in use" once it reads its file back. A process that may
-  --- write the directory can put a socket file of its own at the name
-  --- between the last check and the remove, and so lose it; it could
-  --- remove the file any time. On macOS a connect to a server whose
-  --- backlog is full is refused as well, so such a server reads as
+  --- Each file is left alone. Of two that replace one name at once, one
+  --- listens and the other finds it there: each holds a lock (`flock`) on
+  --- the directory from its look at the file until it listens, and waits
+  --- up to 5 seconds, as a sleep does, for whoever has it. Without the
+  --- lock two starters at once can take the name from each other, as a
+  --- listener bound but not yet listening reads as stale, and one that
+  --- finds its file gone fails "Address in use". The lock is not held where
+  --- the directory cannot be read or locked, where another keeps it past
+  --- the 5 seconds, and by a starter that does not replace. A cancel
+  --- ends the wait, and so does, outside a task, a signal the innermost
+  --- [`Signal.guard`] caught: the listen then fails.
+  --- A process that may write the directory can put a socket file of its
+  --- own at the name between the last check and the remove, and so lose it;
+  --- it could remove the file any time. On macOS a connect to a server
+  --- whose backlog is full is refused as well, so such a server reads as
   --- stale.
   enum Stale
     "refuse"
@@ -1100,6 +1107,51 @@ local function taken_hint(errno: integer, replace: boolean): string
   return " (a file is there: stale = \"replace\" takes the name of a socket file no server listens at)"
 end
 
+--- How long a listener that replaces a stale socket file waits for
+--- another that is at it in the same directory: far past what a bind and a
+--- listen take, and short enough that a program that keeps the lock for
+--- itself, as any that may read /tmp could, only delays a start.
+local REPLACE_WAIT_NS <const> = Clock.seconds(5)
+
+--- A directory's lock ([`sys.flock`]), let go as it closes.
+local class DirectoryLock
+  --- The directory, open; -1 where none is.
+  mut fd: integer
+
+  function __close(self)
+    if self.fd >= 0 then local _, _ = sys.close(self.fd) end
+  end
+
+  --- Holds the directory of the socket file at `path` against another that
+  --- would replace a file there, or not, where it cannot be locked or
+  --- another keeps its lock for [`REPLACE_WAIT_NS`]. Nil and why where the
+  --- wait for the lock is cancelled or, outside a task, a signal the
+  --- innermost [`Signal.guard`] caught ends it.
+  function hold(self, path: string): (true) | (nil, Failure)
+    -- With the "/.", what is no directory is refused, not opened.
+    local fd, _ = sys.open(Fs.dirname(path) .. "/.", sys.O_RDONLY)
+    if fd == nil then return true end
+    self.fd = fd
+    local deadline = Clock.monotonic_ns() + REPLACE_WAIT_NS
+    while true do
+      -- Asked again and again, not waited for: the wait would hold up the
+      -- other tasks of a run.
+      local held, _, errno = sys.flock(fd, "exclusive", 0)
+      if held then return true end
+      -- In a run the signal is for the task that reads the guard, as a
+      -- server's does.
+      if errno == raw.EINTR and not Poll.in_task() then
+        return nil, Failure.cancelled(Poll.INTERRUPTED)
+      end
+      if errno ~= raw.ETIMEDOUT and errno ~= raw.EINTR or Clock.monotonic_ns() >= deadline then
+        return true
+      end
+      local slept, why = Clock.sleep(Clock.ms(5))
+      if not slept then return nil, why end
+    end
+  end
+end
+
 --- What [`Net.listen`] opens, with its descriptor, or why not, with
 --- the errno of the system call that failed; it raises at `level` above
 --- its caller.
@@ -1114,6 +1166,12 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   if field ~= "" then error("net: " .. field .. " must be " .. wanted, level + 1) end
   local keepalive = keepalive_seconds(opts.keepalive_ns, "keepalive_ns", level + 1)
   local replace = opts.stale == "replace"
+  local lock <close>: DirectoryLock = { fd = -1 }
+  local path = address.path
+  if replace and path ~= nil then
+    local held, why = lock:hold(path)
+    if not held then return nil, Failure.within(why, path) end
+  end
   local socket, trouble, errno = raw.listen(address, backlog, opts.mode, replace)
   if socket == nil then
     local hint = if address.kind == "unix" then taken_hint(errno, replace) else "" end
@@ -1155,7 +1213,8 @@ end
 --- A unix path too long to bind whole is bound from its directory,
 --- and raises where the process cannot return to its working directory
 --- after. With `opts.stale` "replace", a socket file at which no server
---- listens is removed first (see [`Net.Stale`]); with `opts.mode`, the
+--- listens is removed first, which may wait for another starter (see
+--- [`Net.Stale`]); with `opts.mode`, the
 --- file's permission bits are set before it listens.
 --- A failure a system call returned keeps its errno, which
 --- [`sys.errno_name`] names: EADDRNOTAVAIL for an address no interface
@@ -1403,6 +1462,10 @@ local ATTEMPT_DELAY_NS <const> = Clock.ms(250)
 local ATTEMPT_DELAY_LEAST_NS <const> = Clock.ms(10)
 local ATTEMPT_DELAY_MOST_NS <const> = Clock.seconds(2)
 
+--- RFC 8305's Resolution Delay: how long IPv4 addresses wait for the
+--- IPv6 ones a lookup still asks for.
+local RESOLUTION_DELAY_NS <const> = Clock.ms(50)
+
 --- How many attempts one dial keeps waiting at once, so that a name with
 --- many addresses that do not answer holds no more descriptors: with that
 --- many waiting, the next starts once the oldest has had
@@ -1422,16 +1485,47 @@ local class Untried
   six: mut {string}
   --- Whether the next is to be an IPv6 one, where any is left.
   mut six_next: boolean
+  --- How many were taken.
+  mut taken: integer
+  --- The lookup that may find more, nil once it has ended.
+  mut asking?: Resolv.Asking
+  --- When the IPv4 addresses go without the IPv6 ones, which are still
+  --- asked for: 0 for no wait.
+  mut four_at: integer
+
+  function __close(self)
+    local asking = self.asking
+    self.asking = nil
+    if asking ~= nil then asking:__close() end
+  end
 
   --- How many are left.
   function count(self): integer
     return #self.four + #self.six
   end
 
+  --- Adds what the lookup has found since, and is done with it once it
+  --- has ended.
+  function learn(self)
+    local asking = self.asking
+    if asking == nil then return end
+    for _, found in ipairs(asking:take()) do
+      local list = if found.family == "ipv6" then self.six else self.four end
+      list[#list + 1] = found.address
+    end
+    if asking:done() or #self.six > 0 or self.taken > 0 then
+      self.four_at = 0
+    elseif #self.four > 0 and self.four_at == 0 then
+      self.four_at = Clock.monotonic_ns() + RESOLUTION_DELAY_NS
+    end
+    if asking:done() then self.asking = nil end
+  end
+
   --- Takes the next.
   function take(self): string
     local six = if self.six_next then #self.six > 0 else #self.four == 0 end
     self.six_next = not six
+    self.taken = self.taken + 1
     return (assert(table.remove(if six then self.six else self.four end, 1), "net: no address is left to try"))
   end
 
@@ -1450,7 +1544,7 @@ end
 
 --- `addresses`, none of them tried, the first one's family first.
 local function untried(addresses: {string}): Untried
-  local all: Untried = { four = {}, six = {}, six_next = false }
+  local all: Untried = { four = {}, six = {}, six_next = false, taken = 0, asking = nil, four_at = 0 }
   all:restore(addresses)
   return all
 end
@@ -1477,20 +1571,41 @@ local record Raced
   --- The address `socket` reached.
   host?: string
   --- Why there is no socket; with one, why the other addresses that
-  --- failed did, "" where none did.
+  --- failed did, "" where none did, or none was left to try.
   trouble: string
   --- "timeout", "cancelled" or "other", where there is no socket.
   kind?: Failure.Kind
+end
+
+--- [`Poll.wait_any`] of `fds`, or, where there is none, a wait for
+--- `asking`, which has nothing to wait on between two of its tries.
+local function events_of(fds: {integer}, masks: {integer}, wait: integer?, asking: Resolv.Asking?): ({integer}) | (nil, Failure)
+  if #fds > 0 then return Poll.wait_any(fds, masks, wait) end
+  local paused, why = assert(asking):pause(assert(wait))
+  if not paused then return nil, why end
+  return {}
 end
 
 --- Connects to `port` at each address `left` gives, the next started once
 --- `delay_ns` passes with no attempt made or as one fails, at most
 --- [`ATTEMPTS_MOST`] of them waited on together until one is made -- RFC
 --- 8305's Happy Eyeballs -- or `deadline` (a monotonic time, nil for
---- none) passes. The others are closed, and those a win cut short put
+--- none) passes. The addresses the lookup of `left` finds meanwhile are
+--- raced too. The others are closed, and those a win cut short put
 --- back in `left`. Where several are made in one wait, the first started
 --- wins.
 local function race(left: Untried, port: integer, deadline: integer?, delay_ns: integer): Raced
+  -- An answer that came while the caller secured a connection is read
+  -- before the lookup's timers run.
+  local before = left.asking
+  if before ~= nil and #before.fds > 0 then
+    local had, why = Poll.wait_any(before.fds, before.events, 0)
+    if had ~= nil then
+      before:step(before.fds, had)
+    elseif why.kind ~= "timeout" then
+      return { trouble = why.message, kind = why.kind }
+    end
+  end
   local racing <close>: Racing = { sockets = {}, hosts = {}, places = {}, began = {} }
   -- Why each attempt failed, by its place in the order tried.
   local failed: mut {integer: string} = {}
@@ -1510,14 +1625,35 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
     if so_far ~= "" then text = text .. " (" .. so_far .. ")" end
     return { trouble = text, kind = "timeout" }
   end
+  -- What the last wait found of the lookup's descriptors.
+  local asked_fds, asked_events: {integer}?, {integer}?
   while true do
+    local asking = left.asking
+    if asking ~= nil then
+      asking:step(asked_fds, asked_events)
+      asked_fds, asked_events = nil, nil
+      left:learn()
+      if left.asking == nil and left.taken == 0 and left:count() == 0 then
+        return { trouble = asking.trouble, kind = Failure.of_words(asking.trouble).kind }
+      end
+    end
+    -- Where every address has failed that is the reason, however late, and
+    -- whether or not the lookup has ended.
+    if left.asking == nil and left:count() == 0 and #racing.sockets == 0 then
+      return { trouble = lost(), kind = "other" }
+    end
     local now = Clock.monotonic_ns()
-    if deadline ~= nil and now >= deadline then return timed_out() end
-    local due = next_at
+    if deadline ~= nil and now >= deadline then
+      if left.taken > 0 and left:count() == 0 and #racing.sockets == 0 then
+        return { trouble = lost(), kind = "other" }
+      end
+      return timed_out()
+    end
+    local due = math.max(next_at, left.four_at)
     if #racing.sockets >= ATTEMPTS_MOST then
       due = math.max(due, Array.at(racing.began, 1) + ATTEMPT_LEAST_NS)
     end
-    if left:count() > 0 and (now >= due or #racing.sockets == 0) then
+    if left:count() > 0 and now >= left.four_at and (now >= due or #racing.sockets == 0) then
       local host = left:take()
       tried = tried + 1
       local place = tried
@@ -1539,8 +1675,6 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
         end
         next_at = now + delay_ns
       end
-    elseif #racing.sockets == 0 then
-      return { trouble = lost(), kind = "other" }
     else
       local wait: integer? = nil
       if deadline ~= nil then wait = math.max(deadline - now, 0) end
@@ -1552,7 +1686,14 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
       for _, socket in ipairs(racing.sockets) do
         fds[#fds + 1], masks[#masks + 1] = socket:fd(), sys.POLLOUT
       end
-      local had, why = Poll.wait_any(fds, masks, wait)
+      local ongoing = left.asking
+      if ongoing ~= nil then
+        wait = if wait == nil then ongoing.wait_ns else math.min(wait, ongoing.wait_ns) end
+        for i, fd in ipairs(ongoing.fds) do
+          fds[#fds + 1], masks[#masks + 1] = fd, Array.at(ongoing.events, i)
+        end
+      end
+      local had, why = events_of(fds, masks, wait, ongoing)
       if had == nil then
         -- A wait that ran out with time left was the attempt delay's;
         -- the loop starts the next attempt or finds the deadline passed.
@@ -1561,7 +1702,14 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
         -- The first started that was made wins; every one that failed is
         -- settled, last first, so a removal leaves the places before it.
         local won = 0
-        for place = #had, 1, -1 do
+        if ongoing ~= nil then
+          local events: mut {integer} = {}
+          for i = 1, #ongoing.fds do
+            events[#events + 1] = Array.at(had, #racing.sockets + i)
+          end
+          asked_fds, asked_events = ongoing.fds, events
+        end
+        for place = #racing.sockets, 1, -1 do
           if Array.at(had, place) ~= 0 then
             local socket = Array.at(racing.sockets, place)
             local made, refused, number = raw.connected(socket:fd())
@@ -1618,6 +1766,38 @@ local function dial_trouble(host: string, port: integer, opts: Net.DialOptions):
   return ""
 end
 
+--- The addresses [`Net.dial`] races for `host`: those `opts` gives, or
+--- those a lookup of `budget` nanoseconds at most finds, and goes on to
+--- find. Nil and why where `opts` asks for a complete lookup, which is
+--- waited for, and it fails.
+local function targets(host: string, opts: Net.DialOptions, budget: integer?): (Untried) | (nil, Failure)
+  local given = opts.addresses
+  if given ~= nil then return untried(given) end
+  local asked = opts.resolve or {}
+  local lookup_ns = budget
+  local own = asked.timeout_ns
+  Poll.checked_ns(own, "net", "opts.resolve.timeout_ns", 3)
+  if own ~= nil and (lookup_ns == nil or own < lookup_ns) then lookup_ns = own end
+  local servers, taken = servers_text(asked.servers, 3)
+  if not taken then return nil, Failure.new("Invalid argument") end
+  if asked.complete == true then
+    local found, why = Net.resolve(host, {
+      timeout_ns = lookup_ns, servers = asked.servers, hosts_file = asked.hosts_file, complete = true })
+    if found == nil then return nil, why end
+    local listed: mut {string} = {}
+    for _, resolved in ipairs(found) do
+      listed[#listed + 1] = resolved.address
+    end
+    local all = untried(listed)
+    all.six_next = true
+    return all
+  end
+  return {
+    four = {}, six = {}, six_next = true, taken = 0, four_at = 0,
+    asking = Resolv.ask(host, { timeout_ns = lookup_ns, servers = servers, hosts = asked.hosts_file }),
+  }
+end
+
 --- [`Net.dial`], its failure.
 local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net.Conn) | (nil, Failure)
   local timeout_ns = opts.timeout_ns
@@ -1625,33 +1805,20 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
   local deadline = if budget ~= nil then Clock.monotonic_ns() + budget else nil end
   local shown = if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end
   local where = shown .. ":" .. tostring(port)
-  local left: Untried
-  local given = opts.addresses
-  if given ~= nil then
-    left = untried(given)
-  else
-    local asked = opts.resolve or {}
-    local lookup_ns = budget
-    local own = asked.timeout_ns
-    if own ~= nil and (lookup_ns == nil or own < lookup_ns) then lookup_ns = own end
-    local found, why = Net.resolve(host, {
-      timeout_ns = lookup_ns, servers = asked.servers, hosts_file = asked.hosts_file, complete = asked.complete })
-    if found == nil then return nil, Failure.within(why, where) end
-    local listed: mut {string} = {}
-    for _, resolved in ipairs(found) do
-      listed[#listed + 1] = resolved.address
-    end
-    if #listed == 0 then return nil, Failure.new(where .. ": the name has no address") end
-    left = untried(listed)
-  end
+  local found, unfound = targets(host, opts, budget)
+  if found == nil then return nil, Failure.within(unfound, where) end
+  local left <close> = found
   local client = opts.tls
   -- Why the addresses tried failed.
   local lost: mut {string} = {}
-  local alone = left:count() == 1
+  -- The failure of the last handshake, the dial's where no address is
+  -- left after it.
+  local unsecured: Failure? = nil
   while true do
     local raced = race(left, port, deadline, opts.attempt_delay_ns or ATTEMPT_DELAY_NS)
     local socket = raced.socket
     if socket == nil then
+      if raced.trouble == "" and unsecured ~= nil then return nil, unsecured end
       lost[#lost + 1] = raced.trouble
       local text = where .. ": " .. table.concat(lost, "; ")
       if raced.kind == "timeout" then return nil, Failure.timeout(text) end
@@ -1665,15 +1832,19 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
     local unanswered = conn.unanswered
     local _, _ = conn:close()
     local failure = Failure.of_words(why)
-    if alone then return nil, Failure.within(failure, where) end
     if raced.trouble ~= "" then lost[#lost + 1] = raced.trouble end
     local reached = assert(raced.host)
+    local context = where
+    if left.taken > 1 or left:count() > 0 then
+      local before = if #lost > 0 then table.concat(lost, "; ") .. "; " else "" end
+      context = where .. ": " .. before .. reached
+    end
+    unsecured = Failure.within(failure, context)
     -- What a peer said of itself, a certificate that does not verify
     -- above all, is the host's answer, and no other address is asked for a
     -- better one.
-    if not unanswered or left:count() == 0 or Clock.left(deadline) == 0 then
-      lost[#lost + 1] = reached
-      return nil, Failure.within(failure, where .. ": " .. table.concat(lost, "; "))
+    if not unanswered or left:count() == 0 and left.asking == nil or Clock.left(deadline) == 0 then
+      return nil, unsecured
     end
     lost[#lost + 1] = reached .. ": " .. why
   end
@@ -1681,8 +1852,8 @@ end
 
 --- Connects to TCP `port` at `host`, a name or a numeric address, as
 --- RFC 8305's Happy Eyeballs does: the name is looked up
---- ([`Net.resolve`]), its addresses ordered IPv6 and IPv4 in turn from
---- the resolver's first, and each started 250 ms
+--- ([`Net.resolve`]), its addresses ordered IPv6 and IPv4 in turn (those
+--- of `opts.addresses` from the first one's family), and each started 250 ms
 --- ([`DialOptions.attempt_delay_ns`]) after the last or as soon as the
 --- last fails, those left waiting raced until one is made and the rest
 --- closed. So a host whose IPv6 is broken, or a first address that does
@@ -1696,9 +1867,11 @@ end
 --- else `opts.timeout_ns`) is not over, the addresses not yet known to
 --- fail are raced in turn; a handshake that fails in any
 --- other way, a certificate that does not verify above all, ends the
---- dial. The lookup is waited for whole (no Resolution Delay), and the
---- families are ordered from the resolver's first address, which the
---- resolver sorts as RFC 6724 has it.
+--- dial. The race starts before the lookup ends:
+--- with the first IPv6 address, or 50 ms after the IPv4 ones where the
+--- IPv6 lookup is not done (RFC 8305's Resolution Delay), and what it
+--- finds after joins in. A name asked under search domains first, and a
+--- lookup [`ResolveOptions.complete`], are waited for whole.
 ---
 --- It fails with a [`Failure`] whose message starts with `host:port`:
 --- of kind "timeout" once `opts.timeout_ns` passes, "cancelled" in a

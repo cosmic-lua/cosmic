@@ -527,7 +527,7 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- `hits_by_test` records what `coverage` cannot:
 --- which lines a given test hit in a given run. It is one row per test
 --- per run, its `hits` every line the test hit, as [`internal.build.test_hits`]'s
---- `take_hits` writes them, each module's lines beside the text they are
+--- `take` writes them, each module's lines beside the text they are
 --- numbered in (a pure store's import's by instruction, which the run that
 --- stands on them places), or, for a row another checkout's verdict
 --- brought, as the shared verdicts hold them, under a first line that

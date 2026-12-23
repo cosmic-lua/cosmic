@@ -736,6 +736,9 @@ local record Http
     --- download fails naming the algorithm, the digest wanted and the one
     --- got, leaving no file. An empty digest raises.
     digests?: {Hash.Algorithm:string}
+    --- The file's permission bits, less the umask, as [`Fs.create`] takes them; 0644 when nil, whatever file was at
+    --- the path ([`Fs.output_mode`] is what keeps a replaced file's).
+    mode?: integer
   end
 
   --- An open response, and a [`cosmic.stream`] Reader of its body.
@@ -2034,7 +2037,7 @@ local function downloading(url: string, path: string,
   if response.status < 200 or response.status >= 300 then
     return { kind = "http_status", status = response.status, reason = "HTTP " .. tostring(response.status) }
   end
-  local file, create_trouble = Stream.create(path)
+  local file, create_trouble = Stream.create(path, opts.mode)
   pending.file = file
   if file == nil then
     return { kind = "failed", reason = tostring(create_trouble), failure = create_trouble }

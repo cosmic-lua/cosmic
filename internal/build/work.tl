@@ -866,6 +866,20 @@ local function checkpoint(db: Database)
   db:busy_timeout(wait_ns)
 end
 
+--- Ends the run's transaction, discarding everything it did. Nothing to
+--- do when it has already ended, by SQLite's own hand too: a full disk or
+--- an error of the file rolls the transaction back as the statement fails.
+function work.rollback(handle: work.Handle): boolean, string
+  if handle.inside and handle.db:in_transaction() then
+    local rolled_back, trouble = handle.db:exec("ROLLBACK")
+    if not rolled_back then
+      return false, tostring(trouble)
+    end
+  end
+  handle.inside = false
+  return true, ""
+end
+
 --- Ends the run's transaction, keeping everything it did, and copies it
 --- into the file ([`checkpoint`]). Nothing to do when it has already
 --- ended.
@@ -879,28 +893,11 @@ function work.commit(handle: work.Handle): boolean, string
     -- close cannot keep a partial phase and `inside` stays truthful even
     -- when the database reports a deferred error here. The COMMIT's own
     -- trouble is the one reported.
-    local rolled_back, _ = handle.db:exec("ROLLBACK")
-    if rolled_back then
-      handle.inside = false
-    end
+    local _, _ = work.rollback(handle)
     return false, tostring(trouble)
   end
   handle.inside = false
   checkpoint(handle.db)
-  return true, ""
-end
-
---- Ends the run's transaction, discarding everything it did. Nothing to
---- do when it has already ended.
-function work.rollback(handle: work.Handle): boolean, string
-  if not handle.inside then
-    return true, ""
-  end
-  local rolled_back, trouble = handle.db:exec("ROLLBACK")
-  if not rolled_back then
-    return false, tostring(trouble)
-  end
-  handle.inside = false
   return true, ""
 end
 

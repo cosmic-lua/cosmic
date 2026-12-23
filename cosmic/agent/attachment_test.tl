@@ -141,7 +141,8 @@ local function test_the_messages_api_takes_no_audio_and_keeps_nothing()
     { role = "user", content = Json.array({ { type = "text", text = "listen" }, audio }) } })
   assert(held.session.holds_audio)
   local again, again_why = held.session:prompt("and now?")
-  assert(not again and has(again_why, "holds audio") and has(again_why, "--provider openrouter"), again_why)
+  assert(not again and has(again_why, "holds audio") and has(again_why, "--provider openrouter") and
+      has(again_why, "with cosmic agent ask") and not has(again_why, "--continue"), again_why)
   assert(#held.api.sent == 0)
   -- An image is no audio, on any provider.
   local plain = agent_fixture.kept({ agent_fixture.text_reply("ok") })
@@ -158,7 +159,7 @@ local function test_a_session_past_its_total_refuses_more_and_keeps_nothing()
   table.insert(k.session.messages, { role = "assistant", content = Json.array({ { type = "text", text = "seen" } }) })
   assert(Attachment.carried(k.session.messages) == #big)
   local ok, why = k.session:prompt("and this?", { (assert(Attachment.new(PNG))) })
-  assert(not ok and has(why, "already carries") and has(why, "without --continue") and has(why, "32 MB"), why)
+  assert(not ok and has(why, "already carries") and has(why, "with cosmic agent ask") and not has(why, "--continue") and has(why, "32 MB"), why)
   assert(#k.session.messages == 2 and #k.api.sent == 0)
   -- Words alone add nothing, so they go on.
   local words, words_why = k.session:prompt("and now?")

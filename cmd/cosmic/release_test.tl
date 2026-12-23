@@ -613,7 +613,7 @@ local function test_a_refusal_ends_in_its_own_usage()
           "lsit" },
       { "put the command first: cosmic release pin [options]; usage: cosmic release [list",
           "--commit", "abc1234", "pin", "f" },
-      { "no such option: --pin; usage: cosmic release [list", "--pin", "f" },
+      { "no such option: --pin; `cosmic release help show` lists the options; usage: cosmic release [list", "--pin", "f" },
       { "pin: an empty file name; usage: cosmic release pin [options] <file>|-", "pin", "" },
       { "-o takes a file the verified binary is written to, not -", "get", "-o", "-" },
       { "launcher writes its pin beside it, as <file>.pin, so it takes a file, not -", "launcher", "-" },

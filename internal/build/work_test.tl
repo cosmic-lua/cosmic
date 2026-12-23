@@ -173,6 +173,30 @@ local function test_a_commit_is_in_the_file_while_its_run_goes_on(tmp: string)
   assert(#rows == 1 and assert(rows[1]):text(1) == "committed", tostring(#rows))
 end
 
+--- A run whose commit fails, or whose transaction SQLite ended itself, is over with nothing kept, and its handle takes
+--- the next transaction: `cosmic test` writes there what the run's failures disprove.
+local function test_a_transaction_that_ended_badly_leaves_a_handle_that_begins_another(tmp: string)
+  local handle = assert(work.open(tmp))
+  assert(work.commit(handle))
+  local db = handle.db
+  assert(db:exec("PRAGMA foreign_keys = ON"))
+  assert(db:exec("CREATE TEMP TABLE whole (id INTEGER PRIMARY KEY)"))
+  assert(db:exec("CREATE TEMP TABLE part (id INTEGER REFERENCES whole (id) DEFERRABLE INITIALLY DEFERRED)"))
+  assert(work.begin(handle))
+  assert(db:exec("INSERT INTO part (id) VALUES (1)"))
+  local committed, why = work.commit(handle)
+  assert(not committed and why:find("FOREIGN KEY", 1, true) ~= nil, why)
+  assert(work.begin(handle))
+  assert(db:exec("INSERT INTO whole (id) VALUES (1)"))
+  local ended, _ = db:exec("INSERT OR ROLLBACK INTO whole (id) VALUES (1)")
+  assert(not ended and not db:in_transaction())
+  assert(work.rollback(handle))
+  assert(work.begin(handle))
+  local rows = assert(db:rows("SELECT (SELECT count(*) FROM whole) + (SELECT count(*) FROM part)"))
+  assert(assert(rows[1]):integer(1) == 0)
+  assert(work.close(handle))
+end
+
 --- An open that waits for no run returns at once, with no handle, while
 --- another run holds the write lock, and opens the database once it is
 --- free.

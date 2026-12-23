@@ -65,6 +65,7 @@ local Diff = require("cosmic.diff")
 local Doc = require("cosmic.doc")
 local flow = require("internal.build.flow")
 local laid = require("internal.build.fix.laid")
+local Landed = require("internal.build.landed")
 local FixRead = require("internal.build.fix.read")
 local ReadMemo = require("internal.build.fix.read_memo")
 local ReadFan = require("internal.build.fix.read_fan")
@@ -134,6 +135,8 @@ local record fix
     --- Whether the run failed before the Teal: then its memos drop nothing they did not use, as a run that fails keeps
     --- what a later run may still ask.
     failed: boolean
+    --- What main's checks passed ([`Landed.at`]), asked in a run over the whole of cosmic's own tree; nil asks nothing.
+    landed?: function(): Landed?
   end
 
   --- What [`fix.read_teal`] found.
@@ -1381,6 +1384,10 @@ local record Fix
   mut read_salt?: string
   mut ready?: {string: {near.Candidate}}
 
+  --- What main's checks passed, and whether it was looked for ([`landed_of`]).
+  mut landed?: Landed
+  mut landed_asked?: boolean
+
   -- The build's refusal ([`find_unbuilt`]).
   mut unbuilt?: string
   -- The files that build refused ([`rebuild.refused`]), as it left them.
@@ -1458,7 +1465,11 @@ local function choose_files(ctx: Fix): integer?
   local paths = assert(ctx.paths)
   -- A run of `--changed` starts from the whole tree, which it narrows.
   local covered: {string} = paths
-  if ctx.changes_only == true then covered = {} end
+  -- The root named (`cosmic check .`) is the whole tree, its files named as a run that names nothing names them: what is
+  -- kept of a file by its name is one row for both.
+  if ctx.changes_only == true or (#paths == 1 and Fs.absolute(paths[1]) == Fs.absolute(root)) then
+    covered = {}
+  end
   local standing, standing_trouble = tree.standing(root)
   if standing == nil then
     log:complain(standing_trouble)
@@ -1539,6 +1550,15 @@ local function check_templates(ctx: Fix)
       end
     end
   end
+end
+
+--- What main's checks passed of the run's tree ([`Landed.at`]), found once.
+local function landed_of(ctx: Fix): Landed?
+  if ctx.landed_asked ~= true then
+    ctx.landed_asked = true
+    ctx.landed = Landed.at(assert(ctx.root))
+  end
+  return ctx.landed
 end
 
 --- Lays out and checks the C files, then lays out the YAML.
@@ -1625,7 +1645,9 @@ local function lay_out_c(ctx: Fix)
   end
   -- Every variant's dump is made under the core's warnings, so a warning only macOS's or aarch64's branch of a file makes
   -- fails here and not first in that leg's CI.
-  local outcomes = c_check.check(root, compiled, nil, nil, memo, analyze, true)
+  local outcomes = c_check.check(root, compiled, nil, nil, memo, analyze, true, function(): Landed?
+    return if ctx.standing ~= nil and assert(ctx.standing).own then landed_of(ctx) else nil end
+  end)
   if memo ~= nil then
     local _, _ = memo:close()
   end
@@ -1771,6 +1793,10 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     end
   end
   if kept ~= nil then
+    local landed = given.landed
+    if landed ~= nil and given.own and picked.whole then
+      local _ = laid.settle(kept, pairs_of, landed)
+    end
     local _ = laid.fan(kept, pairs_of)
   end
   -- What was read off each file is kept too, by its path and text, so a file laid out as it stands is not parsed again.
@@ -1886,6 +1912,9 @@ local function lay_out_teal(ctx: Fix)
   local read = fix.read_teal({
     root = assert(ctx.root), files = assert(ctx.files), picked = assert(ctx.picked), checking = ctx.checking == true,
     own = ctx.standing ~= nil and assert(ctx.standing).own, failed = #assert(ctx.failures) > 0,
+    landed = function(): Landed?
+      return landed_of(ctx)
+    end,
   })
   local failures = copied(assert(ctx.failures))
   for _, line in ipairs(read.failures) do

@@ -9,6 +9,7 @@ local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local silent_fixture = require("internal.build.silent_fixture")
 local sys = require("cosmic.sys")
 
 --- Each listener here is on the worker's own loopback; ::1 fails at
@@ -17,35 +18,7 @@ local sys = require("cosmic.sys")
 --- second address of it, at the same port as one at 127.0.0.1.
 Test.policy{ loopback = { "127.0.0.1", "127.0.0.2" } }
 
---- Closes what `held` holds.
-local function close_all(held: {function()})
-  for _, close in ipairs(held) do
-    close()
-  end
-end
-
---- A listener at 127.0.0.1 whose backlog is full, no one accepting, so
---- that a connection to it gets no reply, as Linux leaves one; `held`
---- gets the closers of what it opened. Skips where the kernel resets
---- such a connection instead (macOS).
-local function silent_or_skip(held: mut {function()}): Net.Address
-  if assert(sys.uname()).sysname ~= "Linux" then
-    Test.skip("only Linux leaves a connection past a full backlog unanswered")
-  end
-  local server = assert(Net.listen(Net.tcp("127.0.0.1", 0), { backlog = 1 }))
-  held[#held + 1] = function() assert(server:close()) end
-  for _ = 1, 16 do
-    local conn, why = Net.connect(server.address, { timeout_ns = Clock.ms(50) })
-    if conn == nil then
-      if why.message:find(Poll.TIMEOUT, 1, true) ~= nil then return server.address end
-      break
-    end
-    held[#held + 1] = function() local _, _ = conn:close() end
-  end
-  close_all(held)
-  Test.skip("this kernel answers a connection past a full backlog (tcp_abort_on_overflow, say)")
-  return server.address
-end
+local close_all, silent_or_skip = silent_fixture.close_all, silent_fixture.silent_or_skip
 
 --- An address that does not answer costs one attempt delay, not the
 --- timeout: the next address is started beside it and wins.
@@ -68,7 +41,9 @@ local function test_an_address_that_does_not_answer_costs_one_attempt_delay()
 end
 
 --- An address that refuses starts the next at once, without waiting
---- out the attempt delay.
+--- out the attempt delay of 2 seconds. A second is no fault of the
+--- dial's: macOS now and then drops a loopback packet under load, and
+--- sends it again that much later.
 local function test_a_refused_address_starts_the_next_at_once()
   local live <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
   local port = assert(live.address.port)
@@ -77,7 +52,7 @@ local function test_a_refused_address_starts_the_next_at_once()
     addresses = { "::1", "127.0.0.1" }, attempt_delay_ns = Clock.seconds(2), timeout_ns = Clock.seconds(20) }))
   assert(conn:close())
   local took = Clock.monotonic_ns() - began
-  assert(took < Clock.seconds(1), "the dial waited " .. tostring(took // Clock.ms(1)) .. " ms")
+  assert(took < Clock.ms(1500), "the dial waited " .. tostring(took // Clock.ms(1)) .. " ms")
   local accepted <close> = assert(live:accept())
   assert(accepted:close())
 end
@@ -128,7 +103,7 @@ local function test_a_dial_times_out_or_is_interrupted()
   local conn, why = Net.dial("127.0.0.1", port, { timeout_ns = Clock.ms(100) })
   assert(conn == nil and why.kind == "timeout", tostring(why))
   assert(why.message == "127.0.0.1:" .. tostring(port) .. ": " .. Poll.TIMEOUT, why.message)
-  assert(Clock.monotonic_ns() - began >= Clock.ms(100), "it failed before its time ran out")
+  assert(Clock.monotonic_ns() - began == Clock.ms(100), "it failed at another time than its own")
   local guard = assert(Signal.guard())
   assert(sys.kill(sys.getpid(), sys.SIGINT))
   local late, interrupted = Net.dial("127.0.0.1", port)
@@ -231,7 +206,7 @@ local function test_connect_ns_bounds_the_race()
   local began = Clock.monotonic_ns()
   local conn, why = Net.dial("127.0.0.1", port, { timeout_ns = Clock.seconds(30), connect_ns = Clock.ms(100) })
   assert(conn == nil and why.kind == "timeout", tostring(why))
-  assert(Clock.monotonic_ns() - began < Clock.seconds(10), "connect_ns did not bound the race")
+  assert(Clock.monotonic_ns() - began == Clock.ms(100), "connect_ns did not bound the race")
   close_all(held)
 end
 
@@ -275,5 +250,5 @@ local function test_silent_addresses_hold_a_bounded_number_of_sockets()
   end)
   close_all(held)
   assert(most >= 8 and most <= 10, tostring(most) .. " descriptors held by one dial")
-  assert(took >= Clock.seconds(2), "an attempt was given up before its time")
+  assert(took >= Clock.seconds(2) and took < Clock.seconds(3), "an attempt was not given up at its time: " .. tostring(took))
 end

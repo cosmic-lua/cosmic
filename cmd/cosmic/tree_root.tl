@@ -107,7 +107,7 @@ function tree_root.move(argv: {string},
       local name = word
       if argv[1] == "test" then name = word:match("^(.-):[^:/]*$") or word end
       local takes = kind == "all" or (kind == "rest" and seen > 1)
-      -- `todos`' first word names its command, which is no path.
+      -- `todos`' first word names its command, which is no path; a line that names none takes no word.
       if not takes and kind == "named" and not (argv[1] == "todos" and seen == 1) then
         local there_status, _ = Fs.status(name)
         local there = there_status ~= nil and there_status.exists

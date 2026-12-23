@@ -91,8 +91,7 @@ local function of_file(path: string, command: string, out: string?, started: int
   end
   local bytes, read_trouble = Flags.read(path)
   if bytes == nil then
-    local near = Flags.nearest(path, { "list", "licenses", "cyclonedx" })
-    return fail(tostring(read_trouble) .. (if near[1] ~= nil then "; did you mean " .. near[1] .. "?" else "" end))
+    return fail(tostring(read_trouble) .. Flags.meant(path, { "list", "licenses", "cyclonedx" }))
   end
   local split, trouble = artifact.split(bytes)
   if split == nil then return fail(path .. ": " .. trouble) end

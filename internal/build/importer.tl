@@ -101,6 +101,9 @@ local record importer
     --- wrote, 0 for an unchecked one.
     mut fact_wraps: integer
     mut parameter_checks: integer
+    --- The modules a checked compile wrote no checks in, by path ([`Wanted`]): nil where every module has them, as in
+    --- one that writes none.
+    mut unchecked?: {string:boolean}
     --- How many of those `cached` came from the compiles every
     --- checkout shares ([`Shared`]) rather than this one's own.
     mut shared: integer
@@ -138,6 +141,17 @@ local record importer
     mut refused: boolean
     tell?: function(string)
     patience_ns?: integer
+  end
+
+  --- Which of `modules`, every module of the tree staged in `db`, a checked compile writes its checks in, by path: the
+  --- others are compiled as an unchecked compile does, so they stand on what one made before, unless this checkout holds
+  --- them compiled with checks already. Nil for every module, with why where the caller cannot say, which stops the compile.
+  type Wanted = function(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
+
+  --- What a checked compile is told: the compiler that writes no checks, and which modules want them.
+  record Checked
+    plain_tool: string
+    wanted?: Wanted
   end
 
   --- The first module a compile over a tree refused for what it holds, which the compile goes on past: its file, what
@@ -983,7 +997,6 @@ end
 --- The statements one compile pass runs, prepared once each.
 local record Cache
   run: integer
-  tool: string
   look: Sqlite.Statement
   touch: Sqlite.Statement
   put: Sqlite.Statement
@@ -993,7 +1006,7 @@ local record Cache
   mut checks: integer
 end
 
-local function prepare_cache(handle: work.Handle, tool: string): Cache?, string
+local function prepare_cache(handle: work.Handle): Cache?, string
   local db = handle.db
   -- A compile internal.build.syntax_contracts refused, kept anyway by an unjudged run,
   -- is marked seen -1 and never reused: the next run compiles and
@@ -1032,7 +1045,7 @@ local function prepare_cache(handle: work.Handle, tool: string): Cache?, string
     put:close()
     return nil, tostring(plan_trouble)
   end
-  return { run = handle.run, tool = tool, look = look, touch = touch,
+  return { run = handle.run, look = look, touch = touch,
     put = put, plan = plan, wraps = 0, checks = 0 }, ""
 end
 
@@ -1075,13 +1088,13 @@ local function cached_stands(cache: Cache, key: string): boolean, string
   return true, ""
 end
 
---- Puts one compile in the cache under its key, and the module in
+--- Puts one compile, made by `tool`, in the cache under its key, and the module in
 --- this run's plan. A `refused` compile is kept for this run alone.
-local function remember(cache: Cache, path: string, key: string, ordinal: integer,
+local function remember(cache: Cache, tool: string, path: string, key: string, ordinal: integer,
                         lua: string?, bytecode: string?,
                         refused: boolean, fact_wraps: integer, parameter_checks: integer): boolean, string
   if lua ~= nil and bytecode ~= nil then
-    local kept, put_trouble = cache.put:run({ key, cache.tool, lua, Sqlite.blob(bytecode),
+    local kept, put_trouble = cache.put:run({ key, tool, lua, Sqlite.blob(bytecode),
       if refused then -1 else cache.run end, fact_wraps, parameter_checks })
     if not kept then
       return false, tostring(put_trouble)
@@ -1230,8 +1243,13 @@ end
 local record Compiling
   handle: work.Handle
   tool: string
+  --- The compiler that writes no checks: `tool` itself in a run that writes none.
+  plain_tool: string
   shared?: importer.Shared
   checks: boolean
+  --- The modules a run that writes checks (`checks`) compiles without them, by path, each under a key of the compiler
+  --- that writes none ([`importer.Checked`]).
+  mut unchecked: {string:boolean}
   --- Whether the compiles are judged: the opposite of the caller's `unjudged`.
   judged: boolean
   outcome?: importer.Outcome
@@ -1519,6 +1537,7 @@ local function fan_out(c: Compiling, shared: importer.Shared)
   if fan == nil then return end
   local order, keys, held_out, standing, reading = c.order, c.keys, c.held_out, c.standing, c.reading
   local failed, needed, handle, checks, judged = c.failed, c.needed, c.handle, c.checks, c.judged
+  local unchecked = c.unchecked
   local due: mut {Module} = {}
   local by_path: mut {string:Module} = {}
   for _, m in ipairs(order) do
@@ -1653,7 +1672,8 @@ local function fan_out(c: Compiling, shared: importer.Shared)
           return nil
         end
         -- No hints: what a copy is refused it does not keep, and the build says it with them.
-        local made, make_trouble = require("internal.build.pipeline").generate(m, made_built, checks, judged)
+        local made, make_trouble = require("internal.build.pipeline").generate(m, made_built,
+          checks and unchecked[m.path] ~= true, judged)
         -- A copy lowers the modules its own require, most of them another copy's to compile, which nothing here
         -- would retire: it forgets each but those it has yet to compile, and holds what the build does alone.
         require("internal.build.pipeline").forget(made_built, rest)
@@ -1836,7 +1856,8 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
       made_generated = { lua = taken.lua, bytecode = taken.bytecode, references = taken.references, refused = false,
         fact_wraps = taken.fact_wraps, parameter_checks = taken.parameter_checks, stale = taken.stale }
     else
-      made_generated, generate_trouble = require("internal.build.pipeline").generate(m, assert(reading.built), checks, judged, hints)
+      made_generated, generate_trouble = require("internal.build.pipeline").generate(m, assert(reading.built),
+        checks and c.unchecked[m.path] ~= true, judged, hints)
       -- The build has lowered what `m` requires, most of which stands and is never written here, so nothing else would
       -- let go of its syntax: a few modules that reach the whole tree would hold it all.
       require("internal.build.pipeline").forget(assert(reading.built), c.awaited)
@@ -1884,7 +1905,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
     m.lua = lua
     result.fact_wraps = result.fact_wraps + fact_wraps
     result.parameter_checks = result.parameter_checks + parameter_checks
-    local kept, keep_trouble = remember(cache, m.path, key, ordinal, lua,
+    local kept, keep_trouble = remember(cache, if c.unchecked[m.path] == true then c.plain_tool else c.tool end, m.path, key, ordinal, lua,
       bytecode, refused, fact_wraps, parameter_checks)
     if not kept then
       return false, m.file .. ": " .. keep_trouble
@@ -1927,7 +1948,7 @@ local function compile_all(c: Compiling): boolean, string
   if not forgotten then
     return false, forget_trouble
   end
-  local cache, prepare_trouble = prepare_cache(handle, c.tool)
+  local cache, prepare_trouble = prepare_cache(handle)
   if cache == nil then
     return false, prepare_trouble
   end
@@ -1979,9 +2000,9 @@ local function compile_all(c: Compiling): boolean, string
 
   finish_all(c, cache)
   local pruned, prune_trouble = db:run(
-    "DELETE FROM compiled WHERE tool <> ?1 OR (seen >= 0 AND seen < ?2)" ..
+    "DELETE FROM compiled WHERE tool NOT IN (?1, ?3) OR (seen >= 0 AND seen < ?2)" ..
       (if c.judged then " OR seen < 0" else "" end),
-    { text(c.tool), { integer = handle.run - kept_runs - refresh_after } })
+    { text(c.tool), { integer = handle.run - kept_runs - refresh_after }, text(c.plain_tool) })
   if not pruned then
     return false, tostring(prune_trouble)
   end
@@ -2004,12 +2025,41 @@ local function close_hints(hinting: Hinting)
   end
 end
 
+--- Plans each module of `c`'s order that is not `wanted` under its key of `plain`, the compiler that writes no checks,
+--- but for one that already stands here with its checks: the projection of a tree compiled whole with them is kept,
+--- until an unchecked run prunes its rows.
+local function leave_unchecked(c: Compiling, wanted: {string:boolean}, plain: {string:plans.Keys}): boolean, string
+  local cache, trouble = prepare_cache(c.handle)
+  if cache == nil then return false, trouble end
+  local keys: mut {string:plans.Keys} = {}
+  local unchecked: mut {string:boolean} = {}
+  for _, m in ipairs(c.order) do
+    local checked = assert(c.keys[m.path], "every module of the order was keyed")
+    keys[m.path] = checked
+    if wanted[m.path] ~= true then
+      local stands, look_trouble = cached_stands(cache, checked.key)
+      if not stands then
+        if look_trouble ~= "" then
+          finish_cache(cache)
+          return false, look_trouble
+        end
+        unchecked[m.path] = true
+        keys[m.path] = assert(plain[m.path], "every module of the order was keyed")
+      end
+    end
+  end
+  finish_cache(cache)
+  c.keys, c.unchecked = keys, unchecked
+  c.result.unchecked = unchecked
+  return true, ""
+end
+
 --- Plans and compiles an already derived tree. Only the entry points
 --- below own the shared cache; every failure here returns through them.
 local function compile_derived(handle: work.Handle, tool: string,
                                parses: importer.Parses,
                                unjudged: boolean?, shared: importer.Shared?,
-                               checks: boolean, target: string?,
+                               checks: importer.Checked?, target: string?,
                                broken: {derivation.Broken}?, outcome: importer.Outcome?): importer.Result?, string
   local standing = work.standing(handle)
   local modules, trouble = plans.collect(handle.db)
@@ -2029,7 +2079,8 @@ local function compile_derived(handle: work.Handle, tool: string,
   local left: mut {string} = {}
   local hinting: Hinting = {}
   local c: Compiling = {
-    handle = handle, tool = tool, shared = shared, checks = checks, judged = unjudged ~= true, outcome = outcome,
+    handle = handle, tool = tool, plain_tool = if checks ~= nil then checks.plain_tool else tool end,
+    shared = shared, checks = checks ~= nil, unchecked = {}, judged = unjudged ~= true, outcome = outcome,
     standing = standing, needed = nil, failed = {}, left = left, lenient = lenient, refusals = refusals,
     own_refused = own_refused, roots_of = {}, roots_by_file = roots_by_file, mended = {}, tell = tell,
     patience = patience, noted = {}, held_out = {}, order = {}, keys = {},
@@ -2100,6 +2151,18 @@ local function compile_derived(handle: work.Handle, tool: string,
     return nil, keys_trouble
   end
   c.keys = keys
+  local wanted: {string:boolean}? = nil
+  if checks ~= nil and checks.wanted ~= nil then
+    local asked, wanted_trouble = checks.wanted(handle.db, modules)
+    if wanted_trouble ~= "" then return nil, wanted_trouble end
+    wanted = asked
+  end
+  if wanted ~= nil then
+    local plain, plain_trouble = plans.dependency_keys(handle.db, modules, c.plain_tool)
+    if plain == nil then return nil, plain_trouble end
+    local planned, plan_trouble = leave_unchecked(c, wanted, plain)
+    if not planned then return nil, plan_trouble end
+  end
   local made, compile_trouble = compile_all(c)
   close_hints(hinting)
   if not made then
@@ -2120,7 +2183,7 @@ local type Choose = function(identities.Identities): string?, string
 local function prepare_compile(handle: work.Handle, tool: string,
                                unjudged: boolean?, shared: importer.Shared?,
                                choose: Choose?,
-                               checks: boolean, target: string?,
+                               checks: importer.Checked?, target: string?,
                                outcome: importer.Outcome?): importer.Result?, string
   local broken: {derivation.Broken} = {}
   local parses, derive_trouble = importer.derive(handle, shared, broken, outcome) -- checked: not_assignable
@@ -2150,9 +2213,9 @@ end
 local function consuming_compile(handle: work.Handle, tool: string,
                                  unjudged: boolean?, shared: importer.Shared?,
                                  choose?: function(identities.Identities): string?, string,
-                                 checks?: boolean, target?: string,
+                                 checks?: importer.Checked, target?: string,
                                  outcome?: importer.Outcome): importer.Result?, string
-  local result, trouble = prepare_compile(handle, tool, unjudged, shared, choose, checks == true, target, outcome)
+  local result, trouble = prepare_compile(handle, tool, unjudged, shared, choose, checks, target, outcome)
   if shared ~= nil then shared.finish() end
   if result == nil then return nil, trouble end
   if shared ~= nil then result.statics = shared.statics end
@@ -2246,16 +2309,19 @@ end
 ---   kind: each read of a place a test narrowed is wrapped in a call of `__fact` ([`lang.fact_wraps`]), and each function
 ---   with typed parameters checks them ([`lang.boundary_checks`]). It keys every
 ---   compile by [`importer.checked_tool`], so no cache shares an entry between the two.
+--- @param wanted with `checks`, what says which modules need them; every module has them without it
 function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
                           shared?: importer.Shared, checks?: boolean, again?: boolean,
-                          outcome?: importer.Outcome): importer.Result?, string
+                          outcome?: importer.Outcome, wanted?: importer.Wanted): importer.Result?, string
   -- What it is made by is the code that reads: the checker and the readers.
   tool = require("internal.build.code_identity").coded(tool)
+  local checked: importer.Checked? = nil
   if checks == true then
+    checked = { plain_tool = tool, wanted = wanted }
     tool = importer.checked_tool(tool, true)
   end
-  if again ~= true then
-    return consuming_compile(handle, tool, unjudged, shared, nil, checks, nil, outcome)
+  if again ~= true or wanted ~= nil then
+    return consuming_compile(handle, tool, unjudged, shared, nil, checked, nil, outcome)
   end
   -- The caller built this tree already, in this process, and asks for that
   -- build where nothing it stands on has moved.
@@ -2274,7 +2340,7 @@ function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
     }
     return again_result, ""
   end
-  local result, trouble = consuming_compile(handle, tool, unjudged, shared, nil, checks, nil, outcome)
+  local result, trouble = consuming_compile(handle, tool, unjudged, shared, nil, checked, nil, outcome)
   kept.standing = nil
   if result == nil then return nil, trouble end
   local state = tree_state(handle.db)
@@ -2302,7 +2368,7 @@ end
 -- stops a file run whatever the file reaches.
 function importer.compile_for(handle: work.Handle, tool: string, target: string,
                               shared?: importer.Shared, outcome?: importer.Outcome): importer.Result?, string
-  return consuming_compile(handle, require("internal.build.code_identity").coded(tool), false, shared, nil, false, target, outcome)
+  return consuming_compile(handle, require("internal.build.code_identity").coded(tool), false, shared, nil, nil, target, outcome)
 end
 
 --- Compiles a self-build after deriving its sources and recording its
@@ -2315,7 +2381,7 @@ end
 function importer.compile_tree(handle: work.Handle, choose: function(identities.Identities): string?, string,
                                unjudged: boolean, shared?: importer.Shared,
                                outcome?: importer.Outcome): importer.Result?, string
-  return consuming_compile(handle, "", unjudged, shared, choose, false, nil, outcome)
+  return consuming_compile(handle, "", unjudged, shared, choose, nil, nil, outcome)
 end
 
 return importer

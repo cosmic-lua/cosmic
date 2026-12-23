@@ -232,7 +232,7 @@ local function client(resource: string, opened: mut {integer}, tamper?: function
 end
 
 local function test_a_client_signs_in_refreshes_and_steps_up()
-  local _time <close> = Testing.hold()
+  local time <close> = Testing.hold()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
@@ -247,6 +247,8 @@ local function test_a_client_signs_in_refreshes_and_steps_up()
     -- The first call is refused 401; the client signs in for the scope the challenge names, and calls again.
     local said = assert(session:call("read", {}))
     assert(assert(said.content[1]).text == "read for ada")
+    -- The connection that sends nothing holds the listener for 5 s.
+    assert(time:passed() == Clock.seconds(5), tostring(time:passed()))
     assert(opened[1] == 1 and seen.signins == 1)
     -- A tool that needs more: 403, and a sign-in for what the token held and what the tool needs.
     local wrote = assert(session:call("write", {}))

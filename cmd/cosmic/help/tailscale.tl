@@ -196,7 +196,7 @@ local socket: Flags.Option = { value = "path", about = "the daemon's socket, whe
 local json: Flags.Option = { about = "the reply as JSON" }
 
 local command: Flags.Command = {
-  about = "this machine's Tailscale; a proxy into a tailnet",
+  about = "this machine's Tailscale, or a tailnet proxy",
   usage = "<browse|cert|connect|file|forward|ping|proxy|run|status|whois> ...",
   examples = {
     { line = "status", about = "this node and its peers" },

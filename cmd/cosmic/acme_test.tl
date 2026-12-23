@@ -129,6 +129,15 @@ local function test_key_refuses_a_file_that_is_there_and_options_it_does_not_tak
   assert(world.files["account.pem"] == "kept", "the file there is left as it was")
 end
 
+local function test_issue_keeps_the_permissions_of_a_chain_it_replaces(tmp: string)
+  local world = keyed()
+  local out = tmp .. "/chain.pem"
+  assert(Fs.write(out, "old", 0x180))
+  local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
+    "--webroot", "/var/www", "--agree-tos", "-o", out, "example.com" })
+  assert(ran.code == 0 and world.modes[out] == 0x180, ran.err)
+end
+
 local function test_issue_answers_http_01_from_the_webroot_and_writes_the_chain()
   local world = keyed()
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
