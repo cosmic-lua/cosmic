@@ -1,4 +1,4 @@
---- Tests of [`lang.ast`]: the kind of each record of the syntax tree is an enum of its own, which tells the members of
+--- Tests of [`lang.ast`]: the kind of each record of the syntax tree is a string literal of its own, which tells the members of
 --- [`Ast.Node`] apart, and [`Ast.Kind`], which the tables [`Ast.fields`] and [`Ast.depths`] are keyed by, lists exactly
 --- those values. The records are read from the source of lang/ast.tl as [`lang.parser`] gives them, since a type is
 --- erased at run time.
