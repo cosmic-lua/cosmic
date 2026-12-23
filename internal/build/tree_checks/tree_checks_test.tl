@@ -435,6 +435,8 @@ local function test_which_signatures_answer_words()
       "type F = function(a: string): string?, string",
       "function T.f(): (true) | (false, string)",
       "function T.f(): (true) | (nil, string?)",
+      "f: (function(): boolean, string)?",
+      "mut f?: (function(a: string): string?, string)?",
   }) do
     assert(tree_failures.words(signature), signature)
   end
@@ -445,6 +447,8 @@ local function test_which_signatures_answer_words()
       "function T.f(a: string): string?, string, integer",
       "function T.f(a: string): (string, Failure?)",
       "function T.f(a: function(): boolean, string): {string}",
+      "f: (function(): (true) | (nil, Failure))?",
+      "f: (string)?",
       "record T",
       "f: string?",
   }) do
