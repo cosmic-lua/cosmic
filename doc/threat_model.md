@@ -87,9 +87,9 @@ parts of a policy that a running process can take on. `cosmic run` and
   owns: Landlock has no right for these.
 - **a cap holds a name, not a file.** `at_most` holds back a part of a
   granted directory, and needs `isolate` file. the start refuses a
-  second name of a capped file where it finds one. it cannot look in a
-  directory it may not read, or behind some overlay, FUSE and network
-  mounts (the `TODO:`s in [`cosmic/sandbox/policy.tl`]).
+  second name of a capped file where it finds one, and where a directory
+  it may not read can hold one. it cannot look behind some overlay, FUSE
+  and network mounts (the `TODO:`s in [`cosmic/sandbox/policy.tl`]).
 - **`jit` is not a boundary.** without it, a program can still run bytes
   it wrote, through a memfd mapped twice. it gains no path, system call
   or host by that.

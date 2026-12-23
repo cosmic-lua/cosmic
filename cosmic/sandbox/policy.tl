@@ -2035,11 +2035,12 @@ local record LinkedName
 end
 
 --- A directory [`names_beneath`] could not read, the file system it is on
---- as a name's is, and whether this process may still reach what it holds
---- by name, or may make it readable, being its owner.
+--- and its place there, as a name's are, and whether this process may still
+--- reach what it holds by name, or may make it readable, being its owner.
 local record Unread
   path: string
   on: string
+  place: string
   open: boolean
 end
 
@@ -2113,6 +2114,16 @@ end
 --- known (macOS).
 local function names_beneath(root: string, mount: Mount?, skip: {string:{string:boolean}}): LinkedNames
   local out: LinkedNames = { names = {}, unread = {} }
+  local function place_on(path: string, on: string): string
+    local place = path
+    if mount ~= nil then
+      place = joined(mount.root, tail_of(path, mount.point))
+    elseif place:sub(1, 21) == "/System/Volumes/Data/" then
+      -- macOS shows its data volume's directories at / too.
+      place = place:sub(21)
+    end
+    return on .. " " .. place
+  end
   local function unread(dir: string, errno: integer)
     if errno == sys.ENOENT or errno == sys.ENOTDIR then return end
     local st, _, st_errno = sys.lstat(dir)
@@ -2123,19 +2134,14 @@ local function names_beneath(root: string, mount: Mount?, skip: {string:{string:
     local enters, _ = sys.access(dir, sys.X_OK)
     local on = if mount ~= nil then mount.dev elseif st ~= nil then tostring(st.dev) else "" end
     local open = (errno ~= sys.EACCES and errno ~= sys.EPERM) or enters or (st ~= nil and st.uid == sys.geteuid())
-    out.unread[#out.unread + 1] = { path = dir, on = on, open = open }
+    local place = place_on(dir, on)
+    out.unread[#out.unread + 1] = { path = dir, on = on, place = place, open = open }
   end
   local function seen(path: string, file: sys.LinkedName)
-    local place = path
-    if mount ~= nil then
-      place = joined(mount.root, tail_of(path, mount.point))
-    elseif place:sub(1, 21) == "/System/Volumes/Data/" then
-      -- macOS shows its data volume's directories at / too.
-      place = place:sub(21)
-    end
     local on = if mount ~= nil then mount.dev else tostring(file.dev) end
     local key = tostring(file.dev) .. ":" .. tostring(file.ino)
-    out.names[#out.names + 1] = { path = path, key = key, nlink = file.nlink, on = on, place = on .. " " .. place }
+    local place = place_on(path, on)
+    out.names[#out.names + 1] = { path = path, key = key, nlink = file.nlink, on = on, place = place }
   end
   local pending: mut {string} = { root }
   while #pending > 0 do
@@ -2277,6 +2283,7 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
     end
     for _, dir in ipairs(found.unread) do
       shut_on[dir.on] = shut_on[dir.on] or dir.path
+      if within(dir.path, root) then places[dir.place] = true end
     end
   end
   local under_caps = mounts_beneath(held, mounts)
@@ -2331,16 +2338,25 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
             "two a copy, cap " .. name.path .. " too, or give the grant no w"
         end
         -- Whether this process may enter the capped directory or not, a file there may have this name too.
-        if shut_on[name.on] ~= nil then
+        -- One in a place a cap holds is no other name.
+        if shut_on[name.on] ~= nil and places[name.place] == nil then
           loose[#loose + 1] = { name = name, grant = grant.path }
         end
       end
       for _, dir in ipairs(found.unread) do
         local first = outside[dir.on]
-        if dir.open and first ~= nil then
+        -- One in a place a cap holds is held there.
+        local reached = dir.open and places[dir.place] == nil
+        if reached and first ~= nil then
           return "grant \"" .. grant.path .. "\" holds " .. dir.path .. ", which cannot be read, and " ..
             first.path .. ", which a cap holds with fewer letters, has another name that may lie there: a cap " ..
             "meets a grant by name, not by file; make the directory readable, or the capped file a copy"
+        end
+        local shut = shut_on[dir.on]
+        if reached and shut ~= nil then
+          return "grant \"" .. grant.path .. "\" holds " .. dir.path .. ", and a cap holds " .. shut ..
+            ": neither can be read, and a file in both may be written by its name in the first: a cap meets a grant " ..
+            "by name, not by file; make one of the two readable, or give the grant no w"
         end
       end
       return nil

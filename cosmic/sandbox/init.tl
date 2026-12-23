@@ -311,11 +311,13 @@ end
 --- same reason a grant that writes may reach no other name of a file a cap
 --- holds (a hard link), nor, where a directory a cap holds cannot be read,
 --- a file on its file system with a name that is not found, which may lie
---- there. On Linux a grant that gives more than a cap may
---- also reach no other mount that shows what the cap holds. Every file
---- beneath the caps is read by its stat, and, where one has a name outside
---- them, every file beneath the grants that write. A relative path is named
---- under `base`, or this process's working directory.
+--- there, or a directory there that cannot be read either but can be
+--- entered. On Linux a grant that gives more than a cap may also reach no
+--- other mount that shows what the cap holds. Every file beneath the caps
+--- is read by its stat, and, where one has a name outside them or a
+--- directory there cannot be read, every file beneath the grants that
+--- write. A relative path is named under `base`, or this process's working
+--- directory.
 ---
 ---     local merged = assert(Sandbox.union({ grants = { { path = "/", letters = "r" }, { at_most = "/", letters = "r" } } }))
 ---     print(Sandbox.caps_unreached(merged)) -- nil
