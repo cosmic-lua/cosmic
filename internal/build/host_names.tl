@@ -293,9 +293,8 @@ end
 -- `loopback`: a grant says what a test may do, not what it cannot do without.
 -- Many modules that grant the call "nest", or hold the profile "proc", have
 -- tests that run where the host gives neither (macOS among them), and a
--- requirement binds the whole module, so one inferred would make them n/a
--- there. A test that alone needs a name ends itself with [`Test.skip`],
--- naming it.
+-- requirement binds the whole module, so one inferred would keep them from
+-- running there. A test that alone needs a name goes in a module of its own.
 
 --- Whether `path` is /proc or beneath it, which a grant may name as a
 --- directory.
