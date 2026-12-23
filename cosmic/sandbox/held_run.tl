@@ -381,7 +381,7 @@ end
 --- copying of its output once it has ended, gives a Failure of kind "cancelled", and stays the guard's to tell. It is
 --- for a run with no terminal, whose relay passes each signal on.
 function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay.Questions,
-    caller?: Signal.Guard): (Child.Result) | (nil, Failure)
+                     caller?: Signal.Guard): (Child.Result) | (nil, Failure)
   if start.stdin ~= nil or start.stdout ~= nil or start.stderr ~= nil or start.input ~= nil then
     return nil, Failure.new("held run: start: the program's standard streams are this process's, so its options name none")
   end
