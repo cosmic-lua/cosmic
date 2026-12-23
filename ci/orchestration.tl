@@ -2289,9 +2289,9 @@ local function phase_fixtures(p: PlatformContext): integer
   if s ~= 0 then return s end
   -- The fixed-point regression is the slowest fixture on every leg
   -- (`fixed_point_test_timeout_ns` says why), and what it checks, that the compiler compiles itself to
-  -- itself, is the same on every platform. So no gating run runs it (ci.yml sets
-  -- COSMIC_CI_FIXED_POINT=skip); main's Sunday scheduled run, and a
-  -- dispatch with ci.yml's `fixed_point` input, run it on every leg.
+  -- itself, is the same on every platform. So a train runs it on one leg (its `product` job, which ends minutes
+  -- before its suites), and a pull request does not (ci.yml sets COSMIC_CI_FIXED_POINT=skip); main's Sunday
+  -- scheduled run, and a dispatch with ci.yml's `fixed_point` input, run it on every leg.
   if named("COSMIC_CI_FIXED_POINT") == "skip" then
     local _, _ = Fs.put(Fs.stderr, "fixture: fixed-point-regression: skipped on this leg " ..
         "(COSMIC_CI_FIXED_POINT=skip)\n")
