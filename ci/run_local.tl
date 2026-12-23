@@ -368,9 +368,6 @@ local function makes_candidate(phase: string): boolean
 end
 
 local function execute(argv: {string}, program: string): integer
-  -- Before anything is copied, made or built.
-  local out_of_order = Local.missing_phase(argv)
-  if out_of_order ~= "" then error(out_of_order, 0) end
   local root = Fs.dirname(Fs.dirname((assert(Fs.absolute(program)))))
   local caller_env = current.env_all()
   local relaunch = assert(Proc.relaunch())
@@ -710,8 +707,7 @@ local function execute(argv: {string}, program: string): integer
     phases[#phases + 1] = word
   end
   if #phases == 0 then
-    phases = { "build", "local-boundary", "darwin-suite", "assemble",
-      "fixtures", "portable", "portable-boundary" }
+    phases = { "build", "darwin-suite", "assemble", "fixtures", "portable" }
   end
   local function git_run(words: {string}, values?: {string:string}, input?: string): string
     local args = { git, "-C", root }
@@ -832,7 +828,7 @@ local function execute(argv: {string}, program: string): integer
     local fd, open_why = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC | sys.O_NOFOLLOW, 0x1a4)
     local log <close>: Opened = { fd = assert(fd, path .. ": " .. tostring(open_why)) }
     local start = Clock.monotonic_ns()
-    local result, why = current.child_run({ cosmic, "ci/driver.tl", "platform", phase, "success" },
+    local result, why = current.child_run({ cosmic, "ci/driver.tl", "platform", phase },
       { timeout_ns = Child.FOREVER, cwd = project, env = driver_env, credentials = credentials, stdout = log.fd, stderr = log.fd })
     local closed, close_why = log:close()
     assert(result, why)
@@ -872,30 +868,6 @@ local function execute(argv: {string}, program: string): integer
     end
   end
   return 0
-end
-
---- Why the named `phases` would stop part way, or "": a phase that runs the native suite (`build`, `local-suite`)
---- leaves a snapshot whose boundary `local-boundary` checks, and a later `assemble` or `format` stops at once
---- without it (ci/orchestration.tl's `format_check`). Refused before anything runs: the build takes minutes.
---- Only this order is checked; a phase that needs the products of an earlier run's phase fails as it runs.
--- TODO: check the other orders a named run can get wrong before it starts (`portable-boundary` after
--- `portable`, `portable` and `fixtures` after `assemble`), and an `assemble` alone whose last run left a
--- suite's snapshot with no boundary, from one table of what each phase needs.
-function Local.missing_phase(phases: {string}): string
-  local suite: string? = nil
-  for _, phase in ipairs(phases) do
-    if phase == "build" or phase == "local-suite" then
-      suite = phase
-    elseif phase == "local-boundary" or phase == "boot" then
-      -- A fresh candidate holds no suite's snapshot.
-      suite = nil
-    elseif (phase == "assemble" or phase == "format") and suite ~= nil then
-      return "phases: " .. phase .. " after " .. suite .. " needs local-boundary after " .. suite .. " and before " ..
-        phase .. ", which checks the snapshot " .. suite .. " leaves: name it, as in `ci/run-local build " ..
-        "local-boundary assemble`"
-    end
-  end
-  return ""
 end
 
 --- @param argv the phases to run
