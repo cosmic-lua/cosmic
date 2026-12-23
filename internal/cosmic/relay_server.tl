@@ -26,8 +26,9 @@
 ---    connection to that host and port) passes this step alone: it is no
 ---    literal grant, so step 3's address checks hold as for a name granted.
 ---    No loopback name, and no address of a class those checks refuse, is
----    asked about: a yes would open nothing. A question ends with the
----    connection it is about.
+---    asked about: a yes would open nothing. A question ends when
+---    the program ends its side of the connection it is about, whether or
+---    not it still reads: a close and a half-close look the same here.
 --- 3. A target the spec's `routed` matches is handed to its `route`, which
 ---    the sandbox's starter answers ([`internal.cosmic.relay_route`]): no
 ---    lookup, no upstream, and steps 3 and 4 are its. Any other

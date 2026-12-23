@@ -547,3 +547,34 @@ local function test_a_question_is_cancelled()
     assert(starter:close())
   end)
 end
+
+--- A serving cancelled at any turn of a question ends without a raise that
+--- would end the starter's run.
+local function test_a_serving_that_ends_as_a_question_begins_raises_nothing()
+  for turns = 0, 12 do
+    Poll.run(function()
+      local pair = assert(raw.pair())
+      local starter, relay = assert(pair[1]), assert(pair[2])
+      local serving = Poll.spawn(function()
+        Route.serve(starter:fd(), function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+          return nil, Failure.new("dialled")
+        end, nil, nil, function(_: string, _: integer): Route.Approval?
+          local _, _ = Poll.notifier():wait()
+          return nil
+        end)
+      end)
+      local asking = Poll.spawn(function()
+        local _, _ = Route.approval(relay:fd(), "a.test", 443, Clock.seconds(5))
+      end)
+      for _ = 1, turns do
+        assert(Clock.sleep(0))
+      end
+      serving:cancel()
+      assert(serving:join())
+      asking:cancel()
+      assert(asking:join())
+      assert(starter:close())
+      assert(relay:close())
+    end)
+  end
+end

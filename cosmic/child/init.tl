@@ -761,8 +761,8 @@ local record Options
   --- It runs in a task of the run while the program waits, one for each
   --- connection, so several may be asked at once, of one target too: a "run"
   --- settles them all. A question is cancelled after five minutes, when the
-  --- program gives its connection up, and when it ends; that, and what it
-  --- raises, is a no. The relay keeps a "run" and no other answer: the next
+  --- program closes or half-closes its connection, and when it ends; that,
+  --- and what it raises, is a no. The relay keeps a "run" and no other answer: the next
   --- connection asks again. A start with it runs in a task of [`Poll.run`],
   --- whose task serves the relay until the relay ends, and needs a policy
   --- with a `connect`, or fails.

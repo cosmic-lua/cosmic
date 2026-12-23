@@ -367,7 +367,9 @@ local function decision(conn: Ends, decide: Route.Decide?, asking: mut {Poll.Tas
   end)
   asking[task] = true
   -- The relay says nothing past its question, so its end is what comes next.
+  -- The serving may have ended, and closed `conn`, before this first runs.
   local watch = Poll.spawn(function()
+    if not conn.open then return end
     if Poll.readable(conn.socket:fd()) then task:cancel() end
   end)
   local ended, _ = task:join(timeout_ns)
