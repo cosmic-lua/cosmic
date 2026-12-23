@@ -1,7 +1,9 @@
 local BuildPaths = require("ci.build_paths")
+local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Sqlite = require("cosmic.sqlite")
 local Fs = require("cosmic.fs")
+local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Fixture = require("ci.fixture")
 local Process = require("ci.process")
@@ -560,6 +562,51 @@ end
 -- a verb other than `test`. A first call against an edited tree rebuilds
 -- once and shows the edit; a second, now-fresh call shows it again without
 -- rebuilding again.
+-- A message of the language server protocol, framed.
+local function framed(body: string): string
+  return "Content-Length: " .. tostring(#body) .. "\r\n\r\n" .. body
+end
+
+-- A session of `cosmic lsp` in a project, its tool outdated by `edit` once the
+-- session has begun: the message that would stage the project has the tool
+-- rebuilt from its checkout and the process replaced, and the tool that took
+-- its place goes on with the session, which it was not sent the start of.
+local function lsp_session_across_a_rebuild(program: string, case_root: string,
+                                            values: {string:string}, edit: function())
+  local project = case_root .. "/project"
+  Fixture.mkdir(project)
+  local said = case_root .. "/logs/lsp-rebuild.err"
+  local fd = assert(Fs.open_write(said)):release()
+  local handle <close> = assert(Child.start({ program, "lsp" }, { cwd = project, env = values,
+    stdin = "stream", stdout = "stream", stderr = fd, timeout_ns = rebuild_timeout_ns }))
+  assert(sys.close(fd))
+  local input = assert(handle.stdin_stream)
+  local output = assert(handle.stdout_stream)
+  local before_hash = Fixture.hash(program)
+  assert(input:write(framed('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file://' ..
+      project .. '","capabilities":{}}}')))
+  local answered = ""
+  while answered:find('"serverInfo"', 1, true) == nil do
+    local chunk, why = output:read()
+    assert(chunk ~= nil and chunk ~= false, "lsp: no answer to initialize: " .. tostring(why) .. Fixture.read(said))
+    answered = answered .. tostring(chunk)
+  end
+  edit()
+  assert(input:write(framed('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://' ..
+      project .. '/main.tl","languageId":"teal","version":1,"text":"return 1\\n"}}}') ..
+      framed('{"jsonrpc":"2.0","id":2,"method":"shutdown"}') .. framed('{"jsonrpc":"2.0","method":"exit"}')))
+  assert(input:close())
+  local rest = assert(Stream.read_all(output))
+  local result = assert(handle:wait(Clock.seconds(30)))
+  local err = Fixture.read(said)
+  assert(result.code == 0, "lsp: exit status was " .. tostring(result.code) .. ", want 0: " .. err)
+  assert(Fixture.count_occurrences(err, "the tool is stale; rebuilding it from the tree") == 1,
+    "lsp: the session did not rebuild its tool once: " .. err)
+  assert(Fixture.hash(program) ~= before_hash, "lsp: the rebuild did not change the artifact")
+  assert(rest:find('/main.tl', 1, true) ~= nil and rest:find('"id":2,"result":null', 1, true) ~= nil,
+    "lsp: the session did not go on after the rebuild: " .. rest .. err)
+end
+
 local function test_self_rebuild_docs_verb(tmp: string)
   local fixture_dir = Fixture.required("COSMIC_FIXTURE_RUNTIME")
   local case_root = tmp .. "/case-docs"
@@ -570,6 +617,8 @@ local function test_self_rebuild_docs_verb(tmp: string)
   archive_tree(tree)
   local program = place_runtime(fixture_dir, tree)
   local before_hash = Fixture.hash(program)
+  local documented = tree .. "/" .. TreeMarkers.docs_marker.path
+  local unedited = Fixture.read(documented)
   apply_docs_marker_edit(tree)
 
   local seed = seeded_compiles(case_root)
@@ -597,6 +646,10 @@ local function test_self_rebuild_docs_verb(tmp: string)
   Fixture.contains(second.out, "step8-docs-marker")
   assert(not Fixture.read(second.err):find("the tool is stale", 1, true),
     "docs: second invocation reported staleness though the tool is fresh")
+
+  lsp_session_across_a_rebuild(program, case_root, values, function()
+    Fixture.write(documented, unedited)
+  end)
 end
 
 -- A tree whose only refusal is a test's still rebuilds the tool: the tool carries no test, so the rebuild says the

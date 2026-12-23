@@ -22,7 +22,7 @@
 --- nothing is entered by it twice, and refuses a file that is not there, one
 --- of another version, pid or nonce, or whose `root` is not absolute. A file
 --- left by a process that died before its exec holds an editor's unsaved
---- text, so every put and every take removes those of this pid that are
+--- text, so every put, and every take that does not refuse the path, removes those of this pid that are
 --- not the one named, those of a process that is gone and those a day
 --- old; and the process that was not replaced removes its own again.
 
@@ -146,9 +146,8 @@ end
 --- holds the start of is then lost, and the process ends.
 function handoff.take(home: string, file?: string): handoff.Session?, string
   if file == nil then
-    local directory, path_trouble = directory_of(home)
-    if directory == nil then return nil, path_trouble end
-    sweep(directory, "")
+    local directory, _ = directory_of(home)
+    if directory ~= nil then sweep(directory, "") end
     return nil, ""
   end
   local path: string = file

@@ -97,7 +97,7 @@ local record session
     --- the tool was not checked against the tree: one message a session.
     mut told_outside: boolean
     reenter: (function(root: string, state: function(): handoff.Session): integer?)?
-    --- Whether the person was shown that a rebuild failed: one message a session.
+    --- Whether the last check or rebuild of the tool failed, which the person was shown once for each run of failures.
     mut told_stale: boolean
     --- The messages a predecessor read and did not handle, framed, which the stream gives first
     --- ([`session.handed`]).
@@ -531,7 +531,11 @@ local function reentering(s: Session, body: string, unanswered: function(): stri
   local code = reenter(s.root, function(): handoff.Session
     return handed_of(s, protocol.frame(body) .. unanswered())
   end)
-  if code == nil or s.told_stale then return nil end
+  if code == nil then
+    s.told_stale = false
+    return nil
+  end
+  if s.told_stale then return nil end
   s.told_stale = true
   return "cosmic: the tool is older than the checkout it was built from and could not be rebuilt (exit " .. tostring(code) ..
     "; the server's log says why): it goes on with its own code, which stages nothing, until that checkout builds"

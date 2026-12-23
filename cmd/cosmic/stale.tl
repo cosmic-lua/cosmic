@@ -18,8 +18,14 @@ end
 --- ([`tree.checkout`]). A release, or a copy of a tool run from outside its
 --- checkout's build directory, is held to none in a project. So `help`'s
 --- index, and the `fresh` verbs whose own modules do not require
---- internal.build.reboot, start without it there.
+--- internal.build.reboot, start without it there. A `cosmic lsp` handed
+--- the session of the process it replaced is not checked here, where a
+--- refusal would end the editor's session: it checks before the first message
+--- it was handed ([`internal.build.lsp`]'s `reentry`) and serves on where that fails.
 function stale.exit(argv: {string}, reads: boolean): integer?
+  if argv[1] == "lsp" and require("cosmic.env").read("COSMIC_LSP_HANDOFF") ~= nil then
+    return nil
+  end
   local Fs = require("cosmic.fs")
   local here, _ = Fs.absolute(".")
   if here ~= nil then

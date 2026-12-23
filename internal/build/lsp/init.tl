@@ -19,7 +19,7 @@
 ---
 --- Its `spec` ([`cmd/cosmic/lsp.tl`]) is `bare`, since standard output is the
 --- protocol's, `fresh`: a tool older than the tree (in a project, than the
---- checkout it was built from: [`lsp.holds`]) rebuilds itself first, as `docs`
+--- checkout it was built from: [`reboot.stale_exit`]) rebuilds itself first, as `docs`
 --- does, and `reads`: where another run holds that tree's working database or
 --- its rebuild lock, it starts at once and rebuilds no tool. Where that left
 --- the tool unchecked in cosmic's own tree, it stages nothing for the session
@@ -186,19 +186,11 @@ local function socket_taken(path: string): string?
   return path .. " is a socket file already; remove it if no server is running there"
 end
 
---- Whether a session of the tree at `root` has a tool to hold to a tree: `root` is cosmic's own, or the tool is the
---- own tool of the checkout it was built from ([`fresh_tool.checkout`]), which [`reboot.recheck`] holds it to from a
---- project. A release, or a copy of a tool run from outside its checkout's build directory, is held to none in a project.
---- @param seen how a test has the check see the running tool ([`fresh_tool.Seen`])
-function lsp.holds(root: string, seen?: fresh_tool.Seen): boolean
-  local standing, _ = reboot.standing(root, seen)
-  return standing ~= nil and (standing.own or fresh_tool.checkout(seen) ~= nil)
-end
-
 --- How a session holds its tool to the tree ([`session.Options`]'s `reenter`),
 --- given `recheck`, the check of the tool ([`reboot.recheck`]), and `release`,
---- what lets this process rebuild again ([`reboot.release_entry`]). A tool held
---- to no tree ([`lsp.holds`]) is not checked. `recheck` is given the hook
+--- what lets this process rebuild again ([`reboot.release_entry`]). Nothing is
+--- checked where the editor's root is one no tool can be held to
+--- ([`reboot.standing`]), as one that is not there. `recheck` is given the hook
 --- that, once a rebuild has succeeded and immediately before the exec, writes
 --- the session for the successor under a fresh nonce ([`internal.build.lsp.handoff`])
 --- and hands the file's path on in its environment, so no file is left by a process
@@ -207,7 +199,8 @@ end
 --- replaced. `release` is called once the first check has returned, not before:
 --- a process a reboot entered refuses to rebuild again until then, so a tool
 --- that is still stale after a rebuild cannot replace itself in a loop on the
---- message it was handed.
+--- message it was handed, but serves on with its own code. That check is the
+--- successor's first: it makes none as it starts ([`cmd/cosmic/stale.tl`]).
 --- @param seen how a test has the check see the running tool ([`fresh_tool.Seen`])
 function lsp.reentry(recheck: function(root: string, before_enter: function(): {string:string}?, string): integer?,
                      release: function(), seen?: fresh_tool.Seen): function(root: string,
@@ -215,7 +208,8 @@ function lsp.reentry(recheck: function(root: string, before_enter: function(): {
   local released = false
   return function(root: string, state: function(): handoff.Session): integer?
     local code: integer? = nil
-    if lsp.holds(root, seen) then
+    local standing, _ = reboot.standing(root, seen)
+    if standing ~= nil then
       local written = ""
       code = recheck(root, function(): {string:string}?, string
         -- The checkout as it stands now: it may have come back since the session started.

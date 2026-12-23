@@ -1,7 +1,7 @@
 --- A session of `cosmic lsp` holding its tool to the tree at each stage, and handed to the tool that replaces its process
 --- ([`internal.build.lsp.handoff`], [`internal.build.lsp.session`]'s `reenter`): the check made before the messages that stage the tree
 --- and no others, the open documents and the pending messages that go with the session, a failed rebuild that leaves
---- it serving, and the file the hand-over is written as. The check of the tool itself ([`reboot.recheck`]) is in
+--- it serving, and the file the hand-over is written as. More of the check of the tool itself ([`reboot.recheck`]) is in
 --- internal/build/rebuild_lock_tool_test.tl.
 
 local Fs = require("cosmic.fs")
@@ -261,24 +261,8 @@ local function test_the_session_is_written_only_for_an_exec_and_the_entry_releas
   end, release, own)
   assert(vanishing(project, state) == 3)
   assert(gone:find("is gone", 1, true) ~= nil and built == 1, gone)
-  -- A tool held to no tree ([`lsp.holds`]) has nothing to check.
-  assert(holding(project, state) == nil and #files == 1)
-end
-
---- The tool of a checkout is held to that checkout from a project as from the checkout itself; a copy of it run from
---- elsewhere, and a release, which records no checkout, are held to nothing in a project, nor is any tool where the
---- editor's root is no directory.
-local function test_a_session_in_a_project_holds_the_tool_of_a_checkout_to_it(tmp: string)
-  local checkout, own = own_tool(tmp)
-  local project = tmp .. "/project"
-  assert(Fs.mkdirs(project))
-  assert(lsp.holds(checkout, own), "the checkout's own session is held to no tree")
-  assert(lsp.holds(project, own), "a project's session is held to no checkout")
-  assert(not lsp.holds(tmp .. "/none", own), "a root that is not there is held to a tree")
-  local copy: fresh_tool.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = own.meta }
-  assert(not lsp.holds(project, copy), "a copy of the tool is held to the checkout")
-  local release: fresh_tool.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = { built_from = "" } }
-  assert(not lsp.holds(project, release), "a release is held to a checkout")
+  -- An editor's root that is not there is one no tool is held to.
+  assert(holding(tmp .. "/none", state) == nil and #files == 1)
 end
 
 --- A project whose tool's checkout could not be rebuilt is staged by nothing, and the person is told that alone: not
@@ -290,13 +274,18 @@ local function test_a_project_whose_checkout_does_not_build_is_told_why_and_noth
   -- A tool a rebuild entered, and still older than its checkout, refuses to rebuild again.
   local stale: fresh_tool.Seen = { tool = own.tool, environment = { COSMIC_REBOOTED = "1" }, meta = own.meta }
   local root = session_fixture.project()
+  local reenter = lsp.reentry(function(at: string, before_enter: function(): {string:string}?, string): integer?
+    return reboot.recheck({ "lsp" }, at, stale, before_enter)
+  end, function() end, stale)
   local ran = session_fixture.served_holding(root, {
     initialize(root), open(root, "main.tl", GOOD), save(root, "main.tl"), SHUTDOWN, EXIT,
-  }, lsp.reentry(function(at: string, before_enter: function(): {string:string}?, string): integer?
-    return reboot.recheck({ "lsp" }, at, stale, before_enter)
-  end, function() end, stale))
+  }, reenter)
   assert(ran.code == 0, ran.err)
   assert(reboot.unchecked(root), "the project was staged by a tool its checkout outdated")
   local shown = shown_of(ran)
   assert(#shown == 1 and assert(shown[1]):find("could not be rebuilt", 1, true) ~= nil, table.concat(shown, "\n"))
+  -- With the checkout gone the tool is held to nothing, and the project is staged by it as it is.
+  assert(Fs.remove_tree(checkout .. "/core"))
+  assert(reenter(root, function(): handoff.Session return session_of(root, sys.getpid()) end) == nil)
+  assert(not reboot.unchecked(root), "a project whose checkout is gone stays unchecked")
 end

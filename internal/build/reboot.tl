@@ -257,11 +257,15 @@ local function not_built(handle: work.Handle, trouble: string, plain?: string): 
 end
 
 --- A copy of this process's environment, for a boot and the tool it enters
---- to run in.
+--- to run in, without the `marker` this process let go of
+--- ([`reboot.release_entry`]).
 local function running_in(): mut {string:string}
   local run_in: mut {string:string} = {}
   for name, value in pairs(sys.environ()) do
     run_in[name] = value
+  end
+  if released then
+    run_in[marker], run_in[marker_tool] = nil, nil
   end
   return run_in
 end
@@ -775,6 +779,8 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   entering = nil
   -- A root that can have no build directory (one the build home is in) stages nothing, so it needs no mark.
   if code ~= nil and directory ~= nil then unchecked_trees[directory] = true end
+  -- A run that failed exits, which lets go of the rebuild lock it took; this process goes on.
+  if code ~= nil then rebuild_lock.release() end
   return code
 end
 

@@ -875,7 +875,9 @@ every run in cosmic's own tree fingerprints the tree first.
 a run of the tree's own tool elsewhere, in a project, checks the tool
 against the checkout it was built from. it checks once a process,
 before a file run or any verb but `sql` and the bare ones
-([`internal.build.reboot.checkout_exit`]). it goes on unchecked while another
+([`internal.build.reboot.checkout_exit`]). `lsp` checks as it starts, and over
+standard input and output again before each message that stages the
+project. it goes on unchecked while another
 run holds that checkout's rebuild lock or database. a copy of the
 tool, or a tool whose checkout is gone, is checked against nothing.
 
