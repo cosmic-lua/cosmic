@@ -8,7 +8,7 @@ local Codec = require("cosmic.codec")
 local Der = require("internal.cosmic.der")
 local Key = require("cosmic.key")
 local X509 = require("cosmic.x509")
-local raw_http = require("internal.cosmic.http")
+local raw_x509 = require("internal.cosmic.x509")
 local x509_fixture = require("internal.build.x509_fixture")
 
 --- 2030-01-01T00:00:00Z, within every fixture's validity period, in
@@ -275,7 +275,7 @@ end
 
 local function test_check_signature_raises_on_a_digest_not_listed()
   local made = x509_fixture.chain()
-  local ok, why = pcall(raw_http.verify_signature, made.leaf.der, "md5", "message", "")
+  local ok, why = pcall(raw_x509.verify_signature, made.leaf.der, "md5", "message", "")
   assert(not ok and tostring(why):find("invalid option", 1, true) ~= nil, tostring(why))
 end
 

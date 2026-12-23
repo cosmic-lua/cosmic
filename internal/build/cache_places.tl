@@ -15,6 +15,8 @@
 ---   working directory, or a mounted file system.
 --- - No other run holds the rebuild lock ([`internal.build.rebuild_lock`]) of a build directory
 ---   ([`cache_places.busy`]): a run that builds, tests or boots uses the shared caches too.
+--- - Where it is a build directory, no run recorded a use of it since it was listed: such a run is about to work in it,
+---   and may take no lock.
 ---
 --- Every place is renamed aside before the first is removed, so a run that starts meanwhile finds all of a place or
 --- none, and makes its own. A removal that was cut short leaves the renamed directory, which is listed and which the next one takes.
@@ -48,6 +50,8 @@ local record cache_places
     why: string
     --- The files to say by themselves, each under `path`: a build directory's databases.
     files: {string}
+    --- The record of use of each build directory of the place when it was listed ([`use_of`]), by its path.
+    uses: {string:string}
   end
 
   --- What `list` found.
@@ -183,6 +187,14 @@ local function trees(base: string, own?: string): {string}
   return out
 end
 
+--- What tells one record of use of the build directory at `path` ([`internal.build.paths`]' `prepare` writes a new file
+--- for each) from the next; "" where there is none.
+local function use_of(path: string): string
+  local st, _ = sys.lstat(build_paths.under(path).used)
+  if st == nil then return "" end
+  return ("%d %d %d"):format(st.ino, st.mtime, st.mtime_ns)
+end
+
 --- Whether a removal of `path` that was cut short left part of it aside.
 local function has_aside(path: string): boolean
   local name = Fs.basename(path)
@@ -289,7 +301,7 @@ function cache_places.list(root: string, environment?: {string:string}): Found
     end
     local why = claimed(own, root, variables, "")
     out[#out + 1] = { name = "tree", path = own, rule = if why == "" then "removed" else "kept" end, why = why,
-      files = files }
+      files = files, uses = { [own] = use_of(own) } }
   end
   for _, one in ipairs(shared) do
     local path = shared_path(one, variables)
@@ -297,20 +309,25 @@ function cache_places.list(root: string, environment?: {string:string}): Found
       local why = claimed(path, root, variables, one.variable or "")
       if why == "" and there(path) then why = unrecognized(path, one) end
       out[#out + 1] = { name = one.name, path = path, rule = if why == "" then "removed" else "kept" end, why = why,
-        files = {} }
+        files = {}, uses = {} }
     end
     local variable = one.variable
     local moved = if variable ~= nil then variables[variable] or "" else "" end
     if variable ~= nil and moved:sub(1, 1) == "/" and there(moved) and
         (path == nil or resolved(moved) ~= resolved(path)) then
       out[#out + 1] = { name = "$" .. variable, path = moved, rule = "kept",
-        why = "it is a path you chose, so remove it yourself", files = {} }
+        why = "it is a path you chose, so remove it yourself", files = {}, uses = {} }
     end
   end
   local base = bases(variables)[1]
-  if trouble == "" and base ~= nil and #trees(base, own) > 0 then
+  local others: {string} = if trouble == "" and base ~= nil then trees(base, own) else {} end
+  if base ~= nil and #others > 0 then
+    local uses: mut {string:string} = {}
+    for _, path in ipairs(others) do
+      uses[path] = use_of(path)
+    end
     out[#out + 1] = { name = "trees", path = base, rule = "named",
-      why = "the build directories of other projects; `cosmic cache clean trees` removes them", files = {} }
+      why = "the build directories of other projects; `cosmic cache clean trees` removes them", files = {}, uses = uses }
   end
   for _, one in ipairs({
       { name = "agent", why = "it holds the agent's home; `cosmic agent policy clear-home` empties it" },
@@ -318,7 +335,8 @@ function cache_places.list(root: string, environment?: {string:string}): Found
   }) do
     local path, _ = Fs.cache_dir(one.name, { environment = variables, make = false })
     if path ~= nil and there(path) then
-      out[#out + 1] = { name = one.name, path = path, rule = "kept", why = one.why, files = {} }
+      out[#out + 1] = { name = one.name, path = path, rule = "kept", why = one.why, files = {},
+        uses = {} }
     end
   end
   return { places = out, trouble = trouble }
@@ -452,28 +470,51 @@ end
 
 --- Renames the build directory at `path` aside under its rebuild lock, as [`set_aside`] does. One that a live process
 --- is seen to run from or have open stays; the caller asked for the removal, so one of which that cannot be told goes.
-local function set_tree_aside(path: string, asker: retire.Asker, into: Removal): boolean
-  -- Only what an earlier removal left has no lock to take, nor a directory that stays.
-  if not there(path) or unsafe_parent(Fs.dirname(path)) ~= "" or unsafe(path) ~= "" then
-    return set_aside(path, into)
+--- One whose record of use is no longer `use`, what it was when listed, stays too. That is read under the lock a run
+--- records its use under ([`internal.build.paths`]' `gate`), so a run that records it later finds the directory gone and
+--- makes a new one. One that recorded it before the listing and waits for the rebuild lock makes a new one once the wait
+--- ends ([`rebuild_lock.take`]). One that recorded it before, takes no lock and opens its first file there after
+--- the processes were listed is not seen.
+local function set_tree_aside(path: string, use: string, asker: retire.Asker, into: Removal): boolean
+  local parent = Fs.dirname(path)
+  local why = unsafe_parent(parent)
+  local present = there(path)
+  if why == "" and present then why = unsafe(path) end
+  if why ~= "" then
+    into.troubles[#into.troubles + 1] = why
+    return false
   end
+  -- Only what an earlier removal left has no lock to take.
+  if not present then return true end
   local holders = retire.held(asker)
   local pid = if holders ~= nil then retire.holder_of(path, holders) else nil end
   if pid ~= nil then
-    local why = path .. ": the running process " .. tostring(pid) .. " uses it, so it stays"
-    into.troubles[#into.troubles + 1] = why
+    into.troubles[#into.troubles + 1] = path .. ": the running process " .. tostring(pid) .. " uses it, so it stays"
     return false
   end
   local lock, lock_why = rebuild_lock.claim(path)
   if lock == nil then
     if there(path) then
-      local why = if lock_why == "" then path .. ": another cosmic run uses it, so it stays" else lock_why end
-      into.troubles[#into.troubles + 1] = why
+      into.troubles[#into.troubles + 1] =
+        if lock_why == "" then path .. ": another cosmic run uses it, so it stays" else lock_why end
     end
     return not there(path)
   end
   local _held <close> = lock
-  return set_aside(path, into)
+  local gate = build_paths.gate(parent, "exclusive")
+  if gate == nil then
+    into.troubles[#into.troubles + 1] = path .. ": the lock on " .. parent ..
+      " that runs record their use under cannot be had, so it stays"
+    return false
+  end
+  local moved = false
+  if use_of(path) ~= use then
+    into.troubles[#into.troubles + 1] = path .. ": another cosmic run began to use it, so it stays"
+  else
+    moved = set_aside(path, into)
+  end
+  local _, _ = sys.close(gate)
+  return moved
 end
 
 --- Removes `places`, of [`cache_places.list`] for `root`, in turn. One that its rule keeps is a trouble.
@@ -491,11 +532,12 @@ function cache_places.clean(places: {Place}, root: string, environment?: {string
         local why = claimed(path, root, variables, "")
         if why ~= "" then
           into.troubles[#into.troubles + 1] = path .. ": " .. why
-        elseif set_tree_aside(path, asker, into) then
+        elseif set_tree_aside(path, place.uses[path] or "", asker, into) then
           aside[#aside + 1] = path
         end
       end
-    elseif if place.name == "tree" then set_tree_aside(place.path, asker, into) else set_aside(place.path, into) end then
+    elseif if place.name == "tree" then set_tree_aside(place.path, place.uses[place.path] or "", asker, into) else
+        set_aside(place.path, into) end then
       aside[#aside + 1] = place.path
     end
   end

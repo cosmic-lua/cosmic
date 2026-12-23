@@ -388,58 +388,27 @@ local function test_a_field_of_a_generic_interface_is_held_to()
   assert(ran.lua:find("\"\", \"v\"", 1, true) ~= nil, ran.lua)
 end
 
---- A field with no name, or with a comma in it, cannot be told in a joined text, so nothing is checked.
+--- A field with a comma in its name cannot be told in a joined text, so nothing is checked.
 local function test_a_field_the_joined_text_cannot_hold_is_not_checked()
-  for _, name in ipairs({ "a,b", "" }) do
-    local field = "[\"" .. name .. "\"]"
-    local ran = Programs.execute(table.concat({
-      "local record A",
-      "  " .. field .. ": integer",
-      "end",
-      "local record B",
-      "  s: string",
-      "end",
-      "local record C",
-      "  b: boolean",
-      "end",
-      "local function f(u: A | B | C): string",
-      "  if u is C then",
-      "    return \"c\"",
-      "  end",
-      "  return if u is B then u.s else \"a\" end",
-      "end",
-      "print(f({ " .. field .. " = 1 }))",
-      "",
-    }, "\n"), true)
-    assert(ran.fault == nil and ran.printed[1] == "a", name .. ": " .. tostring(ran.fault) .. ran.lua)
-  end
-end
-
---- Nor is a tag of no name, which the hook would take for fields.
-local function test_a_tag_of_no_name_is_not_checked()
+  local field = "[\"a,b\"]"
   local ran = Programs.execute(table.concat({
-    "local enum KA",
-    "  \"a\"",
-    "end",
-    "local enum KB",
-    "  \"b\"",
-    "end",
     "local record A",
-    "  [\"\"]: KA",
-    "  n: integer",
+    "  " .. field .. ": integer",
     "end",
     "local record B",
-    "  [\"\"]: KB",
     "  s: string",
     "end",
-    "local function f(u: A | B): string",
-    "  if u is A then",
-    "    return tostring(u.n)",
-    "  end",
-    "  return u.s",
+    "local record C",
+    "  b: boolean",
     "end",
-    "print(f({ [\"\"] = \"a\", n = 1 }))",
+    "local function f(u: A | B | C): string",
+    "  if u is C then",
+    "    return \"c\"",
+    "  end",
+    "  return if u is B then u.s else \"a\" end",
+    "end",
+    "print(f({ " .. field .. " = 1 }))",
     "",
   }, "\n"), true)
-  assert(ran.ran and ran.fault == nil and ran.printed[1] == "1", tostring(ran.fault) .. ran.lua)
+  assert(ran.fault == nil and ran.printed[1] == "a", tostring(ran.fault) .. ran.lua)
 end

@@ -83,20 +83,32 @@ local function test_gate_holds_creation_until_an_owner_can_be_established(tmp: s
     assert(Fs.mkdirs(cache))
     local gate = holder(cache .. "/.scratch-gate")
     local script = if patch then [[
-assert(require("internal.build.patch").prepare(%q, "lib", %q))
+local Patch = require("internal.build.patch")
+print("started")
+assert(Patch.prepare(%q, "lib", %q))
 ]] else [[
 local cache = %q
-require("internal.build.zig_fetch").install(cache, cache .. "/install", "v", "host", nil)
+local ZigFetch = require("internal.build.zig_fetch")
+print("started")
+ZigFetch.install(cache, cache .. "/install", "v", "host", nil)
 ]] end
     local body = if patch then script:format(root, cache) else script:format(cache) end
-    body = 'print("started")\n' .. body .. '\nprint("finished")'
+    body = body .. '\nprint("finished")'
     local command = Test.cosmic({ "-e", body }, { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "capture" })
     local child = assert(Child.start(command.argv, command.options))
     local lines = Stream.lines(assert(child.stdout_stream))
     assert(Test.line(lines) == "started")
+    -- Patch.prepare dates its tree's use before it looks for it: the stamp is no scratch, and is the last thing the
+    -- child writes before the gate. A slow host's child may write it after the wait below has passed.
+    if patch then
+      local deadline = Clock.monotonic_ns() + finish_ns
+      while not table.concat(assert(Fs.list(cache)), " "):find(".used", 1, true) and Clock.monotonic_ns() < deadline do
+        local ended, _ = Child.wait_any({ child }, Clock.ms(5))
+        if ended ~= nil then break end
+      end
+    end
     local result, _ = Child.wait_any({ child }, Clock.ms(100))
     assert(result == nil, "creation bypassed the held gate")
-    -- Patch.prepare dates its tree's use before it looks for it: the stamp is no scratch.
     local held = table.concat(assert(Fs.list(cache)), " ")
     local expected = if patch then "^%.scratch%-gate lib%-%x+%.used$" else "^%.scratch%-gate$" end
     assert(held:match(expected) ~= nil, held)

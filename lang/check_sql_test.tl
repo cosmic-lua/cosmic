@@ -263,6 +263,22 @@ local function test_sql_that_changes_the_schema_ends_the_reads()
   says(HEAD .. 'print(db:rows("SELECT nme FROM notes"))\nprint(db:exec("CREATE TABLE extra (a)"))\n', "sql_refused",
     "no such column: nme")
 
+  -- the first pass of a loop runs them on the schema as declared, whatever a later statement of its body sends, and whether
+  -- or not the loop is walked before the walk that reports (a loop that starts from a fact is)
+  for _, fact in ipairs({ "", 'local n = tonumber("1")\nif n == nil then return end\nprint(n)\n' }) do
+    for _, loop in ipairs({ "for _ = 1, 2 do\n", "for _, _ in ipairs({ 1 }) do\n", "while tonumber(\"1\") ~= nil do\n",
+        "for _ = 1, 2 do\nfor _ = 1, 2 do\n" }) do
+      local close = if loop:find("do\nfor") ~= nil then "end\nend\n" else "end\n" end
+      says(HEAD .. fact .. loop .. 'print(db:rows("SELECT nme FROM notes"))\nprint(db:exec(tostring(1)))\n' .. close, "sql_refused",
+        "no such column: nme")
+      accepted(HEAD .. fact .. loop .. 'print(db:exec(tostring(1)))\nprint(db:rows("SELECT nme FROM notes"))\n' .. close)
+      accepted(HEAD .. fact .. loop .. 'print(db:exec(tostring(1)))\n' .. close .. 'print(db:rows("SELECT nme FROM notes"))\n')
+      -- a condition that keeps the SQL out of the first pass is not followed
+      says(HEAD .. fact .. "local later = false\n" .. loop .. 'if later then\nprint(db:rows("SELECT nme FROM notes"))\nelse\nlater = true\n' ..
+          'print(db:exec(tostring(1)))\nend\n' .. close, "sql_refused", "no such column: nme")
+    end
+  end
+
   -- a column named like a keyword is no change
   says(HEAD .. 'print(db:rows("SELECT created FROM notes"))\n', "sql_refused", "no such column: created")
 end

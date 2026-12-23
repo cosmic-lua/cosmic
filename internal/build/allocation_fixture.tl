@@ -1,5 +1,5 @@
---- What the tests of the core's refused allocations and of its descriptors share (core/allocation_*_test.tl,
---- core/fault_test.tl and core/socket_test.tl): a walk that refuses each allocation of some work in turn, and the
+--- What the tests of the core's refused allocations and of its descriptors share (core/allocation_*_test.tl
+--- and core/socket_test.tl): a walk that refuses each allocation of some work in turn, and the
 --- descriptor the next open is handed, and what a walk left on the C heap. Test support.
 
 local plural = require("internal.build.plural")
