@@ -24,6 +24,7 @@
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
+local caches = require("internal.build.caches")
 local narrow = require("internal.build.narrow")
 local build_paths = require("internal.build.paths")
 local rebuild_lock = require("internal.build.rebuild_lock")
@@ -280,15 +281,11 @@ local function claimed(path: string, root: string, environment: {string:string},
   return ""
 end
 
---- Where the shared cache `one` is with no variable to move it. macOS keeps the cores of a user with no
---- `$XDG_CACHE_HOME` in `~/Library/Caches`, as [`internal.build.launcher`] does.
+--- Where the shared cache `one` is with no variable to move it.
 local function shared_path(one: Shared, environment: {string:string}): string?
-  local home, xdg = environment["HOME"] or "", environment["XDG_CACHE_HOME"] or ""
-  if one.name == "cores" and xdg:sub(1, 1) ~= "/" and home:sub(1, 1) == "/" then
+  if one.name == "cores" then
     local host, _ = sys.uname()
-    if host ~= nil and host.sysname == "Darwin" then
-      return home .. "/Library/Caches/cosmic/cores"
-    end
+    return caches.default_cores(environment, if host ~= nil then host.sysname else "" end)
   end
   local named, _ = Fs.cache_dir(one.name, { environment = environment, make = false })
   return named
