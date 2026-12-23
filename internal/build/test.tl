@@ -1319,7 +1319,7 @@ end
 --- on each whole record. False once the batch is over.
 local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local handle = assert(batch.lead.handle)
-  local reading, recorded_ns = Clock.monotonic_ns(), run.own.recording_ns
+  local reading, read_cpu_ns, recorded_ns = Clock.monotonic_ns(), Clock.cpu_ns(), run.own.recording_ns
   -- A worker that relays profiles writes them to a stream its handle captures, which nothing else reads while the
   -- worker runs: read it now, or a worker that has written a pipe's worth waits for it ([`worker.keep_relayed`]).
   if batch.lead.profile_fd ~= nil then local _, _ = handle:try_wait() end
@@ -1403,7 +1403,9 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
     end
   end
   batch.buffer = buffer:sub(at)
-  run.reading_ns = run.reading_ns + (Clock.monotonic_ns() - reading) - (run.own.recording_ns - recorded_ns)
+  -- No more than the CPU time spent since this reading began: a runner that is stopped or not scheduled as it reads is away.
+  run.reading_ns = run.reading_ns + math.min(Clock.cpu_ns() - read_cpu_ns,
+    Clock.monotonic_ns() - reading - (run.own.recording_ns - recorded_ns))
   if broken ~= "" then
     local _, _ = handle:close()
     over(run, batch, nil, broken, false)
@@ -3477,7 +3479,7 @@ local function report(ctx: Run): integer
     end
     log:say("test: " .. test_report.time(ctx.spent))
     local counts: test_report.Passed = { total = total, modules = #assert(ctx.selected_modules),
-      ran = tally.ran, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
+      ran = tally.ran - tally.skipped, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
       every = tally.every, shared = tally.shared }
     log:say("test: " .. test_report.passed(counts,
       clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) .. floor_clause(ctx)))

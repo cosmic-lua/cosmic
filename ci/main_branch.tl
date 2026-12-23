@@ -13,14 +13,6 @@ end
 
 MainBranch.FULL_EVENTS = { "schedule", "workflow_dispatch" }
 
---- Whether a run of `event` on main is full ([`MainBranch.FULL_EVENTS`]).
-function MainBranch.is_full(event: string): boolean
-  for _, each in ipairs(MainBranch.FULL_EVENTS) do
-    if each == event then return true end
-  end
-  return false
-end
-
 --- What is read of the branch.
 local record Commit
   sha: string

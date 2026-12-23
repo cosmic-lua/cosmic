@@ -86,8 +86,8 @@ end
 
 --- In a mount namespace of its own, mounts at `args[1]/shown` an overlay
 --- whose upper directory is `args[1]/up`, then prints what the fake
---- `args[2]` says of a grant of it with a cap of `kept` in each; or
---- `skip=<why>`. CLONE_NEWNS 0x20000; MS_REC|MS_PRIVATE 0x44000.
+--- `args[2]` says of a grant of it with a cap of `kept` in each, and with
+--- one of `shown/kept` alone; or `skip=<why>`. CLONE_NEWNS 0x20000; MS_REC|MS_PRIVATE 0x44000.
 test_child.register("overlay", function(args: {string}): integer
   local base, fake = args[1]!, args[2]!
   local apart, why = testing.unshare(0x20000)
@@ -101,6 +101,7 @@ test_child.register("overlay", function(args: {string}): integer
     return 0
   end
   print(asked(fake, { base .. "/up/kept", base .. "/shown/kept", "--", base .. "/shown" }))
+  print(asked(fake, { base .. "/shown/kept", "--", base .. "/shown" }))
   return 0
 end)
 
@@ -124,5 +125,5 @@ local function test_what_a_cap_holds_in_the_place_a_grant_shows_is_no_other_name
   assert(result.code == 0, tostring(result.code) .. ": " .. out)
   local skip = out:match("skip=([^\n]*)")
   if skip ~= nil then Test.skip(skip, "root") end
-  assert(out:find("^held\n") ~= nil, out)
+  assert(out:gsub("%s+", " ") == "held held ", out)
 end
