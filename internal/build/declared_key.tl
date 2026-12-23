@@ -453,9 +453,8 @@ function declared_key.kept(digests: declared_key.Digests): {{string}}
     -- A digest, or one of a carried database's rows ("rows\n" and a digest, [`projection`]'s).
     local said, hash = (was or ""):match("^([^\0]*)\0(%x+)$")
     if said == nil then said, hash = (was or ""):match("^([^\0]*)\0(rows\n%x+)$") end
-    -- Or a program's parts, or why it has none ([`spelled_program`]).
+    -- Or a program's parts ([`spelled_parts`]). Why it has none is not kept: a later run may find that it has.
     if said == nil then said, hash = (was or ""):match("^([^\0]*)\0(parts\n[^\0]+)$") end
-    if said == nil then said, hash = (was or ""):match("^([^\0]*)\0(whole %x+\n[^\0]*)$") end
     if said ~= nil and hash ~= nil then out[#out + 1] = { path, said, hash } end
   end
   return out
@@ -804,8 +803,8 @@ end
 
 --- The parts of the program at `path`, which `st` describes, as [`spelled_parts`] spells them; or, where it has none,
 --- "whole ", the digest of its bytes it is keyed by and, on a line of its own, why: a file that is no artifact, one
---- whose database cannot be read, and one that carries a name of two lines. Nil where it cannot be read. Remembered, so
---- a run after an edit to a test, which moves no program, digests none of it.
+--- whose database cannot be read, and one that carries a name of two lines. Nil where it cannot be read. Parts are
+--- remembered from run to run, so one after an edit to a test, which moves no program, digests none of it.
 local function spelled_program(digests: declared_key.Digests, path: string, st: sys.Stat): string?
   local name = parts_name(path)
   local known = recalled(digests, name, st)
