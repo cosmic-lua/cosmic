@@ -12,9 +12,9 @@ Test.policy{
 local LIBRARY <const> = "local record Box\n  record Options\n    limit: integer\n    name: string?\n  end\n" ..
   "  record Plain\n    limit: integer\n  end\n  run: function(argv: {string}, options: Options): integer\n" ..
   "  plain: function(options: Plain): integer\n  vary: function(m: mut {string: string | integer})\n" ..
-  "  list: function(): mut {string: string}\n  class Item\n    limit: integer\n  end\n" ..
+  "  list: function(): mut {string: string}\n  keyed: function(m: {string: string})\n  class Item\n    limit: integer\n  end\n" ..
   "  record Left\n    kind: \"left\"\n    stop: function(Left)\n  end\n" ..
-  "  record Right\n    kind: \"right\"\n    stop: function(Right)\n  end\nend\nBox.run, Box.plain, Box.vary, Box.list = error()\nreturn Box\n"
+  "  record Right\n    kind: \"right\"\n    stop: function(Right)\n  end\nend\nBox.run, Box.plain, Box.vary, Box.list, Box.keyed = error()\nreturn Box\n"
 
 --- The message and the fix of the one error of `source`, checked as `module` with `LIBRARY` as the module `library`.
 local function told(source: string, library?: string, module?: string): string, string
@@ -166,8 +166,12 @@ local function test_no_other_path_tells_a_program_to_edit_a_library()
       ["local run = Box.plain\nprint(run(3))\n"] = "pass a value of type `Box.Plain`",
       ["print(Box.run({ \"a\", 3 }, { limit = 1, name = nil }))\n"] = "pass a value of type `string`",
       ["local list: {Box.Plain} = { { limit = \"x\" } }\nprint(list)\n"] = "pass a value of type `integer`",
-      [item .. "a < b\nend\nprint(f)\n"] = "compare a field of each that is a number or a string, or the text of each " ..
-        "(`tostring(v)`)",
+      [item .. "a < b\nend\nprint(f)\n"] = "compare a field of each that is a number or a string",
+      ["local run, take = Box.run, Box.plain\nprint(run)\nprint((take)(3))\n"] = "pass a value of type `Box.Plain`",
+      ["local take, run = Box.plain, Box.run\nlocal again = take\nprint(run)\nprint(again(3))\n"] = "pass a value of type `Box.Plain`",
+      ["Box.keyed({ a = 3 })\n"] = "pass a value of type `string`",
+      ["local function take(l: mut {string})\n  l[#l + 1] = \"b\"\nend\nlocal xs: {string} = { \"a\" }\ntake(assert(xs))\n"] =
+        "declare `assert(xs)` `mut {string}` where it is made or received",
       [named .. "local function f(p: Box.Plain): Named\n  return p\nend\nprint(f)\n"] = "pass a value of your own that has it: " ..
         "a program adds no field to what a library declares",
       [named .. "local function show<T is Named>(x: T): string\n  return x.title\nend\n" ..

@@ -618,7 +618,8 @@ function TableLiterals.wrong_shape(ctx: Ctx, item: Ast.Node, got: string, want: 
 end
 
 --- Checks the values `vals` of the positional items `exps` against `element`: each, the `T...` a last item ends in,
---- and the lists of a last item that returns several (which are no values). `module` declares what wants them, "" where it is not known.
+--- and the lists of a last item that returns several (which are no values). `module` declares what
+--- wants them, "" where it is not known.
 function TableLiterals.check_elements(ctx: Ctx, exps: {Ast.Exp}, vals: Values, element: Type, of: string,
                                       module: string)
   ctx.wanted_by = module
@@ -661,21 +662,32 @@ end
 --- A literal checked against a map type.
 function TableLiterals.literal_map(ctx: Ctx, e: Ast.Table, want: Types.Map): Type
   local store = ctx.store
+  local module = ctx.given_by[e.id] or ""
   for _, item in ipairs(e.items) do
     if (item.kind == "Positional") then
       TableLiterals.wrong_shape(ctx, item, "positional", want, "write `[key] = value` or `name = value` items")
       TableLiterals.items_unshaped(ctx, e.items)
       return ctx.invalid
     elseif (item.kind == "Named") then
+      Naming.wants(ctx, module, item.value)
       local k = string_value(ctx, item, item.name, want.key)
+      ctx.wanted_by = module
       local _ = expect(ctx, item, k, want.key, " as a key of " .. tq(ctx, want))
+      ctx.wanted_by = ""
       local v = ctx.walk.expr(ctx, item.value, want.value)
+      ctx.wanted_by = module
       local _ = expect(ctx, item.value, v, want.value, " as a value of " .. tq(ctx, want))
+      ctx.wanted_by = ""
     elseif (item.kind == "Keyed") then
+      Naming.wants(ctx, module, item.value)
       local k = ctx.walk.expr(ctx, item.key, want.key)
+      ctx.wanted_by = module
       local _ = expect(ctx, item.key, k, want.key, " as a key of " .. tq(ctx, want))
+      ctx.wanted_by = ""
       local v = ctx.walk.expr(ctx, item.value, want.value)
+      ctx.wanted_by = module
       local _ = expect(ctx, item.value, v, want.value, " as a value of " .. tq(ctx, want))
+      ctx.wanted_by = ""
     end
   end
   return store:map(want.key, want.value, true)

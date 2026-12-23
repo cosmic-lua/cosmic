@@ -52,7 +52,7 @@ local ORDERED <const>: {string: boolean} = { ["<"] = true, [">"] = true, ["<="] 
 Operands.ORDERED = ORDERED
 
 --- The fix for a class of a library, to which a program adds no comparison.
-Operands.COMPARE_PARTS = "compare a field of each that is a number or a string, or the text of each (`tostring(v)`)"
+Operands.COMPARE_PARTS = "compare a field of each that is a number or a string"
 
 --- The fix for the class `class` held against `Ordered`: the comparison methods it does not declare.
 function Operands.compare_fix(ctx: Ctx, class: Type): string
