@@ -261,6 +261,41 @@ local function test_a_method_an_interface_declares_is_renamed_in_its_classes(tmp
   assert(read(project .. "/pots.tl"):find("  function open(self): boolean", 1, true) ~= nil)
 end
 
+--- A type below an interface that has the new name already refuses the rename before anything is written.
+local function test_a_rename_of_an_interface_field_is_refused_where_a_type_below_has_the_name(tmp: string)
+  local project = project_in(tmp)
+  local text = "--- Shapes.\nlocal record Shapes\n  --- Named.\n  interface Named\n    mut name: string\n  end\nend\n\n" ..
+    "return Shapes\n"
+  assert(Fs.write(project .. "/shapes.tl", text))
+  assert(Fs.write(project .. "/dot.tl",
+    "local Shapes = require(\"shapes\")\n\n--- A dot.\nlocal record Dot is Shapes.Named\n  mut label: string\nend\n\nreturn Dot\n"))
+  local result = cosmic(project, { "fix", "--rename", "Shapes.Named.name=label" })
+  local said = result.stdout .. result.stderr
+  assert(result.code ~= 0 and said:find("Dot, which lists Shapes.Named, has a member label already", 1, true) ~= nil, said)
+  assert(read(project .. "/shapes.tl") == text)
+end
+
+--- Two functions each declare a record of one name: the one that lists the interface is renamed, with the function
+--- defined in it, and the other stays.
+local function test_a_rename_of_an_interface_field_leaves_another_type_of_the_name(tmp: string)
+  local project = project_in(tmp)
+  local function maker(name: string, lists: string): string
+    return "--- Opens.\nfunction Kit." .. name .. "(): string\n  local record Loc" .. lists ..
+      "\n    open: function(s: string): string\n  end\n  function Loc.open(s: string): string\n    return s\n  end\n" ..
+      "  return Loc.open(\"a\")\nend\n\n"
+  end
+  assert(Fs.write(project .. "/kit.tl",
+    "--- Kit.\nlocal record Kit\n  --- Opens.\n  interface Opens\n    open: function(s: string): string\n  end\nend\n\n" ..
+      maker("one", " is Kit.Opens") .. maker("two", "") .. "return Kit\n"))
+  local result = cosmic(project, { "fix", "--rename", "Kit.Opens.open=lift" })
+  local said = result.stdout .. result.stderr
+  local kit = read(project .. "/kit.tl")
+  assert(result.code == 0, said .. kit)
+  local one, two = kit:match("(function Kit.one.*)(function Kit.two.*)$")
+  assert(one ~= nil and two ~= nil and one:find("open", 1, true) == nil, kit)
+  assert(two:find("lift", 1, true) == nil, kit)
+end
+
 --- A line of a Teal code block of a Markdown file that has the old name is told and not changed; a line of another block
 --- or of prose is not told, nor is a file that names neither the module nor its record.
 local function test_a_rename_tells_the_lines_of_code_blocks(tmp: string)

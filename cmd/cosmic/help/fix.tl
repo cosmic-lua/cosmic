@@ -29,11 +29,13 @@
 --- where it is declared and at each place that names it: code through
 --- the module, an alias or a typed value, a write to a field, a key of
 --- a table literal, and links. A field of an interface is renamed in
---- each type that lists the interface too. The run then lays out and
---- builds the tree as ever, so a place it missed fails the build at its
---- line. It changes no code block of a Markdown file: it names each line
---- of a Teal one that has the old name, in the files that name the
---- module or the type.
+--- each type that lists the interface too, but not in links to those
+--- types' own members. The run then lays out and builds the tree as
+--- ever, so a place it missed in code fails the build at its line. It
+--- changes no code block of a Markdown file: it names each line of a
+--- Teal one that has `.Old` or `:Old`, in the files that name the module
+--- or a type that has the member. Search those for its other forms, such
+--- as a key of a table literal.
 ---
 --- Links and their definitions are all that it writes to a Markdown or
 --- Zig file: it never reflows or re-indents one. `cosmic check` is the
