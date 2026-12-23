@@ -2263,7 +2263,8 @@ end
 local function test_a_mask_shared_by_two_waits_outlives_one_of_them()
   local pair = assert(process.stream_pair())
   local fd, peer = Array.at(pair, 1), Array.at(pair, 2)
-  -- Full, so the third wait's POLLOUT never comes: its peer reads nothing.
+  -- Full, so the third wait's POLLOUT never comes: its peer reads nothing. POLLPRI on a pipe would not do: macOS
+  -- reports it with POLLIN.
   assert(sys.set_nonblocking(fd, true))
   while sys.write(fd, ("x"):rep(4096)) do end
   Poll.run(function()
