@@ -227,6 +227,39 @@ local function test_a_flush_gives_out_all_that_went_in()
   assert(shared:finish())
 end
 
+--- A deflater of a smaller window makes no match further back than it, and matches what is well within. Random
+--- bytes that repeat only one past the window hardly get shorter; however they are fed and flushed, they inflate to themselves.
+local function test_a_deflater_keeps_to_its_window()
+  for bits = 9, 15 do
+    local window = 1 << bits
+    -- The least reach: the window less what a call codes and looks ahead at.
+    local near = if bits == 15 then 30000 else window - window // 8 - 258 end
+    for _, period in ipairs({ near, window + 1 }) do
+      local plain = random_like(period):rep(200000 // period)
+      for _, step in ipairs({ 100, 5000, #plain }) do
+        local deflater = assert(raw_compress.deflater("raw", nil, bits))
+        local parts: mut {string} = {}
+        for at = 1, #plain, step do
+          parts[#parts + 1] = assert(deflater:update(plain:sub(at, at + step - 1)))
+          if step == 5000 then parts[#parts + 1] = assert(deflater:flush()) end
+        end
+        parts[#parts + 1] = assert(deflater:finish())
+        local packed = table.concat(parts)
+        local case = ("%d bits, period %d, step %d: %d of %d"):format(bits, period, step, #packed, #plain)
+        assert(Compress.decode("raw", packed) == plain, case)
+        if period <= window then
+          assert(#packed < #plain // 2, case)
+        else
+          assert(#packed > #plain * 3 // 4, case)
+        end
+      end
+    end
+  end
+  Test.raises(function() local _, _ = raw_compress.deflater("raw", nil, 8) end, "window_bits must be 9 to 15")
+  Test.raises(function() local _, _ = raw_compress.deflater("raw", nil, 16) end, "window_bits must be 9 to 15")
+  Test.raises(function() local _, _ = raw_compress.deflater("raw", 1, 12) end, "a level from 2")
+end
+
 local function test_only_a_deflater_is_flushed()
   local gzip = assert(raw_compress.deflater("gzip"))
   local packed = assert(gzip:flush()) .. assert(gzip:update("one")) .. assert(gzip:flush()) .. assert(gzip:finish())

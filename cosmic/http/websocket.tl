@@ -718,8 +718,9 @@ local record SocketOptions
   --- shorter, and holds about 360 KB for each socket; a peer may still
   --- have either direction compressed "alone". `max_message_bytes` holds
   --- for a message as it is received, inflated.
-  --- A client that asks the server for a window smaller than 32 KiB, and
-  --- offers nothing else, gets messages that are not compressed.
+  --- A server refers no further back than the window a client asks for; one
+  --- that asks for 256 bytes, the least, and offers nothing else, gets
+  --- messages that are not compressed.
   ---
   --- How short a message gets tells who watches the network what repeats
   --- in it. Leave this nil where a message holds a secret beside text
@@ -858,7 +859,7 @@ function WebSocket.over(conn: Stream.Duplex, side: End, opts?: OverOptions): Soc
   local kept = opts.compress == "shared"
   return socket_over(conn, opts.buffered or "", side == "client", opts.protocol or "",
     { max_message_bytes = opts.max_message_bytes, timeout_ns = opts.timeout_ns },
-    if opts.compress ~= nil then { send_kept = kept, receive_kept = kept, answer = "" } else nil end)
+    if opts.compress ~= nil then { send_kept = kept, receive_kept = kept, send_bits = 15, answer = "" } else nil end)
 end
 
 --- Whether the comma-separated `value` lists `token`, in any case.

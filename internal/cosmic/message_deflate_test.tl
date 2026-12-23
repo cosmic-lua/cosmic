@@ -6,7 +6,7 @@ local MessageDeflate = require("internal.cosmic.message_deflate")
 local ALONE <const> = "permessage-deflate; server_no_context_takeover; client_no_context_takeover"
 
 local function codec(kept: boolean): MessageDeflate.Codec
-  return MessageDeflate.codec({ send_kept = kept, receive_kept = kept, answer = "" })
+  return MessageDeflate.codec({ send_kept = kept, receive_kept = kept, send_bits = 15, answer = "" })
 end
 
 local function test_a_server_takes_the_first_offer_it_can()
@@ -24,9 +24,11 @@ local function test_a_server_takes_the_first_offer_it_can()
     { offer = "permessage-deflate; server_no_context_takeover", kept = true, answer = "permessage-deflate; server_no_context_takeover" },
     { offer = "permessage-deflate; client_no_context_takeover", kept = true, answer = "permessage-deflate; client_no_context_takeover" },
     { offer = "permessage-deflate; server_max_window_bits=15", kept = true, answer = "permessage-deflate; server_max_window_bits=15" },
+    { offer = "permessage-deflate; server_max_window_bits=12", kept = true, answer = "permessage-deflate; server_max_window_bits=12" },
+    { offer = "permessage-deflate; server_max_window_bits=9", kept = false, answer = ALONE .. "; server_max_window_bits=9" },
     -- A smaller window than this end can hold to: the next offer is taken.
-    { offer = "permessage-deflate; server_max_window_bits=10, permessage-deflate", kept = true, answer = "permessage-deflate" },
-    { offer = "permessage-deflate; server_max_window_bits=10", kept = true, answer = "" },
+    { offer = "permessage-deflate; server_max_window_bits=8, permessage-deflate", kept = true, answer = "permessage-deflate" },
+    { offer = "permessage-deflate; server_max_window_bits=8", kept = true, answer = "" },
     { offer = "permessage-deflate; server_max_window_bits", kept = true, answer = "" },
     { offer = "permessage-deflate; client_max_window_bits=7", kept = true, answer = "" },
     { offer = "permessage-deflate; client_max_window_bits=08", kept = true, answer = "" },
@@ -43,6 +45,7 @@ local function test_a_server_takes_the_first_offer_it_can()
     if agreed ~= nil then
       assert(agreed.send_kept == (answer:find("server_no", 1, true) == nil), case.offer)
       assert(agreed.receive_kept == (answer:find("client_no", 1, true) == nil), case.offer)
+      assert(tostring(agreed.send_bits) == (answer:match("window_bits=(%d+)") or "15"), case.offer)
     end
   end
   assert((MessageDeflate.agree(nil, true)) == nil)
@@ -83,6 +86,27 @@ local function test_a_message_refers_to_those_before()
   local second = assert(one:pack("Hello"))
   assert(#second < #first and #second <= 5, tostring(#second))
   assert(other:unpack(first, 5) == "Hello" and other:unpack(second, 5) == "Hello")
+end
+
+--- A server refers back only as far as the window the client asked for: to a message within it, and not to one past.
+local function test_a_message_refers_no_further_back_than_the_window_agreed()
+  local agreed = assert(MessageDeflate.agree("permessage-deflate; server_max_window_bits=9", true))
+  local one, other = MessageDeflate.codec(agreed), codec(true)
+  local function sent(text: string): integer
+    local packed = assert(one:pack(text))
+    one:sent()
+    assert(other:unpack(packed, #text) == text)
+    return #packed
+  end
+  local text = "The quick brown fox jumps over the lazy dog"
+  local first = sent(text)
+  assert(sent(text) < first // 2)
+  local far: mut {string} = {}
+  for i = 1, 600 do
+    far[i] = string.char(128 + i * i % 127)
+  end
+  sent(table.concat(far))
+  assert(sent(text) >= first - 2)
 end
 
 local function test_messages_alone_refer_to_no_other()
