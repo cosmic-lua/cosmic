@@ -249,7 +249,7 @@ local function test_skips_are_grouped_by_reason_for_the_summary()
     "test: SKIP  c.d_test test_z: nests: a worker | pipe",
     "test: SKIP  e.f_test: 4 tests, nests: a worker | pipe",
     "test: SKIP  3 tests in 2 modules, no socket (/tmp/cosmic-test-pad/z/probe.sock: denied)",
-    "test: 9 tests passed in 3 modules; 2 ran, 0 stood, 7 skipped (this host could not check them), 9 ms; sandboxed",
+    "test: 2 tests passed in 3 modules; 2 ran, 0 stood, 7 skipped (this host could not check them), 9 ms; sandboxed",
   }, "\n") .. "\n"
   local skips = SuiteOutput.skips(text)
   assert(#skips == 2 and assert(skips[1]).count == 5 and assert(skips[1]).reason == "nests: a worker | pipe")

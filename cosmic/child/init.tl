@@ -66,7 +66,8 @@
 --- waits through the run all the same ([`Poll.shielded`]) until it is
 --- done: its grace ([`Options.grace_ns`], 250 ms by default) and a second or
 --- so for each child that ignores SIGTERM, most of it waiting for its group
---- to empty; a close in a finalizer holds the thread as long.
+--- to empty, and up to 10 s more for one that a system call holds in the
+--- kernel past its SIGKILL; a close in a finalizer holds the thread as long.
 --- [`Child.end_strays`] does not fail in a cancelled task: it goes on, and
 --- returns its count.
 ---
@@ -374,7 +375,10 @@ local record Options
   ---   the start fails beside a grant of a directory, or of a socket not
   ---   granted `u`. Under `file` /dev holds only what is granted (the
   ---   "system" profile grants /dev/null, zero, urandom and random), besides
-  ---   the /dev/fd links.
+  ---   the /dev/fd links. Only here may the child make an inotify watch, or
+  ---   read a file's extended attributes by path: Landlock holds neither,
+  ---   so elsewhere the filter refuses both (ENOSYS, EOPNOTSUPP), and a
+  ---   program reads the attributes of a file it may open to read or write.
   --- - `isolate` "proc" (which "file" implies) is a pid namespace and a /proc
   ---   of the sandbox's own, read-only, showing its processes alone: the
   ---   child is pid 2 beneath an init, and with "proc" alone it has the
@@ -766,8 +770,8 @@ local record Options
   --- program closes or half-closes its connection, and when it ends; that,
   --- and what it raises, is a no. The relay keeps a "run" and no other answer: the next
   --- connection asks again. A start with it runs in a task of [`Poll.run`],
-  --- whose task serves the relay until the relay ends, and needs a policy
-  --- with a `connect`, or fails.
+  --- whose task serves the relay until the relay ends, and needs a policy.
+  --- One that grants no `connect` has a relay for the questions alone.
   ask_connect?: function(host: string, port: integer): Approval?
 end
 
@@ -851,7 +855,13 @@ local POLL_NS <const> = Clock.ms(10)
 local REAP_NS <const> = Clock.seconds(1)
 --- The default of [`Options.grace_ns`].
 local TERM_GRACE_NS <const> = Clock.ms(250)
-local KILL_REAP_NS <const> = Clock.seconds(1)
+--- How long what is left of a child after SIGKILL, its group or the orphans
+--- it left, is waited for.
+local STRAYS_NS <const> = Clock.seconds(1)
+--- How long a child sent SIGKILL is waited for. It ends as it leaves the
+--- kernel, and a sync to a busy disk holds it there for seconds; the bound
+--- is for a call that never returns, as one on a lost mount.
+local KILLED_NS <const> = Clock.seconds(10)
 --- How long a network relay is given to end once its standard input has
 --- closed, before it is ended.
 local RELAY_STOP_NS <const> = Clock.seconds(1)
@@ -1462,7 +1472,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
         -- Only a child that ignored TERM gets here; the group's
         -- stragglers, if the leader honored it, are ended below.
         local _, _ = sys.kill(target(self), sys.SIGKILL)
-        killed, deadline = true, now() + KILL_REAP_NS
+        killed, deadline = true, now() + KILLED_NS
       end
     end
   end
@@ -1476,7 +1486,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
     end
     if not cleared then
       local _, _ = sys.kill(-self.pid, sys.SIGKILL)
-      cleared = group_gone(self, now() + KILL_REAP_NS)
+      cleared = group_gone(self, now() + STRAYS_NS)
     end
   end
   -- The program's way out is of no use once its group is gone.
@@ -3344,7 +3354,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local resolved, unresolved = tailnet_merged(joined, opts)
   if resolved == nil then return nil, unresolved end
   local merged = resolved.merged
-  local relayed = #require("cosmic.sandbox").connects(merged) > 0
+  local relayed = #require("cosmic.sandbox").connects(merged) > 0 or opts.ask_connect ~= nil
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
@@ -3608,7 +3618,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local merged = resolved.merged
   -- The profile holds the addresses the tailnet targets resolved to.
   policy = require("cosmic.sandbox.tailnet").applied(policy, merged)
-  local relayed = #require("cosmic.sandbox").connects(merged) > 0
+  local relayed = #require("cosmic.sandbox").connects(merged) > 0 or opts.ask_connect ~= nil
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
@@ -4876,7 +4886,7 @@ function Child.end_strays(spared?: {integer}): integer
   end
   local ended = 0
   local seen: mut {integer:boolean} = {}
-  local deadline = now() + KILL_REAP_NS
+  local deadline = now() + STRAYS_NS
   while true do
     collect()
     local found = strays()

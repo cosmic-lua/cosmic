@@ -212,6 +212,20 @@ local record Types
     symbol: string
   end
 
+  --- A declaration as its file writes it ([`cosmic.doc.source`]).
+  record Source
+    --- The file, as the list given named it.
+    path: string
+    --- Its name, after the names of what holds it ([`Shell.Hit`]).
+    name: string
+    --- Its first line, from 1: that of the comment above it, where it has one.
+    first: integer
+    --- Its last line.
+    last: integer
+    --- Its lines, without the last newline.
+    text: string
+  end
+
   --- An exported function no file but its own uses, tests and `main` left out ([`cosmic.doc.unused`]), with where
   --- it is used.
   record Unused

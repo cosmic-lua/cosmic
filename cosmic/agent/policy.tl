@@ -25,7 +25,8 @@
 ---                       address written out may be loopback or private
 ---                       (`127.0.0.1:8123`), a name reaches public
 ---                       addresses alone, and a port of `*` opens every
----                       port
+---                       port. `cosmic agent chat` on a terminal asks
+---                       the person about any other target, once for each
 ---     --grant path[:rwxc]   one more path, read alone unless the letters
 ---                       say more: w writes, x runs, c creates and removes;
 ---                       given again for each path
@@ -186,6 +187,10 @@ local record Policy
     --- as `--connect 127.0.0.1:8123` lets a local server be; a name
     --- reaches public addresses alone.
     connect?: {string}
+    --- Whether a person is asked about each target that nothing above grants
+    --- ([`cosmic.child`]'s `ask_connect`): the tools are then given
+    --- `cert_file`, as with `network`.
+    asks?: boolean
     --- More paths, each with its letters of "rwxc", relative to the working
     --- directory or absolute. Each is granted by its real path, and refused
     --- where it is reached through a link a snippet of an earlier run may
@@ -1574,7 +1579,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   local cert_file = config.cert_file
   -- One that is not there, or is not a file, is given as none: a stale variable does not refuse each run.
   local real_cert: string? = nil
-  if (config.network or #(config.connect or {}) > 0) and cert_file ~= nil and cert_file ~= "" then
+  if (config.network or config.asks == true or #(config.connect or {}) > 0) and cert_file ~= nil and cert_file ~= "" then
     local found, _ = Fs.absolute(cert_file)
     real_cert = found
   end

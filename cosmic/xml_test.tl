@@ -115,6 +115,71 @@ local function test_entity_expansion_is_refused_before_any_text()
   assert(why:match("amplification") ~= nil, why)
 end
 
+--- Texts whose events would grow with the square of their size, or past an entity's: a namespace name in the
+--- name of every element or attribute under it, or declared by default on every element; a DTD's default attributes
+--- in every element, long or many; and an entity's short elements at every reference. Refused the same whether the
+--- text comes whole or in chunks.
+local function test_what_a_small_text_repeats_is_bounded()
+  local long = ("v"):rep(20000)
+  local many: mut {string} = {}
+  for i = 1, 2000 do
+    many[i] = "a" .. tostring(i) .. ' CDATA ""'
+  end
+  local function defaults(attributes: string): string
+    return "<!DOCTYPE r [<!ATTLIST b " .. attributes .. ">]><r>" .. ("<b/>"):rep(5000) .. "</r>"
+  end
+  local spaced = '<r xmlns="' .. long .. '">' .. ("<b/>"):rep(5000) .. "</r>"
+  local record Case
+    text: string
+    opts?: Xml.Options
+  end
+  local cases: {Case} = {
+    { text = spaced, opts = { namespaces = true } },
+    { text = spaced, opts = { local_names = true } },
+    { text = '<r xmlns:p="' .. long .. '">' .. ('<b p:a=""/>'):rep(5000) .. "</r>", opts = { namespaces = true } },
+    { text = defaults('xmlns:p CDATA "' .. long .. '"'), opts = { namespaces = true } },
+    { text = defaults('x CDATA "' .. long .. '"') },
+    { text = defaults(table.concat(many, " ")) },
+    { text = '<!DOCTYPE r [<!ENTITY a "' .. ("<b/>"):rep(1000) .. '">]><r>' .. ("&a;"):rep(1000) .. "</r>" },
+  }
+  for i, case in ipairs(cases) do
+    local p <close> = assert(Xml.parser(case.opts))
+    local fed = ""
+    for at = 1, #case.text, 1000 do
+      local events, why = p:feed(case.text:sub(at, at + 999))
+      if events == nil then
+        fed = why
+        break
+      end
+    end
+    if fed == "" then
+      -- Expat may put the last chunks off until the text ends.
+      local _, why = p:finish()
+      fed = why
+    end
+    for _, why in ipairs({ refused(case.text, case.opts), fed }) do
+      assert(why:find("repeat comes to too much for the text read", 1, true) ~= nil, tostring(i) .. ": " .. why)
+    end
+  end
+  -- Without namespaces the long name is one attribute's value, once.
+  assert(#assert(Xml.events(spaced)) == 10002)
+end
+
+--- The limit is on what repeats, not on size: neither one tag that holds more than its 8 MiB, nor names of an
+--- ordinary length that come to more over the whole text.
+local function test_large_texts_that_repeat_little_are_read()
+  local tag = '<r a="' .. ("v"):rep(9 << 20) .. '"/>'
+  assert(#assert(Xml.events(tag)) == 2)
+  local feed = '<feed xmlns="http://www.w3.org/2005/Atom">' .. ("<id>1</id>"):rep(150000) .. "</feed>"
+  local count = 0
+  local p <close> = assert(Xml.parser({ namespaces = true }))
+  for at = 1, #feed, 1 << 16 do
+    count = count + #assert(p:feed(feed:sub(at, at + (1 << 16) - 1)))
+  end
+  assert(count + #assert(p:finish()) == 450002)
+  assert(#assert(Xml.events("<r>" .. ("a<b/>"):rep(50000) .. "</r>")) == 150002)
+end
+
 --- UTF-16 is read into UTF-8: a surrogate pair that straddles expat's
 --- 1024-byte conversion buffer comes out as one character, and a high
 --- surrogate with no low one after it is refused, not passed on.

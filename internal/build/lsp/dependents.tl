@@ -24,6 +24,11 @@
 --- the close that reverts it, read together, still check the dependents
 --- that were checked against the change.
 ---
+--- A document opened with another text than its file's, as an editor
+--- that restores its buffers opens one, serves the documents opened
+--- before it something else than the file they were checked against: so
+--- what it serves as it opens is compared with what its file serves.
+---
 --- An editor typing sends a change at each key, and a dependent can take
 --- seconds to check: so a dependent is checked only while no message is
 --- read and waiting, nor has arrived to be read ([`protocol.Frames`]'s
@@ -94,14 +99,14 @@ local function held_by(text: string): string
   return table.concat(out, "\n")
 end
 
---- What the file `name` serves the modules that require it now, as its
+--- What the file `name` serves the modules that require it, where `open`
+--- gives the texts of the documents open ([`source.Open`]), as its
 --- tokens and their places, whether it says it is open, and in cosmic's
 --- own tree its markers: "" where it is no module the stage lists, which no
 --- `require` reads.
-local function key_of(checker: check.Checker, name: string): string
+local function key_of(checker: check.Checker, name: string, open: source.Open): string
   local listed = source.module(checker.source, name)
   if listed == nil then return "" end
-  local open = check.open_files(checker)
   local served = source.served(checker.source, listed.path, open, true)
   if served == nil then return "" end
   local text = source.text_of(checker.source, name, open) or ""
@@ -124,7 +129,8 @@ local function drop(q: Queue, uri: string)
 end
 
 --- Notes that `document` was just opened and checked: what it serves is
---- keyed once its diagnostics are out ([`dependents.next`]).
+--- keyed once its diagnostics are out ([`dependents.next`]), and its
+--- dependents are due where that is not what its file serves.
 function dependents.opened(q: Queue, document: check.Document)
   drop(q, document.uri)
   q.keying[document.uri] = "open"
@@ -154,18 +160,35 @@ function dependents.closed(q: Queue, checker: check.Checker, document: check.Doc
   q.keying[uri] = nil
 end
 
+--- No document, open: what a file serves as it was staged.
+local function none_open(_file: string): source.Text?
+  return nil
+end
+
+--- What the stage serves of the file of `document`, just opened: the key
+--- `now` of what the document serves where its text is the file's, or the
+--- stage lists no such file.
+local function staged_key(checker: check.Checker, document: check.Document, now: string): string
+  local listed = source.module(checker.source, document.name)
+  if listed == nil or listed.source_hash == check.hash(document) then return now end
+  return key_of(checker, document.name, none_open)
+end
+
 --- Keys what each document to key serves now, and finds which of those
---- that changed, or were closed, serve their dependents something else.
+--- that changed, were closed, or were opened with another text than their
+--- file's, serve their dependents something else.
 local function keyed(q: Queue, o: publish.Open)
+  local open = check.open_files(o.checker)
   for name, before in pairs(q.closing) do
-    if key_of(o.checker, name) ~= before then q.due[name] = true end
+    if key_of(o.checker, name, open) ~= before then q.due[name] = true end
   end
   q.closing = {}
   for uri, why in pairs(q.keying) do
     local document = o.documents[uri]
     if document ~= nil then
-      local key = key_of(o.checker, document.name)
-      if why == "change" and q.served[uri] ~= key then q.due[document.name] = true end
+      local key = key_of(o.checker, document.name, open)
+      local before = if why == "open" then staged_key(o.checker, document, key) else q.served[uri] end
+      if before ~= key then q.due[document.name] = true end
       q.served[uri] = key
     end
   end

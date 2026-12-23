@@ -299,7 +299,10 @@ end
 --- Where a stream is a terminal and the network relay's decision lines go to this process's standard error
 --- (`relay_log = "inherit"`), which then is one too, they go through a pipe that [`TermRelay.run`] shows beside the
 --- pty's output, not through the pty.
-function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (nil, Failure)
+---
+--- `questions` are put to the person at the terminal meanwhile ([`TermRelay.Questions`]), where standard input is
+--- one: `start`'s `ask_connect` may wait for an answer.
+function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay.Questions): (Child.Result) | (nil, Failure)
   if start.stdin ~= nil or start.stdout ~= nil or start.stderr ~= nil or start.input ~= nil then
     return nil, Failure.new("held run: start: the program's standard streams are this process's, so its options name none")
   end
@@ -309,8 +312,8 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
   local terminal = sys.isatty(0) or sys.isatty(1) or sys.isatty(2)
   -- The relay's decision lines, where they would go to a terminal the relay may not hold.
   local notes: mut {integer}? = nil
-  if terminal and start.relay_log == "inherit" and policy ~= nil and #Sandbox.connects(policy) > 0 and
-      sys.isatty(2) then
+  if terminal and start.relay_log == "inherit" and policy ~= nil and
+      (#Sandbox.connects(policy) > 0 or start.ask_connect ~= nil) and sys.isatty(2) then
     local made, why = notes_pipe()
     if made == nil then return nil, Failure.new("held run: start: the relay's log: " .. why) end
     notes = made
@@ -337,6 +340,7 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
         ready = function(_: integer) step(copy) end }
     end
     local result, trouble = TermRelay.run(argv, options, { input = 0, output = 1, error = 2, watches = watches,
+      questions = questions,
       notes = if notes ~= nil then notes[1] else nil end })
     local cut = unplumb(plumbing)
     if result == nil then
