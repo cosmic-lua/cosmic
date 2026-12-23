@@ -11,6 +11,7 @@ local Net = require("cosmic.net")
 local Steps = require("cosmic.fake.steps")
 local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
+local testing = require("internal.cosmic.testing")
 
 --- Says `<name>=ok`, or `<name>=fail errno=<n> (<why>)`, to stdout.
 local function say(name: string, done: boolean, why: string?, errno: integer?)
@@ -117,6 +118,14 @@ local cases: {string:function({string}): integer} = {
   datagram = datagram,
   listen = listen,
   resolve = resolve,
+  -- Says for each kind of System V object whether it makes one.
+  sysv = function(_: {string}): integer
+    for _, kind in ipairs({ "shm", "sem", "msg" }) do
+      local made, why, errno = testing.sysv_make(kind)
+      say(kind, made, why, errno)
+    end
+    return 0
+  end,
   -- Starts this program, `words[1]`, again as the case "stay" and ends once
   -- that copy has left this process's session and written its pid file
   -- `words[2]`: until then the end of the run would end the copy too.

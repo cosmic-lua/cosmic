@@ -198,6 +198,13 @@ local PATTERN_LEAST <const> = 32
 --- the system's compiler takes longer than in proportion to its length.
 local PATTERN_BYTES <const> = 4096
 
+--- The numbers of every System V IPC call (sys/syscall.h), which no version
+--- of macOS changes: semsys, msgsys, shmsys, semctl, semget, semop; msgctl,
+--- msgget, msgsnd, msgrcv; shmat, shmctl, shmdt, shmget; msgsnd_nocancel and
+--- msgrcv_nocancel. By number, since a name one macOS does not know would fail
+--- every start there.
+local SYSV_CALLS <const> = "251 252 253 254 255 256 258 259 260 261 262 263 264 265 418 419"
+
 --- `files`, absolute paths, as anchored regular expressions that match them
 --- and nothing else, each of many files: the system compiles a profile in
 --- time that grows with the square of its filters (on a macos-15 runner,
@@ -371,10 +378,15 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   --     path, working directory and task info (proc_pidpath,
   --     proc_pidinfo). listpids names no target, so a held program lists
   --     no process, its own children included (`children` fails).
+  --   syscall-unix: denied for System V IPC, as Linux's filter does without
+  --     `nest`. `(deny default)` refuses to open what another program made,
+  --     but not to make: a held program made shared memory and semaphores,
+  --     which stay when it ends, until the host has no more to give.
   local text: mut {string} = { "(version 1)", "(deny default)",
     "(allow file-read-metadata)", '(allow file-read-data (literal (param "ROOT")))',
     "(allow sysctl-read)", '(deny sysctl-read (sysctl-name-prefix "kern.proc"))',
-    "(allow signal (target self))", "(deny process-info*)", "(allow process-info* (target self))" }
+    "(allow signal (target self))", "(deny process-info*)", "(allow process-info* (target self))",
+    "(deny syscall-unix (syscall-number " .. SYSV_CALLS .. "))" }
   for _, promise in ipairs(rules.calls(merged)) do
     if promise == "fork" then text[#text + 1] = "(allow process-fork)" end
     if promise == "jit" then text[#text + 1] = "(allow dynamic-code-generation)" end

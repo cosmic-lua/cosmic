@@ -4,7 +4,7 @@
 --- test instruments". The exceptions are the raw calls a sandbox's own
 --- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`), the
 --- socket calls ([`abstract_listen`], [`abstract_connect`],
---- [`unbound_socket`], [`path_connect`], [`loopback_reach`]),
+--- [`unbound_socket`], [`path_connect`], [`loopback_reach`]), [`sysv_make`],
 --- [`vector_kernel`], [`with_thread`], [`start_memory`],
 --- [`process_seen`] and [`entropy_source`], which are
 --- real in every core. `configuration` says which core is running,
@@ -217,6 +217,11 @@ local record testing
   --- connects, a datagram socket sends one byte. True, or false, a
   --- message and the errno (ENOSYS off Linux).
   loopback_reach: function(fd: integer, port: integer): (true) | (false, string, integer)
+
+  --- Makes a System V object for this user alone and removes it at once:
+  --- of `kind` "shm" shared memory, "sem" a semaphore, "msg" a message
+  --- queue. True, or false, a message and the errno.
+  sysv_make: function(kind: string): (true) | (false, string, integer)
 end
 
 return testing

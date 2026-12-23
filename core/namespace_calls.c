@@ -7,7 +7,8 @@
  *
  * Beside them, a listen and a connect at a Linux abstract unix name,
  * which cosmic.net does not reach: a test listens as a host service
- * would, and asks whether a program in a sandbox connects to it.
+ * would, and asks whether a program in a sandbox connects to it. And
+ * the making of a System V object, which cosmic has no other call for.
  */
 
 /* glibc declares unshare and setns only to _GNU_SOURCE. */
@@ -20,6 +21,10 @@
 #include <errno.h>
 #include <stddef.h>
 #include <string.h>
+#include <sys/ipc.h>
+#include <sys/msg.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <sched.h>
@@ -255,6 +260,24 @@ static int loopback_reach (lua_State *L) {
 #endif
 }
 
+/* Makes a System V object for this user alone and removes it at once, so
+ * that a test which finds the call let through leaves nothing behind: of
+ * `kind` "shm" 1 byte of shared memory, "sem" one semaphore, "msg" a
+ * message queue. True, or false, a message and the errno. */
+static int sysv_make (lua_State *L) {
+  static const char *const kinds[] = { "shm", "sem", "msg", NULL };
+  int kind = luaL_checkoption(L, 1, NULL, kinds);
+  int made = kind == 0 ? shmget(IPC_PRIVATE, 1, IPC_CREAT | 0600)
+           : kind == 1 ? semget(IPC_PRIVATE, 1, IPC_CREAT | 0600)
+                       : msgget(IPC_PRIVATE, IPC_CREAT | 0600);
+  if (made < 0) return cosmic_fail_effect(L, errno);
+  int removed = kind == 0 ? shmctl(made, IPC_RMID, NULL)
+              : kind == 1 ? semctl(made, 0, IPC_RMID)
+                          : msgctl(made, IPC_RMID, NULL);
+  if (removed < 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
 static const luaL_Reg calls[] = {
   {"mount", namespace_mount},
   {"umount2", namespace_umount2},
@@ -266,6 +289,7 @@ static const luaL_Reg calls[] = {
   {"unbound_socket", unbound_socket},
   {"path_connect", path_connect},
   {"loopback_reach", loopback_reach},
+  {"sysv_make", sysv_make},
   {NULL, NULL},
 };
 

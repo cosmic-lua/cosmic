@@ -679,6 +679,24 @@ local function test_a_held_program_starts_no_setuid_program_and_no_job(tmp: stri
   expect(plain.ok, plain)
 end
 
+--- A held program makes no System V shared memory, semaphore or message
+--- queue: nothing removes one when the program ends, so it would pass data
+--- to a later program and use up what the host has.
+local function test_a_held_program_makes_no_system_v_object(tmp: string)
+  SeatbeltFixture.macos_only()
+  local program = assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake"))))
+  local held = run({ program, "sysv" }, { grants = { { profile = "system" }, { profile = "programs" },
+    { path = program, letters = "rx" } } })
+  local said = held.stdout or ""
+  for _, kind in ipairs({ "shm", "sem", "msg" }) do
+    expect(held.ok and said:find(kind .. "=fail errno=" .. tostring(sys.EPERM) .. " ", 1, true) ~= nil, held)
+  end
+  -- The same calls succeed in a program held to nothing.
+  local plain = assert(Child.run({ program, "sysv" }, { stdout = "capture", stderr = "capture", stdin = "null",
+    timeout_ns = Clock.seconds(5) }))
+  expect(plain.stdout == "shm=ok\nsem=ok\nmsg=ok\n", plain)
+end
+
 --- Elsewhere a mark is made, and ending what it finds is refused: a run's
 --- sandbox ends with it there.
 local function test_a_mark_ends_nothing_off_macos()
