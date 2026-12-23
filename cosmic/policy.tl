@@ -33,7 +33,7 @@ end
 --- Read through [`PolicyJson.setup_written`], so no caller changes it.
 local SETUP_WRITTEN <const>: {string:string} = {
   set_env = "digest", set_env_digests = "digest", database = "checked", tmp = "plain", user = "plain",
-  group = "plain", whole = "plain",
+  group = "plain", whole = "plain", mark = "plain",
 }
 
 --- How [`PolicyJson.encode`] writes the setup field `name` -- "digest",

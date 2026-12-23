@@ -127,6 +127,32 @@ local function test_a_cap_pins_the_directories_on_its_way()
   assert(read.text:find("CAP_DIR_", 1, true) == nil, read.text)
 end
 
+--- A policy's mark is the one Mach service its profile lets a program look
+--- up, by its whole name and as a parameter. A name of any other form is
+--- refused: it could be a real service's. Two marks do not merge, and one
+--- is kept by a merge, an intersection and the text.
+local function test_a_mark_is_the_one_service_looked_up()
+  local mark, other = assert(Sandbox.mark()), assert(Sandbox.mark())
+  assert(mark ~= other and mark:find("^cosmic%.mark%.%x+$") ~= nil, mark)
+  local policy: Sandbox.Policy = { setup = { mark = mark } }
+  local out = compile(policy)
+  assert(out.text == BASE .. '(allow mach-lookup (global-name (param "MARK")))\n', out.text)
+  assert(out.parameters["MARK"] == mark)
+  for _, name in ipairs({ "", "com.apple.cfprefsd.agent", "cosmic.mark.", mark .. "0", mark:upper(), mark .. "\n" }) do
+    local none, why = Seatbelt.compile({ setup = { mark = name } }, { paths = {} })
+    assert(none == nil and tostring(why):find("a mark is a name Sandbox.mark made", 1, true) ~= nil, tostring(why))
+    local ended, end_why = Sandbox.end_marked(name)
+    assert(ended == nil and tostring(end_why):find("is no name Sandbox.mark made", 1, true) ~= nil, tostring(end_why))
+  end
+  for _, join in ipairs({ Sandbox.union, Sandbox.intersect }) do
+    assert(assert(assert(join(policy, {})).setup).mark == mark)
+    local none, why = join(policy, { setup = { mark = other } })
+    assert(none == nil and tostring(why):find("mark", 1, true) ~= nil, tostring(why))
+  end
+  local decoded = assert(PolicyJson.decode(PolicyJson.encode(assert(Sandbox.union(policy)))))
+  assert(assert(decoded.setup).mark == mark)
+end
+
 --- ROOT, `tmp`, the terminal and each grant are a parameter; a start takes at most
 --- SEATBELT_PARAMETER_MAX.
 local function test_more_parameters_than_a_start_takes_are_refused()

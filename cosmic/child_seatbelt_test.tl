@@ -507,17 +507,19 @@ end
 --- A program that leaves its group and session (setsid after a fork)
 --- outlives its run, as nothing on macOS ends it; the run's mark finds and
 --- ends it, and no process the mark's policies do not hold: one held by
---- another policy, or by none.
+--- another policy or mark, or by none. A policy that reads every file hides
+--- none.
 local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   SeatbeltFixture.macos_only()
-  local mark = assert(Sandbox.mark(tmp))
+  local mark = assert(Sandbox.mark())
   local work = tmp .. "/work"
   assert(Fs.mkdirs(work))
   local real = assert(Fs.absolute(work))
   local pidfile = real .. "/escapee.pid"
   local program = assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake"))))
   local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
-    { path = real, letters = "rwc" }, { path = program, letters = "rx" }, mark.grant } }
+    { path = "/", letters = "r" }, { path = real, letters = "rwc" }, { path = program, letters = "rx" } },
+    setup = { mark = mark } }
   -- The run's end kills its group, so the parent waits for the child to
   -- leave it (the pid file is renamed in place after setsid).
   local result = run({ program, "leave", program, pidfile }, policy)
@@ -532,7 +534,7 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   local left = assert(escapee, "the escapee wrote no pid")
   assert(sys.getpgid(left) == left, "the escapee leads a group and session of its own")
   local other = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER,
-    policy = { grants = { { profile = "system" } } } }))
+    policy = { grants = { { profile = "system" } }, setup = { mark = assert(Sandbox.mark()) } } }))
   local plain = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER }))
   local ended = assert(Sandbox.end_marked(mark))
   assert(ended >= 1, "ended " .. tostring(ended))
@@ -546,8 +548,6 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   end
   assert(other_alive and plain_alive, "the mark ended a process of another policy, or of none")
   assert(Sandbox.end_marked(mark) == 0, "a second search finds none")
-  Sandbox.unmark(mark)
-  assert(not (assert(Fs.status(mark.dir))).exists)
 end
 
 --- A held program starts no setuid program, whatever its policy lets it
@@ -596,17 +596,13 @@ end
 
 --- Elsewhere a mark is made, and ending what it finds is refused: a run's
 --- sandbox ends with it there.
-local function test_a_mark_ends_nothing_off_macos(tmp: string)
+local function test_a_mark_ends_nothing_off_macos()
   if Sandbox.on_macos() then
     Test.skip("macOS ends what a mark finds: the test above checks it")
   end
-  local mark = assert(Sandbox.mark(tmp))
-  assert(Fs.read(mark.marked) == "" and Fs.read(mark.unmarked) == "")
-  assert(mark.grant.path == mark.marked and mark.grant.letters == "r")
+  local mark = assert(Sandbox.mark())
   local ended, why = Sandbox.end_marked(mark)
   assert(ended == nil and why.errno == sys.ENOSYS, tostring(why))
-  Sandbox.unmark(mark)
-  assert(not (assert(Fs.status(mark.dir))).exists)
 end
 
 --- A script whose `#!` line names a shim (/usr/bin/make) and words, or

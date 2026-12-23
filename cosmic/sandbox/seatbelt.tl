@@ -332,6 +332,13 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     if promise == "fattr" then fattr = true end
   end
   local parameters: mut {string:string} = { ROOT = "/" }
+  local mark = setup.mark
+  if mark ~= nil then
+    -- The one Mach right a profile gives, and by a whole name: what finds
+    -- the processes it holds ([`Sandbox.end_marked`]).
+    parameters["MARK"] = mark
+    text[#text + 1] = '(allow mach-lookup (global-name (param "MARK")))'
+  end
   local serves = options and options.serves_relay
   -- The relay runs its core alone, which the start executes under the profile.
   local runs: string?

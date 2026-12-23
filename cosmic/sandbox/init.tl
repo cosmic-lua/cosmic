@@ -48,10 +48,12 @@
 --- ([`Seatbelt.compile`]); the module that writes it, [`cosmic.sandbox.seatbelt`],
 --- is required by its own name.
 
+local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local interpreter = require("internal.cosmic.interpreter")
 local Proc = require("cosmic.proc")
+local Rand = require("cosmic.rand")
 local rules = require("cosmic.sandbox.policy")
 local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Store = require("cosmic.store")
@@ -161,21 +163,6 @@ local record Sandbox
     --- env), the line's words, the script as given. Nil for the shim
     --- itself, whose argv is kept.
     argv?: {string}
-  end
-
-  --- What finds every process one run's policies hold on macOS, where no
-  --- process group, session or namespace holds them all
-  --- ([`Sandbox.mark`]): a directory of two files, `marked`, which each
-  --- policy grants (`grant`), and `unmarked`, which none does.
-  record Mark
-    --- The directory, by its real name; [`Sandbox.unmark`] removes it.
-    dir: string
-    --- The file each of the run's policies grants, read only.
-    marked: string
-    --- The file beside it no policy grants.
-    unmarked: string
-    --- The grant of `marked` to add to each of the run's policies.
-    grant: Path
   end
 
   --- What [`Sandbox.restrict`] takes beside the policy.
@@ -1526,54 +1513,37 @@ function Sandbox.in_pool(uid_map: string, gid_map: string, id: integer): boolean
   return first ~= nil and id >= first and id < first + USER_POOL
 end
 
---- A new [`Mark`] in a fresh directory below `parent`, which must be
---- there: the run adds `mark.grant` to each policy it starts a program
---- under, and [`Sandbox.end_marked`] ends every process those hold once
---- the run is over. On Linux a run's pid namespace ends them, so a mark
---- is for macOS, where a program that leaves its process group and
---- session (`setsid`, a double fork) outlives the run otherwise. No
---- policy of the run may grant `parent`, or `unmarked` with it, which
---- hides its processes from the mark.
+--- A new name that finds, on macOS, every process one run's policies
+--- hold: the run sets it as each policy's `setup.mark`, and
+--- [`Sandbox.end_marked`] ends all of them once the run is over. On Linux
+--- a run's pid namespace ends them, so a mark is for macOS, where a
+--- program that leaves its process group and session (`setsid`, a double
+--- fork) outlives the run otherwise. No grant hides a process from its
+--- mark. It is random, so no two runs share one; nil and a Failure where
+--- the system gives no random bytes.
 ---
----     local mark = assert(Sandbox.mark("/data/agent"))
----     -- ... each policy with mark.grant among its grants ...
+---     local mark = assert(Sandbox.mark())
+---     -- ... each policy with setup.mark = mark ...
 ---     local ended = assert(Sandbox.end_marked(mark))
----     Sandbox.unmark(mark)
-function Sandbox.mark(parent: string): (Sandbox.Mark) | (nil, Failure)
-  local made, _, errno = sys.mkdtemp(parent .. "/mark-XXXXXX")
-  if made == nil then return nil, Failure.system(errno, parent .. "/mark-XXXXXX") end
-  -- Seatbelt matches a path by its real name (macOS's /var is /private/var).
-  local dir, real_why = Fs.absolute(made)
-  if dir == nil then
-    local _, _ = Fs.remove_tree(made)
-    return nil, real_why
-  end
-  local marked, unmarked = dir .. "/marked", dir .. "/unmarked"
-  for _, path in ipairs({ marked, unmarked }) do
-    local wrote, why = Fs.write(path, "", 0x180)
-    if not wrote then
-      local _, _ = Fs.remove_tree(dir)
-      return nil, why
-    end
-  end
-  return { dir = dir, marked = marked, unmarked = unmarked, grant = { path = marked, letters = "r" } }
+function Sandbox.mark(): (string) | (nil, Failure)
+  local bytes, why = Rand.entropy(16)
+  if bytes == nil then return nil, Failure.within(why, "a mark") end
+  return "cosmic.mark." .. Codec.hex(bytes)
 end
 
 --- Ends every process `mark` finds, on macOS: each of this user's held by
---- a profile that lets it read `mark.marked` and not `mark.unmarked`, as
---- a policy with `mark.grant` does. All are stopped before any is killed,
---- so none starts another meanwhile, and the search is made again until
---- it finds none. How many it killed; nil and why where they cannot be
---- listed, and on any other system, whose sandboxes end with their run.
-function Sandbox.end_marked(mark: Sandbox.Mark): (integer) | (nil, Failure)
-  local ended, _, errno = raw.seatbelt_end_marked(mark.marked, mark.unmarked)
-  if ended == nil then return nil, Failure.system(errno, mark.dir) end
+--- a profile whose policy has it as `setup.mark`. All are stopped before
+--- any is killed, so none starts another meanwhile, and the search is made
+--- again until it finds none. How many it killed; nil and why where they
+--- cannot be listed, and on any other system, whose sandboxes end with
+--- their run. A name [`Sandbox.mark`] did not make is refused.
+function Sandbox.end_marked(mark: string): (integer) | (nil, Failure)
+  if not rules.is_mark(mark) then
+    return refuse(string.format("%q", mark) .. " is no name Sandbox.mark made")
+  end
+  local ended, _, errno = raw.seatbelt_end_marked(mark)
+  if ended == nil then return nil, Failure.system(errno, mark) end
   return ended
-end
-
---- Removes `mark`'s directory.
-function Sandbox.unmark(mark: Sandbox.Mark)
-  local _, _ = Fs.remove_tree(mark.dir)
 end
 
 --- Whether this host is macOS, which holds a sandboxed process by
