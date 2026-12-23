@@ -2324,8 +2324,9 @@ COSMIC_SYSCALL(spawn, 1) {
    * checks that (`build_root` (core/sandbox_root.c)'s `unix_guard`), as for a ruleset below ABI 9.
    * It may build roots and mount, and none reaches a socket the host has:
    * - Its mount namespace holds what this start bound, each a file that is
-   *   no socket, and its own tmpfs and procfs. The host's root was detached
-   *   by pivot_root (core/sandbox_root.c's `build_root`), and no descriptor leads to it
+   *   no socket, and its own tmpfs and procfs. The root it was built from is
+   *   detached, or beneath this one where a `nest` program started it
+   *   (core/sandbox_root.c's `enter_root`), and no descriptor leads to it
    *   (core/sandbox_rules.c's `root_shows_no_socket`). Mounts it makes, in a mount namespace or a
    *   user namespace of its own, copy that and add what the kernel lets a
    *   user namespace's root mount (tmpfs, procfs, overlay of what it sees,

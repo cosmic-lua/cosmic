@@ -180,6 +180,10 @@ local record SourceParse
   --- what a lowering wrote is the place it replaced, `inside` set. Its line and column are read from `written`.
   placed: function(splices: {Splice}, written: string, offset: integer, length: integer): Placed
 
+  --- The byte of a text lowered by `splices` that the byte `offset` of the text it was lowered from is: nil for a byte
+  --- of what a splice replaced.
+  lowered_byte: function(splices: {Splice}, offset: integer): integer?
+
   --- A place of a text written, as [`SourceParse.placed`] gives it back.
   record Placed
     y: integer
@@ -375,6 +379,16 @@ function SourceParse.placed(splices: {SourceParse.Splice}, written: string, offs
   local _, lines = before:gsub("\n", "")
   local line_start = before:match(".*()\n") or 0
   return { y = lines + 1, x = at - line_start, offset = at, length = math.max(stop - at, 0), inside = inside }
+end
+
+function SourceParse.lowered_byte(splices: {SourceParse.Splice}, offset: integer): integer?
+  local shift = 0
+  for _, s in ipairs(splices) do
+    if offset < s.offset then break end
+    if offset < s.offset + s.length then return nil end
+    shift = shift + #s.text - s.length
+  end
+  return offset + shift
 end
 
 --- The last read of each declaration file that declares the globals, by the file's name.

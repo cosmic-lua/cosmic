@@ -102,5 +102,17 @@ local function test_a_handed_socket_reaches_or_answers_an_errno()
     assert(not reached and why:find("refused", 1, true) ~= nil, "nothing listens at 9: " .. tostring(why))
   end
   Test.raises(function() local _, _, _ = testing.unbound_socket("sctp") end)
+  -- A System V object is made and removed, or refused where the filter holds.
+  for _, kind in ipairs({ "shm", "sem", "msg" }) do
+    local id, id_why, id_errno = testing.sysv_make(kind)
+    if id == nil then
+      assert(id_errno == sys.ENOSYS or id_errno == sys.EPERM, "sysv_make: " .. tostring(id_why))
+    else
+      assert(testing.sysv_remove(kind, id))
+    end
+    local again, again_why, again_errno = testing.sysv_remove(kind, id or 0x7ffffff0)
+    assert(not again and math.type(again_errno) == "integer" and again_errno > 0, tostring(again_why))
+  end
+  Test.raises(function() local _, _, _ = testing.sysv_make("pipe") end)
   Test.raises(function() local _, _, _ = testing.loopback_reach(0, 0) end)
 end

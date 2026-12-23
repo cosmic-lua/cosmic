@@ -35,13 +35,16 @@ that this host cannot hold fails the start.
 - **paths**: it reads, writes, creates and executes files only at the
   granted paths. Landlock holds this on Linux, and Seatbelt on macOS.
 - **system calls**: a seccomp filter on Linux allows a fixed list and
-  refuses the rest. `calls` grants add to it.
+  refuses the rest. `calls` grants add to it. Seatbelt on macOS refuses
+  the calls of System V IPC.
 - **network**: it has none without a grant. a `connect` grant opens the
   hosts and ports it names through a relay. where the relay resolves the
   name itself, it refuses a private, loopback or metadata address that
   no grant names as an address. a target that the caller routes
   (`routes`, `tailnet`) goes where the caller sends it, and its address
-  is not checked.
+  is not checked. the relay may ask the caller about a target that no grant
+  names (`ask_connect`): a yes opens that host and port as a grant of the
+  name does, and the same address checks hold.
 - **environment and descriptors**: it gets the variables and descriptors
   the start gives it, and no others. what a descriptor names is reached
   whatever the grants say.
@@ -89,9 +92,9 @@ parts of a policy that a running process can take on. `cosmic run` and
   owns: Landlock has no right for these.
 - **a cap holds a name, not a file.** `at_most` holds back a part of a
   granted directory, and needs `isolate` file. the start refuses a
-  second name of a capped file where it finds one. it cannot look in a
-  directory it may not read, or behind some overlay, FUSE and network
-  mounts (the `TODO:`s in [`cosmic/sandbox/policy.tl`]).
+  second name of a capped file where it finds one, and where a directory
+  it may not read can hold one. it cannot look behind some overlay, FUSE
+  and network mounts (the `TODO:`s in [`cosmic/sandbox/policy.tl`]).
 - **`jit` is not a boundary.** without it, a program can still run bytes
   it wrote, through a memfd mapped twice. it gains no path, system call
   or host by that.
@@ -99,7 +102,9 @@ parts of a policy that a running process can take on. `cosmic run` and
   paths. the start refuses to hand it a socket that can still connect or
   send to a new address, or a directory, file or device it could open again
   for more than it was opened for (a terminal opened with O_PATH, a
-  read-only file).
+  read-only file). the program may mount, and may not call `umount2` or
+  `pivot_root`. so bubblewrap, and `isolate` file of a cosmic released
+  before 2026-12-23, cannot start a sandbox there.
 - **a handed file or pipe gives more than its open flags say.** this
   holds for each standard stream and each `fds` descriptor. a program
   handed a log opened with `O_APPEND` can empty it (`ftruncate`) or
@@ -129,6 +134,13 @@ parts of a policy that a running process can take on. `cosmic run` and
   `limits.processes` are refused. so is a root caller.
 - **a process may outlive the sandbox.** one that leaves its group is
   not ended with the program. Seatbelt still holds it.
+- **no named shared memory**, whatever is granted. a program shares
+  memory with the processes it starts (an anonymous `mmap`), or through a
+  file granted `rw`. System V IPC and POSIX `shm_open` and `sem_open` are
+  refused: an object outlives the program, the host has few System V ones
+  to give, and Seatbelt can allow System V only whole, with the segments
+  of the user's other programs. so PostgreSQL does not start held: run it
+  outside, and grant its socket with `u`.
 - **the relay's port is open to the host.** it listens on the host's
   loopback, and a token keeps other users out. a process of the same
   user can read the token.

@@ -3,7 +3,7 @@
 local ChangedPaths = require("ci.changed_paths")
 local Find = require("ci.find")
 local StepFake = require("ci.step_fake")
-local PrereleaseSweep = require("ci.prerelease_sweep")
+local FailedJobs = require("ci.failed_jobs")
 
 local C <const> = "test: FAIL  a.b_test test_c: a.b_test:3: no"
 local D <const> = "test: FAIL  a.d_test test_e: no"
@@ -12,8 +12,8 @@ local D <const> = "test: FAIL  a.d_test test_e: no"
 local REFUSED <const> = "error: the compiler refuses the tree, so this job ends before its tests"
 
 --- A run whose failed jobs say `said`, by name, and whose jobs `passed` passed.
-local function run_of(said: {string:{string}}, passed: {string}): PrereleaseSweep.Failed
-  local jobs: mut {PrereleaseSweep.FailedJob} = {}
+local function run_of(said: {string:{string}}, passed: {string}): FailedJobs.Run
+  local jobs: mut {FailedJobs.Job} = {}
   local unbuilt = false
   for name, lines in pairs(said) do
     jobs[#jobs + 1] = { name = name, said = lines, unbuilt = lines[1] == REFUSED }

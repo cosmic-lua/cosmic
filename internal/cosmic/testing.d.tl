@@ -4,7 +4,8 @@
 --- test instruments". The exceptions are the raw calls a sandbox's own
 --- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`), the
 --- socket calls ([`abstract_listen`], [`abstract_connect`],
---- [`unbound_socket`], [`path_connect`], [`loopback_reach`]),
+--- [`unbound_socket`], [`path_connect`], [`loopback_reach`]), [`path_attribute`], [`path_watch`],
+--- [`sysv_make`], [`sysv_remove`],
 --- [`vector_kernel`], [`with_thread`], [`start_memory`],
 --- [`process_seen`] and [`entropy_source`], which are
 --- real in every core. `configuration` says which core is running,
@@ -226,6 +227,16 @@ local record testing
   --- Makes an inotify(7) watch of the file at `path` and closes it again:
   --- true, or false, a message and the errno (ENOSYS off Linux).
   path_watch: function(path: string): (true) | (false, string, integer)
+
+  --- Makes a System V object for this user alone: of `kind` "shm" shared
+  --- memory, "sem" a semaphore, "msg" a message queue. Its id, which the
+  --- caller hands [`sysv_remove`], since it outlives the process; or nil, a
+  --- message and the errno.
+  sysv_make: function(kind: string): (integer) | (nil, string, integer)
+
+  --- Removes the System V object of `kind` that [`sysv_make`] made: true,
+  --- or false, a message and the errno.
+  sysv_remove: function(kind: string, id: integer): (true) | (false, string, integer)
 end
 
 return testing
