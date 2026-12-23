@@ -1278,10 +1278,12 @@ COSMIC_SYSCALL(epoll_end, 1) {
   bool own = closed_count <= CLOSED_MOST;
   for (int i = 0; own && i < closed_count; i++) own = closed_numbers[i] != epfd;
   if (own) {
+    /* Its own close is no news to the next run. */
+    int count = closed_count;
     cosmic_fd_closed(epfd);
+    closed_count = count;
     close(epfd);
   }
-  closed_count = 0;
   return 0;
 }
 

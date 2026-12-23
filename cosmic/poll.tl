@@ -1401,6 +1401,9 @@ local function epoll_of(loop: Loop): integer?
   if epoll >= 0 then
     loop.epoll = -1
     local _, _ = sys.close(epoll)
+    -- Read before the next instance is made, which most often takes the number just closed: a run that ends with that
+    -- close unread takes its own instance for one a program closed, and leaves it open.
+    local _ = process.epoll_closed()
   end
   -- Each instance is the run's as soon as it is made, with nothing between that may be refused memory: a run that ends
   -- there closes it.
@@ -1715,7 +1718,7 @@ function Poll.run(main: function())
   ongoing.loop = nil
   if loop.epoll >= 0 then process.epoll_end(loop.epoll) end
   for _, fd in pairs(loop.epoll_held) do
-    if fd >= 0 then local _, _ = sys.close(fd) end
+    if fd >= 0 then process.epoll_end(fd) end
   end
   if not ok then error(err, 0) end
 end

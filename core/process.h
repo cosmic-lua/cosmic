@@ -2,8 +2,9 @@
  * The process table: the calls [`cosmic.child`] starts, feeds and reaps a
  * child with, and [`cosmic.proc`] looks up accounts and relaunches with.
  * Registered as the raw [`internal.cosmic.process`] module, which only
- * those wrappers (and [`internal.build.confine`], which starts a test's sandboxed
- * children through it) are handed: none of it is public. A
+ * those wrappers, [`cosmic.poll`] (for the calls that keep its epoll
+ * instance) and [`internal.build.confine`] (which starts a test's
+ * sandboxed children through it) are handed: none of it is public. A
  * public `waitpid(-1)` would reap a child a `Child` handle owns in an
  * adopting process, and a public spawn would start one no handle owns.
  *
@@ -544,7 +545,7 @@ COSMIC_SYSCALL(child_signal_fd, 0);
 COSMIC_SYSCALL(epoll_closed, 0);
 
 /*
- * --- Closes the epoll instance `epfd` as the run that made it ends, unless its number was closed or made another file's since `epoll_closed` last read them, or more numbers were than are kept: then a program may own it. It empties the list. It takes no memory, so it is not refused any.
+ * --- Closes the epoll instance `epfd` as the run that made it ends, unless its number was closed or made another file's since `epoll_closed` last read them, or more numbers were than are kept: then a program may own it. It takes no memory, so it is not refused any.
  * ---@param epfd integer the instance, from [`cosmic.sys`]'s `epoll_create`
  */
 COSMIC_SYSCALL(epoll_end, 1);
