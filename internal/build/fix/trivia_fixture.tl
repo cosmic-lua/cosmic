@@ -18,6 +18,7 @@ local record trivia_fixture
     y: integer
     x: integer
     --- The line the item ends on: that of its last byte, or, where the text ends in a line break, the line after.
+    --- It is worked out here: the stream shows it only in the `newlines` of the next item.
     yend: integer
     newlines: integer
     blank: boolean
@@ -68,7 +69,7 @@ function trivia_fixture.of(source: string, tokens: Lexer.Tokens): trivia_fixture
     local yend = if comment ~= nil then y + breaks_in(text) else
       Lexer.yend(tokens, t) + (if text:find("[\r\n]$") ~= nil then 1 else 0 end) end
     out[#out + 1] = {
-      kind = if comment ~= nil then "comment" elseif i == #stream.token then "eof" else "token" end,
+      kind = if comment ~= nil then "comment" elseif Lexer.kind(tokens, t) == "$EOF$" then "eof" else "token" end,
       token = t, text = text, offset = if comment ~= nil then comment.offset else Lexer.offset(tokens, t) end,
       y = y, x = if comment ~= nil then comment.x else Lexer.x(tokens, t) end, yend = yend,
       newlines = stream.newlines[i]!, blank = stream.blank[i] == true, trailing = stream.trailing[i] == true,

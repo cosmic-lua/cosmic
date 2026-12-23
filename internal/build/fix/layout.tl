@@ -106,7 +106,8 @@ local function joins(left: string, right: string): boolean
 end
 
 --- The comments and tokens to be written, in that order, as columns by place ([`Trivia.Stream`]) with the breaks before
---- each as this layer places them.
+--- each as this layer places them. A pass with nothing to change returns what it was given, down to the columns of the
+--- stream, so a pass writes only to columns it made ([`no_items`]).
 local record Placed
   token: mut {integer}
   comment: mut {integer: Lexer.Comment}
@@ -482,8 +483,8 @@ local function laid_out(source: string, placed: Placed, shebang: string?, tokens
     return Continuation.column(cursor, t)
   end
 
-  --- The column that `comment`, kept on the token `at`, begins at on a line of its own, measured from the column `from` of the source: its own, or
-  --- for a comment that took the line of a deleted `;` ([`without_semicolons`]), that `;`'s.
+  --- The column of `comment` where it begins a line. It is kept on the token `at`, and is measured from the column `from`
+  --- of the source ([`from_of`]).
   local function comment_column(comment: Lexer.Comment, at: integer, from: integer, prev_token: integer): integer
     local x = Lexer.x(tokens, at)
     if lines_up(comment, at, from) then
