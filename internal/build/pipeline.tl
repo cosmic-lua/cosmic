@@ -142,7 +142,8 @@ local record Pipeline
     --- the results declared is as often mended in the declaration, which a finding of the other module would rest on.
     --- Absent for a module that was written.
     standing: mut {string: boolean}
-    --- The modules the caller has yet to write, as it last said ([`Pipeline.forget`]); nil before it has said.
+    --- The modules the caller has yet to write, as it last said ([`Pipeline.forget`]); nil before it has said, and what the first
+    --- module requires is then held until it does.
     mut rest?: {string: boolean}
   end
 
@@ -1388,6 +1389,8 @@ function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: bo
       if plain == true then return check(text) end
       if options.lax ~= true then return check(text) end
       -- A text with calls to splice is checked alone, which binds what it implies already.
+      -- TODO: resolve its calls in the kept build, now that [`TreeProgram.splice`] leaves no second build behind, once a
+      -- program run in rounds with such calls is shown to be slow.
       if RecordSplices.mentions(text) then return check(text) end
       return Pipeline.implied(check(text), file, text, check)
     end,

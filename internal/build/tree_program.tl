@@ -65,8 +65,8 @@ local record TreeProgram
     standard?: Driver.Provider, meant?: function(name: string, file: string): {string}): Driver.Build
 
   --- Lowers in `build` the modules `module` requires, directly or not, and retires each but those `rest` names, the modules
-  --- the caller has yet to write: `module` is then lowered with the syntax of none of them held. Neither lowers nor
-  --- retires `module`, but where one it requires requires it in turn.
+  --- the caller has yet to write: `module` is then lowered with only their syntax held beside its own. `module` is not
+  --- retired, and is lowered only where one it requires requires it in turn.
   lower_required: function(build: Driver.Build, module: string, rest: {string: boolean})
 
   --- What a `require` of `name` in the file `file` that names no module may have meant, as "`b.m` (b/m.tl)" each: the modules of
@@ -153,8 +153,8 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
   if not RecordSplices.mentions(read.text) then
     return {}, ""
   end
-  -- The calls are read of the module lowered as it stands, which the build then forgets for the text resolved: what the
-  -- module requires is lowered once.
+  -- The calls are read of the module lowered as it stands, which the build then forgets for the text resolved, with
+  -- the modules that require it (a cycle); the others it requires stay lowered.
   local found = RecordSplices.splices(build, module, file, read.text)
   if found.refusal ~= "" then
     return nil, found.refusal
