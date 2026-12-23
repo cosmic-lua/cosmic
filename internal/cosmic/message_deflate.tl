@@ -3,9 +3,10 @@
 --- `Sec-WebSocket-Extensions` header, and the messages packed and
 --- unpacked. [`cosmic.http.websocket`] frames them.
 ---
---- Both ends' windows are 32 KiB, deflate's largest: the library writes no
---- smaller one, so a server declines an offer that asks for one, and a
---- client offers to be asked for none.
+--- A server holds what it sends to the window a client asks for, from 9
+--- bits (512 bytes); the library writes none of 8, so it declines that. A
+--- client offers to be asked for none, and every other window is 32 KiB,
+--- deflate's largest.
 
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
@@ -18,6 +19,8 @@ local record Agreed
   send_kept: boolean
   --- Whether the peer's may.
   receive_kept: boolean
+  --- The window of this end's messages: 2 to this power, in bytes.
+  send_bits: integer
   --- The header a server answers with; "" at a client.
   answer: string
 end
@@ -51,7 +54,7 @@ local class Codec
     local deflater = self.deflater
     self.deflater = nil
     if deflater == nil then
-      local made, why = raw.deflater("raw")
+      local made, why = raw.deflater("raw", nil, self.agreed.send_bits)
       if made == nil then return nil, why end
       deflater = made
     end
@@ -172,13 +175,14 @@ function MessageDeflate.agree(header: string?, kept: boolean): Agreed?
   for element in header:gmatch("[^,]+") do
     local name, params = parsed(element)
     local bits = if params ~= nil then params["server_max_window_bits"] else nil end
-    if name == NAME and params ~= nil and (bits == nil or bits == "15") then
+    if name == NAME and params ~= nil and bits ~= "8" then
       local send_kept = kept and params["server_no_context_takeover"] == nil
       local receive_kept = kept and params["client_no_context_takeover"] == nil
       local answer = NAME .. (if send_kept then "" else "; server_no_context_takeover" end) ..
         (if receive_kept then "" else "; client_no_context_takeover" end) ..
-        (if bits ~= nil then "; server_max_window_bits=15" else "" end)
-      return { send_kept = send_kept, receive_kept = receive_kept, answer = answer }
+        (if bits ~= nil then "; server_max_window_bits=" .. bits else "" end)
+      return { send_kept = send_kept, receive_kept = receive_kept, answer = answer,
+        send_bits = if bits ~= nil then assert(math.tointeger(tonumber(bits))) else 15 end }
     end
   end
   return nil
@@ -198,6 +202,7 @@ function MessageDeflate.answered(header: string, kept: boolean): (Agreed) | (nil
   return {
     send_kept = kept and params["client_no_context_takeover"] == nil,
     receive_kept = params["server_no_context_takeover"] == nil,
+    send_bits = 15,
     answer = "",
   }
 end

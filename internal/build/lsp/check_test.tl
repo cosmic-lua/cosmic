@@ -46,6 +46,40 @@ local function test_a_require_into_a_closed_directory_is_refused_at_it()
   assert(counts(inside) == "0", messages_of(nth(inside, 1)))
 end
 
+--- A member of a closed directory that says `--- @public` is open to every importer, as a build has it: the document that
+--- requires it is told its own faults and no refusal, and a bare name is told of it. An open document's text says it, not
+--- its file's.
+local function test_a_require_of_a_public_member_of_a_closed_directory_is_fine()
+  local root = project()
+  assert(Fs.mkdirs(root .. "/lib/priv"))
+  assert(Fs.write(root .. "/lib/priv/init.tl", EMPTY))
+  assert(Fs.write(root .. "/lib/priv/x.tl", "--- A count.\n--- @public\n\n" .. NUMBER))
+  assert(Fs.write(root .. "/lib/priv/kept.tl", NUMBER))
+  local text = 'local x = require("lib.priv.x")\nlocal n: string = x.n\nreturn n\n'
+  local fault = only(nth(served(root, { initialize(root), open(root, "main.tl", text) }), 1))
+  assert(fault.code == "not_assignable", fault.message)
+  -- The other require of the same document is still refused, at its own place.
+  local both = 'local x = require("lib.priv.x")\nlocal k = require("lib.priv.kept")\nreturn x.n + k.n\n'
+  local refused = only(nth(served(root, { initialize(root), open(root, "main.tl", both) }), 1))
+  assert(refused.message:find("lib.priv.kept is private to lib/priv/", 1, true) == 1, refused.message)
+  assert(edge(refused, "start").line == 1, tostring(edge(refused, "start").line))
+  local bare = only(nth(served(root, { initialize(root), open(root, "main.tl", 'local x = require("x")\nprint(x)\n') }), 1))
+  assert(bare.message:find("did you mean `lib.priv.x` (lib/priv/x.tl)?", 1, true) ~= nil, bare.message)
+  -- The document's own name among its requires leaves the refusal of another at its place.
+  local mine = 'local m = require("main")\nlocal k = require("lib.priv.kept")\nprint(m)\nreturn k.n\n'
+  local own = only(nth(served(root, { initialize(root), open(root, "main.tl", mine) }), 1))
+  assert(own.message:find("lib.priv.kept is private to", 1, true) == 1 and edge(own, "start").line == 1, own.message)
+  local edited = served(root, { initialize(root), open(root, "lib/priv/x.tl", "--- closed\n\n" .. NUMBER),
+    open(root, "main.tl", text), change(root, "lib/priv/x.tl", "--- @public\n\n" .. NUMBER) })
+  local of_main: mut {string} = {}
+  for _, one in ipairs(publications(edited)) do
+    if one.uri:sub(-8) == "/main.tl" then of_main[#of_main + 1] = messages_of(one.diagnostics) end
+  end
+  assert(#of_main == 2, table.concat(of_main, " | "))
+  assert(assert(of_main[1]):find("is private to lib/priv/", 1, true) ~= nil, of_main[1])
+  assert(assert(of_main[2]):find("is private to", 1, true) == nil, of_main[2])
+end
+
 --- A `require` is found as a build finds one: a name in long brackets,
 --- but not a field named `require`; with no parentheses it is no call.
 local function test_a_require_is_found_as_a_build_finds_it()

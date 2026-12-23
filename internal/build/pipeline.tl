@@ -142,8 +142,9 @@ local record Pipeline
     --- the results declared is as often mended in the declaration, which a finding of the other module would rest on.
     --- Absent for a module that was written.
     standing: mut {string: boolean}
-    --- The modules the caller has yet to write: the table it last gave [`Pipeline.forget`]; nil before it has said, and what the first
-    --- module requires is then held until it does.
+    --- The modules the caller has yet to write, which it sets before it compiles one and takes from as it goes: a compile
+    --- retires what its module requires as it lowers it, but these. Nil where the caller does not say, and what a module
+    --- requires is then held.
     mut rest?: {string: boolean}
   end
 
@@ -247,7 +248,7 @@ local record Pipeline
   --- What a file checked alone is told of a `require` of the module `name` where the standard library keeps it to its
   --- directory ([`positions.kept`] over what the binary records, read once), and nil of any other: what
   --- [`ProjectRefusals.places`] takes, since no check of positions runs over a lone file.
-  kept: function(name: string): string?
+  kept: function(name: string): positions.Kept?
 
   --- [`Pipeline.carried`] widened to every module of the running binary, the tool's own beside the standard library's
   --- ([`internal.build.standard_text`]'s `own`): what `cosmic -e` types its chunk against.
@@ -414,7 +415,7 @@ end
 
 local recorded: Recorded = { read = false, library = nil }
 
-function Pipeline.kept(name: string): string?
+function Pipeline.kept(name: string): positions.Kept?
   if not recorded.read then
     recorded.library = library_record.read()
     recorded.read = true
@@ -638,19 +639,22 @@ local function interface_stands(result: Driver.Outcome, unheld: Driver.Unheld): 
   return not doubted
 end
 
---- Where a byte of the text `result`'s tree was read from is in the file: its line and column.
-local function placer(result: Driver.Outcome): function(offset: integer): (integer, integer)
-  return function(offset: integer): (integer, integer)
-    local at = Driver.placed(result, offset, 0)
-    return at.y, at.x
+--- The refusals `found` of the build's own ([`internal.build.build_codes`]), whose places are those of the text `result`'s tree
+--- was read from, as they are told of the file `file`.
+local function filed(file: string, result: Driver.Outcome, found: {Driver.Problem}): {Driver.Told}
+  local told: mut {Driver.Told} = {}
+  for _, one in ipairs(found) do
+    local problem = Driver.filed(result, one)
+    told[#told + 1] = { text = ErrorRender.line(file, problem), file = file, problem = problem }
   end
+  return told
 end
 
 --- The breaches of the error-slot discipline in a module `m` that is refused already, with `result` its outcome: what a
 --- compile of it would say once the refusals are fixed, so that one run tells both. Only the breaches that rest on typed
 --- code are told ([`SyntaxContracts.check`]'s `errors`), and none where the declarations of the module do not stand
 --- (the types every rule reads) or the discipline does not hold it.
-local function breaches_of_refused(m: Module, built: Pipeline.Built, result: Driver.Outcome): {string}
+local function breaches_of_refused(m: Module, built: Pipeline.Built, result: Driver.Outcome): {Driver.Told}
   if not declarations_stand(result, Driver.unheld(result, built.project ~= true)) or not built.types or
       not Rules.applies(m.kind, m.generated) then
     return {}
@@ -659,8 +663,8 @@ local function breaches_of_refused(m: Module, built: Pipeline.Built, result: Dri
   if subject == nil then
     return {}
   end
-  return SyntaxContracts.check(subject, nil, SyntaxContracts.declared_in(built.index), result.errors,
-    SyntaxContracts.is_private(built.index, m.file)).problems
+  return filed(m.file, result, SyntaxContracts.check(subject, nil, SyntaxContracts.declared_in(built.index), result.errors,
+    SyntaxContracts.is_private(built.index, m.file)).problems)
 end
 
 --- `line`, a line of text on a source [`internal.build.doctest`] made from a doc, with each place of that source as
@@ -806,8 +810,8 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     end
     if built.project == true then
       -- No `kept` is given: the check of positions has refused a tree's module that requires a kept one before this.
-      for _, line in ipairs(ProjectRefusals.check(m.file, result.chunk, result.scoped, nil, placer(result))) do
-        told[#told + 1] = { text = line, file = m.file }
+      for _, line in ipairs(filed(m.file, result, ProjectRefusals.places(result.chunk, result.scoped))) do
+        told[#told + 1] = line
       end
     end
   end
@@ -824,7 +828,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
       told = pointed
     end
     for _, line in ipairs(breaches_of_refused(m, built, result)) do
-      told[#told + 1] = { text = line, file = m.file }
+      told[#told + 1] = line
     end
     return nil, { compiler = true, told = told }
   end
@@ -871,15 +875,19 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     local read = SyntaxContracts.check(subject, nil, SyntaxContracts.declared_in(built.index), nil,
       SyntaxContracts.is_private(built.index, m.file))
     local problems: mut {Driver.Told} = {}
-    for _, line in ipairs(read.problems) do
+    for _, line in ipairs(read.unplaced) do
       problems[#problems + 1] = { text = line, file = m.file }
     end
+    for _, line in ipairs(filed(m.file, result, read.problems)) do
+      problems[#problems + 1] = line
+    end
+    local calls = filed(m.file, result, read.untyped)
     if built.project ~= true then
       -- Held by markers at the lines of the calls, in the text of the module itself.
       local findings: mut {Ceilings.Finding} = {}
-      for _, line in ipairs(read.untyped_lines) do
-        findings[#findings + 1] = { code = Ceilings.untyped_code, y = line, x = 1, msg = Ceilings.untyped_message,
-          fix = Ceilings.untyped_fix }
+      for _, call in ipairs(calls) do
+        local p = assert(call.problem, "a refusal of the build has its problem")
+        findings[#findings + 1] = { code = p.code, y = p.y, x = p.x, msg = p.msg, fix = p.fix }
       end
       local text = result.source.text
       if result.source.pinned ~= "" then
@@ -887,15 +895,17 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
       end
       local judged_calls = Ceilings.marked("untyped", m.file, text, findings, { Ceilings.untyped_code }, "calls")
       for _, line in ipairs(judged_calls.lines) do
-        problems[#problems + 1] = { text = line.text, file = m.file, count = line.count }
+        local at = line.error
+        problems[#problems + 1] = { text = line.text, file = m.file, count = line.count,
+          problem = if at ~= nil then assert(calls[at]).problem else nil end }
       end
       for _, spot in ipairs(judged_calls.stale) do
         stale[#stale + 1] = spot
       end
-    elseif read.untyped > 0 then
-      local calls = String.counted(read.untyped, "call")
-      problems[#problems + 1] = { file = m.file, text = m.file .. ": " .. calls .. " the checker gave no function, " ..
-          "which no rule of the discipline judged: type what it calls through" }
+    else
+      for _, call in ipairs(calls) do
+        problems[#problems + 1] = call
+      end
     end
     if #problems > 0 and judged ~= false then
       return nil, { compiler = false, told = problems }
@@ -969,29 +979,16 @@ function Pipeline.took(m: Module, built: Pipeline.Built)
   built.build:retire(m.path)
 end
 
-local record Paced
-  mut limit?: number
-end
-local paced: Paced = {}
-
---- Retires every module `built` holds but those `rest` names: what a copy of the process that compiles some of the
---- tree's modules calls after each, having lowered modules it will never write. A module compiled after it retires what
---- it requires as it goes, but those `rest` names then: the caller may take from `rest`, and adds none to it.
-function Pipeline.forget(built: Pipeline.Built, rest: {string: boolean})
-  built.rest = rest
+--- Retires every module `built` holds but those its `rest` names: what a copy of the process that compiles some of the
+--- tree's modules calls after each, having lowered modules it will never write. The caller sets `rest` before the first
+--- compile: without it that compile holds all its module requires at once.
+function Pipeline.forget(built: Pipeline.Built)
+  local rest = assert(built.rest, "the modules yet to write are set before a compile")
   built.build:retire_all(function(held: Driver.Outcome): boolean
     return rest[held.module] == true
   end)
-  -- The types of a module retired here are held weakly ([`Types.Store.types`]), and the generational collector reaches
-  -- them only in a major collection, which waits on the heap to double: a copy collects in full
-  -- once the heap grows half again past what was live.
-  local limit = paced.limit
-  if limit == nil then
-    paced.limit = TreeProgram.collected_limit()
-  elseif collectgarbage("count") > limit then
-    collectgarbage("collect")
-    paced.limit = TreeProgram.collected_limit()
-  end
+  -- The types of a module retired here are held weakly ([`Types.Store.types`]) until a full collection.
+  TreeProgram.collect_grown()
 end
 
 function Pipeline.review(m: Module, built: Pipeline.Built, hints?: ErrorRender.Hints): {Driver.Told}
@@ -1159,7 +1156,6 @@ function Pipeline.implied(made: Pipeline.Alone, file: string, text: string, agai
     lead, body = first, text:sub(#first + 1)
   end
   local y = if lead == "" then 1 else 2 end
-  local head = "^" .. file:gsub("%p", "%%%0") .. ":" .. tostring(y) .. ":(%d+):"
   local names: mut {{string}} = {}
   for _, pair in ipairs(implicit) do
     names[#names + 1] = pair
@@ -1180,9 +1176,10 @@ function Pipeline.implied(made: Pipeline.Alone, file: string, text: string, agai
     implying.now = false
     if second.code ~= nil then return second end
     local failed: mut {integer: boolean} = {}
-    for _, line in ipairs(second.lines) do
-      local column = math.tointeger(tonumber(line:match(head)))
-      if column ~= nil and column <= #prefix then
+    for _, line in ipairs(second.told) do
+      local problem = line.problem
+      if problem ~= nil and line.file == file and problem.y == y and problem.x <= #prefix then
+        local column = problem.x
         local before = 0
         for k, piece in ipairs(bound) do
           if column <= before + #piece then
@@ -1232,8 +1229,8 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
       end
     end
     if options.project == true then
-      for _, line in ipairs(ProjectRefusals.check(file, result.chunk, result.scoped, Pipeline.kept, placer(result))) do
-        told[#told + 1] = { text = line, file = file }
+      for _, line in ipairs(filed(file, result, ProjectRefusals.places(result.chunk, result.scoped, Pipeline.kept))) do
+        told[#told + 1] = line
       end
     end
   end
@@ -1252,13 +1249,18 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
         -- What a run of the tree holds the module to besides: the error-slot discipline, and a project's refusals.
         local subject = Report.of(build.program, near)
         if subject ~= nil and SyntaxContracts.applies(near_file) then
-          for _, p in ipairs(SyntaxContracts.check(subject).problems) do
-            told[#told + 1] = { text = p, file = near_file }
+          -- As in a run of the tree, a type error leaves which exemptions the module needs unknown.
+          local read = SyntaxContracts.check(subject, nil, nil, if #near.errors > 0 then near.errors else nil end)
+          for _, line in ipairs(read.unplaced) do
+            told[#told + 1] = { text = line, file = near_file }
+          end
+          for _, line in ipairs(filed(near_file, near, read.problems)) do
+            told[#told + 1] = line
           end
         end
         if options.project == true then
-          for _, line in ipairs(ProjectRefusals.check(near_file, near.chunk, near.scoped, Pipeline.kept, placer(near))) do
-            told[#told + 1] = { text = line, file = near_file }
+          for _, line in ipairs(filed(near_file, near, ProjectRefusals.places(near.chunk, near.scoped, Pipeline.kept))) do
+            told[#told + 1] = line
           end
         end
       end

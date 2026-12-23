@@ -1,5 +1,5 @@
---- `cosmic test` removes the launcher's cores no start used ([`internal.build.retire`]'s `cores`): the pass itself is
---- internal/build/retire_test.tl's.
+--- `cosmic test` removes the launcher's cores no start used ([`internal.build.launcher_cores`]): the pass itself is
+--- internal/build/launcher_cores_test.tl's.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")

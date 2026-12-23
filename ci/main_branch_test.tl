@@ -1,23 +1,18 @@
 local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
 local MainBranch = require("ci.main_branch")
 
 local sha <const> = string.rep("a", 40)
 local tip <const> = string.rep("b", 40)
 
---- A client that answers `branch` for the branch main and `compare` for a
+--- A client that returns `branch` for the branch main and `compare` for a
 --- comparison, each a 404 where nil.
 local function client(branch?: string, compare?: string): GithubApi.Client
-  return {
-    base = "https://api.test",
-    send = function(request: GithubApi.Request): GithubApi.Reply?, string
-      local body = if request.url:find("/branches/main$") ~= nil then branch else compare end
-      if body == nil then
-        return { status = 404, headers = {}, body = '{"message":"Not Found"}' }, ""
-      end
-      return { status = 200, headers = {}, body = body }, ""
-    end,
-    fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
-  }
+  return GithubApiFake.new(function(_method: string, path: string): GithubApi.Reply?
+    local body = if path == "branches/main" then branch else compare end
+    if body == nil then return nil end
+    return GithubApiFake.reply(body)
+  end, "repos/o/r/").client
 end
 
 local function branch_of(name: string, commit: string): string

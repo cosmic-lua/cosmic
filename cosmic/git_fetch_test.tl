@@ -1369,6 +1369,48 @@ local function test_pack_index_reads_back_large_offsets()
   local cut = idx:sub(1, -41 - 8) .. idx:sub(-40)
   local none, trouble = PackIndex.parse(cut, "/nowhere/pack-x.idx")
   assert(none == nil and trouble == "pack index names a large offset it lacks", tostring(trouble))
+  local names = assert(PackIndex.names(cut, "/nowhere/pack-x.idx"))
+  assert(PackIndex.find(names, objects[3]!.raw) == 0x80000000 and PackIndex.find(names, objects[4]!.raw) == 0)
+end
+
+--- The first object read comes from its own place in a pack's index: a
+--- malformed offset beside it is not met. What is read is checked by its
+--- name, and a delta or a long object is read by the parsed index.
+local function test_a_read_of_one_object_reads_only_its_place_in_the_index(tmp: string)
+  local PackIndex = require("internal.cosmic.git_pack_index")
+  local zip = function(text: string): string return assert(Compress.encode("zlib", text)) end
+  local base = "base " .. string.rep("0123456789", 10)
+  local d = delta(base, "more\n")
+  local whole = entry_header(3, #base) .. zip(base)
+  local pack = seal({ whole, entry_header(6, #d) .. string.char(#whole) .. zip(d) }, 2)
+  local function store(name: string, at: {string:integer}): Git.Repo
+    local root = tmp .. "/" .. name
+    empty(root)
+    local objects: mut {PackIndex.Object} = {}
+    for text, offset in pairs(at) do
+      objects[#objects + 1] = { raw = Codec.unhex(blob_oid(text))!, offset = offset, crc = 0 }
+    end
+    local path = root .. "/.git/objects/pack/pack-0"
+    assert(Fs.mkdirs(Fs.dirname(path)))
+    assert(Fs.write(path .. ".pack", pack))
+    assert(Fs.write(path .. ".idx", PackIndex.write(objects, pack:sub(-20))))
+    return assert(Git.open(root))
+  end
+  local more = base .. "more\n"
+  local repo = store("beside", { [base] = 12, bad = 4 })
+  local got, why = repo:read(blob_oid(base))
+  assert(got ~= nil and got.kind == "blob" and got.data == base, tostring(why))
+  got, why = repo:read(blob_oid("bad"))
+  assert(got == nil and tostring(why):find("names an offset inside the pack header", 1, true) ~= nil, tostring(why))
+  got, why = store("delta", { [base] = 12, [more] = 12 + #whole }):read(blob_oid(more))
+  assert(got ~= nil and got.data == more, tostring(why))
+  got, why = store("another", { other = 12, [more] = 12 + #whole }):read(blob_oid("other"))
+  assert(got == nil and tostring(why):find("its content hashes to another name", 1, true) ~= nil, tostring(why))
+  local long = assert(Rand.entropy(70000))
+  local root = tmp .. "/long"
+  empty(root)
+  assert(assert(Git.open(root)):index_pack(seal({ entry_header(3, #long) .. zip(long) }, 1)))
+  assert(assert(assert(Git.open(root)):read(blob_oid(long))).data == long)
 end
 
 --- A commit whose tree is in neither the pack nor the store is refused,

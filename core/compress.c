@@ -202,6 +202,7 @@ struct stream {
 
   /* Encoder state. */
   tdefl_compressor *tdefl;
+  size_t window; /* deflate: how far back a match reaches, at most */
   ZSTD_CCtx *zc;
   int wrote_header;
   uint32_t enc_crc;
@@ -1035,8 +1036,11 @@ static int deflater (lua_State *L) {
       (stream_format)luaL_checkoption(L, 1, NULL, format_names);
   lua_Integer level = luaL_optinteger(L, 2, MZ_DEFAULT_LEVEL);
   luaL_argcheck(L, level >= 0 && level <= 10, 2, "level must be 0 to 10");
+  lua_Integer bits = luaL_optinteger(L, 3, 15);
+  luaL_argcheck(L, bits >= 9 && bits <= 15, 3, "window_bits must be 9 to 15");
   struct stream *s = new_stream(L, OP_DEFLATE);
   s->format = fmt;
+  s->window = (size_t)1 << bits;
   s->tdefl = take_tdefl();
   if (s->tdefl == NULL) {
     return cosmic_failure(L, "compress: out of memory");
@@ -1181,6 +1185,22 @@ static int xz_encoder (lua_State *L) {
 
 /* ---- encoder ---- */
 
+/* Holds the matches of the next tdefl_compress of `s`, given at most
+ * `len` bytes, to `s`'s window, and returns how many of them to give it.
+ * miniz's own window is fixed at 32 KiB, but a match reaches no further
+ * back than `m_dict_size`, which grows by one for each byte a call codes:
+ * the bytes it is given, and those looked ahead at before, fewer than
+ * TDEFL_MAX_MATCH_LEN. A flush is given no bytes, and codes only those
+ * looked ahead at, so it needs no hold of its own. (miniz's faster path
+ * for level 1 looks 4096 bytes ahead; miniz.h compiles it out.) */
+static size_t hold_window (struct stream *s, size_t len) {
+  if (s->window == TDEFL_LZ_DICT_SIZE) return len;
+  size_t piece = s->window / 8;
+  mz_uint reach = (mz_uint)(s->window - piece - TDEFL_MAX_MATCH_LEN);
+  if (s->tdefl->m_dict_size > reach) s->tdefl->m_dict_size = reach;
+  return len < piece ? len : piece;
+}
+
 /* Compresses `data` (which may be empty, to flush) with `flush`,
  * appending to `out`: every byte is taken, and with TDEFL_FINISH the
  * stream is closed. Returns NULL, or why it failed. */
@@ -1190,7 +1210,7 @@ static const char *deflate_chunk (struct stream *s, const unsigned char *data,
   unsigned char buffer[8192];
   size_t in_pos = 0;
   for (;;) {
-    size_t in_size = len - in_pos;
+    size_t in_size = hold_window(s, len - in_pos);
     size_t out_size = sizeof buffer;
     /* A fault takes the encoder away, which miniz answers as a call it
      * cannot take. */

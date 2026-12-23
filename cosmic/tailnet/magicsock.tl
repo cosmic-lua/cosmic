@@ -1706,17 +1706,35 @@ local class Socket
   end
 
   --- Takes the DERP map of the last netmap, whole. Connections to
-  --- regions the map no longer has are closed, and a STUN round starts,
-  --- to pick a home.
+  --- regions the map no longer has, or gives other servers, are closed,
+  --- the home region's made anew (Go's derp-region-redefined), and a STUN
+  --- round starts, to pick a home.
   function set_derp_map(self, map: DerpMap.Map)
+    local last = self.derp_map
+    local before: {integer: DerpMap.Region} = if last ~= nil then last.regions or {} else {} end
     self.derp_map = map
     local regions = map.regions or {}
-    for id, c in pairs(self.derps) do
-      if regions[id] == nil then self:close_conn(c) end
+    -- Closed over a snapshot, and quietly, as [`rebind`] does.
+    local queued = false
+    for _, id in ipairs(sorted_keys(self.derps)) do
+      local old, new = before[id], regions[id]
+      if new == nil or (old ~= nil and old.nodes_text ~= new.nodes_text) then
+        local c = self.derps[id]!
+        if #c.queue > 0 then queued = true end
+        self:close_conn(c, true)
+      end
     end
-    if self.home ~= 0 and regions[self.home] == nil then self:set_home(0) end
+    if self.home ~= 0 then
+      if regions[self.home] == nil then
+        self:set_home(0)
+      else
+        self:conn(self.home).preferred = true
+      end
+    end
     self.round = nil
     self.next_stun = self.clock()
+    local on_room = self.opts.on_room
+    if on_room ~= nil and queued then on_room() end
     self:poke()
   end
 

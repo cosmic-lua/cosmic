@@ -100,7 +100,10 @@ local function view_text(databases: {Sqlite.Handle}, public?: {boolean}): View?,
     scope[index] = flag
   end
   local owners: mut {string: integer} = {}
+  local kept: mut {integer: boolean} = {}
   for index, db in ipairs(databases) do
+    local marked, _ = db:rows("SELECT 1 FROM meta WHERE key = ?1", { { text = symbols.kept_key } })
+    kept[index] = marked ~= nil and #marked > 0
     local rows, trouble = db:rows(symbols.owned_modules(""))
     if rows == nil then
       refuse_pure(db)
@@ -112,7 +115,7 @@ local function view_text(databases: {Sqlite.Handle}, public?: {boolean}): View?,
       end
     end
   end
-  return { databases = databases, public = scope, owners = owners,
+  return { databases = databases, public = scope, owners = owners, kept = kept,
     use_counts = {}, link_counts = {}, value_records = {}, public_modules = {}, commands = {} }, ""
 end
 
@@ -573,9 +576,7 @@ end
 --- typed code), each marked with whether its own file or a test uses it: what could be local, or dropped. A link to
 --- one is no use.
 function Doc.unused(view: Doc.View): ({Doc.Unused}) | (nil, Failure)
-  local found, trouble = across(view, Usage.unused_of, function(u: Doc.Unused): string
-    return u.module
-  end)
+  local found, trouble = Usage.unused_across(view)
   if found == nil then return nil, Failure.new(trouble) end
   return found
 end

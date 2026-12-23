@@ -12,6 +12,7 @@ local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
 local build_paths = require("internal.build.paths")
+local exit_status = require("internal.build.exit_status")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local Fake = require("cosmic.fake")
 local Json = require("cosmic.json")
@@ -208,7 +209,7 @@ end
 --- would only say a refusal's findings again.
 local function test_a_seeded_refusal_ends_the_boot()
   assert(Zig.seeded_status(0, false) == 0)
-  assert(Zig.seeded_status(3, false) == Zig.refused_status and Zig.refused_status == 5)
+  assert(Zig.seeded_status(3, false) == Zig.refused_status and Zig.refused_status == exit_status.uncompiled)
   for _, status in ipairs({ 1, 2, 4 }) do
     assert(Zig.seeded_status(status, false) == nil, tostring(status))
   end
@@ -406,6 +407,29 @@ local function test_run_answers_as_the_child_did(tmp: string)
   assert(Zig.run({ zig }) == 3)
   assert(Fs.write(zig .. ".do", '{"signal":"KILL"}'))
   assert(Zig.run({ zig }) == 128 + sys.SIGKILL)
+end
+
+--- What a build that says nothing is at is read off the command lines of what it started, however deep.
+local function test_a_build_says_what_it_is_at(tmp: string)
+  assert(Zig.doing({ "/c/zig-global/o/88/maker build --zig=/z/zig --seed=0x1" }) == nil)
+  local compile = "/z/zig clang /c/o/ff/core/vfs.c --no-default-config -target x86_64-unknown-linux-musl -c -o /c/tmp/vfs.o"
+  local link = "/z/zig ld.lld -pie --lto-O3 -o /c/linked /c/libcosmic-lua.a"
+  assert(Zig.doing({ compile, link .. " --lto-obj-path=/c/vendor.o" }) ==
+      "linking the vendored libraries (a minute or two), compiling C")
+  assert(Zig.doing({ link }) == nil, "another link is told as the vendored libraries'")
+  assert(Zig.doing({ "/c/o/1/cosmic-core --boot /tree /seed --host-only --stage x86_64-linux-musl" }) ==
+      "compiling the tree's Teal (a minute or two)")
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.tool_fake"))
+  assert(Fake.place(probe, tmp .. "/step", '{"sleep_ms":20000}'))
+  assert(Fake.place(probe, tmp .. "/maker", assert(Json.encode_any({ starts = tmp .. "/step", sleep_ms = 20000 }))))
+  local child <close> = assert(Child.start({ tmp .. "/maker" }, { timeout_ns = Clock.seconds(20) }))
+  local deadline = Clock.monotonic_ns() + Clock.seconds(10)
+  local seen = ""
+  while seen:find("/step", 1, true) == nil and Clock.monotonic_ns() < deadline do
+    seen = table.concat(Zig.descended(child.pid), "\n")
+    local _, _ = Clock.sleep(Clock.ms(20))
+  end
+  assert(seen:find("/step", 1, true), seen)
 end
 
 local function test_run_passes_on_a_signal_sent_to_it_alone(tmp: string)
