@@ -23,6 +23,17 @@
 --- A parameter is left out where its type says nothing of its value (`any`, a type variable), and so are the variadic
 --- one and `self`; a function with none left has no statement.
 ---
+--- A parameter whose tables are instances of classes the module declares, each by a statement of its own at the top level
+--- before the function, is held to them by a statement of its own, which reads the metatable of the value (`@x`, which no
+--- `__metatable` hides) in place of its kind:
+---
+--- ```text
+--- if __cosmic_tc and <name> ~= nil and @<name> ~= C then __cosmic_tc(2, "p;<file>:<line>;<function>;<name>=class C|nil", <name>) end
+--- ```
+---
+--- A class of another module is not one the code can name, and a type that admits a string beside a class needs its kinds
+--- tested: a parameter of either is held to its kinds alone. So are the values of a `return` and a field.
+---
 --- A `return` of a function whose return list the program writes checks the values it gives ([`Check.Boundary`] of role
 --- "return"): the values up to the last one checked are bound to locals first, on the lines they are on, and
 ---
@@ -45,13 +56,18 @@
 --- ```
 ---
 --- with a statement for each field checked. A local takes the values as the targets would, so as many are given.
--- TODO: check the class a table parameter is an instance of ([`Boundaries.Kinds.classes`]), once a report of it is shown
--- to hold no row a test planted: a parameter is checked only by the kinds of Lua value its type admits.
+local Ast = require("lang.ast")
 local Boundaries = require("lang.boundaries")
 local Check = require("lang.check")
 local Lexer = require("lang.lexer")
 
 local record BoundaryChecks
+  --- The classes the module named `module` declares at its top level: where the declaration of each begins, by its name.
+  record Own
+    module: string
+    at: {string: integer}
+  end
+
   --- The check of a `return`: how many of its values are bound to locals (`__cosmic_r1` on) and the statement that checks
   --- them, which reads those locals.
   record Bound
@@ -66,7 +82,8 @@ local record BoundaryChecks
 
   --- The statement that checks the parameters of the function whose parameters are `rows` (all the rows of one function,
   --- by `param`), placed `at` the line the function begins on of the file `file`; nil where no parameter is checked.
-  statement: function(rows: {Check.Boundary}, file: string, line: integer): string?
+  --- `own` are the classes of the function's module.
+  statement: function(rows: {Check.Boundary}, file: string, line: integer, own?: Own): string?
 
   --- The check of the `return` whose checked values are `rows` (all the rows of one `return`, by `param`), on the line
   --- `line` of the file `file`; nil where no value is checked.
@@ -87,8 +104,9 @@ local record BoundaryChecks
     fields: {integer: string}
   end
 
-  --- The checks of `boundaries`, the boundaries of a module named `file`.
-  of: function(boundaries: {Check.Boundary}, file: string): Checks
+  --- The checks of `boundaries`, the boundaries of a module in the file `file`. Where its tree `chunk` is given, and
+  --- `module`, its name, a parameter is held to the classes the module declares too.
+  of: function(boundaries: {Check.Boundary}, file: string, module?: string, chunk?: Ast.Chunk): Checks
 end
 
 local quoted = Lexer.lua_string
@@ -166,12 +184,39 @@ function BoundaryChecks.mismatch(name: string, kinds: {string}, integers?: {inte
   return "(" .. joined .. ")"
 end
 
-function BoundaryChecks.statement(rows: {Check.Boundary}, file: string, line: integer): string?
+--- The names of the classes that every table `kinds` admits is an instance of, where a value it admits is a table or nil
+--- and the code at the byte `at` can name each class; nil otherwise.
+local function named_classes(kinds: Boundaries.Kinds, own: BoundaryChecks.Own, at: integer): {string}?
+  local decls = kinds.classes
+  if decls == nil then
+    return nil
+  end
+  for _, kind in ipairs(kinds.list) do
+    if kind ~= "table" and kind ~= "nil" then
+      return nil
+    end
+  end
+  local names: mut {string} = {}
+  for _, decl in ipairs(decls) do
+    local declared = own.at[decl.name]
+    if decl.module ~= own.module or declared == nil or declared > at then
+      return nil
+    end
+    names[#names + 1] = decl.name
+  end
+  -- The members of a union stand in no order a source gives.
+  table.sort(names)
+  return names
+end
+
+function BoundaryChecks.statement(rows: {Check.Boundary}, file: string, line: integer, own?: BoundaryChecks.Own): string?
   local first = rows[1]
   if first == nil then
     return nil
   end
-  local spec: mut {string} = { "p", field(file) .. ":" .. tostring(line), field(first.owner) }
+  local head = "p;" .. field(file) .. ":" .. tostring(line) .. ";" .. field(first.owner)
+  local spec: mut {string} = { head }
+  local statements: mut {string} = {}
   local names: mut {string} = {}
   local tests: mut {string} = {}
   -- A name given to two parameters (`_`) is the later one in the body: the earlier cannot be passed on by name.
@@ -191,20 +236,40 @@ function BoundaryChecks.statement(rows: {Check.Boundary}, file: string, line: in
         more[#more + 1] = "nil"
         list = more
       end
-      spec[#spec + 1] = row.name .. "=" .. Boundaries.spec({ list = list, strings = nil, integers = kinds.integers,
-        classes = nil })
-      names[#names + 1] = row.name
-      tests[#tests + 1] = BoundaryChecks.mismatch(row.name, list, kinds.integers)
+      local classes = if own ~= nil then named_classes(kinds, own, row.at) else nil end
+      if classes ~= nil then
+        local declared: mut {string} = {}
+        local test = "__cosmic_tc"
+        if among(list, "nil") then
+          test = test .. " and " .. row.name .. " ~= nil"
+        end
+        for _, class in ipairs(classes) do
+          declared[#declared + 1] = "class " .. class
+          test = test .. " and @" .. row.name .. " ~= " .. class
+        end
+        if among(list, "nil") then
+          declared[#declared + 1] = "nil"
+        end
+        statements[#statements + 1] = "if " .. test .. " then __cosmic_tc(2, " ..
+          quoted(head .. ";" .. row.name .. "=" .. table.concat(declared, "|")) .. ", " .. row.name .. ") end"
+      else
+        spec[#spec + 1] = row.name .. "=" .. Boundaries.spec({ list = list, strings = nil, integers = kinds.integers,
+          classes = nil })
+        names[#names + 1] = row.name
+        tests[#tests + 1] = BoundaryChecks.mismatch(row.name, list, kinds.integers)
+      end
     end
   end
   if #names == 0 then
-    return nil
+    return if #statements > 0 then table.concat(statements, " ") else nil end
   end
   local joined = table.concat(tests, " or ")
   if #tests > 1 then
     joined = "(" .. joined .. ")"
   end
-  return "if __cosmic_tc and " .. joined .. " then __cosmic_tc(2, " .. quoted(table.concat(spec, ";")) .. ", " .. table.concat(names, ", ") .. ") end"
+  statements[#statements + 1] = "if __cosmic_tc and " .. joined .. " then __cosmic_tc(2, " ..
+    quoted(table.concat(spec, ";")) .. ", " .. table.concat(names, ", ") .. ") end"
+  return table.concat(statements, " ")
 end
 
 --- The name of the local a checked `return` binds its value at `position` to.
@@ -262,7 +327,22 @@ function BoundaryChecks.written(rows: {Check.Boundary}, file: string, line: inte
   return table.concat(statements, " ")
 end
 
-function BoundaryChecks.of(boundaries: {Check.Boundary}, file: string): BoundaryChecks.Checks
+--- The classes the module `module` of the tree `chunk` declares. A later declaration cannot take the name of one where it
+--- is visible ([`Scopes.Code`]'s `shadows`), but for `self` and one that begins with "_", which are left out, and a copy
+--- (`local C = C`), which is the same class. A `schema` is left out too: its values are handles of the database.
+local function own_classes(module: string, chunk: Ast.Chunk): BoundaryChecks.Own
+  local at: mut {string: integer} = {}
+  for _, s in ipairs(chunk.body.stats) do
+    if (s.kind == "Class") and s.schema == nil and s.name.name ~= "self" and s.name.name:sub(1, 1) ~= "_" then
+      at[s.name.name] = Lexer.offset(chunk.tokens, s.first)
+    end
+  end
+  return { module = module, at = at }
+end
+
+function BoundaryChecks.of(boundaries: {Check.Boundary}, file: string, module?: string,
+                           chunk?: Ast.Chunk): BoundaryChecks.Checks
+  local own = if module ~= nil and chunk ~= nil then own_classes(module, chunk) else nil end
   -- The rows of one function or `return` are together: the list is in the order of `at`, then of the node, then of the
   -- position.
   local groups: mut {mut {Check.Boundary}} = {}
@@ -295,7 +375,7 @@ function BoundaryChecks.of(boundaries: {Check.Boundary}, file: string): Boundary
           returns[first.id] = written
         end
       else
-        local written = BoundaryChecks.statement(group, file, line)
+        local written = BoundaryChecks.statement(group, file, line, own)
         if written ~= nil then
           checks[first.id] = written
         end
