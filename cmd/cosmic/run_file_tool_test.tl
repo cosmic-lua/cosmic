@@ -244,21 +244,21 @@ local function test_a_lua_file_is_refused_and_not_run(tmp: string)
   assert(Fs.write(root .. "/notes.txt", "words\n"))
   for _, named in ipairs({ "hello.lua", "./hello.lua", root .. "/hello.lua" }) do
     local result = run_in(root, named)
-    assert(result.code == 1 and result.stdout == "", named .. ": " .. tostring(result.stdout) ..
+    assert(result.code == 5 and result.stdout == "", named .. ": " .. tostring(result.stdout) ..
         tostring(result.stderr))
     local said = result.stderr or ""
     assert(said:find("is Lua, and cosmic runs Teal, checked", 1, true) ~= nil and
         said:find("rename it to hello.tl", 1, true) ~= nil and said:find("cosmic fix", 1, true) ~= nil, said)
   end
   local other = run_in(root, "./notes.txt")
-  assert(other.code == 1 and other.stdout == "" and
+  assert(other.code == 5 and other.stdout == "" and
       (other.stderr or ""):find("is not a Teal source: cosmic runs files that end in .tl", 1, true) ~= nil,
     tostring(other.stderr))
   -- A directory that holds a program is refused with the file that runs it.
   assert(Fs.mkdirs(root .. "/cmd/hi"))
   assert(Fs.write(root .. "/cmd/hi/main.tl", "return function(): integer return 0 end\n"))
   local program = run_in(root, "cmd/hi")
-  assert(program.code == 1 and (program.stderr or ""):find("; did you mean cmd/hi/main.tl?", 1, true) ~= nil,
+  assert(program.code == 5 and (program.stderr or ""):find("; did you mean cmd/hi/main.tl?", 1, true) ~= nil,
     tostring(program.stderr))
 end
 
@@ -352,7 +352,7 @@ local function test_a_file_run_from_the_root_directory_is_refused(tmp: string)
   local root = tree_of(tmp, "lone", { ["x.tl"] = 'print("ran")\n' })
   local result = run_in("/", root .. "/x.tl")
   local said = tostring(result.stderr)
-  assert(result.code == 1 and result.stdout == "", said)
+  assert(result.code == 5 and result.stdout == "", said)
   assert(said:find("x.tl: this run would build the tree of `/`, the working directory, which holds the file, and " ..
       "cosmic does not build `/`; run the file from its project's root\n", 1, true) ~= nil, said)
 end

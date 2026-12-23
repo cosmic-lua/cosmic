@@ -244,13 +244,13 @@ local REFUSALS <const>: {{string}} = {
   { "address_type_not_supported", "address type not supported", "8" },
 }
 
-local function test_a_refusal_exits_1_with_one_line_naming_what_the_reply_means()
+local function test_a_refusal_exits_5_with_one_line_naming_what_the_reply_means()
   for _, case in ipairs(REFUSALS) do
     local ran = against({ "host.example", "443" }, function(relay: Net.Conn)
       asked(relay)
       assert(relay:write(RelayWire.socks_reply(case[1] as RelayWire.SocksReply))) -- checked: cast_refused
     end)
-    assert(ran.code == 1, support.nth(case, 1) .. ": " .. tostring(ran.code))
+    assert(ran.code == 5, support.nth(case, 1) .. ": " .. tostring(ran.code))
     assert(#ran.complaints == 1, table.concat(ran.complaints, "\n"))
     local line = support.nth(ran.complaints, 1)
     assert(line:find("^cosmic: sandbox connect: host.example:443: " .. support.nth(case, 2) .. " %(SOCKS reply " .. support.nth(case, 3) .. "%)"),
@@ -261,7 +261,7 @@ local function test_a_refusal_exits_1_with_one_line_naming_what_the_reply_means(
     asked(relay)
     assert(relay:write("\5\200\0\1\0\0\0\0\0\0"))
   end)
-  assert(unknown.code == 1 and support.nth(unknown.complaints, 1):find("unknown reply code 200", 1, true) ~= nil, unknown.complaints[1])
+  assert(unknown.code == 5 and support.nth(unknown.complaints, 1):find("unknown reply code 200", 1, true) ~= nil, unknown.complaints[1])
 end
 
 local function test_a_relay_that_breaks_the_protocol_or_goes_away_is_a_failure()
@@ -269,17 +269,17 @@ local function test_a_relay_that_breaks_the_protocol_or_goes_away_is_a_failure()
     asked(relay)
     assert(relay:write("\4\90\0\0\0\0\0\0"))
   end)
-  assert(version.code == 1 and support.nth(version.complaints, 1):find("SOCKS version 4", 1, true) ~= nil, version.complaints[1])
+  assert(version.code == 5 and support.nth(version.complaints, 1):find("SOCKS version 4", 1, true) ~= nil, version.complaints[1])
   local silent = against({ "h", "1" }, function(relay: Net.Conn)
     asked(relay)
   end)
-  assert(silent.code == 1 and support.nth(silent.complaints, 1):find("closed the connection before it answered", 1, true) ~= nil,
+  assert(silent.code == 5 and support.nth(silent.complaints, 1):find("closed the connection before it answered", 1, true) ~= nil,
     silent.complaints[1])
   local method = against({ "h", "1" }, function(relay: Net.Conn)
     assert(bytes(relay, 3) == "\5\1\0")
     assert(relay:write(RelayWire.socks_method_reply(255)))
   end)
-  assert(method.code == 1 and support.nth(method.complaints, 1):find("no authentication method", 1, true) ~= nil, method.complaints[1])
+  assert(method.code == 5 and support.nth(method.complaints, 1):find("no authentication method", 1, true) ~= nil, method.complaints[1])
 end
 
 local function test_it_refuses_a_command_line_or_environment_that_is_not_a_sandboxs()
@@ -320,7 +320,7 @@ local function test_it_refuses_a_command_line_or_environment_that_is_not_a_sandb
     asked(relay)
     assert(relay:write(RelayWire.socks_reply("refused")))
   end, "all_proxy")
-  assert(ran.code == 1, table.concat(ran.complaints))
+  assert(ran.code == 5, table.concat(ran.complaints))
 end
 
 local function test_nothing_listening_is_a_failure_naming_the_relay(_: string)
@@ -343,7 +343,7 @@ local function test_nothing_listening_is_a_failure_naming_the_relay(_: string)
     write = function(): boolean, string return true, "" end,
     finish = function(): boolean, string return true, "" end,
   })
-  assert(code == 1 and support.nth(complaints, 1):find("the relay at " .. proxy_at(closed), 1, true) ~= nil, tostring(complaints[1]))
+  assert(code == 5 and support.nth(complaints, 1):find("the relay at " .. proxy_at(closed), 1, true) ~= nil, tostring(complaints[1]))
 end
 
 local function test_a_relay_that_never_answers_is_a_failure_after_the_timeout_naming_the_relay()
@@ -353,7 +353,7 @@ local function test_a_relay_that_never_answers_is_a_failure_after_the_timeout_na
     -- Holds the connection open and says nothing until the client has given up.
     local _, _ = relay:read(1)
   end, nil, Clock.seconds(1))
-  assert(ran.code == 1 and #ran.complaints == 1, tostring(ran.code) .. table.concat(ran.complaints))
+  assert(ran.code == 5 and #ran.complaints == 1, tostring(ran.code) .. table.concat(ran.complaints))
   assert(support.nth(ran.complaints, 1):find("host.example:22: the relay at socks5h://127.0.0.1:", 1, true) and
       support.nth(ran.complaints, 1):find("did not answer in time", 1, true), ran.complaints[1])
   assert(Clock.monotonic_ns() - started < Clock.seconds(15), "it gave up in time")
@@ -396,10 +396,10 @@ local function test_a_userinfo_is_sent_as_the_username_and_password_percent_deco
     named.value = asked_with_login(relay, "\1\0")
     assert(relay:write(RelayWire.socks_reply("refused")))
   end, nil, nil, ":tok")
-  assert(anonymous.code == 1 and named.value == "cosmic", tostring(named.value))
+  assert(anonymous.code == 5 and named.value == "cosmic", tostring(named.value))
 end
 
-local function test_a_relay_that_refuses_the_token_exits_1_naming_it_and_never_the_password()
+local function test_a_relay_that_refuses_the_token_exits_5_naming_it_and_never_the_password()
   local secret <const> = "SECRET-token-1234"
   local seen: support.Cell<string> = {}
   local ran = against({ "host.example", "22" }, function(relay: Net.Conn)
@@ -407,7 +407,7 @@ local function test_a_relay_that_refuses_the_token_exits_1_naming_it_and_never_t
     seen.value = got
   end, nil, nil, "u:" .. secret)
   assert(seen.value == secret, "the relay was sent it")
-  assert(ran.code == 1 and #ran.complaints == 1, tostring(ran.code) .. table.concat(ran.complaints))
+  assert(ran.code == 5 and #ran.complaints == 1, tostring(ran.code) .. table.concat(ran.complaints))
   assert(ran.complaints[1] == "cosmic: sandbox connect: host.example:22: the relay refused the sandbox's token",
     ran.complaints[1])
   local everything = table.concat(ran.complaints) .. table.concat(ran.trace)
@@ -420,24 +420,24 @@ local function test_a_relay_that_answers_a_password_otherwise_is_a_failure()
     assert(bytes(relay, 3) == "\5\1\2")
     assert(relay:write(RelayWire.socks_method_reply(255)))
   end, nil, nil, "u:tok")
-  assert(none.code == 1 and support.nth(none.complaints, 1):find("no authentication method", 1, true) ~= nil, none.complaints[1])
+  assert(none.code == 5 and support.nth(none.complaints, 1):find("no authentication method", 1, true) ~= nil, none.complaints[1])
   -- A relay that takes no token selects "no authentication", which was not offered.
   local open = against({ "h", "1" }, function(relay: Net.Conn)
     assert(bytes(relay, 3) == "\5\1\2")
     assert(relay:write(RelayWire.socks_method_reply(0)))
   end, nil, nil, "u:tok")
-  assert(open.code == 1 and support.nth(open.complaints, 1):find("the method 0 chosen is not one offered (only 2)", 1, true) ~= nil,
+  assert(open.code == 5 and support.nth(open.complaints, 1):find("the method 0 chosen is not one offered (only 2)", 1, true) ~= nil,
     open.complaints[1])
   local version = against({ "h", "1" }, function(relay: Net.Conn)
     asked_with_login(relay, "\5\0")
   end, nil, nil, "u:tok")
-  assert(version.code == 1 and support.nth(version.complaints, 1):find("username/password version 5", 1, true) ~= nil,
+  assert(version.code == 5 and support.nth(version.complaints, 1):find("username/password version 5", 1, true) ~= nil,
     version.complaints[1])
   local early = against({ "h", "1" }, function(relay: Net.Conn)
     assert(bytes(relay, 3) == "\5\1\2")
     assert(relay:write(RelayWire.socks_method_reply(2) .. "\1\0"))
   end, nil, nil, "u:tok")
-  assert(early.code == 1 and support.nth(early.complaints, 1):find("answered before it was asked", 1, true) ~= nil, early.complaints[1])
+  assert(early.code == 5 and support.nth(early.complaints, 1):find("answered before it was asked", 1, true) ~= nil, early.complaints[1])
 end
 
 local function test_a_userinfo_that_cannot_be_used_is_refused_and_never_echoed()

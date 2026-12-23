@@ -388,9 +388,9 @@ local function test_identity_primary(tmp: string)
     { fixture_dir .. "/runtime.missing", "test" }, missing, diagnostics,
     Fixture.environment({ COSMIC_PORTABLE_CACHE = work .. "/missing-cache",
       COSMIC_FIXTURE_COUNTER = missing_counter }))
-  assert(missing_outcome.result.code == 1,
+  assert(missing_outcome.result.code == 5,
     "missing-runtime test exit status was " ..
-      tostring(missing_outcome.result.code) .. ", want 1")
+      tostring(missing_outcome.result.code) .. ", want 5")
   Fixture.contains(missing_outcome.err,
     "the running binary names no runtime identity")
   assert(assert(Fs.status(missing_counter)).exists == false,
