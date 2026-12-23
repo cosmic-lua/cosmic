@@ -12,7 +12,7 @@
 --- As in Go, a TCP segment that is no SYN passes (a connection can only
 --- be opened by one), an ICMP echo reply or error passes, as does any
 --- ICMP to an address a rule opens a port of, a UDP datagram passes
---- where it answers one of the 512 flows this node sent last
+--- where it answers one of the 512 flows of this node last used
 --- ([`NodeFilter.note_out`]) or a rule allows it, and another protocol
 --- passes where a rule names it and opens every port. A rule's `CapGrant`s are
 --- read by [`NodeFilter.caps`]: what the policy grants a peer at an address
@@ -200,7 +200,7 @@ local record Flow
   mut older?: Flow
 end
 
---- The UDP flows the node sent last, at most [`FLOWS_MOST`]: the list
+--- The UDP flows the node sent, the [`FLOWS_MOST`] last used: the list
 --- and map of Go's flowtrack.Cache. A list, so that using a flow and
 --- dropping the oldest each cost the same however many packets came
 --- before: a peer answers a flow as often as it likes.
@@ -230,7 +230,7 @@ local record NodeFilter
   type Rule = Rule
   --- A UDP flow the node sent: internal.
   type Flow = Flow
-  --- The UDP flows the node sent last: internal.
+  --- The UDP flows the node sent, those last used: internal.
   type Flows = Flows
   --- The filter of a node: see the module's description.
   record Filter
