@@ -1672,7 +1672,8 @@ end
 --- the worker puts up itself: "forbid". "mounts" is its policy's start's.
 local hold_flag: {worker.Hold:string} = { forbid = "--worker-no-tool" }
 
---- Whether `policy` promises `nest`.
+--- Whether `policy` promises `nest`. [`Sandbox.nests`] says it too, but a call of it would make each worker load
+--- [`cosmic.sandbox`], which this module names only for its types.
 local function promises_nest(policy: Sandbox.Policy): boolean
   for _, grant in ipairs(policy.grants or {}) do
     if grant is Sandbox.Calls and grant.calls == "nest" then return true end

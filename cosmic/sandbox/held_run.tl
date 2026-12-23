@@ -218,12 +218,7 @@ end
 --- among them, are the program's as they are. Nil and why where a pipe cannot be made.
 local function plumbed(policy?: Sandbox.Policy): Plumbing?, string
   local plumbing: Plumbing = { streams = {}, copies = {}, kept = {}, notes = {} }
-  if policy == nil then return plumbing, "" end
-  local nests = false
-  for _, promise in ipairs(Sandbox.calls(policy)) do
-    if promise == "nest" then nests = true end
-  end
-  if not nests then return plumbing, "" end
+  if policy == nil or not Sandbox.nests(policy) then return plumbing, "" end
   for number = 0, 2 do
     if not handable(number) then
       local inward = number == 0

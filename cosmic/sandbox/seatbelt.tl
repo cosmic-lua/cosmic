@@ -94,11 +94,6 @@ local TMP_PARAMETER <const> = "TMP"
 
 local refuse <const> = Failure.refuser("seatbelt")
 
---- Whether the absolute `path` is `dir` or lies beneath it.
-local function within(path: string, dir: string): boolean
-  return dir == "/" or path == dir or path:sub(1, #dir + 1) == dir .. "/"
-end
-
 --- The directory holding the absolute `path`, or nil for "/".
 local function parent_of(path: string): string?
   if path == "/" then return nil end
@@ -484,7 +479,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
       pinned[at] = true
       local created_in = false
       for _, grant in ipairs(rules.paths(merged)) do
-        if grant.path ~= at and within(at, grant.path) and grant.letters:find("c", 1, true) ~= nil then
+        if grant.path ~= at and rules.within(at, grant.path) and grant.letters:find("c", 1, true) ~= nil then
           created_in = true
         end
       end
@@ -574,11 +569,6 @@ function Seatbelt.grants(policy: rules.Policy): {rules.Path}
   return out
 end
 
---- Whether `path` is `root` or beneath it, by their bytes.
-local function beneath(path: string, root: string): boolean
-  return path == root or root == "/" or path:sub(1, #root + 1) == root .. "/"
-end
-
 --- A grant's real path, and whether it gives `w` or `c`.
 local record Root
   real: string
@@ -630,18 +620,18 @@ local function planted_link(at: string, roots: {Root}): (string, string?)
         local dir = real_dir or here
         local writer, granted: string, string = "", ""
         for _, root in ipairs(roots) do
-          if beneath(dir, root.real) then
+          if rules.within(dir, root.real) then
             if root.writes and (writer == "" or #root.real < #writer) then writer = root.real end
             if granted == "" or #root.real < #granted then granted = root.real end
           end
         end
         local named = string.format("%q", step)
-        if writer ~= "" and not beneath(real, writer) then
+        if writer ~= "" and not rules.within(real, writer) then
           return "reached through the link " .. named .. ", which leads out of a grant that gives w or c (" ..
             string.format("%q", writer) .. "): a program a sandbox held there may have put it there; grant the " ..
             "real path", nil
         end
-        if writer == "" and granted ~= "" and not beneath(real, granted) and not system_link(step, here) then
+        if writer == "" and granted ~= "" and not rules.within(real, granted) and not system_link(step, here) then
           return "reached through the link " .. named .. ", which leads out of the grant " ..
             string.format("%q", granted) .. " and is not the system's (root's, in a directory only root " ..
             "writes): a program a sandbox held may have put it there; grant the real path", nil

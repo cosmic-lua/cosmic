@@ -106,7 +106,9 @@ end
 --- temporary directory's included.
 local MAX_GRANTS <const> = raw.UNVEIL_MAX
 
---- Whether `file` is `grant` or beneath it.
+--- Whether `file` is `grant` or beneath it, both absolute. [`cosmic.sandbox.policy`]'s
+--- `within` is not used in its place: a start with no policy loads this module
+--- and not that one.
 function Hold.beneath(file: string, grant: string): boolean
   if grant == "/" or file == grant then return true end
   return file:sub(1, #grant + 1) == grant .. "/"
@@ -159,15 +161,6 @@ function Hold.isolates(merged: Rules.Policy, kind: Rules.Isolate): boolean
 end
 local isolates = Hold.isolates
 
---- Whether `merged` promises `nest`.
-function Hold.nests(merged: Rules.Policy): boolean
-  for _, promise in ipairs(require("cosmic.sandbox").calls(merged)) do
-    if promise == "nest" then return true end
-  end
-  return false
-end
-local nests = Hold.nests
-
 --- A policy's fields not yet met, by what each would need.
 function Hold.unmet(merged: Rules.Policy): string
   local Sandbox = require("cosmic.sandbox")
@@ -180,7 +173,7 @@ function Hold.unmet(merged: Rules.Policy): string
       (if file then ", and the sandbox's /proc is one more" else ", tmp's included" end) ..
       ", past the most a start takes, " .. tostring(most) .. "; grant a directory above them instead"
   end
-  if nests(merged) and not file then
+  if require("cosmic.sandbox").nests(merged) and not file then
     return "calls \"nest\" needs isolate \"file\": the root of the program's own is what " ..
       "holds its files once Landlock's hold is given up, since the kernel refuses a mount to " ..
       "a process Landlock holds"
@@ -1248,13 +1241,6 @@ function Hold.seatbelt_credentials(merged: Rules.Policy): string
   return require("cosmic.sandbox.seatbelt").credentials_unmet(merged, effective_user(), effective_group())
 end
 
---- `p` with `grants` in place of its own. Field by field: a record has
---- no copy that keeps its type, so a field [`Sandbox.Policy`] gains is
---- copied here too.
-function Hold.grants_replaced(p: Rules.Policy, grants: {Rules.Grant}): Rules.Policy
-  return { grants = grants, isolate = p.isolate, setup = p.setup, limits = p.limits }
-end
-
 --- `p` with `extra` grants beside its own, every other field as it is:
 --- the policy a profile is compiled from once the start grants its
 --- program's start files, unmerged, as [`Seatbelt.compile`] takes it.
@@ -1266,7 +1252,7 @@ function Hold.with_grants(p: Rules.Policy, extra: {Rules.Path}): Rules.Policy
   for _, grant in ipairs(extra) do
     grants[#grants + 1] = grant
   end
-  return Hold.grants_replaced(p, grants)
+  return { ...p, grants = grants }
 end
 
 --- Points the program of `held`, held by Seatbelt, at its relay, which

@@ -703,11 +703,12 @@ end
 --- Whether `inner` is `outer` or a path beneath it, both cleaned: an
 --- absolute path is never beneath a relative one, nor one beneath the
 --- other.
-local function within(inner: string, outer: string): boolean
+function rules.within(inner: string, outer: string): boolean
   if inner == outer or outer == "/" and inner:sub(1, 1) == "/" then return true end
   if outer == "." then return inner:sub(1, 1) ~= "/" end
   return inner:sub(1, #outer + 1) == outer .. "/"
 end
+local within = rules.within
 
 --- The letters of "rwxcu" both `a` and `b` hold, in that order; "" for none.
 local function common_letters(a: string, b: string): string
@@ -923,6 +924,14 @@ function rules.calls(p: rules.Policy): {rules.Promise}
   return picked(p, function(grant: rules.Grant): rules.Promise?
     return if grant is rules.Calls then grant.calls else nil end
   end)
+end
+
+--- [`cosmic.sandbox`]'s `nests`.
+function rules.nests(p: rules.Policy): boolean
+  for _, promise in ipairs(rules.calls(p)) do
+    if promise == "nest" then return true end
+  end
+  return false
 end
 
 --- The profiles the grants of `p` name, in its order.
@@ -1437,7 +1446,7 @@ function rules.named(p: rules.Policy, base: string): rules.Policy
       grants[#grants + 1] = grant
     end
   end
-  return { grants = grants, isolate = p.isolate, setup = p.setup, limits = p.limits }
+  return { ...p, grants = grants }
 end
 
 --- The caps of the merged policy `merged` that a grant above gives more than, each with
@@ -2519,11 +2528,7 @@ function rules.with_connect(p: rules.Policy, connect: {string}): rules.Policy
   for _, target in ipairs(connect) do
     grants[#grants + 1] = { connect = target }
   end
-  local result: rules.Policy = {
-    grants = grants, isolate = p.isolate,
-    limits = p.limits, setup = p.setup,
-  }
-  return result
+  return { ...p, grants = grants }
 end
 
 --- The rlimits `limits` hold a process to, by the names spawn and

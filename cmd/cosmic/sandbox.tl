@@ -693,12 +693,7 @@ end
 local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
   -- With no terminal to relay and no nest to copy a file for, Child.run waits on the exit itself, not in turns.
   local policy, _ = Child.policy_of(opts)
-  local nests = false
-  if policy ~= nil and policy ~= false then
-    for _, promise in ipairs(Sandbox.calls(policy)) do
-      if promise == "nest" then nests = true end
-    end
-  end
+  local nests = policy ~= nil and policy ~= false and Sandbox.nests(policy)
   if not nests and not (sys.isatty(0) or sys.isatty(1) or sys.isatty(2)) then
     return run_child(argv, opts, guard)
   end
