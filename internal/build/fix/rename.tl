@@ -7,7 +7,8 @@
 --- An edit is made only where it names one place. On a line of code that is a `.old` or `:old` after a name: the only one
 --- of the line, or each one after a name that the file binds to the module by `require`, or after the member's own
 --- record. A line with more than one and none of those is left as it was and told. Once those are written, a key of a
---- table literal or a write that the checker refuses because the record has no field of the old name is renamed too.
+--- table literal, a write or a call of a class's method that the checker refuses because the record or class has nothing of
+--- the old name is renamed too.
 local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
 local Fs = require("cosmic.fs")
@@ -103,19 +104,19 @@ local function code_splices(tokens: Lexer.Tokens, y: integer, old: string, new: 
   return nil
 end
 
---- The splice of the declaration on line `y`: the first `old` there after a `.` or `:` (`function Money.format`), else
---- the first before a `:` (a field, `name: string`) or `=`.
+--- The splice of the declaration on line `y`: the first `old` there after a `.` or `:` (`function Money.format`) or a
+--- `function` (a method in the body of a class), else the first before a `:` (a field, `name: string`) or `=`.
 local function declaration_splice(tokens: Lexer.Tokens, y: integer, old: string, new: string, out: mut {Splice}): string?
   local fallback: integer? = nil
   for i = 2, Lexer.count(tokens) do
     if Lexer.y(tokens, i) == y and Lexer.kind(tokens, i) == "identifier" and Lexer.text(tokens, i) == old then
-      local before: string = Lexer.kind(tokens, i - 1)
-      if before == "." or before == ":" then
+      local before = Lexer.text(tokens, i - 1)
+      if before == "." or before == ":" or before == "function" then
         local splice: Splice = { offset = Lexer.offset(tokens, i), length = #old, text = new }
         out[#out + 1] = splice
         return nil
       end
-      local after: string = if i < Lexer.count(tokens) then Lexer.kind(tokens, i + 1) else "" end
+      local after = if i < Lexer.count(tokens) then Lexer.text(tokens, i + 1) else "" end
       if fallback == nil and (after == ":" or after == "=") then fallback = i end
     end
   end
@@ -139,6 +140,11 @@ local function line_span(source: string, y: integer): (integer, integer) | (nil,
   return start, stop
 end
 
+--- `name` with the `:` of a method (`Pot:open`) as a `.`: the form [`link_splices`] looks a link up by.
+local function dotted(name: string): string
+  return (name:gsub(":", "."))
+end
+
 --- The splices of each link on line `y` of `source`: a `` `...old` `` span whose text, with `:` read as `.`, is one of
 --- `names`, the ways to write the member.
 local function link_splices(source: string, y: integer, old: string, new: string, names: {string: boolean},
@@ -155,7 +161,7 @@ local function link_splices(source: string, y: integer, old: string, new: string
     local span = source:sub(open + 1, close - 1)
     local mark = span:sub(-#old - 1, -#old - 1)
     if #span > #old and span:sub(-#old) == old and (mark == "." or mark == ":") and
-        names[span:sub(1, -#old - 2) .. "." .. old] == true then
+        names[dotted(span)] == true then
       out[#out + 1] = { offset = close - #old, length = #old, text = new }
     end
     at = close + 1
@@ -185,10 +191,10 @@ local record Places
   mut declared: integer
 end
 
---- The splices of the places `uses` does not see, after the first edits are written: each key of a table literal and
---- each write the checker now refuses because `record` (`Invoice.Line`) has no field `old`, in each Teal file of the
---- tree at `root` (its standing `own`) whose text names `old`. Checked over the build the run staged, with the texts as
---- they now stand.
+--- The splices of the places [`Rename.run`] has no use for, after the first edits are written: each key of a table
+--- literal, each write and each call of a class's method that the checker now refuses because `record` (`Invoice.Line`)
+--- has no field or method `old`, in each Teal file of the tree at `root` (its standing `own`) whose text names `old`.
+--- Checked over the build the run staged, with the texts as they now stand.
 local function refused_splices(root: string, own: boolean, record: string, old: string, new: string):
     ({string: {Splice}}) | (nil, string)
   local options, options_trouble = Pipeline.options(root, own)
@@ -310,7 +316,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
   end
   table.sort(order)
   -- A use through the member's own record, in its file or another: `Money` of `Money.format`.
-  local owner = entry.source_symbol:match("^([%a_][%w_]*)%.") or ""
+  local owner = entry.source_symbol:match("^([%a_][%w_]*)[.:]") or ""
   -- What a link to the member may write, before its last part: the module, the record, or an alias of the module.
   local rest = entry.symbol:sub(1, #entry.symbol - #last)
   local written: mut {string} = {}
@@ -355,9 +361,10 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     end
     table.sort(linked)
     local names: mut {string: boolean} = {
-      [entry.module .. "." .. entry.symbol] = true, [entry.symbol] = true, [entry.source_symbol] = true }
+      [dotted(entry.module .. "." .. entry.symbol)] = true, [dotted(entry.symbol)] = true,
+      [dotted(entry.source_symbol)] = true }
     for alias in pairs(owners) do
-      names[alias .. "." .. rest .. last] = true
+      names[dotted(alias .. "." .. rest .. last)] = true
     end
     for _, y in ipairs(linked) do
       tell(y, link_splices(source, y, last, new, names, splices))
@@ -369,13 +376,13 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       written[#written + 1] = file
     end
   end
-  -- A key of a table literal or a write is no use, but once the declaration is renamed the checker refuses each one
-  -- by the old name: those are renamed too.
-  local record_name = entry.source_symbol:match("^(.+)%.[%a_][%w_]*$")
+  -- A key of a table literal or a write is no use, and a call of a class's method (`Pot:open`) is a use of `Pot.open`, but
+  -- once the declaration is renamed the checker refuses each one by the old name: those are renamed too.
+  local record_name = entry.source_symbol:match("^(.+)[.:][%a_][%w_]*$")
   if record_name ~= nil and #written > 0 then
     local more, more_trouble = refused_splices(root, own, record_name, last, new)
     if more == nil then
-      voice.say("--rename: no keys nor writes looked for: " .. more_trouble)
+      voice.say("--rename: no keys, writes nor calls of a method looked for: " .. more_trouble)
     else
       local more_files: mut {string} = {}
       for file in pairs(more) do

@@ -81,6 +81,30 @@ local function test_a_field_is_renamed_at_its_keys_and_writes(tmp: string)
   assert(shop:find("function Shop.line(name: string", 1, true), shop)
 end
 
+--- A method of a class is renamed in the class, in the links to it and at its calls: on `self`, on a value, and in
+--- another module. A method of another class with the name stays.
+local function test_a_method_of_a_class_is_renamed_at_its_calls(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/pots.tl",
+    "--- A pot: [`Pot:open`] lifts its lid.\nlocal class Pot\n  mut lid: boolean\n\n" ..
+      "  --- Takes the lid off.\n  function open(self): boolean\n    self.lid = false\n    return true\n  end\n\n" ..
+      "  --- Opens it twice.\n  function stir(self): boolean\n    local _ = self:open()\n    return self:open()\n  end\n" ..
+      "end\n\n--- A jar.\nlocal class Jar\n  --- Opens it.\n  function open(self): boolean\n    return true\n  end\nend\n\n" ..
+      "--- Kitchen things.\nlocal record Pots\n  type Pot = Pot\n  type Jar = Jar\nend\n\nreturn Pots\n"))
+  assert(Fs.write(project .. "/cook.tl",
+    "local Pots = require(\"pots\")\n\n--- Cooks.\nlocal function cook(pot: Pots.Pot, jar: Pots.Jar): boolean\n" ..
+      "  local _ = jar:open()\n  return pot:open() and pot:open()\nend\n\nreturn cook\n"))
+  local result = cosmic(project, { "fix", "--rename", "Pot:open=lift" })
+  assert(result.code == 0, result.stdout .. result.stderr)
+  local pots = read(project .. "/pots.tl")
+  assert(pots:find("function lift(self): boolean\n    self.lid", 1, true), pots)
+  assert(pots:find("A pot: [`Pot:lift`]", 1, true), pots)
+  assert(pots:find("local _ = self:lift()\n    return self:lift()", 1, true), pots)
+  assert(pots:find("function open(self): boolean\n    return true", 1, true), pots)
+  local cook = read(project .. "/cook.tl")
+  assert(cook:find("jar:open()\n  return pot:lift() and pot:lift()", 1, true), cook)
+end
+
 --- A rename that names no member, no new name, a keyword or a name its record has already, is refused before anything
 --- is written; `check` takes no rename.
 local function test_a_rename_is_refused_where_it_names_nothing(tmp: string)
