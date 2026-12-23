@@ -83,6 +83,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
   end,
   lseek = function(_: integer, fd: integer) local _, _ = sys.lseek(fd, 0, sys.SEEK_CUR) end,
   fstat = function(_: integer, fd: integer) local _, _ = sys.fstat(fd) end,
+  descriptor_path = function(_: integer, fd: integer) local _, _ = sys.descriptor_path(fd) end,
   dup = function(_: integer, fd: integer) local _, _ = sys.dup(fd) end,
   dup2 = function(at: integer, fd: integer)
     if at == 1 then local _, _ = sys.dup2(fd, 0) else local _, _ = sys.dup2(0, fd) end
