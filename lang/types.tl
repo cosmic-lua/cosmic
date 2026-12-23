@@ -95,9 +95,8 @@ local record Types
     "alias"
   end
 
-  --- What every type holds besides its tag: each form declares `tag` as an enum of its own, and [`Type`] is told apart
-  --- by it. No value is in the enums of two forms (`untagged_union` otherwise), and a tag is never `mut`. A form repeats
-  --- these fields, since a record lists the fields of an interface alike.
+  --- What every type holds besides its tag: each form declares a `tag` of its own, and [`Type`] is told apart by it. No
+  --- two forms share a tag (`untagged_union` otherwise), and a tag is never `mut`.
   interface Base
     --- Whether it is an atom, for the code that treats the fourteen atoms alike without listing their tags.
     atom: boolean
@@ -146,32 +145,11 @@ local record Types
   --- ([`Types.present`]). The tag is the name. A bound is the type of no value.
   record Atom is Base
     tag: Atom_tag
-    atom: boolean
-    mut id: integer
-    mut owner: integer
-    mut digest: string
-    mut open: integer
-    mut has_mut: boolean
-    mut weight: integer
-    mut height: integer
-  end
-
-  --- The tag of a [`Named`].
-  enum Named_tag
-    "named"
   end
 
   --- A use of a declaration and its type arguments, or the declaration itself as a value.
   record Named is Base
-    tag: Named_tag
-    atom: boolean
-    mut id: integer
-    mut owner: integer
-    mut digest: string
-    mut open: integer
-    mut has_mut: boolean
-    mut weight: integer
-    mut height: integer
+    tag: "named"
     decl: Decl
     args: {Type}
     --- Whether it is the declaration used as a value (`Circle` in `Circle.make()`): the table of its
@@ -180,84 +158,32 @@ local record Types
     value: boolean
   end
 
-  --- The tag of an [`Array`].
-  enum Array_tag
-    "array"
-  end
-
   --- `{T}`, or `mut {T}` where `mut`.
   record Array is Base
-    tag: Array_tag
-    atom: boolean
-    mut id: integer
-    mut owner: integer
-    mut digest: string
-    mut open: integer
-    mut has_mut: boolean
-    mut weight: integer
-    mut height: integer
+    tag: "array"
     element: Type
     mut: boolean
   end
 
-  --- The tag of a [`Map`].
-  enum Map_tag
-    "map"
-  end
-
   --- `{K: V}`, or `mut {K: V}` where `mut`.
   record Map is Base
-    tag: Map_tag
-    atom: boolean
-    mut id: integer
-    mut owner: integer
-    mut digest: string
-    mut open: integer
-    mut has_mut: boolean
-    mut weight: integer
-    mut height: integer
+    tag: "map"
     key: Type
     value: Type
     mut: boolean
   end
 
-  --- The tag of a [`Union`].
-  enum Union_tag
-    "union"
-  end
-
   --- Two or more types, or one and `nil`. `members` are never `nil`, `never`, `any` or a
   --- union, hold at least one type, and are in digest order; `nilable` is the `nil`.
   record Union is Base
-    tag: Union_tag
-    atom: boolean
-    mut id: integer
-    mut owner: integer
-    mut digest: string
-    mut open: integer
-    mut has_mut: boolean
-    mut weight: integer
-    mut height: integer
+    tag: "union"
     members: {Type}
     nilable: boolean
   end
 
-  --- The tag of a [`Var`].
-  enum Var_tag
-    "var"
-  end
-
   --- A type variable ([`Types`] has the numbering).
   record Var is Base
-    tag: Var_tag
-    atom: boolean
-    mut id: integer
-    mut owner: integer
-    mut digest: string
-    mut open: integer
-    mut has_mut: boolean
-    mut weight: integer
-    mut height: integer
+    tag: "var"
     depth: integer
     index: integer
   end
@@ -305,23 +231,10 @@ local record Types
     rets?: {Alt}
   end
 
-  --- The tag of an [`Fn`].
-  enum Fn_tag
-    "fn"
-  end
-
   --- A function type. `rets` is a set of alternatives: no repeats, in digest order, none with a
   --- `never` in it.
   record Fn is Base
-    tag: Fn_tag
-    atom: boolean
-    mut id: integer
-    mut owner: integer
-    mut digest: string
-    mut open: integer
-    mut has_mut: boolean
-    mut weight: integer
-    mut height: integer
+    tag: "fn"
     tparams: {TParam}
     params: {Param}
     rest?: Type
