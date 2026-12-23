@@ -748,6 +748,12 @@ local function test_a_reply_takes_no_more_than_what_the_provider_counted_leaves(
     64000)
   assert(long:prompt("first question") and long:prompt(string.rep("word ", 37000)))
   assert(Json.integer_of(long_sent[2]!["max_tokens"]) == 4000)
+  -- With a little added, the least is a little more.
+  local little, little_sent = session_on({ streamed_text("first answer", 61000), streamed_text("cut", 900, "length"),
+    streamed_text("second answer", 62000) }, 64000)
+  assert(little:prompt("first question") and little:prompt(string.rep("word ", 1000)))
+  local asked = Json.integer_of(little_sent[3]!["max_tokens"])!
+  assert(asked > 1500 and asked < 2000, tostring(asked))
 end
 
 local function test_a_request_that_fails_after_a_summary_spent_the_budget_ends_the_turn()
