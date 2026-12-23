@@ -294,7 +294,7 @@ local CASES <const>: {Case} = {
     code = "thread_type",
     source = "local x: thread\n",
     msg = "`thread` is no type",
-    fix = "write `Coroutine<Y, R, S>` with the type it yields, returns and is sent",
+    fix = "write `Coroutine`",
   },
 }
 

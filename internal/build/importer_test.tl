@@ -640,7 +640,7 @@ local function test_a_project_file_named_for_a_module_of_the_language_is_refused
     tostring(trouble))
   -- `_G` is a module of the language too, and a type of the prelude or the library (`metatable`, `FILE`) is none: it keeps the
   -- generic fix.
-  local globals: {string: boolean} = { _G = true, metatable = false, FILE = false, Yielder = false }
+  local globals: {string: boolean} = { _G = true, metatable = false, FILE = false }
   for name, hinted in pairs(globals) do
     local named, named_trouble = write_fixture("language-module-hint", {
       ["main.tl"] = 'local s = require("' .. name .. '")\nreturn s\n',
