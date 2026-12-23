@@ -36,8 +36,9 @@
 --- (internal/build/declared_key.tl's `host_cpu`). Each defaults to standard
 --- output, for a run by hand. The step also says, on standard error, what
 --- it hashed and read of the host ([`HostId.describe`]): the kernel's
---- release and version and the processor's model, which CI's logs then
---- show to differ between runners. A leg with
+--- release and version, the machine and, where /proc/cpuinfo names one,
+--- the processor's model, so CI's logs show which differs between
+--- runners. A leg with
 --- neither IMAGE nor RUNNER, and one with no IMAGE where the runner names
 --- no image (ImageOS or ImageVersion unset or empty), is refused, as is a
 --- container engine that does not respond, before anything is written.
@@ -89,8 +90,9 @@ local record HostId
   --- a procfs of its own). The processor's features are not part of it.
   kernel: function(facts: Facts): string
   --- What a step logs of the host: the kernel `kernel` hashes, and its
-  --- release and version, and the machine and its processor's model,
-  --- a line each, ending in a line break.
+  --- release and version, and the machine with its processor's model
+  --- ("" where /proc/cpuinfo names none), a line each, ending in a
+  --- line break.
   describe: function(facts: Facts): string
   --- `leg-host-id`'s step in `env` (NAME IMAGE RUNNER STARTED in
   --- `words`) with `facts`; `say` takes what $GITHUB_ENV and

@@ -1347,12 +1347,12 @@ local function test_each_image_has_one_digest_everywhere()
   assert(count > 0, "no workflow pins an image by digest")
 end
 
---- A leg's verdict cache is named by the host's features as well as its
+--- A leg's verdict cache is named by the host's kernel as well as its
 --- container, or on macOS its runner (the driver's `leg-host-id`, which
---- takes the features itself, so it runs after the driver is
+--- reads the kernel itself, so it runs after the driver is
 --- bootstrapped, and in ci/ with the driver's other commands): every
---- declared-key verdict's key holds them (internal/build/declared_key.tl's
---- `host_identity`), and a leg's runners do not share one set, so a
+--- declared-key verdict's key holds it (internal/build/declared_key.tl's
+--- `host_identity`), and a leg's runners may not share one, so a
 --- cache named by the container alone could restore another host's
 --- verdicts, none of which would stand.
 local function test_the_verdict_cache_is_named_by_the_host_too()

@@ -175,7 +175,7 @@ local sites: {string:dispatch_sites.Site} = {
   -- test starts asks the processor for its key, so any module that runs
   -- the tool hits the function, and holding them would put all of those
   -- under a processor key.
-  ["core/syscalls.c"] = { lines = "57d2de372eb72c24", reads = {} },
+  ["core/syscalls.c"] = { lines = "1c8bba07df194aa4", reads = {} },
   ["core/syscalls.h"] = { lines = "bf998e448530b50b", reads = {} },
   ["core/cpu_features_test.tl"] = { lines = "17a552f0f9cb7cb8", reads = {} },
   -- The int8 dot product of [`Vector.corpus`]: VNNI in its AVX-512 (256-bit
