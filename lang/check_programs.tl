@@ -173,36 +173,30 @@ do
     run: function(function(string, string): string)
   end
   global record coroutine
-    close: function<Y, R, S>(Coroutine<Y, R, S>): (true) | (false, any)
-    create: function<Y, S>(function(Yielder<Y, S>, S)): Coroutine<Y, nil, S>
-    create: function<Y, R, S>(function(Yielder<Y, S>, S): R): Coroutine<Y, R, S>
-    create: function<Y>(function(Yielder<Y, nil>)): Coroutine<Y, nil, nil>
-    create: function<Y, R>(function(Yielder<Y, nil>): R): Coroutine<Y, R, nil>
-    create: function(function()): Coroutine<never, nil, nil>
-    create: function<R>(function(): R): Coroutine<never, R, nil>
-    resume: function<Y, R>(Coroutine<Y, R, nil>): (true, Y | R) | (false, any)
-    resume: function<Y, R, S>(Coroutine<Y, R, S>, S): (true, Y | R) | (false, any)
+    close: function(Coroutine): (true) | (false, any)
+    create: function(function()): Coroutine
+    create: function<R>(function(): R): Coroutine
+    create: function(function(...: any)): Coroutine
+    create: function<R>(function(...: any): R): Coroutine
+    create: function(function(...: any): any...): Coroutine
+    resume: function(Coroutine, ...: any): (true, any...) | (false, any)
+    running: function(): (Coroutine, boolean)
     enum Status
       "suspended"
       "running"
       "normal"
       "dead"
     end
-    status: function<Y, R, S>(Coroutine<Y, R, S>): Status
-    wrap: function<Y, S>(function(Yielder<Y, S>, S)): function(S): Y?
-    wrap: function<Y, R, S>(function(Yielder<Y, S>, S): R): function(S): Y | R
-    wrap: function<Y>(function(Yielder<Y, nil>)): function(): Y?
-    wrap: function<Y, R>(function(Yielder<Y, nil>): R): function(): Y | R
-    wrap: function(function()): function()
-    wrap: function<R>(function(): R): function(): R
-  end
-  global record Yielder<Y, S>
-    userdata
-
-    yield: function(Yielder<Y, S>, Y): S
+    status: function(Coroutine): Status
+    wrap: function(function()): function(...: any): any...
+    wrap: function<R>(function(): R): function(...: any): any...
+    wrap: function(function(...: any)): function(...: any): any...
+    wrap: function<R>(function(...: any): R): function(...: any): any...
+    wrap: function(function(...: any): any...): function(...: any): any...
+    yield: function(...: any): any...
   end
 
-  global record Coroutine<Y, R, S>
+  global record Coroutine
     userdata
   end
   global record table
@@ -513,68 +507,6 @@ local function taken(run: Programs.Run): boolean
   return true
 end
 
---- A coroutine of the typed library, over Lua's own: what can be done with it, each closed over the thread.
-local record Co
-  resume: function(...: any): (boolean, any...)
-  close: function(): (boolean, any...)
-  status: function(): string
-end
-
---- The typed `coroutine` library the declarations of [`lang/stdlib.d.tl`] describe, over Lua's: a body is called
---- with the handle that yields and the value the first `resume` sent, `resume` returns `true` and what was yielded or
---- returned or `false` and the error, and a handle yields only for the coroutine it was made for.
---
--- TODO: drop this library, and run the Lua against the runtime's, once the runtime provides the typed `coroutine`
--- (the TODO above `coroutine` in [`lang/stdlib.d.tl`]).
-local function typed_coroutines(): {string: any}
-  local library: {string: any} = {}
-  local function create(body: function(...: any): any...): Co
-    local handle: {string: any} = {}
-    local thread = coroutine.create(function(first: any): any -- checked: overload_none -- untyped: call
-      return body(handle, first)
-    end)
-    handle.yield = function(_self: any, y: any): any -- checked: map_field
-      if coroutine.running() ~= thread then -- checked: field_unknown -- untyped: call
-        error("a handle yields for the coroutine it was made for", 2)
-      end
-      return coroutine.yield(y) -- checked: field_unknown -- untyped: call
-    end
-    return {
-      resume = function(...: any): (boolean, any...)
-        return coroutine.resume(thread, ...)
-      end,
-      close = function(): (boolean, any...)
-        return coroutine.close(thread)
-      end,
-      status = function(): string
-        return coroutine.status(thread)
-      end,
-    }
-  end
-  library.create = create -- checked: map_field
-  library.resume = function(co: Co, ...: any): (boolean, any...) -- checked: map_field
-    return co.resume(...)
-  end
-  library.close = function(co: Co): (boolean, any...) -- checked: map_field
-    return co.close()
-  end
-  library.status = function(co: Co): string -- checked: map_field
-    return co.status()
-  end
-  library.isyieldable = coroutine.isyieldable -- checked: map_field
-  library.wrap = function(body: function(...: any): any...): function(...: any): any -- checked: map_field
-    local co = create(body)
-    return function(...: any): any
-      local ok, value = co.resume(...)
-      if not ok then
-        error(value, 0)
-      end
-      return value
-    end
-  end
-  return library
-end
-
 --- The values joined by "," in `text`.
 local function words_of(text: string): {string}
   local out: mut {string} = {}
@@ -675,7 +607,7 @@ function Programs.execute(source: string, facts: boolean, modules?: {string: str
   local env: mut {string: any} = {
     assert = assert, ipairs = ipairs, pairs = pairs, math = math, tostring = tostring, tonumber = tonumber, type = type, error = error, pcall = pcall, xpcall = xpcall, -- checked: any_use*6, overload_value*4
     string = string, table = table, select = select, setmetatable = setmetatable, getmetatable = getmetatable, -- checked: any_use*4, overload_value
-    coroutine = typed_coroutines(), -- checked: any_use
+    coroutine = coroutine, -- checked: any_use
     require = function(name: string): any -- checked: any_use, not_assigned
       return loader(name)
     end,

@@ -242,10 +242,6 @@ function Example.utf8_operations()
   assert(count == 2 and string.match(text, utf8.charpattern) ~= nil)
 end
 
--- TODO: write this coroutine example of the reference with typed coroutines, once lang/stdlib.d.tl declares them: the
--- checker declares no `coroutine.yield`, and `coroutine.close` returns one of two lists of values; the markers on the
--- lines hold them until then.
-
 --- coroutine.create makes a suspended thread; coroutine.resume returns success
 --- then yielded/final values or an error. coroutine.yield suspends;
 --- coroutine.status reports state; coroutine.running identifies current/main;
@@ -255,7 +251,7 @@ end
 --- closing the running or a normal coroutine raises.
 function Example.coroutines()
   local co = coroutine.create(function(): string
-    coroutine.yield("paused") -- checked: field_unknown
+    coroutine.yield("paused")
     return "done"
   end)
   assert(coroutine.status(co) == "suspended")
@@ -263,7 +259,7 @@ function Example.coroutines()
   assert(ok and state == "paused")
   ok, state = coroutine.resume(co)
   assert(ok and state == "done" and coroutine.status(co) == "dead")
-  local abandoned = coroutine.create(function() coroutine.yield() end) -- checked: field_unknown
+  local abandoned = coroutine.create(function() coroutine.yield() end)
   assert(coroutine.close(abandoned))
 end
 

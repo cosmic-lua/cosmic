@@ -620,7 +620,7 @@ local function current(what: string, level: integer): State
   if loop.closing == true then
     error("poll: " .. what .. " while Poll.run closes its tasks", level + 1)
   end
-  local task = loop.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
+  local task = loop.tasks[coroutine.running()]
   if task == nil then error("poll: " .. what .. " outside a task's own coroutine", level + 1) end
   if task.killed then error("poll: " .. what .. " while its task is killed", level + 1) end
   return task
@@ -635,7 +635,7 @@ local function settle_in(task: State, w: Wait): boolean, string
     if task.cancelled and task.shields == 0 then wake(task.loop, w, Poll.CANCELLED) end
   end
   task.waiting = true
-  local why = coroutine.yield(w) -- checked: field_unknown -- untyped: call
+  local why = coroutine.yield(w)
   task.waiting = false
   if w.done ~= true then error("poll: a task was resumed other than by Poll.run", 2) end
   if why == "" then return true, "" end
@@ -733,7 +733,7 @@ end
 
 --- What a run keeps of a task, which `spawn` returns.
 local class State is Poll.Task
-  co: thread -- declared: thread_type
+  co: Coroutine
   --- The run the task belongs to: a handle kept past it behaves as a
   --- task that has ended.
   loop: Loop
@@ -843,7 +843,7 @@ end
 
 --- A run's state while [`Poll.run`] runs; nil otherwise.
 local record Loop
-  tasks: mut {thread: State} -- declared: thread_type
+  tasks: mut {Coroutine: State}
   mut live: integer
   --- The tasks to resume, each once: a task is parked in one wait, which
   --- wakes it once, and what it returns is kept on the task.
@@ -929,7 +929,7 @@ end
 local function waiting_task(what: string, level: integer): State?
   local active = ongoing.loop
   if active == nil then return nil end
-  local task = active.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
+  local task = active.tasks[coroutine.running()]
   if task == nil then return nil end
   if active.closing == true then
     error("poll: " .. what .. " while Poll.run closes its tasks", level + 1)
@@ -1084,7 +1084,7 @@ end
 local function own_task(): State?
   local loop = ongoing.loop
   if loop == nil or loop.closing == true then return nil end
-  return loop.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
+  return loop.tasks[coroutine.running()]
 end
 
 --- [`Poll.ready`] where no task can wait: holds the thread in
@@ -1397,7 +1397,7 @@ end
 --- is already ending with an error of its own.
 local function close_all()
   running().closing = true
-  local cos: mut {thread} = {} -- declared: thread_type
+  local cos: mut {Coroutine} = {}
   for co in pairs(running().tasks) do
     cos[#cos + 1] = co
   end

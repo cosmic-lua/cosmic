@@ -1129,14 +1129,6 @@ local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
     return
   end
   local call = peel(s.values[1])
-  -- TODO: tie the results of the standard library's `coroutine` functions too, once the runtime provides the typed
-  -- `coroutine` library that lang/stdlib.d.tl declares: its `resume` is declared to return the body's value, and the
-  -- runtime's own `coroutine.resume` returns none to a body that is not given a handle. Keyed on the declaration, so
-  -- an alias (`local co = coroutine`) is excluded too, as it is the same record, and a record of the program's own
-  -- named `coroutine` is tied.
-  if ctx.coroutine_reads[call.id] == true or (call.kind == "Call" and ctx.coroutine_reads[call.callee.id] == true) then
-    return
-  end
   -- An argument whose type was refused (`invalid`) made overload resolution take the overload that fits what is left
   -- of it, or solved a type parameter from it, whose lists say nothing of the function: tying them would cascade that
   -- error into the tests of the results. A call of one plain function has its own lists whatever it is given.
@@ -2931,7 +2923,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", wanted_by = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,

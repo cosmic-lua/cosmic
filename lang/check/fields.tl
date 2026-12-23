@@ -220,10 +220,6 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
   if (t.tag == "named") and not (is_enum(t) and called) then
     local decl = t.decl
     ctx.member_module = decl.module
-    local coroutines = ctx.program.globals["coroutine"]
-    if coroutines ~= nil and coroutines.decl == decl then
-      ctx.coroutine_reads[node.id] = true
-    end
     -- A function of the record that takes its value first, which a method call on a value calls on the declaration's
     -- table ([`Check.Checked`]'s `receivers`): read before the statement that defines it has run, as a static is.
     local receiving: Member? = nil

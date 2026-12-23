@@ -422,8 +422,6 @@ local record Ctx
   --- The tie of each local a `local` statement ties to the others ([`Tie`]), by its id. A pass of a loop that makes the
   --- tie the last one made keeps that table, so the same table is the same tie.
   ties: mut {integer: Tie}
-  --- The member reads, by the id of the node, of a member of the standard library's `coroutine` record.
-  coroutine_reads: mut {integer: boolean}
   --- By the id of a function: the locals it reads from outside (named where it is made), and those an assignment may
   --- change after it is made ([`Scopes.Capture.after`]), which no fact of the code around it holds inside it.
   reads: mut {integer: {Scopes.Var}}

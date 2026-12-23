@@ -1439,8 +1439,8 @@ the grammar is Teal's, made smaller and explicit.
   end` is an expression. a throwaway chunk of `cosmic -e` (or
   `cosmic -`) is let off this one.
 - there is no call with a string argument without parentheses.
-- `pcall` and `coroutine.wrap` are typed, and the alternatives of a
-  `pcall` are told apart by a test of its first value.
+- `pcall` is typed, and its alternatives are told apart by a test of its
+  first value. what a coroutine yields, returns and is sent is `any`.
 
 a call can return several lists (`(true, R) | (false, E)`,
 `(T) | (nil, E)`). its lists are told apart by a position that is

@@ -1,7 +1,5 @@
---- Tests of the typed coroutines in [`lang.check`] ([`lang/stdlib.d.tl`] declares them): a `Coroutine<Y, R, S>`
---- yields `Y` through the handle its body is given, returns `R` and is sent `S`. Every program the checker takes is also
---- run as the Lua [`lang.codegen`] writes, over the typed library [`lang.check_programs`] describes the declarations
---- with ([`Programs.execute`]).
+--- Tests of Lua's own coroutines in [`lang.check`] ([`lang/stdlib.d.tl`] declares them): what goes in and out of one is
+--- `any`, which a test narrows. Every program the checker takes is also run ([`Programs.execute`]).
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
 
@@ -11,110 +9,52 @@ local stands = Programs.stands
 local refused = Programs.refused
 local type_of = Programs.type_of
 
---- A coroutine that yields its first value's length, then the second value's, and returns whether it was sent two.
+--- A coroutine that yields the length of each string it is sent, twice, then returns true.
 local COUNTER <const> = [[
-local counter = coroutine.create(function(y: Yielder<integer, string>, first: string): boolean
-  local second = y:yield(#first)
-  y:yield(#second)
+local counter = coroutine.create(function(...: any): boolean
+  local sent = (...)
+  for _ = 1, 2 do
+    sent = coroutine.yield(if sent is string then #sent else -1 end)
+  end
   return true
 end)
 ]]
 
-local function test_a_coroutine_is_typed_by_what_it_yields_returns_and_is_sent()
-  assert(type_of(COUNTER, "counter") == "Coroutine<integer, boolean, string>")
-  assert(type_of("local gone = coroutine.create(function(y: Yielder<integer, nil>): string\n  return \"a\"\nend)\n", "gone") ==
-      "Coroutine<integer, string, nil>")
-  assert(type_of("local quiet = coroutine.create(function(y: Yielder<string, nil>)\nend)\n", "quiet") == "Coroutine<string, nil, nil>")
-  assert(type_of("local only = coroutine.create(function(): integer\n  return 1\nend)\n", "only") == "Coroutine<never, integer, nil>")
-end
-
-local function test_resume_sends_a_value_and_answers_what_was_yielded_or_returned_or_the_error()
-  stands(COUNTER .. "local function step(sent: string)\n  local ok, v = coroutine.resume(counter, sent)\n" ..
-      "  if ok then print(v) else print(\"raised\") end\nend\nstep(\"abc\")\nstep(\"de\")\nstep(\"\")\nprint(coroutine.status(counter))\n",
-    "3,2,true,dead")
-  stands("local boom = coroutine.create(function(y: Yielder<integer, nil>): integer\n  error(\"no\")\nend)\n" ..
+local function test_resume_sends_values_and_answers_what_was_yielded_or_returned_or_the_error()
+  assert(type_of(COUNTER, "counter") == "Coroutine")
+  stands(COUNTER .. "local function step(sent: any)\n  local ok, v = coroutine.resume(counter, sent)\n" ..
+      "  if ok then print(v) else print(\"raised\") end\nend\nstep(\"abc\")\nstep(4)\nstep(\"\")\nprint(coroutine.status(counter))\n",
+    "3,-1,true,dead")
+  stands("local boom = coroutine.create(function(): integer\n  error(\"no\")\nend)\n" ..
       "local ok, v = coroutine.resume(boom)\nif ok then print(v) else print(\"raised\") end\n", "raised")
-  -- What it answers is untrusted data on either side of a test of the first value: `tie_locals` ties no `coroutine` call.
-  assert(type_of(COUNTER .. "local ok, v = coroutine.resume(counter, \"x\")\nif ok then\n  local seen = v\nend\n", "seen") == "any")
-  assert(type_of(COUNTER .. "local ok, v = coroutine.resume(counter, \"x\")\nif not ok then\n  local seen = v\nend\n", "seen") == "any")
-  -- A coroutine sent nothing is resumed with no value.
-  stands("local gen = coroutine.create(function(y: Yielder<integer, nil>): string\n  y:yield(1)\n  return \"end\"\nend)\n" ..
-      "local ok, v = coroutine.resume(gen)\nif ok then print(v) end\nlocal ok2, v2 = coroutine.resume(gen)\n" ..
-      "if ok2 then print(v2) end\n", "1,end")
+  -- A coroutine sent nothing, or several values.
+  stands("local gen = coroutine.create(function(): string\n  print(coroutine.yield(1, 2))\n  return \"end\"\nend)\n" ..
+      "print(coroutine.resume(gen))\nprint(coroutine.resume(gen, 3, 4))\n", "true\t1\t2,3\t4,true\tend")
 end
 
-local function test_the_value_resume_sends_and_the_value_yield_gives_are_held_to_the_types()
-  refused(COUNTER .. "local r = coroutine.resume(counter, 1)\n", "overload_none")
-  refused(COUNTER .. "local r = coroutine.resume(counter)\n", "overload_none")
-  refused("local gen = coroutine.create(function(y: Yielder<integer, nil>)\nend)\nlocal r = coroutine.resume(gen, 1)\n", "overload_none")
-  -- The handle yields the type of the coroutine and returns the type it is sent.
-  refused("local bad = coroutine.create(function(y: Yielder<integer, string>, first: string)\n  y:yield(\"x\")\nend)\n", "not_assignable")
-  refused("local bad = coroutine.create(function(y: Yielder<integer, string>, first: string)\n  local n: integer = y:yield(1)\nend)\n",
-    "not_assignable")
-  stands("local c = coroutine.create(function(y: Yielder<integer, string>, first: string)\n  local got: string = y:yield(1)\n  print(got)\nend)\n" ..
-      "local _, _ = coroutine.resume(c, \"go\")\nlocal _, _ = coroutine.resume(c, \"back\")\n", "back")
+local function test_what_goes_in_and_out_is_any_until_a_test_narrows_it()
+  refused("local gen = coroutine.create(function() coroutine.yield(\"abc\") end)\nlocal ok, v = coroutine.resume(gen)\n" ..
+      "if ok then\n  print(#v)\nend\n", "any_use")
+  stands("local gen = coroutine.create(function() coroutine.yield(\"abc\") end)\nlocal ok, v = coroutine.resume(gen)\n" ..
+      "if ok and v is string then\n  print(#v)\nend\n", "3")
+  refused("local gen = coroutine.create(function()\n  local got: string = coroutine.yield(1)\n  print(got)\nend)\nprint(gen)\n", "any_use")
+  -- A body that asks for a type would be given any value a `resume` sends.
+  refused("local c = coroutine.create(function(first: string) print(first) end)\nprint(c)\n", "overload_none")
+  refused("local c = coroutine.wrap(function(first: string) print(first) end)\nprint(c)\n", "overload_none")
 end
 
-local function test_a_body_takes_the_handle_and_the_first_value_it_is_sent()
-  stands("local c = coroutine.create(function(y: Yielder<integer, integer>, first: integer): integer\n  local second = y:yield(first + 1)\n" ..
-      "  return second * 2\nend)\nlocal _, _ = coroutine.resume(c, 10)\nlocal ok, v = coroutine.resume(c, 4)\n" ..
-      "if ok then print(v) end\n", "8")
-  -- A body of the form no overload has is refused.
-  refused("local c = coroutine.create(function(y: Yielder<integer, integer>, first: integer, extra: integer)\nend)\n", "overload_none")
-  refused("local c = coroutine.create(function(y: integer)\nend)\n", "overload_none")
+local function test_wrap_answers_a_function_that_gives_what_the_body_yields_and_returns()
+  stands("local gen = coroutine.wrap(function()\n  coroutine.yield(1)\n  coroutine.yield(2)\nend)\nprint(gen())\nprint(gen())\nprint(gen())\n",
+    "1,2,")
+  assert(type_of("local gen = coroutine.wrap(function(): boolean return true end)\n", "gen") == "function(...: any): any...")
 end
 
-local function test_a_type_expected_gives_the_types_a_body_leaves_out()
-  stands("local c: Coroutine<integer, nil, nil> = coroutine.create(function(y, s)\n  y:yield(5)\nend)\nlocal ok, v = coroutine.resume(c)\n" ..
-      "if ok then print(v) end\n", "5")
-  -- Nothing says what it yields.
-  refused("local c = coroutine.create(function(y, s)\nend)\n", "overload_none")
-  refused("local c = coroutine.create(function(y: Yielder<integer, nil>)\n  y:yield(1)\nend)\nlocal d: Coroutine<string, nil, nil> = c\n",
-    "not_assignable")
-end
-
-local function test_wrap_answers_a_function_that_yields_and_returns_what_the_body_does()
-  stands("local gen = coroutine.wrap(function(y: Yielder<integer, nil>)\n  y:yield(1)\n  y:yield(2)\nend)\nprint(gen(), gen(), gen())\n", "1\t2\tnil")
-  assert(type_of("local gen = coroutine.wrap(function(y: Yielder<integer, nil>)\n  y:yield(1)\nend)\n", "gen") == "function(): integer?")
-  assert(type_of("local gen = coroutine.wrap(function(y: Yielder<integer, string>, s: string): boolean\n  return true\nend)\n", "gen") ==
-      "function(string): integer | boolean")
-  stands("local total = 0\nfor v in coroutine.wrap(function(y: Yielder<integer, nil>)\n  y:yield(3)\n  y:yield(4)\nend) do\n  total = total + v\nend\n" ..
-      "print(total)\n", "7")
-end
-
-local function test_close_and_status_are_typed_and_a_closed_coroutine_is_dead()
+local function test_close_status_and_running_are_typed_and_a_closed_coroutine_is_dead()
   stands(COUNTER .. "local _, _ = coroutine.resume(counter, \"abc\")\nprint(coroutine.status(counter))\n" ..
       "local closed, _ = coroutine.close(counter)\nprint(if closed then \"closed\" else \"failed\" end)\nprint(coroutine.status(counter))\n",
     "suspended,closed,dead")
   assert(type_of(COUNTER .. "local st = coroutine.status(counter)\n", "st") == "coroutine.Status")
   refused(COUNTER .. "if coroutine.status(counter) == \"sleeping\" then\nend\n", "enum_member")
-end
-
-local function test_the_raw_functions_of_the_library_are_not_in_the_typed_one()
-  refused("local running = coroutine.running()\n", "field_unknown")
-  refused("coroutine.yield(1)\n", "field_unknown")
-end
-
-local function test_a_handle_yields_only_for_the_coroutine_it_was_made_for()
-  -- The types agree, so the checker takes it; the library holds the handle to its coroutine and the run says so.
-  local x = Programs.execute("local record Hold\n  mut handle: Yielder<integer, nil>?\nend\nlocal hold: Hold = { handle = nil }\n" ..
-      "local a = coroutine.create(function(y: Yielder<integer, nil>)\n  hold.handle = y\n  y:yield(1)\nend)\n" ..
-      "local b = coroutine.create(function(z: Yielder<integer, nil>)\n  local h = hold.handle\n  if h ~= nil then\n    h:yield(2)\n  end\nend)\n" ..
-      "local _, _ = coroutine.resume(a)\nlocal ok, _ = coroutine.resume(b)\nprint(if ok then \"yielded\" else \"refused\" end)\n",
-    true)
-  assert(x.ran and x.fault == nil, Programs.codes(x.run) .. " " .. tostring(x.fault))
-  assert(table.concat(x.printed, ",") == "refused", table.concat(x.printed, ","))
-end
-
-local function test_the_results_of_the_standard_coroutine_functions_are_not_tied_but_a_name_of_the_programs_own_is()
-  local head = "local co = coroutine.create(function(_y: Yielder<string, string>, s: string): string\n  return s\nend)\n"
-  -- The declared library gives the body a handle that the runtime's does not, so `v` is nil at run time: no tie.
-  refused(head .. "local ok, v = coroutine.resume(co, \"hi\")\nif ok then\n  print(#v)\nend\n", "any_use")
-  refused(head .. "local alias = coroutine\nlocal ok, v = alias.resume(co, \"hi\")\nif ok then\n  print(#v)\nend\n", "any_use")
-  -- A function of the program's own named like one (a program cannot name anything `coroutine`: it shadows the global).
-  stands("local record Own\n  resume: function(): (true, integer) | (false, string)\nend\n" ..
-      "local function r(): (true, integer) | (false, string)\n  return true, 4\nend\nlocal mine: Own = { resume = r }\n" ..
-      "local ok, v = mine.resume()\nif ok then\n  print(v + 1)\nend\n", "5")
-  -- A protected call and a function of the program's own still tie.
-  stands("local function f(): integer\n  return 1\nend\nlocal ok, v = pcall(f)\nif ok then\n  print(v + 1)\nend\n", "2")
+  stands("local mine: Coroutine? = nil\nlocal made = coroutine.create(function()\n  mine = coroutine.running()\nend)\n" ..
+      "local _, _ = coroutine.resume(made)\nprint(mine == made)\n", "true")
 end

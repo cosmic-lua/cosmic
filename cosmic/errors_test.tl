@@ -212,7 +212,7 @@ end
 --- `trace`'s is.
 local function test_trace_of_the_running_coroutine_starts_at_its_caller()
   local function caller_frame(): string
-    local text = Errors.trace_of((coroutine.running())) -- checked: field_unknown
+    local text = Errors.trace_of((coroutine.running()))
     return text
   end
   local frames = caller_frame()

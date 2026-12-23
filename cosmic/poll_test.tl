@@ -193,7 +193,7 @@ local function test_waiting_outside_a_task_raises()
     Test.raises(function() Poll.run(function() end) end, "already running")
     local notifier = Poll.notifier()
     local inner = coroutine.wrap(function() local _, _ = notifier:wait(0) end)
-    Test.raises(inner, "outside a task's own coroutine")
+    Test.raises(function() inner() end, "outside a task's own coroutine")
     Test.raises(function() local _, _ = notifier:wait(-1) end, "from 0")
   end)
 end
@@ -258,7 +258,7 @@ end
 
 local function test_a_yield_of_its_own_raises()
   Test.raises(function()
-    Poll.run(function() coroutine.yield() end) -- checked: field_unknown
+    Poll.run(function() coroutine.yield() end)
   end, "yielded other than through cosmic.poll")
 end
 
@@ -667,7 +667,7 @@ local function test_in_task_answers_only_in_a_task()
   local nested: boolean = true
   Poll.run(function()
     inside = Poll.in_task()
-    nested = coroutine.wrap(function(): boolean return Poll.in_task() end)() as boolean -- checked: cast_refused
+    coroutine.wrap(function() nested = Poll.in_task() end)()
   end)
   assert(inside and not nested, tostring(inside) .. " " .. tostring(nested))
 end

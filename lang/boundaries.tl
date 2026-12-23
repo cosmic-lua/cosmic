@@ -17,7 +17,7 @@
 --- * a userdata record: "userdata"
 --- * a function: "function"
 --- * a union: the kinds of its members
---- * `any`, a type variable, `invalid`, a union with one of them, and the stdlib's `Coroutine` and `Yielder` (threads at
+--- * `any`, a type variable, `invalid`, a union with one of them, and the stdlib's `Coroutine` (a thread at
 ---   run time): no check
 --- * `never`: no kind at all, since no value has the type
 ---
@@ -55,9 +55,9 @@ end
 
 local ORDER <const>: {string} = { "integer", "number", "string", "boolean", "table", "function", "userdata", "nil" }
 
--- The userdata records of lang/stdlib.d.tl that are no userdata at run time: a coroutine is a thread, and the handle a
--- body yields through is taken for one. No kind of ours is a thread's, so a boundary typed with one is not checked.
-local THREADS <const>: {string: boolean} = { Coroutine = true, Yielder = true }
+-- The userdata records of lang/stdlib.d.tl that are no userdata at run time: a coroutine is a thread. No kind of ours is
+-- a thread's, so a boundary typed with one is not checked.
+local THREADS <const>: {string: boolean} = { Coroutine = true }
 
 --- What the members of a type admit as it is read.
 local record Seen
@@ -241,7 +241,7 @@ function Boundaries.spec(kinds: Boundaries.Kinds?): string
   return table.concat(words, "|")
 end
 
--- TODO: give `Coroutine` and `Yielder` a kind of their own ("thread") once lang/stdlib.d.tl declares a thread type: they
--- are userdata records there and threads at run time, so a boundary typed with one is not checked.
+-- TODO: give `Coroutine` a kind of its own ("thread") once lang/stdlib.d.tl declares a thread type: it is a userdata
+-- record there and a thread at run time, so a boundary typed with it is not checked.
 
 return Boundaries

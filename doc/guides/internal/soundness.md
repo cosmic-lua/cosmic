@@ -42,8 +42,6 @@ returns, and at most returns and writes of a record's field.
 
 - it reports the computed pattern and the field that is never given, and
   fails nothing.
-- it misses the coroutine, because it does not check a parameter of the
-  type `Yielder` (`lang-boundaries-thread-kind-for-coroutine`).
 - it misses the chunk of `load`, because Lua loaded at run time holds no
   check.
 
@@ -95,27 +93,6 @@ cosmic position_capture.tl
 integer
 ```
 
-### the body of a coroutine is given no yielder
-
-Todo `check-simp-coroutine-as-runtime-has-it`. The declarations pass a
-body a `Yielder` to yield through, and the runtime passes none.
-
-```teal file=yielder.tl
-local co = coroutine.create(function(out: Yielder<integer, nil>)
-  print(type(out))
-end)
-print(coroutine.resume(co))
-```
-
-```sh
-cosmic yielder.tl
-```
-
-```output
-nil
-true
-```
-
 ### a chunk of load writes a field of any type
 
 Todo `lang-load-chunk-writes-what-it-is-given`. `load` runs Lua that
@@ -146,6 +123,46 @@ string
 ```
 
 ## closed
+
+### what a coroutine is given and gives is any
+
+`coroutine.yield` is dynamically scoped, so no type says what a
+coroutine yields or is sent. The library is declared as Lua has it: a
+body takes nothing or values of `any`, and `resume`, `yield` and a
+function that `wrap` returns answer `any`, which a test narrows.
+
+```teal file=coroutine_first.tl
+local co = coroutine.create(function(...: any)
+  local first = (...)
+  if first is string then print(#first) end
+end)
+print(coroutine.resume(co, 5))
+```
+
+```sh
+cosmic coroutine_first.tl
+```
+
+```output
+true
+```
+
+A body that asks for a type is refused, since a `resume` may send any
+value.
+
+```teal file=coroutine_typed.tl
+local co = coroutine.create(function(first: string)
+  print(#first)
+end)
+print(coroutine.resume(co, 5))
+```
+
+```sh
+cosmic coroutine_typed.tl # exits 4
+```
+
+```output
+```
 
 ### a fixed field is a view of a field that changes
 
