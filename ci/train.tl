@@ -26,7 +26,8 @@
 ---   run is cancelled, and it is built again. One whose change at fault is looked
 ---   for goes on until that is known, and so does one whose jobs run again, or that failed for good, since
 ---   its change at fault would fail the next train too; one that failed once with nobody named, or
----   as main does, is built again. One of suspects goes on too, as
+---   as main does, is built again. One that holds a pull request which was closed or made a draft
+---   is dropped at once, but for one of suspects. One of suspects goes on too, as
 ---   what it fails still says who is at fault; where it passes, its pull
 ---   requests are suspects no more;
 --- - one whose run is going is left to it, but where two of its jobs failed the
@@ -1621,17 +1622,26 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   end
   local past = not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok
   local held = held_as(c, members).state
-  -- One that main moved past cannot land: it is built again.
-  local function rebuilt(): Settled
+  -- One that main moved past, or that holds a pull request which left it, cannot land: it is built again.
+  local function rebuilt(left?: string): Settled
     local open: mut {integer} = {}
     for _, pull in ipairs(pulls) do
       for _, member in ipairs(members) do
         if pull.number == member.number then open[#open + 1] = pull.number end
       end
     end
-    tell_each(c, open, "Off " .. linked(c, name) .. ", since main moved without it. The next train is built anew.")
+    tell_each(c, open, "Off " .. linked(c, name) .. ", since " .. (left or "main moved without it") .. ". The next train is built anew.")
     cancelled(c, name, sha)
-    return { over = true, said = name .. " is built again: main moved" }
+    return { over = true, said = name .. " is built again: " .. (left or "main moved") }
+  end
+  for _, member in ipairs(members) do
+    local ready = held ~= ""
+    for _, pull in ipairs(pulls) do
+      ready = ready or (pull.number == member.number and not pull.draft)
+    end
+    -- Asked again, as the list may miss one that is open.
+    local why = if ready then "" else changed(c, { member }) end
+    if why ~= "" then return rebuilt(why) end
   end
   local share = TrainSuites.named(git(c, { "log", "-1", "--format=%B", sha }))
   local run = run_of(c, name, sha)

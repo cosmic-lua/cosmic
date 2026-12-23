@@ -432,6 +432,34 @@ local function test_a_train_that_may_not_land_is_built_again()
   end
 end
 
+--- One that holds a pull request which was closed or made a draft is dropped at once, whether it runs or failed, and the
+--- others board the next train. One that the list misses is asked for, and suspects run to the end.
+local function test_a_train_that_lost_a_pull_request_is_dropped_at_once()
+  local list = "pulls?state=open&base=main&sort=created&direction=asc&per_page=100"
+  for name, attempt in pairs({ draft = 1, closed = 2, missed = 1, suspect = 1 }) do
+    local w = world()
+    open(w, { 1, 2 })
+    train(w, { 1, 2 }, "in_progress", "", attempt)
+    if name == "suspect" then stands(w, 2, "suspect", "2 run-4-1") end
+    w.status["POST actions/runs/3/cancel"] = 202
+    if name == "draft" or name == "suspect" then
+      w.get["pulls/1"] = pull(1):gsub('"draft":false', '"draft":true')
+      w.get[list] = "[" .. w.get["pulls/1"]! .. "," .. pull(2) .. "]"
+    else
+      if name == "closed" then w.get["pulls/1"] = pull(1):gsub('"open"', '"closed"') end
+      w.get[list] = "[" .. pull(2) .. "]"
+    end
+    local said = step(w)
+    if name == "draft" or name == "closed" then
+      assert(said:find("train/run-5-1 is built again: #1 was closed or made a draft\n", 1, true) == 1 and
+          said:find("\ntrain/run-77-1 holds 1: #2", 1, true) ~= nil, name .. ": " .. said)
+      assert(at(w.api, "POST actions/runs/3/cancel") ~= nil and table.concat(w.api, "|"):find("since #1 was closed or made a draft.", 1, true) ~= nil)
+    else
+      assert(said:find("train/run-5-1 is in its run 3: in_progress", 1, true) == 1 and at(w.api, "POST actions/runs/3/cancel") == nil, name .. ": " .. said)
+    end
+  end
+end
+
 --- A world whose train of #1 passed, and #1 was pushed to since: main holds its older head aa1 as c1.
 local function pushed_since(): World
   local w = world()
