@@ -1279,13 +1279,14 @@ tree. intended: the sandbox's conformance matrix runs on every lane
 archive its `PIN` names, never edited. `PIN` gives the version, the
 url, the archive's sha256, and globs for which files are kept.
 [`bin/vendor`] runs [`internal/build/vendor.tl`] with `cosmic --standalone`. it
-fetches the archive with [`cosmic.http`] and verifies its sha256. it
-unpacks the archive with [`cosmic.archive`], and rewrites the tree to
-exactly the kept files. it needs no `curl`, `tar` or `unzip`. it runs
+fetches the archive with [`cosmic.http`] and verifies its sha256. where
+the `PIN` names a `signature` and its `signer`, `gpgv` must find that the
+key in `vendor/keys/` made it. it unpacks the archive with
+[`cosmic.archive`], and rewrites the tree to exactly the kept files. it needs no `curl`, `tar` or `unzip`. it runs
 from any directory, since a standalone run loads nothing of the tree
 but the one file.
-to move a tree to another release, set its `PIN`'s version, url and
-strip, set its digest to zeros, and run `bin/vendor <name>`: it refuses
+to move a tree to another release, set its `PIN`'s version, url,
+signature and strip, set its digest to zeros, and run `bin/vendor <name>`: it refuses
 the download and names the digest it got, which goes in the `PIN` once it
 is held against what upstream publishes. this works for a release asset
 too. the old digest left in place would match a cached download of the
@@ -1886,6 +1887,7 @@ bin/vendor          POSIX sh: hand off to internal/build/vendor.tl, which refetc
 bin/cosmic-bootstrap POSIX sh: fetch, verify, cache the cosmic ci/cosmic-driver.pin names
 build.zig           the C build; build.zig.zon names the package
 vendor/<name>/      the upstream files the build reads, unedited, with a PIN
+vendor/keys/        the OpenPGP keys of the upstreams whose signature a PIN names
 patch/<name>/       exact find/replace records, each with a note
 core/               C: entry, locator, VFS, store, sqlite, surface, boot
 core/syscalls.h     the annotated header cosmic.sys's .d.tl and doc rows derive from
