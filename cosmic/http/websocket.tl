@@ -426,7 +426,7 @@ local class Socket
     local ok, why = self:put_frame(opcode, data)
     if ok and opcode == CLOSE then self.close_sent = true end
     local trouble: Failure? = if ok then nil else why end
-    if codec ~= nil and trouble == nil and opcode & PACKED ~= 0 then codec:sent() end
+    if codec ~= nil and trouble == nil and (opcode & PACKED) ~= 0 then codec:sent() end
     -- The last ping read is answered, and those read as that goes: a peer
     -- that pings as fast as it slowly reads the answers holds this no
     -- longer than about `timeout_ns` more.
@@ -504,7 +504,7 @@ local class Socket
     local ok, why = self:fill(2)
     if not ok then return nil, why end
     local b1, b2 = string.unpack("BB", self.buf, self.at)
-    local fin = b1 & 0x80 ~= 0
+    local fin = (b1 & 0x80) ~= 0
     local opcode = b1 & 0x0F
     local packed = b1 & 0x70
     if packed ~= 0 and not (packed == PACKED and self.codec ~= nil and (opcode == TEXT or opcode == BINARY)) then
@@ -513,7 +513,7 @@ local class Socket
     if opcode > BINARY and opcode < CLOSE or opcode > PONG then
       return self:fail(failed(("a frame has the unknown opcode %d"):format(opcode), 1002))
     end
-    local masked = b2 & 0x80 ~= 0
+    local masked = (b2 & 0x80) ~= 0
     if masked == self.client then
       return self:fail(failed(if self.client then "the server masked a frame" else "the client sent a frame unmasked" end,
         1002))
@@ -670,7 +670,7 @@ local class Socket
           end
         else
           if kind ~= nil then return self:fail(failed("a message begins inside another", 1002)) end
-          self.packed = opcode & PACKED ~= 0
+          self.packed = (opcode & PACKED) ~= 0
           opcode = opcode & 0x0F
           kind = if opcode == TEXT then "text" else "binary" end
           self.kind = kind
