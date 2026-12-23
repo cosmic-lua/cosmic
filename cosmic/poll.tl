@@ -40,6 +40,7 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local errors = require("internal.cosmic.errors")
 local Failure = require("cosmic.failure")
 local String = require("cosmic.string")
@@ -143,6 +144,59 @@ local record Poll
     --- Wakes every task waiting now. It never waits, and does nothing
     --- where none does.
     wake: function(Waiters)
+  end
+
+  --- A turn that one task holds at a time (the right to write to a
+  --- stream, line by line), which [`Poll.lock`] makes. Like
+  --- [`Poll.Waiters`], it belongs to no run.
+  interface Lock
+    --- Takes the turn, once no other holds it: true then, or nil and a
+    --- Failure of kind "cancelled", the turn not taken, once the task is
+    --- cancelled first. Tasks are given the turn in the order they
+    --- asked, though one that asks as the turn is let go may go first.
+    --- Outside a task it takes a turn that is free, and fails, in the
+    --- words [`Poll.lock`] was given, where another holds it.
+    ---
+    --- The turn stays with the holder until it calls [`release`],
+    --- however its task ends. Work a cancel must not cut short runs in
+    --- [`Poll.shielded`].
+    acquire: function(Lock): (true) | (nil, Failure)
+    --- Lets the turn go, to the task that has waited longest. It never
+    --- waits, and raises where no one holds the turn.
+    release: function(Lock)
+  end
+
+  --- Work done once for every task that needs it meanwhile (a fetch of
+  --- keys, a sign-in), which [`Poll.flight`] makes. It keeps no result:
+  --- the caller looks for that where the work leaves it, so that a task
+  --- does the work itself where another's left nothing:
+  ---
+  ---     while keys == nil do
+  ---       if flight:under_way() then
+  ---         local ok, why = flight:wait_out()
+  ---         if not ok then return nil, why end
+  ---       else
+  ---         local _ <close> = flight:begin()
+  ---         keys = fetch()
+  ---         break
+  ---       end
+  ---     end
+  ---
+  --- Like [`Poll.Waiters`], it belongs to no run.
+  interface Flight
+    --- Whether a task does the work now.
+    under_way: function(Flight): boolean
+    --- Waits until the work under way ends, however it does: true then,
+    --- and at once where none is. Another task may have begun it again by
+    --- then: the caller looks again. Nil and a Failure of kind
+    --- "cancelled" once the task is cancelled first, and one in the
+    --- words [`Poll.flight`] was given where the work is under way and
+    --- there is no task to wait in.
+    wait_out: function(Flight): (true) | (nil, Failure)
+    --- Marks the work under way until what it returns is closed, which
+    --- wakes every task in [`wait_out`]. It raises where the work is
+    --- under way already.
+    begin: function(Flight): Defer
   end
 
   --- The words of a wait that ran past its `timeout_ns`: the message of
@@ -1174,6 +1228,98 @@ end
 --- fails with the message `outside`, which says what the caller cannot do there.
 function Poll.waiters(outside: string): Poll.Waiters
   local made: WaitersState = { outside = outside, set = {} }
+  return made
+end
+
+--- What [`Poll.lock`] makes: who waits for the turn, the first to ask
+--- first. A task stays in `queue` until it has the turn or gives up.
+local class LockState is Poll.Lock
+  outside: string
+  mut held: boolean
+  queue: mut {Poll.Notifier}
+
+  --- Wakes the first in the queue. It finds the turn free, or taken
+  --- meanwhile by a holder whose release wakes it again.
+  function offer(self)
+    local first = self.queue[1]
+    if first ~= nil then first:notify_one() end
+  end
+
+  function acquire(self): (true) | (nil, Failure)
+    if not self.held then
+      self.held = true
+      return true
+    end
+    if not Poll.in_task() then return nil, Failure.new(self.outside) end
+    local turn = Poll.notifier()
+    self.queue[#self.queue + 1] = turn
+    -- A task cancelled or killed as it was offered the turn hands it on.
+    local _ <close> = Defer.new(function()
+      for i, each in ipairs(self.queue) do
+        if each == turn then
+          table.remove(self.queue, i)
+          break
+        end
+      end
+      if not self.held then self:offer() end
+    end)
+    while self.held do
+      local ok, why = turn:wait()
+      if not ok then return nil, why end
+    end
+    self.held = true
+    return true
+  end
+
+  function release(self)
+    if not self.held then error("poll: Lock.release of a lock no one holds", 2) end
+    self.held = false
+    self:offer()
+  end
+end
+
+--- A lock no one holds, as [`Poll.Lock`] says. Outside a task,
+--- [`Lock.acquire`] of one held fails with the message `outside`.
+function Poll.lock(outside: string): Poll.Lock
+  local made: LockState = { outside = outside, held = false, queue = {} }
+  return made
+end
+
+--- What [`Poll.flight`] makes.
+local class FlightState is Poll.Flight
+  outside: string
+  mut busy: boolean
+  --- Those that wait on the work under way: made by it, in its run, and
+  --- nil outside a run, where no task runs meanwhile to wait.
+  mut ended?: Poll.Notifier
+
+  function under_way(self): boolean
+    return self.busy
+  end
+
+  function wait_out(self): (true) | (nil, Failure)
+    if not self.busy then return true end
+    local ended = self.ended
+    if ended == nil or not Poll.in_task() then return nil, Failure.new(self.outside) end
+    return ended:wait()
+  end
+
+  function begin(self): Defer
+    if self.busy then error("poll: Flight.begin of work that is under way", 2) end
+    local mine = if Poll.in_task() then Poll.notifier() else nil end
+    self.busy, self.ended = true, mine
+    return Defer.new(function()
+      self.busy, self.ended = false, nil
+      if mine ~= nil then mine:notify_all() end
+    end)
+  end
+end
+
+--- Work not under way, as [`Poll.Flight`] says. Where there is no task
+--- to wait in, [`Flight.wait_out`] of work under way fails with the
+--- message `outside`.
+function Poll.flight(outside: string): Poll.Flight
+  local made: FlightState = { outside = outside, busy = false, ended = nil }
   return made
 end
 

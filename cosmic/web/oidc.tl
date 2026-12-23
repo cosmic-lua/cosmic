@@ -93,7 +93,6 @@
 
 local Attempts = require("cosmic.web.attempts")
 local Clock = require("cosmic.clock")
-local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Csrf = require("cosmic.web.csrf")
 local Http = require("cosmic.http")
@@ -285,42 +284,6 @@ local function random_token(): string
   return (assert(Oauth.random(32)))
 end
 
---- A fetch from the provider, made one at a time: a request that finds
---- one under way waits for it ([`wait_out`]) and then looks again at what
---- it left, so while a provider hangs the requests that need its document
---- or keys wait on one fetch rather than each start its own.
-local record Flight
-  --- Made by the fetch under way, in its run, for the requests that wait
-  --- on it; nil when none is.
-  mut waiters?: Poll.Notifier
-end
-
---- Waits, in a task, until no fetch of `flight` is under way: true then,
---- for the caller to look again at what it left (and fetch itself where
---- it left nothing, as when the request that fetched was ended first),
---- nil and the failure where the wait was cancelled. Outside a task,
---- which cannot wait, true at once.
-local function wait_out(flight: Flight): (true) | (nil, Failure)
-  while true do
-    local under_way = flight.waiters
-    if under_way == nil or not Poll.in_task() then return true end
-    local ok, why = under_way:wait()
-    if not ok then return nil, why end
-  end
-end
-
---- Marks a fetch of `flight` under way until what it returns is closed,
---- however the fetch ends; then wakes those that wait on it.
-local function fetching(flight: Flight): Defer
-  if not Poll.in_task() then return Defer.new(function() end) end
-  local mine = Poll.notifier()
-  flight.waiters = mine
-  return Defer.new(function()
-    if flight.waiters == mine then flight.waiters = nil end
-    mine:notify_all()
-  end)
-end
-
 --- The provider `doc`, a discovery document, describes, checked
 --- against the issuer asked for: nil and why for one that names another
 --- issuer (Discovery section 4.3) or lacks an endpoint, or an endpoint
@@ -469,7 +432,9 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return found
   end
 
-  local discovery_flight: Flight = {}
+  -- The document and the keys are each fetched once at a time: while a provider hangs, the requests that need one wait
+  -- on one fetch, then look again at what it left, and fetch where it left nothing.
+  local discovery_flight = Poll.flight("a fetch of it is under way")
 
   --- The provider, discovered on the first call that succeeds and kept.
   local function discovered(): Oidc.Provider?, string
@@ -478,11 +443,11 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       if have ~= nil then return have, "" end
       local failed = recent(discovery_failure, discovery_failed_at, now())
       if failed ~= nil then return nil, failed end
-      if discovery_flight.waiters == nil or not Poll.in_task() then break end
-      local waited, cut = wait_out(discovery_flight)
+      if not discovery_flight:under_way() then break end
+      local waited, cut = discovery_flight:wait_out()
       if not waited then return nil, "discovery: " .. cut.message end
     end
-    local _ <close> = fetching(discovery_flight)
+    local _ <close> = discovery_flight:begin()
     local t = now()
     local found, why = discover()
     if found == nil then
@@ -509,7 +474,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return got
   end
 
-  local keys_flight: Flight = {}
+  local keys_flight = Poll.flight("a fetch of them is under way")
 
   --- The provider's keys, fetched where none are kept, they are old, or
   --- `fresh` asks and the last fetch is not too recent.
@@ -522,13 +487,13 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       end
       local failed = recent(keys_failure, keys_failed_at, t)
       if failed ~= nil then return nil, failed end
-      if keys_flight.waiters == nil or not Poll.in_task() then break end
+      if not keys_flight:under_way() then break end
       -- A fresh fetch may take the keys of one begun a moment before it
       -- was asked for: a key rolled in that moment waits REFETCH_SECONDS.
-      local waited, cut = wait_out(keys_flight)
+      local waited, cut = keys_flight:wait_out()
       if not waited then return nil, "keys: " .. cut.message end
     end
-    local _ <close> = fetching(keys_flight)
+    local _ <close> = keys_flight:begin()
     local t = now()
     local got, why = fetch_keys(p)
     if got == nil then
