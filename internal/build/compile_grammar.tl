@@ -34,7 +34,6 @@
 --- The generator keeps state of its own, so this is not re-entrant, like [`lang.codegen`].
 
 local Ast = require("lang.ast")
-local Check = require("lang.check")
 local Codegen = require("lang.codegen")
 local Truthy = require("lang.truthy")
 local Declarations = require("lang.declarations")
@@ -125,7 +124,7 @@ local record compile_grammar
   --- writes it, the test for a table (for userdata): the tree's own, which the `checked` markers hold as the checker's
   --- `is_on_record` and let no more of, so that the program is not refused for a test the fork wrote. Without it such a test
   --- is refused, as it is of a program that has no marker for it. With `served` the Lua is that of a build that serves every
-  --- module ([`Codegen.generate`]'s `served`: a type import never read as a value is not loaded), as the build's compile writes
+  --- module ([`Codegen.Inputs`]'s `served`: a type import never read as a value is not loaded), as the build's compile writes
   --- it; without it, that of a file compiled alone, as `cosmic compile` does.
   emit: function(build: Driver.Build, result: Driver.Outcome, facts?: boolean, counted?: boolean, served?: boolean): Emitted
 
@@ -219,7 +218,7 @@ local function type_facts(program: Declarations.Program, result: Driver.Outcome,
 end
 
 --- The Lua that reaches the table of the record `decl` at the token `at` of `result`'s text, for a method call of one of its
---- functions there ([`Codegen.generate`]'s `receivers`), or nil and why where none does. A record of this module is reached
+--- functions there ([`Codegen.Inputs`]'s `receivers`), or nil and why where none does. A record of this module is reached
 --- through the local that declares it, or the one that declares the record it is nested in; a record of another module,
 --- through the module's table: a local that requires it as a value, visible there and never assigned, or else `require`
 --- called there, which finds the module loaded.
@@ -273,32 +272,25 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
   if checked == nil or lowered == nil then
     return { code = nil, trouble = "" }
   end
-  local classes: mut {integer: string} = {}
-  for id, decl in pairs(checked.literals) do
-    classes[id] = decl.name
-  end
+  local inputs = Codegen.inputs_of(checked, lowered)
   local kinds, refusals = type_facts(build.program, result, lowered, counted)
-  local wraps: {integer: string}? = nil
-  local boundary_checks: {integer: string}? = nil
-  local return_checks: {integer: BoundaryChecks.Bound}? = nil
-  local field_checks: {integer: string}? = nil
+  inputs.kinds, inputs.served = kinds, served
   local wrap_count, check_count = 0, 0
   if facts == true then
-    wraps = FactWraps.of(checked.narrowed, result.source.filename, result.chunk)
+    local wraps = FactWraps.of(checked.narrowed, result.source.filename, result.chunk)
     local made = BoundaryChecks.of(checked.boundaries, result.source.filename, result.scoped, result.source.module,
       result.chunk)
-    boundary_checks, return_checks, field_checks = made.functions, made.returns, made.fields
+    inputs.wraps, inputs.checks, inputs.returns, inputs.fields = wraps, made.functions, made.returns, made.fields
     for _ in pairs(wraps) do
       wrap_count = wrap_count + 1
     end
-    for _ in pairs(boundary_checks) do
+    for _ in pairs(made.functions) do
       check_count = check_count + 1
     end
   end
   -- The type report is as true as the check: a module with an error, even one a marker holds, takes the syntax alone.
-  local truthy = Truthy.never_false
   if #result.errors == 0 and next(checked.types) ~= nil then
-    truthy = Truthy.typed(checked.types)
+    inputs.truthy = Truthy.typed(checked.types)
   end
   -- A method call of a record's function is the call of it on the record's table.
   local receivers: mut {integer: string} = {}
@@ -326,9 +318,8 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
     end
     table.sort(unreached)
   end
-  local generated = Codegen.generate(result.chunk, result.scoped, truthy, classes, Check.enums(lowered), wraps, kinds,
-    served == true, boundary_checks, checked.spreads, checked.tags, checked.lists, return_checks,
-    field_checks, receivers)
+  inputs.receivers = receivers
+  local generated = Codegen.generate(result.chunk, result.scoped, inputs)
   local lines: mut {string} = {}
   for _, e in ipairs(generated.errors) do
     lines[#lines + 1] = tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg .. " (" .. e.code .. "): " .. e.fix
