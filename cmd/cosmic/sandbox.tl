@@ -460,8 +460,8 @@ local record Scratch
   mut dir?: string
   mut fd?: integer
   mut file?: integer
-  --- Holds the signals that end this process from before the directory is made until it is removed ([`verb.run`]), or
-  --- until [`run_here`] releases it to a run that holds them itself.
+  --- Holds the signals that end this process from before the directory is made until it is removed ([`verb.run`]), or,
+  --- where [`HeldRun.run`] runs the program, until that starts ([`run_here`]).
   mut guard?: Signal.Guard
 end
 
@@ -728,9 +728,9 @@ local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guar
     return run_child(argv, opts, guard)
   end
   if guard ~= nil then
-    -- HeldRun passes signals on to the program, which may outlive one, so none is left for `guard` to end this run by.
-    -- TODO: remove the directory where a signal comes between this and HeldRun's own guard; waits on a run that takes
-    -- over a guard its caller holds (cosmic/sandbox/held_run.tl).
+    -- HeldRun passes signals on to the program by a guard of its own, and its waits would read this one's.
+    -- TODO: remove the directory where a signal ends a run on a terminal, whose guard ends this process as it closes, or
+    -- a nested program's start; waits on a HeldRun that leaves the signal to its caller's guard.
     local _, _ = guard:release()
     if guard:cancelled() ~= 0 then return nil, "cancelled by a signal" end
   end
@@ -914,8 +914,8 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
   local run = to.run or run_child
   -- The child ends with this process where this one is ended by SIGKILL,
   -- which no handler sees (`ends_with_parent`). SIGHUP, SIGINT and SIGTERM end
-  -- it and this process ([`Child.run`]), or are passed on to it where a terminal
-  -- or a nest is relayed ([`HeldRun.run`]), and it decides what they mean.
+  -- it and this process, or are passed on to it where a terminal or a nest is
+  -- relayed ([`HeldRun.run`]).
   -- The relay's decision lines go to this process's own standard error, not
   -- through the program's pty, so that a flow it refuses says why, with the
   -- remedy, where the caller reads it. The library's start drops them by
@@ -943,7 +943,7 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     local join = to.join or require("cmd.cosmic.sandbox_node").with
     result, started = join({
       state = beside(state, request.cwd), granted = granted_paths(policy, request.cwd), say = complain, run = start,
-      late = sys.isatty(2),
+      late = sys.isatty(2), ended = function(): integer return ending(held) end,
     })
   end
   local signal = ending(held)

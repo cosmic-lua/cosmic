@@ -157,6 +157,22 @@ local function test_a_node_that_does_not_join_starts_nothing(tmp: string)
   assert(why == "the tailnet node of " .. tmp .. "/node: no such key", why)
 end
 
+--- A signal the caller's guard caught before this node's own opened ends the run: the wait for a sign-in would not see it.
+local function test_a_signal_from_before_the_node_starts_nothing(tmp: string)
+  local result, why = sandbox_node.with{
+    state = tmp .. "/node", granted = {}, late = true,
+    say = function(line: string) error("said " .. line) end,
+    run = function(_node: TsNode.Dialer, _failed: sandbox_node.Failed): Child.Result?, string
+      error("ran")
+    end,
+    ended = function(): integer return sys.SIGTERM end,
+    make = function(_dir: string, _say: function(line: string)): sandbox_node.Joining
+      error("made a node")
+    end,
+  }
+  assert(result ~= nil and result.signal == sys.SIGTERM, why)
+end
+
 local function test_a_node_another_process_runs_is_refused(tmp: string)
   local lock = assert(shared.lock(tmp .. "/node"))
   local code, why, what = through(tmp .. "/node", {})

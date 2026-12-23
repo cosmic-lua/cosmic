@@ -99,7 +99,8 @@ local function test_a_signal_leaves_no_directory_of_a_sealed_program(tmp: string
   end
   env["TMPDIR"] = top
   local words = { "sandbox", "--closure", "--", assert(Proc.executable()), "run.tl" }
-  for _, running in ipairs({ false, true }) do
+  -- The running program first: a host that gives no sandbox skips the test there.
+  for _, running in ipairs({ true, false }) do
     for _, signal in ipairs({ sys.SIGTERM, sys.SIGINT }) do
       local started = Test.cosmic(words, {
         cwd = tmp, env = env, stdin = "null", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60),
