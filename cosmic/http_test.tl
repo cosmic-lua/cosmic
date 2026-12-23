@@ -757,7 +757,9 @@ local function test_a_method_that_is_no_string_raises()
   for _, given in ipairs(versions) do
     local ok, why = pcall(function() local _, _ = Http.request(number, url, given) end)
     assert(not ok and tostring(why):find("http_test:%d+: http: the method must be a string") ~= nil, tostring(why))
-    ok, why = pcall(function() local _, _ = Http.request("PUT", url, { ...given, body = number }) end)
+    ok, why = pcall(function()
+      local _, _ = Http.request("PUT", url, { ...given, body = number })
+    end)
     assert(not ok and tostring(why):find("http_test:%d+: http: opts.body must be a string") ~= nil, tostring(why))
   end
 end
