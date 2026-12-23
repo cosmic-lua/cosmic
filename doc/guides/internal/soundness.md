@@ -69,14 +69,12 @@ cosmic position_capture.tl
 integer
 ```
 
-### a loop gives its iterator values that are not checked
+### a loop fills an optional parameter that a type hides
 
-Todo `lang-for-iterator-parameters-unchecked`. A `for` calls its iterator
-with the state and the last first value. The checker holds a state and a
-first value that the loop names to the parameters. It does not hold the
-last value to the second parameter, nor refuse a state that is left out.
-An iterator declared to take nothing may also have an optional parameter
-that the last value fills.
+Todo `lang-for-fills-hidden-optional-parameter`. A `for` calls its
+iterator with the state and the last first value, also where the iterator
+is declared to take nothing. The function behind that type may have
+optional parameters, which the two values fill.
 
 ```teal file=hidden_parameter.tl
 local n = 0
@@ -85,8 +83,10 @@ local function step(_state?: string, last?: string): integer?
   n = n + 1
   return if n < 3 then n else nil end
 end
-local iterator: function(): integer? = step
-for _v in iterator do end
+local function each(iterator: function(): integer?)
+  for _v in iterator do end
+end
+each(step)
 ```
 
 ```sh
@@ -397,6 +397,26 @@ cosmic gsub_captures_kind.tl
 
 ```output
 nila
+```
+
+### a loop gives its iterator values that are not checked
+
+A `for` calls its iterator with the state and the last first value. Both
+are held to the parameters. A state or a first control value that the
+loop leaves out is nil, and is refused where the parameter takes no nil.
+
+```teal file=iterator_values.tl
+local function step(_state?: string, last?: string): integer?
+  return if last == nil then 1 else nil end
+end
+for _v in step do end
+```
+
+```sh
+cosmic iterator_values.tl # exits 4
+```
+
+```output
 ```
 
 ### a field of a module is read and never given

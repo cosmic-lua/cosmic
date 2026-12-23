@@ -1,6 +1,7 @@
 --- What every OAuth 2.0 client of cosmic does the same way: random
---- state, PKCE (RFC 7636), the POST of a form to a token endpoint, and
---- the read of its reply (RFC 6749 section 5). The grant itself (an
+--- state, PKCE (RFC 7636), the GET of a metadata document, the POST of
+--- a form to a token endpoint, and the read of its reply (RFC 6749
+--- section 5). The grant itself (an
 --- authorization code, a device code, a refresh token, a JWT) stays
 --- with the client that asks for it: [`cosmic.mcp.oauth`],
 --- [`Web.oidc`], [`cosmic.github_device`] and
@@ -45,6 +46,22 @@ local record Oauth
   --- What sends a request: [`Http.request`] is one. A test hands its own.
   type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
 
+  --- How [`Oauth.document`] asks.
+  record GetOptions
+    --- How long the request may take.
+    timeout_ns: integer
+    --- Sends the request: [`Http.request`] when nil.
+    request?: Request
+  end
+
+  --- What [`Oauth.document`] found.
+  record Document
+    --- The status of the reply.
+    status: integer
+    --- The JSON object it holds: nil for a status that is not 200.
+    object?: {string: Json.Value}
+  end
+
   --- How [`Oauth.post`] sends the form.
   record PostOptions
     --- How long the request may take.
@@ -55,6 +72,10 @@ local record Oauth
     --- The client's secret, sent with `client_id` as HTTP Basic
     --- credentials (RFC 6749 section 2.3.1). Nil for a public client.
     client_secret?: string
+    --- Sends `client_id` and `client_secret` in the form instead
+    --- (`client_secret_post`), for a server that takes no Basic ones.
+    --- False by default.
+    secret_in_form?: boolean
     --- The most bytes of the reply taken (64 KiB).
     max_bytes?: integer
     --- Sends the request: [`Http.request`] when nil.
@@ -87,7 +108,8 @@ local record Oauth
   end
 end
 
---- The most bytes of a token endpoint's reply [`Oauth.post`] takes by default.
+--- The most bytes of a document [`Oauth.document`] takes, and of a token
+--- endpoint's reply [`Oauth.post`] takes by default.
 local MAX_BYTES <const> = 64 * 1024
 
 local refuse <const> = Failure.refuser("oauth")
@@ -133,6 +155,21 @@ function Oauth.refusal(error_code: string, description?: string): string
   return Oauth.clip(error_code, 100) .. (if description ~= nil then " (" .. Oauth.clip(description, 200) .. ")" else "" end)
 end
 
+--- The JSON document at `url`, such as an authorization server's
+--- metadata (RFC 8414) or its keys: at most 64 KiB, and no redirect is
+--- followed. Nil and why where there is no reply, or one of status 200
+--- holds no JSON object; what another status means is the caller's to say.
+function Oauth.document(url: string, opts: Oauth.GetOptions): (Oauth.Document) | (nil, Failure)
+  local send: Oauth.Request = opts.request or Http.request
+  local got, why = send("GET", url, { timeout_ns = opts.timeout_ns, follow = false, max_bytes = MAX_BYTES,
+    headers = { Accept = "application/json" } })
+  if got == nil then return nil, why end
+  if got.status ~= 200 then return { status = got.status } end
+  local object, bad = Json.decode_object(got.body)
+  if object == nil then return nil, bad end
+  return { status = 200, object = object }
+end
+
 --- Posts `form` to the token endpoint `url`, form-encoded, with the
 --- client's credentials as `opts` says: the reply, whatever its
 --- status, or why there is none. No redirect is followed.
@@ -148,11 +185,14 @@ function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Ht
   local id, secret = opts.client_id, opts.client_secret
   if secret ~= nil then
     if id == nil then error("oauth: client_secret needs a client_id", 2) end
+  end
+  if secret ~= nil and id ~= nil and opts.secret_in_form ~= true then
     -- RFC 6749 section 2.3.1: each half form-encoded before it is joined.
     local function enc(s: string): string return (Url.escape(s):gsub("%%20", "+")) end
     headers["Authorization"] = "Basic " .. Codec.base64(enc(id) .. ":" .. enc(secret))
   elseif id ~= nil then
     pairs_[#pairs_ + 1] = { name = "client_id", value = id }
+    if secret ~= nil then pairs_[#pairs_ + 1] = { name = "client_secret", value = secret } end
   end
   local send: Oauth.Request = opts.request or Http.request
   local got, why = send("POST", url, { timeout_ns = opts.timeout_ns, follow = false,

@@ -988,10 +988,9 @@ function refresh.binary(binary: string, out: string, chosen: {refresh.Dataset},
     if not kept then
       return done(tostring(keep_trouble))
     end
-    local vacuumed, vacuum_trouble = db:run("VACUUM INTO ?1",
-      { bind.text(scratch .. "/refreshed.db") })
-    if not vacuumed then
-      return done(tostring(vacuum_trouble))
+    local copied, copy_trouble = db:snapshot(scratch .. "/refreshed.db")
+    if not copied then
+      return done(tostring(copy_trouble))
     end
     done("")
     local database, read_trouble = Fs.read(scratch .. "/refreshed.db")

@@ -48,9 +48,13 @@ local record Layout
   --- leave the line out. A module under an `internal/` directory
   --- (`app/internal/db.tl`) may be required only from under that
   --- directory's parent (`app/`), as in Go, in the closed rule's
-  --- place, and `--- @public` does not open it. The build refuses a
+  --- place, and `--- @public` does not open it. The line `--- @tree`
+  --- opens a module of a closed directory to the project's own modules
+  --- alone: a program built from the project does not show it to its
+  --- users. In a directory that is not closed neither line says anything. The build refuses a
   --- require that breaks this, and `cosmic docs` marks such a module
-  --- in its list, "(private to store/sql/)" or "(internal to app/)".
+  --- in its list, "(private to store/sql/)", "(internal to app/)" or
+  --- "(for this tree alone)".
   --- Split a module that grows into such a package rather than into
   --- flat files of one prefix: doc/guides/project.md ("a package")
   --- shows one. `cosmic.*` is the standard library's, never a project's,

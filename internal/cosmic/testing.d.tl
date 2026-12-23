@@ -73,7 +73,9 @@ local record testing
   --- "renameat" fails a rename and "write" a [`sys.write`] as a full disk
   --- would (ENOSPC), and "pread" a [`sys.pread`] as a failing disk would
   --- (EIO). "rename_new" has a [`sys.rename_new`] go without the host's
-  --- own move, as on a file system that lacks it. "spawn_pair_room" leaves an unveiled start no room to record
+  --- own move, as on a file system that lacks it, and "rename_new_no_link"
+  --- fails it (EOPNOTSUPP), as on one that takes no hard link in its
+  --- place either. "spawn_pair_room" leaves an unveiled start no room to record
   --- its init, as a nested start that took the last would (core/spawn.c).
   --- "map_root" refuses a start by root of a user namespace not the host's
   --- the map of its root, as the kernel does once it gave CAP_SETFCAP up,
