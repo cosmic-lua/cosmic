@@ -637,16 +637,16 @@ local function workflow_in(c: Train.Context, from: string, to: string): string
   return ""
 end
 
---- The file that holds the test harness's epoch, and its line of the epoch: a count and a token.
+--- The file that holds the test harness's epoch, and its line of the epoch, a token.
 local EPOCH_FILE <const> = "internal/build/harness_epoch.tl"
-local EPOCH_LINE <const> = 'harness_epoch%.epoch = "%d+%-(%x+)"'
+local EPOCH_LINE <const> = 'harness_epoch%.epoch = "([^"]+)"'
 
 --- Why `tree`, main with the change that `range` names ([`own_range`]), may stand on verdicts no run of it earned, "" where it
 --- does not. A branch that bumped the epoch before it held main's newest bump must end on a token of neither: under
 --- either stand the verdicts earned without the other's change. A bump made on top of main's is no such one, whatever
---- token it sets, nor is one whose token main retired, which came with a change that landed, unless the branch ends on
+--- token it sets, nor is one whose token main once held, which came with a change that landed, unless the branch ends on
 --- it. The rule errs to refuse, which costs a merge of main and a fresh token drawn on top of it: a bump that the branch
---- took back counts, and so does one that came with another change whose token main neither holds nor retired, as
+--- took back counts, and so does one that came with another change whose token main never held, as
 --- history does not tell either from a resolution that kept a value. What it does not see is a rebase, which leaves no
 --- trace of when a bump was made. `--full-history`, as git else leaves out the side of a merge whose file was not
 --- kept, and `--cc`, which shows a token drawn in a merge.
@@ -662,13 +662,17 @@ local function epoch_kept(c: Train.Context, range: {string}, tree: string): stri
   local kept = if merged.ok then merged.output:match(EPOCH_LINE) else nil end
   -- A change to the file's place or form is no bump, and harness_epoch_test.tl holds what it makes of it.
   if current == nil or kept == nil then return "" end
-  -- The commit that brought main its token: the newest to add or drop it, as main's tip holds it.
-  local brought = git(c, { "log", "--max-count=1", "--format=%H", "-S-" .. current .. '"', MAIN, "--", EPOCH_FILE }):match("^%x+")
+  --- The newest commit of main to add or drop `token`, nil where main never held it.
+  local function moved_token(token: string): string?
+    return git(c, { "log", "--max-count=1", "--format=%H", '-S"' .. token .. '"', MAIN, "--", EPOCH_FILE }):match("^%x+")
+  end
+  -- The commit that brought main its token, as main's tip holds it.
+  local brought = moved_token(current)
   local missed = false
   local taken = kept == current
   for commit, patch in bumps:gmatch("%z(%x+)([^%z]*)") do
     for token in patch:gmatch("\n%++" .. EPOCH_LINE) do
-      local landed = token ~= kept and mains.output:find('\n  "' .. token .. '",', 1, true) ~= nil
+      local landed = token ~= kept and moved_token(token) ~= nil
       if token ~= current and not landed and (brought == nil or not c.git({ "merge-base", "--is-ancestor", brought, commit }).ok) then
         missed = true
         if token == kept then taken = true end
@@ -677,7 +681,7 @@ local function epoch_kept(c: Train.Context, range: {string}, tree: string): stri
   end
   if not missed or not taken then return "" end
   return "This branch holds a bump of `epoch` in " .. EPOCH_FILE .. " made before it held main's newest bump, and ends on " ..
-    "one of the two values. Tests may stand on verdicts earned without the other's change. Merge main, then keep neither: set `epoch` to its bare count " ..
+    "one of the two values. Tests may stand on verdicts earned without the other's change. Merge main, then keep neither: set `epoch` to \"\" " ..
     "and run `bin/cosmic test internal/build/harness_epoch_test.tl`, which prints a fresh value."
 end
 
