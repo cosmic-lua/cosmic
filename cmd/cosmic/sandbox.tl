@@ -62,7 +62,9 @@
 --- an option or a `--`.
 ---
 --- Like `cosmic json` it prints no summary, and nothing of
---- its own when the program starts: its exit status is the program's.
+--- its own when the program starts, but a hint at `--system` on standard
+--- error where a program that loads libraries exits 127 without it: its
+--- exit status is the program's.
 --- That is the program's code; 128 and the signal's number when a signal
 --- ended it, as a shell reports it; 124 when `--timeout` ended it. Of its
 --- own: 2 for a command line it refuses, 125 for a start that failed
@@ -245,10 +247,17 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   if parsed.set["--programs"] == true then grants[#grants + 1] = { profile = "programs" } end
   for _, text in ipairs(list("--grant")) do
     local given = Sandbox.split_grant(text)
+    local wrong = given.letters:match("[^rwxcu]")
+    if wrong ~= nil then
+      return nil, "--grant " .. bare.shown(text) .. ": `" .. wrong .. "` is no letter of a grant: they are r, w, x, c and u"
+    end
     grants[#grants + 1] = { path = given.path, letters = given.letters }
   end
   for _, text in ipairs(list("--cap")) do
     local given = Sandbox.split_grant(text)
+    if given.letters:match("^[rx]+$") == nil then
+      return nil, "--cap " .. bare.shown(text) .. ": a cap leaves r or rx"
+    end
     grants[#grants + 1] = { at_most = given.path, letters = given.letters }
   end
   for _, call in ipairs(list("--promise")) do
@@ -781,6 +790,22 @@ local function granted_paths(policy: Sandbox.Policy, cwd: string?): {string}
   return paths
 end
 
+--- Whether the kernel starts `program`, a path or a name of the PATH, through another file: an ELF's loader, or the
+--- interpreter of a script.
+local function is_loaded(program: string, cwd: string?): boolean
+  local path: string? = beside(program, cwd)
+  if program:find("/", 1, true) == nil then path = Proc.find(program) end
+  return path ~= nil and Sandbox.interpreter(path) ~= nil
+end
+
+--- Whether `policy` grants the files the host's programs load.
+local function takes_system(policy: Sandbox.Policy): boolean
+  for _, name in ipairs(Sandbox.profiles(policy)) do
+    if name == "system" then return true end
+  end
+  return false
+end
+
 --- The machine's own tailscaled, which a policy's tailnet `connect`
 --- targets (`--connect tag:db:5432`) are resolved through: connected to
 --- only when a start asks it for the node's status, so a policy with no
@@ -937,7 +962,12 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     -- The program's status is the SIGKILL that ended it; this says whose.
     complain("the network relay died, so the program was ended")
   end
-  return Child.shell_status(result)
+  local status = Child.shell_status(result)
+  -- A loader that is not granted a library exits so too, and says only that the file is not there.
+  if status == NOT_FOUND and not takes_system(policy) and is_loaded(Array.at(request.argv, 1), request.cwd) then
+    complain("the program exited 127: if it could not load a shared library, --system grants the system's")
+  end
+  return status
 end
 
 --- Runs the command line `argv`, the verb at slot 1, and returns the
@@ -968,7 +998,7 @@ verb.spec = {
   bare = true,
   program_slot = verb.program_slot,
   takes = "options, then a program and its arguments",
-  exits = "`sandbox` prints nothing of its own when the program starts (`--tailnet-node` says what its node does; `--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it or the wait for the node's sign-in, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
+  exits = "`sandbox` prints nothing of its own when the program starts (`--tailnet-node` says what its node does; a program that loads libraries and exits 127 without `--system` gets a hint at it; `--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it or the wait for the node's sign-in, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
   passthrough = "its output and exit status are the program's (cmd/cosmic/sandbox_test.tl)",
 }
 

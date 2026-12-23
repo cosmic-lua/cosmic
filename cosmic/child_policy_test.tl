@@ -300,6 +300,8 @@ local function test_a_limit_above_this_processs_hard_limit_fails_the_start(tmp: 
     return
   end
   assert(why.message:find("^child: start: ") and why.message:find("not permitted", 1, true), why)
+  assert(why.message:find("limits.open_files " .. tostring(held.hard + 1) .. " is above this process's own hard limit, " ..
+      tostring(held.hard), 1, true) and why.message:find("rx", 1, true) == nil, why)
 end
 
 local function test_without_fattr_no_promise_lets_a_child_change_a_mode(tmp: string)

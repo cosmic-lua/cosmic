@@ -231,8 +231,8 @@ local function test_a_grant_names_its_letters_and_the_decoder_judges_them()
   local ran = refused({ "--grant", ".:xr", "prog" })
   assert(ran.err:find("rwxcu", 1, true) and ran.err:find("$.grants[0].letters", 1, true), ran.err)
   assert(not ran.err:find("sandbox: sandbox:", 1, true), ran.err)
-  assert(refused({ "--grant", ".:z", "prog" }).err:find("letters", 1, true))
-  assert(refused({ "--cap", ".git:rw", "prog" }).err:find("$.grants[0]", 1, true))
+  assert(refused({ "--grant", ".:rz", "prog" }).err:find("--grant .:rz: `z` is no letter of a grant", 1, true))
+  assert(refused({ "--cap", ".git:rw", "prog" }).err:find("--cap .git:rw: a cap leaves r or rx", 1, true))
   assert(refused({ "--grant", "", "prog" }).err:find("$.grants[0].path", 1, true))
   assert(refused({ "--grant", "../x", "prog" }).err:find("..", 1, true))
 end
@@ -372,6 +372,23 @@ local function test_the_programs_end_is_the_exit_status()
   local orphaned = run({ "p" }, { result = lost })
   assert(orphaned.code == 137 and orphaned.err == "cosmic: sandbox: the network relay died, so the program was ended\n",
     orphaned.err)
+end
+
+--- A loader that is not granted a library says only that the file is not there, and exits 127.
+local function test_a_program_that_exits_127_without_the_systems_files_gets_a_hint(tmp: string)
+  local loaded, plain = tmp .. "/loaded", tmp .. "/plain"
+  assert(Fs.write(loaded, "#!/bin/sh\n"))
+  assert(Fs.write(plain, "x"))
+  local ran = run({ loaded }, { result = finished(127) })
+  assert(ran.code == 127 and ran.err:find("--system grants the system's", 1, true) ~= nil, ran.err)
+  if Proc.find("sh") ~= nil and Sandbox.interpreter(assert(Proc.find("sh"))) ~= nil then
+    assert(run({ "sh" }, { result = finished(127) }).err:find("--system", 1, true) ~= nil, "a name of the PATH")
+  end
+  for _, words in ipairs({ { "--system", loaded }, { plain } }) do
+    ran = run(words, { result = finished(127) })
+    assert(ran.code == 127 and ran.err == "", ran.err)
+  end
+  assert(run({ loaded }, { result = finished(1) }).err == "")
 end
 
 local function test_a_start_that_fails_exits_125_with_the_reason(tmp: string)

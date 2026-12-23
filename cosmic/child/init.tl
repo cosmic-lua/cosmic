@@ -4167,11 +4167,35 @@ local function start_relay(held: Held, opts: Options,
   return { prep = prep, channel = channel, early = early }, ""
 end
 
+--- Which limit of `held`'s policy is above this process's own hard one, which a child may not raise: "" for none.
+--- [`Hold.process_limit`] has refused such a `processes` before the start. The rest are told by the start's own refusal,
+--- since a process with CAP_SYS_RESOURCE may raise them.
+local function over_hard_limit(held: Held): string
+  local rlimits = held.sandbox.rlimits or {}
+  for _, limit in ipairs({
+      { field = "open_files", name = "nofile", resource = sys.RLIMIT_NOFILE },
+      { field = "file_bytes", name = "fsize", resource = sys.RLIMIT_FSIZE },
+      { field = "cpu_seconds", name = "cpu", resource = sys.RLIMIT_CPU },
+  }) do
+    local wanted = rlimits[limit.name]
+    local own, _ = sys.getrlimit(limit.resource)
+    if wanted ~= nil and own ~= nil and own.hard < wanted then
+      return ": limits." .. limit.field .. " " .. tostring(wanted) .. " is above this process's own hard limit, " ..
+        tostring(own.hard) .. ", which a child cannot raise"
+    end
+  end
+  return ""
+end
+
 --- What [`start`] adds to `trouble`, spawn's refusal with `errno`, to say
 --- why it may have come: "" where it knows nothing to add. `path` is the
 --- file the start ran.
 local function spawn_hint(trouble: string, errno: integer, held: Held?, argv: {string}, opts: Options,
                           path: string?, slots: {integer:integer}): string
+  if held ~= nil and errno == sys.EPERM and trouble:find(":", 1, true) == nil then
+    local over = over_hard_limit(held)
+    if over ~= "" then return over end
+  end
   if held ~= nil and held.seatbelt == true and errno == sys.ENOSYS then
     return ": this system has no sandbox_init_with_parameters, which holds a " ..
       "policy's child by Seatbelt"
