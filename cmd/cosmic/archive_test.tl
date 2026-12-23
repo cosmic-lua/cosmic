@@ -1207,7 +1207,7 @@ local function test_a_file_that_cannot_be_put_back_is_kept(tmp: string)
   fs_fields.rename = real
   assert(ok, tostring(why))
   local ran = assert(result)
-  local stage = assert(ran.err:match("and ([^ ]*/%.cosmic%-extract%-%w+)"), ran.err)
+  local stage = assert(ran.err:match("and ([^ ]*/%.cosmic%-extract%-%w+)/aside the replaced files"), ran.err)
   assert(ran.code == 5 and assert(Fs.read(stage .. "/aside/1")) == "precious", ran.err)
 end
 

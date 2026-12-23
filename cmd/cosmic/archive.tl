@@ -572,7 +572,8 @@ end
 --- be about to use them.
 ---
 --- What stays non-atomic: the move is one rename per path, and
---- a move that fails partway is undone, but a process killed in the
+--- a move that fails partway is undone (where that fails too, the staging
+--- directory stays, with the replaced files), but a process killed in the
 --- middle of one leaves the paths moved so far, and a staging directory
 --- named `.cosmic-extract-*` to remove. The kernel has no rename of many
 --- paths at once, and journalling the move would cost more than a kill
@@ -708,8 +709,8 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   local moved = apply_steps(tree, dest, stage .. "/aside", steps, written, plan, why_of)
   if moved.outcome.why ~= "" then
     if not moved.whole then
-      return fail(bare.undone, moved.outcome.why .. "; the move could not be entirely undone, and what is left of it " ..
-          "is in " .. dest .. " and " .. stage)
+      return fail(bare.undone, moved.outcome.why .. "; the move could not be entirely undone: " .. dest ..
+          " holds what is left of it, and " .. stage .. "/aside the replaced files that were not put back")
     end
     return give_up(moved.outcome)
   end
