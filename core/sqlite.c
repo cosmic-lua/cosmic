@@ -16,6 +16,7 @@
 #include "crypto.h"
 #include "csv.h"
 #include "memory.h"
+#include "meta.h"
 #include "process.h"
 #include "regex.h"
 #include "sqlite3.h"
@@ -2172,13 +2173,17 @@ static const luaL_Reg statement_methods[] = {
   {NULL, NULL},
 };
 
+/* Registers the type `name`, and its metatable under `key` too for
+ * [`fast_udata`]. Its methods take the names of the values they answer as
+ * upvalues, which core/meta.h's cosmic_metatable gives none, so they are set
+ * after it: a raise between leaves a type with its `__gc`, and the next open
+ * sets them. */
 static void make_type (lua_State *L, const char *name, const luaL_Reg *methods,
                        lua_CFunction collect, const char *key) {
-  luaL_newmetatable(L, name);
+  cosmic_metatable(L, name, collect, NULL, NULL);
+  luaL_getmetatable(L, name);
   lua_pushvalue(L, -1);
   lua_rawsetp(L, LUA_REGISTRYINDEX, key);
-  lua_pushcfunction(L, collect);
-  lua_setfield(L, -2, "__gc");
   lua_newtable(L);
   static const char *const words[] = {"integer", "number", "text", "blob", "null", "row", "done"};
   for (int i = 0; i < 7; i++) lua_pushstring(L, words[i]);

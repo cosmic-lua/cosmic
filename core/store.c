@@ -40,6 +40,7 @@
 #include "lexer.h"
 #include "guard.h"
 #include "memory.h"
+#include "meta.h"
 #include "portable.h"
 #include "sqlite.h"
 #include "startup.h"
@@ -489,11 +490,8 @@ static sqlite3_stmt *by_name_statement (lua_State *L, sqlite3 *db, int *rc, bool
   lua_pop(L, 1);
   sqlite3_stmt **slot = (sqlite3_stmt **)lua_newuserdatauv(L, sizeof *slot, 0);
   *slot = NULL;
-  if (luaL_newmetatable(L, STATEMENT_TYPE)) {
-    lua_pushcfunction(L, finalize_statement);
-    lua_setfield(L, -2, "__gc");
-  }
-  lua_setmetatable(L, -2);
+  cosmic_metatable(L, STATEMENT_TYPE, finalize_statement, NULL, NULL);
+  luaL_setmetatable(L, STATEMENT_TYPE);
   *rc = prepare_by_name(db, SQLITE_PREPARE_PERSISTENT, slot);
   if (*rc != SQLITE_OK) {
     sqlite3_finalize(*slot);
@@ -656,11 +654,8 @@ static int profiled_loader (lua_State *L) {
   int given = lua_gettop(L);
   int64_t *token = (int64_t *)lua_newuserdatauv(L, sizeof *token, 0);
   *token = 0;
-  if (luaL_newmetatable(L, "cosmic.store.load_span")) {
-    lua_pushcfunction(L, close_load_span);
-    lua_setfield(L, -2, "__close");
-  }
-  lua_setmetatable(L, -2);
+  cosmic_metatable(L, "cosmic.store.load_span", NULL, close_load_span, NULL);
+  luaL_setmetatable(L, "cosmic.store.load_span");
   lua_toclose(L, given + 1);
   *token = cosmic_profile_span_open("require:", lua_tostring(L, lua_upvalueindex(2)));
   lua_pushvalue(L, lua_upvalueindex(1));

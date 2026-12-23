@@ -19,6 +19,7 @@
 
 #include "check.h"
 #include "hook.h"
+#include "meta.h"
 #include "profile.h"
 #include "lauxlib.h"
 #include "lapi.h"
@@ -850,10 +851,7 @@ void cosmic_coverage_prepare (void) {
 }
 
 void cosmic_coverage_install (lua_State *L) {
-  luaL_newmetatable(L, "cosmic.coverage.collector");
-  lua_pushcfunction(L, collector_gc);
-  lua_setfield(L, -2, "__gc");
-  lua_pop(L, 1);
+  cosmic_metatable(L, "cosmic.coverage.collector", collector_gc, NULL, NULL);
   Collector *collector = lua_newuserdatauv(L, sizeof(*collector), 1);
   *collector = (Collector){0};
   luaL_setmetatable(L, "cosmic.coverage.collector");
