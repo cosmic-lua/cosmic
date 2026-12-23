@@ -697,8 +697,8 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
         source, inside = output .. plain:sub(2), test_sandbox.output .. plain:sub(2)
       end
       -- A declared read that holds every module by name -- the projection
-      -- (o whole, or a link that reaches it), the carried projection, the
-      -- closure stores or the sealed databases -- is refused to a worker whose
+      -- (o whole, or a link that reaches it), the carried projection or the
+      -- closure stores -- is refused to a worker whose
       -- module does not declare `store`, whose key holds its closure alone.
       if declared == true and refused == "" and not effective.store then
         local held = whole_store(source)

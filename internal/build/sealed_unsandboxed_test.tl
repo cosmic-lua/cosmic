@@ -28,9 +28,12 @@ local function test_the_core_runs_on_a_database()
   assert(relaunch.database ~= nil, tostring(relaunch.argv[2]))
 end
 ]]))
-  local ran = nested.run({ "--all" }, { cwd = root, env = fixture.environment(tmp .. "/cache/verdicts.db"),
-    timeout_ns = Clock.seconds(60) })
-  assert(ran.result.code == 0, ran.text)
-  assert(ran.text:find("test: %d+ tests? passed in ") and ran.text:find("1 ran, 0 stood", 1, true), ran.text)
-  assert(ran.text:find("1 sealed database written", 1, true) ~= nil, ran.text)
+  -- The second run writes its own: no run leaves one for the next.
+  for _ = 1, 2 do
+    local ran = nested.run({ "--all" }, { cwd = root, env = fixture.environment(tmp .. "/cache/verdicts.db"),
+      timeout_ns = Clock.seconds(60) })
+    assert(ran.result.code == 0, ran.text)
+    assert(ran.text:find("test: %d+ tests? passed in ") and ran.text:find("1 ran, 0 stood", 1, true), ran.text)
+    assert(ran.text:find("1 sealed database written", 1, true) ~= nil, ran.text)
+  end
 end
