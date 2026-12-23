@@ -1597,7 +1597,7 @@ end
 --- the shell's depth (`SHLVL`): a run from a script, rather than a
 --- terminal, would run such a test again.
 local launch_only: {string:boolean} = {
-  COSMIC_REBOOTED = true, COSMIC_REBOOTED_TOOL = true, OLDPWD = true, SHLVL = true, _ = true,
+  COSMIC_REBOOTED = true, COSMIC_REBOOTED_PROCESS = true, OLDPWD = true, SHLVL = true, _ = true,
 }
 
 --- The environment a worker starts with: this process's, less
