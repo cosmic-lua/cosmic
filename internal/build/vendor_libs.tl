@@ -99,9 +99,9 @@ local record VendorLibs
 end
 
 VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "lua", "miniz", "sha1dc",
-  "nanopb", "bzip2", "xz", "zstd", "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc" }
+  "bzip2", "xz", "zstd", "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc" }
 
-VendorLibs.trees = { "aws-lc", "bzip2", "cares", "expat", "lua", "mimalloc", "miniz", "nanopb",
+VendorLibs.trees = { "aws-lc", "bzip2", "cares", "expat", "lua", "mimalloc", "miniz",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
 
 VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h",

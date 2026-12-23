@@ -1,5 +1,5 @@
-/* The Protocol Buffers wire format, read by number: nanopb reads the
- * bytes, this core indexes the fields and returns each by its type. */
+/* The Protocol Buffers wire format, read by number: the fields are
+ * indexed once, and each is returned by its type. */
 
 #ifndef COSMIC_PROTOBUF_H
 #define COSMIC_PROTOBUF_H

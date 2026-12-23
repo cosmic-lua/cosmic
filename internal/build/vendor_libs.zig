@@ -274,7 +274,6 @@ pub const Sources = struct {
     /// SQLite's own extensions, from its source tree's ext/misc/.
     sqlite_ext: std.Build.LazyPath,
     miniz: std.Build.LazyPath,
-    nanopb: std.Build.LazyPath,
     bzip2: std.Build.LazyPath,
     xz: std.Build.LazyPath,
     zstd: std.Build.LazyPath,
@@ -302,7 +301,6 @@ pub fn sourcesOf(b: *std.Build, trees: []const u8) Sources {
         .sqlite = patched(b, trees, "sqlite"),
         .sqlite_ext = patched(b, trees, "sqlite-ext"),
         .miniz = patched(b, trees, "miniz"),
-        .nanopb = patched(b, trees, "nanopb"),
         .bzip2 = patched(b, trees, "bzip2"),
         .xz = patched(b, trees, "xz"),
         .zstd = patched(b, trees, "zstd"),
@@ -394,7 +392,6 @@ pub fn vendorLibraries(
     const sqlite = sources.sqlite;
     const sqlite_ext = sources.sqlite_ext;
     const miniz = sources.miniz;
-    const nanopb = sources.nanopb;
     const bzip2 = sources.bzip2;
     const xz = sources.xz;
     const zstd = sources.zstd;
@@ -655,15 +652,6 @@ pub fn vendorLibraries(
         // On x86 it reads words from wherever the data stands, which is
         // undefined where that is unaligned: it copies each block first.
         .flags = &.{ "-std=c11", debug_dir, "-DSHA1DC_FORCE_ALIGNED_ACCESS" },
-    });
-
-    // nanopb reads the Protocol Buffers wire format for cosmic.protobuf:
-    // its stream functions, without the generated structures it is
-    // usually given, which pb_common.c walks for pb_decode.c.
-    vendorPart(b, &libraries, configuration, target, "nanopb", &.{nanopb}).addCSourceFiles(.{
-        .root = nanopb,
-        .files = &.{ "pb_common.c", "pb_decode.c" },
-        .flags = &.{ "-std=c11", debug_dir },
     });
 
     // bzip2 is a true push-streaming API (bz_stream's next_in/avail_in/
@@ -996,9 +984,8 @@ pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (internal/build/vendor_libs.tl).
 pub const vendor_library_names = [_][]const u8{
-    "sqlite",   "sqlite-ext", "yyjson", "simdutf", "expat", "lua",        "miniz",         "sha1dc",
-    "nanopb",   "bzip2",      "xz",     "zstd",    "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm",
-    "mimalloc",
+    "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat",      "lua",           "miniz",      "sha1dc",
+    "bzip2",  "xz",         "zstd",   "cares",   "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc",
 };
 
 /// Hardens every C and C++ file a release core's module compiles, the
