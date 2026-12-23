@@ -190,7 +190,8 @@ local function clock(fraction: number): string
 end
 
 local function date(serial: number, from1904: boolean): string
-  if serial < 0 then return tostring(serial) end
+  -- Excel's last day is 9999-12-31, whose serial is 2958465.
+  if serial < 0 or serial >= 2958466 then return tostring(serial) end
   local days = serial
   if not from1904 then
     if serial < 1 then return clock(serial) end
