@@ -138,7 +138,8 @@ end
 -- accessors below look inside. A stored row has the accessors of
 -- [`Sqlite.Row`] but is not declared to implement it: the release that
 -- compiles this module takes no interface beside an array part, so
--- [`row_mt`] says that what it is set on is a [`Sqlite.Row`].
+-- [`row_mt`] is typed as a [`Sqlite.Row`]'s metatable. Nothing checks that
+-- [`Stored`] has each of a row's methods.
 -- TODO: once ci/cosmic-driver.pin names a release whose grammar takes an array part beside an interface
 -- (`record Stored is {any}, Row`), list [`Sqlite.Row`] on [`Stored`] and type [`row_mt`] by it.
 local record Stored is {any}
@@ -1310,9 +1311,9 @@ local class Handle
   --- Stops each later call that runs past `limit_ns` from its start,
   --- checked every 1000 of SQLite's steps, and within a long step of a
   --- `csv` table: the call returns a failure
-  --- of kind "timeout" with code [`Sqlite.INTERRUPT`]. [`Handle.rows`]
-  --- reads all its rows under one limit; [`Handle.map`] and a query have
-  --- one for each row. While a limit is
+  --- of kind "timeout" with code [`Sqlite.INTERRUPT`]. `rows`, of the
+  --- handle or a [`Statement`], reads all its rows under one limit;
+  --- [`Handle.map`] and a query have one for each row. While a limit is
   --- set, a signal the innermost guard catches stops a call too, of
   --- kind "cancelled". An interrupted write rolls back its transaction;
   --- a read leaves it open. Nil removes the limit, and a signal still

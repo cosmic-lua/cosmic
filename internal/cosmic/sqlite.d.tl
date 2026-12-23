@@ -93,7 +93,7 @@ local record sqlite
     step_row: function<T>(Statement, blocks: boolean, metatable: metatable<T>): string | ExecResult, T?
     --- Every row from here to the statement's end in one call, with one
     --- time limit: "done" and the rows, each as [`Statement.step_row`]
-    --- makes one, or a captured failure. `blocks` is as it is there.
+    --- makes one, or a captured failure. `blocks` is as [`Statement.step_result`] takes it.
     rows_result: function<T>(Statement, blocks: boolean, metatable: metatable<T>): string | ExecResult, {T}?
     --- Binds `values[1]` to `values[n]` to the statement's n parameters in
     --- one pass, each by its Lua type. Returns nothing where all are bound;
