@@ -437,6 +437,27 @@ local function test_net_in_a_run_leaves_no_descriptor_whenever_an_allocation_fai
   assert(after == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
 end
 
+--- A run's epoll instance is numbered past what `next_descriptor` sees, so every descriptor is counted: a refusal as the
+--- run makes its set, or makes it again where the instance took a number that is waited on, leaves none open.
+local function test_a_runs_epoll_set_leaves_no_descriptor_whenever_an_allocation_fails()
+  local ends = assert(sys.pipe())
+  -- What the run's first instance is numbered, as nothing else is opened there.
+  local taken, _, _ = sys.epoll_create()
+  if taken ~= nil then local _, _ = sys.close(taken) end
+  local before = testing.open_descriptors()
+  local ended = AllocationFixture.under_every_failure(function()
+    Poll.run(function()
+      -- Both in the first poll, so the number is waited on as the instance is made.
+      assert(Poll.wait_any({ ends.writer, taken or ends.writer }, { sys.POLLOUT, sys.POLLOUT }, Clock.seconds(5)))
+    end)
+  end)
+  local after = testing.open_descriptors()
+  assert(sys.close(ends.reader))
+  assert(sys.close(ends.writer))
+  assert(ended > 0, "a run allocates")
+  assert(after == before, "a refused allocation left a descriptor open")
+end
+
 local assert_c_heap = AllocationFixture.assert_c_heap
 
 --- `getgroups` lists the groups into a block Lua owns, not the C heap's,

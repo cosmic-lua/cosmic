@@ -2220,7 +2220,7 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
     local ends = assert(sys.pipe())
     local ok, _, ctl_errno = sys.epoll_ctl(ends.reader, "add", ends.writer, sys.POLLIN, 0)
     local ready, _, wait_errno = sys.epoll_wait(ends.reader, 0)
-    local closed = sys.epoll_closed()
+    local closed = process.epoll_closed()
     local _, _ = sys.close(ends.reader)
     local _, _ = sys.close(ends.writer)
     assert(not ok and ctl_errno == sys.ENOSYS and ready == nil and wait_errno == sys.ENOSYS)
@@ -2228,7 +2228,7 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
     return
   end
   local epoll: integer = made
-  local _ = sys.epoll_closed()
+  local _ = process.epoll_closed()
   local held, dropped, never = assert(sys.pipe()), assert(sys.pipe()), assert(sys.pipe())
   assert(sys.epoll_ctl(epoll, "add", held.reader, sys.POLLIN, 1))
   assert(sys.epoll_ctl(epoll, "add", dropped.reader, sys.POLLIN, 2))
@@ -2236,11 +2236,11 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
   for _, fd in ipairs({ held.reader, dropped.reader, never.reader }) do
     local _, _ = sys.close(fd)
   end
-  local closed, then_closed = sys.epoll_closed(), sys.epoll_closed()
+  local closed, then_closed = process.epoll_closed(), process.epoll_closed()
   for _, fd in ipairs({ held.writer, dropped.writer, never.writer, epoll }) do
     local _, _ = sys.close(fd)
   end
-  local _ = sys.epoll_closed()
+  local _ = process.epoll_closed()
   assert(not (closed is boolean) and #closed == 1 and closed[1] == held.reader, "only the held number is noted")
   assert(then_closed == true, "a read empties the list")
 end

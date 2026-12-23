@@ -1273,6 +1273,18 @@ COSMIC_SYSCALL(epoll_closed, 0) {
   return 1;
 }
 
+COSMIC_SYSCALL(epoll_end, 1) {
+  int epfd = cosmic_checkfd(L, 1);
+  bool own = closed_count <= CLOSED_MOST;
+  for (int i = 0; own && i < closed_count; i++) own = closed_numbers[i] != epfd;
+  if (own) {
+    cosmic_fd_closed(epfd);
+    close(epfd);
+  }
+  closed_count = 0;
+  return 0;
+}
+
 /* The least number `epoll_create` gives an instance where it can. */
 #define EPOLL_FLOOR 256
 
