@@ -25,7 +25,7 @@
 --- found. The report gives the seed, the iteration, the input's own
 --- case (`FUZZ_CASE`, which checks that one input alone), and the input
 --- in hex, and keeps the input in a file. Shrinking stops after 3 seconds,
---- or `FUZZ_SECONDS` where that is set, and the smallest input so far is
+--- or once the property's `FUZZ_SECONDS` are over where that is later, and the smallest input so far is
 --- reported, so that a slow check's failure is told before the test's
 --- deadline. A check that fails an input
 --- and then holds for it is reported flaky rather than shrunk.
@@ -146,8 +146,8 @@ local read_hook = assert(load("return __cosmic_tc", "=fuzz", "t", Globals.table(
 --- smallest failing one found so far.
 local SHRINK_TRIES <const> = 2000
 
---- How many seconds it may take over them, for a property given no
---- seconds of its own: well under a test's deadline (10 s by default),
+--- How many seconds it may take over them, unless the property's seconds
+--- to draw in leave more: well under a test's deadline (10 s by default),
 --- since a test ended there reports no input at all.
 local SHRINK_SECONDS <const> = 3
 
@@ -818,12 +818,14 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
         local candidate_verdict = attempt_all(p, candidate, budget, starve)
         return not candidate_verdict.held and candidate_verdict.by_starving, used
       end
-      local shrink_seconds = if seconds > 0 then seconds else SHRINK_SECONDS end
-      local shrink_until = Clock.monotonic_ns() + Clock.seconds(shrink_seconds)
+      -- What the seconds to draw in leave, where that is longer: together they stay within the deadline of a run
+      -- given FUZZ_SECONDS.
+      local shrink_began = Clock.monotonic_ns()
+      local shrink_until = math.max(shrink_began + Clock.seconds(SHRINK_SECONDS), began_ns + Clock.seconds(seconds))
       local shrunk = shrink.shrink(draws, fails, SHRINK_TRIES, function(): boolean
         return Clock.monotonic_ns() >= shrink_until
       end)
-      local stopped = if shrunk.reason == "time" then (", stopped after %d s"):format(shrink_seconds) else "" end
+      local stopped = if shrunk.reason == "time" then (", stopped after %d s"):format((shrink_until - shrink_began) // Clock.seconds(1)) else "" end
       local smallest, tries = shrunk.draws, shrunk.tries
       local small = build(p.gen, shrink.values_of(smallest))
       local small_verdict = attempt_all(p, small, budget, starve)
