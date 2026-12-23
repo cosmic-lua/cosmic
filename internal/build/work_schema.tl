@@ -468,8 +468,7 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- `runs` is one row per test, keyed by the module and the test's own
 --- name inside it, so a later run of the same test replaces its row.
 --- `key` is what the verdict is a function of, the digest of the
---- test's declared inputs ([`internal.build.declared_key`]), and, after a space,
---- the key it is shared under; `run_at_ns` the `cosmic test`
+--- test's declared inputs ([`internal.build.declared_key`]); `run_at_ns` the `cosmic test`
 --- invocation whose coverage rows credit the verdict.
 --- `elapsed_ns` is how long the test function itself took to run, by
 --- [`cosmic.time`]'s monotonic clock: wall time, not CPU time. For a test
