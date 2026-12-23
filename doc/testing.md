@@ -396,7 +396,7 @@ The rules:
     (`{ connect = "host:port" }`),
   - `isolate` and `limits`,
   - `setup` and its fields (`set_env`, `set_env_digests`, `tmp`, `user`,
-    `group`, `database`): the harness chooses what a worker's start sets
+    `group`, `database`, `mark`): the harness chooses what a worker's start sets
     up.
 
   [`Test.policy`]'s doc lists them.

@@ -82,6 +82,18 @@ local function test_a_server_without_a_policy_is_named_unmarked(tmp: string)
   assert(table.concat(AgentMcp.unmarked(servers), " ") == "off")
 end
 
+--- The run's mark is joined to the policy of a server it starts: one whose policy names another is refused, as a union
+--- refuses it.
+local function test_a_server_starts_under_the_runs_mark(tmp: string)
+  local own, runs = assert(Sandbox.mark()), assert(Sandbox.mark())
+  local servers = assert(loaded(tmp, '{"servers": {"a": {"command": ["/bin/sh"], "policy": {"grants": ' ..
+      '[{"profile": "system"}], "setup": {"mark": ' .. Json.quote(own) .. '}}}}}'))
+  local set = AgentMcp.new(servers, tmp, runs)
+  local tools, why = AgentMcp.tools(set, "a")
+  AgentMcp.close(set)
+  assert(tools == nil and tostring(why):find("setup.mark: given two values", 1, true) ~= nil, tostring(why))
+end
+
 local function test_a_server_not_configured_is_named_so(tmp: string)
   local set = AgentMcp.new({}, tmp)
   local tools, why = AgentMcp.tools(set, "nope")

@@ -1713,7 +1713,7 @@ local function end_left_marks(locks: string): {string}?, string
   for _, mark in ipairs(names or {}) do
     local path = locks .. "/" .. mark
     local fd: integer? = nil
-    if mark:find("^cosmic%.mark%.") ~= nil then
+    if Sandbox.is_mark(mark) then
       local opened, _ = sys.open(path, sys.O_RDWR)
       fd = opened
     end

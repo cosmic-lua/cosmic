@@ -367,7 +367,7 @@ end
 --- they came in; each path is cleaned first ("a//b/./c/" is "a/b/c"; a
 --- ".." is refused, since cleaning it could name another directory than
 --- the kernel does after a link). Lists are unions, each member once, sorted; `tmp`
---- holds if any policy has it; a limit, `user` and `group` are the one
+--- holds if any policy has it; a limit, `user`, `group` and `mark` are the one
 --- value given, and two different values for one are refused, as two different
 --- values for one `set_env` name are (without saying them: they may be
 --- secrets). Two different `database`s are refused too. A name
@@ -399,7 +399,7 @@ end
 --- where each layer has it, and `whole` where any does; a limit is the
 --- lowest given. What is not a
 --- right, which the start sets up, joins as a union joins it: `set_env`,
---- and one `user`, `group` and `database`, refused where layers
+--- and one `user`, `group`, `database` and `mark`, refused where layers
 --- disagree. A grant with `from` meets only a grant of its own path and
 --- source. Nil and a Failure for no layer, or one [`Sandbox.union`] refuses.
 ---
@@ -1228,7 +1228,7 @@ local function held_by_seatbelt(policy: Sandbox.Policy, kept: {integer}): (true)
     grants[#grants + 1] = grant
   end
   local held: Sandbox.Policy = { grants = grants,
-    limits = policy.limits, setup = { user = setup.user, group = setup.group } }
+    limits = policy.limits, setup = { user = setup.user, group = setup.group, mark = setup.mark } }
   local options, resolve_trouble = seatbelt_resolve(held)
   if options == nil then return denied(tostring(resolve_trouble)) end
   local profile, compile_trouble = seatbelt_compile(held, options)
@@ -1529,6 +1529,13 @@ function Sandbox.mark(): (string) | (nil, Failure)
   local bytes, why = Rand.entropy(16)
   if bytes == nil then return nil, Failure.within(why, "a mark") end
   return "cosmic.mark." .. Codec.hex(bytes)
+end
+
+--- Whether `name` has the form of a name [`Sandbox.mark`] makes.
+---
+---     print(Sandbox.is_mark("com.apple.cfprefsd.agent")) -- false
+function Sandbox.is_mark(name: string): boolean
+  return rules.is_mark(name)
 end
 
 --- Ends every process `mark` finds, on macOS: each of this user's held by
