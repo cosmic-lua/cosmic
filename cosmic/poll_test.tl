@@ -10,6 +10,7 @@ local Failure = require("cosmic.failure")
 local Test = require("cosmic.test")
 local Waits = require("internal.cosmic.waits")
 local http = require("internal.cosmic.http")
+local process = require("internal.cosmic.process")
 local testing = require("internal.cosmic.testing")
 
 local owned = assert(Waits.owned, "cosmic.poll sets owned as it loads")
@@ -2259,14 +2260,16 @@ local function test_a_descriptor_is_polled_for_what_its_waits_left_ask(tmp: stri
 end
 
 --- A mask two waits ask for is still polled for once one of them leaves, beside a third that asks for another.
-local function test_a_mask_shared_by_two_waits_outlives_one_of_them(tmp: string)
-  local fd = both_ways(tmp)
-  -- POLLPRI, which a pipe never has.
-  local URGENT <const> = 0x2
+local function test_a_mask_shared_by_two_waits_outlives_one_of_them()
+  local pair = assert(process.stream_pair())
+  local fd, peer = Array.at(pair, 1), Array.at(pair, 2)
+  -- Full, so the third wait's POLLOUT never comes: its peer reads nothing.
+  assert(sys.set_nonblocking(fd, true))
+  while sys.write(fd, ("x"):rep(4096)) do end
   Poll.run(function()
     local tasks: mut {Poll.Task} = {}
     local answers: mut {integer:string} = {}
-    for i, asked in ipairs({ sys.POLLIN, sys.POLLIN, URGENT }) do
+    for i, asked in ipairs({ sys.POLLIN, sys.POLLIN, sys.POLLOUT }) do
       tasks[i] = Poll.spawn(function()
         local ok, why = Poll.wait(fd, asked, Clock.seconds(20))
         answers[i] = if ok == true then "ready" else words(why) end
@@ -2275,13 +2278,14 @@ local function test_a_mask_shared_by_two_waits_outlives_one_of_them(tmp: string)
     assert(Clock.sleep(0))
     assert(tasks[1]):cancel()
     assert(assert(tasks[1]):join())
-    assert(sys.write(fd, "x"))
+    assert(sys.write(peer, "x"))
     assert(assert(tasks[2]):join())
     assert(answers[2] == "ready", tostring(answers[2]))
     assert(answers[3] == nil, "nothing it asked for came")
     assert(tasks[3]):cancel()
   end)
   assert(sys.close(fd))
+  assert(sys.close(peer))
 end
 
 --- A task's waits on one descriptor share a record: nothing of one is left to the next.
