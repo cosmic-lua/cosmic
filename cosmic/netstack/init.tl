@@ -227,8 +227,8 @@ local record Counts
 end
 
 --- A TCP connection of a stack, which carries the [`Net.Conn`] the
---- stack hands out ([`Connection.over`]). Only that calls it, and has
---- checked the arguments.
+--- stack hands out ([`Connection.over`]). Its caller is that
+--- connection, which has checked the arguments.
 local class Conn is Connection.Carrier
   --- Internal: the stack.
   stack: Stack
