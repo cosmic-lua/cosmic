@@ -2004,6 +2004,9 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
   }
 #endif
   close(status_read);
+  /* TODO: remove it where the program has moved it, which a grant of a
+   * private TMPDIR lets it do in this moment (it is empty); waits on a
+   * removal by descriptor here. */
   if (root_dir[0] != '\0') rmdir(root_dir);
   if (received != 0 || read_error != 0 || pid < 0) {
     if (pid > 0) cosmic_reap(pid);
