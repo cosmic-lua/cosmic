@@ -477,7 +477,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   if reader == nil then return stop_with(stop(400, "body", "", "malformed", tostring(bad))) end
   local parts = 0
   while true do
-    local part, why = reader:next_part()
+    local part, why = reader:next()
     if part == nil then return read_stopped(why) end
     if part == false then break end
     parts = parts + 1

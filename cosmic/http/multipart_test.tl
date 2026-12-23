@@ -32,7 +32,7 @@ local function parse(text: string, n?: integer, opts?: Multipart.Options): {Seen
   if reader == nil then return nil, tostring(bad) end
   local out: mut {Seen} = {}
   while true do
-    local got, why = reader:next_part()
+    local got, why = reader:next()
     if got == nil then return nil, tostring(why) end
     if got == false then return out, "" end
     local data, trouble = Stream.read_all(got.body)
@@ -43,7 +43,7 @@ end
 
 --- The next part of `reader`, failing at the closing delimiter or a refusal.
 local function part_of(reader: Multipart.Reader): Multipart.Part
-  local got, why = reader:next_part()
+  local got, why = reader:next()
   if got == nil then error(tostring(why), 2) end
   if got == false then error("no part is left", 2) end
   return got
@@ -257,16 +257,16 @@ local function test_an_unread_part_is_skipped_and_a_passed_one_is_dead()
   local second = part_of(reader)
   assert(second.name == "next")
   local nothing, why = first.body:read()
-  assert(nothing == nil and tostring(why):find("passed by next_part") ~= nil, why)
+  assert(nothing == nil and tostring(why):find("passed by next") ~= nil, why)
   assert(assert(Stream.read_all(second.body)) == "n")
-  local ended, _ = reader:next_part()
+  local ended, _ = reader:next()
   assert(ended == false)
-  local again, _ = reader:next_part()
+  local again, _ = reader:next()
   assert(again == false)
   local done = assert(Multipart.reader(Stream.from_string(part('form-data; name="a"', "x") .. close_it(), 3), { boundary = B }))
   local only = part_of(done)
   assert(assert(Stream.read_all(only.body)) == "x")
-  local over, _ = done:next_part()
+  local over, _ = done:next()
   assert(over == false)
   local eof, _ = only.body:read()
   assert(eof == false)
@@ -278,7 +278,7 @@ local function test_a_failed_parser_stays_failed_and_a_part_body_reports_it()
   local got = part_of(reader)
   local data, why = Stream.read_all(got.body)
   assert(data == nil and tostring(why):find("before the closing") ~= nil, why)
-  local next_got, again = reader:next_part()
+  local next_got, again = reader:next()
   assert(next_got == nil and tostring(again) == tostring(why), tostring(again))
   assert(reader:close())
   Test.raises(function() local _, _ = got.body:read(0) end)
@@ -304,7 +304,7 @@ local function test_a_source_failure_is_passed_on_as_it_was_given()
   assert(first == "ab", tostring(first))
   local data, why = got.body:read(100)
   assert(data == nil and tostring(why) == "boom" and why.kind == "timeout", tostring(why))
-  local _, again = reader:next_part()
+  local _, again = reader:next()
   assert(rawequal(again, why), tostring(again))
   local later, still = got.body:read(100)
   assert(later == nil and rawequal(still, why), tostring(later))

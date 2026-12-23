@@ -206,7 +206,7 @@ local function test_writes_of_two_tasks_go_out_whole()
     local count = { a = 0, b = 0 }
     local reader = Stream.lines(conn)
     for _ = 1, 2 * lines do
-      local line, why = reader:read()
+      local line, why = reader:next()
       assert(line ~= nil and line ~= false, tostring(why))
       local who = line:sub(1, 1)
       assert(line == who .. string.rep("x", 3000), tostring(#line))

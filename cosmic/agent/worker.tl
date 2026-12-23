@@ -477,7 +477,7 @@ local function answer_of(lines: Stream.Lines, writer: Stream.Writer, id: integer
     local done = false
     local written = Poll.notifier()
     while true do
-      local line, read_why = lines:read()
+      local line, read_why = lines:next()
       if line == nil or line == false then
         trouble = "it ended" .. (if line == nil then ": " .. tostring(read_why) else "" end)
         break

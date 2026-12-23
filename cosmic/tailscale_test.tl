@@ -388,7 +388,7 @@ local function test_watch_reads_an_event_a_line(tmp: string)
   local said, _ = across(tmp, Net.unix(tmp .. "/ts.sock"), over_socket([[
   local events <close> = assert(ts:watch())
   while true do
-    local event, why = events:read()
+    local event, why = events:next()
     if event == nil then
       say("end " .. tostring(why))
       break
@@ -401,12 +401,12 @@ local function test_watch_reads_an_event_a_line(tmp: string)
       " " .. tostring(event.version))
   end
   local engine <close> = assert(ts:watch({ engine = true, initial_status = true }))
-  local nulls, nulls_why = engine:read()
+  local nulls, nulls_why = engine:next()
   assert(nulls ~= nil, nulls_why)
   assert(nulls ~= false, "the stream ended")
   say(tostring(nulls.state) .. " " .. tostring(nulls.login_finished))
   local bare <close> = assert(ts:watch({ initial_state = false }))
-  local first, first_why = bare:read()
+  local first, first_why = bare:next()
   assert(first ~= nil, first_why)
   assert(first ~= false, "the stream ended")
   say(tostring(first.state))
@@ -559,7 +559,7 @@ local function test_watch_in_a_task_reads_a_chunked_stream_as_it_comes(tmp: stri
       local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path), timeout_ns = Clock.seconds(5) }))
       local events <close> = assert(ts:watch())
       while true do
-        local event, why = events:read()
+        local event, why = events:next()
         if event == nil or event == false then
           local line = "end " .. tostring(why)
           said[#said + 1] = line
@@ -596,7 +596,7 @@ local function test_a_watch_outlasts_a_silence_longer_than_the_timeout(tmp: stri
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path), timeout_ns = Clock.ms(500) }))
       local events <close> = assert(ts:watch())
-      local event, why = events:read()
+      local event, why = events:next()
       said = if event == nil then tostring(why) elseif event == false then "end" else tostring(event.state) end
       server:stop()
     end,

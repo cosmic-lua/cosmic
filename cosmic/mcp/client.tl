@@ -832,7 +832,7 @@ end
 --- Reads one message from `link` and routes it: false where the read was cancelled, which leaves the lines as they
 --- were, or where the link broke (the server is done, or wrote what is not a message).
 local function read_one(link: Link): boolean
-  local line, trouble = link.lines:read()
+  local line, trouble = link.lines:next()
   if line == nil then
     -- Lines read on only after these two words ([`Stream.lines`]); a failure of the same kind in other words
     -- (a guard's signal) has failed them for good, and breaks the link with its kind kept.

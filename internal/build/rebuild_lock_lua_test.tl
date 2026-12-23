@@ -105,7 +105,7 @@ local function start(script: string, root: string, hold_ns?: integer): Child.Han
   local started = Test.cosmic({ "-e", script:format(root, hold_ns or -1) },
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   local child = assert(Child.start(started.argv, started.options))
-  local line, trouble = Stream.lines(assert(child.stdout_stream)):read()
+  local line, trouble = Stream.lines(assert(child.stdout_stream)):next()
   if line == nil or line == false then error(tostring(trouble)) end
   return child, line
 end
@@ -252,7 +252,7 @@ local function test_a_wait_that_ends_in_a_removed_directory_takes_the_lock_of_th
       { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
     local child = assert(Child.start(started.argv, started.options))
     local said = Stream.lines(assert(child.stdout_stream))
-    assert(said:read() == "asking")
+    assert(said:next() == "asking")
     assert(Clock.sleep(Clock.ms(300)))
     assert(Fs.mkdirs(dir .. ".next"))
     assert(Fs.write(dir .. ".next/rebuild.lock", ""))
@@ -260,7 +260,7 @@ local function test_a_wait_that_ends_in_a_removed_directory_takes_the_lock_of_th
     -- A child that asks only now may have made the directory first.
     if remade then local _, _ = Fs.rename(dir .. ".next", dir) end
     rebuild_lock.release()
-    local line, trouble = said:read()
+    local line, trouble = said:next()
     assert(line is string and line:find("^held") ~= nil, tostring(line) .. " " .. tostring(trouble))
     assert(assert(Fs.status(dir .. "/rebuild.lock.pid")).exists, "no holder is named in the directory")
     assert(probed(root) == "refused", "the lock is held on a file that is gone")
@@ -276,7 +276,7 @@ local function test_a_boot_s_wait_that_ends_in_a_removed_directory_takes_the_loc
     local started = Test.cosmic({ "-e", cleaner:format(root, tostring(remade)) },
       { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
     local child = assert(Child.start(started.argv, started.options))
-    assert(Stream.lines(assert(child.stdout_stream)):read() == "held")
+    assert(Stream.lines(assert(child.stdout_stream)):next() == "held")
     local found = ""
     local status = Zig.with_lock(dir, {}, function(_env: {string:string}): integer
       found = probed(root)

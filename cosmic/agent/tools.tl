@@ -320,7 +320,7 @@ local function objects_of(db: Sqlite.Handle, query: string, session: integer?, o
     if over() then
       return refused("the snippet's time ran out, or the turn was stopped, as the query ran")
     end
-    local cells, step_why = found:read()
+    local cells, step_why = found:next()
     if cells == nil then return refused(tostring(step_why)) end
     if cells == false then break end
     local row: mut {string: Json.Value} = {}

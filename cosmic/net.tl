@@ -6,7 +6,7 @@
 ---     local server <close> = assert(Net.listen(Net.unix(dir .. "/app.sock")))
 ---     local conn <close> = assert(server:accept())
 ---     local lines = Stream.lines(conn) -- holds what it read past a line: see `rest`
----     local line = lines:read()
+---     local line = lines:next()
 ---
 --- An address's `kind` selects its fields: "unix" takes a socket file's
 --- path; "tcp" and "udp" take a numeric host and port.

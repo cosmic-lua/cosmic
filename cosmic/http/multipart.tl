@@ -7,7 +7,7 @@
 ---
 ---     local reader = assert(Multipart.reader(req.body, { boundary = boundary }))
 ---     while true do
----       local part, why = reader:next_part()
+---       local part, why = reader:next()
 ---       if part == nil then error(tostring(why)) end
 ---       if part == false then break end
 ---       local data = assert(Stream.read_all(part.body))
@@ -68,7 +68,7 @@ local record Multipart
     --- Its Content-Type as sent; "text/plain" when it sent none.
     content_type: string
     --- The part's bytes, read as they arrive. It ends at the part's end
-    --- and is not usable once [`Multipart.Reader.next_part`] has gone past
+    --- and is not usable once [`Multipart.Reader.next`] has gone past
     --- it, unless it had already ended.
     body: Stream.Reader
   end
@@ -91,7 +91,7 @@ local record Multipart
     --- after the closing delimiter, nil and a [`Failure`] when the body is
     --- malformed or its source fails (the source's own Failure, as it gave
     --- it). A failure is kept: every later call returns the same one.
-    next_part: function(Reader): (Part | false) | (nil, Failure)
+    next: function(Reader): (Part | false) | (nil, Failure)
     --- Ends the parser; it does not close the source.
     close: function(Reader): (true) | (nil, Failure)
   end
@@ -128,7 +128,7 @@ local class BodyReader is Stream.Reader
     end
     if self.finished then return false end
     if self.parsed_generation() ~= self.generation then
-      return nil, Failure.new("multipart: the part was passed by next_part")
+      return nil, Failure.new("multipart: the part was passed by next")
     end
     local state = self.state()
     local failed = self.failure()
@@ -469,7 +469,7 @@ local class Parser is Multipart.Reader
   max_header_bytes: integer
   max_header_lines: integer
 
-  function next_part(self): (Multipart.Part | false) | (nil, Failure)
+  function next(self): (Multipart.Part | false) | (nil, Failure)
     local failed = self.failure
     if self.state == "failed" and failed ~= nil then return nil, failed end
     if self.state == "done" then return false end

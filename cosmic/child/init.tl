@@ -4032,7 +4032,7 @@ end
 --- Reads the relay's next line, which must be `wanted`: true; or false and
 --- why, the relay ended. A relay that said `error: why` fails with why.
 local function relay_says(launch: RelayLaunch, wanted: string, log: RelayLog | integer): boolean, string
-  local line, read_trouble = launch.lines:read()
+  local line, read_trouble = launch.lines:next()
   if line == wanted then return true, "" end
   if line is string then
     kill_relay(launch.handle)
