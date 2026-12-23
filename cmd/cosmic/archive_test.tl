@@ -1068,7 +1068,7 @@ local function test_a_member_that_fails_mid_stream_leaves_the_destination_untouc
     file_member("b", string.rep("x", 200000)) }, true)))
   local ran = run({ "extract", "-", "-C", tmp .. "/cut/dest" }, whole:sub(1, #whole // 2))
   assert(ran.code == 5 and ran.err:find("standard input: ", 1, true) ~= nil, ran.err)
-  assert(not assert(Fs.status(tmp .. "/cut/dest")).exists, "a truncated stream wrote " .. table.concat(tree_of(tmp .. "/cut"), ","))
+  assert(#tree_of(tmp .. "/cut") == 0, "a truncated stream wrote " .. table.concat(tree_of(tmp .. "/cut"), ","))
   -- The same failure from a file leaves what was written before it.
   local direct = run({ "extract", tmp .. "/unsafe.tgz", "-C", tmp .. "/direct" })
   assert(direct.code == 5 and assert(Fs.read(tmp .. "/direct/first.txt")) == "1", direct.err)
@@ -1084,9 +1084,11 @@ local function test_a_stream_goes_into_a_new_directory_named_with_a_dot(tmp: str
   local member = run({ "extract", "-", "-C", tmp .. "/member/.", "top.txt" }, bytes)
   assert(member.code == 0, member.err)
   assert(table.concat(tree_of(tmp .. "/member"), ",") == "top.txt", table.concat(tree_of(tmp .. "/member"), ","))
+  local missing = run({ "extract", "-", "-C", tmp .. "/missing/.", "nope" }, bytes)
+  assert(missing.code == 1 and #tree_of(tmp .. "/missing") == 0, missing.err)
 end
 
---- Runs `during` when it is first read, then reads `inner`.
+--- Reads `inner`, and runs `during` once, at its end.
 local class ReadsAfter is Stream.Reader
   inner: Stream.Reader
   during: function()
@@ -1105,7 +1107,7 @@ local class ReadsAfter is Stream.Reader
   function close(self): (true) | (nil, Failure) return self.inner:close() end
 end
 
---- Two extractions from standard input into one new directory: the second runs whole while the first still reads.
+--- Two extractions from standard input into one new directory: the second runs whole before the first moves its files in.
 --- The first then adds its files, or fails and leaves the second's.
 local function test_two_streams_share_one_new_directory(tmp: string)
   local one = assert(Fs.read(make_tar(tmp .. "/one.tar", { file_member("one.txt", "1") })))
@@ -1124,6 +1126,72 @@ local function test_two_streams_share_one_new_directory(tmp: string)
     local held = table.concat(tree_of(dest), ",")
     assert(held == (if whole then "one.txt,two.txt" else "two.txt" end), name .. ": " .. held)
   end
+end
+
+--- Extracts a tar of `members` from standard input into `dest`, and runs `before` just before the move into place
+--- renames the first path onto `dest`/`rel`.
+local function run_moving(tmp: string, members: {Member}, dest: string, rel: string, before: function()): bare_fixture.Ran
+  local bytes = assert(Fs.read(make_tar(tmp .. "/moving.tar", members)))
+  local real = Fs.rename
+  local ran_before = false
+  local result: bare_fixture.Ran?
+  fs_fields.rename = function(from: string, to: string): (true) | (nil, Failure)
+    if to == dest .. "/" .. rel and not ran_before then
+      ran_before = true
+      before()
+    end
+    return real(from, to)
+  end
+  local ok, why = pcall(function() result = run({ "extract", "-", "-C", dest }, bytes) end)
+  fs_fields.rename = real
+  assert(ok, tostring(why))
+  assert(ran_before, "nothing was moved to " .. rel)
+  return assert(result)
+end
+
+--- A directory that another extraction puts in place after the look at the destination is moved into, not refused.
+local function test_a_move_goes_into_a_directory_that_appeared_since(tmp: string)
+  local members: {Member} = { file_member("a.txt", "a"), file_member("proj/one/f.txt", "1"),
+    file_member("proj/x.txt", "x"), file_member("z.txt", "z") }
+  local dest = tmp .. "/dest"
+  local ran = run_moving(tmp, members, dest, "proj", function()
+    assert(Fs.mkdirs(dest .. "/proj/two"))
+    assert(Fs.write(dest .. "/proj/two/f.txt", "2"))
+  end)
+  assert(ran.code == 0, ran.err)
+  assert(table.concat(tree_of(dest), ",") == "a.txt,proj,proj/one,proj/one/f.txt,proj/two,proj/two/f.txt,proj/x.txt,z.txt",
+    table.concat(tree_of(dest), ","))
+  -- One that holds a file of the archive's is a file in the way: refused, and what was moved is undone.
+  local held = tmp .. "/held"
+  local clash = run_moving(tmp, members, held, "proj", function()
+    assert(Fs.mkdirs(held .. "/proj"))
+    assert(Fs.write(held .. "/proj/x.txt", "mine"))
+  end)
+  assert(clash.code == 1 and clash.err:find("(proj/x.txt)", 1, true) ~= nil, clash.err)
+  assert(table.concat(tree_of(held), ",") == "proj,proj/x.txt", table.concat(tree_of(held), ","))
+  assert(assert(Fs.read(held .. "/proj/x.txt")) == "mine")
+end
+
+--- A new directory that the extraction which made it removes again, as it fails, is made anew.
+local function test_a_new_directory_removed_before_it_is_used_is_made_again(tmp: string)
+  local bytes = assert(Fs.read(make_tar(tmp .. "/g.tar", SAMPLE)))
+  local dest = tmp .. "/dest"
+  local real = Fs.mkdirs
+  local removed = false
+  fs_fields.mkdirs = function(path: string): (true) | (nil, Failure)
+    local made, why = real(path)
+    if path == dest and not removed then
+      removed = true
+      assert(sys.rmdir(dest))
+    end
+    if not made then return nil, why end
+    return true
+  end
+  local code = -1
+  local ok, why = pcall(function() code = run({ "extract", "-", "-C", dest }, bytes).code end)
+  fs_fields.mkdirs = real
+  assert(ok and removed and code == 0, tostring(why) .. tostring(code))
+  assert(assert(Fs.read(dest .. "/top.txt")) == "top")
 end
 
 local function test_a_stream_and_a_file_are_refused_alike(tmp: string)
