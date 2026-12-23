@@ -1222,18 +1222,38 @@ static int remove_held_at (int fd, char *at) {
   return number;
 }
 
+/* `path` with the links above its last part resolved, and that part as it
+ * is, a link there being no name of the file. 0, or an errno. */
+static int first_name (const char *path, char out[PATH_MAX]) {
+  char above[PATH_MAX];
+  const char *slash = strrchr(path, '/');
+  const char *name = slash == NULL ? path : slash + 1;
+  int length = slash == NULL ? snprintf(above, sizeof above, ".")
+                             : snprintf(above, sizeof above, "%.*s/", (int)(slash - path), path);
+  if (length < 0 || (size_t)length >= sizeof above) return ENAMETOOLONG;
+  if (realpath(above, out) == NULL) return errno;
+  size_t used = strlen(out);
+  if (used == 1) used = 0;
+  length = snprintf(out + used, PATH_MAX - used, "/%s", name);
+  return length < 0 || (size_t)length >= PATH_MAX - used ? ENAMETOOLONG : 0;
+}
+
+/* Whether `number` is what a name gives that the file has left. */
+static bool moved_away (int number) {
+  return number == ENOENT || number == ESTALE || number == ENOTDIR || number == ELOOP;
+}
+
 int cosmic_remove_held (int fd, const char *path) {
-  char at[PATH_MAX], now[PATH_MAX];
+  char at[PATH_MAX];
   /* First by `path`: of a file with a second link, the system may give
    * the other name, which is not this one's to remove. */
-  int number = realpath(path, now) == NULL ? errno : remove_held_at(fd, now);
-  at[0] = '\0';
+  int number = first_name(path, at);
+  if (number == 0) number = remove_held_at(fd, at);
   /* One moved between the two steps is sought again, a few times: a
    * process may move it as often as it likes. */
-  for (int tries = 0; number != 0 && tries < 8; tries++) {
-    if (!descriptor_path(fd, now) || strcmp(now, at) == 0) break;
-    memcpy(at, now, sizeof at);
-    number = remove_held_at(fd, now);
+  for (int tries = 0; moved_away(number) && tries < 8; tries++) {
+    if (!descriptor_path(fd, at)) break;
+    number = remove_held_at(fd, at);
   }
   return number;
 }

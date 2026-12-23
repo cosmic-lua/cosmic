@@ -414,7 +414,7 @@ COSMIC_SYSCALL(unlinkat, 2);
 COSMIC_SYSCALL(rmdirat, 2);
 
 /*
- * --- Removes the file, or the empty directory, that `fd` holds, by `path`, the name it was opened by, or else by the name it has now, wherever it was moved since. One name goes, and only while it is this file: another file put in its place stays (ESTALE), and a link put on the way to it is not followed (ELOOP).
+ * --- Removes the file, or the empty directory, that `fd` holds, by `path`, the name it was opened by, or else by the name it has now, wherever it was moved since. One name goes, and only while it is this file: another file put in its place stays (ESTALE), and a link in its place is not followed. A link above it in `path` is.
  * ---@param fd integer a descriptor of the file or directory
  * ---@param path string the path it was opened by
  * ---@return boolean ok false on failure
