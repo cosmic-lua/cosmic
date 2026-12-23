@@ -379,11 +379,6 @@ local record CertOptions
   pause?: function(ns: integer): (true) | (nil, Failure)
 end
 
---- An address of a prefix (`100.64.0.1/32` gives `100.64.0.1`).
-local function bare(prefix: string): string
-  return (prefix:gsub("/%d+$", ""))
-end
-
 --- The services a node hosts as Go's `[]*tailcfg.VIPService` encodes,
 --- sorted by name, each with its ports in ranges, active; and the hex
 --- SHA-256 of that JSON and a newline, Go's `ServicesHash`, which
@@ -1670,10 +1665,7 @@ local class Node is WebTailnet.Node
     self:take_control_time(map)
     self:watch_expiry(map.self.key_expiry)
     if self.stack == nil then
-      local addresses: mut {string} = {}
-      for _, prefix in ipairs(map.self.addresses) do
-        addresses[#addresses + 1] = bare(prefix)
-      end
+      local addresses = map.self.ips
       -- A map before control has numbered the node (awaiting approval) waits.
       if #addresses == 0 then return end
       local ok, why = self:build(addresses)
@@ -1695,9 +1687,8 @@ local class Node is WebTailnet.Node
     self.filter = NodeFilter.renew(self.filter, map.packet_filter)
     local by_address: mut {string: ControlMap.Node} = {}
     for _, n in ipairs({ map.self, table.unpack(map.peers) }) do
-      for _, prefix in ipairs(n.addresses) do
-        local bytes = Packet.address(bare(prefix))
-        if bytes ~= nil then by_address[bytes] = n end
+      for _, bytes in ipairs(n.ip_bytes) do
+        by_address[bytes] = n
       end
     end
     self.by_address = by_address
@@ -1891,13 +1882,8 @@ local class Node is WebTailnet.Node
   --- The node's tailnet addresses, IPv4 first as control lists them
   --- (`100.101.102.103`, `fd7a:115c:a1e0::1`); none before it is up.
   function addresses(self): {string}
-    local out: mut {string} = {}
     local map = self.map
-    if map == nil then return out end
-    for _, prefix in ipairs(map.self.addresses) do
-      out[#out + 1] = bare(prefix)
-    end
-    return out
+    return if map ~= nil then map.self.ips else {} end
   end
 
   --- The last network map control sent; nil before the first.
@@ -2102,10 +2088,6 @@ local class Node is WebTailnet.Node
 
   --- Internal: `n` of the map as a status lists it.
   function status_peer(self, n: ControlMap.Node, own: boolean): TsNode.Peer
-    local addresses: mut {string} = {}
-    for _, prefix in ipairs(n.addresses) do
-      addresses[#addresses + 1] = bare(prefix)
-    end
     local sock, device = self.sock, self.device
     local os = n.hostinfo["OS"]
     local online = if own then self.client ~= nil else n.online == true end
@@ -2127,7 +2109,7 @@ local class Node is WebTailnet.Node
     end
     return {
       id = n.stable_id, host_name = n.hostname, dns_name = (n.name:gsub("%.$", "")), os = if os is string then os else "" end,
-      user_id = n.user, addresses = addresses, tags = { table.unpack(n.tags) }, online = online, active = active, exit_node = false,
+      user_id = n.user, addresses = n.ips, tags = { table.unpack(n.tags) }, online = online, active = active, exit_node = false,
       exit_node_option = false, relay = relay, direct = direct,
       last_seen = if not online and n.last_seen ~= "" then n.last_seen else nil end,
       key_expiry = if n.key_expiry ~= "" and n.key_expiry:sub(1, 5) ~= "0001-" then n.key_expiry else nil end,
@@ -2173,21 +2155,11 @@ local class Node is WebTailnet.Node
       end
     end
     local peers: mut {TsNode.Peer} = {}
-    local users: mut {integer: TsNode.User} = {}
-    local function user(id: integer)
-      local profile = if map ~= nil then map.user_profiles[id] else nil end
-      if profile ~= nil and users[id] == nil then
-        users[id] = { id = id, login_name = profile.login_name, display_name = profile.display_name,
-          picture_url = if profile.profile_pic_url ~= "" then profile.profile_pic_url else nil end }
-      end
-    end
     local own: TsNode.Peer? = nil
     if map ~= nil then
       own = self:status_peer(map.self, true)
-      user(map.self.user)
       for _, n in ipairs(map.peers) do
         peers[#peers + 1] = self:status_peer(n, false)
-        user(n.user)
       end
     end
     table.sort(peers, function(a: TsNode.Peer, b: TsNode.Peer): boolean
@@ -2200,7 +2172,7 @@ local class Node is WebTailnet.Node
       backend_state = state, auth_url = if self.auth_url ~= "" then self.auth_url else nil end, self = own,
       addresses = self:addresses(), health = health, tailnet = if map ~= nil then map.domain else "" end,
       magic_dns_suffix = suffix, magic_dns = suffix ~= "", cert_domains = self:cert_domains(), peers = peers,
-      users = users,
+      users = if map ~= nil then map.user_profiles else {} end,
     }
   end
 
@@ -2276,9 +2248,8 @@ local class Node is WebTailnet.Node
   function own_address(self, length: integer): string?
     local map = self.map
     if map == nil then return nil end
-    for _, prefix in ipairs(map.self.addresses) do
-      local own = Packet.address(bare(prefix))
-      if own ~= nil and #own == length then return own end
+    for _, own in ipairs(map.self.ip_bytes) do
+      if #own == length then return own end
     end
     return nil
   end
@@ -2469,14 +2440,10 @@ local class Node is WebTailnet.Node
     for _, n in ipairs({ map.self, table.unpack(map.peers) }) do
       local full = n.name:lower():gsub("%.$", "")
       if wanted == full then
-        local fallback: string? = nil
-        for _, prefix in ipairs(n.addresses) do
-          local address = bare(prefix)
-          local bytes = Packet.address(address)
-          if bytes ~= nil and #bytes == 4 then return address end
-          fallback = fallback or address
+        for at, bytes in ipairs(n.ip_bytes) do
+          if #bytes == 4 then return n.ips[at] end
         end
-        return fallback
+        return n.ips[1]
       end
     end
     -- The DNS configuration's own records: a Tailscale Service's name.
@@ -2550,11 +2517,7 @@ local class Node is WebTailnet.Node
     local bytes = assert(Packet.address(host))
     local n = self.by_address[bytes]
     if n == nil then return false end
-    local addresses: mut {string} = {}
     local here: string? = nil
-    for _, prefix in ipairs(n.addresses) do
-      addresses[#addresses + 1] = bare(prefix)
-    end
     if at ~= nil then
       -- No address, or one of the other family, reaches nothing here:
       -- no grants, never the node's in place of a Service's.
@@ -2566,22 +2529,16 @@ local class Node is WebTailnet.Node
     end
     local os = n.hostinfo["OS"]
     local tagged = #n.tags > 0
-    local user: Tailscale.User
-    local profile = map.user_profiles[n.user]
+    local user = map.user_profiles[n.user]
     if tagged then
       user = { id = n.user, login_name = "tagged-devices", display_name = "Tagged Devices" }
-    elseif profile ~= nil then
-      user = {
-        id = profile.id, login_name = profile.login_name, display_name = profile.display_name,
-        picture_url = if profile.profile_pic_url ~= "" then profile.profile_pic_url else nil end,
-      }
-    else
+    elseif user == nil then
       return nil, Failure.new("tailnet: no user profile of user " .. tostring(n.user) .. ", of node " .. n.name)
     end
     return {
       node = {
         id = n.id, stable_id = n.stable_id, name = (n.name:gsub("%.$", "")), host_name = n.hostname,
-        os = if os is string then os else "" end, user_id = n.user, addresses = addresses, tags = n.tags,
+        os = if os is string then os else "" end, user_id = n.user, addresses = n.ips, tags = n.tags,
       },
       user = user, tagged = tagged,
       caps = if here ~= nil then NodeFilter.caps(self.filter, bytes, here) else {} end,
