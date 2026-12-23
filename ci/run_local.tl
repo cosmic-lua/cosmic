@@ -23,13 +23,6 @@ local function open_read(path: string): integer?, string
 end
 
 local record Local
-  --- What [`Local.unended`] is told of the process a record names: gone, still there, or not known (another
-  --- user's, or this run's own number).
-  enum Liveness
-    "gone"
-    "alive"
-    "unknown"
-  end
   --- The calls into the host that a test stands another in for: the new checker holds a library's functions
   --- fixed, so [`Local.calls`] hands out this record, which the run reads each call from. This file runs
   --- standalone on the pinned library and cannot require a module of its own project to hold them.
@@ -159,22 +152,32 @@ local function read_record(path: string): string?
   return read
 end
 
---- The record of a run in progress, `<state>/running`, which a `<close>` local of it removes however the run ends,
---- while the record is still this run's. A run killed outright (SIGKILL, the host's out-of-memory killer, a container
---- restarted under it) leaves it, and the next run says why the last did not end ([`Local.unended`]): its logs just
---- stop.
+--- The record of a run in progress, `<state>/running`, which a `<close>` local of it removes however the run ends. A
+--- run killed outright (SIGKILL, the host's out-of-memory killer, a container restarted under it) leaves it, and the
+--- next run says why the last did not end ([`Local.unended`]): its logs just stop.
 local class Running
   mut path: string
-  pid: integer
 
   function __close(self)
-    if self.path == "" then return end
-    local text = read_record(self.path)
-    if text ~= nil and text:find("\npid " .. tostring(self.pid) .. "\n", 1, true) ~= nil then
+    if self.path ~= "" then
       local _, _ = Fs.remove(self.path)
+      self.path = ""
     end
-    self.path = ""
   end
+end
+
+--- The state directory `path` held against every other run, until the descriptor closes or this process ends however
+--- it does; nil and why where it is not, as where another run holds it. The lock is the directory's own, which a file there, the driver's
+--- user's to replace, could not be. Whoever may read the directory can take it too, and so refuse every run, but nothing
+--- more. A driver that a run killed outright left behind holds nothing.
+local function hold(path: string): Opened?, string
+  local fd, why = sys.open(path, sys.O_RDONLY | sys.O_NOFOLLOW)
+  if fd == nil then return nil, why end
+  local opened: Opened = { fd = fd }
+  local held, trouble = sys.flock(fd, "exclusive", 0)
+  if held then return opened, "" end
+  local _, _ = opened:close()
+  return nil, trouble
 end
 
 --- This boot of the host: Linux's boot id, or "" where none can be read.
@@ -184,12 +187,11 @@ local function boot_id(): string
 end
 
 --- What a `running` record says of a run that did not end, or "" where it names no run whole: `record` is the file's
---- text, `boot` this boot's id ("" where none is known), `now_s` the time in seconds since 1970, and `liveness` what
---- the process the record names is now. A boot id that changed says the host restarted; a process that is gone says
---- it was killed. A process still there may be another's, its number used again (a container restarted under the
---- run starts its processes at the same numbers), so that says only what is known.
-function Local.unended(record: string, boot: string, now_s: integer, liveness: function(integer): Local.Liveness): string
-  local pid = math.tointeger(tonumber(record:match("\npid (%d+)\n") or ""))
+--- text, `boot` this boot's id ("" where none is known), `now_s` the time in seconds since 1970. No run holds the
+--- state, so a boot id that changed says the host restarted, and one that did not that the run was killed; with none
+--- known (macOS) it was one of the two.
+function Local.unended(record: string, boot: string, now_s: integer): string
+  local pid = record:match("\npid (%d+)\n")
   local started = math.tointeger(tonumber(record:match("\nstarted (%d+)\n") or ""))
   local phases = record:match("\nphases ([%w_ -]*)\n")
   local was_boot = record:match("\nboot ([%w-]*)\n")
@@ -199,10 +201,8 @@ function Local.unended(record: string, boot: string, now_s: integer, liveness: f
   if was_boot ~= "" and boot ~= "" and was_boot ~= boot then
     return head .. "the host restarted under it (its boot id is not this boot's), so its logs stop where it was cut off"
   end
-  if liveness(pid) == "gone" then
-    return head .. "its process " .. tostring(pid) .. " is gone, killed before it could end (SIGKILL or out of memory)"
-  end
-  return head .. "it was cut off, or its process " .. tostring(pid) .. " still runs it"
+  return head .. "its process " .. pid .. " was killed before it could end (SIGKILL or out of memory)" ..
+    (if was_boot == "" or boot == "" then ", or the host restarted" else "" end)
 end
 
 --- What [`execute`] returned, kept where the function that runs it under `pcall` can read it.
@@ -325,9 +325,8 @@ end
 --- own key. A state with no record is left, since nothing says whose it is.
 --- A record that cannot be read and a checkout whose status cannot be read
 --- are left; a state that cannot be removed is said and left. No later run
---- stops on them, and the record stays until a removal succeeds. A run of a
---- checkout removed while it runs can lose its state to another checkout's
---- run: nothing holds a state for the length of a run.
+--- stops on them, and the record stays until a removal succeeds. A state a
+--- run still holds ([`hold`]) is left to a later one.
 local function remove_abandoned(base: string, kept: string)
   local names, unlisted = Fs.list(base)
   if names == nil then
@@ -346,9 +345,18 @@ local function remove_abandoned(base: string, kept: string)
         status = found
       end
       if status ~= nil and not status.exists then
-        local removed, why = Fs.remove_tree(base .. "/" .. key)
-        if not removed then
-          say("could not remove the state of " .. source .. ", which is gone: " .. tostring(why))
+        local state = base .. "/" .. key
+        local taken, busy = hold(state)
+        local free <close>: Opened = taken or { fd = -1 }
+        local trouble = ""
+        if free.fd < 0 and present(state) then
+          trouble = busy
+        else
+          local removed, why = Fs.remove_tree(state)
+          if not removed then trouble = tostring(why) end
+        end
+        if trouble ~= "" then
+          say("could not remove the state of " .. source .. ", which is gone: " .. trouble)
         else
           local forgot, unforgot = Fs.remove(record)
           if forgot then
@@ -536,27 +544,26 @@ local function execute(argv: {string}, program: string): integer
     end
   end
   assert(Fs.mkdirs(state))
+  -- Two runs would share a candidate and its caches. Closed after [`Running`], which removes the record.
+  local owned, busy = hold(state)
+  if owned == nil then
+    local pid = (read_record(state .. "/running") or ""):match("\npid (%d+)\n")
+    error("could not lock " .. state .. ": " .. busy .. (if pid ~= nil then "; its record names process " .. pid else "" end) ..
+        ". Wait for the run there, or name another state in COSMIC_CI_LOCAL", 0)
+  end
+  local _owned <close>: Opened = owned
   local running_path = state .. "/running"
   local boot, now_s = boot_id(), Clock.now_ns() // Clock.seconds(1)
-  local own_pid = sys.getpid()
   local last_record = read_record(running_path)
-  -- Another run may be building on what this one would clear.
-  local shared_state = false
   if last_record ~= nil then
-    local said = Local.unended(last_record, boot, now_s, function(pid: integer): Local.Liveness
-      if pid == own_pid then return "unknown" end
-      local alive, _, errno = sys.kill(pid, 0)
-      shared_state = alive or errno ~= sys.ESRCH
-      if alive then return "alive" end
-      return if errno == sys.ESRCH then "gone" else "unknown" end
-    end)
+    local said = Local.unended(last_record, boot, now_s)
     if said ~= "" then say(said) end
   end
   -- Whatever stands there goes first, a link or a FIFO included, which a write would refuse to replace.
   local _, _ = Fs.remove(running_path)
-  assert(Fs.write(running_path, "run-local\npid " .. tostring(own_pid) .. "\nstarted " .. tostring(now_s) ..
+  assert(Fs.write(running_path, "run-local\npid " .. tostring(sys.getpid()) .. "\nstarted " .. tostring(now_s) ..
       "\nboot " .. boot .. "\nphases " .. table.concat(argv, " ") .. "\n", 0x180))
-  local _running <close>: Running = { path = running_path, pid = own_pid }
+  local _running <close>: Running = { path = running_path }
   if credentials then
     if env["COSMIC_CI_LOCAL"] == nil or env["COSMIC_CI_LOCAL"] == "" then
       assert(Fs.chmod(base, 0x1ed))
@@ -570,7 +577,7 @@ local function execute(argv: {string}, program: string): integer
   for _, phase in ipairs(argv) do
     builds = builds or makes_candidate(phase)
   end
-  if builds and not shared_state and present(zig_kept) and
+  if builds and present(zig_kept) and
       (present(zig_unfinished) or tree_bytes(zig_kept) > zig_kept_limit) then
     say("removing the candidates' zig cache " .. zig_kept .. ": " ..
         (if present(zig_unfinished) then "the last boot on it did not end well" else "it is past its limit" end))
@@ -743,8 +750,7 @@ local function execute(argv: {string}, program: string): integer
     if env[name] == nil then driver_env[name] = value end
   end
   -- A pull request's CI skips the fixed-point regression, its slowest fixture (ci.yml's
-  -- COSMIC_CI_FIXED_POINT). On a small host its compiles also outlast the per-test
-  -- bound. A caller's value, even "", is kept: any value but "skip" runs it.
+  -- COSMIC_CI_FIXED_POINT). A caller's value, even "", is kept: any value but "skip" runs it.
   if env["COSMIC_CI_FIXED_POINT"] == nil then driver_env["COSMIC_CI_FIXED_POINT"] = "skip" end
   for _, phase in ipairs(phases) do
     assert(phase:match("^[%w_-]+$"), "invalid phase: " .. phase)
