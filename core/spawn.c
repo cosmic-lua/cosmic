@@ -1398,6 +1398,21 @@ struct spawn_root {
   char cwd_abs[PATH_MAX];
 };
 
+/* Frees what [`resolve_root`] made of `r`. */
+static void free_root (struct spawn_root *r) {
+  cosmic_free(r->resolved);
+  r->resolved = NULL;
+  cosmic_free(r->link_places);
+  r->link_places = r->link_targets = NULL;
+  cosmic_free(r->link_text);
+  r->link_text = NULL;
+  r->link_count = 0;
+}
+
+#if defined(__linux__)
+/* Only Linux builds a root: the helpers that make one ready are compiled
+ * for it alone, so another host's core has none that no test can enter. */
+
 /* The links [`host_links`] gathers: each place and where it leads, as
  * offsets into one growing block of text. */
 struct link_list {
@@ -1674,17 +1689,6 @@ static int settle_names (const struct spawn_options *o, struct spawn_root *r) {
   return 0;
 }
 
-/* Frees what [`resolve_root`] made of `r`. */
-static void free_root (struct spawn_root *r) {
-  cosmic_free(r->resolved);
-  r->resolved = NULL;
-  cosmic_free(r->link_places);
-  r->link_places = r->link_targets = NULL;
-  cosmic_free(r->link_text);
-  r->link_text = NULL;
-  r->link_count = 0;
-}
-
 /* One unveiled path's place in the root: the name it is placed at (its
  * `at`, or its resolution) and that name's length, and where it was
  * given, so a sort by length keeps the given order among equals. */
@@ -1729,9 +1733,7 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
    * by any link that leaves a writable grant it is beneath
    * (core/sandbox_rules.c's `cosmic_grant_open`): a program held to one,
    * now or by an earlier start, may have planted it, and the bind would
-   * show what it names. One with a descriptor is bound from that. Linux
-   * alone builds a root. */
-#if defined(__linux__)
+   * show what it names. One with a descriptor is bound from that. */
   struct grant_writer *writers = cosmic_malloc(2 * (size_t)(count > 0 ? count : 1) * sizeof *writers);
   if (writers == NULL) {
     cosmic_free(at);
@@ -1751,12 +1753,10 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     return ENOMEM;
   }
   cache->fd = -1;
-#endif
   int failure = 0;
   for (int i = 0; !failure && i < count; i++) {
     char real[PATH_MAX];
     ssize_t got = -1;
-#if defined(__linux__)
     int above;
     int held = o->unveiled_fd[i] >= 0 ? -1 : cosmic_grant_open(o->unveiled, &set, i, &above, real, NULL, cache);
     if (held < 0 && o->unveiled_fd[i] < 0) {
@@ -1784,7 +1784,6 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
       close(held);
       got = (ssize_t)strlen(real);
     }
-#endif
     if (got > 0 && (size_t)got < sizeof real) {
       real[got] = '\0';
     } else if (realpath(o->unveiled[i], real) == NULL) {
@@ -1815,12 +1814,10 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     r->resolved[used + n] = '\0';
     used += n + 1;
   }
-#if defined(__linux__)
   if (cache->fd >= 0) close(cache->fd);
   cosmic_free(cache);
   cosmic_grant_set_free(&set);
   cosmic_free(writers);
-#endif
   if (failure) {
     cosmic_free(at);
     return failure;
@@ -1858,7 +1855,6 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
   return 0;
 }
 
-#if defined(__linux__)
 /* Marks in `marks` each unveiled path (resolved, `resolved_paths`) that a
  * `u` grant names once resolved: the socket a bind may show. Each `u`
  * grant is resolved once and the resolutions sorted, so the marking is a
@@ -1894,7 +1890,6 @@ static int mark_unix_binds (const struct spawn_options *o, char *const *resolved
   cosmic_free(reals);
   return failure;
 }
-#endif
 
 /* What an unveiled child resolves in a root of its own is resolved here
  * first, while this process's filesystem is still the one its names
@@ -1953,7 +1948,6 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
   return prepare_error;
 }
 
-#if defined(__linux__)
 /* The name `spawn` gives a stage (core/sandbox.h's STAGE_*) of building a
  * sandbox, as its fourth result. */
 static const char *stage_name (int stage) {
@@ -2276,6 +2270,7 @@ COSMIC_SYSCALL(spawn, 1) {
   root.link_places = root.link_targets = NULL;
   root.link_text = NULL;
   root.link_count = 0;
+#if defined(__linux__)
   if (o.unveiling || o.offline) {
     int prepare_error = resolve_root(&path, &cwd, &o, &root);
     if (prepare_error) {
@@ -2286,6 +2281,7 @@ COSMIC_SYSCALL(spawn, 1) {
       return cosmic_fail(L, prepare_error);
     }
   }
+#endif
   char *root_dir = root.root_dir;
   char **resolved_paths = root.resolved_paths, **given_names = root.given_names;
   int unmap_root = 0;

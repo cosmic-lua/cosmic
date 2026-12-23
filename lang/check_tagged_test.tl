@@ -67,6 +67,18 @@ local function refused(body: string, codes: string, head?: string)
   assert(got == codes, "wanted " .. codes .. ", got " .. got .. " in\n" .. body)
 end
 
+--- A tag of several values is a chain of comparisons on a value read as a name, and one of one value a comparison.
+local function test_a_tag_of_several_values_is_a_chain_of_comparisons()
+  local head = "local enum Round \"circle\" \"oval\" end\nlocal enum Flat \"line\" end\nlocal record A\n  kind: Round\nend\n" ..
+    "local record B\n  kind: Flat\nend\nlocal function of(n: integer): A | B\n  if n == 1 then\n    local a: A = { kind = \"oval\" }\n" ..
+    "    return a\n  end\n  local b: B = { kind = \"line\" }\n  return b\nend\n"
+  local body = "local v = of(1)\nprint(v is A, v is B, of(2) is A, not (of(1) is A))\n"
+  stands(body, "true\tfalse\tfalse\tfalse", head)
+  local x = Programs.execute(head .. body, false)
+  assert(x.lua:find('(type(v) == "table" and (v.kind == "circle" or v.kind == "oval"))', 1, true) ~= nil and
+      x.lua:find('(type(v) == "table" and v.kind == "line")', 1, true) ~= nil, x.lua)
+end
+
 --- The type of the last variable called `name` after checking `body`.
 local function type_of(body: string, name: string, head?: string): string
   local r = Programs.run((head or HEAD) .. body)

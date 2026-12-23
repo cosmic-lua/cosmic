@@ -25,14 +25,11 @@
 --- code before the worker installs the hook (the worker's own libraries) or in a process that defines none (a relay, a
 --- process a test starts) gets the value all the same.
 --
--- A checked run writes the facts and the checks of the parameters of a function ([`lang.boundary_checks`]): the fork's checks
--- of return values and record fields (its "r" and "f" specs of `__cosmic_tc`) went with it and are not written yet. They
--- reported and failed nothing, and the checker keeps nil out of every type itself, so what they could still report is what an
--- `any` or an unchecked binding lets through.
+-- A wrapped read is the result of a call, so an error Lua raises at it does not name the place: `x + 1` of a wrapped `x`
+-- says "attempt to perform arithmetic on a nil value" and no "(local 'x')". The hook, where there is one, raises first
+-- and names the place for a value that breaks what it checks. No test of the suite reads the name in the error of another.
 --
--- TODO: keep the name of the place in the error of a wrapped read, once a test of the suite is found to match one: the full
--- checked-narrowing run (`cosmic test --check-types`) shows none, but `x + 1` of a wrapped `x` says "attempt to perform
--- arithmetic on a nil value" and has lost "(local 'x')", as a call or an index does, for the operand is the result of a call.
+-- The checks of parameters, return values and record fields are [`lang.boundary_checks`]'s.
 local Ast = require("lang.ast")
 local Check = require("lang.check")
 local Lexer = require("lang.lexer")

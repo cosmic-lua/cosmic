@@ -77,6 +77,31 @@ local function test_fix_in_a_subdirectory_resolves_links_at_the_root(tmp: string
   assert(said:find("greet/broken.md:1: link: ../gone.tl does not resolve", 1, true), said)
 end
 
+--- A directory that held only prose at the last build is in the project: a file above it is the project's.
+local function test_check_in_a_directory_of_prose_runs_at_the_root(tmp: string)
+  local root = project(tmp)
+  assert(Fs.mkdirs(root .. "/doc"))
+  assert(Fs.write(root .. "/doc/notes.md", "# Notes\n"))
+  local built = cosmic(root, { "build" })
+  assert(built.code == 0, built.stdout .. built.stderr)
+  local result = cosmic(root .. "/doc", { "check", "../main.tl" })
+  assert(result.code == 0, result.stdout .. result.stderr)
+  assert(result.stderr:find("check runs in " .. root, 1, true), result.stderr)
+  assert(not assert(Fs.status(build_paths.required(root .. "/doc"))).exists, "a check in doc/ built it as a project of its own")
+end
+
+--- A checkout below the project, with its own `.git`, is a root of its own whatever prose it holds.
+local function test_a_nested_checkout_is_its_own_root(tmp: string)
+  local root = project(tmp)
+  assert(Fs.mkdirs(root .. "/other/.git"))
+  assert(Fs.write(root .. "/other/README.md", "# Other\n"))
+  local built = cosmic(root, { "build" })
+  assert(built.code == 0, built.stdout .. built.stderr)
+  local result = cosmic(root .. "/other", { "check", "README.md" })
+  assert(result.code == 0, result.stdout .. result.stderr)
+  assert(not result.stderr:find("check runs in", 1, true), result.stderr)
+end
+
 --- `uses` and `docs` in a subdirectory read the project's database.
 local function test_lookups_in_a_subdirectory_read_the_project(tmp: string)
   local root = project(tmp)

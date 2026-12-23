@@ -1674,8 +1674,8 @@ local function fan_out(c: Compiling, shared: importer.Shared)
         -- No hints: what a copy is refused it does not keep, and the build says it with them.
         local made, make_trouble = require("internal.build.pipeline").generate(m, made_built,
           checks and unchecked[m.path] ~= true, judged)
-        -- A copy lowers the modules its own require, most of them another copy's to compile, which nothing here
-        -- would retire: it forgets each but those it has yet to compile, and holds what the build does alone.
+        -- A copy lowers the modules its own require, most of them another copy's to compile: it forgets each but those
+        -- it has yet to compile, and says with them which the next compile need not hold.
         require("internal.build.pipeline").forget(made_built, rest)
         if made == nil then say(m, make_trouble) else say(m) end
         if made == nil or made.refused then return nil end
@@ -1858,8 +1858,8 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
     else
       made_generated, generate_trouble = require("internal.build.pipeline").generate(m, assert(reading.built),
         checks and c.unchecked[m.path] ~= true, judged, hints)
-      -- The build has lowered what `m` requires, most of which stands and is never written here, so nothing else would
-      -- let go of its syntax: a few modules that reach the whole tree would hold it all.
+      -- The build has lowered what `m` requires, most of which stands and is never written here: a few modules that
+      -- reach the whole tree would hold it all. The next compile is told with them which it need not hold.
       require("internal.build.pipeline").forget(assert(reading.built), c.awaited)
     end
     if made_generated == nil then
@@ -2238,7 +2238,7 @@ end
 --- compile cached with the one never serves a request for the other,
 --- nor for none.
 function importer.checked_tool(tool: string, wraps?: boolean): string
-  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0counted" else "\0run-time-checks" end))
+  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0class-checks\0counted" else "\0run-time-checks" end))
 end
 
 --- What a compile that asked to be reused stood on, and what it made.
