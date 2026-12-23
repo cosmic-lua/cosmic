@@ -1138,6 +1138,126 @@ local function test_a_private_declaration_is_linked_by_its_last_names_from_its_o
   same(checked(context, dir .. "/lib/store.tl", "teal", lines(
     "-- [`Inner.depth`] and [`Twice.names`].",
     "return {}")), {})
+  -- A method of a class handed out is no private name, though its row of docs is not marked exported.
+  same(checked(context, dir .. "/a.md", "markdown", "[`Box:grow`]\n"), {})
+end
+
+--- What `[`target`]` in a.md names among `files`, or the failure.
+local function meant_in(dir: string, files: {string: string}, target: string): string
+  local db = fixture.database(dir, files)
+  local resolver = link_resolve.resolver(links.context(dir, function(): Doc.View?, string
+    return docs.view({ db })
+  end, function(): string? return nil end))
+  local found, why = link_resolve.resolve(resolver, dir .. "/a.md", target, function(): link_text.Declared
+    return { names = {}, aliases = {} }
+  end, false)
+  return if found ~= nil then found.module .. ": " .. found.symbol else why end
+end
+
+--- A private declaration new in one file changes no link of another: neither where it holds an alias of the same names
+--- as the one the link goes through, nor where its module's name and its own spell the link's in full, nor where it alone
+--- has the name of an alias's member.
+local function test_a_new_private_declaration_changes_no_link_of_another_file(dir: string)
+  local base = lines(
+    "--- Bases.",
+    "local record base",
+    "  --- A handle.",
+    "  record Handle",
+    "    --- Closes it.",
+    "    close: function()",
+    "  end",
+    "end",
+    "return base")
+  local api = lines(
+    "--- Api.",
+    "local base = require(\"lib.base\")",
+    "local record api",
+    "  --- What it hands out.",
+    "  record Api",
+    "    --- Its handle.",
+    "    type Handle = base.Handle",
+    "  end",
+    "end",
+    "return api")
+  local config = lines(
+    "--- Config.",
+    "local record config",
+    "  --- Options.",
+    "  record Opts",
+    "    --- How wide.",
+    "    width: integer",
+    "  end",
+    "end",
+    "return config")
+  local before: {string: string} = { ["lib/base.tl"] = base, ["lib/api.tl"] = api, ["lib/config.tl"] = config }
+  local after: mut {string: string} = {}
+  for path, text in pairs(before) do
+    after[path] = text
+  end
+  after["lib/late.tl"] = lines(
+    "--- Late.",
+    "local base = require(\"lib.base\")",
+    "local record late",
+    "end",
+    "--- Kept here.",
+    "local record Api",
+    "  --- Its handle.",
+    "  type Handle = base.Handle",
+    "end",
+    "local a: Api = {}",
+    "assert(a ~= nil)",
+    "return late")
+  after["config.tl"] = lines(
+    "--- A config at the root.",
+    "local record config",
+    "end",
+    "--- Kept here.",
+    "local record Opts",
+    "  --- How wide.",
+    "  width: integer",
+    "  --- How high.",
+    "  height: integer",
+    "end",
+    "local o: Opts = { width = 1, height = 1 }",
+    "assert(o.width == 1)",
+    "return config")
+  after["lib/shadow.tl"] = lines(
+    "--- Shadows.",
+    "local record shadow",
+    "end",
+    "--- Kept here.",
+    "local record Api",
+    "  --- Its handle.",
+    "  record Handle",
+    "    --- Whether it is closed.",
+    "    close: boolean",
+    "  end",
+    "end",
+    "local h: Api.Handle = { close = true }",
+    "assert(h.close)",
+    "return shadow")
+  assert(Fs.mkdirs(dir .. "/before") and Fs.mkdirs(dir .. "/after"))
+  for _, target in ipairs({ "Api.Handle.close", "config.Opts.width" }) do
+    local was = meant_in(dir .. "/before", before, target)
+    assert(was:sub(1, 4) == "lib.", target .. ": " .. was)
+    local now = meant_in(dir .. "/after", after, target)
+    assert(now == was, target .. " named " .. was .. ", and now: " .. now)
+  end
+  -- Where nothing handed out has the name, the private one is linked in full.
+  local private = meant_in(dir .. "/after", after, "config.Opts.height")
+  assert(private == "config: Opts.height", private)
+end
+
+--- What a kept verdict heard of a name moves when the module comes to hand it out, or stops to.
+local function test_an_answer_says_whether_a_symbol_is_private(dir: string)
+  local function said(private: boolean): string
+    local context = link_resolve.on_disk(dir, function(_: string): {link_resolve.Symbol}?, string
+      return { { module = "m", symbol = "A.b", private = private } }, ""
+    end, function(_: string, _: string): {link_resolve.Symbol}?, string return {}, "" end,
+      function(): string? return nil end)
+    return link_resolve.answer(link_resolve.resolver(context), "s", "A.b")
+  end
+  assert(said(true) ~= said(false), said(true))
 end
 
 --- A member a type takes from another module's, through the name its

@@ -50,7 +50,8 @@
 ---    symbol of the linking file, come before a symbol another module
 ---    hands out by those last names; what a module keeps to itself
 ---    (a `local` declaration it never hands out) is linked from
----    another file only in full;
+---    another file only in full, and only where nothing handed out has
+---    the name;
 --- 3. a file or directory of the tree, relative to the linking file's
 ---    directory and then to the project's root (a leading `/`: the root
 ---    alone), inside the root once links are followed and not under

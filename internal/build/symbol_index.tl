@@ -251,7 +251,7 @@ local function source_of(index: symbol_index.Index): alias_members.Source<symbol
                          name: string, alias?: string): symbol_index.Row
       return { module = owner.module, symbol = owner.symbol .. "." .. name,
         source_symbol = owner.source_symbol .. "." .. name, kind = if alias ~= nil then "field" else member.kind end,
-        signature = alias or member.signature, exported = true, file = member.file, shown = true,
+        signature = alias or member.signature, exported = not private(index, owner), file = member.file, shown = true,
         database = member.database, id = member.id }
     end,
   }

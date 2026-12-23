@@ -308,8 +308,9 @@ no `.` or `:` resolves only to a declaration of its own file, the Lua
 standard library or a file: write another module's symbol in full
 ([`cosmic.fs.read`]). what a module keeps to itself is linked from another
 file only in full, so a new private name breaks no link elsewhere. a
-shortcut that matches two things fails, so spell it in full. [`internal/build/links.tl`] holds the rules, the order of
-resolution and what counts as prose.
+shortcut that matches two things fails, so spell it in full.
+[`internal/build/links.tl`] holds the rules, the order of resolution and
+what counts as prose.
 
 ```text
 --- Reads the file whole with [`Fs.read`]; the store is described in

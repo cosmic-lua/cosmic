@@ -649,26 +649,31 @@ end
 
 --- Of `named`, the symbols the name `dotted` matches, those a link in
 --- the file `from`, a path from the root, may mean: the ones it names in
---- full, by their module, and the file's own; else the ones it names by
---- their last names that their modules hand out. With them, the private
---- ones it does not reach: so a `local` declaration new in one file
---- changes no link of another.
+--- full, by their module, that the module hands out, and the file's own;
+--- else the ones it names by their last names that their modules hand
+--- out; else the private ones it names in full. With them, the private
+--- ones it does not reach. So a `local` declaration new in one file
+--- changes no link of another, even where the module's name and its own
+--- spell what the link meant.
 local function reachable(named: {link_resolve.Symbol}, dotted: string,
                          from: string): {link_resolve.Symbol}, {link_resolve.Symbol}
   local first: mut {link_resolve.Symbol} = {}
   local open: mut {link_resolve.Symbol} = {}
+  local spelled: mut {link_resolve.Symbol} = {}
   local private: mut {link_resolve.Symbol} = {}
   for _, symbol in ipairs(named) do
     local full = symbol.module == dotted or dotted:sub(1, #symbol.module + 1) == symbol.module .. "."
-    if full or symbol.file == from then
+    if symbol.file == from or full and symbol.private ~= true then
       first[#first + 1] = symbol
+    elseif full then
+      spelled[#spelled + 1] = symbol
     elseif symbol.private == true then
       private[#private + 1] = symbol
     else
       open[#open + 1] = symbol
     end
   end
-  return if #first > 0 then first else open end, private
+  return if #first > 0 then first elseif #open > 0 then open else spelled end, private
 end
 
 --- What `target`, linked from the file at the absolute path `from`,
