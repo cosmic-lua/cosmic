@@ -220,7 +220,7 @@ local function hold(where: string, key: string, value: Json.Value?, allowed: Nam
     elseif key == "if" and #expressions == 0 then
       -- An `if` is one expression without them.
       expressions = { text }
-    elseif key == "if" and rest:find("%S") ~= nil then
+    elseif key == "if" and rest ~= "" then
       found[#found + 1] = where .. "'s if has text outside its `${{ }}`, which makes it always true: write one expression"
     end
     for _, expression in ipairs(expressions) do
@@ -445,6 +445,7 @@ local function test_a_name_github_does_not_give_is_refused()
     -- What is no expression.
     { steps:format([=[run: "${{ github.sha "]=]), "w job j step 3's run opens a `${{` it does not close" },
     { steps:format([=["if": "${{ always() }} && steps.one.outcome == 'x'"]=]), "w job j step 3's if has text outside its `${{ }}`" },
+    { steps:format([=["if": "${{ failure() }}\n"]=]), "w job j step 3's if has text outside its `${{ }}`" },
     { steps:format([=["if": "github.ref == \"main\""]=]), "GitHub reads no expression from `\"main\"`" },
     -- What an action is passed.
     { steps:format([=[uses: "./a", with: { leg: "l", shel: "sh" }]=]), "w job j step 3 passes shel, which ./a does not declare" },
