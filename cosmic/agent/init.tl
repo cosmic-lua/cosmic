@@ -70,7 +70,11 @@
 --- model where one refuses (server-side-fallback-2026-07-01); to say
 --- why the cache missed, against the reply before
 --- (cache-diagnosis-2026-04-07: requests.cache_miss); and to compact
---- (compact-2026-01-12). A credential may add its own (oauth).
+--- (compact-2026-01-12). A credential may add its own (oauth). A session
+--- gone on with under other instructions or tools may have a request
+--- refused, as thinking is bound to what came before it: that request goes
+--- again, and it and the later ones ask that such thinking be dropped
+--- (thinking-binding-controls-2026-08-01).
 ---
 --- Each message, and each tool's whole output, is kept in sessions.db
 --- before it is shown (`cosmic docs cosmic.agent.sessions`). So a run that ends in
