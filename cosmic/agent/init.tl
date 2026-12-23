@@ -477,8 +477,9 @@ local record Agent
     --- The provider and model `context` is of; nil until it was asked.
     mut context_of?: string
     --- The last of `messages` that a compaction block heads: a summary of what came before. Nil where none is. Where
-    --- the agent asked for the summary itself, the message holds nothing else, and its `carried` is how many messages before it the summary leaves
-    --- out, which are sent between the two.
+    --- the agent asked for the summary itself, the message holds nothing else (or, in a session an older cosmic kept,
+    --- the reply after it), and its `carried` is how many messages before it the summary leaves out, which are sent
+    --- after the summary.
     mut compacted_at?: integer
     --- Whether `messages` holds a sound, which some providers take none of.
     mut holds_audio: boolean
@@ -882,8 +883,9 @@ local function after_summary(s: Agent.Session, summary: Json.Value, from: intege
   return out
 end
 
---- The first `upto` messages of `s` as a request sends them. A reply kept with a summary at its head says in `carried`
---- how many messages before it the summary leaves out: they go after the summary, and what it covers is not sent.
+--- The first `upto` messages of `s` as a request sends them. A message that holds a summary (alone, or, in a session an
+--- older cosmic kept, at the head of a reply) says in `carried` how many messages before it the summary leaves out: they
+--- go after the summary, and what it covers is not sent.
 local function sent_of(s: Agent.Session, upto: integer): {Json.Value}
   local at = s.compacted_at
   local message = if at ~= nil then Json.object_of(s.messages[at]) else nil end
@@ -1530,6 +1532,24 @@ end
 --- The most replies in a row that may hold a broken tool call before the turn ends.
 local BROKEN_MOST <const> = 3
 
+--- What providers say of a request that does not fit the model's context, and not of another limit (`max_tokens`, say, or
+--- the length of a name), which no summary helps.
+local TOO_LONG <const>: {string} = { "context length", "context_length", "context window", "context size",
+  "prompt is too long", "input is too long", "input token count", "too many tokens", "prompt length",
+  "input length", "context limit", "reduce the length" }
+
+--- Whether `r`, a request of `s` that failed, was refused as one that does not fit: it says so, or by the count here it
+--- is one that a summary may help.
+local function too_long(s: Agent.Session, r: Sessions.Request): boolean
+  local compact_at = s.provider.compact_at
+  if r.status ~= 400 or compact_at == nil then return false end
+  local said = (r.reply or ""):lower()
+  for _, words in ipairs(TOO_LONG) do
+    if said:find(words, 1, true) ~= nil then return true end
+  end
+  return to_read(s) >= compact_at(s.context)
+end
+
 --- Asks the model to sum up `s`'s conversation, by a request of its own, where the provider's server compacts none
 --- ([`Provider.compact_at`]) and the next request would read past that many tokens. The summary covers the messages
 --- before `cut`, and the summary before it, and is added as a message of its own, which the next request sends in their
@@ -1548,7 +1568,10 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
   -- One not answered, or broken off, says nothing of how much it covered.
   if reply == nil and asked.status ~= 400 then return "failed", "" end
   s.summary_failures = s.summary_failures + 1
-  if reply == nil then return "refused", "" end
+  if reply == nil then
+    s.refused = too_long(s, asked)
+    return "refused", ""
+  end
   local words: mut {string} = {}
   for _, item in ipairs(Json.array_of(reply["content"]) or {}) do
     local block = Json.object_of(item)
@@ -1566,24 +1589,6 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
   -- A count from before a summary is no more what the next request reads.
   s.read, s.read_to = nil, nil
   return "came", ""
-end
-
---- What providers say of a request that does not fit the model's context, and not of another limit (`max_tokens`, say, or
---- the length of a name), which no summary helps.
-local TOO_LONG <const>: {string} = { "context length", "context_length", "context window", "context size",
-  "prompt is too long", "input is too long", "input token count", "too many tokens", "prompt length",
-  "reduce the length" }
-
---- Whether `r`, a request of `s` that failed, was refused as one that does not fit: it says so, or by the count here it
---- is one that a summary may help.
-local function too_long(s: Agent.Session, r: Sessions.Request): boolean
-  local compact_at = s.provider.compact_at
-  if r.status ~= 400 or compact_at == nil then return false end
-  local said = (r.reply or ""):lower()
-  for _, words in ipairs(TOO_LONG) do
-    if said:find(words, 1, true) ~= nil then return true end
-  end
-  return to_read(s) >= compact_at(s.context)
 end
 
 --- Whether the next request of `s`, which reads `reads` tokens, would leave its reply less than `room` of the model's
@@ -1607,7 +1612,7 @@ local function crowded(s: Agent.Session): integer?
   local found = cut_of(s, reads)
   if found == nil then return nil end
   local cut, before = found.at, found.covers
-  -- Where it stops at the reply to the last summary, or before, a new one covers that summary and steps it left out:
+  -- Where it stops at the message after the last summary, or before, a new one covers that summary and steps it left out:
   -- of few, it would be mostly the old one again.
   local little = at ~= nil and cut <= at + 1 and tokens_between(s, unsummed_from(s), cut - 1) < most // 4
   -- Where what a summary would cover is little of it (the system prompt and the tools, or the newest step, are the

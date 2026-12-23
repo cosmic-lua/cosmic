@@ -641,6 +641,12 @@ local function test_a_model_that_takes_less_than_is_said_is_summed_up_once_it_re
   assert(s:prompt("go on"))
   local ok, why = s:prompt(string.rep("word ", 8000))
   assert(ok, why)
+  -- So is a session that a new process goes on with, whose summary is refused first.
+  local late, late_sent = session_on({}, 128000, { agent_fixture.SAY }, agent_fixture.history(27, 6000),
+    strict(64000, 0, "done"))
+  local late_ok, late_why = late:prompt("go on")
+  assert(late_ok, late_why)
+  assert(has(messages_sent(late_sent, 1), "replaced by your summary"))
   -- A refusal for another reason is no reason to sum up.
   local bad, bad_sent = session_on({ streamed_text("first answer", 30000), '400 {"error":{"message":"bad effort"}}' },
     64000)
