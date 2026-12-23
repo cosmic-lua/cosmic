@@ -682,10 +682,10 @@ function Host.unused(paths?: {string}): mut {string}
   return names
 end
 
---- Renames `old`, a module's member or a record's field as [`Host.uses`] names it (`Money.format`,
+--- Renames `old`, a module's member, a record's field or a class's method as [`Host.uses`] names it (`Money.format`,
 --- `Invoice.Line.name`), to `new`, a bare name (`render`), as `cosmic fix --rename old=new` does: at its declaration, at
---- each place `uses` finds, and at each table key or write the checker refuses by the old name; then it lays out and
---- builds the tree. A line it could not tell apart is told in `output` and left. `ok` where the tree builds after.
+--- each place `uses` finds, and at each table key, write or method call the checker refuses by the old name;
+--- then it lays out and builds the tree. A line it could not tell apart is told in `output` and left. `ok` where the tree builds after.
 --- @entry an agent's snippet calls it by name
 function Host.rename(old: string, new: string): Host.Ran
   return cosmic_ran("fix", { "--rename", old .. "=" .. new })
