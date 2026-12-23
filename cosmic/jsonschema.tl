@@ -737,7 +737,8 @@ local function whole_multiple(text: string, m: integer): boolean
   local whole, fraction, exponent = text:match("^%-?(%d+)%.?(%d*)[eE]?([+-]?%d*)$")
   local digits = assert(whole) .. assert(fraction)
   -- The number is `digits` times ten to `zeros`; one below 0 drops digits, which are zeros as the number is whole.
-  local zeros = (tonumber(exponent) or 0) - #assert(fraction)
+  -- An exponent past 2^53 is far past any count of digits, and held there so that the difference fits.
+  local zeros = math.max(math.min(tonumber(exponent) or 0, 1 << 53), -(1 << 53)) - #assert(fraction)
   if zeros < 0 then
     digits = digits:sub(1, math.tointeger(math.max(#digits + zeros, 0)))
   end
@@ -749,11 +750,10 @@ local function whole_multiple(text: string, m: integer): boolean
       left = left - 1
     end
   end
-  -- Long division, with every sum held below `m`, which may be near 2^63, by unsigned comparison.
+  -- Long division, with every sum held below `m`. As `m` may be near 2^63, no sum is made that passes it.
   local rest = 0
   local function plus(a: integer, b: integer): integer
-    local sum = a + b
-    return if math.ult(sum, m) then sum else sum - m end
+    return if a < m - b then a + b else a - (m - b) end
   end
   for i = 1, #digits do
     local twice = plus(rest, rest)

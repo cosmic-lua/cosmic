@@ -393,6 +393,8 @@ local function test_split_refuses_a_trailer_that_does_not_fit()
     program:sub(1, -9) .. string.pack(">I8", 19),
     -- One too long for any integer, which reads negative.
     program:sub(1, -9) .. string.pack(">I8", -1),
+    -- A manifest so far on that no integer holds its end.
+    program:sub(1, -33) .. string.pack(">I8", math.maxinteger) .. program:sub(-24),
   }
   for i, bytes in ipairs(refused) do
     local parts, trouble = artifact.split(bytes)
