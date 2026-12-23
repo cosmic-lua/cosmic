@@ -134,6 +134,8 @@ local function test_the_carried_database_holds_what_a_program_needs(tmp: string)
   assert(modules["cosmic.coverage_test"] == nil, "a stdlib test is not")
   assert(modules["internal.build.importer"] == nil, "the build is not")
   assert(modules["vendor.tl"] == nil, "the compiler is not")
+  assert(#rows_of(path, "SELECT path FROM modules WHERE length(key) > 0") == 0,
+    "no module's compile key is in, which only a build reads")
 
   local decls = rows_of(path, "SELECT path FROM decls WHERE path = 'cosmic.sys'")
   assert(#decls == 1, "the syscall declaration is in")
