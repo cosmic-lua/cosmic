@@ -1273,7 +1273,6 @@ COSMIC_SYSCALL(epoll_closed, 1) {
     lua_pushboolean(L, 1);
     return 1;
   }
-  /* Made first: what it runs may close more. */
   lua_createtable(L, closed_count <= CLOSED_MOST ? closed_count : 0, 0);
   if (!still_open((int)epfd)) {
     lua_pushboolean(L, 0);
