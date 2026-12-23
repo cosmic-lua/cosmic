@@ -1419,6 +1419,8 @@ local class Tcb
       -- One held covers the back: cut it off too.
       data = data:sub(1, starts[i + covered]! - at)
     end
+    -- What is held met in the middle of it: nothing of it is new.
+    if data == "" then return end
     for j = i, i + covered - 1 do
       self.ooo_bytes = self.ooo_bytes - #held[j]!
     end

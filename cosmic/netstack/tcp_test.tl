@@ -1014,6 +1014,44 @@ local function test_tiny_out_of_order_segments_are_held_only_so_many()
   assert_runs(tcb)
 end
 
+--- A segment whose two halves are held already takes no place.
+local function test_a_segment_held_in_two_parts_is_not_held_again()
+  local b, _, seq = handshaken()
+  local tcb = only_tcb(b)
+  for _, at in ipairs({ 10, 20, 15 }) do
+    b:input(raw(A4, B4, 5000, 80, seq + at, tcb.snd_nxt, tcp.ACK, 65535, ("x"):rep(10)))
+  end
+  assert(#tcb.ooo_at == 2 and tcb.ooo_bytes == 20, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+end
+
+--- What a segment past a gap costs, its ACK with it, does not grow with
+--- how many are held: a peer could else fill the thread with a few.
+local function test_an_ack_does_not_walk_every_held_segment()
+  local function least(holes: integer): integer
+    local b, _, seq = handshaken()
+    local tcb = only_tcb(b)
+    tcb.sack_ok = true
+    for at = 1, holes do
+      b:input(raw(A4, B4, 5000, 80, seq + 2 * at, tcb.snd_nxt, tcp.ACK, 65535, "x"))
+    end
+    local again = raw(A4, B4, 5000, 80, seq + 2, tcb.snd_nxt, tcp.ACK, 65535, "x")
+    local best = math.maxinteger
+    for _ = 1, 10 do
+      local _ = b:packets()
+      local started = Clock.monotonic_ns()
+      for _ = 1, 50 do
+        b:input(again)
+      end
+      best = math.min(best, Clock.monotonic_ns() - started)
+    end
+    assert(#b:packets() == 50, "each is answered")
+    return best
+  end
+  local few, many = least(8), least(1024)
+  assert(many < 4 * few, tostring(many) .. " ns against " .. tostring(few))
+end
+
 local function test_a_closed_connection_stops_probing_a_window_held_shut()
   local w = wire(nil, { receive_bytes = 4096 })
   local client, server = connected(w, B4, 80)
