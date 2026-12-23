@@ -126,6 +126,19 @@ local function test_a_file_with_other_columns_fails_naming_them(tmp: string)
   assert(plain:close())
 end
 
+--- The columns decide where the statement that made a table is not the schema's word for word.
+local function test_a_file_made_by_other_words_holds_the_schema(tmp: string)
+  local path = tmp .. "/words.db"
+  local old = assert(Sqlite.open(path, { writable = true }))
+  assert(old:exec([[
+    create table "Notes"(id integer primary key, body text not null, made integer);
+    CREATE TABLE tags (note INTEGER NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (note, tag));
+  ]]))
+  assert(old:close())
+  local db = assert(Sqlite.open(path, { schema = Notes }))
+  assert(db:close())
+end
+
 local function test_a_file_with_only_a_view_is_not_new(tmp: string)
   local path = tmp .. "/view.db"
   local old = assert(Sqlite.open(path, { writable = true }))
