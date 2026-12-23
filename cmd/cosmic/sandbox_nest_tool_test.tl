@@ -43,7 +43,9 @@ local function test_a_nesting_program_reads_and_writes_files_open_for_one_way_al
   end
   local finished = assert(result, tostring(why))
   local out, err = assert(Fs.read(tmp .. "/out")), assert(Fs.read(tmp .. "/err"))
-  if finished.code == 125 and ChildPolicy.unsandboxable(err) then Test.skip(err) end
+  if finished.code == 125 and ChildPolicy.unsandboxable(err) then
+    Test.skip(err, ChildPolicy.need(err))
+  end
   assert(finished.code == 3 and out == "out\nin\n" and err == "err\n", tostring(finished.code) .. ": " .. out .. err)
 end
 
@@ -68,7 +70,9 @@ local function test_a_sealed_program_runs_in_a_root_of_its_own_whatever_the_umas
       local _ = sys.umask(before)
     end)
     local ran = fixture.sealing(work, words)
-    if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then Test.skip(ran.err) end
+    if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then
+      Test.skip(ran.err, ChildPolicy.need(ran.err))
+    end
     assert(ran.code == 0 and ran.out == "ran\n",
       table.concat(more, " ") .. ": " .. tostring(ran.code) .. ": " .. ran.out .. ran.err)
   end
