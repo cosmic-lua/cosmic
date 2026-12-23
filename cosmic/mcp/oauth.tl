@@ -132,7 +132,7 @@ local record McpOAuth
     --- The `Authorization` header to send, or nil before a sign-in.
     authorization: function(): string?
     --- After a response of `status` (401 or 403) with the challenge
-    --- `header`: refreshes (unless `how.may_refresh` is false), signs in or steps up,
+    --- `header`: refreshes (unless `opts.may_refresh` is false), signs in or steps up,
     --- for the request to be sent again; how, or why it cannot be.
     challenged: function(status: integer, header?: string, opts?: ChallengeOptions): (Remedy) | (nil, Failure)
   end
