@@ -806,7 +806,7 @@ local record Loop
   --- watched, which an idle connection held open would add to. -1 before that, and where there is none, as on macOS,
   --- where [`poll_once`] hands them to [`sys.poll`]. Never nil, so that to set it is never refused memory.
   mut epoll: integer
-  --- The instances made while one took a number waited on ([`epoll_of`]), each closed with the run at the latest; -1
+  --- The instances made while one took a number waited on ([`epoll_of`]), each closed with the run at the latest, as `epoll` is; -1
   --- where there is none.
   epoll_held: mut {integer:integer}
   --- The process that made `epoll`: a child forked during the run would share the instance, and makes its own.
@@ -1343,19 +1343,6 @@ local function epoll_sync(loop: Loop, epoll: integer)
   end
 end
 
---- Whether the run's epoll descriptor `epoll` is still the instance it made, given `closed`, what
---- [`process.epoll_closed`] read: a program that closes descriptors it did not open, or puts a file on that number with
---- `dup2`, takes it from the run, which then neither waits in it nor closes it.
-local function epoll_kept(epoll: integer, closed: {integer} | boolean): boolean
-  -- Past the kept numbers, an epoll instance on the number may be the program's own: the run gives up its own rather
-  -- than close what it cannot tell apart.
-  if closed is boolean then return closed end
-  for _, fd in ipairs(closed) do
-    if fd == epoll then return false end
-  end
-  return true
-end
-
 --- Whether anything waits on `fd`.
 local function waited_on(loop: Loop, fd: integer): boolean
   local entry = loop.watched[fd]
@@ -1376,12 +1363,12 @@ end
 --- instance, so it changes nothing in it and makes its own.
 local function epoll_of(loop: Loop): integer?
   if loop.epoll_none == true then return nil end
-  local closed = process.epoll_closed()
-  local pid = sys.getpid()
   local epoll = loop.epoll
-  if epoll >= 0 and not epoll_kept(epoll, closed) then
-    loop.epoll, epoll = -1, -1
-  end
+  -- An instance whose number a program closed, or put a file on with `dup2`, is no longer the run's to close. Past the
+  -- numbers kept that cannot be told: the run gives its own up rather than close the program's.
+  local closed = process.epoll_closed(epoll)
+  if closed == false then loop.epoll, epoll = -1, -1 end
+  local pid = sys.getpid()
   if epoll >= 0 and loop.epoll_stale ~= true and loop.epoll_pid == pid then
     if not closed is boolean then
       for _, fd in ipairs(closed) do
@@ -1401,9 +1388,6 @@ local function epoll_of(loop: Loop): integer?
   if epoll >= 0 then
     loop.epoll = -1
     local _, _ = sys.close(epoll)
-    -- Read before the next instance is made, which most often takes the number just closed: a run that ends with that
-    -- close unread takes its own instance for one a program closed, and leaves it open.
-    local _ = process.epoll_closed()
   end
   -- Each instance is the run's as soon as it is made, with nothing between that may be refused memory: a run that ends
   -- there closes it.
@@ -1425,7 +1409,7 @@ local function epoll_of(loop: Loop): integer?
     local _, _ = sys.close(fd)
   end
   -- The run's own closes, which the next poll would read as a program's close of the new instance's number.
-  local _ = process.epoll_closed()
+  local _ = process.epoll_closed(-1)
   local made = loop.epoll
   if made < 0 then
     loop.epoll_none, loop.dirty = true, {}
@@ -1716,9 +1700,9 @@ function Poll.run(main: function())
   local ok, err: boolean, any = pcall(run_tasks, loop, main)
   if not ok then local _, _: boolean, any = pcall(close_all) end
   ongoing.loop = nil
-  if loop.epoll >= 0 then process.epoll_end(loop.epoll) end
+  if loop.epoll >= 0 then local _ = process.epoll_end(loop.epoll) end
   for _, fd in pairs(loop.epoll_held) do
-    if fd >= 0 then process.epoll_end(fd) end
+    if fd >= 0 then local _ = process.epoll_end(fd) end
   end
   if not ok then error(err, 0) end
 end
