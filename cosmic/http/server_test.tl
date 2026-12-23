@@ -1294,6 +1294,10 @@ local function test_body_ns_bounds_the_drop_and_spares_what_is_in_time()
     if req.path == "/read" then
       return { status = 200, body = assert(Stream.read_all(req.body)) }
     end
+    -- The drop has a time of its own where the handler began the body.
+    if req.path == "/part" then
+      local _, _ = req.body:read()
+    end
     return { status = 200, body = "ok" }
   end, function(address: Net.Address)
     local fast <close> = peer(address)
@@ -1302,18 +1306,20 @@ local function test_body_ns_bounds_the_drop_and_spares_what_is_in_time()
     local _, _ = Clock.sleep(Clock.ms(300))
     send(fast, get("/nobody"))
     assert(reply(fast).body == "ok")
-    local slow <close> = peer(address)
-    send(slow, "PUT /skip HTTP/1.1\r\nHost: test\r\nContent-Length: 1000\r\n\r\n")
-    assert(reply(slow).body == "ok")
-    local started = Clock.monotonic_ns()
-    while Clock.monotonic_ns() - started < Clock.seconds(3) do
-      local wrote, _ = slow.conn:write("x")
-      if not wrote then break end
-      local _, _ = Clock.sleep(Clock.ms(30))
+    for _, path in ipairs({ "/skip", "/part" }) do
+      local slow <close> = peer(address)
+      send(slow, "PUT " .. path .. " HTTP/1.1\r\nHost: test\r\nContent-Length: 1000\r\n\r\nx")
+      assert(reply(slow).body == "ok")
+      local started = Clock.monotonic_ns()
+      while Clock.monotonic_ns() - started < Clock.seconds(3) do
+        local wrote, _ = slow.conn:write("x")
+        if not wrote then break end
+        local _, _ = Clock.sleep(Clock.ms(30))
+      end
+      -- body_ns, and the second the server reads on before it closes.
+      assert(Clock.monotonic_ns() - started < Clock.seconds(2), "the drop outlasted body_ns")
+      assert(vanished(slow), "something followed the reply")
     end
-    -- body_ns, and the second the server reads on before it closes.
-    assert(Clock.monotonic_ns() - started < Clock.seconds(2), "the drop outlasted body_ns")
-    assert(vanished(slow), "something followed the reply")
   end, { body_ns = Clock.ms(200), timeout_ns = Clock.seconds(2) })
 end
 
