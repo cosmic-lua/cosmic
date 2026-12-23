@@ -287,7 +287,7 @@ local record Http
   --- With `via`, `follow` defaults to false, since a `Location` names a
   --- host the socket may not serve; `follow = true` follows redirects, each
   --- one through the same socket, wherever its URL points. A request over
-  --- the socket is HTTP/1.1 as one with `dial` is: its connection is kept
+  --- the socket is HTTP/1.1 by default, as one with `dial` is: its connection is kept
   --- for a later request to the same path and URL origin, a kept one the
   --- server closes is made again under the same rules, and the headers
   --- are held to the same grammar. A response whose request `body` is
@@ -300,13 +300,13 @@ local record Http
   --- scheme's default where the URL names none), and returns a
   --- [`Net.Conn`] in the clear that reaches them, or nil and why: a
   --- tailnet node's `dial`, a [`cosmic.netstack`] stack's, or a
-  --- connection through a relay. The request goes over it as HTTP/1.1,
+  --- connection through a relay. The request goes over it,
   --- with TLS for an https URL, and the rest of these options hold as
   --- they do over the network: the server's certificate is verified
   --- against the URL's host, and a followed redirect calls `dial` again
   --- for the host and port it names, whatever they are. No proxy is
   --- used, and no name is resolved. The connection is the request's to
-  --- close. One whose response is read to its end is kept for a later
+  --- close. By default one whose response is read to its end is kept for a later
   --- request of the same [`Poll.run`], as one over the network is, with
   --- the same `dial` function to the same host and port, with the same
   --- `classical`, `roots`, `ca`, `pin` and `identity`, which then dials nothing: so make the
@@ -531,9 +531,9 @@ local record Http
     --- response not read to its end holds its run's tasks until it is
     --- closed. It goes through the proxy that the environment names, by
     --- CONNECT or SOCKS5, for http too.
-    --- It refuses `via`, `dial`, `script`, `retry`, `pace`, any option
-    --- it does not know, user info in the URL and a Host header (the URL
-    --- names the host).
+    --- Over `dial` and `via` too, each request opens a connection of its
+    --- own. It raises with `script`, which holds the bytes of HTTP/1.1,
+    --- and refuses a Host header (the URL names the host).
     --- [`Http.open`] with it runs in a task of
     --- [`Poll.run`]; [`Http.get`], [`Http.request`] and [`Http.download`]
     --- start a run where they are called outside one.
@@ -1129,6 +1129,9 @@ local function request_headers(opts: Http.Options, sent?: Sent): {string:string}
       end
     end
     if not listed then error("http: opts.script must be a list of strings", CALLER - 1) end
+    if opts.version == "2" then
+      error("http: opts.script takes no opts.version \"2\": its entries are the bytes of HTTP/1.1 responses", CALLER - 1)
+    end
   end
   if opts.timeout_ns ~= Http.FOREVER then ranged(opts.timeout_ns, math.maxinteger, "timeout_ns") end
   ranged(opts.connect_timeout_ns, math.maxinteger, "connect_timeout_ns")
@@ -1379,10 +1382,6 @@ end
 --- no table of the caller's, who may write to one while the request
 --- waits.
 local function taken(opts: Http.Options, headers: {string:string}): (Fetch.Options) | (nil, Failure)
-  if opts.version == "2" then
-    local untaken = require("cosmic.http.fetch").untaken(opts)
-    if untaken ~= "" then return nil, Failure.new(untaken) end
-  end
   -- An identity the TLS stack cannot present fails before anything is
   -- sent, whatever the URL's scheme.
   local identity = opts.identity
@@ -1412,11 +1411,10 @@ end
 local function fetched(url: string, opts: Fetch.Options, sent: Sent?): (Response) | (nil, Failure)
   local method = method_of(sent)
   local body = sent and sent.body
-  -- A HEAD sends no body, and an HTTP/1.1
-  -- POST always says how long its is.
+  -- A HEAD sends no body, and a POST always says how long its is.
   if method == "HEAD" then
     body = nil
-  elseif method == "POST" and body == nil and opts.version ~= "2" then
+  elseif method == "POST" and body == nil then
     body = ""
   end
   local got, why = require("cosmic.http.fetch").open(url, method, { body = body, length = sent and sent.length }, opts)
@@ -1439,14 +1437,13 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   if headers == nil then
     return nil, Failure.of_words(unmade)
   end
-  -- Unused with version 2: [`taken`] refuses them.
   local policy = retry_of(opts, CALLER - 1)
   local pacer = pace_of(opts, CALLER - 1)
-  local held, untaken = taken(opts, headers)
-  if held == nil then return nil, untaken end
+  local held, unmet = taken(opts, headers)
+  if held == nil then return nil, unmet end
   -- Read once too: the caller may write to them while an attempt waits.
   local scripted = opts.script
-  local replies = if scripted ~= nil and opts.version ~= "2" then { table.unpack(scripted) } else nil end
+  local replies = if scripted ~= nil then { table.unpack(scripted) } else nil end
   local decompress, fail_status = opts.decompress == true, opts.fail_status == true
   local attempt = 1
   -- The entry of `opts.script` the attempt starts at: every open starts
@@ -1454,7 +1451,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   -- connection of the one before.
   local first = 1
   while true do
-    if pacer ~= nil and held.version ~= "2" then
+    if pacer ~= nil then
       local turned, why = take_turn(pacer)
       if not turned then return nil, Failure.of_words(why) end
     end
