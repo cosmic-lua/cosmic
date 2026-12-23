@@ -180,7 +180,7 @@ end
 
 --- A range given to `table.unpack` that may reach past the array: what of it is inside, for the fix to leave.
 local record Ranged
-  --- Whether each key is one integer that the call shows.
+  --- Whether each key is one integer that the call shows, given by no function of the program.
   plain: boolean
   --- Whether the first key is 1 or more.
   starts: boolean
@@ -402,7 +402,7 @@ local record Ctx
   --- The range tests of the arms of `if` being walked that their condition or block stopped from proving the keys of
   --- the array they test ([`Writes.range_tests`]), innermost last: what the hint of a read at the index tested names.
   mut lost_ranges: mut {Lost}
-  --- The indexes, by id of the binding, of the numeric loops that count up from a literal of 1 or more: each is an integer
+  --- The indexes, by id of the binding, of the loops that count up from 1 or more, over `ipairs` or by number: each is an integer
   --- of 1 or more for as long as it lives, since nothing assigns it.
   positive: mut {integer: boolean}
   --- The calls of `table.unpack`, by the id of the node, whose range may reach past the array ([`Calls.unpacked`]).

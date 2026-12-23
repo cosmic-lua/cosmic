@@ -2164,8 +2164,7 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
     step = numeric_bound(ctx, step_node, "step")
   end
   ctx.vars[s.var.id] = (from == 1 and step == 1) and ctx.store.integer or ctx.store.number -- checked: and_ternary
-  local index = ctx.scoped.vars[s.var.id]
-  if Writes.counts_up(s) and index ~= nil and not index.assigned then
+  if Writes.counts_up(s) then
     ctx.positive[s.var.id] = true
   end
   local entry = ctx.flow
@@ -2349,6 +2348,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
   local index = s.vars[1]
   if index ~= nil and Writes.counts_ipairs(ctx, s) then
     grow = Writes.grow_in(ctx, s, index, s.body)
+    ctx.positive[index.id] = true
   end
   ctx.flow = run_loop(ctx, entry, function(head: Flow.State): Flow.State, Flow.State
     -- The iterator runs before each pass and when the loop ends, and may shorten an array.

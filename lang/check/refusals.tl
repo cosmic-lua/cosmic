@@ -199,20 +199,14 @@ function Refusals.range_fix(ctx: Ctx, e: Ast.Node): string?
     return nil
   end
   local xs, from, to = call.args[1], call.args[2], call.args[3]
-  local function calls(key: Ast.Exp): boolean
-    return Ast.any(key, function(n: Ast.Node): boolean
-      return n.kind == "Call" or n.kind == "MethodCall"
-    end)
-  end
   local held = "`table.unpack(xs, math.max(i, 1), math.min(j, #xs))`, with the array in a local `xs` and each key in a local of its own"
-  if xs ~= nil and from ~= nil and range.plain and rooted(xs) and (range.starts or not calls(from)) and
-      (to == nil or range.ends or not calls(to)) and not (range.starts and range.ends) then
+  if xs ~= nil and from ~= nil and range.plain and rooted(xs) and not (range.starts and range.ends) then
     local list = text_of(ctx, xs)
     held = "`table.unpack(" .. list .. ", " .. (if range.starts then text_of(ctx, from) else "math.max(" .. text_of(ctx, from) .. ", 1)" end) ..
       (if to == nil then "" elseif range.ends then ", " .. text_of(ctx, to) else ", math.min(" .. text_of(ctx, to) .. ", #" .. list .. ")" end) .. ")`"
   end
   return "a key outside the array reads nil, so hold the range inside it: " .. held ..
-    "; where one value is wanted, test it or take it with `!` after the call"
+    "; for one value, test it or take it with `!` after the call, and for a fixed number of them, take each into a local and test it"
 end
 
 --- The fix for a value of type `t` that may be nil: test it, or take it with `!`, which raises at nil alone (a `false`

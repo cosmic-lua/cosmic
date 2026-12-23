@@ -1300,7 +1300,7 @@ function Calls.unpacked(ctx: Ctx, node: Ast.Node, c: Fn, args: {Ast.Exp}, prep: 
   local held = prep.known[1]
   -- An array of no known type has been reported where it is made.
   local judged = held == nil or held.tag ~= "invalid"
-  local starts, ends = true, true
+  local starts, ends, calls = true, true, false
   if plain and from ~= nil and judged then
     for i = 2, #args do
       local t = prep.known[i]
@@ -1309,10 +1309,11 @@ function Calls.unpacked(ctx: Ctx, node: Ast.Node, c: Fn, args: {Ast.Exp}, prep: 
     local dense = held ~= nil and held.tag == "array" and Tests.dense(ctx, held.element)
     starts = Calls.starts_inside(ctx, xs, dense, from, to == nil or Writes.is_length_of(to, xs))
     -- A function called after `xs` is read may assign it, or shorten the array.
-    ends = to == nil or (not Tests.has_call(ctx, from) and not Tests.has_call(ctx, to) and Calls.ends_inside(ctx, xs, dense, to))
+    calls = Tests.has_call(ctx, from) or (to ~= nil and Tests.has_call(ctx, to))
+    ends = to == nil or (not calls and Calls.ends_inside(ctx, xs, dense, to))
   end
   if not (plain and starts and ends) then
-    ctx.ranged[node.id] = { plain = plain, starts = starts, ends = ends }
+    ctx.ranged[node.id] = { plain = plain and not calls, starts = starts, ends = ends }
     return c
   end
   local made = ctx.store:fn({ tparams = c.tparams, params = c.params, rest = c.rest, rets = { { items = {}, tail = element } } })
