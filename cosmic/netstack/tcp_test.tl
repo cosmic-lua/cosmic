@@ -1021,12 +1021,13 @@ local function test_a_segment_held_in_two_parts_is_not_held_again()
   for _, at in ipairs({ 10, 20, 15 }) do
     b:input(raw(A4, B4, 5000, 80, seq + at, tcb.snd_nxt, tcp.ACK, 65535, ("x"):rep(10)))
   end
+  assert(tcb.ooo_last - tcb.rcv_at == 15, "it is still the one that came last")
   assert(#tcb.ooo_at == 2 and tcb.ooo_bytes == 20, tostring(#tcb.ooo_at))
   assert_runs(tcb)
 end
 
---- What a segment past a gap costs, its ACK with it, does not grow with
---- how many are held: a peer could else fill the thread with a few.
+--- What the ACK of a segment already held costs does not grow with how
+--- many are held: a peer could else fill the thread with a few.
 local function test_an_ack_does_not_walk_every_held_segment()
   local function least(holes: integer): integer
     local b, _, seq = handshaken()

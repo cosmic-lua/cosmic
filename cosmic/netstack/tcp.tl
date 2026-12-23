@@ -417,8 +417,8 @@ local class Tcb
   --- ACK sent while any is held names some.
   mut runs_at: mut {integer}
   mut runs_end: mut {integer}
-  --- Where the out-of-order segment that came last starts: its SACK
-  --- block goes first (RFC 2018 4).
+  --- Where the out-of-order segment that came last starts, held already
+  --- or not: the SACK block it is in goes first (RFC 2018 4).
   mut ooo_last: integer
   --- Set once the peer's FIN is in order: a read past the data ends.
   mut fin_received: boolean
@@ -1394,6 +1394,7 @@ local class Tcb
   function hold(self, at: integer, data: string)
     local starts, held = self.ooo_at, self.ooo_data
     local stop = at + #data
+    self.ooo_last = at
     -- The first held segment that ends past `at`.
     local lo, hi = 1, #starts + 1
     while lo < hi do
@@ -1427,7 +1428,6 @@ local class Tcb
     self.ooo_at = spliced(starts, i, covered, at)
     self.ooo_data = spliced(held, i, covered, data)
     self.ooo_bytes = self.ooo_bytes + #data
-    self.ooo_last = at
     -- The runs it meets, from the first that ends at `at` or past it,
     -- join in one.
     local runs_at, runs_end = self.runs_at, self.runs_end
