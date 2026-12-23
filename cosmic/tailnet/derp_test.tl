@@ -11,6 +11,7 @@ local Codec = require("cosmic.codec")
 local Derp = require("cosmic.tailnet.derp")
 local DerpWire = require("internal.cosmic.derp_wire")
 local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
@@ -591,6 +592,31 @@ local function test_connect_to_a_node_in_the_clear()
     Test.raises(function()
       local _, _ = Derp.connect("http://127.0.0.1", CLIENT, { http = true })
     end, "opts.http")
+  end)
+end
+
+--- A node that gives its IPv4 alone is dialed there while a name server
+--- that never answers is asked for its IPv6;
+--- where it refuses, the address the name has is dialed.
+local function test_a_lookup_that_hangs_costs_a_known_address_no_time(tmp: string)
+  local silent <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+  local servers: {Net.Endpoint} = { { host = "127.0.0.1", port = assert(silent.address.port) } }
+  with_server(function(port: integer, _server: derp_fixture.FakeDerp)
+    local function node(ipv4?: string, ipv6?: string): Derp.Node
+      return {
+        name = "900a", region_id = 900, host_name = "derp.test", ipv4 = ipv4, ipv6 = ipv6, stun_port = -1,
+        stun_only = false, derp_port = port, insecure_for_tests = false, can_port80 = false,
+      }
+    end
+    local began = Clock.monotonic_ns()
+    local opts: Derp.Options = { http = true, resolve = { servers = servers } }
+    local _client <close> = assert(Derp.connect(node("127.0.0.1"), CLIENT, opts))
+    assert(Clock.monotonic_ns() - began < Clock.seconds(3), "the dial waited on the lookup")
+    -- Nothing listens at the address given: the one looked up connects.
+    local hosts = tmp .. "/hosts"
+    assert(Fs.write(hosts, "127.0.0.1 derp.test\n"))
+    local _second <close> = assert(Derp.connect(node(nil, "::1"), CLIENT,
+      { http = true, resolve = { servers = servers, hosts_file = hosts } }))
   end)
 end
 
