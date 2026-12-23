@@ -19,9 +19,9 @@ local record Run
   dir: string
 end
 
---- Runs `chunk` with COSMIC_PROFILE as `profile` (a name under a directory of its own; unset where nil), and the
---- other variables `env` sets.
-local function run(profile: string?, chunk: string, env?: {string: string}): Run
+--- Runs `chunk` with COSMIC_PROFILE as `profile` (a name under a directory of its own; unset where nil), the
+--- other variables `env` sets, and `words` after it.
+local function run(profile: string?, chunk: string, env?: {string: string}, words?: {string}): Run
   local dir = assert(Fs.mkdtemp("profile"))
   local vars = Test.environment()
   if profile ~= nil then
@@ -31,7 +31,7 @@ local function run(profile: string?, chunk: string, env?: {string: string}): Run
   for k, v in pairs(env or {}) do
     vars[k] = v
   end
-  local started = Test.cosmic({ "-e", chunk },
+  local started = Test.cosmic({ "-e", chunk, table.unpack(words or {}) },
     { env = vars, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local result = assert(Child.run(started.argv, started.options))
   assert(result.ok, "the chunk exited " .. tostring(result.code) .. ": " .. tostring(result.stderr))
@@ -177,4 +177,15 @@ local function test_a_lookup_and_a_failed_load_leave_no_span_open()
     "local ok, _ = pcall(require, 'cosmic.no_such_module') assert(not ok) local _q = require('cosmic.qr')"
   local text = only(run("run", chunk))
   assert(text:match("\nspan %[require:cosmic%.qr%] 1 %d+ %d+ %d+\n") ~= nil, text)
+end
+
+--- A profiled program is started with as many words as an unprofiled one: the loader that opens its module's span
+--- passes them on. A test's worker is given the name of each module of the tree.
+local function test_a_profiled_program_takes_thousands_of_words()
+  local words: mut {string} = {}
+  for i = 1, 8000 do
+    words[i] = "word" .. tostring(i)
+  end
+  local text = only(run("run", "assert(select('#', ...) == 8000)", nil, words))
+  assert(text:match("\nspan %[require:cmd%.cosmic%.main%]") ~= nil, text:sub(1, 2000))
 end
