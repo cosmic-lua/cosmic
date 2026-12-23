@@ -1071,7 +1071,7 @@ local function reads_of(script: string, text: string): {string}
     end
   end
   assert(#paths > 0, script .. " runs from a sparse checkout and its `# reads:` lines name nothing: " ..
-      "name there each path of the checkout that it reads")
+      "name there each path of the checkout that it reads, or the script itself where it reads no other")
   return paths
 end
 
