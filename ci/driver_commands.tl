@@ -3,6 +3,7 @@
 --- (driver_commands_test.tl holds those words to this table).
 local ChecksSeal = require("ci.checks_seal")
 local Compiles = require("ci.compiles")
+local Carry = require("ci.carry")
 local CeilingsBase = require("ci.ceilings_base")
 local ChangedPaths = require("ci.changed_paths")
 local Context = require("ci.context")
@@ -138,6 +139,10 @@ local commands: {string:Command} = {
     usage = "PATH [SINCE]", handler = ChecksSeal.command },
   ["ref-caches"] = { about = "fail a train's run whose own ref, GITHUB_REF, holds a cache, which only code a run of it ran could have saved",
     usage = "", handler = RefCaches.command },
+  ["carry-find"] = { about = "name the green train's run that tested this commit, whose verdicts and compiles main's push takes",
+    usage = "", handler = Carry.find_command },
+  ["carry-keys"] = { about = "name the caches a train's job of LEG uploaded, from the file it wrote",
+    usage = "LEG SHA FILE", handler = Carry.keys_command },
   ["github-reach"] = { about = "fail where the pinned driver gets no answer from GitHub's API",
     usage = "", handler = GithubReach.command },
   ["zig-prune"] = { about = "remove the zig build outputs no manifest of a current step vouches for",

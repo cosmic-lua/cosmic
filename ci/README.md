@@ -332,6 +332,7 @@ ci.yml, with its leg actions, runs:
 - `compiles-trim`, `verdicts-trim`: [`ci/compiles.tl`] and [`ci/verdicts.tl`],
   over [`ci/cache_trim.tl`]
 - `checks-seal`: [`ci/checks_seal.tl`]
+- `carry-find`, `carry-keys`: [`ci/carry.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github_reach.tl`]
 - `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
@@ -483,8 +484,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   failed one does keep them waiting, as main may be at fault, and so does a train made by hand on the failed one while that may still pass.
 - **a push to main** runs what fills the caches: a pull request's `linux-x86_64` and `check`
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
-  saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
-  the tree checks. Each suite job also assembles, so a train's `product`
+  saves its leg's zig outputs, and its verdicts and compiles where `carry` saved
+  none of the train's, and `check` the memo of the tree checks. Each suite job also assembles, so a train's `product`
   and checked jobs and the daily run find their cores built. What it runs that
   the train did not is those two legs' assemble. It publishes nothing.
 - **the daily scheduled run** and **a manual run** of main (or one with
@@ -506,9 +507,19 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   weekly run, which saves none, catches a test that turns on the path.
 
 Each job is a plain sequence of steps on one runner, and none waits on
-another but the gate. main's caches are all that one run takes from
-another: no run downloads another run's artifacts. A pull request or a
-train stands on what main's last finished push saved, and a
+another but the gate and, on main's push, the suites on `carry`. main's
+caches are all that a pull request, a train or a daily run takes from another. Main's push
+alone downloads another run's artifacts: main moves to the very commit a
+green train tested, so its `carry` jobs save the verdicts and compiles
+that train's suites uploaded (`carry-<leg>`, kept a day) as main's newest
+caches, before main's suites start and stand on them ([`ci/carry.tl`]).
+A pull request made on the commit thus stands on them a minute or two after
+main's run starts, not once it ends. (Main's runs go one at a time, so one may
+first wait for the run before it.) Their names end in the commit, and main's
+suites, which would add some 3 tests and 80 compiles, then save none of their
+own. Where no train tested the commit, or `carry` fails, which fails no run,
+main's suites run what does not stand, and save it. A pull request or a
+train stands on what main's last push saved, and a
 train's checked shares on what the last daily run saved. A row stands
 only for a test whose key is the same, so a cache decides how many tests
 stand, never whether one is right.
@@ -694,6 +705,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/bootstrap_test.tl`]: bootstrap_test.tl
 [`ci/build_paths.tl`]: build_paths.tl
 [`ci/cache_trim.tl`]: cache_trim.tl
+[`ci/carry.tl`]: carry.tl
 [`ci/ceilings_base.tl`]: ceilings_base.tl
 [`ci/changed_paths.tl`]: changed_paths.tl
 [`ci/changed_tests.tl`]: changed_tests.tl
