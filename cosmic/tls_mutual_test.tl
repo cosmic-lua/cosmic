@@ -5,6 +5,7 @@
 --- testdata/tls's; its README says how they were made.
 
 local Array = require("cosmic.array")
+local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
@@ -191,4 +192,74 @@ local function test_require_client_cert_admits_the_clients_it_accepts()
       end,
     }))
   end
+end
+
+local function test_the_server_decodes_a_clients_certificate_once_per_connection()
+  -- A server reads conn:tls() once per request; the peer's certificate
+  -- cannot change after the handshake, so it is decoded once and the
+  -- same Info is given each time. Before this was cached, every call
+  -- decoded the certificate's Subject Alternative Names and hashed its
+  -- key afresh, a cost a client could raise with a large certificate.
+  local failures: mut {string} = {}
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = asking({ ca = TlsFixture.read("client-ca.pem"), required = false }),
+    on_error = function(_: string) end,
+    serve = function(conn: Net.Conn)
+      local done, why = conn:handshake()
+      if not done then
+        failures[#failures + 1] = why
+        return
+      end
+      local first = conn:tls()
+      local second = conn:tls()
+      local same = first ~= nil and second ~= nil and rawequal(first, second)
+      local _, _ = conn:write(if same then "same\n" else "diff\n" end)
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ok, trouble: boolean, any = pcall(function()
+        local said = answer(assert(Array.at(addresses, 1).port), presenting(CLIENT))
+        assert(said == "same\n", said)
+      end)
+      server:stop()
+      assert(ok, tostring(trouble))
+    end,
+  })
+  assert(#failures == 0, table.concat(failures, "; "))
+end
+
+local function test_a_tls_call_before_the_handshake_does_not_mask_the_client()
+  -- A server may call conn:tls() before the handshake a read completes.
+  -- That early call settles no peer yet; it must not be kept, or the
+  -- client's certificate would stay hidden from every later call. With a
+  -- timeout set the accept path defers the handshake into this callback.
+  local failures: mut {string} = {}
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = asking({ ca = TlsFixture.read("client-ca.pem"), required = false }),
+    timeout_ns = Clock.seconds(5),
+    on_error = function(_: string) end,
+    serve = function(conn: Net.Conn)
+      local early = conn:tls()
+      local early_peer = if early ~= nil then early.peer else nil end
+      local done, why = conn:handshake()
+      if not done then
+        failures[#failures + 1] = why
+        return
+      end
+      local info = conn:tls()
+      local peer = if info ~= nil then info.peer else nil end
+      local subject = if peer ~= nil then peer.subject else "none" end
+      local _, _ = conn:write((if early_peer == nil then "early-none " else "early-peer " end) .. subject .. "\n")
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ok, trouble: boolean, any = pcall(function()
+        local said = answer(assert(Array.at(addresses, 1).port), presenting(CLIENT))
+        assert(said == "early-none CN=cosmic test client\n", said)
+      end)
+      server:stop()
+      assert(ok, tostring(trouble))
+    end,
+  })
+  assert(#failures == 0, table.concat(failures, "; "))
 end

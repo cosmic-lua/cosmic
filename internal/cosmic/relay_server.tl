@@ -1040,7 +1040,7 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
       if log ~= nil then
         log(clean)
       else
-        local _, _ = logger:complain(clean)
+        logger:complain(clean)
       end
     end,
     stopping = false, pending = 0, open = 0, accepted = 0, refused = 0, next_id = 0, live = {}, tasks = {}, acceptors = {}, lookups = {},

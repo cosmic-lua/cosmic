@@ -1057,6 +1057,218 @@ local function test_one_declaration_is_one_answer_and_two_spelled_alike_are_told
     "return RunDb")), {})
 end
 
+--- A declaration a module keeps to itself is linked by its last names from its own file alone, so one new in a file makes
+--- no other file's link ambiguous; from elsewhere it is linked in full. A file's own declaration is meant before another
+--- module's of the same last names.
+local function test_a_private_declaration_is_linked_by_its_last_names_from_its_own_file_alone(dir: string)
+  local db = fixture.database(dir, {
+    ["lib/words.tl"] = lines(
+      "--- Words.",
+      "local record words",
+      "  --- What is declared.",
+      "  record Declared",
+      "    --- Its names.",
+      "    names: integer",
+      "  end",
+      "end",
+      "return words"),
+    ["lib/more.tl"] = lines(
+      "--- More.",
+      "local record more",
+      "  --- What is declared.",
+      "  record Said",
+      "    --- Its names.",
+      "    names: integer",
+      "  end",
+      "  --- What is declared here.",
+      "  record Twice",
+      "    --- Its names.",
+      "    names: integer",
+      "  end",
+      "end",
+      "return more"),
+    ["lib/store.tl"] = lines(
+      "--- Stores.",
+      "local record store",
+      "  --- What is declared here.",
+      "  record Twice",
+      "    --- Its names.",
+      "    names: integer",
+      "  end",
+      "end",
+      "--- Kept here.",
+      "local record Declared",
+      "  --- Its names.",
+      "  names: integer",
+      "  --- One inside.",
+      "  record Inner",
+      "    --- Its depth.",
+      "    depth: integer",
+      "  end",
+      "end",
+      "local d: Declared = { names = 1 }",
+      "assert(d.names == 1)",
+      "--- A box, handed out.",
+      "local class Box",
+      "  size: integer",
+      "  --- Grows it.",
+      "  function grow(self): integer",
+      "    return self.size + 1",
+      "  end",
+      "end",
+      "--- A box.",
+      "function store.box(): Box",
+      "  return Box{ size = 1 }",
+      "end",
+      "return store"),
+  })
+  local context = links.context(dir, function(): Doc.View?, string
+    return docs.view({ db })
+  end, function(): string? return nil end)
+  -- [`Declared.names`] names the one handed out; a private one is refused with the spelling that links it.
+  same(checked(context, dir .. "/a.md", "markdown", lines(
+    "[`Declared.names`] [`lib.store.Declared.names`] [`lib.store.Declared.Inner.depth`]",
+    "[`Inner.depth`]",
+    "[`Twice.names`]")), {
+      dir .. "/a.md:2: link: Inner.depth does not resolve (only a declaration that its module keeps to itself has that " ..
+        "name; write it in full: lib.store.Declared.Inner.depth)",
+      dir .. "/a.md:3: link: Twice.names does not resolve (it names 2: lib.more.Twice.names, lib.store.Twice.names; " ..
+        "link the one meant in full)",
+    })
+  same(checked(context, dir .. "/lib/store.tl", "teal", lines(
+    "-- [`Inner.depth`] and [`Twice.names`].",
+    "return {}")), {})
+  -- A method of a class handed out is no private name, though its row of docs is not marked exported.
+  same(checked(context, dir .. "/a.md", "markdown", "[`Box:grow`]\n"), {})
+end
+
+--- What `[`target`]` in the file `from` (a.md by default) names among `files`, or the failure.
+local function meant_in(dir: string, files: {string: string}, target: string, from?: string): string
+  local db = fixture.database(dir, files)
+  local resolver = link_resolve.resolver(links.context(dir, function(): Doc.View?, string
+    return docs.view({ db })
+  end, function(): string? return nil end))
+  local found, why = link_resolve.resolve(resolver, dir .. "/" .. (from or "a.md"), target, function(): link_text.Declared
+    return { names = {}, aliases = {} }
+  end, false)
+  return if found ~= nil then found.module .. ": " .. found.symbol else why end
+end
+
+--- A private declaration new in one file changes no link of another: neither where it holds an alias of the same names
+--- as the one the link goes through, nor where its module's name and its own spell the link's in full, nor where it alone
+--- has the name of an alias's member.
+local function test_a_new_private_declaration_changes_no_link_of_another_file(dir: string)
+  local base = lines(
+    "--- Bases.",
+    "local record base",
+    "  --- A handle.",
+    "  record Handle",
+    "    --- Closes it.",
+    "    close: function()",
+    "  end",
+    "end",
+    "return base")
+  local api = lines(
+    "--- Api.",
+    "local base = require(\"lib.base\")",
+    "local record api",
+    "  --- What it hands out.",
+    "  record Api",
+    "    --- Its handle.",
+    "    type Handle = base.Handle",
+    "  end",
+    "end",
+    "return api")
+  local config = lines(
+    "--- Config.",
+    "local record config",
+    "  --- Options.",
+    "  record Opts",
+    "    --- How wide.",
+    "    width: integer",
+    "  end",
+    "end",
+    "return config")
+  local before: {string: string} = { ["lib/base.tl"] = base, ["lib/api.tl"] = api, ["lib/config.tl"] = config }
+  local after: mut {string: string} = {}
+  for path, text in pairs(before) do
+    after[path] = text
+  end
+  after["lib/late.tl"] = lines(
+    "--- Late.",
+    "local base = require(\"lib.base\")",
+    "local record late",
+    "end",
+    "--- Kept here.",
+    "local record Api",
+    "  --- Its handle.",
+    "  type Handle = base.Handle",
+    "end",
+    "local a: Api = {}",
+    "assert(a ~= nil)",
+    "return late")
+  after["config.tl"] = lines(
+    "--- A config at the root.",
+    "local record config",
+    "end",
+    "--- Kept here.",
+    "local record Opts",
+    "  --- How wide.",
+    "  width: integer",
+    "  --- How high.",
+    "  height: integer",
+    "end",
+    "local o: Opts = { width = 1, height = 1 }",
+    "assert(o.width == 1)",
+    "return config")
+  after["lib/shadow.tl"] = lines(
+    "--- Shadows.",
+    "local record shadow",
+    "end",
+    "--- Kept here.",
+    "local record Api",
+    "  --- Its handle.",
+    "  record Handle",
+    "    --- Whether it is closed.",
+    "    close: boolean",
+    "  end",
+    "end",
+    "local h: Api.Handle = { close = true }",
+    "assert(h.close)",
+    "return shadow")
+  assert(Fs.mkdirs(dir .. "/before") and Fs.mkdirs(dir .. "/after"))
+  for _, target in ipairs({ "Api.Handle.close", "config.Opts.width" }) do
+    local was = meant_in(dir .. "/before", before, target)
+    assert(was:sub(1, 4) == "lib.", target .. ": " .. was)
+    local now = meant_in(dir .. "/after", after, target)
+    assert(now == was, target .. " named " .. was .. ", and now: " .. now)
+  end
+  -- In the file that declares what the aliases stand for too, whose own neither alias is.
+  local at_base = meant_in(dir .. "/after", after, "Api.Handle.close", "lib/base.tl")
+  assert(at_base == "lib.api: Api.Handle.close", at_base)
+  -- A file's own private alias is meant there, before another module's alias of its names, and with none beside it.
+  local own = meant_in(dir .. "/after", after, "Api.Handle.close", "lib/late.tl")
+  assert(own == "lib.late: Api.Handle.close", own)
+  after["lib/api.tl"], after["lib/shadow.tl"] = nil, nil
+  local alone = meant_in(dir .. "/after", after, "Api.Handle.close", "lib/late.tl")
+  assert(alone == "lib.late: Api.Handle.close", alone)
+  -- Where nothing handed out has the name, the private one is linked in full.
+  local private = meant_in(dir .. "/after", after, "config.Opts.height")
+  assert(private == "config: Opts.height", private)
+end
+
+--- What a kept verdict heard of a name moves when the module comes to hand it out, or stops to.
+local function test_an_answer_says_whether_a_symbol_is_private(dir: string)
+  local function said(private: boolean): string
+    local context = link_resolve.on_disk(dir, function(_: string): {link_resolve.Symbol}?, string
+      return { { module = "m", symbol = "A.b", private = private } }, ""
+    end, function(_: string, _: string): {link_resolve.Symbol}?, string return {}, "" end,
+      function(): string? return nil end)
+    return link_resolve.answer(link_resolve.resolver(context), "s", "A.b")
+  end
+  assert(said(true) ~= said(false), said(true))
+end
+
 --- A member a type takes from another module's, through the name its
 --- own module binds that module to (`B`, no spelling of `cosmic.base`),
 --- resolves, by alias and by base, and so do a type nested in it and a

@@ -1,4 +1,5 @@
 local Clock = require("cosmic.clock")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Sqlite = require("cosmic.sqlite")
@@ -74,9 +75,9 @@ local function complaints(run: function(): string): string, string
   local said: {string} = {}
   local log = logger.log
   local complain = log.complain
-  log.complain = function(_: Log.Logger, line: string): boolean, string
+  log.complain = function(_: Log.Logger, line: string): Failure?
     table.insert(said, line) -- checked: overload_none
-    return true, ""
+    return nil
   end
   local ran, answer = pcall(run)
   log.complain = complain

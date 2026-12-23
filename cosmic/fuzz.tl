@@ -174,6 +174,10 @@ local record Fuzz
     int: function(Source, min: integer, max: integer): integer
   end
 
+  --- What a property that did not hold says of why, for a person to read. It is a verdict on the input, not the
+  --- failure of a call, so it is words and no [`cosmic.failure`].
+  type Reason = string
+
   --- One property to fuzz.
   record Property
     --- Names the property in every report and in its kept input's file.
@@ -183,7 +187,7 @@ local record Fuzz
     gen: function(Source): string
     --- True when the property holds for `input`, or false and what
     --- failed. A raise fails it the same way.
-    check: function(input: string): boolean, string
+    check: function(input: string): boolean, Reason
     --- The directory the input under test is kept in: a test's own
     --- temporary directory. Nothing is kept without one.
     dir?: string
@@ -987,8 +991,8 @@ end
 --- @param p Property The property; its generator is not used
 --- @param input string The input to check
 --- @return boolean True when the property held
---- @return string What failed, when it did not
-function Fuzz.replay(p: Fuzz.Property, input: string): boolean, string
+--- @return Reason What failed, when it did not
+function Fuzz.replay(p: Fuzz.Property, input: string): boolean, Fuzz.Reason
   return attempt(p.check, input, p.budget or DEFAULT_BUDGET)
 end
 
