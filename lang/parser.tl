@@ -293,13 +293,11 @@ local function report(code: Parser.Code, index: integer, msg: string, fix?: stri
     return
   end
   S.reported[index] = code
-  local place: Parser.Place = nil -- checked: nil_not_allowed
-  if other ~= nil then
-    place = { y = S.ys[other], x = Lexer.x(S.tokens, other), offset = S.tokens.offset[other], length = #S.texts[other] } -- checked: index_may_be_nil*2, nil_not_allowed
-  end
+  local place = Lexer.place(S.tokens, at)
   table.insert(S.errors, {
-    filename = S.name, code = code, msg = msg, fix = fix or SyntaxCodes.fix(code), y = S.ys[at], x = Lexer.x(S.tokens, at), offset = S.tokens.offset[at], -- checked: index_may_be_nil*2
-    length = #S.texts[at], other = place, -- checked: nil_not_allowed
+    filename = S.name, code = code, msg = msg, fix = fix or SyntaxCodes.fix(code),
+    y = place.y, x = place.x, offset = place.offset, length = place.length,
+    other = if other ~= nil then Lexer.place(S.tokens, other) else nil end,
   })
 end
 
