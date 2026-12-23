@@ -137,7 +137,7 @@ end
 --- names the variable; it does not where that is unset or empty.
 local function test_no_tool_names_the_build_home_that_moved_it(tmp: string)
   local root, bootstrap = checkout(tmp)
-  local note = "/o/bin/cosmic (COSMIC_BUILD_HOME, which is set, moves this checkout's build directory there)"
+  local note = "/o/bin/cosmic (under COSMIC_BUILD_HOME; unset it to use this checkout's default build directory)"
   local refused = run(tmp, root, bootstrap, root, { "test" },
     { COSMIC_AUTO_BOOT = "0", COSMIC_BUILD_HOME = tmp .. "/builds" })
   assert(refused.code == 3 and tostring(refused.stderr):find(note .. ", and", 1, true), tostring(refused.stderr))

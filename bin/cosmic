@@ -103,10 +103,10 @@ if [ -z "$record" ] || ! kept_output; then
 fi
 tool=$output/bin/cosmic
 if [ ! -x "$tool" ]; then
-  # Set for another project's sake, COSMIC_BUILD_HOME moves this checkout's
-  # own build directory too, away from a tool built before.
+  # COSMIC_BUILD_HOME moves this checkout's build directory too, so a tool
+  # built without it is not found.
   moved=
-  [ -z "${COSMIC_BUILD_HOME:-}" ] || moved=" (COSMIC_BUILD_HOME, which is set, moves this checkout's build directory there)"
+  [ -z "${COSMIC_BUILD_HOME:-}" ] || moved=" (under COSMIC_BUILD_HOME; unset it to use this checkout's default build directory)"
   if [ "${COSMIC_AUTO_BOOT:-}" = 0 ]; then
     printf 'bin/cosmic: no tool at %s%s, and COSMIC_AUTO_BOOT=0 refuses to boot; run %s/bin/zig build boot\n' \
       "$tool" "$moved" "$root" >&2
