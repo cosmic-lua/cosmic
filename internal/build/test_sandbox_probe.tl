@@ -90,13 +90,15 @@ local function least_policy(program: string, scratch: string,
   return { ...policy, setup = { tmp = (policy.setup or {}).tmp, set_env = environment } }
 end
 
---- The words by which a failure names what a host may lack of a sandbox: a
---- user namespace (ENOSPC, EPERM, EACCES, EINVAL), a syscall (ENOSYS), or
---- the parts of a policy's start that need them.
+--- The words by which a failure names a part of a sandbox that a host may
+--- lack or refuse, or the errno of a refused permission. A step of the
+--- start is named (core/sandbox_root.c's `staged_message`). Any other
+--- EINVAL or ENOSPC is a defect, that of a filter or a root that could not
+--- be built too: it may be one of cosmic's own, and no word tells it from
+--- a host whose root is one pivot_root(2) refuses to leave (an initramfs).
 local host_limits <const>: {string} = {
-  "No space left on device", "Operation not permitted", "Permission denied",
-  "Invalid argument", "Function not implemented", "not implemented", "Landlock",
-  "seccomp", "namespace", "own /proc",
+  "Operation not permitted", "Permission denied", "not implemented", "Landlock is not available", "Landlock ABI",
+  "network namespace was refused", "own /proc was refused", "this user namespace maps no ", "an idmapped mount of ",
 }
 
 --- Whether `trouble` names a limit of the host rather than a defect.
@@ -105,6 +107,26 @@ local function host_limit(trouble: string): boolean
     if trouble:find(word, 1, true) then return true end
   end
   return false
+end
+
+--- What a start refused with `trouble` says of this host.
+--- @param trouble the start's failure
+--- @param seccomp whether this host holds a child to a filter, and why
+--- not ([`confine.seccomp_available`]), asked of a bare EINVAL alone, which
+--- a kernel built without filters fails a start with
+--- @return the failure, `broken` where it is no limit of the host
+function test_sandbox_probe.refused(trouble: string,
+                                    seccomp: function(): boolean, string): test_sandbox_probe.Answer
+  if host_limit(trouble) then
+    return { ok = false, why = test_sandbox.refusal(trouble), broken = false }
+  end
+  if trouble:find("start: Invalid argument", 1, true) ~= nil then
+    local filters, why = seccomp()
+    if not filters then
+      return { ok = false, why = "this host holds no child to a seccomp filter (" .. why .. ")", broken = false }
+    end
+  end
+  return { ok = false, why = trouble, broken = true }
 end
 
 --- Runs `argv`, this program started again with `fds`, under `policy`,
@@ -124,7 +146,7 @@ local function ran_under(argv: {string}, fds: {integer:integer | string},
   local handle, trouble = Child.start(argv, { timeout_ns = Child.FOREVER, policy = policy, fds = given, cwd = "/",
     stdin = "null", stdout = "capture", stderr = "stdout", process_group = false })
   if handle == nil then
-    return { ok = false, why = test_sandbox.refusal(tostring(trouble)), broken = not host_limit(tostring(trouble)) }
+    return test_sandbox_probe.refused(tostring(trouble), confine.seccomp_available)
   end
   -- Past the bound, `wait` ends it, and its pid namespace with it;
   -- `close` makes sure of it if the wait failed.

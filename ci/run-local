@@ -1,7 +1,8 @@
 #!/bin/sh
 # Run the host CI phases against a private snapshot of this checkout.
 # With no arguments, build a fresh candidate and run every phase;
-# named phases reuse the last candidate with a fresh copy of ci/.
+# `build` and `boot` make a fresh one too, and any other named phase
+# reuses the last candidate with a fresh copy of ci/.
 # The pinned tool runs the standalone entry; the checkout's own tool, in
 # the build directory internal/build/paths.tl names, remains the phase driver.
 # Root must drop to a nonzero account.

@@ -350,12 +350,12 @@ local function session_on(replies: {string}, context?: integer, tools?: {Tools.T
     Agent.Session, {{string: Json.Value}}, {string}
   local sent: mut {{string: Json.Value}} = {}
   local shown: mut {string} = {}
-  -- The context is asked for once a session.
-  local asked = 0
+  -- The context is asked for once a session, and again after a refusal that does not name it.
+  local asked, unnamed = 0, false
   local function send(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     if url == "https://or.test/models/x/y/endpoints" then
       asked = asked + 1
-      assert(asked == 1 and opts.method == "GET" and assert(opts.headers)["authorization"] == "Bearer k")
+      assert((asked == 1 or unnamed) and opts.method == "GET" and assert(opts.headers)["authorization"] == "Bearer k")
       if context == nil then
         return { status = 404, headers = {}, body = Stream.from_string("{}") }
       end
@@ -369,6 +369,9 @@ local function session_on(replies: {string}, context?: integer, tools?: {Tools.T
     if reply == nil then return nil, Failure.new("no more replies") end
     local status = reply:match("^(%d%d%d) ")
     if status ~= nil then
+      if has(reply, "past the maximum context length") or has(reply, "length is exceeded") then
+        unnamed = true
+      end
       return { status = math.tointeger(tonumber(status))!, headers = {}, body = Stream.from_string(reply:sub(5)) }
     end
     return { status = 200, headers = {}, body = Stream.from_string(reply) }
@@ -720,6 +723,82 @@ local function test_a_model_that_takes_less_than_is_said_is_summed_up_once_it_re
     '400 {"error":{"message":"max_tokens is too large: 32000. This model supports at most 16384 completion tokens"}}' },
     128000)
   assert(most:prompt("first question") and not most:prompt("second question") and #most_sent == 2)
+end
+
+local function test_a_refusal_as_too_long_lowers_the_next_max_tokens()
+  -- What the model takes is not known, and the refusal does not say.
+  local s, sent = session_on({}, nil, nil, nil, strict(16000, 0, "done"))
+  local ok, why = s:prompt("hello")
+  assert(ok, why)
+  assert(sent[1]!["max_tokens"] == 32000)
+  for i = 2, #sent do
+    assert(Json.integer_of(sent[i]!["max_tokens"])! < Json.integer_of(sent[i - 1]!["max_tokens"])!)
+  end
+  -- That was a guess, for the turn alone: the next finds out anew.
+  assert(s:prompt("again") and #sent == 4 and sent[3]!["max_tokens"] == 32000 and not s.refused)
+  -- One that the refusal names is taken at its word.
+  for _, said in ipairs({ "This endpoint's maximum context length is 16,000 tokens. However, you requested 32010 tokens",
+      "prompt is too long: 32010 tokens > 16000 maximum",
+      "input length and `max_tokens` exceed context limit: 10 + 32000 > 16000",
+      "the request exceeds the available context size (16000 tokens)", "it has a context window of 16000",
+      "The prompt is too long: 32010, model maximum context length: 16000",
+      "`inputs` tokens + `max_new_tokens` must be <= 16000. Given: 10 `inputs` tokens" }) do
+    local named, named_sent = session_on({ "400 " .. assert(Json.encode({ error = { message = said } })),
+      streamed_text("done", 10), streamed_text("done", 10) })
+    local named_ok, named_why = named:prompt("hello")
+    assert(named_ok, said .. ": " .. named_why)
+    assert(named.context == 16000 and #named_sent == 2 and named_sent[2]!["max_tokens"] == 4000, said)
+    -- It holds in the next turn too.
+    assert(named:prompt("again") and #named_sent == 3 and named_sent[3]!["max_tokens"] == 4000, said)
+  end
+end
+
+local function test_a_refusal_whose_number_is_no_context_is_not_believed()
+  for _, said in ipairs({ "maximum context length of 20k tokens", "a context window of 1M tokens", "context length is 12" }) do
+    local s = session_on({ '400 {"error":{"message":"' .. said .. '"}}', streamed_text("done", 10) })
+    assert(s:prompt("hello"))
+    assert(s.context! > 15000, said)
+  end
+end
+
+local function test_what_is_guessed_of_a_server_that_refuses_all_is_gone_the_next_turn()
+  local down = true
+  local s, sent = session_on({}, 200000, { agent_fixture.SAY }, agent_fixture.history(200, 1200),
+    function(_: {string: Json.Value}): string
+      if down then return '400 {"error":{"message":"the context length is exceeded"}}' end
+      return streamed_text("done", 20000)
+    end)
+  assert(not s:prompt("hello") and #sent < 15, tostring(#sent))
+  assert(s.context! >= 4000)
+  down = false
+  local before = #sent
+  local ok, why = s:prompt("go on")
+  assert(ok, why)
+  assert(s.context == 200000 and #sent <= before + 3, tostring(#sent - before))
+  -- A limit of the reply alone is no context.
+  local most = session_on({ '400 {"error":{"message":"`max_new_tokens` must be <= 4096"}}' }, 200000)
+  assert(not most:prompt("hello") and most.context == 200000)
+end
+
+local function test_a_turn_asks_for_a_shorter_reply_a_few_times_at_most()
+  -- Each refusal names a little less.
+  local takes = 60000
+  local s, sent = session_on({}, nil, nil, nil, function(_: {string: Json.Value}): string
+    takes = takes - 40
+    return '400 {"error":{"message":"maximum context length is ' .. tostring(takes) .. ' tokens"}}'
+  end)
+  assert(not s:prompt("hello") and #sent == 4, tostring(#sent))
+end
+
+local function test_a_refused_summary_asks_for_fewer_tokens_the_next_time()
+  -- The API says 40000 tokens, and the server that replies takes 28000: a step of 21000 leaves a summary of it 7000.
+  local s, sent = session_on({}, 40000, nil, { { role = "user", content = string.rep("word", 21000) },
+    { role = "assistant", content = "read" } }, strict(28000, 0, "done"))
+  local ok, why = s:prompt("go on")
+  assert(ok, why)
+  local first, second = Json.integer_of(sent[1]!["max_tokens"])!, Json.integer_of(sent[2]!["max_tokens"])!
+  assert(has(messages_sent(sent, 1), "replaced by your summary") and has(messages_sent(sent, 2), "replaced by your summary"))
+  assert(second < first, tostring(first) .. " " .. tostring(second))
 end
 
 --- Each prompt of `cosmic agent ask --continue` is a process of its own, and its summary may spend the budget.

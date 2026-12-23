@@ -48,10 +48,12 @@
 --- ([`Seatbelt.compile`]); the module that writes it, [`cosmic.sandbox.seatbelt`],
 --- is required by its own name.
 
+local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local interpreter = require("internal.cosmic.interpreter")
 local Proc = require("cosmic.proc")
+local Rand = require("cosmic.rand")
 local rules = require("cosmic.sandbox.policy")
 local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Store = require("cosmic.store")
@@ -161,21 +163,6 @@ local record Sandbox
     --- env), the line's words, the script as given. Nil for the shim
     --- itself, whose argv is kept.
     argv?: {string}
-  end
-
-  --- What finds every process one run's policies hold on macOS, where no
-  --- process group, session or namespace holds them all
-  --- ([`Sandbox.mark`]): a directory of two files, `marked`, which each
-  --- policy grants (`grant`), and `unmarked`, which none does.
-  record Mark
-    --- The directory, by its real name; [`Sandbox.unmark`] removes it.
-    dir: string
-    --- The file each of the run's policies grants, read only.
-    marked: string
-    --- The file beside it no policy grants.
-    unmarked: string
-    --- The grant of `marked` to add to each of the run's policies.
-    grant: Path
   end
 
   --- What [`Sandbox.restrict`] takes beside the policy.
@@ -380,7 +367,7 @@ end
 --- they came in; each path is cleaned first ("a//b/./c/" is "a/b/c"; a
 --- ".." is refused, since cleaning it could name another directory than
 --- the kernel does after a link). Lists are unions, each member once, sorted; `tmp`
---- holds if any policy has it; a limit, `user` and `group` are the one
+--- holds if any policy has it; a limit, `user`, `group` and `mark` are the one
 --- value given, and two different values for one are refused, as two different
 --- values for one `set_env` name are (without saying them: they may be
 --- secrets). Two different `database`s are refused too. A name
@@ -412,7 +399,7 @@ end
 --- where each layer has it, and `whole` where any does; a limit is the
 --- lowest given. What is not a
 --- right, which the start sets up, joins as a union joins it: `set_env`,
---- and one `user`, `group` and `database`, refused where layers
+--- and one `user`, `group`, `database` and `mark`, refused where layers
 --- disagree. A grant with `from` meets only a grant of its own path and
 --- source. Nil and a Failure for no layer, or one [`Sandbox.union`] refuses.
 ---
@@ -885,15 +872,24 @@ end
 --- nil where `env` names SDKROOT already or neither is there.
 ---
 --- A start under a policy starts the tool with that SDKROOT, argv as
---- given, as the shim cannot run under one ([`Sandbox.loaders`]). The
---- start grants the tool alone: what else of the developer directory it
---- reads (git's libexec, python3's framework, clang's SDK) is the
---- policy's to grant. A script whose `#!` line names a shim, or names
+--- given, as the shim needs more than a start grants
+--- ([`Sandbox.loaders`]). The start grants the tool alone: what else of
+--- the developer directory it reads (git's libexec, python3's framework,
+--- clang's SDK) is the policy's to grant. A script whose `#!` line names a shim, or names
 --- /usr/bin/env and a name it finds a shim for, starts that shim's tool
 --- with the script ([`XcrunStart`]'s `argv`), where env searches an
 --- absolute PATH. xcrun itself, TOOLCHAINS, env with flags (`-S`) or
---- with words after the name, and a shim the tool runs in turn are not
---- followed.
+--- with words after the name are not followed.
+---
+--- A shim that the program runs in turn (git of a shell, cc of make) runs
+--- as itself. It does under the "system" and "programs" profiles, `fork`,
+--- the policy's `tmp`, and `rx` to all that the developer directory is
+--- part of: /Library/Developer/CommandLineTools, or the whole Xcode .app
+--- (xcodebuild loads frameworks beside its Developer directory) with `r`
+--- to /Library/Preferences/com.apple.dt.Xcode.plist, which says that the
+--- license was agreed to. Without `tmp`, cc has no directory for its
+--- temporary files and fails, and each shim of an Xcode runs xcodebuild
+--- again to find its tool, which takes seconds.
 ---
 ---     print(Sandbox.xcrun_start("/bin/sh")) -- nil
 function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}): Sandbox.XcrunStart?
@@ -950,8 +946,8 @@ end
 --- names does not exist. On macOS /bin/sh is followed by the shell it
 --- runs, the one /private/var/select/sh names, and an xcrun shim of
 --- /usr/bin (git, python3, make, ...) fails, naming the tool to start
---- instead where one is found, as no grant of the files a start reads
---- lets it run ([`Sandbox.xcrun_start`] names what a policy start runs
+--- instead where one is found, as the files a start reads are not all
+--- it needs ([`Sandbox.xcrun_start`] names what a policy start runs
 --- in its place). The developer directory is `env`'s DEVELOPER_DIR, the
 --- environment the program will run in, where it gives one.
 ---
@@ -1241,7 +1237,7 @@ local function held_by_seatbelt(policy: Sandbox.Policy, kept: {integer}): (true)
     grants[#grants + 1] = grant
   end
   local held: Sandbox.Policy = { grants = grants,
-    limits = policy.limits, setup = { user = setup.user, group = setup.group } }
+    limits = policy.limits, setup = { user = setup.user, group = setup.group, mark = setup.mark } }
   local options, resolve_trouble = seatbelt_resolve(held)
   if options == nil then return denied(tostring(resolve_trouble)) end
   local profile, compile_trouble = seatbelt_compile(held, options)
@@ -1526,54 +1522,44 @@ function Sandbox.in_pool(uid_map: string, gid_map: string, id: integer): boolean
   return first ~= nil and id >= first and id < first + USER_POOL
 end
 
---- A new [`Mark`] in a fresh directory below `parent`, which must be
---- there: the run adds `mark.grant` to each policy it starts a program
---- under, and [`Sandbox.end_marked`] ends every process those hold once
---- the run is over. On Linux a run's pid namespace ends them, so a mark
---- is for macOS, where a program that leaves its process group and
---- session (`setsid`, a double fork) outlives the run otherwise. No
---- policy of the run may grant `parent`, or `unmarked` with it, which
---- hides its processes from the mark.
+--- A new name that finds, on macOS, every process one run's policies
+--- hold: the run sets it as each policy's `setup.mark`, and
+--- [`Sandbox.end_marked`] ends all of them once the run is over. On Linux
+--- a run's pid namespace ends them, so a mark is for macOS, where a
+--- program that leaves its process group and session (`setsid`, a double
+--- fork) outlives the run otherwise. No grant hides a process from its
+--- mark. It is random, so no two runs share one; nil and a Failure where
+--- the system gives no random bytes.
 ---
----     local mark = assert(Sandbox.mark("/data/agent"))
----     -- ... each policy with mark.grant among its grants ...
+---     local mark = assert(Sandbox.mark())
+---     -- ... each policy with setup.mark = mark ...
 ---     local ended = assert(Sandbox.end_marked(mark))
----     Sandbox.unmark(mark)
-function Sandbox.mark(parent: string): (Sandbox.Mark) | (nil, Failure)
-  local made, _, errno = sys.mkdtemp(parent .. "/mark-XXXXXX")
-  if made == nil then return nil, Failure.system(errno, parent .. "/mark-XXXXXX") end
-  -- Seatbelt matches a path by its real name (macOS's /var is /private/var).
-  local dir, real_why = Fs.absolute(made)
-  if dir == nil then
-    local _, _ = Fs.remove_tree(made)
-    return nil, real_why
-  end
-  local marked, unmarked = dir .. "/marked", dir .. "/unmarked"
-  for _, path in ipairs({ marked, unmarked }) do
-    local wrote, why = Fs.write(path, "", 0x180)
-    if not wrote then
-      local _, _ = Fs.remove_tree(dir)
-      return nil, why
-    end
-  end
-  return { dir = dir, marked = marked, unmarked = unmarked, grant = { path = marked, letters = "r" } }
+function Sandbox.mark(): (string) | (nil, Failure)
+  local bytes, why = Rand.entropy(16)
+  if bytes == nil then return nil, Failure.within(why, "a mark") end
+  return "cosmic.mark." .. Codec.hex(bytes)
+end
+
+--- Whether `name` has the form of a name [`Sandbox.mark`] makes.
+---
+---     print(Sandbox.is_mark("com.apple.cfprefsd.agent")) -- false
+function Sandbox.is_mark(name: string): boolean
+  return rules.is_mark(name)
 end
 
 --- Ends every process `mark` finds, on macOS: each of this user's held by
---- a profile that lets it read `mark.marked` and not `mark.unmarked`, as
---- a policy with `mark.grant` does. All are stopped before any is killed,
---- so none starts another meanwhile, and the search is made again until
---- it finds none. How many it killed; nil and why where they cannot be
---- listed, and on any other system, whose sandboxes end with their run.
-function Sandbox.end_marked(mark: Sandbox.Mark): (integer) | (nil, Failure)
-  local ended, _, errno = raw.seatbelt_end_marked(mark.marked, mark.unmarked)
-  if ended == nil then return nil, Failure.system(errno, mark.dir) end
+--- a profile whose policy has it as `setup.mark`. All are stopped before
+--- any is killed, so none starts another meanwhile, and the search is made
+--- again until it finds none. How many it killed; nil and why where they
+--- cannot be listed, and on any other system, whose sandboxes end with
+--- their run. A name [`Sandbox.mark`] did not make is refused.
+function Sandbox.end_marked(mark: string): (integer) | (nil, Failure)
+  if not rules.is_mark(mark) then
+    return refuse(string.format("%q", mark) .. " is no name Sandbox.mark made")
+  end
+  local ended, _, errno = raw.seatbelt_end_marked(mark)
+  if ended == nil then return nil, Failure.system(errno, mark) end
   return ended
-end
-
---- Removes `mark`'s directory.
-function Sandbox.unmark(mark: Sandbox.Mark)
-  local _, _ = Fs.remove_tree(mark.dir)
 end
 
 --- Whether this host is macOS, which holds a sandboxed process by

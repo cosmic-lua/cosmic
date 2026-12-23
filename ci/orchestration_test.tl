@@ -420,8 +420,8 @@ local function test_a_failed_build_is_said_again_at_the_end(tmp: string)
   Fixture.contains(again.out, "error: the build broke")
   lacks(again.out, "compiling")
   lacks(again.out, "the tree does not build")
-  -- One whose tree the compiler refuses, which bin/zig exits 5 for, is named so: a train is taken apart by it.
-  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nexit 5\n", 493)
+  -- One whose tree the compiler refuses, which bin/zig exits 4 for, is named so: a train is taken apart by it.
+  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nexit 4\n", 493)
   local refused_temp = tmp .. "/refused-temp"
   assert(Fs.mkdirs(refused_temp))
   local refused = Fixture.call("refused", append(base, { "platform", "build" }), project, tmp .. "/logs",
@@ -499,7 +499,7 @@ exit "${ZIG_STATUS-9}"
   assert(assert(Fs.status(from .. "/named")).exists == false, "the build wrote the cache it copied")
   assert(Fs.write(from .. "/o/entry", "another"))
   assert(Fs.write(kept .. "/o/first", "left"))
-  build("second", "5")
+  build("second", "4")
   assert(not assert(Fs.status(unfinished)).exists, "a tree the compiler refuses was said to have failed the cache")
   assert(assert(Fs.read(kept .. "/o/entry")) == "compiled", "the kept cache was copied over")
   assert(assert(Fs.read(kept .. "/o/first")) == "left", "the first build's cache was not kept")
@@ -1387,8 +1387,8 @@ end
 
 --- ci.yml's platform legs on a full run, by name.
 local function full_run_legs(): {string: {string: string}}
-  local entries, why: {{string: string}}?, string = Shape.decode_into(Jobs.platform("full"), Shape.list(Shape.map(Shape.string)))
-  assert(entries ~= nil, why)
+  local entries, why = Shape.decode_into(Jobs.platform("full"), Shape.list(Shape.map(Shape.string)))
+  assert(entries ~= nil, tostring(why))
   local legs: mut {string: {string: string}} = {}
   for _, entry in ipairs(entries) do
     legs[assert(entry["name"])] = entry
@@ -2191,9 +2191,6 @@ end
 
 local type Orch = require("ci.orchestration")
 
---- A bound for a group that should end at once: only a hang reaches it.
-local lane_hang_guard = Clock.seconds(20)
-
 --- Groups of `/bin/sh` scripts for [`ci.orchestration.run_groups`], whose log
 --- goes to `sink` when it ends, with an `events` list of how each ended.
 local record LaneRig
@@ -2225,7 +2222,7 @@ local function lane_rig(tmp: string): LaneRig
       start = function(): Runner.Running
         events[#events + 1] = "start:" .. name
         return Runner.spawn(c, name, { argv = { "/bin/sh", "-c", script }, cwd = candidate,
-          output = out, error = err, timeout_ns = timeout_ns or lane_hang_guard })
+          output = out, error = err, timeout_ns = timeout_ns })
       end,
       finish = function(outcome: Runner.Outcome): integer
         events[#events + 1] = "finish:" .. name .. ":" .. outcome.status
@@ -2307,14 +2304,13 @@ local function gone(pid: integer): boolean
 end
 
 local function pid_of(path: string): integer
-  assert(Fixture.appears(path, lane_hang_guard), "the command never wrote " .. path)
   return assert(math.tointeger(tonumber((assert(Fs.read(path)):gsub("%s", "")))))
 end
 
---- A shell loop that waits for `path` to exist, for ten seconds at most: the event a group waits on, in place of a guess
---- at how long the other group takes.
+--- A shell loop that waits for `path` to exist: the event a group waits on, in place of a guess at how long the other
+--- group takes.
 local function wait_for(path: string): string
-  return "i=0; while [ ! -e " .. path .. " ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done"
+  return "while [ ! -e " .. path .. " ]; do sleep 0.01; done"
 end
 
 local function test_a_failing_group_stops_the_other_lane_and_starts_nothing_after(tmp: string)

@@ -548,6 +548,7 @@ local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
     local cases: {Case} = {
       { metadata = { token_endpoint = "http://auth.example.com/token" }, said = "is not https" },
       { metadata = { authorization_endpoint = "http://u@127.0.0.1/authorize" }, said = "has a user or a fragment" },
+      { metadata = { authorization_endpoint = "https://127.1/authorize" }, said = "no address in full" },
       { metadata = { token_endpoint = base .. "/token#f" }, said = "has a user or a fragment" },
       { metadata = { token_endpoint = 5 }, said = "names no authorization or token endpoint" },
     }
@@ -581,11 +582,19 @@ end
 local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
   local function never(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end
   local auth = McpOAuth.new("https://mcp.example.com/mcp", { client_id = "test-client", open = never })
-  for named, said in pairs({ ["http://127.0.0.1:1/x"] = "is on this machine, and the endpoint is not",
-      ["http://auth.example.com/x"] = "is not https" }) do
+  local here = "is on this machine, and the endpoint is not"
+  local short = "has a host that is no name"
+  for named, said in pairs({ ["http://127.0.0.1:1/x"] = here, ["https://localhost:1/x"] = here,
+      ["https://LOCALHOST.:1/x"] = here, ["https://app.localhost:1/x"] = here, ["https://0.0.0.0:1/x"] = here,
+      ["https://[::]:1/x"] = here, ["https://[::1]:1/x"] = here, ["https://[::ffff:0.0.0.0]:1/x"] = here,
+      ["https://127.1/x"] = short, ["https://2130706433/x"] = short, ["https://0x7f000001/x"] = short,
+      ["https://127.0.0.1./x"] = short, ["https://0/x"] = short,
+      ["http://localhost:1/x"] = "is not https", ["http://auth.example.com/x"] = "is not https" }) do
     local remedy, why = auth.challenged(401, 'Bearer resource_metadata="' .. named .. '"')
     assert(remedy == nil and why.message:find(said, 1, true) ~= nil, named .. ": " .. tostring(why))
   end
+  -- An endpoint named so is on this machine too, and may name it.
+  assert(McpOAuth.new("https://localhost:1/mcp", { client_id = "test-client", open = never }))
   local asked = 0
   local troubles = assert(HttpServer.serving({
     handle = function(_: HttpServer.Request): HttpServer.Reply

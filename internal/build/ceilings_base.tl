@@ -670,10 +670,19 @@ function CeilingsBase.inputs(root: string, env: {string:string}, source: Ceiling
   return table.concat(recorded.heard, "\n")
 end
 
+--- Whether `marker` names the code of one of the findings `said` tells, each as `... (code): fix`: a refusal of the build, as a
+--- breach of a contract, has a code that no marker holds.
+local function holds(said: string, marker: string): boolean
+  for code in said:gmatch("%(([%w_]+)%): ") do
+    if (" " .. marker .. " "):find("[ ,]" .. code .. "[ ,*]") ~= nil then return true end
+  end
+  return false
+end
+
 function CeilingsBase.lost_markers(root: string, refusal: {string}): {string}
   local out: mut {string} = {}
-  -- The lines each file has a finding on, the files in the order the refusal names them.
-  local found: mut {string: mut {integer: boolean}} = {}
+  -- What is told of each line of a file that has a finding, the files in the order the refusal names them.
+  local found: mut {string: mut {integer: string}} = {}
   local files: mut {string} = {}
   for _, told in ipairs(refusal) do
     -- An entry may hold several lines.
@@ -684,7 +693,7 @@ function CeilingsBase.lost_markers(root: string, refusal: {string}): {string}
         if found[file] == nil then files[#files + 1] = file end
         local on = found[file] or {}
         found[file] = on
-        on[at] = true
+        on[at] = (on[at] or "") .. line .. "\n"
       end
     end
   end
@@ -697,7 +706,7 @@ function CeilingsBase.lost_markers(root: string, refusal: {string}): {string}
     local before = if was ~= nil then was[name] else nil end
     if now ~= nil and before ~= nil and before ~= now then
       for _, lost in ipairs(Markers.lost(before, now, name)) do
-        if (found[name] or {})[lost.line] == true then
+        if holds((found[name] or {})[lost.line] or "", lost.marker) then
           local where = if lost.alone then "a line of its own above it" else "its end" end
           out[#out + 1] = name .. ":" .. tostring(lost.line) .. ": this line's finding was held at HEAD by `" .. lost.marker ..
             "` at " .. where .. ", which an edit took off: put it back, or follow the fix"

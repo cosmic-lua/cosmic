@@ -74,7 +74,7 @@ end
 
 local function main(argv: {string}): integer
   local given, trouble = Shape.decode_into(Fake.given() or "{}", GIVEN.spec)
-  if given == nil then return fail(trouble) end
+  if given == nil then return fail(tostring(trouble)) end
   local args = table.concat(argv, " ") .. "\n"
   if given.handed ~= nil then
     assert(Fs.write(given.handed, "[" .. (Env.get("COSMIC_REBUILD_LOCK_HANDED") or "") .. "]\n"))

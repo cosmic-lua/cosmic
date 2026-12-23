@@ -33,6 +33,13 @@ local function project(dir: string): string
       "mtime_ns INTEGER, ctime_ns INTEGER, ino INTEGER, dev INTEGER, sha256 TEXT) WITHOUT ROWID"))
   assert(db:run("INSERT INTO tool (path) VALUES ('lang/check.tl')"))
   assert(Fs.mkdirs(tmp .. "/proj/lang"))
+  -- And prose whose links it checked, and a script it read for TODOs alone.
+  assert(db:exec("CREATE TABLE linked (path TEXT PRIMARY KEY)"))
+  assert(db:exec("INSERT INTO linked (path) VALUES ('doc/design.md')"))
+  assert(db:exec("CREATE TABLE scanned (path TEXT PRIMARY KEY)"))
+  assert(db:exec("INSERT INTO scanned (path) VALUES ('scripts/run.sh')"))
+  assert(Fs.mkdirs(tmp .. "/proj/doc"))
+  assert(Fs.mkdirs(tmp .. "/proj/scripts"))
   assert(db:close())
   return tmp .. "/proj"
 end
@@ -62,6 +69,14 @@ end
 local function test_a_directory_of_the_tools_own_files_is_in_the_tree(tmp: string)
   local root = project(tmp)
   assert(rooted(root .. "/lang", nil) == root)
+end
+
+--- So is one where the build read only prose. One where it read a script alone is not: a checkout of its own, with
+--- its own `.git`, has such files too.
+local function test_a_directory_of_prose_alone_is_in_the_tree(tmp: string)
+  local root = project(tmp)
+  assert(rooted(root .. "/doc", nil) == root)
+  assert(rooted(root .. "/scripts", nil) == nil)
 end
 
 --- `o/build.db` alone is what a failed run leaves anywhere, so it makes

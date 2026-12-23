@@ -630,7 +630,8 @@ local function cosmic_json(verb: string, first: string, paths?: {string}): Host.
 end
 
 --- Every place under `paths` (all of the tree where none) that refers to `symbol`, as `cosmic uses` finds them: a
---- name as declared (`Money.format`) or by its last part (`format`), or a file (`doc/a.md`), which only links name.
+--- name as declared (`Money.format`) or by its last part (`format`), a module (`shop.money`), whose places are each
+--- `require` of it and link to it, or a file (`doc/a.md`), which only links name.
 --- It reads what the checker resolved, not text, so a word in prose or a field of the same name elsewhere is no
 --- use; a comment's link to it is. Each is a line of [`Shell.grep`]'s shape, the file's line as `text`. None where
 --- nothing refers to it; raises where `cosmic uses` fails. `uses` builds the tree first where no build has.

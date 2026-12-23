@@ -55,19 +55,19 @@ local class Scripted is Connection.Carrier
     return self:close()
   end
 
-  function shutdown(self, _: Stream.Shutdown): boolean, string
-    return true, ""
+  function shutdown(self, _: Stream.Shutdown): (true) | (nil, Failure)
+    return true
   end
 
   function set_timeout(self, _: integer?)
   end
 
-  function peer(self): Net.Address?, string
-    return nil, "a script has no peer"
+  function peer(self): (Net.Address) | (nil, Failure)
+    return nil, Failure.new("a script has no peer")
   end
 
-  function address(self): Net.Address?, string
-    return nil, "a script has no address"
+  function address(self): (Net.Address) | (nil, Failure)
+    return nil, Failure.new("a script has no address")
   end
 
   function peer_user(self): (integer) | (nil, Failure)
@@ -89,7 +89,7 @@ end
 
 --- A script of `replies` from the `first`.
 function Scripts.new(replies: {string}, first: integer): Script
-  return { replies = { table.unpack(replies, first) }, opened = 0, written = {} }
+  return { replies = { table.unpack(replies, math.max(first, 1)) }, opened = 0, written = {} }
 end
 
 --- The next connection of `script`; nil and why once every reply is taken.

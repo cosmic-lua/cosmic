@@ -189,7 +189,7 @@ local function digest_of(reader: Stream.Reader, algorithm: Algorithm, key: strin
   local copied, trouble = Stream.copy(reader, inner)
   if copied == nil then return nil, tostring(trouble) end
   local raw, finished = inner:digest()
-  if raw == nil then return nil, finished end
+  if raw == nil then return nil, tostring(finished) end
   return Codec.hex(raw), ""
 end
 

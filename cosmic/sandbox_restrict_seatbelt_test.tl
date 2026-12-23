@@ -230,6 +230,28 @@ local function test_another_process_is_not_seen_by_a_restricted_process(tmp: str
   assert(out:find("own=true nil", 1, true) ~= nil, out)
 end
 
+--- A process that restricts itself with a mark is found by it, as a
+--- program started under a policy is.
+local function test_a_mark_finds_a_process_that_restricted_itself()
+  local mark = assert(Sandbox.mark())
+  local chunk = PRELUDE .. string.format([[
+assert(Sandbox.restrict({ setup = { mark = %q } }))
+assert(require("cosmic.clock").sleep(60000000000))
+]], mark)
+  SeatbeltFixture.macos_only_chunk(chunk, "a process")
+  local started = Test.cosmic({ "-e", chunk }, { env = Test.environment(), stdout = "capture", stderr = "stdout",
+    timeout_ns = Clock.seconds(20) })
+  local child = assert(Child.start(started.argv, started.options))
+  local ended = 0
+  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
+  while ended == 0 and Clock.monotonic_ns() < deadline do
+    ended = assert(Sandbox.end_marked(mark))
+    if ended == 0 then assert(Clock.sleep(Clock.ms(20))) end
+  end
+  local result = assert(child:wait())
+  assert(ended > 0 and result.signal == sys.SIGKILL, tostring(ended) .. " ended: " .. (result.stdout or ""))
+end
+
 local function test_a_second_restriction_is_refused()
   local said = held_child([[
 do local ok, trouble = Sandbox.restrict({}); say("first", ok, if trouble == nil then "" else tostring(trouble) end) end

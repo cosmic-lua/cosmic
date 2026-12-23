@@ -69,7 +69,7 @@ end
 
 --- A report's hits come back as the text a row of hits writes. A text otherwise, out of order, with a run that could
 --- be joined to the one before it or a number with a leading zero, is one no worker writes, so no report, as is a
---- malformed item, a run longer than a chunk's instructions can be, and a line past the largest integer.
+--- malformed item, a run or runs of more lines than a report may name, and a line past the largest integer.
 local function test_a_reports_lines_come_back_as_a_row_spells_them()
   local back = assert(worker.decode(report_text({ ["internal.build.a"] = { [7] = true } },
     { ["internal.build.a"] = { [2] = true, [9] = true, [3] = true, [4] = true } })))
@@ -79,7 +79,7 @@ local function test_a_reports_lines_come_back_as_a_row_spells_them()
   assert(loaded.runs == "7" and loaded.largest == 7, loaded.runs)
   local hex = "696e7465726e616c2e6275696c642e62" -- "internal.build.b"
   local plain = worker.encode(passing({}))
-  local taken: {string:integer} = { ["0"] = 0, ["0,2"] = 2, ["0+1"] = 1, ["3+1,6"] = 6, ["1+16777215"] = 16777216,
+  local taken: {string:integer} = { ["0"] = 0, ["0,2"] = 2, ["0+1"] = 1, ["3+1,6"] = 6, ["1+1048575"] = 1048576,
     ["1,9223372036854775807"] = math.maxinteger }
   for spelled, largest in pairs(taken) do
     local read = assert(worker.decode(with_line(plain, "test-hit " .. hex .. " " .. spelled)), spelled)
@@ -87,7 +87,8 @@ local function test_a_reports_lines_come_back_as_a_row_spells_them()
     assert(lines.runs == spelled and lines.largest == largest, spelled .. ": " .. tostring(lines.largest))
   end
   for _, spelled in ipairs({ "9,3+1", "3,4", "0,1", "3+0", "3+1,5", "03+1", "3+01", "00", "3,3+1", "3,3",
-      "9223372036854775807+1", "9223372036854775808", "9223372036854775807,1", "1+16777216", "1+99999999999",
+      "9223372036854775807+1", "9223372036854775808", "9223372036854775807,1", "1+1048576", "1+99999999999",
+      "0+1048575,1048577+1048575", "0,2+1048575",
       "3-4", "2-1", "3+", "+3", "3,,4", "3,", ",3", "3++1", "3+1+1", "" }) do
     for _, tag in ipairs({ "test-hit ", "load-hit " }) do
       -- The second time a line is met it is no better known.
@@ -104,6 +105,22 @@ local function test_a_reports_lines_come_back_as_a_row_spells_them()
     local lines = assert((if tag == "test-hit " then last.test_hits else last.load_hits end)["internal.build.b"])
     assert(lines.runs == "5,9", lines.runs)
   end
+end
+
+--- The lines a report's hits name are bounded all together, over its modules, its load and its test: each line is a
+--- few bytes, and the runner spells out every one.
+local function test_a_report_that_names_more_lines_than_it_may_is_refused()
+  local plain = worker.encode(passing({}))
+  local half = " 1+524287"
+  local full = with_line(with_line(plain, "load-hit 61" .. half), "test-hit 62" .. half)
+  assert(worker.decode(full) ~= nil, "a report of as many lines as it may name was refused")
+  for _, tag in ipairs({ "test-hit", "load-hit" }) do
+    local report, why = worker.decode(with_line(full, tag .. " 63 7"))
+    assert(report == nil and why == "its hits name 1048577 lines, more than the 1048576 a report may", why)
+  end
+  -- Lines apart from those written together count as they do.
+  local apart, why = worker.decode(with_line(with_line(full, "asserted 1"), "test-hit 63 7"))
+  assert(apart == nil and why:find("its hits name 1048577 lines", 1, true) ~= nil, why)
 end
 
 --- The hits of a load reported again, the same lines of the same modules, are the one table the first report had
@@ -157,7 +174,7 @@ local function test_the_hits_of_a_load_reported_again_are_one_table()
   -- The line that is none is the one named, though its block is read as one.
   for _, tag in ipairs({ "load-hit", "test-hit" }) do
     local none, says = worker.decode((text:gsub("(\n" .. tag:gsub("%-", "%%-") .. " [^\n]*)", "%1\n" .. tag .. " zz 1", 1)))
-    assert(none == nil and says == "a malformed hit: " .. tag .. " zz 1", says)
+    assert(none == nil and says == "a malformed hit, or one of more than 1048576 lines: " .. tag .. " zz 1", says)
   end
 end
 

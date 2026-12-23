@@ -39,7 +39,7 @@ test narrowed a place, at a typed parameter, and at most returns and
 writes of a record's field. [`doc/testing.md`] has the limits. Of the
 open programs:
 
-- it fails the fixed field and the unpacked range.
+- it fails the fixed field.
 - it reports the comparator and both computed patterns, and fails
   nothing.
 - it misses the coroutine, because it does not check a parameter of the
@@ -112,63 +112,6 @@ cosmic static_field.tl
 nil
 ```
 
-### next reads the named fields of a record with an array part
-
-Todo `lang-next-of-a-record-with-an-array-part`. Such a record passes
-for the array `{T}`, and `next` gives an array's keys as integers. After
-the last element it gives the record's named fields. `pairs` refuses the
-record.
-
-```teal file=next_field.tl
-local record Row is {string}
-  size: integer
-end
-
-local row: Row = { "a", size = 5 }
-local key, value = next(row, 1)
-local index: integer? = key
-local text: string? = value
-print(type(index), type(text))
-```
-
-```sh
-cosmic next_field.tl
-```
-
-```output
-string	number
-```
-
-### table.unpack spreads nil for a range outside the array
-
-Todo `lang-unpack-with-a-range-may-give-nil`. One value of
-`table.unpack` is a `T?`. The values that it spreads into a `...: T` or
-an array literal are each a `T`, and a range that begins before the
-array or ends after it gives nil.
-
-```teal file=unpack_range.tl
-local function kinds(...: integer)
-  local given = { ... }
-  for i = 1, #given do
-    local n: integer = given[i]
-    print(type(n))
-  end
-end
-
-kinds(table.unpack({ 7, 8, 9 }, 0, 3))
-```
-
-```sh
-cosmic unpack_range.tl
-```
-
-```output
-nil
-number
-number
-number
-```
-
 ### a comparator of table.sort that shortens the array is given nil
 
 Todo `lang-sort-comparator-shortens-the-array`. `table.sort` reads
@@ -236,73 +179,6 @@ cosmic position_capture.tl
 
 ```output
 integer
-```
-
-### gsub calls a function with fewer strings than it takes
-
-Todo `lang-gsub-function-of-a-computed-pattern`. For a pattern that is
-computed, `string.gsub` accepts a function of up to three strings. It
-passes one for each capture, and the whole match where there is no
-capture.
-
-```teal file=gsub_captures.tl
-local function swap(text: string, pattern: string): string
-  local swapped = text:gsub(pattern, function(a: string, b: string): string
-    return type(b) .. a
-  end)
-  return swapped
-end
-
-print(swap("a", "."))
-```
-
-```sh
-cosmic gsub_captures.tl
-```
-
-```output
-nila
-```
-
-### the iterator of utf8.codes gives nil at the end
-
-Todo `lang-utf8-codes-iterator-end`. It is declared to return two
-integers. A `for` stops at the nil, but a program may call the iterator
-itself. `ipairs` and `pairs` declare the end.
-
-```teal file=utf8_codes.tl
-local step, text, start = utf8.codes("")
-local at: integer = step(text, start)
-print(type(at))
-```
-
-```sh
-cosmic utf8_codes.tl
-```
-
-```output
-nil
-```
-
-### the fields of a metatable are declared present
-
-Todo `lang-metatable-fields-may-be-nil`. `getmetatable` returns a record
-whose fields are all required, and a metatable holds few of them.
-
-```teal file=metatable.tl
-local meta = getmetatable("text")
-if meta ~= nil then
-  local name: string = meta.__name
-  print(type(name))
-end
-```
-
-```sh
-cosmic metatable.tl
-```
-
-```output
-nil
 ```
 
 ### the body of a coroutine is given no yielder
@@ -394,6 +270,204 @@ cosmic first_store_kind.tl
 
 ```output
 function
+```
+
+### table.unpack spreads nil for a range outside the array
+
+The values of `table.unpack` with a range are each a `T?`, but for a
+range that the checker can place within the array. So the array below,
+unpacked from 0, is refused where a `...: integer` takes it.
+
+```teal file=unpack_range.tl
+local function kinds(...: integer)
+  local given = { ... }
+  for i = 1, #given do
+    local n: integer = given[i]
+    print(type(n))
+  end
+end
+
+kinds(table.unpack({ 7, 8, 9 }, 0, 3))
+```
+
+```sh
+cosmic unpack_range.tl # exits 4
+```
+
+```output
+```
+
+```teal file=unpack_whole.tl
+local function kinds(...: integer)
+  local given = { ... }
+  for i = 1, #given do
+    local n: integer = given[i]
+    print(type(n))
+  end
+end
+
+kinds(table.unpack({ 7, 8, 9 }, 1))
+```
+
+```sh
+cosmic unpack_whole.tl
+```
+
+```output
+number
+number
+number
+```
+
+### next reads the named fields of a record with an array part
+
+`next` is declared for a map alone. An array, and a record with an array
+part, are refused. `ipairs` walks both.
+
+```teal file=next_field.tl
+local record Row is {string}
+  size: integer
+end
+
+local row: Row = { "a", size = 5 }
+local key, value = next(row, 1)
+local index: integer? = key
+local text: string? = value
+print(type(index), type(text))
+```
+
+```sh
+cosmic next_field.tl # exits 4
+```
+
+```output
+```
+
+```teal file=next_field_kind.tl
+local record Row is {string}
+  size: integer
+end
+
+local row: Row = { "a", size = 5 }
+for index, text in ipairs(row) do
+  print(type(index), type(text))
+end
+```
+
+```sh
+cosmic next_field_kind.tl
+```
+
+```output
+number	string
+```
+
+### gsub calls a function with fewer strings than it takes
+
+For a pattern that is computed, each string after the first that
+`string.gsub` passes to a function is a `string?`.
+
+```teal file=gsub_captures.tl
+local function swap(text: string, pattern: string): string
+  local swapped = text:gsub(pattern, function(a: string, b: string): string
+    return type(b) .. a
+  end)
+  return swapped
+end
+
+print(swap("a", "."))
+```
+
+```sh
+cosmic gsub_captures.tl # exits 4
+```
+
+```output
+```
+
+```teal file=gsub_captures_kind.tl
+local function swap(text: string, pattern: string): string
+  local swapped = text:gsub(pattern, function(a: string, b: string?): string
+    return type(b) .. a
+  end)
+  return swapped
+end
+
+print(swap("a", "."))
+```
+
+```sh
+cosmic gsub_captures_kind.tl
+```
+
+```output
+nila
+```
+
+### the iterator of utf8.codes gives nil at the end
+
+The iterator is declared to return two integers, or nil at the end.
+
+```teal file=utf8_codes.tl
+local step, text, start = utf8.codes("")
+local at: integer = step(text, start)
+print(type(at))
+```
+
+```sh
+cosmic utf8_codes.tl # exits 4
+```
+
+```output
+```
+
+```teal file=utf8_codes_kind.tl
+local step, text, start = utf8.codes("")
+local at: integer? = step(text, start)
+print(type(at))
+```
+
+```sh
+cosmic utf8_codes_kind.tl
+```
+
+```output
+nil
+```
+
+### the fields of a metatable are declared present
+
+Each field of the record that `getmetatable` returns may be nil.
+
+```teal file=metatable.tl
+local meta = getmetatable("text")
+if meta ~= nil then
+  local name: string = meta.__name
+  print(type(name))
+end
+```
+
+```sh
+cosmic metatable.tl # exits 4
+```
+
+```output
+```
+
+```teal file=metatable_kind.tl
+local meta = getmetatable("text")
+if meta ~= nil then
+  local name: string? = meta.__name
+  print(type(name))
+end
+```
+
+```sh
+cosmic metatable_kind.tl
+```
+
+```output
+nil
 ```
 
 [`doc/design.md`]: ../../design.md

@@ -28,12 +28,12 @@ local class Project
   cache: string
   env: mut {string:string}
 
-  --- What a run of the project's tests prints; `name` names the file it is kept in, and the run fails where
-  --- `fails` says so.
-  function run(self, name: string, fails?: boolean): string
+  --- What a run of the project's tests, or those of `file`, prints; `name` names the file it is kept in, and the run
+  --- fails where `fails` says so.
+  function run(self, name: string, fails?: boolean, file?: string): string
     local output = self.root .. "/../" .. name .. ".out"
     local fd = assert(Fs.open_write(output)):release()
-    local start = Test.cosmic({ "test", "--jobs", "1", "reads_test.tl" },
+    local start = Test.cosmic({ "test", "--jobs", "1", file or "reads_test.tl" },
       { timeout_ns = Child.FOREVER, cwd = self.root, env = self.env, stdout = fd, stderr = fd })
     local result = assert(Child.run(start.argv, start.options))
     assert(Fs.close(fd))
@@ -87,6 +87,12 @@ local function project_in(tmp: string, source: string): Project
   return { root = root, cache = cache, env = env }
 end
 
+--- The test that starts the program, which fails where the file at `flag` is there: no key holds that file.
+local function flagged_source(flag: string): string
+  return (reads_source:gsub("local function test_reads_the_program_file.*", ""):gsub("local Proc = [^\n]*\n", "")
+    :gsub("  local started", "  assert(not assert(Fs.status(\"" .. flag .. "\")).exists, \"flagged\")\n%0"))
+end
+
 local function test_a_test_stands_on_the_modules_it_read(tmp: string)
   local project = project_in(tmp, reads_source)
   local first = project:run("first")
@@ -106,6 +112,30 @@ local function test_a_test_stands_on_the_modules_it_read(tmp: string)
   assert(failed:find("2 ran, 0 stood", 1, true), failed)
 end
 
+--- A pass a test may stand on by what it read keeps the lines the test hit, though no verdict names its run any more:
+--- without them a run that stands on it tells a C function that only this test enters as one no test enters. One whose
+--- lines are gone is not stood on.
+local function test_a_pass_stands_only_with_the_lines_its_test_hit(tmp: string)
+  local project = project_in(tmp, flagged_source(assert(Fs.absolute(tmp)) .. "/flag"))
+  assert(Fs.write(project.root .. "/other_test.tl", "local function test_other()\n  assert(#\"a\" == 1)\nend\n"))
+  local first = project:run("first")
+  assert(first:find("1 ran, 0 stood", 1, true), first)
+  -- As ten builds with no run of the test leave it: its verdict is dropped, and a run of another test prunes.
+  change(project, "DELETE FROM verdicts")
+  local _ = project:run("other", false, "other_test.tl")
+  local second = project:run("second")
+  assert(second:find("0 ran, 1 stood", 1, true), second)
+  local records = support.build_dir(project.root) .. "/build.db"
+  local db = assert(Sqlite.open(records))
+  local hits = assert(db:rows("SELECT h.hits FROM hits_by_test h JOIN observed_passes o ON h.ran_at_ns = o.run_at_ns " ..
+      "AND h.test = o.test JOIN verdicts v ON v.run_at_ns = o.run_at_ns"))
+  assert(#hits == 1 and #hits[1]!:text(1) > 0, "the pass the second run stood on has no row of hits")
+  assert(db:close())
+  change(project, "DELETE FROM verdicts; DELETE FROM hits_by_test")
+  local third = project:run("third")
+  assert(third:find("1 ran, 0 stood", 1, true), third)
+end
+
 local function test_a_test_runs_where_told_to_or_where_a_module_it_read_moved(tmp: string)
   local project = project_in(tmp, reads_source)
   local first = project:run("first")
@@ -117,7 +147,7 @@ local function test_a_test_runs_where_told_to_or_where_a_module_it_read_moved(tm
   assert(off:find("observed reads: 1 of 2 tests of the program would have stood", 1, true), off)
   project.env["COSMIC_TEST_OBSERVED"] = "1"
   -- A module it read that moved: the digest of those it read is not what it was.
-  change(project, "DELETE FROM verdicts; UPDATE observed_verdicts SET digest = 'moved'")
+  change(project, "DELETE FROM verdicts; UPDATE observed_passes SET digest = 'moved'")
   local moved = project:run("moved")
   assert(moved:find("2 ran, 0 stood", 1, true), moved)
 end
@@ -128,7 +158,7 @@ local function test_a_test_stands_on_what_another_checkout_read(tmp: string)
   assert(first:find("2 ran, 0 stood", 1, true), first)
   -- A checkout with no record of its own, and a program that is another but for the modules the test read: the shared
   -- verdicts hold its pass under another key alone, and what it read then.
-  local forgotten = "DELETE FROM verdicts; DELETE FROM observed_verdicts"
+  local forgotten = "DELETE FROM verdicts; DELETE FROM observed_passes"
   local other_key = "UPDATE declared_v1 SET key = 'was ' || key; UPDATE observed_v1 SET verdict = 'was ' || verdict"
   edit(support.build_dir(project.root) .. "/build.db", forgotten)
   edit(project.cache, other_key)
@@ -144,12 +174,6 @@ local function test_a_test_stands_on_what_another_checkout_read(tmp: string)
   edit(project.cache, other_key .. "; UPDATE observed_v1 SET digest = 'moved'")
   local other = project:run("other")
   assert(other:find("2 ran, 0 stood", 1, true), other)
-end
-
---- The test that starts the program, which fails where the file at `flag` is there: no key holds that file.
-local function flagged_source(flag: string): string
-  return (reads_source:gsub("local function test_reads_the_program_file.*", ""):gsub("local Proc = [^\n]*\n", "")
-    :gsub("  local started", "  assert(not assert(Fs.status(\"" .. flag .. "\")).exists, \"flagged\")\n%0"))
 end
 
 --- A run given COSMIC_TEST_LAUNCHER, as one a test starts is, takes no account of what its tests read while no such
@@ -196,7 +220,7 @@ end
 
 local function test_a_nested_failure_forgets_what_the_shared_verdicts_keep(tmp: string)
   check_forgets(tmp, function(project: Project)
-    edit(support.build_dir(project.root) .. "/build.db", "DELETE FROM observed_verdicts")
+    edit(support.build_dir(project.root) .. "/build.db", "DELETE FROM observed_passes")
   end)
 end
 

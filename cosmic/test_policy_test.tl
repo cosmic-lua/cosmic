@@ -25,7 +25,9 @@ end
 local function runtime_needs(call: string): Test.Needs?, string
   local chunk = load("return " .. call:gsub("^Test%.policy%s*", ""))
   if chunk == nil then return nil, "not a table" end
-  return Test.needs_of(chunk())
+  local needs, why = Test.needs_of(chunk())
+  if needs == nil then return nil, tostring(why) end
+  return needs, ""
 end
 
 --- Pairs of what a policy stands for and the policy: a table of the fields
@@ -338,7 +340,7 @@ local function test_the_policy_record_is_the_sandboxs()
   theirs[#theirs + 1] = "store_text"
   table.sort(theirs)
   local _, said = Test.needs_of({ nothing = true })
-  local listed = assert(said:match("it has (.*)$"), said)
+  local listed = assert(tostring(said):match("it has (.*)$"), said)
   assert(listed == table.concat(theirs, ", "), listed .. " is not " .. table.concat(theirs, ", "))
 end
 

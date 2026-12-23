@@ -38,15 +38,16 @@
  * root (one each, far below `fs.mount-max`). The largest closure of the tree
  * held 476 paths when this was raised from 512 to 4096. macOS holds a
  * policy's grants by Seatbelt parameters instead, [`SEATBELT_PARAMETER_MAX`],
- * one a grant, which a pipe of their own carries, so the most is the same. */
+ * at most one a grant, which a pipe of their own carries, so the most is the
+ * same. */
 #define UNVEIL_MAX 4096
 
 /* The most parameters a Seatbelt profile takes (`Seatbelt`'s
- * `parameters`): a grant's path is one each, and a start hands them to the
- * child over a pipe of their own ([`cosmic_trampoline`]), so none is
+ * `parameters`): a grant's path is at most one each, and a start hands them
+ * to the child over a pipe of their own ([`cosmic_trampoline`]), so none is
  * bounded by argv. It is [`UNVEIL_MAX`], the most grants a start takes, and
- * 8 more for what the profile adds beside them: ROOT, the terminal's TTY
- * and the temporary directory's TMP. */
+ * 8 more for what the profile adds beside them: ROOT, the terminal's TTY,
+ * the temporary directory's TMP and the run's MARK. */
 #define SEATBELT_PARAMETER_MAX (UNVEIL_MAX + 8)
 
 /* How many descriptors `spawn` places above the highest it hands a
@@ -92,6 +93,10 @@ int cosmic_open_process (lua_State *L);
  * started now or about to replace this one, is not this program, that what
  * it reads is not known (core/store.h's `cosmic_store_observe_all`). */
 void cosmic_observe_started (lua_State *L, const char *path);
+
+/* Removes what `fd` holds by the name it has now: [`cosmic.sys`]'s
+ * `remove_held` (core/syscalls_fs.c). 0, or an errno. */
+int cosmic_remove_held (int fd, const char *path);
 
 /* Records the working directory the runtime was entered in, for
  * `relaunch`'s `cwd`. */
@@ -335,14 +340,13 @@ COSMIC_SYSCALL(spawn, 1);
 COSMIC_SYSCALL(landlock_abi, 0);
 
 /*
- * --- Ends every process of this user, but this one, that a Seatbelt profile holds and lets read `marked` and not `unmarked`: the processes one run's profiles hold where each grants `marked` (cosmic.sandbox's `Mark`), those that left the run's process group and session among them, which nothing else on macOS finds. Each round stops all it finds (SIGSTOP), then kills (SIGKILL) each one still marked, and lets one no longer marked (a pid taken by another process meanwhile) go on (SIGCONT); rounds go on until one finds none, and at most 64. The count is of the kills sent: one not yet gone at the next round is counted again. A process another user owns, or not held by a profile (whose every read is allowed), is never one of them. macOS only: ENOSYS elsewhere and where the system has no `sandbox_check`; EAGAIN where processes are still found after 64 rounds, and the error of a stop refused (EPERM) where one is.
- * ---@param marked string the path the run's profiles let their processes read
- * ---@param unmarked string a path beside it that they do not
+ * --- Ends every process of this user, but this one, that a Seatbelt profile holds and lets look up the Mach service `mark`, and not every one: the processes one run's profiles hold where each allows that name (cosmic.sandbox's `Setup.mark`), those that left the run's process group and session among them, which nothing else on macOS finds. Each round stops all it finds (SIGSTOP), then kills (SIGKILL) each one still marked, and lets one no longer marked (a pid taken by another process meanwhile) go on (SIGCONT); rounds go on until one finds none, and at most 64. The count is of the kills sent: one not yet gone at the next round is counted again. A process another user owns, or not held by a profile (whose every lookup is allowed), is never one of them. macOS only: ENOSYS elsewhere and where the system has no `sandbox_check`; EAGAIN where processes are still found after 64 rounds, and the error of a stop refused (EPERM) where one is.
+ * ---@param mark string the name of a service the run's profiles let their processes look up, and no other's do
  * ---@return integer|nil ended how many processes were killed, or nil on failure
  * ---@return string error what went wrong, when ended is nil
  * ---@return integer errno the error number, when ended is nil
  */
-COSMIC_SYSCALL(seatbelt_end_marked, 2);
+COSMIC_SYSCALL(seatbelt_end_marked, 1);
 
 /*
  * --- The memory-deny-write-execute setting this process is held to (PR_GET_MDWE): 0 for none, or its bits, 1 (PR_MDWE_REFUSE_EXEC_GAIN) among them, as `spawn` sets for a child with `promises` and no `jit`. Once set it is kept across fork and exec and never cleared.

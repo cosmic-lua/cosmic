@@ -102,3 +102,13 @@ local function test_endpoint_reads_and_writes_canonical_text()
   assert(Ip.text(assert(Ip.address("fe80::1"))) == "fe80::1")
   assert(Test.raises(function() local _ = Ip.text({ 1, 2, 3 }) end, "4 or 16 bytes"))
 end
+
+local function test_a_number_that_is_no_address_in_full_is_partial()
+  for _, host in ipairs({ "127.1", "2130706433", "0x7f000001", "0X7F000001", "127.0.0.0x1", "0177.0.0.1", "127.0.0.1.",
+      "0", "0x", "256.0.0.1", "example.1" }) do
+    assert(Ip.partial(host), host)
+  end
+  for _, host in ipairs({ "127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost", "3com.com", "example.0xyz", "a1", "x", "" }) do
+    assert(not Ip.partial(host), host)
+  end
+end

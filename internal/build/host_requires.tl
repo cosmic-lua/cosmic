@@ -67,8 +67,8 @@
 ---   derives it ([`internal.build.test_key`]'s `ask_host`). Where this run's
 ---   workers run sandboxed, each gets a loopback of its own in its own
 ---   network namespace ([`internal.build.test_sandbox`]), so the requirement is
----   present by that (`worker`) and the runner process's own namespace,
----   which may have no loopback up, is never probed;
+---   present (`worker`) though the runner process's own namespace has no
+---   loopback up, and absent where a filter the workers inherit refuses this process;
 --- - `path:<absolute path>`: a file or directory of the host;
 --- - `program:<name>`: a program the PATH finds ([`Proc.find`]);
 --- - `env:<NAME>`: a worker's environment would hold NAME
@@ -197,8 +197,9 @@ local record host_requires
   record Context
     --- A stand-in for the Unix stream socket creation probe; nil asks the host.
     unix_socket?: function(): boolean, string
-    --- A stand-in for the loopback probe; nil asks the host.
-    loopback?: function(): boolean, string
+    --- A stand-in for the loopback probe ([`confine.loopback_available`]),
+    --- handed whether workers have a loopback of their own; nil asks the host.
+    loopback?: function(own_namespace: boolean): boolean, string
     --- A stand-in for the seccomp probe ([`confine.seccomp_available`]);
     --- nil asks the host.
     seccomp?: function(): boolean, string
@@ -210,10 +211,9 @@ local record host_requires
     cpu_count?: function(): integer
     --- Whether this run's workers run sandboxed, each with a loopback of
     --- its own in its own network namespace: then `loopback` is present
-    --- (`worker`) without probing this process's namespace, which a
-    --- sandboxed runner itself may sit in without loopback up. Nil or
-    --- false keeps the direct probe of this process. Such a worker is never
-    --- root, so `root` is absent.
+    --- (`worker`) though this process's namespace may have none up, as a
+    --- sandboxed runner's, and absent where this process is refused the
+    --- sockets. Such a worker is never root, so `root` is absent.
     sandboxed_workers?: boolean
     --- Whether a worker can run sandboxed here: the runner's own
     --- [`internal.build.test_sandbox_probe`]'s `available` result. Without it `sandbox` is
@@ -562,13 +562,11 @@ local table_of: {string:Entry} = {
     end },
   loopback = { platform_has = function(_: host_requires.Host): boolean return true end,
     probe = function(_: string, host: host_requires.Host): Found
-      -- TODO: take the result from a loopback bind in the sandbox probe's
-      -- child (internal/build/test_sandbox_probe.tl): a filter of the host (seccomp,
-      -- an LSM) follows a worker into its own namespace, so `worker` can
-      -- be present where its tests are refused.
-      if host.context.sandboxed_workers == true then return present("worker") end
-      local ok, why = (host.context.loopback or loopback_available)()
-      if ok then return present("tcp+udp") end
+      -- A sandboxed worker has a loopback of its own, but a filter that
+      -- holds this process (seccomp, a security module) holds it too.
+      local sandboxed = host.context.sandboxed_workers == true
+      local ok, why = (host.context.loopback or loopback_available)(sandboxed)
+      if ok then return present(if sandboxed then "worker" else "tcp+udp" end) end
       return absent("loopback is refused: " .. why)
     end },
   sandbox = { platform_has = linux,

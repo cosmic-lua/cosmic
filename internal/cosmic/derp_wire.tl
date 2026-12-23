@@ -217,7 +217,9 @@ local function server_info(payload: string, box_key: string): (Received) | (nil,
     payload:sub(Cipher.extended_nonce_length + 1))
   if plain == nil then return nil, Failure.within(why, "derp: the server info does not open") end
   local info, bad = Shape.decode_into(plain, SERVER_INFO_SHAPE.spec)
-  if info == nil then return nil, Failure.new("derp: the server info is not its JSON: " .. bad) end
+  if info == nil then
+    return nil, Failure.new("derp: the server info is not its JSON: " .. tostring(bad))
+  end
   return {
     kind = "server_info", version = info.version or 0, rate = info.TokenBucketBytesPerSecond or 0,
     burst = info.TokenBucketBytesBurst or 0,

@@ -232,23 +232,22 @@ local function test_a_train_is_built_of_the_ready_pull_requests()
   assert(message:sub(-#ends) == ends, message)
   assert(w.ran[#w.ran] == NEW_TRAIN, w.ran[#w.ran])
   assert(#w.pushes == 1 and assert(w.pushes[1])["GIT_CONFIG_VALUE_0"] == "AUTHORIZATION: basic eC1hY2Nlc3MtdG9rZW46YXBwLXRva2Vu")
-  local on = "<!-- cosmic-train -->\\nOn [`train/run-77-1`](https://github.com/owner/repo/actions/workflows/ci.yml" ..
-    "?query=branch%3Atrain%2Frun-77-1), which holds #2, #1. It lands when the train's tests pass."
-  assert(#w.api == 2 and at(w.api, "POST issues/2/comments") == 1 and at(w.api, "POST issues/1/comments") == 2)
-  assert(assert(w.api[1]):gsub("\\/", "/"):find(on, 1, true) ~= nil, w.api[1])
+  assert(#w.api == 0, "one whose owner need not act was told: " .. table.concat(w.api, "|"))
 end
 
---- The trains' comment is edited in place, another's that quotes its mark
---- is left alone, and a train goes on where one cannot be told.
-local function test_a_pull_request_holds_one_comment()
+--- What put an older head off goes once the pull request boards: the trains' own comments, never another's that quotes
+--- their mark. A train goes on where one cannot be taken off.
+local function test_one_that_boards_loses_the_trains_comments()
   local w = world()
   w.get["git/matching-refs/heads/train/run-"] = "[]"
   open(w, { 1, 2, 3 })
-  w.get["issues/1/comments?per_page=100"] = "[" .. own(7, "x"):gsub("github%-actions%[bot%]", "someone") .. "," .. own(6, "x") .. "," .. own(8, "x") .. "]"
-  w.status["POST issues/2/comments"] = 500
+  w.get["issues/1/comments?per_page=100"] = "[" .. own(7, "x"):gsub("github%-actions%[bot%]", "someone") .. "," .. own(6, "x") .. "," ..
+    own(8, "<!-- off 0de -->\\nx") .. "]"
+  w.get["issues/2/comments?per_page=100"] = "[" .. own(5, "x") .. "]"
+  w.status["DELETE issues/comments/5"] = 500
   assert(step(w):find("holds 3: #1, #2, #3", 1, true) ~= nil)
-  assert(#w.api == 4 and at(w.api, 'PATCH issues/comments/8 {"body":"<!-- cosmic-train -->') == 1 and
-      at(w.api, "DELETE issues/comments/6") == 2 and at(w.api, "POST issues/3/comments") == 4,
+  assert(#w.api == 3 and at(w.api, "DELETE issues/comments/6") == 1 and at(w.api, "DELETE issues/comments/8") == 2 and
+      at(w.api, "DELETE issues/comments/5") == 3,
     table.concat(w.api, "|"))
 end
 
@@ -382,17 +381,16 @@ local function test_a_train_that_passed_lands()
     w.git[landed_line(1)] = "c1\n"
     w.git[REVERTS] = ""
     w.get["issues/1/comments?per_page=100"] = "[" .. own(8, "x") .. "]"
-    -- One that cannot be told is closed all the same.
-    if already then w.status["PATCH issues/comments/8"] = 500 end
+    -- One whose comment cannot be taken off is closed all the same.
+    if already then w.status["DELETE issues/comments/8"] = 500 end
     w.git[landed_line(2)] = "c1\n"
     local said = Train.step(moving(w))
     assert(#w.unknown == 0, table.concat(w.unknown, "\n"))
     assert(said:find("train/run-5-1 landed: beef\ntrain/run-77-1 holds 1: #2", 1, true) == 1, said)
     assert((at(w.ran, TO_MAIN) == nil) == already, table.concat(w.ran, "\n"))
     assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/train/run-5-1:beef " .. TO .. ":refs/heads/train/run-5-1") ~= nil)
-    assert(#w.api == 3 and at(w.api, 'PATCH pulls/1 {"state":"closed"}') == 2 and
-        at(w.api, 'PATCH issues/comments/8 {"body":"<!-- cosmic-train -->\\nLanded on main as c1."}') == 1 and
-        at(w.api, "POST issues/2/comments") == 3, table.concat(w.api, "|"))
+    assert(#w.api == 2 and at(w.api, 'PATCH pulls/1 {"state":"closed"}') == 2 and
+        at(w.api, "DELETE issues/comments/8") == 1, table.concat(w.api, "|"))
   end
 end
 
@@ -427,8 +425,7 @@ local function test_a_train_that_may_not_land_is_built_again()
     local said = step(w)
     assert(said:find("is built again: ", 1, true) ~= nil and said:find(why, 1, true) ~= nil, why .. ": " .. said)
     assert(said:find("train/run-77-1 holds 1: #1", 1, true) ~= nil, said)
-    assert(at(w.ran, TO_MAIN) == nil and #w.api == 2, table.concat(w.ran, "\n"))
-    assert(assert(w.api[1]):find("passed but did not land: " .. (if why:find("^#1") ~= nil then why else "" end), 1, true) ~= nil)
+    assert(at(w.ran, TO_MAIN) == nil and #w.api == 0, table.concat(w.ran, "\n"))
   end
 end
 
@@ -577,8 +574,7 @@ local function test_a_train_main_moved_past_is_built_again()
     assert(said:find("train/run-5-1 is built again: main moved\ntrain/run-77-1 holds 1: #1", 1, true) == 1, said)
     local cancels = at(w.api, "POST actions/runs/3/cancel")
     assert((cancels ~= nil) == (ends[1] ~= "completed"), table.concat(w.api, "|"))
-    assert(at(w.ran, TO_MAIN) == nil and #w.api == (if cancels ~= nil then 3 else 2 end) and
-        w.api[1]!:find("main moved without it", 1, true) ~= nil, table.concat(w.api, "|"))
+    assert(at(w.ran, TO_MAIN) == nil and #w.api == (if cancels ~= nil then 1 else 0 end), table.concat(w.api, "|"))
   end
 end
 
@@ -712,8 +708,8 @@ local function test_a_second_failure_halves_the_train()
         told:find("<!-- suspect aa" .. tostring(number) .. " 2 run-5-1 -->\\nOff [", 1, true) ~= nil and
         told:find("which failed. Smaller trains", 1, true) ~= nil, told)
   end
-  -- One on the next train is a suspect still, for a train that is built anew.
-  assert(assert(w.api[4]):find("<!-- suspect aa1 2 run-5-1 -->\\nOn [", 1, true) ~= nil and #w.api == 6, w.api[4])
+  -- Those on the next trains stay suspects, for a train that is built anew.
+  assert(#w.api == 3, w.api[4])
   assert(said:find("train/run-77-1 holds 2: #1, #2\ntrain/run-77-1-2 holds 1: #3", 1, true) ~= nil, said)
   -- It runs the share the failed one ran, not main's next, so the tests that failed run again.
   local first = assert(at(w.ran, "commit --no-verify --quiet --cleanup=verbatim --author=A <a@b> --message=Fix 1 (#1)"))
@@ -748,8 +744,9 @@ local function test_one_pushed_to_since_is_no_suspect()
         told:find("<!-- suspect aa" .. tostring(number) .. " 2whole run-5-1 -->", 1, true) ~= nil and
         told:find("Another of its changes was pushed to since", 1, true) ~= nil, told)
   end
-  assert(assert(w.api[3]):find("POST issues/1/comments", 1, true) == 1 and
-      assert(w.api[3]):find("failed with an older push", 1, true) ~= nil and w.api[3]!:find("suspect", 1, true) == nil, w.api[3])
+  for _, call in ipairs(w.api) do
+    assert(call:find("issues/1/comments", 1, true) == nil, call)
+  end
   -- A second push halves them.
   w = world()
   open(w, { 1, 2, 3 })
@@ -986,7 +983,7 @@ local function test_the_change_that_breaks_the_build_leaves_alone()
   end
 end
 
---- A step that stopped after it put the change off says so once; one pushed to since is not put off.
+--- A step that stopped after it put the change off says so once; one pushed to since is told, and not put off.
 local function test_the_change_at_fault_is_told_once()
   local w = search({ ["2 #2"] = true, ["3 #3"] = true }, 2)
   stands(w, 2, "off")
@@ -997,7 +994,9 @@ local function test_the_change_at_fault_is_told_once()
   w = search({ ["1 #1"] = true, ["2 #2"] = true, ["3 #3"] = true }, 2)
   w.git["log -1 --format=%B c1"] = "Fix (#1)\n\nLanded-from: #1 at 0de\n"
   step(w)
-  assert(assert(w.api[1]):find("failed with an older push", 1, true) ~= nil and w.api[1]!:find("off aa1", 1, true) == nil, w.api[1])
+  local told = assert(w.api[1])
+  assert(told:find("POST issues/1/comments", 1, true) == 1 and told:find("An older push of this change failed", 1, true) ~= nil and
+      told:find("<!-- off", 1, true) == nil, told)
 end
 
 --- One that holds a pull request which was closed or made a draft is dropped at once, whether it runs, runs again or
@@ -1043,7 +1042,7 @@ local function test_a_train_that_lost_a_pull_request_is_dropped_at_once()
     if name ~= "missed" and name ~= "suspect" then
       assert(said:find("train/run-5-1 is built again: #1 was closed or made a draft\n", 1, true) == 1 and
           said:find("\ntrain/run-77-1 holds 1: #2", 1, true) ~= nil, name .. ": " .. said)
-      assert((at(w.api, "POST actions/runs/3/cancel") == nil) == (name == "failed") and table.concat(w.api, "|"):find("since #1 was closed or made a draft.", 1, true) ~= nil)
+      assert((at(w.api, "POST actions/runs/3/cancel") == nil) == (name == "failed"))
     else
       assert(said:find("train/run-5-1 is in its run 3: in_progress", 1, true) == 1 and at(w.api, "POST actions/runs/3/cancel") == nil, name .. ": " .. said)
     end
@@ -1269,7 +1268,7 @@ end
 
 --- Where main alone fails all that the train failed, whatever else each
 --- message holds, its pull requests are held and nobody is blamed; the
---- owner of the first alone is told anew, with what landed since main last
+--- owner of the first alone is told anew where a comment is there, with what landed since main last
 --- passed. The rest board without them.
 local function test_a_broken_main_puts_nobody_off()
   local w = world()
@@ -1581,7 +1580,7 @@ local function test_one_that_fails_alone_is_put_off()
     ("é"):rep(3000) .. '"}]'
   step(w)
   local told = assert(w.api[1])
-  assert(told:find("<!-- off aa1 -->", 1, true) ~= nil and #w.api == 2, told)
+  assert(told:find("<!-- off aa1 -->", 1, true) ~= nil and #w.api == 1, told)
   assert(told:find("POST issues/1/comments", 1, true) == 1 and told:find("x_test test_y: no", 1, true) ~= nil and
       told:find("actions/runs/3", 1, true) ~= nil and told:find("(cut)", 1, true) ~= nil and #told < 5100, told)
 end
@@ -1954,9 +1953,7 @@ local function test_others_board_beside_suspects()
   assert(w.ran[last]!:find("\nChecked-share: 2/4\nLanded-from: #1 at aa1\n", 1, true) ~= nil, w.ran[last])
   assert(at(w.ran, "checkout --quiet --detach --force headsha") ~= nil)
   assert(#w.pushes == 2 and w.ran[#w.ran] == PUSH .. "--force-with-lease=refs/heads/train/run-77-1-2: " .. TO .. "HEAD:refs/heads/train/run-77-1-2", w.ran[#w.ran])
-  local told = assert(w.api[#w.api])
-  assert(told:find("PATCH issues/comments/8", 1, true) == 1 and told:find("<!-- suspect aa1 2 run-4-1 -->", 1, true) ~= nil and
-      told:find("It lands when the train's tests pass, and [`train/run-77-1`]", 1, true) ~= nil, told)
+  assert(#w.api == 0, "a suspect that boards lost its mark: " .. table.concat(w.api, "|"))
 end
 
 --- With only suspects, both halves go, each on main.
@@ -1998,9 +1995,6 @@ local function test_a_train_on_one_that_failed_is_dropped()
   local said = step(w)
   assert(said:find("suspects (2)\ntrain/run-5-1-2 is built again: train/run-5-1 did not land", 1, true) ~= nil, said)
   local upper, lower = assert(at(w.ran, deletes("train/run-5-1-2", NEXT_SHA))), assert(at(w.ran, deletes("train/run-5-1", TRAIN_SHA)))
-  for _, line in ipairs(w.api) do
-    assert(line:find("which it stood on", 1, true) == nil or line:find("issues/comments/8", 1, true) ~= nil, line)
-  end
   assert(upper < lower and at(w.api, "POST actions/runs/4/cancel") ~= nil, table.concat(w.api, "|"))
   for _, line in ipairs(w.api) do
     assert(line:find("issues/comments/8", 1, true) == nil or line:find("<!-- suspect aa3 2 run-4-1 -->", 1, true) ~= nil, line)
@@ -2201,7 +2195,7 @@ local function test_one_that_boards_is_held_no_more()
   open(w, { 1 })
   stands(w, 1, "held", "0ld")
   step(w)
-  assert(#w.api == 1 and w.api[1]!:find('"<!-- cosmic-train -->\\nOn [', 1, true) ~= nil, w.api[1])
+  assert(#w.api == 1 and at(w.api, "DELETE issues/comments/8") == 1, w.api[1])
 end
 
 --- Two trains that need main alone in one step make two branches of it.
@@ -2232,7 +2226,7 @@ local function test_a_train_taken_apart_in_part_is_taken_up()
   stands(w, 3, "suspect", "2 run-4-1")
   stands(w, 4, "suspect", "2 run-4-1")
   step(w)
-  assert(w.api[1] == 'PATCH issues/comments/8 {"body":"<!-- cosmic-train -->\\nWaits for the next train."}', w.api[1])
+  assert(at(w.api, "DELETE issues/comments/8") == 1, w.api[1])
   for i, number in ipairs({ 2, 3 }) do
     assert(assert(w.api[i + 1]):find("<!-- suspect aa" .. tostring(number) .. " 2whole run-5-1 -->", 1, true) ~= nil, w.api[i + 1])
   end
@@ -2258,7 +2252,7 @@ local function test_suspects_main_moved_past_go_on()
   assert(assert(w.api[1]):find("<!-- suspect aa1 2 run-5-1 -->", 1, true) ~= nil, w.api[1])
   w, said = after("completed", "success")
   assert(said:find("passed, and is built again: main moved", 1, true) ~= nil and at(w.ran, TO_MAIN) == nil, said)
-  assert(assert(w.api[1]):find('"<!-- cosmic-train -->\\nOff [', 1, true) ~= nil, w.api[1])
+  assert(at(w.api, "DELETE issues/comments/8") == 1, w.api[1])
 end
 
 --- A half that fails clears the suspects it was split from, but for those
@@ -2276,9 +2270,9 @@ local function test_a_half_that_fails_clears_only_its_own()
   assert(said:find("train/run-5-1-2 is in its run 4: in_progress", 1, true) ~= nil and said:find("suspects (2)", 1, true) ~= nil, said)
   local cleared: mut {string} = {}
   for _, line in ipairs(w.api) do
-    if line:find("Waits for the next train.", 1, true) ~= nil then cleared[#cleared + 1] = line end
+    if line:find("DELETE issues/comments/8", 1, true) == 1 then cleared[#cleared + 1] = line end
   end
-  assert(#cleared == 1 and cleared[1] == 'PATCH issues/comments/8 {"body":"<!-- cosmic-train -->\\nWaits for the next train."}' and #w.api >= 3,
+  assert(#cleared == 1 and #w.api >= 3,
     table.concat(w.api, "|"))
 end
 
@@ -2288,9 +2282,10 @@ local function test_one_that_was_fixed_since_is_not_blamed()
   open(w, { 1 })
   train(w, { 1 }, "completed", "failure", 2)
   w.git["log -1 --format=%B c1"] = "Fix (#1)\n\nLanded-from: #1 at 0de\n"
+  -- What the trains said of the older head goes.
+  w.get["issues/1/comments?per_page=100"] = "[" .. own(8, "<!-- suspect 0de 2 run-4-1 -->\\nx") .. "]"
   local said = step(w)
-  assert(#w.api == 2 and said:find("changed since: #1", 1, true) ~= nil, said)
-  assert(assert(w.api[1]):find("failed with an older push", 1, true) ~= nil and at(w.api, "DELETE") == nil, w.api[1])
+  assert(at(w.api, "DELETE issues/comments/8") == 1 and said:find("changed since: #1", 1, true) ~= nil, said)
 end
 
 --- A step that stopped after it put one off leaves what it said: the pull
@@ -2317,7 +2312,7 @@ local function test_a_conflict_is_put_off_only_where_it_is_with_main()
   local said = step(w)
   assert(said == "put off: #1\nleft for the next train: #2\ntrain/run-77-1 holds 1: #3", said)
   assert(assert(w.api[1]):find("a.tl\\n    b.tl", 1, true) ~= nil, w.api[1])
-  assert(#w.api == 2 and at(w.api, "POST issues/3/comments") == 2 and at(w.ran, "reset --quiet --hard HEAD") ~= nil)
+  assert(#w.api == 1 and at(w.ran, "reset --quiet --hard HEAD") ~= nil)
 end
 
 --- A branch that bumped the harness's epoch before it held main's bump boards only with a token of neither.
@@ -2367,7 +2362,7 @@ local function test_one_that_cannot_board_keeps_no_other_off()
   w.git["merge-base " .. MAIN .. " aa2"] = "!"
   local said = step(w)
   assert(said:find("put off: #1\n::warning::train: #2 did not board: ", 1, true) == 1, said)
-  assert(said:find("train/run-77-1 holds 1: #3", 1, true) ~= nil and #w.api == 2, said)
+  assert(said:find("train/run-77-1 holds 1: #3", 1, true) ~= nil and #w.api == 1, said)
 end
 
 --- A change to a workflow file is put off, since the App may not push it.

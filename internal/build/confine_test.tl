@@ -235,3 +235,23 @@ local function test_the_held_variable_is_passed_on()
   end
   assert(found, confine.held_variable .. " is not in Test.runtime_environment")
 end
+
+--- What refuses this process loopback refuses a child in a namespace of its
+--- own; what its own namespace lacks does not, and any other failure tells
+--- only where the namespace is the one asked of.
+local function test_a_refusal_of_loopback_is_told_from_a_namespace_without_it()
+  for _, own_namespace in ipairs({ true, false }) do
+    for _, errno in ipairs({ sys.EPERM, sys.EACCES, sys.EAFNOSUPPORT, sys.EPROTONOSUPPORT, sys.ENOSYS }) do
+      assert(confine.loopback_refused("TCP", "why", errno, own_namespace), tostring(errno))
+    end
+  end
+  local none_up: integer? = nil
+  for errno = 1, 200 do
+    if sys.errno_name(errno) == "EADDRNOTAVAIL" then none_up = errno end
+  end
+  assert(none_up ~= nil, "no EADDRNOTAVAIL")
+  assert(confine.loopback_refused("TCP", "why", none_up, false))
+  assert(not confine.loopback_refused("TCP", "why", none_up, true))
+  assert(not confine.loopback_refused("UDP", "why", sys.EMFILE, true))
+  Test.raises(function() confine.loopback_refused("UDP", "why", sys.EMFILE, false) end, "the loopback UDP probe failed: why")
+end

@@ -2210,6 +2210,9 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
     step = numeric_bound(ctx, step_node, "step")
   end
   ctx.vars[s.var.id] = (from == 1 and step == 1) and ctx.store.integer or ctx.store.number -- checked: and_ternary
+  if Writes.counts_up(s) then
+    ctx.positive[s.var.id] = true
+  end
   local entry = ctx.flow
   -- The calls of the limit and the body, whose arguments say whether they run code of the program
   -- ([`Writes.keeps_length`]).
@@ -2295,6 +2298,22 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
   local before = #ctx.errors
   local generic_iterator: Fn? = nil
   local solved: Instance? = nil
+  local stepped, over = s.iterators[1], vals.types[2]
+  local by_next = if stepped ~= nil then peel(stepped) else nil end
+  if by_next ~= nil and by_next.kind == "Name" and by_next.binding == nil and by_next.text == "next" and over ~= nil then
+    local walked = s.iterators[2] or by_next
+    local walking = ctx.store:non_nil(over)
+    local list = walking.tag == "array" or (walking.tag == "named" and Calls.hooks(ctx).array_part(walking) ~= nil)
+    if list or walking.tag == "named" or Context.is_text(walking) then
+      report(ctx, if walking.tag == "named" and not Context.is_text(walking) then "record_as_map" else "not_assignable" end, walked, subject(ctx, walked) .. " is " ..
+          tq(ctx, over) .. ", and `next` walks a map",
+        (if nilable(over) then "test it for nil first, and " else "" end) .. if list then "walk an array with `for i, v in ipairs(" .. text_of(ctx, walked) .. ") do`" ..
+            (if walking.tag == "named" then ", and read the named fields by name" else "" end)
+          elseif Context.is_text(walking) then "give `next` a map"
+          else "read its fields by name, or keep the values in a map `{string: T}`" end, { show(ctx, over) })
+      iterator = ctx.invalid
+    end
+  end
   if iterator ~= nil and (iterator.tag == "fn") and #iterator.tparams > 0 then
     -- An iterator that is a generic function is called with the state and the control value.
     local known: mut {integer: Type} = {}
@@ -2391,6 +2410,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
   local index = s.vars[1]
   if index ~= nil and Writes.counts_ipairs(ctx, s) then
     grow = Writes.grow_in(ctx, s, index, s.body)
+    ctx.positive[index.id] = true
   end
   ctx.flow = run_loop(ctx, entry, function(head: Flow.State): Flow.State, Flow.State
     -- The iterator runs before each pass and when the loop ends, and may shorten an array.
@@ -2865,7 +2885,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,

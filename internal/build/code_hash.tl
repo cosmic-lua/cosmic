@@ -38,8 +38,8 @@ local record code_hash
 
   --- The code the working database `db` stages: a module's requires among the planned modules (every input but a
   --- declaration), as the binary a build writes from it records them, read in one query the first time a walk asks;
-  --- and its source as the tree holds it. That is the text the binary carries but for a template or a C header, where
-  --- the binary carries the Teal made from it; no walk of an identity reaches one.
+  --- and its source as the binary carries it: the tree's text, or, for a template or a C header, the Teal the build
+  --- made from it (`derived`).
   staged: function(db: Sqlite.Handle): Reader
 
   --- The identity of the code of `named.names`: a hash of `named.head`, then each module by its name and its code
