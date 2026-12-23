@@ -19,15 +19,28 @@ local function pair(): Net.Conn, Net.Conn
   return near, far
 end
 
+--- What `conn` sends next, or nil once it ends, and "" for an end that
+--- is no failure.
+local function read_of(conn: Net.Conn): string?, string
+  local chunk, trouble = conn:read()
+  if chunk is string then return chunk, "" end
+  return nil, if chunk == false then "" else tostring(trouble) end
+end
+
 --- Reads `conn` until `n` bytes have come or it ends.
 local function read_n(conn: Net.Conn, n: integer): string, string
   local got = ""
   while #got < n do
-    local chunk, trouble = conn:read()
+    local chunk, trouble = read_of(conn)
     if chunk == nil then return got, trouble end
     got = got .. chunk
   end
   return got, "ok"
+end
+
+--- What pipe answered, once it has.
+local record Answered
+  mut value?: relay.Stats
 end
 
 --- Runs `body` with a pipe between two pairs, `client` the far end of
@@ -35,7 +48,7 @@ end
 --- returned.
 local function piped(options: relay.Options,
                      body: function(client: Net.Conn, target: Net.Conn)): relay.Stats
-  local stats = { value = nil as relay.Stats? }
+  local stats: Answered = {}
   Poll.run(function()
     local client, a = pair()
     local target, b = pair()
@@ -47,7 +60,7 @@ local function piped(options: relay.Options,
     local _, _ = client:close()
     local _, _ = target:close()
   end)
-  return assert(stats.value, "pipe answered no stats")
+  return (assert(stats.value, "pipe answered no stats"))
 end
 
 local function test_pipe_copies_both_ways_through_half_closes()
@@ -57,15 +70,14 @@ local function test_pipe_copies_both_ways_through_half_closes()
     assert(target:write("world!"))
     assert(read_n(client, 6) == "world!", "b to a")
     assert(client:shutdown("write"))
-    local more, ended = target:read()
+    local more, ended = read_of(target)
     assert(more == nil and ended == "", "a's half-close did not reach b")
     assert(target:write("late"))
     assert(read_n(client, 4) == "late", "b to a after a's half-close")
     assert(target:close())
-    local last, done = client:read()
+    local last, done = read_of(client)
     assert(last == nil and done == "", "b's close did not reach a")
   end)
-  assert(stats ~= nil, "pipe answered nothing")
   assert(stats.up == 5 and stats.down == 10, "up " .. tostring(stats.up) .. ", down " ..
       tostring(stats.down))
   assert(stats.idle == false, "idle")
@@ -90,14 +102,14 @@ local function test_pipe_ends_a_quiet_pair_at_its_idle_limit()
   local stats = piped({ idle_ns = Clock.ms(200) }, function(client: Net.Conn, target: Net.Conn)
     assert(client:write("x"))
     assert(read_n(target, 1) == "x")
-    local more, ended = client:read()
+    local more, ended = read_of(client)
     assert(more == nil and ended == "", "the idle pair was not closed")
-    local other, done = target:read()
+    local other, done = read_of(target)
     assert(other == nil and done == "", "the idle pair's other side was not closed")
   end)
   local took = (Clock.monotonic_ns() - started) // Clock.ms(1)
   assert(stats.idle == true and stats.up == 1 and stats.down == 0, "stats")
-  assert(took >= 150 and took < 2000, "closed after " .. took .. " ms")
+  assert(took >= 150 and took < 2000, "closed after " .. tostring(took) .. " ms")
 end
 
 local function test_pipe_keeps_a_busy_pair_past_its_idle_limit()
@@ -127,6 +139,6 @@ local function test_pipe_moves_megabytes_whole()
     assert(writer:join(Clock.seconds(5)))
     assert(target:close())
   end)
-  assert(got.value == data, #got.value .. " bytes of " .. #data)
+  assert(got.value == data, tostring(#got.value) .. " bytes of " .. tostring(#data))
   assert(stats.up == #data, "up " .. tostring(stats.up))
 end

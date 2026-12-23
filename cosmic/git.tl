@@ -406,8 +406,9 @@ local record Git
     --- `opts.prune` drops tracking refs of gone branches. A shallow store
     --- says so to the remote; a shallow remote's cut commits that the fetch
     --- brings become cut in the store too. A URL with credentials in it is
-    --- refused, as `push` refuses it. A pack refused once kept is taken
-    --- out again, but a failure while refs move (a tracking ref, a tag)
+    --- refused, as `push` refuses it. A reply is checked before its
+    --- pack is kept, and a pack once kept stays: another process may have
+    --- kept the same one. A failure while refs move (a tracking ref, a tag)
     --- leaves the refs moved before it. A tag whose object the remote does
     --- not send (one without `include-tag`) is not followed.
     fetch: function(Repo, url: string, refs: {string}, opts: FetchOptions): (Fetched) | (nil, Failure)
@@ -1853,6 +1854,11 @@ end
 -- files under a lock
 ------------------------------------------------------------------
 
+--- The modes git makes a file it may write again, and a directory or a
+--- program, with: less the umask, so under 002 a group shares them.
+local FILE_MODE <const> = 0x1b6
+local DIR_MODE <const> = 0x1ff
+
 --- The mode git gives a file of mode `mode` under core.sharedRepository
 --- (calc_shared_perm): what `group` or `all` may do is added, and an
 --- octal mode stands in place of the permission bits. False where the
@@ -1929,7 +1935,7 @@ local function shared_dirs(c: Config, dir: string): (true) | (nil, Failure)
     end
   end
   for i = #missing, 1, -1 do
-    local made, _, errno = sys.mkdir(missing[i]!, 0x1ff)
+    local made, _, errno = sys.mkdir(missing[i]!, DIR_MODE)
     if made then
       local shared, trouble = share_path(c, missing[i]!)
       if not shared then return nil, trouble end
@@ -1937,7 +1943,7 @@ local function shared_dirs(c: Config, dir: string): (true) | (nil, Failure)
       return nil, Failure.system(errno, missing[i]!)
     end
   end
-  return Fs.mkdirs(dir)
+  return Fs.mkdirs(dir, DIR_MODE)
 end
 
 --- Makes the store's file at `path` with `write`, which writes the file it
@@ -1972,7 +1978,7 @@ end
 --- [`commit_lock`] or dropped with [`drop_lock`].
 local function take_lock(c: Config, path: string, data: string): (string) | (nil, Failure)
   local lock = path .. ".lock"
-  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1b6)
+  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, FILE_MODE)
   if fd == nil then
     if errno == sys.EEXIST then
       return refuse("another git process holds the lock; remove it if none runs", lock)
@@ -2006,7 +2012,7 @@ end
 --- Writes `data` in place of what the held lock `lock` holds, which
 --- makes the lock a new file: it gets a shared repository's mode again.
 local function write_locked(c: Config, lock: string, data: string): (true) | (nil, Failure)
-  local wrote, trouble = Fs.write(lock, data, 0x1a4)
+  local wrote, trouble = Fs.write(lock, data, FILE_MODE)
   if not wrote then return nil, trouble end
   return share_path(c, lock)
 end
@@ -2015,7 +2021,7 @@ end
 --- gets a shared repository's mode each time, as in git; one that is
 --- another member's keeps the mode it has.
 local function append_log(c: Config, path: string, line: string): (true) | (nil, Failure)
-  local logged, trouble = Fs.append(path, line)
+  local logged, trouble = Fs.append(path, line, FILE_MODE)
   if not logged then return nil, trouble end
   local shared, strouble = share_path(c, path)
   if not shared and strouble.errno ~= sys.EPERM then return nil, strouble end
@@ -2597,11 +2603,19 @@ local record StagedWrite
   st?: sys.Stat
 end
 
---- Writes `data` as `name` in `d`: a file of `mode` (`100644`,
---- `100755`) or a link (`120000`, `data` its target).
+--- Writes `data` as `name` in `d`, a name nothing has: a file of `mode`
+--- (`100644`, `100755`), less the umask, or a link (`120000`, `data` its
+--- target). A failure leaves nothing there.
 local function write_entry(d: Fs.Dir, name: string, mode: string, data: string): (true) | (nil, Failure)
   if mode ~= "120000" then
-    return d:write(name, data, if mode == "100755" then 0x1ed else 0x1a4 end)
+    local fd, _, errno = sys.openat(d.fd, name, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL,
+      if mode == "100755" then DIR_MODE else FILE_MODE end)
+    if fd == nil then return nil, Failure.system(errno, d.path .. "/" .. name) end
+    local wrote, wtrouble = Fs.put(fd, data)
+    local closed, ctrouble = Fs.close(fd)
+    if wrote and closed then return true end
+    local _, _ = d:remove(name)
+    return nil, Failure.within(if not wrote then wtrouble else ctrouble! end, d.path .. "/" .. name)
   end
   links_placed = links_placed + 1
   local temporary = ".linking." .. tostring(sys.getpid()) .. "." .. tostring(links_placed)
@@ -2690,6 +2704,18 @@ end
 --- What a method calls that is made after the methods: `open`, the
 --- repository found from a path, as [`Git.open`] opens it.
 local record Late end
+
+--- Why a fetch that brings the commits `kept` cut is refused where one of
+--- them is no cut of `cuts` any more; nil where each is.
+local function lost_cut(cuts: {string:boolean}, kept: {string}): Failure?
+  for _, oid in ipairs(kept) do
+    if cuts[oid] == nil then
+      return Failure.new("git: the cut at " .. oid ..
+          " went while the fetch ran (the history was deepened, or pruned); fetch again")
+    end
+  end
+  return nil
+end
 
 local class Repository is Git.Repo
   gitdir: string
@@ -4785,16 +4811,26 @@ local class Repository is Git.Repo
 
   --- What [`keep_pack`] does with the pack in `pack` from byte `first`
   --- on, read a window at a time where `pack` is a file: what it holds
-  --- of the pack is a window, not the whole.
-  function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
-    local kept, trouble = self:keep_pack_from(pack, first, limits)
+  --- of the pack is a window, not the whole. `settle` is called once the
+  --- pack is whole and before any of it is in the store, with what tells
+  --- the kind of an object the pack holds, and `land` once the pack is
+  --- written under a temporary name, or is found in the store: a refusal of
+  --- either adds nothing to the store. A pack once in the store is never
+  --- taken out, as another process may have kept the same one and moved its
+  --- refs to it.
+  function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
+                           settle?: function(function(string): Git.Kind?): (true) | (nil, Failure),
+                           land?: function(): (true) | (nil, Failure)): (integer) | (nil, Failure)
+    local kept, trouble = self:keep_pack_from(pack, first, limits, settle, land)
     local failed = pack.failed()
     if failed ~= nil then return nil, failed end
     if kept == nil then return nil, trouble end
     return kept
   end
 
-  function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
+  function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
+                          settle?: function(function(string): Git.Kind?): (true) | (nil, Failure),
+                          land?: function(): (true) | (nil, Failure)): (integer) | (nil, Failure)
     local given: Git.PackLimits = limits or {}
     local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
     local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
@@ -5061,12 +5097,20 @@ local class Repository is Git.Repo
     -- A read that failed reads as no bytes: nothing is kept of it.
     local read_failed = pack.failed()
     if read_failed ~= nil then return nil, read_failed end
+    if settle ~= nil then
+      local settled, strouble = settle(function(oid: string): Git.Kind?
+        local i = by_oid[oid]
+        return if i ~= nil then entries[i]!.kind else nil end
+      end)
+      if not settled then return nil, strouble end
+    end
     local dir = self.object_dirs[1]! .. "/pack"
     local made, mtrouble = shared_dirs(self.config, dir)
     if not made then return nil, mtrouble end
     local name = dir .. "/pack-" .. Codec.hex(checksum)
     local present, _ = sys.lstat(name .. ".idx")
     if present == nil then
+      local index = PackIndex.write(objects, checksum)
       local packed, ptrouble = store_file(self.config, name .. ".pack", function(target: string): (true) | (nil, Failure)
         local file, ftrouble = Fs.create(target, 0x124)
         if file == nil then return nil, ftrouble end
@@ -5077,15 +5121,24 @@ local class Repository is Git.Repo
           local _, _ = file:abort()
           return nil, wtrouble
         end
+        if land ~= nil then
+          local landing, ltrouble = land()
+          if not landing then
+            local _, _ = file:abort()
+            return nil, ltrouble
+          end
+        end
         return file:close()
       end)
       if not packed then return nil, ptrouble end
-      local index = PackIndex.write(objects, checksum)
       local indexed, itrouble = store_file(self.config, name .. ".idx", function(target: string): (true) | (nil, Failure)
         return Fs.write(target, index, 0x124)
       end)
       -- The pack stays without an index, unread until one is written: another process may be about to index the same one.
       if not indexed then return nil, itrouble end
+    elseif land ~= nil then
+      local landing, ltrouble = land()
+      if not landing then return nil, ltrouble end
     end
     self.packs = nil
     self.pack_trouble = nil
@@ -5200,8 +5253,10 @@ local class Repository is Git.Repo
 
   --- Adds the cuts `added` to the store's `shallow` file and takes out
   --- `removed`, as git keeps the commits a shallow history is cut at:
-  --- read and written under its lock, and gone once it names none.
-  function write_shallow(self, added: {string}, removed: {string}): (true) | (nil, Failure)
+  --- read under its lock, which then holds what the file is to be, "" for
+  --- no file. [`commit_shallow`] puts it in place; [`drop_lock`] leaves the
+  --- file as it was. Refused where a cut of `kept` is no longer there.
+  function stage_shallow(self, added: {string}, removed: {string}, kept: {string}): (string) | (nil, Failure)
     local path = self.commondir .. "/shallow"
     local lock, ltrouble = take_lock(self.config, path, "")
     if lock == nil then return nil, ltrouble end
@@ -5214,6 +5269,11 @@ local class Repository is Git.Repo
     for oid in (text or ""):gmatch("%x+") do
       set[oid] = true
     end
+    local gone = lost_cut(set, kept)
+    if gone ~= nil then
+      drop_lock(lock)
+      return nil, gone
+    end
     for _, oid in ipairs(added) do
       set[oid] = true
     end
@@ -5225,19 +5285,29 @@ local class Repository is Git.Repo
       cuts[#cuts + 1] = oid
     end
     table.sort(cuts)
-    self.shallow = nil
-    if #cuts == 0 then
-      local gone, gtrouble = Fs.remove(path)
-      drop_lock(lock)
-      if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
-      return true
-    end
+    if #cuts == 0 then return lock end
     local wrote, wtrouble = write_locked(self.config, lock, table.concat(cuts, "\n") .. "\n")
     if not wrote then
       drop_lock(lock)
       return nil, wtrouble
     end
-    return commit_lock(lock)
+    return lock
+  end
+
+  --- Makes what [`stage_shallow`] left in `lock` the store's `shallow`
+  --- file, and drops the lock.
+  function commit_shallow(self, lock: string): (true) | (nil, Failure)
+    self.shallow = nil
+    local st, _, errno = sys.lstat(lock)
+    if st == nil then
+      drop_lock(lock)
+      return nil, Failure.system(errno, lock)
+    end
+    if st.size > 0 then return commit_lock(lock) end
+    local gone, gtrouble = Fs.remove(self.commondir .. "/shallow")
+    drop_lock(lock)
+    if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
+    return true
   end
 
   function fetch(self, url: string, refs: {string}, opts: Git.FetchOptions): (Git.Fetched) | (nil, Failure)
@@ -5357,6 +5427,8 @@ local class Repository is Git.Repo
         have(ad.refs[name])
       end
       local caps = "ofs-delta agent=git/cosmic"
+      -- Read again, as another process may have cut or deepened the history.
+      self.shallow = nil
       local shallow = self:shallow_set()
       local cuts: mut {string} = {}
       for oid in pairs(shallow) do
@@ -5445,69 +5517,107 @@ local class Repository is Git.Repo
           at = at + n
         end
       end
+      -- Another process may have kept a pack since the packs were listed.
+      self.packs = nil
+      self.pack_trouble = nil
       -- A shallow remote's own cuts stay cuts here, for the commits this
-      -- fetch brings alone: a commit the store holds keeps its history.
+      -- fetch brings alone: a commit the store holds keeps its history,
+      -- which another process may have cut there since.
+      self.shallow = nil
+      local cut_since = self:shallow_set()
       for _, oid in ipairs(ad.shallow) do
-        if not self:has(oid) then cut_now[oid] = true end
+        if cut_since[oid] == true or not self:has(oid) then cut_now[oid] = true end
       end
-      -- The pack is checked against the cut it makes: a cut commit's
-      -- parents may be missing. A pack kept here and refused after is
-      -- taken out again, so no commit stays without its parents uncut.
+      -- The pack is checked against the cut it makes, as a cut commit's
+      -- parents may be missing, and every refusal comes before the pack is
+      -- in the store. Where the cuts change, `shallow` is locked while the
+      -- pack and its index get their names, so `git gc` drops no cut whose
+      -- commit is about to land. A fetch that brings an old cut again and
+      -- changes none takes no lock, as in git, and only sees it is there.
+      -- TODO: a process killed between the index's rename and shallow's, or
+      -- a refusal of the second, leaves a commit that is uncut and lacks
+      -- its parents, as in git. A fetch trusts what the store has, so the
+      -- next one moves a ref to it. The cure waits on a walk of what a ref
+      -- would reach before it moves, as git has.
       if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
-      local pack_name = self.object_dirs[1]! .. "/pack/pack-" .. Codec.hex(body.sub(body.size - 19, body.size))
-      local pack_was, _ = sys.lstat(pack_name .. ".idx")
-      local function unkept(_: nil, trouble: Failure): (nil, Failure)
+      local staged_cuts: string? = nil
+      local _ <close> = Defer.new(function()
         self.shallow = nil
-        if pack_was == nil then
-          local _, _ = Fs.remove(pack_name .. ".idx")
-          local _, _ = Fs.remove(pack_name .. ".pack")
-          self.packs = nil
-        end
-        return nil, trouble
-      end
-      self.shallow = cut_now
-      local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits)
-      if indexed == nil then
-        self.shallow = nil
-        return nil, itrouble
-      end
-      objects = indexed
-      for _, oid in ipairs(wants) do
-        if not self:has(oid) then return unkept(refuse(url .. " sent a pack without " .. oid)) end
-      end
-      -- A commit no longer cut has its parents now.
-      for _, oid in ipairs(unshallowed) do
-        local c, _ = self:commit_info(oid)
-        local whole = c ~= nil
-        if c ~= nil then
-          for _, parent in ipairs(c.parents) do
-            if not self:has(parent) then whole = false end
-          end
-        end
-        if not whole then
-          return unkept(refuse(url .. " uncut " .. oid .. " but sent no parents of it"))
-        end
-      end
-      -- Cuts the store does not hold are no cuts of its history; one
-      -- that is no commit is refused.
+        local lock = staged_cuts
+        if lock ~= nil then drop_lock(lock) end
+      end)
       local added: mut {string} = {}
       local removed: mut {string} = {}
-      for oid in pairs(cut_now) do
-        if shallow[oid] == nil and self:has(oid) then
-          local c, _ = self:read_kind(oid, "commit")
-          if c == nil then
-            return unkept(refuse(url .. " cut the history at " .. oid .. ", which is no commit"))
-          end
-          added[#added + 1] = oid
+      -- Old cuts the pack brings again: each is to be there still.
+      local kept: mut {string} = {}
+      local function settle(arriving: function(string): Git.Kind?): (true) | (nil, Failure)
+        local function held(oid: string): boolean
+          return arriving(oid) ~= nil or self:has(oid)
         end
+        for _, oid in ipairs(wants) do
+          if not held(oid) then return refuse(url .. " sent a pack without " .. oid) end
+        end
+        -- A commit no longer cut has its parents now. One the pack holds
+        -- has them already: a pack that names an object neither it nor the
+        -- store holds is refused before this.
+        for _, oid in ipairs(unshallowed) do
+          local whole = arriving(oid) == "commit" and cut_now[oid] == nil
+          if arriving(oid) == nil then
+            local c, _ = self:commit_info(oid)
+            whole = c ~= nil
+            if c ~= nil then
+              for _, parent in ipairs(c.parents) do
+                if not held(parent) then whole = false end
+              end
+            end
+          end
+          if not whole then
+            return refuse(url .. " uncut " .. oid .. " but sent no parents of it")
+          end
+        end
+        -- Cuts the store will not hold are no cuts of its history; one
+        -- that is no commit is refused.
+        for oid in pairs(cut_now) do
+          if shallow[oid] ~= nil then
+            if arriving(oid) ~= nil then kept[#kept + 1] = oid end
+          elseif held(oid) then
+            local kind = arriving(oid)
+            if kind == nil then
+              local c, _ = self:read_kind(oid, "commit")
+              if c ~= nil then kind = "commit" end
+            end
+            if kind ~= "commit" then
+              return refuse(url .. " cut the history at " .. oid .. ", which is no commit")
+            end
+            added[#added + 1] = oid
+          end
+        end
+        for oid in pairs(shallow) do
+          if cut_now[oid] == nil then removed[#removed + 1] = oid end
+        end
+        return true
       end
-      for oid in pairs(shallow) do
-        if cut_now[oid] == nil then removed[#removed + 1] = oid end
+      local function land(): (true) | (nil, Failure)
+        if #added == 0 and #removed == 0 then
+          self.shallow = nil
+          local gone = lost_cut(self:shallow_set(), kept)
+          if gone ~= nil then return nil, gone end
+          return true
+        end
+        local lock, ltrouble = self:stage_shallow(added, removed, kept)
+        if lock == nil then return nil, ltrouble end
+        staged_cuts = lock
+        return true
       end
-      self.shallow = nil
-      if #added > 0 or #removed > 0 then
-        local wrote, wtrouble = self:write_shallow(added, removed)
-        if not wrote then return unkept(nil, wtrouble) end
+      self.shallow = cut_now
+      local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, settle, land)
+      if indexed == nil then return nil, itrouble end
+      objects = indexed
+      local lock = staged_cuts
+      staged_cuts = nil
+      if lock ~= nil then
+        local cut, ctrouble = self:commit_shallow(lock)
+        if not cut then return nil, ctrouble end
       end
     end
     local who, _ = self:identity("committer")
@@ -5991,7 +6101,7 @@ local class Repository is Git.Repo
           for _, dir in ipairs(missing) do
             local up, leaf = held:parent(dir)
             if up == nil then return unstage(nil, leaf) end
-            local made, mtrouble = up:mkdir(leaf)
+            local made, mtrouble = up:mkdir(leaf, DIR_MODE)
             if not made then return unstage(nil, mtrouble) end
             made_dir[dir] = true
             made_dirs[#made_dirs + 1] = dir
@@ -6828,7 +6938,7 @@ local class Repository is Git.Repo
     if there == nil then
       local parents, ptrouble2 = shared_dirs(self.config, Fs.dirname(top))
       if not parents then return nil, ptrouble2 end
-      local made, _, errno = sys.mkdir(top, 0x1ff)
+      local made, _, errno = sys.mkdir(top, DIR_MODE)
       if not made then return nil, Failure.system(errno, top) end
       made_top = true
       local shared_top, shared_trouble = share_path(self.config, top)
@@ -6857,7 +6967,7 @@ local class Repository is Git.Repo
     local admin = admins .. "/" .. name
     local n = 1
     while true do
-      local made, _, errno = sys.mkdir(admin, 0x1ff)
+      local made, _, errno = sys.mkdir(admin, DIR_MODE)
       if made then break end
       if errno ~= sys.EEXIST then
         if made_top then local _, _ = sys.rmdir(top) end
@@ -6884,11 +6994,11 @@ local class Repository is Git.Repo
     end
     -- Locked while it is made, as git locks it, so a prune meanwhile
     -- leaves it be.
-    local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n")
+    local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n", FILE_MODE)
     if not locked then return undo(nil, ltrouble) end
     for _, f in ipairs({ { top .. "/.git", "gitdir: " .. admin .. "\n" }, { admin .. "/gitdir", top .. "/.git\n" },
         { admin .. "/commondir", "../..\n" }, { admin .. "/HEAD", oid .. "\n" } }) do
-      local wrote, trouble = Fs.write(f[1]!, f[2]!)
+      local wrote, trouble = Fs.write(f[1]!, f[2]!, FILE_MODE)
       if not wrote then return undo(nil, trouble) end
     end
     local shared, share_trouble = share_path(self.config, admin .. "/HEAD")

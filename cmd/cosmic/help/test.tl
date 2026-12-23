@@ -136,7 +136,7 @@ local command: Flags.Command = {
     ["--rounds"] = { value = "n", integer = { min = 1, max = 1000 }, about = "with --bench: the batches timed of " ..
         "each bench (default 6, the fewest a stored round needs for --against); with --against: its rounds (default 20)" },
     ["--target-ms"] = { value = "ms", integer = { min = 1, max = 60000 }, default = "50", about = "with --bench: " ..
-        "the least length of one batch; its n doubles until a batch takes it" },
+        "the least length of one batch; its n grows until a batch takes it" },
     ["--json"] = { about = "with --bench: print one JSON object per bench, a line each, in place of the table; " ..
         "stdout holds only these, and what else the run says goes to stderr" },
     ["--list"] = { about = "print the tests it selects on stdout, one `<file>:<name>` a line, and run none; with " ..
