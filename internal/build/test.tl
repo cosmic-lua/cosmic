@@ -2083,7 +2083,8 @@ local function choose_sandbox(ctx: Run): integer?
     log:say("test: declared: workers run unsandboxed (" .. test_sandbox.switch .. "=0); " ..
         unenforced)
   end
-  local shares = sandboxed or shared_verdicts.chosen()
+  local shares = sandboxed or
+    (shared_verdicts.chosen() and Env.read("COSMIC_TEST_NO_SHARED") ~= "unsandboxed")
   if not sandboxed then
     ctx.runtime = test_key.declared_runtime(assert(ctx.runtime))
     sandbox_summary = sandbox_summary .. ", keyed by declared inputs" ..
