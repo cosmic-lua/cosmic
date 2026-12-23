@@ -784,7 +784,7 @@ end
 --- A mutation-testing script tells a mutant the checker refused from one a test killed by the exit status: 4 when the tree, or
 --- a module a named run needs, did not compile, whatever else failed with it, and 1 for a test that fails. One case for each
 --- place the status is decided: the summary of a whole run, with every test passing and with one failing, and of a named
---- one; a named run a refusal elsewhere leaves alone; a tree that stops at its compile; and a name that matches nothing.
+--- one; a named run a refusal elsewhere leaves alone; a tree that stops at its compile; and a file that is not there (5).
 --- Which refusals a named run fails for is internal/build/test_selection_test.tl's ([`internal.build.test_selection.refusals_of`]).
 local function test_a_tree_that_does_not_compile_exits_4_and_a_failing_test_exits_1(tmp: string)
   local record Case
@@ -802,7 +802,7 @@ local function test_a_tree_that_does_not_compile_exits_4_and_a_failing_test_exit
     { name = "named-cascade-and-failing", words = { "tally_test.tl", "fine_test.tl" }, code = 4, bad = true, failing = true },
     { name = "named-unaffected-by-a-refusal-elsewhere", words = { "fine_test.tl" }, code = 1, lone = true, failing = true },
     { name = "cycle", words = {}, code = 4, cycle = true },
-    { name = "named-absent", words = { "nothing_test.tl" }, code = 1 },
+    { name = "named-absent", words = { "nothing_test.tl" }, code = 5 },
   }
   for _, case in ipairs(cases) do
     local root = tmp .. "/" .. case.name

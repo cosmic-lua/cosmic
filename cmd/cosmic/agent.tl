@@ -87,9 +87,10 @@
 ---
 --- Like `cosmic json` it prints no summary: its standard output is the
 --- model's words, or the events. Exit 0 is ok, 1 an ask or resume turn
---- that failed or a database it could not open (chat and rpc go on past a
---- failed turn, and say why on standard error or in its end event), 2 a command line it refuses or a session
---- it cannot start (no credential, no such session). Complaints go to
+--- that was stopped or spent its budget, 2 a command line it refuses, 5 a
+--- turn that failed or a session it cannot start (no credential, no such
+--- session). chat and rpc go on past a failed turn, and say why on standard
+--- error or in its end event. Complaints go to
 --- standard error as `cosmic: agent: ...`. Its `spec`
 --- (cmd/cosmic/verb_spec.tl) is `bare`.
 
@@ -546,52 +547,59 @@ local record Backend
   base: string
 end
 
+--- Why a session does not start, and the exit status that says it: 2 for a command line that is refused, 5 for what
+--- is not the line's fault (no credential, a session in use).
+local record Stop
+  why: string
+  code: integer
+end
+
 --- The backend `got` names: --provider, else COSMIC_AGENT_PROVIDER, else openrouter where the model is named
 --- vendor/name (`kept`, the model a session used last, where --model is not given), else anthropic. Nil and why where
 --- it cannot be had.
-local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, string
+local function backend(r: Run, got: Flags.Parsed, kept?: string): (Backend) | (nil, Stop)
   local asked = got.values["--model"]
   local name = asked or kept
   local named = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER")
   if named == "" then named = nil end
   if named ~= nil and named ~= "anthropic" and named ~= "openrouter" then
-    return nil, "--provider is anthropic or openrouter"
+    return nil, { why = "--provider is anthropic or openrouter", code = bare.refused }
   end
   if named == nil then
     named = if name ~= nil and name:find("/", 1, true) ~= nil then "openrouter" else "anthropic" end
   end
   if named == "openrouter" then
     if name == nil then
-      return nil, "--provider openrouter needs --model vendor/name, such as anthropic/claude-haiku-4.5 " ..
-        "(the models are listed at https://openrouter.ai/models)"
+      return nil, { why = "--provider openrouter needs --model vendor/name, such as anthropic/claude-haiku-4.5 " ..
+          "(the models are listed at https://openrouter.ai/models)", code = bare.refused }
     end
     if name:find("/", 1, true) == nil then
-      return nil, "--model " .. name .. " is not an OpenRouter model: name it vendor/name, such as " ..
-        "anthropic/claude-haiku-4.5 (https://openrouter.ai/models)"
+      return nil, { why = "--model " .. name .. " is not an OpenRouter model: name it vendor/name, such as " ..
+          "anthropic/claude-haiku-4.5 (https://openrouter.ai/models)", code = bare.refused }
     end
     local base = OpenRouter.base_url(r.io.env)
     local sign, sign_why = OpenRouter.sign(r.io.env)
-    if sign == nil then return nil, sign_why end
-    return { provider = OpenRouter.provider, model = name, sign = sign, base = base }, ""
+    if sign == nil then return nil, { why = sign_why, code = bare.undone } end
+    return { provider = OpenRouter.provider, model = name, sign = sign, base = base }
   end
   local model = name
   if asked == nil and kept ~= nil and kept:find("/", 1, true) ~= nil then
-    return nil, "the session's model " .. kept .. " is an OpenRouter model: use --provider openrouter, or name " ..
-      "--model opus, sonnet or haiku"
+    return nil, { why = "the session's model " .. kept .. " is an OpenRouter model: use --provider openrouter, or name " ..
+        "--model opus, sonnet or haiku", code = bare.refused }
   end
   if asked ~= nil or kept == nil then
     local alias = asked or Agent.MODEL
     model = if alias == "opus" then Agent.MODELS.opus elseif alias == "sonnet" then Agent.MODELS.sonnet
       elseif alias == "haiku" then Agent.MODELS.haiku else nil end
     if model == nil then
-      return nil, "--model takes opus, sonnet or haiku, not " .. bare.shown(tostring(alias)) ..
-        " (with --provider openrouter, name it vendor/name)"
+      return nil, { why = "--model takes opus, sonnet or haiku, not " .. bare.shown(tostring(alias)) ..
+          " (with --provider openrouter, name it vendor/name)", code = bare.refused }
     end
   end
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   local sign, sign_why = Auth.from(r.io.env, base)
-  if sign == nil then return nil, sign_why end
-  return { provider = Anthropic.provider, model = assert(model), sign = sign, base = base }, ""
+  if sign == nil then return nil, { why = sign_why, code = bare.undone } end
+  return { provider = Anthropic.provider, model = assert(model), sign = sign, base = base }
 end
 
 --- Has `s` take aside, after each tool call, the repositories its commands made ([`Policy.sweeper`]), and tell the
@@ -629,16 +637,16 @@ end
 --- fresh one. `items` are what the prompt carries beside its words: sound on a provider that takes none, or more than
 --- the session may keep, is refused before any session row.
 local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boolean,
-                       items: {Attachment.Item}): Opened?, string
+                       items: {Attachment.Item}): (Opened) | (nil, Stop)
   local budget: Agent.Budget? = nil
   local limits = got.values["--budget"]
   if limits ~= nil then
     local b, budget_why = budget_of(limits)
-    if b == nil then return nil, budget_why end
+    if b == nil then return nil, { why = budget_why, code = bare.refused } end
     budget = b
   end
   local forge, forge_why = AgentGithub.from(r.io.env)
-  if forge == nil then return nil, tostring(forge_why) end
+  if forge == nil then return nil, { why = tostring(forge_why), code = bare.undone } end
   local github = if forge ~= false then forge else nil end
   local here = cwd(r)
   local fork = got.set["--fork"] == true
@@ -646,12 +654,15 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local given = got.values["--session"]
   if given ~= nil then
     local n, _ = Number.integer(given)
-    if n == nil then return nil, "--session takes a session's id" end
+    if n == nil then return nil, { why = "--session takes a session's id", code = bare.refused } end
     id = n
   elseif got.set["--continue"] == true or newest or fork then
     local latest, why = Sessions.latest(db, here)
     if latest == nil then
-      return nil, if why ~= "" then why else "no session in " .. here .. " to go on with" end
+      return nil, {
+        why = if why ~= "" then why else "no session in " .. here .. " to go on with" end,
+        code = bare.undone,
+      }
     end
     id = latest
   end
@@ -660,14 +671,17 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if id ~= nil then
     local fd, hold_why = hold_session(r, id)
     if fd == nil then
-      return nil, if hold_why ~= "" then hold_why else "session " .. tostring(id) .. " is in use by another run" end
+      return nil, {
+        why = if hold_why ~= "" then hold_why else "session " .. tostring(id) .. " is in use by another run" end,
+        code = bare.undone,
+      }
     end
     lock = fd
   end
-  local function refused(why: string): (nil, string)
+  local function refused(why: string, code?: integer): (nil, Stop)
     local open_lock = lock
     if open_lock ~= nil then local _, _ = sys.close(open_lock) end
-    return nil, why
+    return nil, { why = why, code = code or bare.refused }
   end
   local held: {Json.Value} = {}
   local kept_model: string? = nil
@@ -675,7 +689,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local forked: integer? = nil
   if id ~= nil then
     local loaded, why = Sessions.load(db, id)
-    if loaded == nil then return refused(why) end
+    if loaded == nil then return refused(why, bare.undone) end
     held, restarts, ended = loaded.messages, loaded.restarts, loaded.ended
     -- A session goes on with the model it used last, unless one is named.
     kept_model = loaded.model
@@ -688,12 +702,12 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if github ~= nil and pushed_by ~= nil then
     local read, read_why = Sessions.pushed(db, pushed_by)
     if read == nil then
-      return refused("session " .. tostring(pushed_by) .. ": its pushed branches: " .. tostring(read_why))
+      return refused("session " .. tostring(pushed_by) .. ": its pushed branches: " .. tostring(read_why), bare.undone)
     end
     pushed = read
   end
-  local chosen, chosen_why = backend(r, got, kept_model)
-  if chosen == nil then return refused(chosen_why) end
+  local chosen, unsigned = backend(r, got, kept_model)
+  if chosen == nil then return refused(unsigned.why, unsigned.code) end
   for _, item in ipairs(items) do
     if item.kind == "audio" and not chosen.provider.takes_audio then
       return refused("--audio: the " .. chosen.provider.name .. " provider takes no audio: use --provider openrouter " ..
@@ -701,13 +715,13 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     end
   end
   local room, room_why = Attachment.fits_session(held, items)
-  if not room then return refused(room_why) end
+  if not room then return refused(room_why, bare.undone) end
   local model, sign, base = chosen.model, chosen.sign, chosen.base
   -- The policy and the MCP servers before a new session's row, so a refused one leaves none.
   local policy, policy_why = policy_of(r, got, here)
   if policy == nil and policy_why ~= "" then return refused(policy_why) end
   local servers, servers_why = mcp_servers(r, got)
-  if servers == nil then return refused(servers_why) end
+  if servers == nil then return refused(servers_why, bare.undone) end
   local mark = r.mark
   if mark ~= nil then
     for _, name in ipairs(AgentMcp.unmarked(servers, mark)) do
@@ -719,7 +733,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local modules, modules_why = modules_of(got)
   if modules == nil and modules_why ~= "" then return refused(modules_why) end
   local tools, tools_why = tools_of(got)
-  if tools == nil then return refused(tools_why) end
+  if tools == nil then return refused(tools_why, bare.undone) end
   local now = Clock.now_ns() // Clock.seconds(1)
   if id == nil then
     -- A fork copies all the other session kept; this run goes on in the copy, and the other is left as it was.
@@ -730,7 +744,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     else
       started, why = Sessions.start(db, here, model, now)
     end
-    if started == nil then return refused(why) end
+    if started == nil then return refused(why, bare.undone) end
     id = started
     -- Done copying, so the other session is let go.
     if forked ~= nil and lock ~= nil then
@@ -740,7 +754,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     local fd, hold_why = hold_session(r, started)
     if fd == nil then
       return refused(if hold_why ~= "" then hold_why else "session " .. tostring(started) ..
-          " is in use by another run" end)
+          " is in use by another run" end, bare.undone)
     end
     lock = fd
     if forked ~= nil then
@@ -776,9 +790,9 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local settled, settle_why = s:settle()
   if not settled then
     s:close()
-    return refused(settle_why)
+    return refused(settle_why, bare.undone)
   end
-  return { session = s, lock = lock }, ""
+  return { session = s, lock = lock }
 end
 
 --- Runs `go` with a session from `got`: its exit status.
@@ -844,12 +858,13 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
   local db, why = store(r)
   if db == nil then
     r.complain(name .. ": " .. why)
-    return bare.failed
+    return bare.undone
   end
-  local opened, session_why = session(r, got, db, newest == true, items or {})
-  local code = bare.refused
+  local opened, stop = session(r, got, db, newest == true, items or {})
+  local code: integer
   if opened == nil then
-    r.complain(name .. ": " .. session_why)
+    r.complain(name .. ": " .. stop.why)
+    code = stop.code
   else
     code = go(opened.session)
     opened.session:close()
@@ -970,7 +985,7 @@ local function load_inputs<T>(r: Run, got: Flags.Parsed, flag: string, wants: bo
     end
     if item == nil then
       r.complain("ask: " .. flag .. " " .. why)
-      return nil, taken, bare.refused
+      return nil, taken, bare.undone
     end
     found[#found + 1] = item
   end
@@ -988,7 +1003,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     -- A terminal would wait for an end of input it was never told to give.
     if r.io.tty() then
       r.complain("ask: standard input is a terminal: give the prompt as words, or pipe it in")
-      return bare.refused
+      return bare.undone
     end
     local read, read_why = r.io.read_all()
     if read == nil then
@@ -998,7 +1013,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     input = read
     if input:match("^%s*$") then
       r.complain("ask: standard input is empty")
-      return bare.refused
+      return bare.undone
     end
   end
   local words: mut {string} = {}
@@ -1029,7 +1044,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     local fits, fit_why = Attachment.check(list)
     if not fits then
       r.complain("ask: " .. flag .. ": " .. fit_why)
-      return bare.refused
+      return bare.undone
     end
     for _, item in ipairs(list) do
       attachments[#attachments + 1] = item
@@ -1056,7 +1071,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
         "; go on with `cosmic agent ask --session " .. tostring(s.id or 0) .. " 'go on'` and a larger --budget" else
         "" end
       r.complain("ask: " .. trouble .. next_step)
-      return bare.failed
+      return if s.spent or s.stopped then bare.failed else bare.undone end
     end
     return bare.ok
   end, false, attachments)
@@ -1120,7 +1135,7 @@ local function resume(r: Run, got: Flags.Parsed): integer
     local ok, trouble = turn(r, s, Show.text(liner(r.io), r.io.err, laid_out), resuming)
     if not ok then
       r.complain("resume: " .. trouble)
-      return bare.failed
+      return if s.spent or s.stopped then bare.failed else bare.undone end
     end
     return bare.ok
   end, true)
@@ -1234,13 +1249,13 @@ local function sessions(r: Run, got: Flags.Parsed): integer
   local db, why = store(r)
   if db == nil then
     r.complain("sessions: " .. why)
-    return bare.failed
+    return bare.undone
   end
   local list, list_why = Sessions.list(db, cwd(r), 20)
   local _, _ = db:close()
   if list == nil then
     r.complain("sessions: " .. list_why)
-    return bare.failed
+    return bare.undone
   end
   if #list == 0 then
     r.io.err("sessions: none in " .. cwd(r))
@@ -1274,14 +1289,14 @@ local function show(r: Run, got: Flags.Parsed): integer
   local db, why = store(r)
   if db == nil then
     r.complain("show: " .. why)
-    return bare.failed
+    return bare.undone
   end
   if id == nil then
     local latest, latest_why = Sessions.latest(db, cwd(r))
     if latest == nil then
       local _, _ = db:close()
       r.complain("show: " .. (if latest_why == "" then "no session in " .. cwd(r) else latest_why end))
-      return bare.failed
+      return if latest_why == "" then bare.failed else bare.undone end
     end
     id = latest
   end
@@ -1289,7 +1304,7 @@ local function show(r: Run, got: Flags.Parsed): integer
   local _, _ = db:close()
   if history == nil then
     r.complain("show: " .. read_why)
-    return bare.failed
+    return bare.undone
   end
   say(r.io, (Show.session(history, { most_lines = if got.set["--full"] == true then nil else 40 end }):gsub("\n$", "")))
   return bare.ok
@@ -1309,17 +1324,17 @@ local function prompt(r: Run, got: Flags.Parsed): integer
   local forge, forge_why = AgentGithub.from(r.io.env)
   if forge == nil then
     r.complain("prompt: " .. tostring(forge_why))
-    return bare.refused
+    return bare.undone
   end
   local servers, servers_why = mcp_servers(r, got)
   if servers == nil then
     r.complain("prompt: " .. servers_why)
-    return bare.refused
+    return bare.undone
   end
   local tools, tools_why = tools_of(got)
   if tools == nil then
     r.complain("prompt: " .. tools_why)
-    return bare.refused
+    return bare.undone
   end
   local commands = got.set["--commands"] == true
   -- The system prompt, then the working directory and the MCP servers that follow it, then the tools.
@@ -1345,7 +1360,7 @@ local function clear_home(r: Run): integer
   local removed, why = Fs.remove_tree(home)
   if not removed then
     r.complain("policy: " .. home .. ": " .. tostring(why))
-    return bare.failed
+    return bare.undone
   end
   say(r.io, "removed " .. home)
   return bare.ok
@@ -1369,7 +1384,7 @@ local function policy(r: Run, got: Flags.Parsed): integer
   local merged, merged_why = Sandbox.union(p)
   if merged == nil then
     r.complain("policy: " .. tostring(merged_why))
-    return bare.failed
+    return bare.undone
   end
   -- The grants below hold Host.bash; without --commands the worker runs no program, however much x they give.
   if got.set["--commands"] == true then
@@ -1570,7 +1585,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local servers, servers_why = mcp_servers(r, got)
   if servers == nil then
     r.complain(name .. ": " .. servers_why)
-    return bare.refused
+    return bare.undone
   end
   local words, media = with_real_media(argv, here)
   local holding = session_policy(r, got, here, tools, servers, media)
@@ -1581,17 +1596,17 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
       return nil
     end
     r.complain("the session's sandbox: " .. holding.why)
-    return bare.refused
+    return bare.undone
   end
   local program, missing = Proc.executable()
   if program == nil then
     r.complain("the session's sandbox: this program: " .. tostring(missing))
-    return bare.refused
+    return bare.undone
   end
   local handed, hand_why = Auth.hand()
   if handed == nil then
     r.complain("the session's sandbox: " .. tostring(hand_why))
-    return bare.refused
+    return bare.undone
   end
   local result, trouble = HeldRun.run({ program, table.unpack(words) }, { policy = held_to, cwd = here,
     fds = handed.fds, timeout_ns = Child.FOREVER })
@@ -1601,10 +1616,10 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     -- A wait that failed is of a session that started: not a refusal of its sandbox.
     if said:find("held run: wait", 1, true) == 1 then
       r.complain("the session: " .. said)
-      return 1
+      return bare.undone
     end
     r.complain("the session's sandbox: " .. said)
-    return bare.refused
+    return bare.undone
   end
   return result.code or (128 + (result.signal or 0))
 end
@@ -1626,7 +1641,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   local program, missing = Proc.executable()
   if program == nil then
     r.complain("serve: this program: " .. tostring(missing))
-    return bare.refused
+    return bare.undone
   end
   local command: mut {string} = { program, "agent", "rpc" }
   local i = 3
@@ -1849,8 +1864,8 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
 }
 
 --- `cosmic agent <subcommand> ...`: runs it and returns the exit code:
---- 0 ok, 1 a turn that failed or a database it could not open, 2 a
---- command line it refuses or a session it cannot start.
+--- 0 ok, 1 a turn that was stopped or spent its budget, 2 a command line
+--- it refuses, 5 a request that failed or a session it cannot start.
 --- @param argv the command line, `agent` at slot 1
 --- @param io where it reads and writes; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
@@ -1864,7 +1879,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     local taken, take_why = Auth.take()
     if taken == nil then
       complain("the credentials: " .. tostring(take_why))
-      return bare.refused
+      return bare.undone
     end
     Auth.hide_secrets()
   end
@@ -1891,7 +1906,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local git, git_why = hold_git(r, sub, parsed)
   if git == nil and git_why ~= "" then
     complain(sub .. ": holding .git for the sandbox: " .. git_why)
-    return bare.refused
+    return bare.undone
   end
   if git ~= nil then
     for _, line in ipairs(git.left) do
@@ -1961,7 +1976,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
-  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
+  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, or a session could not start.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }
 

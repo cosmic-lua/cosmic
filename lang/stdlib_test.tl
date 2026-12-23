@@ -174,9 +174,9 @@ local function test_a_function_that_answers_nil_where_lua_does_is_declared_so()
   same("debug", "getlocal", "function<T, U, V>(Coroutine<T, U, V>, (function(...: any): any...), integer): string?",
     "function<T, U, V>(Coroutine<T, U, V>, integer, integer): string?, any", "function((function(...: any): any...), integer): string?",
     "function(integer, integer): string?, any")
-  same("debug", "gethook", "function<T, U, V>(p1?: Coroutine<T, U, V>): ((function(debug.HookEvent, integer))?, integer)")
-  same("debug", "sethook", "function<T, U, V>(Coroutine<T, U, V>, (function(debug.HookEvent, integer)), string, p4?: integer)",
-    "function((function(debug.HookEvent, integer)), string, p3?: integer)")
+  same("debug", "gethook", "function<T, U, V>(p1?: Coroutine<T, U, V>): ((function(debug.HookEvent, integer?))?, integer)")
+  same("debug", "sethook", "function<T, U, V>(Coroutine<T, U, V>, (function(debug.HookEvent, integer?)), string, p4?: integer)",
+    "function((function(debug.HookEvent, integer?)), string, p3?: integer)")
   same("debug", "setlocal", "function<T, U, V>(Coroutine<T, U, V>, integer, integer, any): string?",
     "function(integer, integer, any): string?")
   same("debug", "traceback", "function<T, U, V>(Coroutine<T, U, V>, p2?: string, p3?: integer): string",

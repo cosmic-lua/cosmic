@@ -96,6 +96,11 @@ end
 --- A run where none ran and some stood says why and how to run them, after
 --- the figures CI's reader finds by their places.
 local function test_a_run_where_every_test_stood_says_why_none_ran()
+  -- The quiet line counts as passed only what ran or stood, and holds no figure of the run.
+  assert(test_report.quiet({ total = 1, modules = 1, ran = 0, cached = 1, skipped = 0, every = 0, shared = 1 }) ==
+      "1 test passed")
+  assert(test_report.quiet({ total = 9, modules = 3, ran = 4, cached = 3, skipped = 1, unchecked = 2, na = 2,
+    every = 1, shared = 0 }) == "6 tests passed (2 made no call to assert); 1 skipped; 2 n/a on this platform")
   local line = test_report.passed({ total = 5, modules = 2, ran = 0, cached = 5,
     skipped = 0, every = 0, shared = 0 }, "7 ms")
   assert(line == "5 tests passed in 2 modules; 0 ran, 5 stood, none ran, as nothing the tests that stood " ..

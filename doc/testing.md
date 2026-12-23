@@ -17,7 +17,8 @@ run that gives a test's name alone needs the whole tree):
 The status is 4 when tests failed too. So a script that tries a changed
 tree (a mutation run) tells a change the checker refused from one a test
 caught. A refusal in a module that a named run does not need leaves the
-run at 0 or 1. So does a failure to read, stage or write. `cosmic build`,
+run at 0 or 1. With no failed test and no refused module, a failure to
+read, stage or write is 5. `cosmic build`,
 a file run, `-e` and `--standalone` exit 4 for the same reason. A program
 that returns 4 itself looks the same. `cosmic help exit` lists every
 status.
@@ -212,7 +213,7 @@ stands on another checkout's pass.
   A failure of the environment (no portable core, a build directory that
   cannot be made) removes no executable of its own. But a program refused
   in the same run has had its executable removed before the failure is
-  found. A failure to read, stage or write is status 1. It outranks the
+  found. A failure to read, stage or write is status 5. It outranks the
   refusal, which is named all the same.
 
   The Teal a template compiles to is written in the new grammar
@@ -1084,7 +1085,8 @@ checker takes to run without one.
 Those properties run it with the hook the tool's worker defines
 ([`internal.build.test_worker`]'s `install_checks`). That hook is `__fact`.
 [`lang.fact_wraps`] gives a read a call of it, which passes the place,
-the kinds, the enum strings, the classes and the tag. A narrowing is
+the kinds, the enum strings, the classes and the tag, or, for records
+no tag tells apart, the field each alone requires. A narrowing is
 checked once ([`FactWraps.once`]): the reads of the same narrowing of the
 same place that follow a checked one, in a region it dominates, with no
 call, write or loop between, carry no call.
@@ -1327,6 +1329,10 @@ where a worker of the test's own would run it, and the other way.
 
 ### output
 
+`cosmic test --quiet` prints one line for a run that passes, such as
+`test: 3 tests passed`, with no figure that moves from run to run. Any
+other run prints its whole report on stderr.
+
 What a test prints is shown only when it fails, beneath its failure as
 `  | ` lines: its last 4096 bytes, under a line that says so when there
 were more. A run in which a passing test printed says how many of the
@@ -1362,6 +1368,9 @@ a test slower (the checked core about 3 times, a compile-heavy one 5 times). A m
 (`profiles = { "cosmic" }`, which gives it `lua`, or `tool`) has 30 seconds at
 least: each start pays the program's startup. `--timeout <seconds>` or
 `COSMIC_TEST_TIMEOUT` sets another for the run. The limit a test ran under is part of its key.
+The time the runner is busy starting, recording and ending workers, or is not scheduled, is not
+counted: it reads no worker then, and a report can be more than its pipe holds. In a busy run a
+test that hangs is ended that much later.
 
 The limits are a test's on a four-core x86-64 host. A slower host says how
 many times slower it is with `COSMIC_TEST_SLOWDOWN` (a whole number, 1 by

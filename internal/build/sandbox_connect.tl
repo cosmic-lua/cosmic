@@ -14,10 +14,10 @@
 --- It connects there, offers no authentication, or with a userinfo only
 --- username and password, which it sends (RFC 1929; an empty user name is
 --- sent as "cosmic", as the relay takes any) and which the relay may refuse,
---- exiting 1 with "the relay refused the sandbox's token", and asks the relay to
+--- exiting 5 with "the relay refused the sandbox's token", and asks the relay to
 --- connect to HOST and PORT with HOST as a name for the relay to resolve
 --- and judge, never resolved here (the sandbox has no DNS), or as an
---- address where HOST is a literal. A reply other than success exits 1
+--- address where HOST is a literal. A reply other than success exits 5
 --- with one line naming what the reply code means; the relay's own line,
 --- on the standard error of the `cosmic sandbox` that started it, says
 --- which grant would allow the connection.
@@ -27,11 +27,11 @@
 --- side's bytes is passed on to the other as a half-close (a `shutdown` of
 --- the connection's write side, and a close of standard output), and the
 --- bytes the relay sent after its reply, in the same read, are the
---- connection's first. It exits 0 when both sides ended in order, 1 when
+--- connection's first. It exits 0 when both sides ended in order, 5 when
 --- the connection failed.
 ---
---- Exit status: 0 for a connection that ended, 1 for a refusal or a failure
---- of the connection, 2 for a command line or an environment it refuses.
+--- Exit status: 0 for a connection that ended, 2 for a command line or an
+--- environment it refuses, 5 for a refusal or a failure of the connection.
 
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
@@ -347,7 +347,7 @@ local function run_in(args: {string}, io: sandbox_connect.Io): integer
   local made, connect_why = Net.connect(Net.tcp("127.0.0.1", relay_port), { timeout_ns = CONNECT_NS })
   if made == nil then
     complain("the relay at " .. relay .. ": " .. tostring(connect_why))
-    return bare.failed
+    return bare.undone
   end
   local conn: Net.Conn = made
   conn:set_timeout(io.answer_ns or ANSWER_NS)
@@ -356,7 +356,7 @@ local function run_in(args: {string}, io: sandbox_connect.Io): integer
   local function fail(why: string): integer
     local _, _ = conn:close()
     complain(where .. ": " .. why)
-    return bare.failed
+    return bare.undone
   end
   local sent, sent_why = conn:write(RelayWire.socks_client_greeting(login ~= nil))
   if not sent then return fail("writing to the relay: " .. tostring(sent_why)) end
@@ -404,7 +404,7 @@ local function run_in(args: {string}, io: sandbox_connect.Io): integer
   local carried, carry_why = carry(conn, rest, io, trace)
   if not carried then
     complain(where .. ": " .. carry_why)
-    return bare.failed
+    return bare.undone
   end
   return bare.ok
 end
@@ -416,7 +416,7 @@ end
 --- @return the exit status
 function sandbox_connect.run(args: {string}, io?: sandbox_connect.Io): integer
   local here = io or standard_io(0, 1)
-  local exit_status: integer = bare.failed
+  local exit_status: integer = bare.undone
   -- A caller that is a task of a run already (a test) has the run it needs.
   local ok, raised = pcall(Poll.within, function()
     exit_status = run_in(args, here)

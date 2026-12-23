@@ -552,6 +552,15 @@ local function test_a_file_that_comes_where_nothing_was_is_seen(tmp: string)
       assert(again.memo.kinds[path] == kind, what .. ": the recalled memo lacks " .. path)
     end
   end
+  -- The root's listing is kept, since it holds none of the names; a directory that is not there has none to keep.
+  local listings = assert(handle.db:one("SELECT group_concat(path, ' ') FROM link_answers WHERE kind = 'a listing'"))
+  assert(listings:text(1) == root, listings:text(1))
+  -- While it stands, the names are not compared with it: one that is there, put among them, is not asked for.
+  assert(handle.db:exec("UPDATE link_answers SET value = value || char(10) || 'greet.tl' WHERE kind = 'absent' AND path = '" ..
+      root .. "'"))
+  assert(assert(link_index.pending(handle.db, root, link_index.none, "one")).remembered, "a standing listing was not taken")
+  assert(handle.db:exec("UPDATE link_answers SET value = substr(value, 1, length(value) - 9) WHERE kind = 'absent' " ..
+      "AND path = '" .. root .. "'"))
   recalls("an unmoved tree")
   assert(Fs.write(root .. "/unasked.bin", ""))
   recalls("a file no link asked for")
@@ -563,6 +572,24 @@ local function test_a_file_that_comes_where_nothing_was_is_seen(tmp: string)
   assert(Fs.write(root .. "/sub/late.md", "# Late\n"))
   assert(link_index.digest(handle.db, root, link_index.none) ~= first.digest, "a file that came was not seen")
   assert(not assert(link_index.pending(handle.db, root, link_index.none, "two")).remembered)
+  assert(work.close(handle))
+end
+
+--- A directory that holds an absent name in another case keeps no listing: a disk may find the one by the other, so
+--- each name is asked for again.
+local function test_a_listing_with_a_name_in_another_case_is_not_kept(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/project"
+  write_project(root, "greet.hello", "bye")
+  assert(Fs.write(root .. "/doc.md", source("# Doc\n\nSee [a](GREET.tl).")))
+  if assert(Fs.status(root .. "/GREET.tl")).exists then
+    Test.skip("the disk folds case, so the name is not absent")
+  end
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = false }))
+  assert(importer.compile(handle, "link-index-test"))
+  assert(link_index.pending(handle.db, root, link_index.none, "one"))
+  local kept = assert(handle.db:one("SELECT count(*) FROM link_answers WHERE kind = 'a listing'"))
+  assert(kept:integer(1) == 0)
   assert(work.close(handle))
 end
 
@@ -757,7 +784,8 @@ local function test_a_nested_tree_is_not_indexed(tmp: string)
   local link = source("See [`greet.hello`].")
   for _, path in ipairs({ ".claude/skills/greet/SKILL.md", ".claude/worktrees/x/o/n.md",
       ".claude/worktrees/x/vendor/lib/README.md", ".claude/notes.md", "sub/o/n.md",
-      "sub/vendor/lib/README.md", "sub/patch/p.md", "nested/README.md", "kept/README.md" }) do
+      "sub/vendor/lib/README.md", "sub/patch/p.md", "nested/README.md", "nested/deep/er/README.md",
+      "static/deep/a.md", "kept/README.md" }) do
     assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
     assert(Fs.write(root .. "/" .. path, link))
   end

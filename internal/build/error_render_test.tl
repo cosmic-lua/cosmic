@@ -67,8 +67,7 @@ end
 local function test_an_error_of_the_scope_builder_is_a_line_with_its_place_message_code_and_fix()
   assert(only("print(nothing_here)\n") ==
       "m.tl:1:7: `nothing_here` is not declared (unknown_variable): declare it with `local nothing_here = ...` above this " ..
-      "use, or require its module with `local nothing_here = require(\"...\")`; a program has no globals except the ones " ..
-      "a declaration file declares")
+      "use, or require its module with `local nothing_here = require(\"...\")`; a program declares no globals of its own")
   assert(only("local x = 1\nlocal function f(): integer\n  local x = 2\n  return x\nend\nprint(f(), x)\n") ==
       "m.tl:3:9: variable `x` shadows the variable `x` declared at 1:7 (shadows): rename the new `x` (the old one is " ..
       "declared at 1:7 and stays visible if this one has another name)")

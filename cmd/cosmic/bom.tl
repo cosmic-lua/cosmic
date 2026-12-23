@@ -35,13 +35,13 @@ local function report(binary: build_schema.Build, command: string, out: string?,
   local rows, trouble = bom.rows(binary)
   if rows == nil then
     log:complain("bom: " .. trouble)
-    return 1
+    return 5
   end
   if command == "licenses" then
     local notices, notice_trouble = bom.notices(binary)
     if notices == nil then
       log:complain("bom: " .. notice_trouble)
-      return 1
+      return 5
     end
     log:say(notices)
     return passed(plural.count(#rows, "component"))
@@ -50,7 +50,7 @@ local function report(binary: build_schema.Build, command: string, out: string?,
     local document, encode_trouble = bom.cyclonedx(rows, component, version)
     if document == nil then
       log:complain("bom: " .. encode_trouble)
-      return 1
+      return 5
     end
     local path = out
     if path == nil or path == "-" then
@@ -60,14 +60,14 @@ local function report(binary: build_schema.Build, command: string, out: string?,
     local written, write_trouble = Fs.write_output(path, document .. "\n")
     if not written then
       log:complain("bom: " .. path .. ": " .. tostring(write_trouble))
-      return 1
+      return 5
     end
     return passed(plural.count(#rows, "component") .. " written to " .. path)
   end
   local lines, lines_trouble = bom.lines(rows)
   if lines == nil then
     log:complain("bom: " .. lines_trouble)
-    return 1
+    return 5
   end
   for _, line in ipairs(lines) do
     log:say(line)
@@ -80,7 +80,7 @@ end
 local function of_file(path: string, command: string, out: string?, started: integer): integer
   local function fail(why: string): integer
     log:complain("bom: " .. why)
-    return 1
+    return 5
   end
   if out ~= nil and out ~= "-" and path ~= "-" then
     local read_from, _ = Fs.stat(path)
@@ -151,13 +151,13 @@ local function run(argv: {string}): integer
   local carried = databases[#databases]
   if carried == nil then
     log:complain("bom: the running artifact has no database")
-    return 1
+    return 5
   end
   local binary, hold_trouble = Sqlite.hold(carried, build_schema.Build)
   if binary == nil then
     log:complain("bom: the running artifact's database is not of this code's schema, so its rows are not read; " ..
         "run bin/zig build boot to build the tool again (" .. tostring(hold_trouble) .. ")")
-    return 1
+    return 5
   end
   return report(binary, command, out, Store.meta("boot_hash") or "", "cosmic", started)
 end

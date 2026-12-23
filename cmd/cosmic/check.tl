@@ -50,9 +50,11 @@ local function check_alone(files: {string}, layout: boolean): integer
     return text
   end
   local refused, unlaid = 0, 0
+  local unread = false
   for _, file in ipairs(files) do
     local source, trouble = Fs.read(file)
     local why = if source == nil then tostring(trouble) else standalone.refusal(file, source) end
+    if source == nil then unread = true end
     if why ~= "" then
       refused = refused + 1
       voice.say("FAIL  " .. ErrorRender.annotated(why, read))
@@ -82,7 +84,8 @@ local function check_alone(files: {string}, layout: boolean): integer
       (if layout then "types and layout, no links" else "types only" end) .. "), 0 to fix"
   end
   voice.summary(table.concat(said, ", ") .. ", " .. clock.took(started))
-  return if refused + unlaid > 0 then 1 else 0 end
+  -- A file that could not be read leaves no answer.
+  return if unread then Flags.UNDONE elseif refused + unlaid > 0 then Flags.FAILED else 0 end
 end
 
 --- Runs `cosmic check` on its command line, the verb at slot 1.

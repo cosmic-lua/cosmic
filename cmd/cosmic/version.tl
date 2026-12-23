@@ -128,12 +128,12 @@ function version.run(argv: {string}): integer
   local path, path_trouble = Proc.executable()
   if path == nil then
     log:complain("--version: " .. tostring(path_trouble))
-    return 1
+    return 5
   end
   local digest, digest_trouble = file_digest(path)
   if digest == nil then
     log:complain("--version: " .. tostring(digest_trouble))
-    return 1
+    return 5
   end
   require("cmd.cosmic.stale").say_if_stale()
   local name = build_name()
