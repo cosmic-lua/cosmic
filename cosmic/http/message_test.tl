@@ -2,6 +2,7 @@
 --- refuses and why, that where the feeds split decides nothing, and
 --- what the formatters write.
 
+local Bench = require("cosmic.bench")
 local Message = require("cosmic.http.message")
 
 --- Reads `text` as one request: fed whole, then the stream ended.
@@ -876,4 +877,21 @@ local function test_a_step_reader_gives_the_head_then_the_body_as_it_comes()
   local bad = stepped("HTTP/1.1 200 OK\nX: y\r\n\r\n", 100)
   assert(bad == "refused a line ends in a bare LF", bad)
   assert(stepped("", 10) == "empty", stepped("", 10))
+end
+
+--- A request of a few headers written.
+local function bench_format_a_request(b: Bench.B)
+  local headers: {string:string} = { Host = "example.com", Accept = "*/*", ["User-Agent"] = "cosmic", ["X-Id"] = "123" }
+  for _ = 1, b.n do
+    assert(Message.format_request({ method = "GET", target = "/a", headers = headers }))
+  end
+end
+
+--- A response written with a body of 64 KiB.
+local function bench_format_a_response_of_64_kib(b: Bench.B)
+  local headers: {string:string} = { ["Content-Type"] = "text/plain", ["Cache-Control"] = "no-store" }
+  local body = ("x"):rep(64 * 1024)
+  for _ = 1, b.n do
+    assert(Message.format_response({ status = 200, headers = headers, body = body }))
+  end
 end

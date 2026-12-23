@@ -314,6 +314,9 @@ give values in place of text, and raise where they fail:
 - `Shell.grep(pattern, paths, options?)!`: the lines that hold a pattern
   (a Lua pattern, plain text or a regex, by `syntax`), each as
   `{path, line, text, before, after}`, with `context` lines around it.
+- [`Host.source`] (`names, paths?`): the source of a function, a type or a
+  file's own variable by its name, with its comment and its lines, from
+  the project's `.tl` files.
 - [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once) and [`Host.write`].
 - [`Fetch.request`] (`url, opts?`): an HTTP request to a public address
   with `--network`, or to a `--connect` target. It follows no
@@ -721,6 +724,7 @@ then read and change all of `/work`, the key too.
 [`Host.modules()`]: ../../cosmic/agent/host.tl
 [`Host.rename`]: ../../cosmic/agent/host.tl
 [`Host.reply`]: ../../cosmic/agent/host.tl
+[`Host.source`]: ../../cosmic/agent/host.tl
 [`Host.test`]: ../../cosmic/agent/host.tl
 [`Host.unused`]: ../../cosmic/agent/host.tl
 [`Host.uses`]: ../../cosmic/agent/host.tl

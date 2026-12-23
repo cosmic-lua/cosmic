@@ -1,6 +1,7 @@
 --- cosmic.http.multipart: browser-shaped bodies, the delimiter split across
 --- reads, and each way a hostile body is refused.
 
+local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Multipart = require("cosmic.http.multipart")
 local Stream = require("cosmic.stream")
@@ -159,6 +160,18 @@ local function test_part_headers_that_could_smuggle_are_refused()
   assert(refused(with(many .. "\r\nX-B: c")):find("too many header lines"))
   assert(refused(with(cd .. "\r\nX-A: " .. string.rep("z", 9000))):find("longer than max_header_bytes"))
   assert(refused(with(cd .. "\r\nX-A: " .. string.rep("z", 100)), { max_header_bytes = 64 }):find("max_header_bytes"))
+end
+
+local function test_the_limit_on_headers_holds_for_a_later_part_however_it_is_read()
+  local cd = 'form-data; name="a"'
+  -- Counted from the end of the delimiter to the blank line.
+  local limit = #("\r\nContent-Disposition: " .. cd)
+  local text = part(cd, "one"):rep(3)
+  for _, n in ipairs({ 1, 2, 3, 7, 64, 100000 }) do
+    assert(#assert(parse(text .. close_it(), n, { max_header_bytes = limit })) == 3, n)
+    local got, why = parse(text .. part(cd .. " ", "two") .. close_it(), n, { max_header_bytes = limit })
+    assert(got == nil and why:find("longer than max_header_bytes") ~= nil, n)
+  end
 end
 
 local function test_disposition_parameters_are_read_as_browsers_write_them()
@@ -351,3 +364,16 @@ local function test_a_closed_parser_hands_out_no_more_of_a_part()
   local data, why = first.body:read()
   assert(data == nil and tostring(why):find("closed") ~= nil, why)
 end
+
+--- Forms of `parts` files of `size` bytes, each read whole.
+local function read_forms(b: Bench.B, parts: integer, size: integer)
+  local one = part('form-data; name="f"; filename="cat.png"', ("\1\2\3xabyz"):rep(size // 8), "Content-Type: image/png\r\n")
+  local text = one:rep(parts) .. close_it()
+  b.reset()
+  for _ = 1, b.n do
+    assert(#assert(parse(text, 16384)) == parts)
+  end
+end
+
+local function bench_read_20_small_parts(b: Bench.B) read_forms(b, 20, 32) end
+local function bench_read_a_part_of_1_mib(b: Bench.B) read_forms(b, 1, 1024 * 1024) end
