@@ -52,6 +52,7 @@ local tree_build = require("internal.build.tree_checks.build")
 local tree_checked = require("internal.build.tree_checks.checked")
 local tree_ci = require("internal.build.tree_checks.ci")
 local tree_declares = require("internal.build.tree_checks.declares")
+local String = require("cosmic.string")
 local tree_docs = require("internal.build.tree_checks.docs")
 local tree_failures = require("internal.build.tree_checks.failures")
 local tree_readers = require("internal.build.tree_checks.readers")
@@ -110,6 +111,9 @@ local checks: {Check} = {
   end },
   { name = "doc references", run = function(_on: Build, shown: Build, g: Given): {string}
     return docs_checks.references(shown, g.help)
+  end },
+  { name = "docs searches", run = function(_on: Build, shown: Build, _g: Given): {string}
+    return docs_checks.searches(shown)
   end },
   { name = "public docs", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_docs.public_docs(on)
@@ -648,8 +652,17 @@ function tree_checks.carried_named(db: Build, projection: string, docs_check: st
   return made, ""
 end
 
+--- Whether one of `paths` is a file of the standard library.
+local function edits_library(paths: {string: boolean}): boolean
+  for path in pairs(paths) do
+    if String.starts_with(path, "cosmic/") then return true end
+  end
+  return false
+end
+
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
 --- `named` (each to its path under `root`): the public docs, rendered docs and doc references of those files,
+--- what a search in words finds where one is of the standard library,
 --- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
 --- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is.
@@ -701,6 +714,12 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
     end
     for _, line in ipairs(docs_checks.rendered(carried, nil, paths)) do
       findings[#findings + 1] = "rendered docs: " .. line
+    end
+    -- What a search finds is of every doc the library shows, so any edit of the library may move it.
+    if edits_library(paths) then
+      for _, line in ipairs(docs_checks.searches(carried)) do
+        findings[#findings + 1] = "docs searches: " .. line
+      end
     end
   end
   if carried ~= nil then
