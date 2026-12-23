@@ -2,7 +2,6 @@
 --- and counts; no job, verdict, database or cache is handed to this module.
 --- The runner decides outcomes and exit codes independently of these strings.
 
-local Errors = require("cosmic.errors")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
@@ -375,8 +374,7 @@ local function unloaded(failures: {test_report.Failure}): {test_report.Failure}
   return out
 end
 
---- Each failure with the hint its message earns ([`Errors.hint`]), its
---- rerun selector and the tail of what it printed.
+--- Each failure with its rerun selector and the tail of what it printed.
 --- A failure's line is `test: FAIL  <module> <name>: <message>`, the shape CI reads, or `<module>: <message>` for a
 --- module that failed to load (CI reads the `test: FAIL` alone).
 function test_report.failures(given: {test_report.Failure}, prefix: string): {string}
@@ -389,20 +387,7 @@ function test_report.failures(given: {test_report.Failure}, prefix: string): {st
   end)
   local lines: mut {string} = {}
   for _, failure in ipairs(failures) do
-    -- The hint goes straight under the failure's own line, ahead of
-    -- what the runner appended to the message (where its directory is
-    -- kept).
-    local newline = failure.message:find("\n", 1, true)
-    local head = if newline == nil then failure.message else failure.message:sub(1, newline - 1) end
-    local rest = if newline == nil then "" else failure.message:sub(newline + 1) end
-    lines[#lines + 1] = "test: FAIL  " .. head
-    local hint = Errors.hint(failure.message)
-    if hint ~= nil then
-      lines[#lines + 1] = "  hint: " .. hint
-    end
-    if rest ~= "" then
-      lines[#lines + 1] = rest
-    end
+    lines[#lines + 1] = "test: FAIL  " .. failure.message
     local rerun = failure.rerun
     if rerun ~= nil then
       lines[#lines + 1] = "  rerun: " .. prefix .. "cosmic test " ..

@@ -953,7 +953,7 @@ return function(): integer
   -- The zones the program carries: the only ones any program reads.
   local zone = assert(Time.zone("Asia/Kolkata"))
   print(Time.format_rfc3339(0, zone, { zone_name = true }))
-  error("coverage collection is already active", 0)
+  error("coverage: collection is already active", 0)
 end
 ]]))
   local names, trouble = embed.tree(tmp, true)
@@ -963,7 +963,7 @@ end
   assert(r.stdout == "1970-01-01T05:30:00+05:30[Asia/Kolkata]\n",
     "a program reads the zones it carries: " .. tostring(r.stdout))
   local err = assert(r.stderr)
-  assert(err:find("cosmic: coverage collection is already active", 1, true),
+  assert(err:find("cosmic: coverage: collection is already active", 1, true),
     "the message is reported: " .. err)
   assert(err:find("Coverage.start (cosmic/coverage.tl:", 1, true),
     "and the guidance that matches it: " .. err)
