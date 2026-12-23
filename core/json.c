@@ -1381,9 +1381,9 @@ static bool push_in_pieces (struct pieces *p, const char **from, int depth) {
     }
     if (count == 0) {
       /* Room for every element, but not for more than such a text has when
-       * it is JSON: an element and its comma take 2 bytes, and a member 8
-       * where there are many, its key like no other. Where keys repeat,
-       * the table may start smaller and grow. */
+       * it is JSON: an element and its comma take 2 bytes, and a member
+       * about 8 where there are many. Where keys repeat or are very
+       * short, the table may start smaller and grow. */
       size_t most = (size_t)(c->close - c->open) / (object ? 8 : 2);
       if (most > INT32_MAX - 1) most = INT32_MAX - 1;
       int room = (int)(c->commas < most ? c->commas : most) + 1;

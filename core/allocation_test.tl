@@ -1346,7 +1346,8 @@ local function test_json_reads_a_large_text_without_a_document_of_it()
   local space = (" "):rep(40 * 1024)
   for what, text in pairs({
       ["rows"] = "[" .. rows .. "]",
-      ["nested"] = ("["):rep(40) .. rows .. ("]"):rep(40),
+      -- As deep as a text may be: 64 levels with the rows.
+      ["nested"] = ("["):rep(63) .. rows .. ("]"):rep(63),
       ["many large"] = "[" .. ("[" .. ("[1],"):rep(9000) .. "1],"):rep(40) .. "0]",
       ["quotes, brackets and backslashes in strings"] = "[" ..
         ('"a\\"]b","[\\\\",{"\\\\\\"}":"' .. ("\\\\"):rep(33) .. '"},'):rep(4000) .. "0]",
