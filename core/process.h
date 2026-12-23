@@ -45,8 +45,8 @@
  * `parameters`): a grant's path is one each, and a start hands them to the
  * child over a pipe of their own ([`cosmic_trampoline`]), so none is
  * bounded by argv. It is [`UNVEIL_MAX`], the most grants a start takes, and
- * 8 more for what the profile adds beside them: ROOT, the terminal's TTY
- * and the temporary directory's TMP. */
+ * 8 more for what the profile adds beside them: ROOT, the terminal's TTY,
+ * the temporary directory's TMP and the run's MARK. */
 #define SEATBELT_PARAMETER_MAX (UNVEIL_MAX + 8)
 
 /* How many descriptors `spawn` places above the highest it hands a
