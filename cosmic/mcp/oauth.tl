@@ -148,15 +148,9 @@ local CALLBACK <const> = "/callback"
 local clip <const> = Oauth.clip
 
 --- Whether `host` says that it is this machine: a loopback address, `localhost` or a name under it, or an
---- unspecified address (`0.0.0.0`, `::`), which a connect takes for the loopback.
+--- unspecified address (`0.0.0.0`, `::`).
 local function on_this_machine(host: string): boolean
-  if Url.loopback(host, true) then return true end
-  local bytes = Ip.address(host)
-  if bytes == nil then return false end
-  for _, byte in ipairs(Ip.unmapped(bytes)) do
-    if byte ~= 0 then return false end
-  end
-  return true
+  return Url.loopback(host, true) or Ip.unspecified(host)
 end
 
 --- `text`'s parts where it is a URL the flow may use: https, or http to a loopback address; no number that is no
