@@ -10,7 +10,7 @@
 ---   jobs once, so one flaky test does not cost the prerelease. Not where
 ---   every failure was the newest earlier failed full run's too
 ---   ([`repeats`]): that one fails the same way each time;
---- - else, no full run goes on or started in the last `window` seconds,
+--- - no jobs were re-run, no full run goes on or started in the last `window` seconds,
 ---   main's tip has had none, and main's newest push run passed: it starts
 ---   one, so a prerelease follows main within hours;
 --- - the newest green full run is not published: it holds the run to main

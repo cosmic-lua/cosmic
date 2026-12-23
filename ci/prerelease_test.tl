@@ -1344,6 +1344,13 @@ local function test_behind_holds_a_commit_to_the_two_newest_days()
   local behind = newest.behind
   assert(behind ~= nil and behind.commit == third, "a day of lost releases counted")
   assert(table.concat(newest.gone, " ") == first, table.concat(newest.gone, " "))
+  -- `head`'s own release makes its day one of the two, and each release of a day counts.
+  newest = asked({ dated(head, "20261219"), dated(second, "20261218"), dated(third, "20261217") },
+    { [second] = "ahead", [third] = "behind" })
+  assert(newest.behind == nil, "a third day counted")
+  newest = asked({ dated(first, "20261219"), dated(second, "20261219") }, { [first] = "ahead", [second] = "behind" })
+  behind = newest.behind
+  assert(behind ~= nil and behind.commit == second, "a day's second release did not count")
   -- A draft, a vendor bundle's release and `head`'s own are not asked of.
   newest, calls = asked({ '{"tag_name":"20991231-' .. first .. '","draft":true,"published_at":null}',
     '{"tag_name":"vendor-libs-01","draft":false,"published_at":"2026-12-20T00:00:00Z"}', dated(head, "20261219") }, {})
