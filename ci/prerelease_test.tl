@@ -303,12 +303,12 @@ end
 --- Four lanes' products under `products`, each holding `bytes` as built in the checkout of its own runner, and
 --- attesting the bytes without that row, and its system's host program.
 local function products(dir: string, bytes: string): string
+  local released = without_row(dir, bytes)
   for _, lane in ipairs(Prerelease.lanes()) do
     local product = dir .. "/portable-product-" .. lane
     assert(Fs.mkdirs(product))
     local built = ArtifactRow.with(bytes, product .. "/lane.db", "/runners/" .. lane .. "/work/cosmic")
     write(product .. "/cosmic", built)
-    local released = without_row(product, bytes)
     write(product .. "/executed-cosmic.sha256", Hash.hex_sha256(released) .. "  cosmic\n")
     write_host(product, lane, host_bytes(assert(lane_systems[lane]), released))
   end
@@ -1278,13 +1278,12 @@ end
 --- token before it asks the API anything.
 local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: string)
   unprivileged_or_skip()
-  local host = assert(Proc.executable())
-  -- The tool this test runs on, as the lanes' product: the driver runs what it releases.
-  local r = repo(tmp, read(host))
+  -- The tool this test runs on, as the lanes' product: the driver runs what it releases. It is tens of MB, which
+  -- each stage rewrites a dozen times, so only the driver stages it.
   local project = tmp .. "/driver-project"
   local program = DriverFixture.placed(project)
   local env = Maps.with(Maps.without(Env.all(), { "GH_TOKEN", "GITHUB_TOKEN" }), {
-    PRODUCTS = tmp .. "/staged-products",
+    PRODUCTS = products(tmp .. "/staged-products", read((assert(Proc.executable())))),
     RELEASE = tmp .. "/driver-release",
     RELEASE_NAME = tag,
     SOURCE_COMMIT = commit,
@@ -1299,13 +1298,15 @@ local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: st
   end
   local staged_run = driver("prerelease-stage")
   assert(staged_run.ok, staged_run.stderr)
-  assert(read(assert(env["RELEASE"]) .. "/source.json") == read(r.release .. "/source.json"))
+  local released = assert(env["RELEASE"])
+  assert(read(released .. "/source.json") ==
+      Prerelease.source_json(commit, Hash.hex_sha256(read(released .. "/cosmic")), run_prefix .. "7"))
   local refusal = driver("prerelease-publish")
   assert(not refusal.ok and refusal.code == 1, refusal.stdout)
   assert(output(refusal.stderr):find("prerelease-publish: ", 1, true) and
       output(refusal.stderr):find("GH_TOKEN", 1, true), refusal.stderr)
   assert(not exists(assert(env["RUNNER_TEMP"]) .. "/prerelease"))
-  local usage = assert(Child.run({ host, "ci/driver.tl", "prerelease-stage", "word" },
+  local usage = assert(Child.run({ program, "prerelease-stage", "word" },
     { timeout_ns = Child.FOREVER, cwd = project, env = env, stdout = "capture", stderr = "capture" }))
   assert(usage.code == 1 and output(usage.stderr):find("usage: driver.tl prerelease-stage", 1, true) ~= nil,
     usage.stderr)
