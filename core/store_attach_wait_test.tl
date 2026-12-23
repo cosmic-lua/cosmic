@@ -42,7 +42,7 @@ end
 
 --- A caught signal ends the wait. The lock is held until the read has failed, so this test always meets it.
 local function test_a_caught_signal_ends_the_wait(tmp: string)
-  local attached, child = locked(tmp .. "/locked.db")
+  local attached, child <close> = locked(tmp .. "/locked.db")
   local guard <close> = assert(Signal.guard())
   local begun = Clock.monotonic_ns()
   assert(sys.kill(sys.getpid(), sys.SIGTERM))
@@ -51,17 +51,17 @@ local function test_a_caught_signal_ends_the_wait(tmp: string)
   -- Before any other assertion can fail: a close would deliver the signal again.
   assert(assert(guard:release()) == sys.SIGTERM)
   assert(row == nil and why ~= nil and why.code == Sqlite.BUSY, tostring(why))
-  assert(waited < Clock.seconds(30), "the signal did not end the wait")
+  assert(waited < Clock.seconds(5), "the signal did not end the wait")
   assert(assert(child.stdin_stream):close())
-  assert(assert(child:wait(Clock.seconds(5))).ok)
+  assert(assert(child:wait()).ok)
 end
 
 local function test_a_locked_attached_database_is_waited_for(tmp: string)
-  local attached, child = locked(tmp .. "/locked.db")
+  local attached, child <close> = locked(tmp .. "/locked.db")
   -- The holder still has to wake and to commit, so the read nearly always meets the lock. Where it does not,
   -- the test passes without a wait.
   assert(assert(child.stdin_stream):close())
   local row = assert(attached:one("SELECT count(*) FROM t"))
   assert(row:integer(1) == 1, "read the holder's commit")
-  assert(assert(child:wait(Clock.seconds(5))).ok)
+  assert(assert(child:wait()).ok)
 end
