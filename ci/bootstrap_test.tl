@@ -8,7 +8,6 @@ local Descriptor = require("ci.descriptor")
 local Hash = require("cosmic.hash")
 local Maps = require("ci.maps")
 local Proc = require("cosmic.proc")
-local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 
@@ -38,10 +37,6 @@ local function environment(extra?: {string:string}): {string:string}
   if extra then return Maps.with(values, extra) end
   return values
 end
-
---- The bound `driver.tl run` is given for a trivial /bin/sh child, which
---- only a hang reaches: this is no test of how fast the shell starts.
-local trivial_timeout = tostring(Clock.seconds(10))
 
 local function call(argv: {string}, cwd: string, output: string,
                     extra?: {string:string}): Child.Result
@@ -137,30 +132,6 @@ local function seeded_bootstrap(tmp: string): string, string
   local runner = out:gsub("\n$", "")
   assert(runner == cache .. "/cosmic-" .. digest, out)
   return runner, digest
-end
-
---- The driver reads its context (GITHUB_WORKSPACE, GITHUB_RUN_ID,
---- GITHUB_RUN_ATTEMPT, RUNNER_TEMP, COSMIC_WORKER) from the environment.
---- In CI the self-check runs inside a job where all of these are already
---- set to the real job's values, so a spawned driver.tl that inherited
---- them would write into that job's own $RUNNER_TEMP/cosmic-ci or append
---- to its real step summary; every test builds this context explicitly
---- and passes it as `call`'s extra env instead.
-local function driver_context(candidate: string, runner_temp: string,
-                              extra?: {string:string}): {string:string}
-  local env: mut {string:string} = {
-    GITHUB_WORKSPACE = candidate,
-    GITHUB_RUN_ID = "run-1",
-    GITHUB_RUN_ATTEMPT = "1",
-    RUNNER_TEMP = runner_temp,
-    COSMIC_WORKER = "worker",
-  }
-  if extra then
-    for name, value in pairs(extra) do
-      env[name] = value
-    end
-  end
-  return env
 end
 
 --- The self-check holds a write transaction on `ci/`'s `build.db` while
@@ -887,92 +858,10 @@ local function test_the_entry_point_leaves_no_bootstrap_variable_in_the_releases
   assert(run_ok and out == "COSMIC_BOOTSTRAP=/given\nENTRY=unset\nVERIFY=unset\n", out)
 end
 
-local function test_driver_records_success_failures_timeout_and_interruption(tmp: string)
-  local runner = seeded_bootstrap(tmp)
-  local project = driver_project(tmp)
-  -- A checkout of the test's own, as the driver knows one (its AGENTS.md):
-  -- the test writes beneath it.
-  local candidate = tmp .. "/candidate"
-  assert(Fs.mkdirs(candidate .. "/ci"))
-  assert(Fs.write(candidate .. "/AGENTS.md", ""))
-  local driver = project .. "/ci/driver.tl"
-  -- RUNNER_TEMP always exists in CI; Context.read() resolves its scratch
-  -- directory as an external path before creating anything under it, which
-  -- requires RUNNER_TEMP itself to already be there.
-  local runner_temp = tmp .. "/runner-temp"
-  assert(Fs.mkdirs(runner_temp))
-  local ctx_env = driver_context(candidate, runner_temp)
-  local function run(phase: string, timeout: string, argv: {string}): Child.Result
-    local command = { runner, driver, "run", phase, timeout, "--" }
-    for _, value in ipairs(argv) do
-      command[#command + 1] = value
-    end
-    return call(command, project, tmp .. "/" .. phase .. ".out", ctx_env)
-  end
-  local spaced = tmp .. "/path with spaces"
-  assert(run("success", trivial_timeout, { "/bin/sh", "-c",
-    "test \"$PWD\" = \"$1\"; printf ok > \"$2\"", "sh",
-    candidate, spaced }).ok)
-  assert(assert(Fs.read(spaced)) == "ok", "success child lost cwd or spaced argv")
-  assert(run("nonzero", trivial_timeout, { "/bin/sh", "-c", "exit 23" }).code == 23)
-  assert(run("start-failure", trivial_timeout, { "/definitely/not/a/command" }).code == 1)
-  assert(run("timeout", tostring(Clock.ms(20)), { "/bin/sh", "-c", "sleep 30" }).code == 124)
-
-  local ready = tmp .. "/ready"
-  local command = { runner, driver, "run", "interrupted", tostring(Clock.seconds(30)), "--", "/bin/sh", "-c",
-    "printf ready > \"$1\"; sleep 30", "sh", ready }
-  local fd = assert(Descriptor.open_write(tmp .. "/interrupted.out"))
-  local child = assert(Child.start(command, { timeout_ns = Child.FOREVER, cwd = project, env = environment(ctx_env),
-    stdout = fd, stderr = fd, process_group = true }))
-  assert(Fixture.appears(ready, child), "interrupted operation never started")
-  assert(child:stop())
-  local stopped = assert(child:wait())
-  assert(Fs.close(fd))
-  assert(not stopped.ok, "interrupted driver succeeded")
-
-  local summary = tmp .. "/summary.md"
-  assert(call({ runner, driver, "summarize" }, project, tmp .. "/summarize.out",
-    driver_context(candidate, runner_temp, { GITHUB_STEP_SUMMARY = summary })).ok)
-  local text = assert(Fs.read(summary))
-  for _, row in ipairs({ "| worker | run-1 | 1 | success | success |",
-      "| worker | run-1 | 1 | nonzero | exit |",
-      "| worker | run-1 | 1 | start-failure | start-error |",
-      "| worker | run-1 | 1 | timeout | timeout |",
-      "| worker | run-1 | 1 | interrupted | incomplete |" }) do
-    assert(text:find(row, 1, true), "summary omitted " .. row)
-  end
-
-  -- Inside the candidate, so the boundary check fires on the resolved
-  -- target, but in a hidden directory of its own, taken out after, so a
-  -- regression can only ever touch a throwaway file.
-  local inside = assert(sys.mkdtemp(candidate .. "/ci/.sentinel.XXXXXX"))
-  local sentinel = inside .. "/sentinel.db"
-  -- A real database, so a driver that opened the target would change it
-  -- (a plain file only makes the open fail, which the case cannot tell
-  -- from the boundary check refusing).
-  local seed = assert(Sqlite.open(sentinel, { writable = true }))
-  assert(seed:exec("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)"))
-  assert(seed:close())
-  local before = Hash.hex_sha256((assert(Fs.read(sentinel))))
-  local symlink_runner_temp = tmp .. "/symlink-runner-temp"
-  assert(Fs.mkdirs(symlink_runner_temp .. "/cosmic-ci"))
-  assert(call({ "/bin/ln", "-s", sentinel,
-    symlink_runner_temp .. "/cosmic-ci/operations.db" }, tmp, tmp .. "/db-ln.out").ok)
-  local linked = call({ runner, driver, "run", "symlink-db", trivial_timeout,
-    "--", "/bin/sh", "-c", "exit 0" }, project, tmp .. "/symlink-db.out",
-    driver_context(candidate, symlink_runner_temp))
-  assert(not linked.ok, "symlink operation database was accepted")
-  assert((assert(Fs.read(tmp .. "/symlink-db.out"))):find("outside candidate checkout", 1, true),
-    "symlink operation database was refused for another reason")
-  assert(Hash.hex_sha256((assert(Fs.read(sentinel)))) == before,
-    "rejected symlink changed its target")
-  assert(Fs.remove_tree(inside))
-end
-
 -- `summarize` runs `if: always()`, including after a failed checkout or a
 -- failed self-check, so it must work from RUNNER_TEMP and
 -- GITHUB_STEP_SUMMARY alone -- no GITHUB_WORKSPACE, COSMIC_WORKER, or any
--- of the rest of the full context `run`/`platform`/`provenance` need.
+-- of the rest of the full context `platform` and `provenance` need.
 local function test_summarize_reports_unavailable_database(tmp: string)
   local runner = seeded_bootstrap(tmp)
   local project = driver_project(tmp)
@@ -1008,17 +897,17 @@ local function test_driver_answers_help_and_refuses_an_unknown_command(tmp: stri
   end
   local helped, help = driver_says({ "--help" }, "help.out")
   assert(helped.code == 0, help)
-  for _, name in ipairs({ "platform", "provenance", "run", "summarize" }) do
+  for _, name in ipairs({ "platform", "provenance", "summarize" }) do
     assert(help:find("\n  " .. name .. " ", 1, true), help)
   end
-  local one, run_help = driver_says({ "run", "--help" }, "run-help.out")
-  assert(one.code == 0 and run_help:find("driver.tl run PHASE TIMEOUT_NS -- EXECUTABLE", 1, true) ~= nil,
-    run_help)
+  local one, one_help = driver_says({ "identity-run", "--help" }, "one-help.out")
+  assert(one.code == 0 and one_help:find("driver.tl identity-run -- EXECUTABLE [ARG...]", 1, true) ~= nil,
+    one_help)
   local refused, why = driver_says({ "platfrom" }, "unknown.out")
   assert(refused.code == 2 and why:find("no such command: platfrom", 1, true) ~= nil, why)
-  -- The form without "--" is refused with the usage that shows where it
-  -- goes.
-  local old, told = driver_says({ "run", "p", "100", "/bin/sh", "-c", "exit 0" }, "old-run.out")
-  assert(old.code == 2 and told:find("usage: driver.tl run PHASE TIMEOUT_NS -- EXECUTABLE", 1, true) ~= nil,
+  -- An option before the "--" is refused with the usage that shows where
+  -- it goes.
+  local bare, told = driver_says({ "identity-run", "/bin/sh", "-c", "exit 0" }, "bare.out")
+  assert(bare.code == 2 and told:find("usage: driver.tl identity-run -- EXECUTABLE [ARG...]", 1, true) ~= nil,
     told)
 end

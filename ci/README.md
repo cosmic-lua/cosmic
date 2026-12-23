@@ -255,7 +255,7 @@ in a separately checked external database. The checked-in pin
 preseed a temporary pin cache with a digest-verified locally built host, but
 that does not establish release publication or immutability.
 
-`run`, `platform`, and `provenance` read their context from the environment
+`platform` and `provenance` read their context from the environment
 rather than from positional arguments: `GITHUB_WORKSPACE` (the candidate
 checkout root), `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `RUNNER_TEMP`,
 `COSMIC_WORKER` (the workflow sets this from `matrix.leg`, or to
@@ -327,7 +327,7 @@ itself to.
 ci.yml, with its leg actions, runs:
 
 - `platform`, `provenance`: [`ci/orchestration.tl`]
-- `run`, `summarize`: [`ci/driver_commands.tl`]
+- `summarize`: [`ci/driver_commands.tl`]
 - `failures`: [`ci/failures.tl`]
 - `compiles-trim`, `verdicts-trim`: [`ci/compiles.tl`] and [`ci/verdicts.tl`],
   over [`ci/cache_trim.tl`]
