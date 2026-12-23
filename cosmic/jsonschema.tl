@@ -804,10 +804,9 @@ end
 
 --- Whether `v` is nested no more than [`MAX_DEPTH`] levels.
 local function shallow(v: Json.Value, depth: integer): boolean
-  if depth > MAX_DEPTH then return false end
   local _, items, members = read(v)
   if depth == MAX_DEPTH then
-    -- A member of any kind is a level too far, one the loops below do not call for too.
+    -- A scalar is a level too, and the loops below skip scalars.
     return (items == nil or items[1] == nil) and (members == nil or next(members) == nil)
   end
   if items ~= nil then
