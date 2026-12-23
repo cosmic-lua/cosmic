@@ -420,6 +420,16 @@ local function test_get_reports_the_same_failure_as_open()
   assert(tostring(trouble) ~= "")
 end
 
+--- A Content-Length past what an integer holds is read as far as the body goes, and the response is cut short: the read
+--- once took no byte and never ended, `timeout_ns` or not.
+local function test_a_content_length_past_an_integer_ends_with_its_connection()
+  local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
+    script = { "HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999\r\n\r\nabc" } }))
+  assert(response:read(2)! == "ab" and response:read()! == "c")
+  local none, why = response:read()
+  assert(none == nil and tostring(why):find("the stream ended within a message", 1, true) ~= nil, tostring(why))
+end
+
 local function test_download_writes_verifies_and_renames(tmp: string)
   local path = tmp .. "/got"
   local data = "downloaded bytes"

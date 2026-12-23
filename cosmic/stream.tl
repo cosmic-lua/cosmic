@@ -764,7 +764,8 @@ local class PrependReader is Stream.Reader
     if self.closed then return nil, Failure.of_words(closed_reader) end
     local prefix, at = self.prefix, self.at
     if at <= #prefix then
-      local want = max_bytes or (#prefix - at + 1)
+      -- Held to what is left first: a huge `max_bytes` wraps where it is added to.
+      local want = math.min(max_bytes or math.maxinteger, #prefix - at + 1)
       local chunk = prefix:sub(at, at + want - 1)
       self.at = at + #chunk
       return chunk
