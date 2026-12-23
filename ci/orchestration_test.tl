@@ -420,8 +420,8 @@ local function test_a_failed_build_is_said_again_at_the_end(tmp: string)
   Fixture.contains(again.out, "error: the build broke")
   lacks(again.out, "compiling")
   lacks(again.out, "the tree does not build")
-  -- One whose tree the compiler refuses, which bin/zig exits 5 for, is named so: a train is taken apart by it.
-  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nexit 5\n", 493)
+  -- One whose tree the compiler refuses, which bin/zig exits 4 for, is named so: a train is taken apart by it.
+  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nexit 4\n", 493)
   local refused_temp = tmp .. "/refused-temp"
   assert(Fs.mkdirs(refused_temp))
   local refused = Fixture.call("refused", append(base, { "platform", "build" }), project, tmp .. "/logs",
@@ -499,7 +499,7 @@ exit "${ZIG_STATUS-9}"
   assert(assert(Fs.status(from .. "/named")).exists == false, "the build wrote the cache it copied")
   assert(Fs.write(from .. "/o/entry", "another"))
   assert(Fs.write(kept .. "/o/first", "left"))
-  build("second", "5")
+  build("second", "4")
   assert(not assert(Fs.status(unfinished)).exists, "a tree the compiler refuses was said to have failed the cache")
   assert(assert(Fs.read(kept .. "/o/entry")) == "compiled", "the kept cache was copied over")
   assert(assert(Fs.read(kept .. "/o/first")) == "left", "the first build's cache was not kept")

@@ -55,13 +55,16 @@ local function test_a_boot_keeps_the_cores_the_tool_carries()
 end
 
 --- A tree whose bin/zig is a fake that records how it was run and
---- exits with `status`.
-local function tree_with_zig(tmp: string, status: integer): string
+--- exits with `status`, with the mark of a stage that refused the tree where `refused`.
+local function tree_with_zig(tmp: string, status: integer, refused?: boolean): string
   local root = tmp .. "/tree"
   assert(Fs.mkdirs(root .. "/bin"))
+  local layout = paths.resolve(root)
+  assert(Fs.mkdirs(layout.bin))
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.tool_fake"))
   assert(Fake.place(probe, root .. "/bin/zig", assert(Json.encode_any({
-    write_args = root .. "/bin/ran", stdout = "built\n", code = status }))))
+    write_args = root .. "/bin/ran", stdout = "built\n", code = status,
+    started = if refused == true then layout.refused else nil end }))))
   return root
 end
 
@@ -365,16 +368,17 @@ local function test_rebuild_failed_says_the_compile_failure_of_a_failed_boot(tmp
   assert(all:find("bin/zig " .. boot_words() .. " failed", 1, true), all)
 end
 
---- A boot whose own checker refused the tree (bin/zig exits internal/build/zig.tl's `refused_status`, 5) has said
---- why: the stale tool's compile failure is not said again after it. Any other failure, 4 among them (the pinned
---- release refusing internal/build/zig.tl), still says it.
+--- A boot whose own checker refused the tree (bin/zig exits 4 and the stage left its mark) has said
+--- why: the stale tool's compile failure is not said again after it. Any other failure still says it, a 4 among them
+--- that left no mark (the pinned release refusing internal/build/zig.tl), whatever an earlier boot left.
 local function test_rebuild_failed_says_a_refused_boot_s_findings_once(tmp: string)
   local other = tree_with_zig(tmp .. "/other", 4)
+  assert(Fs.write(paths.resolve(other).refused, ""))
   local _, said = complaints(function(): string
     return tostring(reboot.rebuild_failed(other, { "test" }, "checker: T (unresolved generic)", true, {}))
   end)
   assert(said:find("checker: T (unresolved generic)", 1, true), said)
-  local root = tree_with_zig(tmp, 5)
+  local root = tree_with_zig(tmp .. "/refused", 4, true)
   local code, all = complaints(function(): string
     return tostring(reboot.rebuild_failed(root, { "test" },
       "checker: T (unresolved generic)", true, {}))

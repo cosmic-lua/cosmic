@@ -580,10 +580,9 @@ local record SaidFiles
 end
 local said_files: SaidFiles = { count = 0 }
 
---- What bin/zig exits with where the tree's checker refused the tree, and
---- for nothing else (internal/build/zig.tl's `refused_status`, which this
---- project cannot require).
-local TREE_REFUSED <const> = 5
+--- What bin/zig exits with where the tree's checker refused the tree (internal/build/zig.tl's `refused_status`, which
+--- this project cannot require), or the pinned release's refused internal/build/zig.tl: a tree that does not build.
+local TREE_REFUSED <const> = 4
 
 --- Runs `command`, its output kept in files beside the operations
 --- database and said whole when it ends, as `logged` says a suite's, so a
@@ -1668,8 +1667,8 @@ local function boot(p: PlatformContext): integer
   if seed then assert(Fs.write(unfinished, "")) end
   local s = checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0,
     nil, environment({ COSMIC_BOOT_WHOLE = "1" }))
-  -- 5 is a tree the compiler refuses, once the cores are built (above): the cache is whole.
-  if seed and (s == 0 or s == 5) then assert(Fs.remove(unfinished)) end
+  -- A tree the compiler refuses is refused once the cores are built (above), or before zig runs: the cache is whole.
+  if seed and (s == 0 or s == TREE_REFUSED) then assert(Fs.remove(unfinished)) end
   return s
 end
 
