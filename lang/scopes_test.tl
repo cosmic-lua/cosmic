@@ -285,7 +285,7 @@ local function test_a_global_is_recorded_where_it_is_declared_and_refused_where_
   assert(e.code == "unknown_variable" and e.y == 1 and e.x == 7)
   assert(e.msg == "`nothing` is not declared")
   assert(e.fix == "declare it with `local nothing = ...` above this use, or require its module with " ..
-      "`local nothing = require(\"...\")`; a program has no globals except the ones a declaration file declares")
+      "`local nothing = require(\"...\")`; a program declares no globals of its own")
 end
 
 local function test_an_unknown_name_is_told_the_nearest_name_in_scope()
@@ -293,7 +293,7 @@ local function test_an_unknown_name_is_told_the_nearest_name_in_scope()
   assert(e.code == "unknown_variable" and e.y == 2 and e.x == 7)
   assert(e.fix == "if you meant `counter_total` (declared at 1:7), write that; otherwise declare it with " ..
       "`local counter_totl = ...` above this use, or require its module with `local counter_totl = require(\"...\")`; " ..
-      "a program has no globals except the ones a declaration file declares")
+      "a program declares no globals of its own")
   local declared = one_error("print(strng.upper(\"a\"))")
   assert(declared.fix:find("if you meant `string`, which is declared for every program, write that;", 1, true) == 1)
   assert(one_error("print(Counter)").fix:find("if you meant `counter`", 1, true) == 1)
@@ -312,8 +312,7 @@ end
 local function test_an_assignment_to_a_name_nothing_declares_is_told_to_declare_it()
   local e = one_error("fresh = 1")
   assert(e.code == "unknown_variable" and e.y == 1 and e.x == 1 and e.msg == "`fresh` is assigned but declared nowhere")
-  assert(e.fix == "declare it with `local fresh = ...` above this assignment; a program has no globals except the ones a " ..
-      "declaration file declares")
+  assert(e.fix == "declare it with `local fresh = ...` above this assignment; a program declares no globals of its own")
   local writes = scope("fresh = 1").scoped.global_writes["fresh"]
   assert(writes ~= nil and #writes == 1)
   local const = one_error("print = 1")
