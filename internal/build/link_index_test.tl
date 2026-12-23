@@ -581,7 +581,9 @@ local function test_a_listing_with_a_name_in_another_case_is_not_kept(tmp: strin
   local root = assert(Fs.absolute(tmp)) .. "/project"
   write_project(root, "greet.hello", "bye")
   assert(Fs.write(root .. "/doc.md", source("# Doc\n\nSee [a](GREET.tl).")))
-  if assert(Fs.status(root .. "/GREET.tl")).exists then return end
+  if assert(Fs.status(root .. "/GREET.tl")).exists then
+    Test.skip("the disk folds case, so the name is not absent")
+  end
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
   assert(importer.compile(handle, "link-index-test"))
