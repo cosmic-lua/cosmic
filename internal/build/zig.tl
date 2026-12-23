@@ -794,10 +794,10 @@ local record Signals
 end
 
 --- The parent of each process of this host, by pid: Linux's /proc, and
---- what `ps` lists elsewhere, with each one's command line. nil where
+--- what `ps` lists elsewhere, with each one's command line if `commanded`. nil where
 --- neither can be read, as where a signal this process was sent ended the
 --- `ps`.
-local function parents(): {integer:integer}?, {integer:string}?
+local function parents(commanded: boolean): {integer:integer}?, {integer:string}?
   local found: mut {integer:integer} = {}
   local names, _ = Fs.list("/proc")
   for _, name in ipairs(names or {}) do
@@ -811,7 +811,7 @@ local function parents(): {integer:integer}?, {integer:string}?
     end
   end
   if next(found) ~= nil then return found, nil end
-  local listed, _ = Child.run({ "/bin/ps", "-axww", "-o", "pid=,ppid=,command=" }, { stdout = "capture", stderr = "null",
+  local listed, _ = Child.run({ "/bin/ps", "-axww", "-o", if commanded then "pid=,ppid=,command=" else "pid=,ppid=" end }, { stdout = "capture", stderr = "null",
     timeout_ns = Clock.seconds(5) })
   if listed == nil or not listed.ok then return nil, nil end
   local commands: mut {integer:string} = {}
@@ -846,7 +846,7 @@ end
 
 --- The command line of each process descended from `pid`, its words joined by spaces.
 function Zig.descended(pid: integer): {string}
-  local above, listed = parents()
+  local above, listed = parents(true)
   local found: mut {string} = {}
   if above == nil then return found end
   for each in pairs(above) do
@@ -892,7 +892,7 @@ function Zig.signal_tree(pid: integer, signal: integer)
   local seen: mut {integer:boolean} = { [pid] = true }
   local failed = 0
   while failed < 3 do
-    local above = parents()
+    local above = parents(false)
     if above == nil then failed = failed + 1 end
     local grew = above == nil
     -- Each pass takes the children of what is held; a grandchild waits
