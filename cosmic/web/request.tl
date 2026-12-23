@@ -103,27 +103,27 @@ local class Made is Types.Request
     return self.headers[name:lower()]
   end
 
-  function bytes(self): string?, string
+  function bytes(self): (string) | (nil, Failure)
     local body_text = self.body_text
-    if body_text ~= nil then return body_text, "" end
+    if body_text ~= nil then return body_text end
     local body_failure = self.body_failure
-    if body_failure ~= nil then return nil, tostring(body_failure) end
+    if body_failure ~= nil then return nil, body_failure end
     local data, why = Stream.read_all(self.raw.body)
     if data == nil then
       -- The reader is spent: a second call returns the same failure.
       self.body_failure = why
-      return nil, tostring(why)
+      return nil, why
     end
     self.body_text = data
     self.raw.body = Stream.from_string(data)
-    return data, ""
+    return data
   end
 
-  function text(self): string?, string
+  function text(self): (string) | (nil, Failure)
     local data, why = self:bytes()
     if data == nil then return nil, why end
-    if not utf8.len(data) then return nil, "web: the body is not valid UTF-8" end
-    return data, ""
+    if not utf8.len(data) then return nil, Failure.new("web: the body is not valid UTF-8") end
+    return data
   end
 
   function get<T>(self, key: Types.Key<T>): T?
@@ -135,13 +135,13 @@ local class Made is Types.Request
     self.slots[key] = value
   end
 
-  function query(self): Url.Query?, string
+  function query(self): (Url.Query) | (nil, Failure)
     local cached = self:get(QUERY)
-    if cached ~= nil then return cached, "" end
+    if cached ~= nil then return cached end
     local decoded, why = Url.decode_query(self.query_string)
-    if decoded == nil then return nil, tostring(why) end
+    if decoded == nil then return nil, why end
     self:set(QUERY, decoded)
-    return decoded, ""
+    return decoded
   end
 
   function accepts(self, offers: {string}): string?
@@ -149,20 +149,20 @@ local class Made is Types.Request
   end
 
   function url_for(self, name: string, params?: {string: string | integer},
-                   queries?: {string:string}): string?, string
+                   queries?: {string:string}): (string) | (nil, Failure)
     return self.app:url_for(name, params, queries)
   end
 
-  function base_url(self): string?, string
+  function base_url(self): (string) | (nil, Failure)
     if self.app.spec.trusted_hosts == nil then
-      return nil, "web: base_url needs trusted_hosts, since the Host header is the client's"
+      return nil, Failure.new("web: base_url needs trusted_hosts, since the Host header is the client's")
     end
     local host = self.host
-    if host == nil then return nil, "web: the request names no host" end
+    if host == nil then return nil, Failure.new("web: the request names no host") end
     local parsed = Request.parse_host(host)
-    if parsed == nil then return nil, "web: the request's host is not a host name" end
+    if parsed == nil then return nil, Failure.new("web: the request's host is not a host name") end
     local port = parsed.port
-    return Url.origin(self.scheme, parsed.host, port), ""
+    return Url.origin(self.scheme, parsed.host, port)
   end
 end
 

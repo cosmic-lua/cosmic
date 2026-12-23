@@ -35,6 +35,7 @@ local type Build = build_schema.Build
 local String = require("cosmic.string")
 local doctest = require("internal.build.doctest")
 local symbols = require("internal.cosmic.symbols")
+local type Driver = require("internal.build.driver")
 local type Pipeline = require("internal.build.pipeline")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): the docs, examples, uses or links of the database it is handed.
 local _ = require("internal.build.reads.all")
@@ -99,20 +100,13 @@ local function keep(kept: example_checks.Kept?, key: string, lines: {string})
   check_memo.put(kept.memo, KIND, key, check_memo.encode(rows))
 end
 
---- A finding of the new checker: its lines, one each, whose place is a line of the text as shown, and the stage of each
---- finding ([`Pipeline.Alone`]'s `stages`, from the checker's own lists).
-local record Said
-  lines: {string}
-  stages: {string: string}
-end
-
 --- What the new checker says of each of `items`, `{ name, source }`, as that chunk alone: all in one build, so what they
 --- read of the standard library is checked once.
-local function problems(options: Pipeline.Options, items: {{string}}): {Said}
-  local out: mut {Said} = {}
+local function problems(options: Pipeline.Options, items: {{string}}): {{Driver.Told}}
+  local out: mut {{Driver.Told}} = {}
   for i, made in ipairs(require("internal.build.pipeline").checked_alone_each(items, options)) do
-    -- Each line is the checker's, `name:line:column: what is wrong (code): the fix`, the line a line of the text as shown.
-    out[i] = if made.code ~= nil then { lines = {}, stages = {} } else { lines = made.lines, stages = made.stages } end
+    -- The place of each is a place of the text as shown.
+    out[i] = made.told
   end
   return out
 end
@@ -135,11 +129,14 @@ local function chunk(name: string, source: string): string
   return head .. "local record Example end " .. rest .. "\nExample." .. name .. "()\n"
 end
 
---- The name a finding says is unknown (`` `X` is not declared (unknown_variable)``, or `` `X` is used before the record `X`
---- that is declared at 5:14 (unknown_variable)``), or nil.
-local function unknown_name(finding: string): string?
-  return finding:match("`([%w_]+)` is not declared %(unknown_[a-z]+%)") or
-    finding:match("`([%w_]+)` is used before [^%(]*%(unknown_[a-z]+%)")
+--- The name in `text` that a finding says it cannot resolve (`unknown_variable`, `unknown_type`), whatever its words, or nil
+--- for any other finding and for one about more than a name.
+local function unknown_name(text: string, line: Driver.Told): string?
+  local problem = line.problem
+  if problem == nil or problem.code ~= "unknown_variable" and problem.code ~= "unknown_type" then
+    return nil
+  end
+  return text:sub(problem.offset, problem.offset + problem.length - 1):match("^[%w_]+$")
 end
 
 --- The names a top-level line of an example file declares as a helper
@@ -200,57 +197,24 @@ local function helper_trouble(file: string, name: string): string?
   return nil
 end
 
---- The code a finding names: `(code): fix` ends the words of its message.
-local function code_of(line: string): string?
-  return line:match("%(([%a][%w_]*)%): ")
+--- The stage and the code of a finding, as a marker holds it: the stage of a warning is one no marker names.
+local function key_of(problem: Driver.Problem): string
+  return problem.stage .. " " .. problem.code
 end
 
---- Where a finding is: its line of the chunk and its code.
-local record Place
-  y: integer
-  x: integer
-  code: string
-end
-
---- Where a finding of the checker is (`name:5:9: message (code): fix`), nil for any other
---- line: a helper too long to carry, a count of a code's errors ("2 errors of x in its bodies on line 3; follow the fix above"), which
---- the judging below says again by the markers.
-local function found_at(line: string): Place?
-  local y = math.tointeger(tonumber(line:match(":(%d+):%d+: ")))
-  local x = math.tointeger(tonumber(line:match(":%d+:(%d+): ")))
-  local code = code_of(line)
-  if y == nil or x == nil or code == nil then
-    return nil
-  end
-  return { y = y, x = x, code = code }
-end
-
---- Whether `line` is the checker's own count of a code's errors in an example.
--- TODO: drop this reader of the checker's prose, and the one of [`found_at`], once [`Pipeline.checked_alone`] returns the spots of
--- [`internal.build.ceilings.marked`] beside its lines: they match the words of a finding and of a count line, and a changed wording makes them
--- tell a finding twice, which fails closed.
-local function is_count(line: string): boolean
-  return line:match(": %d+ errors? of [%a][%w_]* in its %a+ on line %d+; follow the fix above$") ~= nil
-end
-
---- The stage of the finding at `place`, from what the checker told ([`Pipeline.Alone`]'s `stages`): "" where it has none (a
---- warning, a finding two stages report at one place), which no marker holds.
-local function stage_of(stages: {string: string}, place: Place): string
-  return stages[tostring(place.y) .. ":" .. tostring(place.x) .. ":" .. place.code] or ""
-end
-
---- `lines`, the findings of the checker over `text` (the chunk `where` names), less what the markers of `text` hold: the
+--- `said`, the findings of the checker over `text` (the chunk `where` names), less what the markers of `text` hold: the
 --- findings of a code of a stage on a line that the markers of that stage do not hold, each told with a count, and each
---- marker that holds more of a code than its line has. `marks` is false for a guide's block, which carries none.
-local function held(where: string, text: string, lines: {string}, stages: {string: string}, marks: boolean): {string}
+--- marker that holds more of a code than its line has. A refusal of the build has a code that no marker holds, and is told as
+--- it is. `marks` is false for a guide's block, which carries none.
+local function held(where: string, text: string, said: {Driver.Told}, marks: boolean): {string}
   local out: mut {string} = {}
   -- The findings and the markers by line and `<stage> <code>`.
   local found: mut {integer: mut {string: integer}} = {}
   local order: mut {string} = {}
-  for _, line in ipairs(lines) do
-    local place = found_at(line)
-    if place ~= nil then
-      local key = stage_of(stages, place) .. " " .. place.code
+  for _, line in ipairs(said) do
+    local place = line.problem
+    if place ~= nil and place.stage ~= "build" then
+      local key = key_of(place)
       local on = found[place.y] or {}
       found[place.y] = on
       if on[key] == nil then
@@ -280,17 +244,15 @@ local function held(where: string, text: string, lines: {string}, stages: {strin
     return (marked[y] or {})[key] or 0
   end
   local told: mut {string: boolean} = {}
-  for _, line in ipairs(lines) do
-    local place = found_at(line)
-    if place == nil then
-      if not is_count(line) then
-        out[#out + 1] = line
+  for _, line in ipairs(said) do
+    local place = line.problem
+    if place == nil or place.stage == "build" then
+      -- The checker's own count of a code is told again below, by the markers.
+      if line.count == nil then
+        out[#out + 1] = line.text
       end
-    else
-      local key = stage_of(stages, place) .. " " .. place.code
-      if (assert(found[place.y])[key] or 0) > allowed(place.y, key) then
-        out[#out + 1] = line
-      end
+    elseif (assert(found[place.y])[key_of(place)] or 0) > allowed(place.y, key_of(place)) then
+      out[#out + 1] = line.text
     end
   end
   for _, entry in ipairs(order) do
@@ -367,19 +329,18 @@ local function examples(db: Build, options: function(): Pipeline.Options?, strin
       local where, text = assert(assert(items[at])[1]), assert(assert(items[at])[2])
       local file = assert(files[i])
       local told: mut {string: boolean} = {}
-      local said_lines: mut {string} = {}
-      local lines, stages = assert(said[at]).lines, assert(said[at]).stages
-      for _, line in ipairs(lines) do
-        local name = unknown_name(line)
+      local left: mut {Driver.Told} = {}
+      for _, line in ipairs(assert(said[at])) do
+        local name = unknown_name(text, line)
         local helper = if name ~= nil then helper_trouble(file, name) else nil end
         if helper == nil then
-          said_lines[#said_lines + 1] = line
+          left[#left + 1] = line
         elseif told[helper] ~= true then
           told[helper] = true
-          said_lines[#said_lines + 1] = where .. ": " .. helper
+          left[#left + 1] = { text = where .. ": " .. helper, file = where }
         end
       end
-      local out = held(where, text, said_lines, stages, true)
+      local out = held(where, text, left, true)
       found[i] = out
       keep(kept, assert(keys[i]), out)
     end
@@ -414,7 +375,7 @@ local function guided(text: string, file: string, options: Pipeline.Options): {s
   end
   for i, said in ipairs(problems(options, items)) do
     local item = assert(items[i])
-    for _, line in ipairs(held(assert(item[1]), assert(item[2]), said.lines, said.stages, false)) do
+    for _, line in ipairs(held(assert(item[1]), assert(item[2]), said, false)) do
       out[#out + 1] = line
     end
   end

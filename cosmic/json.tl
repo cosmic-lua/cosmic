@@ -127,6 +127,7 @@ local raw = require("internal.cosmic.json")
 
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
+local FieldPath = require("internal.cosmic.field_path")
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
 
@@ -309,7 +310,8 @@ local record Json
   --- [`Json.decode`] reads one under `big_numbers` and [`Json.number`]
   --- makes one: a userdata holding the number's text, which `encode`
   --- writes as it is. `tostring` gives the text, two are `==` when their
-  --- texts are, and [`Json.diff`] compares one as the double nearest it.
+  --- texts are, [`Json.compare_numbers`] orders them, and [`Json.diff`]
+  --- compares them exactly.
   type Number = raw_json.Number
 
   --- What JSON can say, as a Lua value: a string, a number, a boolean, [`Json.null`], a [`Json.Number`], an array of these
@@ -798,6 +800,19 @@ function Json.as_number(v: any): Json.Number?
   return raw.as_number(v)
 end
 
+--- -1, 0 or 1 as `a` is below, equal to or above `b`, for numbers of which one may be a [`Json.Number`], which Lua's `<`
+--- does not order and whose `==` compares the text (`1e3` is not `1000` to it); nil where one is NaN. Exact for integers
+--- and Json.Numbers (an exponent past 10^18 is read as 10^18). A float is the double nearest the number its text
+--- spelled, so it is compared with anything as doubles are, and may equal two integers that differ: sort by this only
+--- what holds no float.
+---
+---     local id = assert(Json.number("18446744073709551617"))
+---     assert(Json.compare_numbers(id, assert(Json.number("18446744073709551616"))) == 1)
+---     assert(Json.compare_numbers(1000, assert(Json.number("1e3"))) == 0)
+function Json.compare_numbers(a: number | Json.Number, b: number | Json.Number): integer?
+  return raw.compare_numbers(a, b)
+end
+
 --- Marks `items` itself, not a copy, as an array, and returns it. When
 --- `items` has a hole, a position below its highest key that it holds
 --- nothing at, the array may have holes: [`Json.encode`] and
@@ -865,12 +880,6 @@ function Json.members(t: {any:any}, gaps?: boolean): Json.Members -- declared: k
   return { layout = layout, keys = keys, extent = extent }
 end
 
---- The escape `quote` writes for the one character `c` it escapes.
-local function escape(c: string): string
-  if c == '"' or c == "\\" then return "\\" .. c end
-  return ("\\u%04x"):format(String.byte_at(c, 1))
-end
-
 --- The integer `digits` spells in `base`, 10 or 16. Every byte must be a
 --- digit of the base, and the callers bound the length so that the
 --- value fits: it does not check either.
@@ -885,19 +894,22 @@ local function integer_of(digits: string, base: integer): integer
 end
 
 --- `s` as a JSON string literal, for a message: `"` and `\\` escaped and
---- every control character a `\u` escape, so a key or a value reads in
---- a message as it did in the text. It is for messages and is not a
---- JSON encoder: it handles any bytes, UTF-8 or not, where `encode`
---- refuses what is not UTF-8. Use [`Json.encode`] to write JSON.
+--- every control character a `\u` escape, U+0080 to U+009F, the line separators
+--- and the marks that turn text around too, so a key or a value reads in
+--- a message as it did in the text. It is for messages and for the names
+--- in a JSON Path, and is not a JSON encoder: it handles any bytes, UTF-8
+--- or not, where `encode` refuses what is not UTF-8. Use [`Json.encode`] to write JSON.
 function Json.quote(s: string): string
-  return '"' .. s:gsub('[%c"\\]', escape) .. '"'
+  return FieldPath.quote(s)
 end
 
 -- ---- paths ---------------------------------------------------------
 
---- A JSON Pointer's segment for the member `name`: `~` written `~0` and
---- `/` written `~1`.
-local function pointer_segment(name: string): string
+--- The token of a JSON Pointer that names the member `name`: `~` written `~0` and `/` written `~1`. [`Json.pointer`]
+--- spells a whole path; this is for a pointer extended one member at a time.
+---
+---     assert("/users/" .. Json.pointer_token("a/b") == "/users/a~1b")
+function Json.pointer_token(name: string): string
   return (name:gsub("~", "~0"):gsub("/", "~1"))
 end
 
@@ -940,7 +952,7 @@ local function pointer_of(steps: Json.Steps): string
   local parts: mut {string} = {}
   for _, step in ipairs(steps) do
     if step is string then
-      parts[#parts + 1] = "/" .. pointer_segment(step)
+      parts[#parts + 1] = "/" .. Json.pointer_token(step)
     else
       parts[#parts + 1] = "/" .. tostring(step - 1)
     end
@@ -987,7 +999,7 @@ function Check.members(v: any, m: Json.Members, pointer: string, depth: integer,
       if utf8.len(key) == nil then
         return refuse("a name at " .. at_pointer(pointer) .. " is not UTF-8")
       end
-      local member, why = Check.value(t[key], pointer .. "/" .. pointer_segment(key), depth + 1, active, done, heights)
+      local member, why = Check.value(t[key], pointer .. "/" .. Json.pointer_token(key), depth + 1, active, done, heights)
       if member == nil then return nil, why end
       members[key] = member
       below = math.max(below, height_of(t[key], heights))
@@ -1255,7 +1267,7 @@ function Json.pointer(steps: Json.Steps): (string) | (nil, Failure)
     local bad = bad_step(i, step)
     if bad ~= nil then return refuse(bad) end
     if step is string then
-      parts[#parts + 1] = "/" .. pointer_segment(step)
+      parts[#parts + 1] = "/" .. Json.pointer_token(step)
     elseif step >= 1 then
       parts[#parts + 1] = "/" .. tostring(step - 1)
     else
@@ -1283,15 +1295,6 @@ local function diff_shape(v: any): string, Json.Members?
     error("json: diff: a table with mixed keys is not a JSON value", 0)
   end
   return if m.layout == "object" then "object" else "array" end, m
-end
-
---- `v` as the double [`Json.diff`] compares, when it is a number or a
---- [`Json.Number`]; nil for any other value.
-local function diff_double(v: any): number?
-  if v is number then return v + 0.0 end
-  local big = raw.as_number(v)
-  if big == nil then return nil end
-  return tonumber(tostring(big))
 end
 
 --- Raises for a table at `level` (the tables from the root down to it,
@@ -1356,7 +1359,6 @@ end
 --- them only for a difference or a failure, not at each place walked.
 local function diff_walk(want: any, got: any, steps: mut {string | integer}, level: integer, out: mut {Json.Difference})
   if want == nil and got == nil then return end
-  local same: boolean
   local want_kind, mine: string, Json.Members? = "", nil
   if want ~= nil then want_kind, mine = diff_shape(want) end
   local got_kind, theirs: string, Json.Members? = "", nil
@@ -1413,16 +1415,7 @@ local function diff_walk(want: any, got: any, steps: mut {string | integer}, lev
     end
     return
   end
-  local x, y = diff_double(want), diff_double(got)
-  if x ~= nil and y ~= nil then
-    -- RFC 8785 reads every number as a double, so 1 and 1.0 are one value,
-    -- and so are two integers past 2^53 that share a double. NaN equals
-    -- NaN, so a value never differs from itself.
-    same = x == y or (x ~= x and y ~= y)
-  else
-    same = rawequal(want, got)
-  end
-  if not same then differ(want, got, steps, level, out) end
+  if raw.same(want, got) ~= true then differ(want, got, steps, level, out) end
 end
 
 --- Where the JSON value `got` differs from `want`, as a list of
@@ -1432,10 +1425,10 @@ end
 --- difference with that side's `want` or `got` nil; values of different kinds
 --- (an object and an array, a string and a number) are one difference at their
 --- place, without a walk into them. An object is its members whatever their
---- order. Numbers are compared as the doubles [`Json.canonical`] reads them
---- as: `1`, `1.0` and `1e0` are one number, and an integer past 2^53, or a
---- [`Json.Number`], is the double nearest it. NaN equals NaN and each infinity equals itself, so a
---- value never differs from itself. A table is an object or an array as
+--- order. Numbers are compared as [`Json.compare_numbers`] orders them: `1`, `1.0`
+--- and `1e0` are one number, and two integers or [`Json.Number`]s are one only when they are the same to the last digit,
+--- also past 2^53, where [`Json.canonical`] reads both as one double. NaN equals NaN and each infinity equals itself, so
+--- a value never differs from itself. A table is an object or an array as
 --- [`Json.layout`] says, so an empty table is an object unless
 --- [`Json.array`] marks it.
 ---
@@ -1536,7 +1529,7 @@ function Json.get(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
         return refuse(("the value at %s is %s, not an object"):format(at_pointer(reached),
           if shape == "array" then "an array" else "a table with mixed keys" end))
       end
-      reached = reached .. "/" .. pointer_segment(step)
+      reached = reached .. "/" .. Json.pointer_token(step)
       at = t[step]
     else
       if shape ~= "array" then
@@ -1626,7 +1619,7 @@ function Check.changed(at: any, steps: Json.Steps, i: integer, reached: string,
       return refuse(("the value at %s is %s, not an object"):format(at_pointer(reached),
         if shape == "array" then "an array" else "a table with mixed keys" end))
     end
-    local here = reached .. "/" .. pointer_segment(step)
+    local here = reached .. "/" .. Json.pointer_token(step)
     local child = t[step]
     if last then
       if v == nil and child == nil then return refuse("no value at " .. at_pointer(here)) end

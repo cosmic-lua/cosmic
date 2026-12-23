@@ -16,6 +16,7 @@ local searchable = require("internal.build.searchable")
 local Fake = require("cosmic.fake")
 local _ = require("internal.build.child_policy_fake")
 local Sandbox = require("cosmic.sandbox")
+local ChildPolicyFixture = require("internal.build.child_policy_fixture")
 
 --- The temporary directory and the environment the tests read.
 Test.policy{ env = { "TMPDIR" }, requires = { "sandbox" } }
@@ -176,9 +177,10 @@ local function test_the_environment_is_the_policys_alone(tmp: string)
   assert(passed ~= nil, "the test has no TMPDIR to pass through")
   local hidden: string?
   for name in pairs(sys.environ()) do
-    -- PWD aside: a macOS start sets it where the policy names none; COSMIC_SANDBOX_HELD, which a start sets to
-    -- what it holds the child to ([`Sandbox.held`]).
-    if name ~= "TMPDIR" and name ~= "PWD" and name ~= "COSMIC_SANDBOX_HELD" and hidden == nil then
+    -- PWD aside: a macOS start sets it where the policy names none. So too the profiler's and the coverage's own, which
+    -- the core adds to every child's environment that sets none (core/coverage.c's cosmic_coverage_environment).
+    if name ~= "TMPDIR" and name ~= "PWD" and name:find("^COSMIC_PROFILE") == nil and
+        name:find("^COSMIC_COVERAGE") == nil and hidden == nil then
       hidden = name
     end
   end
@@ -209,6 +211,15 @@ local function test_tmp_is_made_writable_named_by_tmpdir_and_removed(tmp: string
   assert(dir ~= nil and out.said:find("\nhello\n", 1, true) ~= nil, out.said)
   assert(dir:find("cosmic-sandbox-", 1, true), dir)
   assert(not assert(Fs.status(dir)).exists, dir .. " was left behind")
+  -- A TMPDIR the policy names stays where a grant lets the child write and make files there, else it is `tmp`'s.
+  local own = assert(Fs.absolute(tmp)) .. "/named"
+  assert(Fs.mkdirs(own))
+  local kept = under(probe, { grants = itself(probe, { { path = own, letters = "rwc" } }),
+    setup = { tmp = true, set_env = { TMPDIR = own } } }, { "env", "TMPDIR" })
+  assert(kept.said == "TMPDIR=" .. own .. "\n", kept.said)
+  local over = under(probe, { grants = itself(probe, { { path = own, letters = "r" } }),
+    setup = { tmp = true, set_env = { TMPDIR = own } } }, { "env", "TMPDIR" })
+  assert(over.said:find("cosmic-sandbox-", 1, true) ~= nil, over.said)
   -- A sibling of it is not the child's.
   local sibling = under(probe, policy, { "write", tmp .. "/outside", "x" })
   assert(sibling.code == 1 and sibling.said:find(DENIED, 1, true) ~= nil, sibling.said)
@@ -218,14 +229,7 @@ local function test_tmp_is_made_writable_named_by_tmpdir_and_removed(tmp: string
   assert(without.said == "TMPDIR unset\n", without.said)
 end
 
---- The directories a policy's `tmp` made that are still in the temporary directory.
-local function sandbox_directories(): {string}
-  local found: mut {string} = {}
-  for _, name in ipairs((assert(Fs.list(sys.getenv("TMPDIR") or "/tmp")))) do
-    if name:find("^cosmic%-sandbox%-") then found[#found + 1] = name end
-  end
-  return found
-end
+local sandbox_directories = ChildPolicyFixture.sandbox_directories
 
 local function test_tmp_is_removed_after_a_child_ended_for_its_timeout(tmp: string)
   local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
@@ -296,6 +300,8 @@ local function test_a_limit_above_this_processs_hard_limit_fails_the_start(tmp: 
     return
   end
   assert(why.message:find("^child: start: ") and why.message:find("not permitted", 1, true), why)
+  assert(why.message:find("limits.open_files " .. tostring(held.hard + 1) .. " is above this process's own hard limit, " ..
+      tostring(held.hard), 1, true) and why.message:find("rx", 1, true) == nil, why)
 end
 
 local function test_without_fattr_no_promise_lets_a_child_change_a_mode(tmp: string)

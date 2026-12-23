@@ -3,17 +3,22 @@
 --- (driver_commands_test.tl holds those words to this table).
 local ChecksSeal = require("ci.checks_seal")
 local Compiles = require("ci.compiles")
+local Carry = require("ci.carry")
 local CeilingsBase = require("ci.ceilings_base")
 local ChangedPaths = require("ci.changed_paths")
 local Context = require("ci.context")
+local Failed = require("ci.failed")
 local Failures = require("ci.failures")
+local Find = require("ci.find")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
 local HostId = require("ci.host_id")
-local Github = require("ci.github")
+local GithubReach = require("ci.github_reach")
+local Identity = require("ci.identity")
 local Images = require("ci.images")
 local Islands = require("ci.islands")
+local Jobs = require("ci.jobs")
 local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
@@ -22,10 +27,10 @@ local PrereleaseGate = require("ci.prerelease_gate")
 local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
 local Runner = require("ci.runner")
+local Runs = require("ci.runs")
 local Report = require("ci.report")
 local State = require("ci.state")
 local Train = require("ci.train")
-local TrainSuites = require("ci.train_suites")
 local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
 local RefCaches = require("ci.ref_caches")
@@ -134,8 +139,12 @@ local commands: {string:Command} = {
     usage = "PATH [SINCE]", handler = ChecksSeal.command },
   ["ref-caches"] = { about = "fail a train's run whose own ref, GITHUB_REF, holds a cache, which only code a run of it ran could have saved",
     usage = "", handler = RefCaches.command },
+  ["carry-find"] = { about = "name the green train's run that tested this commit, whose verdicts and compiles main's push takes",
+    usage = "", handler = Carry.find_command },
+  ["carry-keys"] = { about = "name the caches a train's job of LEG uploaded, from the file it wrote",
+    usage = "LEG SHA FILE", handler = Carry.keys_command },
   ["github-reach"] = { about = "fail where the pinned driver gets no answer from GitHub's API",
-    usage = "", handler = Github.reach_command },
+    usage = "", handler = GithubReach.command },
   ["zig-prune"] = { about = "remove the zig build outputs no manifest of a current step vouches for",
     usage = "", handler = ZigPrune.prune_command },
   ["zig-restat"] = { about = "take restored zig caches' new inodes into their manifests",
@@ -146,8 +155,12 @@ local commands: {string:Command} = {
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",
     usage = "", handler = ChangedPaths.command },
-  ["train-suites"] = { about = "choose the share of the checked suites a train runs, from its commits",
-    usage = "", handler = TrainSuites.command },
+  runs = { about = "print CI's runs of the last days as CSV, a line each, from GitHub's API",
+    usage = "[options]", spec = Runs.spec(), options = Runs.command },
+  jobs = { about = "choose the jobs this run of ci.yml has, from its event, its branch and a train's commits",
+    usage = "", handler = Jobs.command },
+  ["find-jobs"] = { about = "choose the commits of a failed train that this run of find.yml tests, from its branch's last commit",
+    usage = "", handler = Find.command },
   ["place-tree"] = { about = "move the checkout to the path this commit and leg choose, or back",
     usage = "[--name | --restore]", spec = PlaceTree.spec(), options = PlaceTree.command },
   ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in the new grammar, each alone",
@@ -186,6 +199,10 @@ local commands: {string:Command} = {
     usage = "", handler = Images.publish_command },
   ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
     usage = "", handler = ZigMirrors.command },
+  ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
+    usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
+  failed = { about = "say what the failed jobs of a run of ci.yml said failed, and which tests main's newest full run failed too, from GitHub's API",
+    usage = "RUN", handler = function(words: {string}): integer return Failed.command(words) end },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",
     usage = "[options]", spec = Report.spec(), options = Report.command },
 }

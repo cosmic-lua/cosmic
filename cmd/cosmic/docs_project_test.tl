@@ -6,24 +6,19 @@
 --- the build's cache is out of their keys.
 
 local Clock = require("cosmic.clock")
-local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local build_paths = require("internal.build.paths")
 local invoke = require("cmd.cosmic.invoke")
+local ProjectFixture = require("cmd.cosmic.project_fixture")
 
 Test.policy{
   grants = { { path = "core", letters = "r" }, { path = "o/cosmic.db", letters = "r" } },
   env = { "COSMIC_TREE" },
 }
 
---- `cosmic <args>` in `dir`, built without the shared cache, which lives
---- outside the test's own directory.
-local function cosmic(dir: string, args: {string}): invoke.Result
-  return invoke.run(args, { cwd = dir,
-    env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) } })
-end
+local cosmic = ProjectFixture.cosmic
 
 local function docs_in(dir: string, ...: string): string
   local words: {string} = { "docs", ... }
@@ -123,7 +118,8 @@ local function test_a_listed_function_module_answers_its_name(tmp: string)
   local built = cosmic(project, { "build", "--host" })
   assert(built.code == 0, built.stdout .. built.stderr)
   local index = docs_in(project)
-  assert(index:find("cmd.greet.main", 1, true), index)
+  assert(index:find("^cmd%.greet%.main\n") ~= nil, index)
+  assert(index:find("\ncmd.cosmic.", 1, true) == nil, "a project is shown the tool's own pages: " .. index)
   local page = docs_in(project, "cmd.greet.main")
   assert(page:find("Says hello.", 1, true), page)
 end

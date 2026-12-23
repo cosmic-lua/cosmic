@@ -1,9 +1,9 @@
 --- The rule behind every code the new checker emits, as one table of rows and as rows of the build database's `catalog`.
 ---
 --- A code is emitted by the lexer, the parser, the scope builder, the generator ([`lang.syntax_codes`] holds the rows of
---- these four), the lowering of declarations ([`lang.declarations`]), the checker's expressions and flow ([`lang.check_codes`]) or the
---- warnings ([`lang.warnings`]). Each module lists its codes, and [`ErrorCatalog.problems`] says where a code has no
---- row, a row names no code, or a row leaves a part of the rule out.
+--- these four), the lowering of declarations ([`lang.declarations`]), the checker's expressions and flow ([`lang.check_codes`]), the
+--- warnings ([`lang.warnings`]) or the build's own refusals ([`internal.build.build_codes`]). Each module lists its codes, and
+--- [`ErrorCatalog.problems`] says where a code has no row, a row names no code, or a row leaves a part of the rule out.
 ---
 --- [`ErrorCatalog.insert`] writes a row per code to the `catalog` table ([`internal.build.schema`]) with the kind `code`, the module
 --- that emits it as `module` and the code as `symbol`, so that `cosmic docs <code>` ([`cosmic.doc`]) prints the rule,
@@ -12,6 +12,7 @@
 ---
 --- [`internal.build.writer`] writes these rows into the projection after the extracted ones ([`internal.build.importer`]'s
 --- [`Result.catalog`]), for every compile: its keys hold the code that reads, so the rows belong to that compile.
+local BuildCodes = require("internal.build.build_codes")
 local Codes = require("lang.check_codes")
 local Codegen = require("lang.codegen")
 local Declarations = require("lang.declarations")
@@ -34,6 +35,7 @@ local record ErrorCatalog
     "declarations"
     "checker"
     "warning"
+    "build"
   end
 
   --- A code and the rule behind it.
@@ -57,7 +59,8 @@ local record ErrorCatalog
   end
 
   --- Every code that can be emitted, in the order the stages run: the lexer's, the parser's own, the scope builder's, the
-  --- declarations', the checker's and the warnings', and the generator's. A code a user sees in `(code)` is one of these;
+  --- declarations', the checker's, the warnings', the generator's and the build's own. A code a user sees in `(code)` is one
+  --- of these;
   --- [`lang.relation`]'s `Code` names the reason inside a refusal's message and is no error code. A code two stages emit (`float_key` of the declarations and
   --- the checker) is listed once, under the first.
   emitted: function(): {Emitted}
@@ -100,6 +103,8 @@ local function home_of(stage: ErrorCatalog.Stage): Home
     return { module = "lang.declarations", file = "lang/declarations.tl" }
   elseif stage == "checker" then
     return { module = "lang.check", file = "lang/check_codes.tl" }
+  elseif stage == "build" then
+    return { module = "internal.build.build_codes", file = "internal/build/build_codes.tl" }
   end
   return { module = "lang.warnings", file = "lang/warnings.tl" }
 end
@@ -118,6 +123,8 @@ local function words_of(row: ErrorCatalog.Row): string
     return "declaration error"
   elseif row.stage == "checker" then
     return "type error"
+  elseif row.stage == "build" then
+    return "build refusal"
   end
   return "warning (" .. row.kind .. ")"
 end
@@ -152,6 +159,9 @@ function ErrorCatalog.emitted(): {ErrorCatalog.Emitted}
   for _, code in ipairs(Codegen.codes) do
     add(code, "generator")
   end
+  for _, code in ipairs(BuildCodes.codes) do
+    add(tostring(code), "build")
+  end
   return out
 end
 
@@ -164,7 +174,7 @@ local function row_of(code: string, stage: ErrorCatalog.Stage, kind: string, rul
   }
 end
 
---- Every row of the four catalogs, with the stage its module emits it in.
+--- Every row of the catalogs, with the stage its module emits it in.
 local function all_rows(): {ErrorCatalog.Row}
   local out: mut {ErrorCatalog.Row} = {}
   for _, r in ipairs(SyntaxCodes.lexer) do
@@ -192,6 +202,9 @@ local function all_rows(): {ErrorCatalog.Row}
   end
   for _, r in ipairs(Warnings.catalog) do
     out[#out + 1] = row_of(tostring(r.code), "warning", tostring(r.kind), r.rule, r.why, r.fix)
+  end
+  for _, r in ipairs(BuildCodes.catalog) do
+    out[#out + 1] = row_of(tostring(r.code), "build", "error", r.rule, r.why, r.fix)
   end
   return out
 end

@@ -4,7 +4,6 @@
 --- the refused build staged ([`Pipeline.build`]), so a module is checked with the tree's modules it requires.
 local type Driver = require("internal.build.driver")
 local Pipeline = require("internal.build.pipeline")
-local type RecordCalls = require("internal.build.syntax_record_calls")
 local Rewrite = require("lang.rewrite")
 local TreeProgram = require("internal.build.tree_program")
 local Fs = require("cosmic.fs")
@@ -59,9 +58,6 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
     return made
   end
   local build = built.build
-  -- The splices the last check made in the text it was given: the build holds that text with them put in, and tells
-  -- its places there ([`TreeProgram.splice`]).
-  local splices: {RecordCalls.Splice} = {}
   -- What the build holds of `module` as `text`: lowered and checked as the build checks a module, its calls to splice
   -- resolved first ([`TreeProgram.splice`]). Nil where it cannot be checked so, the reason told in a note.
   local function checked(module: string, file: string, text: string, first: boolean): Driver.Outcome?
@@ -70,9 +66,8 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
       return nil
     end
     local spliced, splice_trouble = TreeProgram.splice(build, module, file)
-    splices = spliced or {}
     if spliced == nil then
-      notes[#notes + 1] = "no rewrites of " .. file .. ": " .. splice_trouble
+      notes[#notes + 1] = "no rewrites of " .. file .. ": " .. splice_trouble.text
     end
     build:lower({ module })
     return build:result(module, true)
@@ -89,12 +84,10 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
         notes[#notes + 1] = "no rewrites of " .. file .. ": the build read another text of it"
       else
         -- In rounds, as cosmic agent's run makes them ([`Rewrite.fixed`]).
-        local current = text
         local applied = Rewrite.fixed(text, function(now: string): Driver.Outcome?
-          current = now
           return checked(source.module, file, now, now == text)
         end, function(result: Driver.Outcome?): {Rewrite.Edit}
-          return if result ~= nil then Pipeline.edits(result, current, splices) else {} end
+          return if result ~= nil then Pipeline.edits(result) else {} end
         end, ROUNDS)
         for _, line in ipairs(Rewrite.told(file, applied.made)) do
           told[#told + 1] = line

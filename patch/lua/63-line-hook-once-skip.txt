@@ -1,0 +1,15 @@
+file: src/ldebug.c
+note: Coverage has the line hook for each instruction once a window. An instruction the hook has had in this window would only mark its line again, so `luaG_traceexec` returns at once. It keeps `oldpc`, from which the next instruction the hook has not had tells whether it begins a line. Where a count is set as well, the count comes first (patch/lua/64-line-hook-once-skip-counted.txt).
+--- find
+  pc++;  /* reference is always next instruction */
+  ci->u.l.savedpc = pc;  /* save 'pc' */
+  counthook =
+--- replace
+  if (mask == LUA_MASKLINE && ishooked(p, cast_int(pc - p->code))) {
+    L->oldpc = cast_int(pc - p->code);
+    return 1;  /* keep 'trap' on */
+  }
+  pc++;  /* reference is always next instruction */
+  ci->u.l.savedpc = pc;  /* save 'pc' */
+  counthook =
+--- end

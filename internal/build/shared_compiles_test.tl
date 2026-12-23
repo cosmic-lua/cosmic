@@ -109,6 +109,47 @@ local function test_past_its_bound_the_least_lately_used_compressions_go(tmp: st
     tostring(first and first:text(1)) .. " " .. tostring(second and second:text(1)))
 end
 
+--- A build that meets a damaged cache, at its open or a lookup, of compiles or of compressions, goes on without it and
+--- empties it, and the next one's rows stand.
+local function test_a_damaged_cache_is_emptied(tmp: string)
+  local path = tmp .. "/cache/cache.db"
+  local function row(name: string): importer.Shared.Compressed
+    return { path = name, sha256 = "s", rules = "r", core = "c", gzip = ("g"):rep(900), zstd = nil }
+  end
+  local function statics(): importer.Shared.Statics?
+    local build = assert(shared_compiles.for_build({ COSMIC_BUILD_CACHE = path }))
+    build.finish()
+    local open = assert(build.statics)
+    return open()
+  end
+  local function damage(first: integer)
+    local cache = assert(shared_compiles.open(path))
+    for i = 1, 40 do
+      assert(shared_compiles.keep_compressed(cache, { row(tostring(i)) }, {}, i))
+    end
+    shared_compiles.close(cache)
+    local bytes = assert(Fs.read(path))
+    assert(Fs.write(path, bytes:sub(1, first - 1) .. ("\xff"):rep(#bytes - first + 1)))
+  end
+  local function empty(): boolean
+    local cache, why = shared_compiles.open(path)
+    assert(cache ~= nil, why)
+    local count = assert(assert(cache.db:rows("SELECT count(*) FROM compressed_v1"))[1]):integer(1)
+    shared_compiles.close(cache)
+    return count == 0
+  end
+  damage(4097)
+  local read = assert(statics())
+  assert(read.look(row("1")) == nil)
+  read.finish()
+  assert(empty(), "compressions")
+  damage(4097)
+  local build = assert(shared_compiles.for_build({ COSMIC_BUILD_CACHE = path }))
+  assert(#build.analyzers({ "hash" }) == 0)
+  build.finish()
+  assert(empty(), "compiles")
+end
+
 --- A real query failure mentioning malformed is not evidence that a
 --- database may be renamed while another connection holds its WAL.
 local function test_a_query_failure_leaves_other_connections_and_files_alone(tmp: string)

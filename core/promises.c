@@ -629,11 +629,12 @@ static const uint32_t sched_policies[] = { 0, 3, 5 };
 
 /* The madvise advice a program may give: normal, random, sequential,
  * will-need, dont-need, free, and the fork, dump, huge-page, wipe, cold,
- * page-out and populate hints. Not MADV_REMOVE, which punches a hole in
+ * page-out and populate hints, and the guards (102, 103) mimalloc sets
+ * and removes in its own heap. Not MADV_REMOVE, which punches a hole in
  * a file, MADV_MERGEABLE (KSM), nor MADV_HWPOISON, MADV_SOFT_OFFLINE or
  * the other advice that needs privilege. */
 static const uint32_t madvise_advice[] = {
-  0, 1, 2, 3, 4, 8, 10, 11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+  0, 1, 2, 3, 4, 8, 10, 11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 102, 103,
 };
 
 /* The block of `rule`, entered with a call's arguments in the data.

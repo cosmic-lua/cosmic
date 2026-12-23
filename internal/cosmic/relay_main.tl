@@ -156,13 +156,6 @@ local function serve(config: Config.Config): integer
         return
       end
     end
-    -- The address is one the relay has checked; its policy lets it
-    -- connect anywhere.
-    local connect: Relay.Connect = function(address: string, port: integer, timeout_ns: integer): Net.Conn?, string
-      local got, failure = Net.connect(Net.tcp(address, port), { timeout_ns = timeout_ns })
-      if got == nil then return nil, tostring(failure) end
-      return got, ""
-    end
     -- The servers its starter read: the relay reads no resolver
     -- configuration of its own, which its policy does not grant.
     local name_servers: mut {Net.Endpoint} = {}
@@ -182,7 +175,7 @@ local function serve(config: Config.Config): integer
       end
     end
     local running, start_why = started({
-      http = http, socks = socks, mixed = mixed, token = config.token, grants = config.grants, connect = connect,
+      http = http, socks = socks, mixed = mixed, token = config.token, grants = config.grants, connect = Relay.dial,
       routed = config.routed, route = route,
       own_addresses = config.own_addresses, upstream = config.upstream, log = log,
       resolve = { servers = name_servers },

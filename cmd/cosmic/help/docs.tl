@@ -1,4 +1,4 @@
---- `cosmic docs [q...]`: prints what the database says about q. The
+--- `cosmic docs [options] [words...]`: prints what the database says about them. The
 --- tree is found as `test` finds it.
 ---
 --- What it looks up:
@@ -7,6 +7,9 @@
 --- - A module ([`cosmic.fs`], or `fs` for its last name). A module page
 ---   lists the signature of each function the module offers, ahead of
 ---   the rest of its prose.
+--- - A guide, by the name of its file (`command-line`). Where a verb or
+---   a module has the name too (`sql`), the guide comes after it, and
+---   [`doc.guides.sql`] names it alone.
 --- - Words to search the documentation for. The first five matches are
 ---   shown whole, and the rest one a line.
 --- - Several qualified names (`Fs.read Fs.write`) are each looked up in
@@ -14,7 +17,10 @@
 --- - A word that no documentation holds is searched again as the
 ---   nearest word that one does, as a misspelling of it. The page says
 ---   which word it searched.
---- - With no q, it lists every module there is, with what it is for.
+--- - With no q, it lists the modules, with what each is for. A
+---   project's own come first, then the standard library's and the
+---   guides. The pages of the verbs are left out in a project: `cosmic
+---   help` lists them.
 ---   With `cosmic`, it lists the standard library's modules.
 ---
 --- `cosmic docs skill` prints a skill, a SKILL.md, for a coding agent that
@@ -70,15 +76,16 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "a symbol's or module's docs, or a search",
-  usage = "[words...]",
+  usage = "[options] [words...]",
   examples = {
     { line = "Fs.read", about = "one symbol's docs and examples" },
     { line = "cosmic.fs", about = "a module" },
+    { line = "command-line", about = "a guide" },
     { line = "read a file", about = "search by words" },
     { line = "skill", about = "a SKILL.md for an agent that writes cosmic programs" },
   },
   spec = {
-    ["--brief"] = { about = "print a line a function (its signature and first sentence), not the page" },
+    ["--brief"] = { about = "print a line a function (its signature and first sentence), or a line a module with no q, not the page" },
     ["--json"] = { about = "print one JSON object per entry found (ndjson), not the page" },
   },
 }

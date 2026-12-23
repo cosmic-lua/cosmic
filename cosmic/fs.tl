@@ -438,11 +438,19 @@ local record Fs
   --- [`Fs.output`] writes the path in place there is no neighbor: both
   --- only close it, and what was written stays. `abort` always returns
   --- true. Every failure names the path, never the neighbor, and is
-  --- sticky: every later `write`, `sync` and `close` returns it.
+  --- sticky but [`set_mtime`]'s: every later `write`, `sync` and `close`
+  --- returns it.
   interface Staged is Writer
     --- Flushes what was written to storage, so that the rename `close`
     --- makes cannot reach it before the data does.
     sync: function(Staged): (true) | (nil, Failure)
+    --- Sets the file's modification time, as [`Fs.set_mtime`] takes it,
+    --- before `close` puts the file at its path. Call it after the last
+    --- `write`, since a write sets the time to now. Its own failure is
+    --- not sticky: the bytes are whole, and `close` still keeps them.
+    --- Where [`Fs.output`] writes the path in place, the time of what is
+    --- there changes at once.
+    set_mtime: function(Staged, seconds: integer, ns?: integer): (true) | (nil, Failure)
   end
 
   --- A directory held by a descriptor, as [`Fs.dir`] opens it.
@@ -649,6 +657,14 @@ local function discard(self: StagedFile)
   if temporary ~= nil then local _, _ = sys.unlink(temporary) end
 end
 
+--- Raises, at the caller of the function that calls this, for nanoseconds
+--- that are no part of a second.
+local function check_nanoseconds(ns: integer?)
+  if ns ~= nil and (ns < 0 or ns >= 1000000000) then
+    error("fs: nanoseconds are outside [0, 1e9)", 3)
+  end
+end
+
 --- What [`Fs.create`] and [`Fs.output`] return: its methods live on the
 --- record's own table, so creating a file costs a table, not four closures.
 local class StagedFile is Fs.Staged
@@ -682,6 +698,16 @@ local class StagedFile is Fs.Staged
       return true
     end
     return nil, failing(self, why, errno)
+  end
+
+  function set_mtime(self, seconds: integer, ns?: integer): (true) | (nil, Failure)
+    check_nanoseconds(ns)
+    if self.closed then return nil, Failure.new("the file is closed", self.path) end
+    local failed = self.failure
+    if failed ~= nil then return nil, failed end
+    local set, _, errno = sys.futimens(self.fd, nil, nil, seconds, ns)
+    if not set then return nil, Failure.system(errno, self.path) end
+    return true
   end
 
   function abort(self): (true) | (nil, Failure)
@@ -888,6 +914,19 @@ function Fs.in_place(path: string): (boolean) | (nil, Failure)
   return in_place_kind(st.kind) or (st.kind == "link" and descriptor_name(path))
 end
 
+--- The permission bits of the file at `path`, or of the one a link there
+--- names, for a new file written over it: a private file (0600) stays
+--- private. The bits above them (setuid, setgid, sticky) are not kept. 0600
+--- where a link's file cannot be looked at; nil where nothing is there, or
+--- no regular file. Give it to [`Fs.create`], which takes the umask off it.
+--- The bits alone are kept: the new file has the writer's owner and group,
+--- so group bits open it to that group, not to the old file's.
+function Fs.output_mode(path: string): integer?
+  local there, _, errno = sys.stat(path)
+  if there == nil then return if errno == sys.ENOENT then nil else 0x180 end end
+  return if there.kind == "file" then there.mode & 0x1ff else nil end
+end
+
 --- Starts writing an output a person named, such as a verb's `-o`: as
 --- [`Fs.create`] does, but a device, a FIFO or one of the process's own
 --- descriptors ([`Fs.in_place`]) is written in place, as a shell's `>`
@@ -895,12 +934,14 @@ end
 --- There is then no temporary file: `mode` is not used, nothing written
 --- can be taken back, and `abort` only closes the descriptor. A FIFO's
 --- open waits for a reader. A descriptor that is a regular file is
---- appended to, so a shell's `>>` holds. Nil and a [`Failure`] naming
---- `path` when it cannot be opened.
+--- appended to, so a shell's `>>` holds. Without `mode`, a file written
+--- over another gets [`Fs.output_mode`]'s, less the umask, so a private output stays
+--- private when it is written again; a `mode` given is the file's whatever
+--- was there. Nil and a [`Failure`] naming `path` when it cannot be opened.
 function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
   local in_place, trouble = Fs.in_place(path)
   if in_place == nil then return nil, trouble end
-  if not in_place then return Fs.create(path, mode) end
+  if not in_place then return Fs.create(path, mode or Fs.output_mode(path)) end
   local named = descriptor_name(path)
   -- A device itself is opened without following a link swapped in
   -- since the look; a descriptor's name is the system's link, followed.
@@ -929,7 +970,8 @@ end
 
 --- Writes `data` to an output a person named ([`Fs.output`]): in place
 --- for a device, a FIFO or one of the process's own descriptors, through
---- a temporary file and a rename, as [`Fs.write`], for anything else.
+--- a temporary file and a rename for anything else, which without `mode`
+--- keeps the permissions of a file it replaces, less the umask.
 function Fs.write_output(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local file, trouble = Fs.output(path, mode)
   if file == nil then return nil, trouble end
@@ -1238,8 +1280,10 @@ function Fs.data_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Fai
   return own_dir(base, { name }, opts)
 end
 
---- Removes a name: the path operation corresponding to os.remove, or
---- `unlink`. A name that is already gone is not a failure.
+--- Removes a file or a link, never what the link names: `unlink`. A name
+--- that is already gone is not a failure. A directory is refused, even an
+--- empty one, which Lua's `os.remove` takes. [`Fs.remove_tree`] removes a
+--- directory.
 function Fs.remove(path: string): (true) | (nil, Failure)
   local gone, _, number = sys.unlink(path)
   if gone or number == sys.ENOENT or number == sys.ENOTDIR then
@@ -1256,7 +1300,8 @@ end
 --- removed with the rest: the walk is by descriptor, from each directory
 --- to its entries. A path that is already gone is not a failure. A
 --- directory that cannot be opened, or that something keeps filling,
---- fails the call, with what was removed gone.
+--- fails the call, with what was removed gone. So does anything more than
+--- 1000 levels below `path`, with the errno `ENAMETOOLONG`.
 function Fs.remove_tree(path: string): (true) | (nil, Failure)
   local removed, _, number = sys.remove_tree(path)
   if not removed then return nil, Failure.system(number, path) end
@@ -1435,11 +1480,12 @@ function Fs.absolute(path: string): (string) | (nil, Failure)
 end
 
 --- Moves a name, replacing the destination if it is there; this corresponds
---- to os.rename, or `mv -T` within one file system. A failure names `from`.
+--- to os.rename, or `mv -T` within one file system. A failure names both:
+--- its path is `from`, and its message begins "rename to" and `to`.
 function Fs.rename(from: string, to: string): (true) | (nil, Failure)
   local moved, _, number = sys.rename(from, to)
   if not moved then
-    return nil, Failure.system(number, from)
+    return nil, Failure.system(number, from, "rename to " .. to .. ": " .. sys.errno_message(number))
   end
   return true
 end
@@ -1461,10 +1507,10 @@ function Fs.chmod(path: string, mode: integer): (true) | (nil, Failure)
   return true
 end
 
---- The Lua io module and io.open handles are unavailable. This opens a file
---- for reading and returns it as an [`Fs.File`], whose `fd` [`Fs.take`]
---- reads: `local f <close> = assert(Fs.open_read(path))` closes it on
---- every way out of the block. Most callers want [`Fs.read`].
+--- Opens a file for reading, as an [`Fs.File`] whose `fd` [`Fs.take`]
+--- reads. `local f <close> = assert(Fs.open_read(path))` closes it on
+--- every way out of the block. Most callers want [`Fs.read`]. Lua's
+--- `io.open` is not there.
 function Fs.open_read(path: string): (Fs.File) | (nil, Failure)
   local fd, why, errno = sys.open(path, sys.O_RDONLY)
   if fd == nil then
@@ -1567,9 +1613,7 @@ end
 --- is, as `touch -h -m -d` does. Changes the link itself, not its
 --- target. `ns` outside [0, 1e9) raises.
 function Fs.set_mtime(path: string, seconds: integer, ns?: integer): (true) | (nil, Failure)
-  if ns ~= nil and (ns < 0 or ns >= 1000000000) then
-    error("fs: nanoseconds are outside [0, 1e9)", 2)
-  end
+  check_nanoseconds(ns)
   local set, _, number = sys.utimensat(path, nil, nil, seconds, ns)
   if not set then
     return nil, Failure.system(number, path)

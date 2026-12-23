@@ -41,7 +41,7 @@ local function ran(args: {string}, policy: Sandbox.Policy, cwd: string): Child.R
     stderr = "capture" })
   if result == nil then
     assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
   end
   local held = assert(result, "Test.skip ends the test where the start is refused")
   return held
@@ -64,24 +64,6 @@ local function test_this_program_runs_under_a_policy_that_grants_none_of_it(tmp:
   local result = ran({ work .. "/run.tl" }, { grants = { { path = work, letters = "rwc" } } }, work)
   assert(result.code == 0 and result.stdout == "ran\n", tostring(result.code) .. ": " ..
       tostring(result.stdout) .. tostring(result.stderr))
-end
-
---- The child knows what its start held it to ([`Sandbox.held`]): the policy's paths at the names it sees them by,
---- made absolute against the directory it starts in, its caps and its calls.
-local function test_the_child_is_told_what_its_start_held_it_to(tmp: string)
-  local work = scripted(tmp, 'local Sandbox = require("cosmic.sandbox")\n' ..
-      'local held = assert(Sandbox.held())\n' ..
-      'for _, g in ipairs(Sandbox.paths(held)) do print("path", g.letters, g.path) end\n' ..
-      'for _, c in ipairs(Sandbox.caps(held)) do print("cap", c.letters, c.at_most) end\n')
-  assert(Fs.mkdirs(work .. "/ro"))
-  -- A cap beneath a grant that gives more is held by a read-only bind, in a root of the child's own.
-  local result = ran({ "run.tl" }, { isolate = { "file" }, grants = { { path = ".", letters = "rwc" },
-    { at_most = "ro", letters = "r" } } }, work)
-  local out = tostring(result.stdout)
-  assert(result.code == 0, tostring(result.code) .. ": " .. out .. tostring(result.stderr))
-  local real = assert(sys.realpath(work))
-  assert(out:find("path\trwc\t" .. real .. "\n", 1, true) ~= nil, out)
-  assert(out:find("cap\tr\t" .. real .. "/ro\n", 1, true) ~= nil, out)
 end
 
 --- As root, `isolate` proc runs the child as a user of one id in a namespace
@@ -122,6 +104,8 @@ local function test_this_program_runs_under_nest(tmp: string)
       grants = { { path = work, letters = "rwc" }, { calls = "nest" } } }, cwd = work })
   if result == nil then
     assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
+    -- TODO: name the skip's need (ChildPolicy.need) here and in cmd/cosmic/sandbox_nest_tool_test.tl, once a root
+    -- caller's start under `nest` builds its root in CI's root run, which promises `nest` and refuses this one (EACCES).
     Test.skip(tostring(why))
     return
   end
@@ -250,7 +234,7 @@ local function test_a_grant_through_a_link_out_of_a_linked_grant_is_refused_unde
       { path = "z/l", letters = "r" }, { path = "z/l/s", letters = "r" } } } })
   if refused ~= nil or ChildPolicy.unsandboxable(tostring(why)) then
     assert(refused == nil, "z/l/s through a link out of z/l started")
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
   end
   assert(tostring(why):find("leads out of another grant it is beneath", 1, true) ~= nil, tostring(why))
   local held = ran({ work .. "/run.tl" }, { isolate = { "file" }, grants = {

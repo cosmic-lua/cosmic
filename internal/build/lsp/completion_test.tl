@@ -72,6 +72,8 @@ local RESOLVE_SENT <const>: Shape.Typed<ResolveSent> = Shape.record_of("ResolveS
 
 local COMPLETION_SENT <const>: Shape.Typed<CompletionSent> = Shape.record_of("CompletionSent")
 
+local SNIPPETS <const> = '{"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}}'
+
 local METHOD <const>, FUNCTION <const>, FIELD <const>, VARIABLE <const>, MODULE <const> = 2, 3, 5, 6, 9
 
 --- The completion `id` asks, at the line and character of the document `name` below `root`.
@@ -403,10 +405,9 @@ local function test_a_receiver_that_is_a_method_call_is_taken_for_the_type_the_m
   assert(offered(base, head .. 'local _ = c:me():me().|\n', { "n" }) == "n")
 end
 
-local function test_a_receiver_is_found_after_two_separate_edits_since_the_last_parse()
+local function test_a_receiver_is_found_after_two_separate_edits()
   local base = POINT .. 'local _ = p\n'
-  -- A line added at the top and another statement after the one typed, which does not parse either, so the text is not
-  -- checked as typed: the texts share nothing at their starts, and a line at their ends is all they share.
+  -- A line added at the top and another statement after the one typed, which does not parse either.
   assert(offered(base, '-- a comment\n' .. POINT .. 'local _ = p.|\nlocal z = )\n', { "x", "y" }) == "x,y")
   -- A change of line endings.
   assert(offered(base, (POINT .. 'local _ = p.|\nlocal z = )\n'):gsub("\n", "\r\n"), { "x", "y" }) == "x,y")
@@ -416,21 +417,19 @@ local NARROW <const> = 'local record Cat\n  meow: integer\nend\nlocal record Dog
   'local function a(x: Cat | Dog)\n  if x is Cat then\n    local _ = 1\n  end\nend\nreturn a\n'
 
 local function test_a_name_just_typed_where_it_is_narrowed_has_the_type_it_was_narrowed_to()
-  -- The last text that parsed reads `x` nowhere in the `if`; the text with the read is checked to type it.
   assert(offered(NARROW, (NARROW:gsub("local _ = 1", "local _ = x.|", 1)), { "meow", "bark" }) == "meow")
   local dog = NARROW:gsub("x is Cat", "x is Dog", 1)
   assert(offered(NARROW, (dog:gsub("local _ = 1", "local _ = x.|", 1)), { "meow", "bark" }) == "bark")
 end
 
-local function test_a_call_typed_since_the_last_parse_is_typed_with_the_type_arguments_it_is_given()
+local function test_a_call_just_typed_is_typed_with_the_type_arguments_it_is_given()
   local base = POINT .. 'local function first<T>(list: {T}): T\n  return list[1]\nend\nlocal many: {Point} = { p }\nlocal _ = 1\n'
   -- The result of a generic function is its type parameter until the call is checked.
   assert(offered(base, base:sub(1, -13) .. 'local _ = first(many).|\n', { "x", "y", "origin" }) == "x,y")
 end
 
 local function test_a_name_is_narrowed_at_the_cursor_where_another_statement_does_not_parse()
-  -- A statement that is broken elsewhere (an unclosed call above, a `local` with no value below, a stray `)`) is left out of
-  -- the text the checker reads, so the cursor's statement has the checker's narrowing.
+  -- An unclosed call above, a `local` with no value below, a stray `)`.
   local typed = NARROW:gsub("local _ = 1", "local _ = x.|", 1)
   assert(offered(NARROW, typed:gsub("^", "print(\n"), { "meow", "bark" }) == "meow")
   assert(offered(NARROW, typed:gsub("return a", "local z =\nreturn a"), { "meow", "bark" }) == "meow")
@@ -467,8 +466,84 @@ local function test_a_broken_declaration_does_not_let_the_name_be_read_as_an_out
   assert(seen('do\n  local x: Foo = make(\n  local _ = x.|\nend\n') == "foo")
   assert(seen('local x = (\nlocal _ = x.|\n') == "")
   assert(seen('local x = (\nlocal _ = x.|\nlocal y = )\n') == "")
-  -- A broken declaration of a function or a type is not left out, so the name is not read as an outer one.
+  -- A broken declaration of a function or a type declares its name too.
   assert(seen('local function x(\nlocal _ = x.|\n') == "")
+  assert(seen('local function make(): Bar\n  return (\nend\nlocal _ = make().|\n') == "bar")
+  assert(seen('local type Foo = \nlocal y: Foo = make()\nlocal _ = y.|\n') == "")
+end
+
+local function test_a_name_is_narrowed_where_the_statement_of_the_cursor_does_not_parse()
+  local function seen(typed: string): string
+    return offered(NARROW, (NARROW:gsub("local _ = 1", typed, 1)), { "meow", "bark" })
+  end
+  -- The call is left open around the cursor.
+  assert(seen("print(x.|") == "meow")
+  assert(seen("print(1, { x.|") == "meow")
+  assert(seen("local y = (x.|") == "meow")
+  -- A block above the cursor has no `end`, inside the test and before it.
+  assert(seen("for _ = 1, 2 do\n    local _ = x.|") == "meow")
+  assert(seen("while true do\n    print(x.|") == "meow")
+  local dog = NARROW:gsub("x is Cat", "x is Dog", 1):gsub("local function a", "do\nlocal function a", 1)
+  assert(offered(NARROW, (dog:gsub("local _ = 1", "print(x.|", 1)), { "meow", "bark" }) == "bark")
+end
+
+local function test_a_generic_call_is_typed_where_the_statement_of_the_cursor_does_not_parse()
+  local head = POINT .. 'local function first<T>(list: {T}): T\n  return list[1]\nend\nlocal many: {Point} = { p }\n'
+  local base = head .. 'local _ = 1\n'
+  assert(offered(base, head .. 'print(first(many).|\n', { "x", "y", "origin" }) == "x,y")
+  assert(offered(base, head .. 'if first(many).|\n', { "x", "y", "origin" }) == "x,y")
+end
+
+local function test_the_names_of_a_broken_declaration_are_typed()
+  local base = POINT .. 'local _ = 1\n'
+  local function seen(typed: string): string
+    return offered(base, POINT .. typed, { "x", "y", "near", "far" })
+  end
+  -- A record with no `end`, a broken field in one, and a function whose body is broken.
+  assert(seen('local record Pair\n  near: Point\n  far: \nend\nlocal q: Pair = nil\nlocal _ = q.|\n') == "near,far")
+  assert(seen('local function give(): Point\n  local z = \n  return p\nend\nlocal _ = give().|\n') == "x,y")
+  assert(seen('local function take(q: Point)\n  print(q.|\n') == "x,y")
+end
+
+local function test_a_text_a_build_refuses_for_a_require_is_typed_all_the_same()
+  -- A module that requires itself is a cycle, which a build refuses before it checks the module.
+  local base = 'local _ = require("main")\n' .. POINT .. 'local _ = p\n'
+  assert(offered(base, base:sub(1, -2) .. '.|\n', { "x", "y" }) == "x,y")
+  assert(offered(base, base:sub(1, -3) .. 'p.|)\n', { "x", "y" }) == "x,y")
+end
+
+local function test_nothing_is_offered_where_a_word_goes_on_from_a_number()
+  local base = POINT .. 'local _ = p\n'
+  assert(offered(base, POINT .. 'local _ = 1|\n', { "p", "print" }) == "")
+end
+
+local function test_the_name_being_typed_is_no_part_of_what_is_offered()
+  local base = POINT .. 'local _ = p\n'
+  -- The last two are of a parameter being typed, which the function's own item gives a place to in a call.
+  for _, typed in ipairs({ 'function Point.|', 'function Point.C|', 'local function |', 'local C|',
+      'function Point.|()\nend', 'local record R\n  C|\nend', 'local function foo(|',
+      'local function foo(a: integer, |)\nend' }) do
+    local root = session_fixture.project()
+    local text, line, character = marked(POINT .. typed .. '\n')
+    local ran = served(root, { initialize(root, SNIPPETS), open(root, "main.tl", base),
+      change(root, "main.tl", text), ask(2, root, "main.tl", line, character) })
+    assert(answer(ran, 2):find("COSMIC_COMPLETION_HERE", 1, true) == nil, typed .. answer(ran, 2))
+    local foo = items(ran, 2)["foo"]
+    if typed:find("foo", 1, true) ~= nil then
+      local inserts = if typed:find("a: ", 1, true) ~= nil then "foo(${1:a}, ${2:arg2})" else "foo(${1:arg1})" end
+      assert(foo ~= nil and answer(ran, 2):find(inserts, 1, true) ~= nil, typed .. answer(ran, 2))
+    end
+  end
+end
+
+local function test_a_record_found_by_its_name_is_typed_where_the_text_does_not_parse()
+  local head = 'local Shape = require("cosmic.shape")\nlocal record Signup\n  email: string\nend\n' ..
+    'local SIGNUP <const> = Shape.record_of("Signup")\nlocal s = SIGNUP:decode_into("{}")\nif s == nil then return end\n'
+  local base = head .. 'local _ = s\n'
+  assert(offered(base, head .. 'print(s.|\n', { "email" }) == "email")
+  assert(offered(base, head .. 'local _ = s.|\n', { "email" }) == "email")
+  -- A call that names no record leaves the rest typed.
+  assert(offered(base, POINT .. head:gsub('"Signup"', '"Nobody"', 1) .. 'print(p.|\n', { "x", "y" }) == "x,y")
 end
 
 local function test_an_enum_value_is_offered_the_members_of_string()
@@ -484,15 +559,15 @@ local function test_a_string_is_offered_the_members_of_string_as_a_receiver()
   assert(offered(base, 'local s = "x"\n("x"):|\n', { "len", "sub", "nope" }) == "len,sub")
 end
 
-local function test_a_name_declared_since_the_last_parse_is_offered_and_typed()
+local function test_a_name_just_declared_is_offered_and_typed()
   local base = POINT .. 'local _ = 1\n'
   assert(offered(base, POINT .. 'local q: Point = Point.origin()\nlocal _ = q.|\n', { "x", "y" }) == "x,y")
   assert(offered(base, POINT .. 'local fresh = 2\nlocal _ = fre|\n', { "fresh", "p" }) == "fresh")
 end
 
-local function test_a_name_declared_again_since_the_last_parse_is_not_typed_by_the_old_binding()
+local function test_a_name_just_declared_again_is_not_typed_by_the_old_binding()
   local base = POINT .. 'local _ = p\n'
-  -- Another statement that does not parse: the text is not checked as typed, and the lines edited say what was declared.
+  -- With another statement that does not parse, and without one.
   assert(offered(base, POINT .. 'local p = { z = 1 }\nlocal _ = p.|\nlocal z = )\n', { "x", "y" }) == "")
   assert(offered(base, POINT .. 'local q = { z = 1 }\nlocal _ = p.|\nlocal z = )\n', { "x", "y" }) == "x,y")
   assert(offered(base, POINT .. 'local function f(p) return p end\nlocal _ = p.|\nlocal z = )\n', { "x", "y" }) == "x,y")
@@ -1025,6 +1100,79 @@ local function test_a_class_function_offered_as_a_method_has_its_docs()
   assert(make.kind == METHOD and assert(make.documentation).value == "Makes one.", answer(ran, 2))
 end
 
+--- A record's `function R.m` that takes a value of it first is offered after a `:`, which calls it, and not after a `.`, which
+--- reads no such field: from the rows of a module, and from the checker for a record whose name is declared again, which has none.
+local function test_a_record_function_taking_a_value_first_is_offered_after_a_colon_alone()
+  local root = session_fixture.project()
+  assert(Fs.mkdirs(root .. "/lib"))
+  assert(Fs.write(root .. "/lib/r.tl", 'local record R\n  w: integer\nend\n--- How big.\n' ..
+      'function R.area(self: R, by: integer): integer return self.w * by end\n' ..
+      'function R.make(): R return { w = 1 } end\nreturn R\n'))
+  local required = 'local R = require("lib.r")\nlocal r: R = R.make()\n'
+  local head = 'local record R\n  w: integer\nend\nfunction R.area(self: R): integer return self.w end\n' ..
+    'function R.make(): R return { w = 1 } end\nlocal r = R.make()\n'
+  local tail = "local type R = integer\n"
+  local ran = served(root, { initialize(root), open(root, "main.tl", required .. "local _ = r\n"),
+    change(root, "main.tl", required .. "local _ = r:\n"), ask(2, root, "main.tl", 2, 12),
+    change(root, "main.tl", required .. "local _ = r.\n"), ask(3, root, "main.tl", 2, 12),
+    open(root, "other.tl", head .. "local _ = r\n" .. tail),
+    change(root, "other.tl", head .. "local _ = r:\n" .. tail), ask(4, root, "other.tl", 6, 12),
+    change(root, "other.tl", head .. "local _ = r.\n" .. tail), ask(5, root, "other.tl", 6, 12),
+  })
+  local called = items(ran, 2)
+  assert(has(called, { "area", "make", "w" }) == "area", answer(ran, 2) .. ran.err)
+  local area = assert(called["area"])
+  assert(area.kind == METHOD and assert(area.documentation).value == "How big.", answer(ran, 2))
+  assert(has(items(ran, 3), { "area", "make", "w" }) == "w", answer(ran, 3) .. ran.err)
+  assert(has(items(ran, 4), { "area", "make", "w" }) == "area", answer(ran, 4) .. ran.err)
+  assert(has(items(ran, 5), { "area", "make", "w" }) == "w", answer(ran, 5) .. ran.err)
+  assert(ran.tally.member_declarations == 2, tostring(ran.tally.member_declarations))
+end
+
+--- What a `:` offers of a record is what the checker lets a method call reach: no function of a record whose table the module
+--- cannot name, none that a member from an interface hides, and one that takes the value by an alias of its type, whose call
+--- leaves the value out whatever its parameter is called.
+local function test_a_record_function_the_checker_refuses_a_method_call_of_is_not_offered()
+  local root = session_fixture.project()
+  assert(Fs.mkdirs(root .. "/lib"))
+  assert(Fs.write(root .. "/lib/h.tl", 'local record Hidden\n  w: integer\nend\n' ..
+      'function Hidden.area(self: Hidden): integer return self.w end\nlocal record H\n  made: Hidden\nend\n' ..
+      'local h: H = { made = { w = 1 } }\nprint(Hidden.area(h.made))\nreturn h\n'))
+  local required = 'local h = require("lib.h")\nlocal v = h.made\n'
+  local head = 'local interface I\n  size: integer\nend\nlocal record R is I\n  w: integer\nend\nlocal type A = R\n' ..
+    'function R.size(self: R): integer return self.w end\n' ..
+    'function R.grow(r: A, by: integer): integer return r.w + by end\n' ..
+    'function R.make(): R return { w = 1, size = 2 } end\n'
+  assert(Fs.write(root .. "/lib/rows.tl", head .. "return R\n"))
+  local rows = 'local R = require("lib.rows")\nlocal r = R.make()\n'
+  head = head .. "local r = R.make()\n"
+  -- The name declared again leaves the module without rows, so the checker's declarations are read.
+  local tail = "local type R = integer\n"
+  local ran = served(root, { initialize(root, SNIPPETS), open(root, "main.tl", required .. "local _ = v\n"),
+    change(root, "main.tl", required .. "local _ = v:\n"), ask(2, root, "main.tl", 2, 12),
+    open(root, "rows.tl", rows .. "local _ = r\n"),
+    change(root, "rows.tl", rows .. "local _ = r:\n"), ask(3, root, "rows.tl", 2, 12),
+    open(root, "other.tl", head .. "local _ = r\n" .. tail),
+    change(root, "other.tl", head .. "local _ = r:\n" .. tail), ask(4, root, "other.tl", 11, 12),
+    -- A union has the members all its types have, and a function of a record is a member of none.
+    open(root, "either.tl", rows .. "local record S\nend\nlocal function f(v: R | S, o: R?)\n  print(v)\n  print(o)\nend\nf(r)\n"),
+    change(root, "either.tl", rows .. "local record S\nend\nlocal function f(v: R | S, o: R?)\n  print(v:)\n  print(o)\nend\nf(r)\n"),
+    ask(5, root, "either.tl", 5, 10),
+    change(root, "either.tl", rows .. "local record S\nend\nlocal function f(v: R | S, o: R?)\n  print(v)\n  print(o:)\nend\nf(r)\n"),
+    ask(6, root, "either.tl", 6, 10),
+  })
+  assert(has(items(ran, 2), { "area", "w" }) == "", answer(ran, 2) .. ran.err)
+  assert(has(items(ran, 5), { "grow" }) == "", answer(ran, 5) .. ran.err)
+  assert(has(items(ran, 6), { "grow" }) == "grow", answer(ran, 6) .. ran.err)
+  for _, id in ipairs({ 3, 4 }) do
+    local found = items(ran, id)
+    assert(has(found, { "size", "grow", "w" }) == "grow", answer(ran, id) .. ran.err)
+    local grow = assert(found["grow"]).textEdit.newText
+    assert(grow == "grow(${1:by})", grow)
+  end
+  assert(ran.tally.member_declarations == 1, tostring(ran.tally.member_declarations))
+end
+
 --- A function field that takes a value of the record first is a field every value holds: offered of an instance and not of
 --- the table of the record's functions.
 local function test_a_record_function_field_taking_self_is_offered_of_a_value_and_not_of_the_table()
@@ -1054,7 +1202,7 @@ local function test_the_functions_of_a_declaration_are_read_from_the_program_the
     open(root, "other.tl", 'local record Other\n  v: integer\nend\nreturn Other\n'),
     ask(2, root, "main.tl", 10, 16),
   })
-  assert(has(items(ran, 2), { "origin", "x" }) == "origin,x", answer(ran, 2) .. ran.err)
+  assert(has(items(ran, 2), { "origin", "x" }) == "origin", answer(ran, 2) .. ran.err)
 end
 
 local function test_the_colon_of_an_annotation_offers_types_and_not_the_methods_of_the_name()
@@ -1096,7 +1244,6 @@ local function test_a_type_position_after_a_module_offers_the_types_nested_in_it
   assert(has(items(ran, 4), { "Pt", "size", "make" }) == "size,make", has(items(ran, 4), { "Pt", "size", "make" }))
 end
 
-local SNIPPETS <const> = '{"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}}'
 local LAZY <const> = '{"textDocument":{"completion":{"completionItem":{"resolveSupport":{"properties":["documentation"]}}}}}'
 
 --- The request `id` of `completionItem/resolve` for `item`, as an editor sends it back.

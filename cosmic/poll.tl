@@ -1,8 +1,9 @@
 --- Tasks that wait on descriptors and time together: many functions
 --- running in one thread, each running until it waits, while the others
 --- run in turn -- the loop a server serves many connections on. A read
---- or a write of a [`Net.Conn`] may let them run though it need not wait,
---- where its task has held the thread for a millisecond.
+--- or a write of a [`Net.Conn`], an `accept` of a [`Net.Listener`] or a
+--- `receive` of a [`Net.Datagram`] may let them run though it need not
+--- wait, where its task has held the thread for a millisecond.
 ---
 ---     Poll.run(function()
 ---       local worker = Poll.spawn(function()
@@ -40,9 +41,9 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local errors = require("internal.cosmic.errors")
 local Failure = require("cosmic.failure")
-local Heap = require("internal.cosmic.heap")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
@@ -64,8 +65,10 @@ local record Poll
     --- a task killed, or one a failed run closed where it waited.
     join: function(Task, timeout_ns?: integer): (true) | (nil, Failure)
     --- Ends the task at its next wait: the wait it is in, if any, and
-    --- every one after, fail at once with a Failure of kind "cancelled" --
-    --- but for one in [`Poll.shielded`], which waits on as though the
+    --- every one after, fail at once with a Failure of kind "cancelled".
+    --- So does a read of a [`Net.Conn`], an `accept` of a
+    --- [`Net.Listener`] or a `receive` of a [`Net.Datagram`] that would
+    --- not have waited. One in [`Poll.shielded`] goes on as though the
     --- task were not cancelled. A task that has ended is left alone.
     cancel: function(Task)
     --- Ends the task now, where it waits or before it starts, without
@@ -145,6 +148,64 @@ local record Poll
     wake: function(Waiters)
   end
 
+  --- A turn that one task holds at a time (the right to write to a
+  --- stream, line by line), which [`Poll.lock`] makes. Like
+  --- [`Poll.Waiters`], it belongs to no run.
+  interface Lock
+    --- Takes the turn, once no other holds it: true then, or nil and a
+    --- Failure of kind "cancelled", the turn not taken, once the task is
+    --- cancelled first. Tasks are given the turn in the order they
+    --- asked. Outside a task it takes a turn that is free, and fails, in
+    --- the words [`Poll.lock`] was given, where another holds it. Like a
+    --- notifier's wait, it raises where it must wait in a `<close>`
+    --- handler of a task being ended.
+    ---
+    --- The turn stays with the holder until it calls [`release`],
+    --- however its task ends. Work a cancel must not cut short runs in
+    --- [`Poll.shielded`].
+    acquire: function(Lock): (true) | (nil, Failure)
+    --- Gives the turn to the task that has waited longest, or lets it go
+    --- where none waits. It never waits, and raises where no one holds
+    --- the turn. It is not for a finalizer, which may run as another
+    --- task is about to wait for the turn and miss it.
+    release: function(Lock)
+  end
+
+  --- Work done once for every task that needs it meanwhile (a fetch of
+  --- keys, a sign-in), which [`Poll.flight`] makes. It keeps no result:
+  --- the caller looks for that where the work leaves it, so that a task
+  --- does the work itself where another's left nothing:
+  ---
+  ---     while keys == nil do
+  ---       if flight:under_way() then
+  ---         local ok, why = flight:wait_out()
+  ---         if not ok then return nil, why end
+  ---       else
+  ---         local _ <close> = flight:begin()
+  ---         keys = fetch()
+  ---         break
+  ---       end
+  ---     end
+  ---
+  --- Like [`Poll.Waiters`], it belongs to no run.
+  interface Flight
+    --- Whether a task does the work now.
+    under_way: function(Flight): boolean
+    --- Waits until the work under way ends, however it does: true then,
+    --- and at once where none is. Another task may have begun it again by
+    --- then: the caller looks again. Nil and a Failure of kind
+    --- "cancelled" once the task is cancelled first, and one in the
+    --- words [`Poll.flight`] was given where the work is under way and
+    --- there is no task to wait in. Like a notifier's wait, it raises in
+    --- a `<close>` handler of a task being ended.
+    wait_out: function(Flight): (true) | (nil, Failure)
+    --- Marks the work under way until what it returns is closed, which
+    --- wakes every task in [`wait_out`]. Where it is under way already,
+    --- as for a caller that cannot wait and does the work itself, it
+    --- stays so until both are closed.
+    begin: function(Flight): Defer
+  end
+
   --- The words of a wait that ran past its `timeout_ns`: the message of
   --- the "timeout" Failure a wait here returns, and the reason a module
   --- that still returns its failure in words ([`cosmic.child`], a
@@ -178,6 +239,10 @@ local SIGNAL_SLICE_MS <const> = 100
 --- hundreds of such tasks leave the others served within a second.
 local HELD_MOST_NS <const> = Clock.ms(1)
 
+--- The host's clock, taken as the module loads. A test that holds the clock ([`cosmic.clock.testing`]) puts its own in
+--- [`sys`], and that one stands still while a task runs: by it, a busy task would never give way.
+local host_clock <const> = sys.clock_gettime
+
 --- How many emptied descriptor entries a run keeps to take again.
 local SPARE_MOST <const> = 64
 
@@ -206,36 +271,31 @@ local MS <const> = Clock.ms(1)
 local MOST_FD <const> = 0x7fffffff
 --- What [`sys.poll`] returns of a descriptor whether asked or not.
 local UNASKED <const> = sys.POLLERR | sys.POLLHUP | sys.POLLNVAL
---- How many done waits the timer heap holds before it is rebuilt
---- without them, however few are live: rebuilding a small heap saves
---- nothing.
-local STALE_FLOOR <const> = 64
 
 --- One wait a task is parked in, and what ends it: a descriptor ready, a
 --- time reached, a task joined. `done` is set once one of them has
---- ended it, so the others that still hold it pass it by.
+--- ended it, so the others that still hold it pass it by. A task has one
+--- record for all its waits on one descriptor, filled anew by each
+--- ([`park_on`]): nothing may keep one past its wait.
 local record Wait
   task: State
-  fd?: integer
-  events?: integer
-  --- For a wait on several descriptors ([`Poll.ready`]) in place of
-  --- `fd` and `events`: each descriptor, its events, and what happened
+  --- For a wait on several descriptors ([`Poll.ready`]): each
+  --- descriptor, its events, and what happened
   --- to it, by place: a place absent from `answers` has nothing yet.
   fds?: {integer}
   masks?: {integer}
   answers?: mut {integer: integer}
   --- Set for a wait on one descriptor whose owner says of its close ([`Waits.owned`]).
-  owned?: boolean
-  --- Its descriptor's entry among the run's, while it waits on `fd`.
+  mut owned?: boolean
+  --- Its descriptor's entry among the run's, while it waits on one.
   mut watch?: Watch
   --- Its descriptors' entries among the run's, while it waits on `fds`.
   mut watches?: mut {Watch}
+  --- When its time is up, for a wait with a limit.
   mut at?: integer
   --- When it began among the run's waits: the order those a poll finds
   --- ready together are woken in, and the tie-break between timers.
-  mut seq?: integer
-  --- Set while it is in the run's `timers`, done or not.
-  mut in_heap?: boolean
+  mut seq: integer
   --- The task a join waits on.
   joined?: State
   --- The notifier a wait for a notice is in the waiters of, until it ends.
@@ -252,25 +312,29 @@ end
 --- One descriptor of a wait, among the waits on that descriptor.
 local record Watch
   wait: Wait
-  fd: integer
-  mask: integer
+  mut fd: integer
+  mut mask: integer
   --- Its place among the wait's `fds`, 0 for a wait on one descriptor.
   place: integer
   --- Its place in its descriptor's `watches`.
   mut index: integer
 end
 
---- A descriptor the run polls, and every wait on it.
+--- A descriptor the run knows, and every wait on it: one that is waited on, or is in the epoll set still ([`leave`]).
 local record Watched
-  --- Its place in the run's `fds` and `events`.
-  mut slot: integer
   --- Its waits, from 1 to `count`: a wait that ends is replaced by the
   --- last, so a map keeps no hole in an array.
   watches: mut {integer: Watch}
   mut count: integer
-  --- How many of `watches` ask each mask: the descriptor's events are
-  --- their union.
-  masks: mut {integer:integer}
+  --- The union of what its waits ask, while it has any.
+  mut events: integer
+  --- How many of `watches` ask each mask, while there are two or more: `events` is the union of those left.
+  mut masks?: mut {integer:integer}
+  --- The events it is in the epoll set for, nil where it is not in it, and the tag it was added under.
+  mut added?: integer
+  mut tag: integer
+  --- Whether the epoll set refused it (a regular file, EPERM; one not open, EBADF).
+  mut refused?: boolean
 end
 
 -- How a task is made. What a run keeps of a task is one record, which is
@@ -296,84 +360,150 @@ local function running(): Loop
   return (assert(ongoing.loop, "poll: no Poll.run in progress"))
 end
 
---- The wait in slot `i` of `heap`, which holds a wait in each slot from 1 to
---- the run's `timer_count`; every caller reads one of those.
-local function wait_at(heap: {integer: Wait}, i: integer): Wait
-  return (assert(heap[i], "poll: the timer heap holds a wait in every slot to timer_count"))
+-- The run's timers: a binary heap of tasks, each in it once at most, by `timer_at` then `timer_seq`. A task's key is
+-- no later than when its wait's time is up, and may be earlier: a wait that ends leaves the task where it is, and the
+-- next, which mostly ends later, leaves it there too. A key whose time comes is brought up to the wait the task is in
+-- then ([`trued`]). So a connection whose waits all have a limit, and mostly end before it, moves in the heap
+-- about once a limit, not at each wait.
+
+--- Moves `task` up from slot `i` to where no task above it is due after it.
+local function timer_up(loop: Loop, task: State, i: integer)
+  local heap = loop.timers
+  local at, seq = task.timer_at, task.timer_seq
+  while i > 1 do
+    local parent = i // 2
+    local above = assert(heap[parent])
+    if above.timer_at < at or (above.timer_at == at and above.timer_seq < seq) then break end
+    heap[i], above.timer_slot = above, i
+    i = parent
+  end
+  heap[i], task.timer_slot = task, i
 end
 
-local function earlier(a: Wait, b: Wait): boolean
-  local a_at, b_at = assert(a.at), assert(b.at)
-  if a_at ~= b_at then return a_at < b_at end
-  return assert(a.seq) < assert(b.seq)
-end
-
---- Rebuilds the run's timers from the waits not done. `at` then `seq`
---- orders every pair of waits, so the rebuilt heap pops them in the same
---- order the old one would have.
-local function compact_timers()
-  local loop = running()
-  local heap, kept = loop.timers, 0
-  local size = loop.timer_count
-  for i = 1, size do
-    local w = wait_at(heap, i)
-    if w.done == true then
-      w.in_heap = false
-    else
-      kept = kept + 1
-      heap[kept] = w
+--- Moves `task` down from slot `i` to where no task below it is due before it.
+local function timer_down(loop: Loop, task: State, i: integer)
+  local heap, size = loop.timers, loop.timer_count
+  local at, seq = task.timer_at, task.timer_seq
+  while 2 * i <= size do
+    local child = 2 * i
+    local below = assert(heap[child])
+    if child < size then
+      local other = assert(heap[child + 1])
+      if other.timer_at < below.timer_at or
+          (other.timer_at == below.timer_at and other.timer_seq < below.timer_seq) then
+        child, below = child + 1, other
+      end
     end
+    if at < below.timer_at or (at == below.timer_at and seq < below.timer_seq) then break end
+    heap[i], below.timer_slot = below, i
+    i = child
   end
-  for i = size, kept + 1, -1 do
-    heap[i] = nil
+  heap[i], task.timer_slot = task, i
+end
+
+--- Has `task` in the timers no later than `at`, when its wait `seq` is up.
+local function timer_by(loop: Loop, task: State, at: integer, seq: integer)
+  local slot = task.timer_slot
+  if slot > 0 and task.timer_at <= at then return end
+  if slot == 0 then
+    slot = loop.timer_count + 1
+    -- First, as it alone may be refused memory.
+    loop.timers[slot] = task
+    loop.timer_count = slot
   end
-  loop.timer_count = kept
-  loop.stale = 0
-  Heap.make(heap, kept, earlier)
+  task.timer_at, task.timer_seq = at, seq
+  timer_up(loop, task, slot)
+end
+
+--- Takes `task` out of the timers, where it is in them.
+local function timer_drop(loop: Loop, task: State)
+  local slot = task.timer_slot
+  if slot == 0 then return end
+  local heap, size = loop.timers, loop.timer_count
+  local last = assert(heap[size])
+  heap[size], loop.timer_count, task.timer_slot = nil, size - 1, 0
+  if last == task then return end
+  timer_up(loop, last, slot)
+  timer_down(loop, last, last.timer_slot)
+end
+
+--- The wait the nearest of the timers is for, where its key is that wait's; else nil, the key brought up to the wait
+--- its task is in, or the task taken out where it waits for no time. There is one timer or more.
+local function trued(loop: Loop): Wait?
+  local task = assert(loop.timers[1])
+  local w = task.parked
+  local at = if w ~= nil then w.at else nil end
+  if w == nil or at == nil then
+    timer_drop(loop, task)
+    return nil
+  end
+  if w.seq == task.timer_seq then return w end
+  task.timer_at, task.timer_seq = at, w.seq
+  timer_down(loop, task, 1)
+  return nil
+end
+
+--- When the first wait to be up is, exactly; nil where none has a limit.
+local function nearest(loop: Loop): integer?
+  while loop.timer_count > 0 do
+    local w = trued(loop)
+    if w ~= nil then return w.at end
+  end
+  return nil
+end
+
+--- Forgets `fd`, which nothing waits on and the epoll set does not hold; its entry is kept to be taken again.
+--- Nothing where `fd` is forgotten already: a finalizer runs before a call's body, as one that closes `fd` may here, and
+--- an entry kept twice would be two descriptors'.
+local function forget(loop: Loop, fd: integer, entry: Watched)
+  if loop.watched[fd] ~= entry then return end
+  loop.watched[fd] = nil
+  if #loop.spare < SPARE_MOST then loop.spare[#loop.spare + 1] = entry end
 end
 
 --- Takes `fd`, which nothing waits on now, out of the run's epoll set, while the number still names the file
---- added. The last wait on it to leave does so at once, unless its owner says of its close ([`leave`]): a module that closes it next and opens another under its number, as curl and c-ares close their sockets,
---- tells no one, and the set would watch the old file in the new one's place. A failure (the number closed already)
---- leaves at most the old file, whose events come under a tag the run no longer knows ([`epoll_ready`]). A child
+--- added, and forgets it. The last wait on it to leave does so at once, unless its owner says of its close
+--- ([`leave`]): a module that closes it next and opens another under its number, as c-ares closes its
+--- sockets, tells no one, and the set would watch the old file in the new one's place. A failure (the number closed
+--- already) leaves at most the old file, whose events come under a tag the run no longer knows ([`epoll_ready`]). A child
 --- forked during the run leaves its parent's set alone ([`epoll_of`]).
-local function epoll_drop(loop: Loop, fd: integer)
-  loop.unadded[fd] = nil
-  if loop.registered[fd] == nil then return end
-  loop.registered[fd], loop.tagged[fd] = nil, nil
+local function epoll_drop(loop: Loop, fd: integer, entry: Watched)
+  if entry.refused == true then
+    entry.refused = nil
+    loop.refused = loop.refused - 1
+  end
+  local added = entry.added ~= nil
+  entry.added = nil
+  forget(loop, fd, entry)
   local epoll = loop.epoll
-  if epoll ~= nil and loop.epoll_pid == sys.getpid() then
+  if added and epoll >= 0 and loop.epoll_pid == sys.getpid() then
     local _, _, _ = sys.epoll_ctl(epoll, "del", fd, 0, 0)
   end
 end
 
---- Enters `w`'s wait on `fd` for `mask` among the waits on `fd`, whose
---- polled events take in `mask`, and returns its entry there.
-local function enter(loop: Loop, w: Wait, fd: integer, mask: integer, place: integer): Watch
+--- Enters `watch`, whose `fd` and `mask` are set, among the waits on its descriptor, whose polled events take in its
+--- mask. What may be refused memory comes before what counts the watch, so a refusal leaves none half entered.
+local function enter(loop: Loop, watch: Watch)
+  local fd, mask = watch.fd, watch.mask
   local entry = loop.watched[fd]
   if entry == nil then
-    local slot = loop.slots + 1
-    local made = table.remove(loop.spare)
-    if made ~= nil then
-      made.slot = slot
-    else
-      made = { slot = slot, watches = {}, count = 0, masks = {} }
-    end
-    loop.slots = slot
-    loop.fds[slot], loop.events[slot] = fd, 0
-    loop.watched[fd] = made
-    entry = made
+    entry = table.remove(loop.spare) or { watches = {}, count = 0, events = 0, tag = 0 }
+    loop.watched[fd] = entry
   end
-  local index = entry.count + 1
-  local watch: Watch = { wait = w, fd = fd, mask = mask, place = place, index = index }
-  entry.watches[index] = watch
-  entry.count = index
-  entry.masks[mask] = (entry.masks[mask] or 0) + 1
-  local was = assert(loop.events[entry.slot])
-  loop.events[entry.slot] = was | mask
+  local count = entry.count
+  local index = count + 1
+  local events = if count == 0 then mask else entry.events | mask end
   -- A descriptor left in the set for these very events costs it nothing.
-  if loop.registered[fd] ~= was | mask and loop.epoll_none ~= true then loop.dirty[fd] = true end
-  return watch
+  if entry.added ~= events and loop.epoll_none ~= true then loop.dirty[fd] = true end
+  entry.watches[index] = watch
+  if count == 0 then
+    loop.waited = loop.waited + 1
+  else
+    local masks: mut {integer:integer} = entry.masks or { [assert(entry.watches[1]).mask] = 1 }
+    masks[mask] = (masks[mask] or 0) + 1
+    entry.masks = masks
+  end
+  watch.index, entry.count, entry.events = index, index, events
 end
 
 --- Takes `watch` from among the waits on its descriptor, and the
@@ -386,44 +516,37 @@ local function leave(loop: Loop, watch: Watch)
   local fd = watch.fd
   local entry = assert(loop.watched[fd], "poll: a descriptor stays watched until its last watch leaves")
   local watches = entry.watches
-  local count = entry.count
-  local last = assert(watches[count])
+  local left = entry.count - 1
+  entry.count = left
+  if left == 0 then
+    watches[1] = nil
+    loop.waited = loop.waited - 1
+    local w = watch.wait
+    if w.owned ~= true or w.hit ~= true or entry.added == nil then epoll_drop(loop, fd, entry) end
+    return
+  end
+  local last = assert(watches[left + 1])
   watches[watch.index], last.index = last, watch.index
-  watches[count] = nil
-  entry.count = count - 1
-  if count == 1 then
-    if watch.wait.owned ~= true or watch.wait.hit ~= true or loop.registered[fd] == nil then
-      epoll_drop(loop, fd)
+  watches[left + 1] = nil
+  local masks = assert(entry.masks, "poll: masks are counted while a descriptor has two waits or more")
+  local events: integer
+  if left == 1 then
+    entry.masks = nil
+    events = assert(watches[1]).mask
+  else
+    local same = assert(masks[watch.mask], "poll: a watch's mask is counted while it is entered") - 1
+    if same > 0 then
+      masks[watch.mask] = same
+      return
     end
-    local slot, top = entry.slot, loop.slots
-    local moved = assert(loop.fds[top])
-    local moved_events = assert(loop.events[top])
-    loop.fds[slot], loop.events[slot] = moved, moved_events
-    local moved_entry = assert(loop.watched[moved], "poll: every polled descriptor is watched")
-    moved_entry.slot = slot
-    loop.fds[top], loop.events[top] = nil, nil
-    loop.slots = top - 1
-    loop.watched[fd] = nil
-    -- Emptied whole, so an enter cut short (memory refused) leaves no
-    -- mask to the descriptor that takes it next.
-    for mask in pairs(entry.masks) do
-      entry.masks[mask] = nil
+    masks[watch.mask] = nil
+    events = 0
+    for mask in pairs(masks) do
+      events = events | mask
     end
-    if #loop.spare < SPARE_MOST then loop.spare[#loop.spare + 1] = entry end
-    return
   end
-  local left = assert(entry.masks[watch.mask], "poll: a watch's mask is counted while it is entered") - 1
-  if left > 0 then
-    entry.masks[watch.mask] = left
-    return
-  end
-  entry.masks[watch.mask] = nil
-  local events = 0
-  for mask in pairs(entry.masks) do
-    events = events | mask
-  end
-  if events ~= loop.events[entry.slot] and loop.epoll_none ~= true then loop.dirty[fd] = true end
-  loop.events[entry.slot] = events
+  if events ~= entry.events and loop.epoll_none ~= true then loop.dirty[fd] = true end
+  entry.events = events
 end
 
 --- Takes a join's wait from the joiners of the task it waits on, the
@@ -452,9 +575,7 @@ local function ungate(w: Wait)
 end
 
 --- Marks `w` done: it leaves what is polled now, and the joiners of
---- a task still running; and the timer heap once it reaches the top,
---- or once the done waits there outnumber the live ones and the heap is
---- rebuilt without them.
+--- a task still running. Its task stays in the timers ([`trued`]).
 local function finish(loop: Loop, w: Wait)
   w.done = true
   local joined = w.joined
@@ -464,31 +585,25 @@ local function finish(loop: Loop, w: Wait)
   if w.gate ~= nil then ungate(w) end
   local watch, watches = w.watch, w.watches
   if watch ~= nil then
-    leave(loop, watch)
     w.watch = nil
+    leave(loop, watch)
   elseif watches ~= nil then
+    -- First: a finalizer run before a `leave` may kill the task, which finishes `w` again.
+    w.watches = nil
     for _, each in ipairs(watches) do
       leave(loop, each)
-    end
-    w.watches = nil
-  end
-  if w.in_heap == true then
-    local stale = loop.stale + 1
-    loop.stale = stale
-    if stale > STALE_FLOOR and stale * 2 > loop.timer_count then
-      compact_timers()
     end
   end
 end
 
---- Wakes `w`, once: the run resumes its task with `ok` and `why`.
-local function wake(w: Wait, ok: boolean, why: string, notice?: NotifierState)
+--- Wakes `w`, once: the run resumes its task, whose wait fails with `why`,
+--- or succeeds for "".
+local function wake(loop: Loop, w: Wait, why: string, notice?: NotifierState)
   if w.done == true then return end
-  local loop = running()
   finish(loop, w)
   local task = w.task
   task.parked = nil
-  task.woken_ok, task.woken_why, task.notice = ok, why, notice
+  task.woken_why, task.notice = why, notice
   local queue = loop.ready
   queue[#queue + 1] = task
 end
@@ -505,51 +620,85 @@ local function current(what: string, level: integer): State
   if loop.closing == true then
     error("poll: " .. what .. " while Poll.run closes its tasks", level + 1)
   end
-  local task = loop.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
+  local task = loop.tasks[coroutine.running()]
   if task == nil then error("poll: " .. what .. " outside a task's own coroutine", level + 1) end
   if task.killed then error("poll: " .. what .. " while its task is killed", level + 1) end
   return task
 end
 
---- Parks `task` in `w`, bounded by `timeout_ns`, and returns what ends
---- it. A cancelled task still yields, woken at once, so a task that
---- waits in a loop lets the others run.
-local function park(task: State, w: Wait, timeout_ns: integer?): boolean, string
-  task.parked = w
-  local loop = running()
-  local seq = loop.seq + 1
-  loop.seq = seq
-  w.seq = seq
-  if task.cancelled and task.shields == 0 then
-    wake(w, false, Poll.CANCELLED)
-  else
-    local w_fd = w.fd
-    local w_fds = w.fds
-    if w_fd ~= nil then
-      w.watch = enter(loop, w, w_fd, assert(w.events), 0)
-    elseif w_fds ~= nil then
-      local watches: mut {Watch} = {}
-      w.watches = watches
-      local masks = assert(w.masks)
-      for place, fd in ipairs(w_fds) do
-        local watch = enter(loop, w, fd, Array.at(masks, place), place)
-        watches[#watches + 1] = watch
-      end
-    end
-    if timeout_ns ~= nil then
-      w.at, w.in_heap = Clock.monotonic_ns() + timeout_ns, true
-      local count = loop.timer_count + 1
-      loop.timer_count = count
-      Heap.push(loop.timers, count, w, earlier)
-    end
+--- Parks `task` in `w`, entered wherever what ends it is kept, and returns what ended it. A cancelled task still
+--- yields, woken at once, so a task that waits in a loop lets the others run. That is asked here, last, and not before
+--- `w` is entered: a finalizer may run at any call that enters it, and cancel the task, or notify it.
+local function settle_in(task: State, w: Wait): boolean, string
+  if w.done ~= true then
+    task.parked = w
+    if task.cancelled and task.shields == 0 then wake(task.loop, w, Poll.CANCELLED) end
   end
   task.waiting = true
-  local ok, why = coroutine.yield(w) -- checked: field_unknown -- untyped: call
+  coroutine.yield()
+  -- The run clears `waiting` before it resumes a task ([`step`]), so where it is still set, other code did.
+  local strayed = task.waiting
   task.waiting = false
-  if w.done ~= true then error("poll: a task was resumed other than by Poll.run", 2) end
-  if ok == true then return true, "" end
-  if ok == false and why is string then return false, why end
-  error("poll: a task was resumed other than by Poll.run", 2)
+  if strayed or w.done ~= true then error("poll: a task was resumed other than by Poll.run", 2) end
+  local why = task.woken_why
+  if why == "" then return true, "" end
+  return false, why
+end
+
+--- Has `task` wait in `w`, bounded by `timeout_ns`, and returns what ends
+--- it.
+local function park(task: State, w: Wait, timeout_ns: integer?): boolean, string
+  local loop = task.loop
+  local seq = loop.seq + 1
+  loop.seq, w.seq = seq, seq
+  if timeout_ns ~= nil then
+    local at = Clock.monotonic_ns() + timeout_ns
+    w.at = at
+    timer_by(loop, task, at, seq)
+  end
+  local w_fds = w.fds
+  if w_fds ~= nil then
+    local watches: mut {Watch} = {}
+    w.watches = watches
+    local masks = assert(w.masks)
+    for place, fd in ipairs(w_fds) do
+      local watch: Watch = { wait = w, fd = fd, mask = Array.at(masks, place), place = place, index = 0 }
+      enter(loop, watch)
+      -- Ended by a finalizer that closes or answers a descriptor entered before: nothing takes out what is entered now.
+      if w.done == true then
+        leave(loop, watch)
+        break
+      end
+      watches[#watches + 1] = watch
+    end
+  end
+  return settle_in(task, w)
+end
+
+--- Has `task` wait on `fd` for `events`, as [`park`] does: the wait of
+--- nearly every read, so its records are the task's, made by its first.
+local function park_on(task: State, fd: integer, events: integer, timeout_ns: integer?, owned: boolean): boolean, string
+  local loop = task.loop
+  local seq = loop.seq + 1
+  loop.seq = seq
+  local watch = task.watch
+  if watch == nil then
+    watch = { wait = { task = task, seq = seq }, fd = fd, mask = events, place = 0, index = 0 }
+    task.watch = watch
+  end
+  local w = watch.wait
+  w.seq, w.owned, w.at, w.hit, w.done = seq, owned, nil, nil, nil
+  -- The timer first: refused memory by [`enter`], the task goes on with a key its next wait puts right, while a watch
+  -- left behind would be entered twice.
+  if timeout_ns ~= nil then
+    local at = Clock.monotonic_ns() + timeout_ns
+    w.at = at
+    timer_by(loop, task, at, seq)
+  end
+  watch.fd, watch.mask = fd, events
+  enter(loop, watch)
+  w.watch = watch
+  return settle_in(task, w)
 end
 
 --- Ends `task`, suspended, as a Task's `kill` says: its wait is marked
@@ -558,12 +707,14 @@ end
 --- raised.
 local function close_task(task: State)
   task.killed = true
+  local loop = task.loop
   local parked = task.parked
   if parked ~= nil then
-    finish(running(), parked)
+    finish(loop, parked)
     task.parked = nil
   end
-  local queue = running().ready
+  timer_drop(loop, task)
+  local queue = loop.ready
   for i = 1, #queue do
     if queue[i] == task then
       table.remove(queue, i)
@@ -574,22 +725,21 @@ local function close_task(task: State)
   end
   local closed, err: boolean, any = coroutine.close(task.co)
   task.ended = true
-  running().tasks[task.co] = nil
-  running().live = running().live - 1
+  loop.tasks[task.co] = nil
+  loop.live = loop.live - 1
   for _, w in ipairs(task.joiners) do
-    wake(w, false, Poll.CANCELLED)
+    wake(loop, w, Poll.CANCELLED)
   end
   if not closed then error(err, 0) end
 end
 
 --- What a run keeps of a task, which `spawn` returns.
 local class State is Poll.Task
-  co: thread -- declared: thread_type
+  co: Coroutine
   --- The run the task belongs to: a handle kept past it behaves as a
   --- task that has ended.
   loop: Loop
-  mut started: boolean
-  --- Set while the task is yielded in one of this module's waits.
+  --- Set while the task is yielded in one of this module's waits, until the run resumes it.
   mut waiting: boolean
   mut ended: boolean
   --- Set for a task killed, or one a failed run closed where it waited.
@@ -599,8 +749,14 @@ local class State is Poll.Task
   --- cancel wakes none of its waits.
   mut shields: integer
   mut parked?: Wait
-  --- What its wait returns, once the task is among the run's `ready`.
-  mut woken_ok: boolean
+  --- Its entry for each wait of its on one descriptor, once it made one.
+  mut watch?: Watch
+  --- Its slot in the run's timers, 0 while it is not in them, and its key there.
+  mut timer_slot: integer
+  mut timer_at: integer
+  mut timer_seq: integer
+  --- Why its wait failed, once the task is among the run's `ready`: ""
+  --- for one that did not.
   mut woken_why: string
   --- The notifier whose [`notify_one`] woke it, so that a task ended
   --- before it resumes passes the notice to the next waiter.
@@ -613,7 +769,7 @@ local class State is Poll.Task
     if self.killed then return nil, Failure.of_words(Poll.CANCELLED) end
     if self.ended or self.loop ~= ongoing.loop then return true end
     if self == task then error("poll: a task cannot join itself", 2) end
-    local w: Wait = { task = task, joined = self }
+    local w: Wait = { task = task, seq = 0, joined = self }
     self.joiners[#self.joiners + 1] = w
     local ok, why = park(task, w, timeout_ns)
     return answered(ok, why)
@@ -627,7 +783,7 @@ local class State is Poll.Task
     if self.loop ~= ongoing.loop or self.ended or self.cancelled then return end
     self.cancelled = true
     local parked = self.parked
-    if parked ~= nil and self.shields == 0 then wake(parked, false, Poll.CANCELLED) end
+    if parked ~= nil and self.shields == 0 then wake(self.loop, parked, Poll.CANCELLED) end
   end
 
   function kill(self)
@@ -641,7 +797,7 @@ end
 --- need not search for it.
 local function notice(w: Wait, one?: NotifierState)
   w.gate = nil
-  wake(w, true, "", one)
+  wake(w.task.loop, w, "", one)
 end
 
 --- What a run keeps of a notifier, which [`Poll.notifier`] returns.
@@ -656,14 +812,17 @@ local class NotifierState is Poll.Notifier
     if self.loop ~= ongoing.loop then
       error("poll: Notifier:wait on a notifier of another run", 2)
     end
-    local w: Wait = { task = task, gate = self }
+    local w: Wait = { task = task, seq = 0, gate = self }
     self.waiters[#self.waiters + 1] = w
     local ok, why = park(task, w, timeout_ns)
     return answered(ok, why)
   end
 
   function notify_one(self)
-    if self.loop ~= ongoing.loop or running().closing == true then return end
+    -- First, as most notices find none: a channel's `send` gives one for each item.
+    if #self.waiters == 0 then return end
+    local loop = self.loop
+    if loop ~= ongoing.loop or loop.closing == true then return end
     local first = table.remove(self.waiters, 1)
     if first ~= nil then notice(first, self) end
   end
@@ -685,32 +844,25 @@ end
 
 --- A run's state while [`Poll.run`] runs; nil otherwise.
 local record Loop
-  tasks: mut {thread: State} -- declared: thread_type
+  tasks: mut {Coroutine: State}
   mut live: integer
   --- The tasks to resume, each once: a task is parked in one wait, which
   --- wakes it once, and what it returns is kept on the task.
   mut ready: mut {State}
-  --- What [`sys.poll`] is handed, kept as waits begin and end: each
-  --- descriptor waited on, and the union of the events its waits ask,
-  --- by slot, from 1 to `slots`. A descriptor that leaves is replaced by
-  --- the last, so these are maps that keep no hole in an array;
-  --- [`poll_once`] copies them into the arrays [`sys.poll`] takes.
-  fds: mut {integer: integer}
-  events: mut {integer: integer}
-  mut slots: integer
+  --- Every descriptor waited on, and those the epoll set still holds.
   watched: mut {integer:Watched}
+  --- How many of `watched` are waited on.
+  mut waited: integer
   --- Entries of `watched` whose last wait left, kept to be taken again,
   --- empty, by the next descriptor watched: a wait on a descriptor
   --- alone, the common one, then makes no tables for it.
   spare: mut {Watched}
-  --- Time waits, a binary heap on `at` then `seq`.
-  timers: mut {integer: Wait}
-  --- How many slots of `timers`, from 1, hold a wait.
+  --- The tasks whose waits have a limit, a heap from 1 to `timer_count` ([`timer_by`]).
+  timers: mut {integer: State}
   mut timer_count: integer
-  --- How many of `timers` are done: each leaves only on reaching the
-  --- top, or when the heap is rebuilt without them.
-  mut stale: integer
   mut seq: integer
+  --- The task resumed last: the one running, while one is.
+  mut resumed?: State
   --- When the task running now first called [`Waits.give_way`] since it was
   --- resumed; nil before it does.
   mut held_since?: integer
@@ -718,12 +870,15 @@ local record Loop
   mut closing?: boolean
   --- On Linux, the epoll instance its descriptors are watched in, made at the run's first poll and closed with it (one
   --- whose number a program took is not the run's to close): a poll then costs what is ready, not every descriptor
-  --- watched, which an idle connection held open would add to. Nil before that, and where there is none, as on macOS,
-  --- where `fds` and `events` go to [`sys.poll`].
-  mut epoll?: integer
+  --- watched, which an idle connection held open would add to. -1 before that, and where there is none, as on macOS,
+  --- where [`poll_once`] hands them to [`sys.poll`]. Never nil, so that to set it is never refused memory.
+  mut epoll: integer
+  --- The instances made while one took a number waited on ([`epoll_of`]), each closed with the run at the latest, as `epoll` is; -1
+  --- where there is none.
+  epoll_held: mut {integer:integer}
   --- The process that made `epoll`: a child forked during the run would share the instance, and makes its own.
   mut epoll_pid?: integer
-  --- Whether `epoll_create` failed: the run polls `fds` from then on.
+  --- Whether `epoll_create` failed: the run polls with poll(2) from then on.
   mut epoll_none?: boolean
   --- Whether the epoll set may hold what the run does not watch: a change of it failed, or it reported a descriptor
   --- under a tag the run did not add it with. The next poll makes it again ([`epoll_of`]).
@@ -732,36 +887,23 @@ local record Loop
   --- of a descriptor of the same number added before, and closed without leaving the set, is told from one of the
   --- descriptor watched now.
   mut tags: integer
-  --- The events each descriptor is in the epoll set for, and the tag it was added under.
-  mut registered: mut {integer:integer}
-  mut tagged: mut {integer:integer}
   --- Descriptors whose waits changed since the set was last brought up to them ([`epoll_sync`]): a wait entered and
   --- left between two polls costs the set nothing.
   mut dirty: mut {integer:boolean}
-  --- Descriptors the epoll set refused (a regular file, EPERM; one not open, EBADF): the run polls with poll(2) while
-  --- any is watched, which returns those at once.
-  mut unadded: mut {integer:boolean}
-end
-
---- Takes the nearest wait from the run's timers.
-local function pop_timer(): Wait
-  local loop = running()
-  local top = Heap.pop(loop.timers, loop.timer_count, earlier)
-  loop.timer_count = loop.timer_count - 1
-  top.in_heap = false
-  if top.done == true then loop.stale = loop.stale - 1 end
-  return top
+  --- How many of `watched` the epoll set refused: the run polls with poll(2) while there is any, which returns those at
+  --- once.
+  mut refused: integer
 end
 
 local function began_first(a: Wait, b: Wait): boolean
-  return assert(a.seq) < assert(b.seq)
+  return a.seq < b.seq
 end
 
 --- Wakes each of `hits` as ready, in the order they began.
-local function wake_hits(hits: mut {Wait})
+local function wake_hits(loop: Loop, hits: mut {Wait})
   if #hits > 1 then table.sort(hits, began_first) end
   for _, w in ipairs(hits) do
-    wake(w, true, "")
+    wake(loop, w, "")
   end
 end
 
@@ -788,7 +930,7 @@ end
 local function waiting_task(what: string, level: integer): State?
   local active = ongoing.loop
   if active == nil then return nil end
-  local task = active.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
+  local task = active.tasks[coroutine.running()]
   if task == nil then return nil end
   if active.closing == true then
     error("poll: " .. what .. " while Poll.run closes its tasks", level + 1)
@@ -886,13 +1028,13 @@ end
 --- Waits for `fd` to have `events` through the run's task, or, for a
 --- caller that is none, by [`held_wait`].
 local function wait_on(fd: integer, events: integer, timeout_ns: integer?,
-                       what: string, owned?: boolean): boolean, string
+                       what: string): boolean, string
   Poll.checked_ns(timeout_ns, "poll", "timeout_ns", 3)
   checked_fd(fd, "fd", 3)
   checked_events(events, "events", 3)
   local task = waiting_task(what, 3)
   if task ~= nil then
-    return park(task, { task = task, fd = fd, events = events, owned = owned }, timeout_ns)
+    return park_on(task, fd, events, timeout_ns, false)
   end
   local had, why = held_wait({ fd }, { events }, timeout_ns)
   if had == nil then return false, why end
@@ -943,7 +1085,7 @@ end
 local function own_task(): State?
   local loop = ongoing.loop
   if loop == nil or loop.closing == true then return nil end
-  return loop.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
+  return loop.tasks[coroutine.running()]
 end
 
 --- [`Poll.ready`] where no task can wait: holds the thread in
@@ -1001,7 +1143,7 @@ function Poll.ready(fds: {integer}, events: {integer}, timeout_ns?: integer): ({
     return held_ready(watched, masks, timeout_ns)
   end
   local ok, why = park(task,
-    { task = task, fds = watched, masks = masks, answers = answers }, timeout_ns)
+    { task = task, seq = 0, fds = watched, masks = masks, answers = answers }, timeout_ns)
   if not ok then return nil, Failure.of_words(why) end
   local had: mut {integer} = {}
   for place = 1, #watched do
@@ -1046,7 +1188,7 @@ function Poll.wait_any(fds: {integer}, events: {integer}, timeout_ns?: integer):
   end
   local answers: mut {integer: integer} = {}
   local ok, why = park(task,
-    { task = task, fds = watched, masks = masks, answers = answers }, timeout_ns)
+    { task = task, seq = 0, fds = watched, masks = masks, answers = answers }, timeout_ns)
   if not ok then return nil, Failure.of_words(why) end
   local had: mut {integer} = {}
   for place = 1, #watched do
@@ -1061,7 +1203,7 @@ end
 --- through [`Waits.delay`], whose caller a raise blames.
 local function delay(ns: integer): (true) | (nil, Failure)
   local task = current("Clock.sleep", 4)
-  local ok, why = park(task, { task = task, expiry_ok = true }, ns)
+  local ok, why = park(task, { task = task, seq = 0, expiry_ok = true }, ns)
   return answered(ok, why)
 end
 
@@ -1105,15 +1247,114 @@ function Poll.waiters(outside: string): Poll.Waiters
   return made
 end
 
+--- What [`Poll.lock`] makes: who waits for the turn, the first to ask
+--- first.
+local class LockState is Poll.Lock
+  outside: string
+  mut held: boolean
+  queue: mut {Poll.Notifier}
+  --- The waiter the turn was given to, until its task runs and takes it:
+  --- the turn is held meanwhile, so none that asks then goes before it.
+  mut given?: Poll.Notifier
+
+  function acquire(self): (true) | (nil, Failure)
+    if not self.held then
+      self.held = true
+      return true
+    end
+    if not Poll.in_task() then return nil, Failure.new(self.outside) end
+    local turn = Poll.notifier()
+    local taken = false
+    -- Made before the turn is queued, so a refused allocation leaves nothing there. A task killed once it was given the
+    -- turn hands it on.
+    local _ <close> = Defer.new(function()
+      if taken then return end
+      if self.given == turn then
+        self:release()
+        return
+      end
+      for i, each in ipairs(self.queue) do
+        if each == turn then
+          table.remove(self.queue, i)
+          return
+        end
+      end
+    end)
+    self.queue[#self.queue + 1] = turn
+    while self.given ~= turn do
+      local ok, why = turn:wait()
+      if not ok then return nil, why end
+    end
+    self.given, taken = nil, true
+    return true
+  end
+
+  function release(self)
+    if not self.held then error("poll: Lock.release of a lock no one holds", 2) end
+    local first = table.remove(self.queue, 1)
+    self.given = first
+    if first == nil then
+      self.held = false
+    else
+      first:notify_one()
+    end
+  end
+end
+
+--- A lock no one holds, as [`Poll.Lock`] says. Outside a task,
+--- [`Lock.acquire`] of one held fails with the message `outside`.
+function Poll.lock(outside: string): Poll.Lock
+  local made: LockState = { outside = outside, held = false, queue = {}, given = nil }
+  return made
+end
+
+--- What [`Poll.flight`] makes.
+local class FlightState is Poll.Flight
+  waiters: Poll.Waiters
+  --- How many do the work now: more than one only where one began it
+  --- that could not wait.
+  mut doing: integer
+
+  function under_way(self): boolean
+    return self.doing > 0
+  end
+
+  function wait_out(self): (true) | (nil, Failure)
+    if self.doing == 0 then return true end
+    return self.waiters:wait()
+  end
+
+  function begin(self): Defer
+    local ended = false
+    local closer = Defer.new(function()
+      if ended then return end
+      ended = true
+      self.doing = self.doing - 1
+      if self.doing == 0 then self.waiters:wake() end
+    end)
+    self.doing = self.doing + 1
+    return closer
+  end
+end
+
+--- Work not under way, as [`Poll.Flight`] says. Where there is no task
+--- to wait in, [`Flight.wait_out`] of work under way fails with the
+--- message `outside`.
+function Poll.flight(outside: string): Poll.Flight
+  local made: FlightState = { waiters = Poll.waiters(outside), doing = 0 }
+  return made
+end
+
 --- A new task running `fn`, ready to run.
 local function start(fn: function()): Poll.Task
+  local loop = running()
   local state: State = {
-    co = coroutine.create(fn), loop = running(), started = false, waiting = false,
+    co = coroutine.create(fn), loop = loop, waiting = false,
     ended = false, killed = false, cancelled = false, shields = 0, parked = nil, joiners = {},
-    woken_ok = true, woken_why = "", notice = nil }
-  running().tasks[state.co] = state
-  running().live = running().live + 1
-  local queue = running().ready
+    woken_why = "", notice = nil, watch = nil, timer_slot = 0, timer_at = 0, timer_seq = 0 }
+  loop.tasks[state.co] = state
+  loop.live = loop.live + 1
+  local queue = loop.ready
   queue[#queue + 1] = state
   return state
 end
@@ -1157,7 +1398,7 @@ end
 --- is already ending with an error of its own.
 local function close_all()
   running().closing = true
-  local cos: mut {thread} = {} -- declared: thread_type
+  local cos: mut {Coroutine} = {}
   for co in pairs(running().tasks) do
     cos[#cos + 1] = co
   end
@@ -1170,17 +1411,12 @@ local function close_all()
   end
 end
 
---- Resumes `task` with a wait's result and settles what it did next:
---- ended, parked in a wait, or raised.
-local function step(task: State, ok: boolean, why: string)
-  running().held_since = nil
-  local resumed, err: boolean, any
-  if task.started then
-    resumed, err = coroutine.resume(task.co, ok, why) -- checked: overload_none -- untyped: call
-  else
-    task.started = true
-    resumed, err = coroutine.resume(task.co)
-  end
+--- Resumes `task`, whose wait returns by its `woken_why`, and settles what it did next: ended, parked in a wait, or
+--- raised.
+local function step(task: State)
+  local loop = task.loop
+  loop.held_since, loop.resumed, task.waiting = nil, task, false
+  local resumed, err: boolean, any = coroutine.resume(task.co)
   if not resumed then
     -- The stack the error was raised from is the task's, which resume
     -- leaves in place until the coroutine is closed.
@@ -1198,27 +1434,32 @@ local function step(task: State, ok: boolean, why: string)
     local _, _ = coroutine.close(task.co)
     error(err, 0)
   end
-  if coroutine.status(task.co) == "dead" then
-    task.ended = true
-    running().tasks[task.co] = nil
-    running().live = running().live - 1
-    for _, w in ipairs(task.joiners) do
-      wake(w, true, "")
-    end
-  elseif not task.waiting then
+  if task.waiting then return end
+  if coroutine.status(task.co) ~= "dead" then
     error("poll: a task yielded other than through cosmic.poll", 0)
+  end
+  task.ended = true
+  loop.tasks[task.co] = nil
+  loop.live = loop.live - 1
+  timer_drop(loop, task)
+  for _, w in ipairs(task.joiners) do
+    wake(loop, w, "")
   end
 end
 
 --- How long the next `poll` may wait, in the milliseconds [`sys.poll`]
 --- counts, rounded up so a wait with time left never polls for none: 0
 --- while a task is ready, until the nearest time wait, or -1 for no limit.
-local function next_timeout(): integer
-  local loop = running()
+--- It may be less where the nearest timer's task has gone on to a later
+--- wait ([`trued`]): the run then looks again, sooner than it must. It is
+--- exact where no descriptor is waited on, so a run none can wake is
+--- known, and on a clock a test holds, which goes on by what it is told
+--- here.
+local function next_timeout(loop: Loop): integer
   if #loop.ready > 0 then return 0 end
-  while loop.timer_count > 0 and wait_at(loop.timers, 1).done == true do pop_timer() end
+  if loop.waited == 0 or sys.clock_gettime ~= host_clock then local _ = nearest(loop) end
   if loop.timer_count == 0 then return -1 end
-  local left = assert(wait_at(loop.timers, 1).at) - Clock.monotonic_ns()
+  local left = assert(loop.timers[1]).timer_at - Clock.monotonic_ns()
   if left <= 0 then return 0 end
   return math.min(Clock.ceil(left, MS), Clock.ceil(Poll.MOST_NS, MS))
 end
@@ -1226,26 +1467,33 @@ end
 --- Brings the run's epoll set `epoll` up to the waits on each descriptor of `dirty`: adds one newly watched, and
 --- changes one whose events changed. A change that fails marks the set stale.
 local function epoll_sync(loop: Loop, epoll: integer)
-  local registered, tagged, unadded = loop.registered, loop.tagged, loop.unadded
-  for fd in pairs(loop.dirty) do
-    loop.dirty[fd] = nil
+  local dirty = loop.dirty
+  if next(dirty) == nil then return end
+  -- Another table for what a finalizer marks meanwhile: a key set in the one walked may end the walk.
+  loop.dirty = {}
+  for fd in pairs(dirty) do
     local entry = loop.watched[fd]
-    local have = registered[fd]
-    if entry ~= nil then
-      local want = assert(loop.events[entry.slot])
-      if have == nil then
+    if entry ~= nil and entry.count > 0 then
+      local want = entry.events
+      if entry.added == nil then
         local tag = loop.tags % 0xFFFFFFFF + 1
         loop.tags = tag
         local ok, _, _ = sys.epoll_ctl(epoll, "add", fd, want, tag)
-        if ok then
-          registered[fd], tagged[fd], unadded[fd] = want, tag, nil
+        if loop.watched[fd] ~= entry then
+          -- A finalizer run before the call ended the last wait: the entry is another descriptor's to take.
+          if ok then local _, _, _ = sys.epoll_ctl(epoll, "del", fd, 0, 0) end
         else
-          unadded[fd] = true
+          if ok then entry.added, entry.tag = want, tag end
+          local refused = entry.refused == true
+          if ok == refused then
+            entry.refused = not ok
+            loop.refused = loop.refused + (if ok then -1 else 1 end)
+          end
         end
-      elseif have ~= want then
-        local ok, _, _ = sys.epoll_ctl(epoll, "mod", fd, want, assert(tagged[fd]))
+      elseif entry.added ~= want then
+        local ok, _, _ = sys.epoll_ctl(epoll, "mod", fd, want, entry.tag)
         if ok then
-          registered[fd] = want
+          if loop.watched[fd] == entry then entry.added = want end
         else
           loop.epoll_stale = true
         end
@@ -1254,83 +1502,94 @@ local function epoll_sync(loop: Loop, epoll: integer)
   end
 end
 
---- Whether the run's epoll descriptor `epoll` is still the instance it made, given `closed`, what
---- [`sys.epoll_closed`] read: a program that closes descriptors it did not open, or puts a file on that number with
---- `dup2`, takes it from the run, which then neither waits in it nor closes it.
-local function epoll_kept(epoll: integer, closed: {integer} | boolean): boolean
-  -- Past the kept numbers, an epoll instance on the number may be the program's own: the run gives up its own rather
-  -- than close what it cannot tell apart.
-  if closed is boolean then return closed end
-  for _, fd in ipairs(closed) do
-    if fd == epoll then return false end
-  end
-  return true
+--- Whether anything waits on `fd`.
+local function waited_on(loop: Loop, fd: integer): boolean
+  local entry = loop.watched[fd]
+  return entry ~= nil and entry.count > 0
+end
+
+--- A new epoll instance; -1 where there is none to be had.
+local function epoll_new(): integer
+  local fd, _, _ = sys.epoll_create()
+  return fd or -1
 end
 
 --- The run's epoll set, brought up to the run's waits; nil where there is none ([`Loop`]'s `epoll`). A descriptor
---- number closed or made another file's since the last poll ([`sys.epoll_closed`]) is taken out and added again, so
+--- number closed or made another file's since the last poll ([`process.epoll_closed`]) is taken out and added again, so
 --- a file that took the number is watched, and a number left closed is refused and polled with poll(2), which
 --- returns POLLNVAL for it. The set is made anew the first time, where it may hold what the run does not watch, where more numbers
 --- were closed than are kept, and where another process made it: a child forked during the run shares the parent's
 --- instance, so it changes nothing in it and makes its own.
 local function epoll_of(loop: Loop): integer?
   if loop.epoll_none == true then return nil end
-  local closed = sys.epoll_closed()
-  local pid = sys.getpid()
   local epoll = loop.epoll
-  if epoll ~= nil and not epoll_kept(epoll, closed) then
-    loop.epoll, epoll = nil, nil
-  end
-  if epoll ~= nil and loop.epoll_stale ~= true and loop.epoll_pid == pid then
+  -- An instance whose number a program closed, or put a file on with `dup2`, is no longer the run's to close. Past the
+  -- numbers kept that cannot be told: the run gives its own up rather than close the program's.
+  local closed = process.epoll_closed(epoll)
+  if closed == false then loop.epoll, epoll = -1, -1 end
+  local pid = sys.getpid()
+  if epoll >= 0 and loop.epoll_stale ~= true and loop.epoll_pid == pid then
     if not closed is boolean then
       for _, fd in ipairs(closed) do
-        if loop.registered[fd] ~= nil then
-          loop.registered[fd], loop.tagged[fd] = nil, nil
+        local entry = loop.watched[fd]
+        if entry ~= nil and entry.added ~= nil then
+          entry.added = nil
+          if entry.count > 0 then loop.dirty[fd] = true else forget(loop, fd, entry) end
           -- Fails where the number is closed, or names a file the set does not hold: the file added under it, if still
           -- open elsewhere, stays, and its events come under a tag the run no longer knows.
           local _, _, _ = sys.epoll_ctl(epoll, "del", fd, 0, 0)
-          loop.dirty[fd] = true
         end
       end
     end
     epoll_sync(loop, epoll)
     if loop.epoll_stale ~= true then return epoll end
   end
-  if epoll ~= nil then
-    loop.epoll = nil
-    local _, _ = sys.close(epoll)
+  if epoll >= 0 then
+    loop.epoll = -1
+    local _ = process.epoll_end(epoll)
   end
-  local made, _, _ = sys.epoll_create()
+  -- Each instance is the run's as soon as it is made, with nothing between that may be refused memory: a run that ends
+  -- there closes it.
+  loop.epoll_pid, loop.epoll_stale = pid, true
+  loop.epoll = epoll_new()
   -- A number closed under a wait must poll as closed, as poll(2) returns it: the instance is made again while it took
   -- one, each held until the next is made so none takes the same number.
-  local held: mut {integer} = {}
-  while made ~= nil and loop.watched[made] ~= nil do
-    held[#held + 1] = made
-    local again, _, _ = sys.epoll_create()
-    made = again
+  local held, count = loop.epoll_held, 0
+  while loop.epoll >= 0 and waited_on(loop, loop.epoll) do
+    count = count + 1
+    -- The place first, as it alone may be refused memory.
+    held[count] = -1
+    held[count], loop.epoll = loop.epoll, -1
+    loop.epoll = epoll_new()
   end
-  for _, fd in ipairs(held) do
-    local _, _ = sys.close(fd)
+  for place = 1, count do
+    local fd = assert(held[place])
+    held[place] = -1
+    local _ = process.epoll_end(fd)
   end
-  -- The run's own closes, which the next poll would read as a program's close of the new instance's number.
-  local _ = sys.epoll_closed()
-  if made == nil then
+  local made = loop.epoll
+  if made < 0 then
     loop.epoll_none, loop.dirty = true, {}
     return nil
   end
-  loop.epoll, loop.epoll_pid, loop.epoll_stale = made, pid, nil
-  loop.registered, loop.tagged, loop.unadded, loop.dirty = {}, {}, {}, {}
-  for fd in pairs(loop.watched) do
-    loop.dirty[fd] = true
+  loop.epoll_stale = nil
+  local idle: mut {integer:Watched} = {}
+  loop.refused, loop.dirty = 0, {}
+  for fd, entry in pairs(loop.watched) do
+    entry.added, entry.refused = nil, nil
+    if entry.count > 0 then loop.dirty[fd] = true else idle[fd] = entry end
+  end
+  -- After the walk: a finalizer run before a `forget` must find no entry still marked refused.
+  for fd, entry in pairs(idle) do
+    forget(loop, fd, entry)
   end
   epoll_sync(loop, made)
   return made
 end
 
---- Adds to `hits` each wait on `fd` that `happened`, what a poll found of it, answers: each is given only the events it
---- asked for, and an error or hang-up, as an entry of its own would be.
-local function hit(loop: Loop, fd: integer, happened: integer, hits: mut {Wait})
-  local entry = assert(loop.watched[fd], "poll: every polled descriptor is watched")
+--- Adds to `hits` each wait on the descriptor of `entry` that `happened`, what a poll found of it, answers: each is
+--- given only the events it asked for, and an error or hang-up, as an entry of its own would be.
+local function hit(entry: Watched, happened: integer, hits: mut {Wait})
   for index = 1, entry.count do
     local watch = assert(entry.watches[index])
     local answer = happened & (watch.mask | UNASKED)
@@ -1345,23 +1604,30 @@ local function hit(loop: Loop, fd: integer, happened: integer, hits: mut {Wait})
   end
 end
 
+--- `timeout`, or 0 where a finalizer run since it was settled woke a task, which waits for no poll. A call of it runs
+--- the finalizers due, and nothing after it before the poll makes another due.
+local function limit_of(loop: Loop, timeout: integer): integer
+  return if #loop.ready > 0 then 0 else timeout end
+end
+
 --- Waits in the run's epoll set for as long as `timeout` and adds to `hits` the waits it ends; false
 --- where the run polls with poll(2) instead -- there is no set, or a descriptor is not in it. An event of a
 --- descriptor nothing waits on now, left in the set for its next wait ([`leave`]), takes it out; one of a descriptor
 --- the run did not add under that tag marks the set to be made again.
 local function epoll_ready(loop: Loop, timeout: integer, hits: mut {Wait}): boolean
   local epoll = epoll_of(loop)
-  if epoll == nil or next(loop.unadded) ~= nil then return false end
-  local ready, trouble = sys.epoll_wait(epoll, timeout)
+  if epoll == nil or loop.refused > 0 then return false end
+  local ready, trouble = sys.epoll_wait(epoll, limit_of(loop, timeout))
   if ready == nil then error("poll: " .. trouble, 0) end
   for i = 1, #ready, 3 do
     local fd = assert(ready[i])
-    if loop.tagged[fd] ~= ready[i + 1] then
+    local entry = loop.watched[fd]
+    if entry == nil or entry.added == nil or entry.tag ~= ready[i + 1] then
       loop.epoll_stale = true
-    elseif loop.watched[fd] == nil then
-      epoll_drop(loop, fd)
+    elseif entry.count == 0 then
+      epoll_drop(loop, fd, entry)
     else
-      hit(loop, fd, assert(ready[i + 2]), hits)
+      hit(entry, assert(ready[i + 2]), hits)
     end
   end
   return true
@@ -1372,9 +1638,8 @@ end
 --- which its read or write then reports. A descriptor is polled once
 --- for the union of what its waits ask. Every descriptor of a wait is
 --- recorded before any wait is woken, which changes what is polled.
-local function poll_once(timeout: integer)
-  local loop = running()
-  if loop.slots == 0 and timeout < 0 then
+local function poll_once(loop: Loop, timeout: integer)
+  if loop.waited == 0 and timeout < 0 then
     error("poll: every task waits on another: none can go on", 0)
   end
   -- A signal a Signal.guard catches only cuts this poll short, and the
@@ -1384,29 +1649,36 @@ local function poll_once(timeout: integer)
   local hits: mut {Wait} = {}
   if not epoll_ready(loop, timeout, hits) then
     local all, events: mut {integer}, mut {integer} = {}, {}
-    for slot = 1, loop.slots do
-      local fd, asked = assert(loop.fds[slot]), assert(loop.events[slot])
-      all[#all + 1] = fd
-      events[#events + 1] = asked
+    for fd, entry in pairs(loop.watched) do
+      if entry.count > 0 then
+        all[#all + 1] = fd
+        events[#events + 1] = entry.events
+      end
     end
-    local polled, trouble = sys.poll(all, events, timeout)
+    local polled, trouble = sys.poll(all, events, limit_of(loop, timeout))
     if polled == nil then error("poll: " .. trouble, 0) end
-    for slot, happened in ipairs(polled) do
-      if happened ~= 0 then hit(loop, assert(all[slot]), happened, hits) end
+    for place, happened in ipairs(polled) do
+      local entry = loop.watched[assert(all[place])]
+      -- None where a finalizer run since ended the last wait on it.
+      if happened ~= 0 and entry ~= nil then hit(entry, happened, hits) end
     end
   end
-  wake_hits(hits)
+  wake_hits(loop, hits)
 end
 
 --- Wakes every time wait whose time has come.
-local function expire()
-  local loop = running()
+local function expire(loop: Loop)
   if loop.timer_count == 0 then return end
   local t = Clock.monotonic_ns()
-  while loop.timer_count > 0 and (wait_at(loop.timers, 1).done == true or assert(wait_at(loop.timers, 1).at) <= t) do
-    local w = pop_timer()
-    if w.done ~= true then
-      if w.expiry_ok == true then wake(w, true, "") else wake(w, false, Poll.TIMEOUT) end
+  while loop.timer_count > 0 and assert(loop.timers[1]).timer_at <= t do
+    local w = trued(loop)
+    if w ~= nil then
+      timer_drop(loop, w.task)
+      if w.expiry_ok == true then
+        wake(loop, w, "")
+      else
+        wake(loop, w, Poll.TIMEOUT)
+      end
     end
   end
 end
@@ -1422,15 +1694,15 @@ local function turn()
     for _, wakened in ipairs(batch) do
       -- One killed by a task earlier in the batch is passed by.
       if not wakened.ended then
-        step(wakened, wakened.woken_ok, wakened.woken_why)
+        step(wakened)
       else
         local notice_lost = wakened.notice
         if notice_lost ~= nil then notice_lost:notify_one() end
       end
     end
     if loop.live == 0 then break end
-    poll_once(next_timeout())
-    expire()
+    poll_once(loop, next_timeout(loop))
+    expire(loop)
   end
 end
 
@@ -1440,7 +1712,7 @@ local function answer_waits(fd: integer, answer: integer)
   local loop = ongoing.loop
   if loop == nil then return end
   local entry = loop.watched[fd]
-  if entry == nil then return end
+  if entry == nil or entry.count == 0 then return end
   local hits: mut {Wait} = {}
   for index = 1, entry.count do
     local watch = assert(entry.watches[index])
@@ -1451,7 +1723,7 @@ local function answer_waits(fd: integer, answer: integer)
       hits[#hits + 1] = w
     end
   end
-  wake_hits(hits)
+  wake_hits(loop, hits)
 end
 
 --- Wakes every wait on `fd` as though it were ready, for a module
@@ -1462,7 +1734,9 @@ end
 function Poll.closing(fd: integer)
   answer_waits(fd, sys.POLLNVAL)
   local loop = ongoing.loop
-  if loop ~= nil then epoll_drop(loop, fd) end
+  if loop == nil then return end
+  local entry = loop.watched[fd]
+  if entry ~= nil and entry.count == 0 then epoll_drop(loop, fd, entry) end
 end
 
 --- Wakes each wait on `fd` that asks for any of `events` ([`sys.POLLIN`], [`sys.POLLOUT`]) as though it had them, each
@@ -1476,7 +1750,7 @@ function Poll.answer(fd: integer, events: integer)
   local loop = ongoing.loop
   if loop == nil then return end
   local entry = loop.watched[fd]
-  if entry == nil then return end
+  if entry == nil or entry.count == 0 then return end
   local hits: mut {Wait} = {}
   for index = 1, entry.count do
     local watch = assert(entry.watches[index])
@@ -1490,7 +1764,7 @@ function Poll.answer(fd: integer, events: integer)
       end
     end
   end
-  wake_hits(hits)
+  wake_hits(loop, hits)
 end
 
 --- Whether the caller is a task of a running [`Poll.run`], whose waits
@@ -1512,15 +1786,23 @@ Waits.parks = function(): boolean
 end
 
 Waits.owned = function(fd: integer, events: integer, timeout_ns: integer?): boolean, string
-  local ok, why = wait_on(fd, events, timeout_ns, "Poll.wait", true)
-  if not ok then return false, why end
-  return true, ""
+  local task = waiting_task("Poll.wait", 2)
+  if task ~= nil and fd >= 0 and (timeout_ns == nil or (timeout_ns >= 0 and timeout_ns <= Poll.MOST_NS)) then
+    return park_on(task, fd, events, timeout_ns, true)
+  end
+  return wait_on(fd, events, timeout_ns, "Poll.wait")
+end
+
+Waits.next_at = function(): integer?
+  local loop = ongoing.loop
+  if loop == nil then return nil end
+  return nearest(loop)
 end
 
 Waits.give_way = function()
   local loop = ongoing.loop
   if loop == nil then return end
-  local now = Clock.monotonic_ns()
+  local now = assert(host_clock(sys.CLOCK_MONOTONIC))
   local since = loop.held_since
   if since == nil then
     loop.held_since = now
@@ -1531,7 +1813,20 @@ Waits.give_way = function()
   if task == nil or task.killed or not coroutine.isyieldable() then return end
   -- A wait that is over already: it ends after the next poll, so what a
   -- descriptor or the clock has for the others comes first.
-  local _, _ = park(task, { task = task, expiry_ok = true }, 0)
+  local _, _ = park(task, { task = task, seq = 0, expiry_ok = true }, 0)
+end
+
+Waits.cancelled = function(): boolean
+  -- Asked by each channel and socket call, so what a task that is not cancelled pays comes first: a task that may wait
+  -- here is the one the run resumed last.
+  local loop = ongoing.loop
+  local resumed = if loop ~= nil then loop.resumed else nil end
+  if resumed == nil or not resumed.cancelled then return false end
+  local task = own_task()
+  if task == nil or not task.cancelled or task.shields > 0 then return false end
+  if task.killed or not coroutine.isyieldable() then return false end
+  local _, _ = park(task, { task = task, seq = 0 }, 0)
+  return true
 end
 
 Waits.delay = function(ns: integer): (true) | (nil, Failure)
@@ -1546,7 +1841,10 @@ end
 
 --- Starts `main` as the first task and runs the loop until every task
 --- has ended.
-local function run_tasks(main: function())
+local function run_tasks(loop: Loop, main: function())
+  -- Set here, under the pcall, whose own call may be refused the stack it needs: set before it, a refusal would leave
+  -- the loop set for every later run.
+  ongoing.loop = loop
   start(main)
   turn()
 end
@@ -1558,20 +1856,17 @@ end
 --- cannot be called from within a task.
 function Poll.run(main: function())
   if ongoing.loop ~= nil then error("poll: Poll.run is already running", 2) end
-  local loop: Loop = { tasks = {}, live = 0, ready = {}, fds = {}, events = {}, slots = 0, watched = {}, spare = {}, timers = {},
-    timer_count = 0, stale = 0, seq = 0, tags = 0, registered = {}, tagged = {}, dirty = {}, unadded = {} }
+  local loop: Loop = { tasks = {}, live = 0, ready = {}, watched = {}, waited = 0, spare = {}, timers = {},
+    timer_count = 0, seq = 0, tags = 0, dirty = {}, refused = 0, epoll = -1, epoll_held = {} }
   runs = runs + 1
-  ongoing.loop = loop
-  -- Nothing may allocate between setting `loop` and the pcall, or a
-  -- refused allocation would raise past the teardown and leave `loop`
-  -- set for every later run: so no closure is made here.
-  local ok, err: boolean, any = pcall(run_tasks, main)
+  local ok, err: boolean, any = pcall(run_tasks, loop, main)
   if not ok then local _, _: boolean, any = pcall(close_all) end
   ongoing.loop = nil
-  local epoll = loop.epoll
-  if epoll ~= nil then
-    loop.epoll = nil
-    if epoll_kept(epoll, sys.epoll_closed()) then local _, _ = sys.close(epoll) end
+  local run_ended = Waits.run_ended
+  if run_ended ~= nil then run_ended(runs) end
+  if loop.epoll >= 0 then local _ = process.epoll_end(loop.epoll) end
+  for _, fd in pairs(loop.epoll_held) do
+    if fd >= 0 then local _ = process.epoll_end(fd) end
   end
   if not ok then error(err, 0) end
 end

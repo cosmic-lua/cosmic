@@ -34,6 +34,10 @@
 --- named with its file. `--list` prints the tests that the selectors choose,
 --- each as the selector that runs it, and runs none.
 ---
+--- It exits 1 when a test failed, and 4 when a module that the run needs
+--- did not compile, even when tests failed too: they ran on a tree that is
+--- not whole.
+---
 --- Each test runs in a process of its own. It fails when it runs past its
 --- timeout (`--timeout`; a module's `Test.policy { timeout = n }` makes it
 --- longer). What a failing test printed is shown beneath it, and
@@ -92,8 +96,8 @@
 --- The tree is the working directory, with one exception. When no build
 --- of the working directory has written its projection (cosmic.db in its
 --- build directory, as `run` names it), and an ancestor below the home
---- directory has one whose build staged the working directory, the tree
---- is that ancestor. Then the tree is named on stderr, and paths are read
+--- directory has one whose build read Teal or Markdown in the working
+--- directory or beneath it, the tree is that ancestor. Then the tree is named on stderr, and paths are read
 --- from the working directory. COSMIC_TREE=<dir> names the tree outright,
 --- with `.` for the working directory.
 --- @public
@@ -102,18 +106,20 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "build the tree and run its tests",
-  usage = "[selector...]",
+  usage = "[options] [selector...]",
   examples = {
     { line = "", about = "run every test of the tree" },
     { line = "tally_test.tl", about = "run one file's tests" },
     { line = "tally_test.tl:test_words", about = "run one test" },
     { line = "test_words", about = "run the tests of this name, whatever file they are in" },
     { line = "--list", about = "print every test, and run none" },
+    { line = "--quiet", about = "say only that the tests passed, or the whole report where one failed" },
     { line = "--bench tally_test.tl", about = "time one file's benches" },
     { line = "--fuzz-deep tally_test.tl", about = "check one file's fuzz properties at many inputs" },
     { line = "--bench --against ~/old/cosmic tally_test.tl", about = "compare one file's benches with an old cosmic" },
     { line = "--bench --against main cosmic/json_test.tl", about = "in cosmic's tree, compare with the commit main" },
     { line = "--mutate cosmic/acme.tl", about = "list the refusals of a module that no test catches" },
+    { line = "--mutate cosmic/acme.tl --old 'n + 1' --new 'n'", about = "say whether a test catches one edit" },
   },
   spec = {
     ["--all"] = { about = "run every test, whatever verdict stands for it (COSMIC_TEST_ALL=1); " ..
@@ -129,9 +135,9 @@ local command: Flags.Command = {
         "at FUZZ_ITERS 10000 and FUZZ_SECONDS 120 unless the " ..
         "environment says (cosmic docs cosmic.fuzz)" },
     ["--rounds"] = { value = "n", integer = { min = 1, max = 1000 }, about = "with --bench: the batches timed of " ..
-        "each bench (default 6, the fewest a stored round needs for --against)" },
+        "each bench (default 6, the fewest a stored round needs for --against); with --against: its rounds (default 20)" },
     ["--target-ms"] = { value = "ms", integer = { min = 1, max = 60000 }, default = "50", about = "with --bench: " ..
-        "the least length of one batch; its n doubles until a batch takes it" },
+        "the least length of one batch; its n grows until a batch takes it" },
     ["--json"] = { about = "with --bench: print one JSON object per bench, a line each, in place of the table; " ..
         "stdout holds only these, and what else the run says goes to stderr" },
     ["--list"] = { about = "print the tests it selects on stdout, one `<file>:<name>` a line, and run none; with " ..
@@ -145,6 +151,9 @@ local command: Flags.Command = {
         "binary, each binary running its own copy of the chosen test " ..
         "files outside the checkout" },
     ["--binary"] = { moved = "the new side is the cosmic that runs the command: run that one" },
+    ["--quiet"] = { about = "print one line on stdout for a run that passes, `test: 3 tests passed`, with no figure " ..
+        "that moves from run to run; for one that fails, or finds no test, print nothing there and the " ..
+        "whole report on stderr" },
     ["--show-output"] = { about = "also list what a passing test printed, beneath it; a test " ..
         "that stands is not run and prints nothing, unless the line names its file or the test (--all runs every one)" },
     ["--no-shared"] = { about = "stand on no verdict another checkout reached; what " ..
@@ -158,17 +167,20 @@ local command: Flags.Command = {
     ["--census"] = { about = "say the digests every key of the run holds, and where none " ..
         "stood on the shared cache, how many rows it holds, even in a checkout " ..
         "that ran before" },
-    ["--check-types"] = { about = "compile the tree with a run-time check of each declared " ..
-        "parameter, return value and record field write against its type's kind, run every " ..
-        "test, and report the values that fail one; a parameter declared under cosmic/ also " ..
+    ["--check-types"] = { about = "compile the tree, or the modules the selected tests may load, with a run-time check of " ..
+        "each declared parameter, return value and record field write against its type's kind, run the " ..
+        "tests, and report the values that fail one; a parameter declared under cosmic/ also " ..
         "fails the test that passes it (COSMIC_TEST_CHECK_TYPES=1)" },
     ["--mutate"] = { value = "file", about = "for each refusal of this Teal file (an `if` or `elseif` whose body is one " ..
         "`return nil, ...`, `return false`, `error(...)` or return of a call named for a refusal), turn its " ..
-        "condition off, run the tests that reach the file (or the selectors), nearest first, until one fails, and " ..
-        "say on stdout whether a test caught it; `file:12,40` mutates those lines alone. It edits the file in " ..
+        "condition off, run the tests that may reach it (of the selectors, if any), nearest first, until one fails, and " ..
+        "say on stdout whether a test caught it, the survivors at the end; `file:12,40` mutates those lines alone. It edits the file in " ..
         "place and puts it back. A comment line `-- mutation: redundant: <why>` or `-- mutation: race: <why>` " ..
         "above a refusal accepts its survival. Fails (status 1) where a refusal survives unaccepted, or an " ..
         "accepted one is caught" },
+    ["--old"] = { value = "text", about = "with --mutate: in place of its refusals, try the file with this text, " ..
+        "which it holds exactly once, replaced by that of --new, and say whether a test caught it" },
+    ["--new"] = { value = "text", about = "with --mutate and --old: the text to put there" },
     ["--jobs"] = { value = "n", integer = { min = 1 }, about = "run n tests at once; by default one for each " ..
         "processor and one more" },
     ["--min"] = { value = "pct", about = "fail the run, as a failing test does (status 1), when the " ..

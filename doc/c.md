@@ -9,11 +9,25 @@ The core's own C builds under `own_warnings` in `build.zig`, as errors.
 Fix a warning rather than silencing it. `-Wcast-qual` is left out only
 because the core's calls take const-dropping casts by design.
 
-`bin/zig build analyze` runs the static analyzer over the same files, and
-`bin/zig build sanitized` runs it too, so CI fails on a finding. `cosmic
-fix` runs it too, over each of those files it is given, so a finding
-fails the local loop first; it keeps a pass in the build directory, and a
-file whose inputs have not changed is not analyzed again.
+Begin a C file with a comment that says what it is, at least 20
+characters longer than its path. The build puts a `#line` directive in the
+comment's place, so that an error names the tree's file, not its copy in
+zig's cache.
+
+`cosmic check` runs clang's static analyzer over the same files, and
+fails on a finding. A file that names a macro of another system or
+architecture, such as `__APPLE__`, or includes a header of the tree that
+does, is also analyzed for the target that has it. So a finding in macOS
+code fails on Linux. `cosmic fix` does the same
+for each file it is given. A pass is kept in the build directory, and a file
+whose inputs have not changed is not analyzed again. No build runs the
+analyzer.
+
+## calling a vendored library
+
+The release Linux cores can link only the vendored functions that
+[`core/vendor_symbols.zig`] names. When a link fails with `undefined
+symbol: <name>` for one of them, add it there.
 
 ## what `cosmic fix` checks
 
@@ -72,6 +86,7 @@ A change to C also runs [`ci/run-local`] ([`doc/contributing.md`]).
 [`core/fail.h`]: ../core/fail.h
 [`core/guard.h`]: ../core/guard.h
 [`core/syscalls.h`]: ../core/syscalls.h
+[`core/vendor_symbols.zig`]: ../core/vendor_symbols.zig
 [`doc/contributing.md`]: contributing.md
 [`internal/build/c/layout.tl`]: ../internal/build/c/layout.tl
 [`internal/build/c/rules.tl`]: ../internal/build/c/rules.tl

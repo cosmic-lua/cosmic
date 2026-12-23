@@ -13,6 +13,7 @@ local mutate = require("internal.build.mutate")
 local log = logger.log
 local plural = require("internal.build.plural")
 local test = require("internal.build.test")
+local TestSelection = require("internal.build.test_selection")
 local test_against = require("internal.build.test_against")
 local test_key = require("internal.build.test_key")
 local test_report = require("internal.build.test_report")
@@ -87,7 +88,7 @@ local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?,
   local function positive(value: string, what: string): integer?, string
     local number = math.tointeger(tonumber(value))
     if number == nil or number < 1 then
-      return nil, what .. " must be a positive whole number, not " .. value
+      return nil, what .. " must be a positive whole number, not " .. (if value == "" then "\"\"" else value end)
     end
     return number, ""
   end
@@ -158,9 +159,22 @@ end
 --- How long one run of the tests of a mutant may take, in seconds: a hung run is told as timed out, not waited out.
 local mutant_seconds <const> = 1800
 
+--- The `--jobs` and `--timeout` the command line gave, as words for another run of tests.
+local function limit_words(parsed: Flags.Parsed): {string}
+  local words: mut {string} = {}
+  for _, flag in ipairs({ "--jobs", "--timeout" }) do
+    local value = parsed.values[flag]
+    if parsed.all[flag] ~= nil and value ~= nil then
+      words[#words + 1] = flag
+      words[#words + 1] = value
+    end
+  end
+  return words
+end
+
 --- `cosmic test --mutate <file>[:<line>,...]` ([`internal.build.mutate`]): the file relative to the tree's root, the
 --- lines it names, and the selectors and the options it passes on to each run of the tests.
-local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): integer
+local function mutation_run(argv: {string}, root: string, asked: string, parsed: Flags.Parsed): integer
   local file, listed = asked:match("^(.-):([%d,]+)$")
   if file == nil then file = asked end
   local lines: {integer}? = nil
@@ -178,7 +192,7 @@ local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): 
   local absolute, absolute_trouble = Fs.absolute(file)
   if absolute == nil then
     log:complain("test: --mutate: " .. tostring(absolute_trouble))
-    return 2
+    return 5
   end
   if absolute:sub(1, #root + 1) ~= root .. "/" then
     log:complain("test: --mutate: " .. file .. " is not in the tree at " .. root)
@@ -190,20 +204,25 @@ local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): 
     log:complain("test: --mutate: " .. file .. " is no Teal file of the tree; name one, as `--mutate cosmic/acme.tl`")
     return 2
   end
+  local old, new = parsed.values["--old"], parsed.values["--new"]
+  local edit: mutate.Edit? = nil
+  if old ~= nil or new ~= nil then
+    if old == nil or new == nil or lines ~= nil then
+      log:complain("test: --mutate: an edit takes both --old and --new, and a file with no line")
+      return 2
+    end
+    if old == new then
+      log:complain("test: --mutate: --old and --new are the same text, which changes nothing")
+      return 2
+    end
+    edit = { old = old, new = new }
+  end
   local selectors: mut {string} = {}
   for _, word in ipairs(parsed.words) do
-    selectors[#selectors + 1] = test.selector(word, root)
+    selectors[#selectors + 1] = TestSelection.selector(word, root)
   end
-  local passed: mut {string} = {}
-  for _, flag in ipairs({ "--jobs", "--timeout" }) do
-    local value = parsed.values[flag]
-    if parsed.all[flag] ~= nil and value ~= nil then
-      passed[#passed + 1] = flag
-      passed[#passed + 1] = value
-    end
-  end
-  return mutate.run({ root = root, file = relative, lines = lines, selectors = selectors, passed = passed,
-    seconds = mutant_seconds })
+  return mutate.run({ argv = argv, root = root, file = relative, lines = lines, edit = edit, selectors = selectors,
+    passed = limit_words(parsed), seconds = mutant_seconds })
 end
 
 --- What [`options_of`] read: the options to run, or the exit code to stop with and none.
@@ -219,18 +238,43 @@ local function options_of(argv: {string}): Read
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain("test: " .. tostring(root_trouble))
-    return { code = 1 }
+    return { code = 5 }
   end
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
     log:complain("test: " .. parse_trouble)
     return { code = 2 }
   end
+  for _, word in ipairs(parsed.words) do
+    if word == "" then
+      log:complain("test: an empty word names no test; name a file, a directory, a module or a test (test_x)")
+      return { code = 2 }
+    end
+  end
   local mutated = parsed.values["--mutate"]
-  if mutated ~= nil then return { code = mutation_run(root, mutated, parsed) } end
+  if mutated == "" then
+    log:complain("test: --mutate: an empty file name")
+    return { code = 2 }
+  end
+  -- A quiet run's one line is of a run of tests that says no more: these ask it to print something.
+  if parsed.set["--quiet"] == true then
+    for _, flag in ipairs({ "--bench", "--census", "--check-types", "--list", "--mutate", "--show-output" }) do
+      if parsed.set[flag] == true or parsed.values[flag] ~= nil or
+          flag == "--check-types" and Env.read("COSMIC_TEST_CHECK_TYPES") == "1" then
+        local asked = if parsed.set[flag] == true or parsed.values[flag] ~= nil then flag else "COSMIC_TEST_CHECK_TYPES=1" end
+        log:complain("test: " .. asked .. " asks for output that --quiet leaves out: ask for one")
+        return { code = 2 }
+      end
+    end
+  end
+  if mutated == nil and (parsed.values["--old"] ~= nil or parsed.values["--new"] ~= nil) then
+    log:complain("test: --old and --new are the edit of a --mutate run: name its file with --mutate")
+    return { code = 2 }
+  end
+  if mutated ~= nil then return { code = mutation_run(argv, root, mutated, parsed) } end
   local fuzz_deep = false
   local floors: test_report.Floors? = nil
-  local shard: test.Shard? = nil
+  local shard: TestSelection.Shard? = nil
   local profile: string? = nil
   local bench: test.BenchAsk? = nil
   -- A deep fuzz run asks each property for many inputs, for a while each, unless the environment says how many
@@ -276,7 +320,7 @@ local function options_of(argv: {string}): Read
   end
   local shard_flag = parsed.values["--shard"]
   if shard_flag ~= nil then
-    local chosen, shard_trouble = test.shard(shard_flag)
+    local chosen, shard_trouble = TestSelection.shard(shard_flag)
     if chosen == nil then
       log:complain("test: " .. shard_trouble)
       return { code = 2 }
@@ -290,12 +334,12 @@ local function options_of(argv: {string}): Read
   end
   local selectors: mut {string} = {}
   for _, word in ipairs(parsed.words) do
-    selectors[#selectors + 1] = test.selector(word, root)
+    selectors[#selectors + 1] = TestSelection.selector(word, root)
   end
-  local absent = test.absent(selectors, root)
+  local absent = TestSelection.absent(selectors, root)
   if #absent > 0 then
-    log:complain(test.unmatched(absent, root))
-    return { code = 1 }
+    log:complain(TestSelection.unmatched(absent, root))
+    return { code = 5 }
   end
   local list = parsed.set["--list"] == true
   if list then
@@ -333,7 +377,7 @@ local function options_of(argv: {string}): Read
   local bail = parsed.set["--bail"] == true or Env.read("COSMIC_TEST_BAIL") == "1"
   local show_output = parsed.set["--show-output"] == true
   -- A test that stands prints nothing, so a run that names its tests' files and asks for their output runs them.
-  if show_output and test.names_files(selectors, root) then forced = true end
+  if show_output and TestSelection.names_files(selectors, root) then forced = true end
   -- A run asked to profile runs what it selects, since a test that stands writes no profile.
   local profile_dir = parsed.values["--profile"]
   if profile_dir ~= nil then
@@ -359,6 +403,10 @@ local function options_of(argv: {string}): Read
   if parsed.set["--bench"] == true then
     local target_ms = assert(parsed.integers["--target-ms"], "--target-ms has a default")
     local old = parsed.values["--against"]
+    if old == "" then
+      log:complain("test: --against: an empty name of a cosmic, a round or a commit")
+      return { code = 2 }
+    end
     if old ~= nil then
       return { code = test_against.run({ root = root, selectors = selectors, old = old,
         rounds = parsed.integers["--rounds"], target_ms = target_ms,
@@ -382,10 +430,10 @@ local function options_of(argv: {string}): Read
     end
   end
   return { code = 0, options = {
-    argv = argv, root = root, limits = limits, sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,
+    argv = argv, root = root, limits = limits, limit_words = limit_words(parsed), sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,
     consult = consult, accept_foreign = accept_foreign, census = census, checks = checks, bail = bail,
     show_output = show_output, shard = shard, floors = floors, profile = profile, bench = bench,
-    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case, list = list,
+    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case, list = list, quiet = parsed.set["--quiet"] == true,
   } }
 end
 
@@ -401,7 +449,7 @@ end
 verb.spec = {
   name = "test",
   guide = "none: the verb is for the tree's own checks and is described by `cosmic help test`; the quickstart is about reading data and writing programs, not running a tree's suite",
-  tests = { "internal.build.test_test", "internal.build.test_selection_test" },
+  tests = { "internal.build.test_test", "internal.build.test_selection_test", "internal.build.test_selection_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = false,
   takes = "exact module names, source paths, directories and names of tests",

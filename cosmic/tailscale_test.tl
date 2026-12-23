@@ -116,6 +116,9 @@ local function answer(req: Server.Request): Server.Reply
   if target == "/localapi/v0/ping?ip=100.64.0.8&type=disco" then
     return { status = 500, body = '{"error":"no matching peer"}\n' }
   end
+  if target == "/localapi/v0/ping?ip=100.64.0.7&type=disco" then
+    return { status = 200, body = '{"LatencySeconds": 1e300}' }
+  end
   if target == "/localapi/v0/ping?ip=100.64.0.9&type=TSMP" then
     return { status = 200, body = '{"Err": "timeout"}' }
   end
@@ -202,7 +205,7 @@ local function test_whois_answers_the_node_its_user_and_its_capabilities(tmp: st
   local six = peer("[fd7a:115c:a1e0::3]:443")
   say(six.node.name)
   say("here own=" .. tostring(peer("100.64.0.1:80").own))
-  say("self " .. assert(ts:self_key()))
+  say("self " .. assert(ts:self_key()) .. " " .. tostring(who.self_key))
 ]]))
   assert(said == table.concat({
     "laptop.tail1234.ts.net laptop macOS 7",
@@ -212,7 +215,7 @@ local function test_whois_answers_the_node_its_user_and_its_capabilities(tmp: st
     "db.tail1234.ts.net tag:db tagged=true tagged-devices host=",
     "db.tail1234.ts.net",
     "here own=true",
-    "self nodekey:5e1f",
+    "self nodekey:5e1f nodekey:5e1f",
     "",
   }, "\n"), said)
   assert(seen[1] == "GET /localapi/v0/whois?addr=100.64.0.2%3A443 host=local-tailscaled.sock cap=130 auth=",
@@ -369,9 +372,12 @@ local function test_ping_answers_the_round_trip_or_why_none_came(tmp: string)
   say(tostring(why))
   local _, refused = ts:ping("100.64.0.8")
   say(tostring(refused))
+  local _, absurd = ts:ping("100.64.0.7")
+  say(tostring(absurd))
 ]]))
   assert(said == "12500000 192.0.2.1:41641 nil\ntailscale: ping 100.64.0.9: timeout\n" ..
-      "tailscale: /localapi/v0/ping: no matching peer\n", said)
+      "tailscale: /localapi/v0/ping: no matching peer\n" ..
+      "tailscale: ping 100.64.0.7: a latency of 1e+300 seconds\n", said)
   local first = Array.at(seen, 1)
   assert(first:match("^POST ") ~= nil, first)
 end

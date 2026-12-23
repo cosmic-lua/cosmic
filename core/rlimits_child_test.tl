@@ -75,9 +75,10 @@ end
 local function test_a_limit_the_call_cannot_hold_raises(tmp: string)
   local program = assert(Fake.build(tmp .. "/fake", "internal.build.rlimits_child_fake"))
   local function refuses(sandbox: any, text: string)
-    local ok, why = pcall(process.spawn, { path = program, argv = { program, "print", "x" }, -- checked: overload_none
-      sandbox = sandbox })
-    assert(not ok and tostring(why):find(text, 1, true) ~= nil, text .. ": " .. tostring(why))
+    -- `pcall` in a chunk loaded as text, which no checker reads: the checker refuses a malformed `sandbox` where it reads the call.
+    local call = assert(load("return pcall(...)"))
+    local ok, why = call(process.spawn, { path = program, argv = { program, "print", "x" }, sandbox = sandbox })
+    assert(ok == false and tostring(why):find(text, 1, true) ~= nil, text .. ": " .. tostring(why))
   end
   refuses({ rlimits = { bogus = 1 } }, "an rlimit is")
   refuses({ rlimits = { nofile = "many" } }, "an rlimit is an integer")

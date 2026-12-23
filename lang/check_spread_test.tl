@@ -13,9 +13,7 @@ local HEAD <const> = "local record Config\n  host: string\n  port: integer\n  mu
 
 --- The codes of checking `body` after the head.
 local function codes_of(body: string, head?: string): string
-  local r = Programs.run((head or HEAD) .. body)
-  assert(#r.before == 0, table.concat(r.before, " ") .. " in\n" .. body)
-  return Programs.codes(r)
+  return Programs.codes_of((head or HEAD) .. body)
 end
 
 --- Checks that `body` is refused with exactly `codes`, and that the first error says `msg`.
@@ -184,8 +182,21 @@ local function test_the_lua_names_the_declared_fields_and_never_iterates_the_sou
   local x = Programs.execute(HEAD .. "local c = { ...base, port = 2 }\nprint(c.port)\n", false)
   assert(x.fault == nil and x.ran, tostring(x.fault))
   assert(not x.lua:find("pairs", 1, true), x.lua)
-  assert(x.lua:find("(function(c, v1) c.port = v1 return c end)((function(s) return { host = s.host, port = s.port, retries = s.retries, note = s.note, tag = s.tag } end)(base), 2)",
-    1, true), x.lua)
+  assert(x.lua:find("local c = { host = base.host, retries = base.retries, note = base.note, tag = base.tag, port = 2 }", 1, true), x.lua)
+  -- A source that is no name is held by a function, so that it is evaluated once.
+  local y = Programs.execute(HEAD .. "local function made(): Config return base end\nlocal c = { ...made(), port = 2 }\nprint(c.port)\n", false)
+  assert(y.fault == nil and y.ran, tostring(y.fault))
+  assert(y.lua:find("(function(c, v1) c.port = v1 return c end)((function(s) return { host = s.host, port = s.port, retries = s.retries, note = s.note, tag = s.tag } end)(made()), 2)",
+    1, true), y.lua)
+end
+
+--- A spread of a name over several lines keeps each value on its line, may replace every field, and may give a field nil.
+local function test_a_spread_of_a_name_is_one_table()
+  prints("local c: Config = {\n  ...base,\n  port = 2,\n  note = nil,\n}\nprint(c.host == base.host, c.port, c.note)\n", "true\t2\tnil")
+  prints("local c: Config = { ...base, host = \"h\", port = 1, retries = 2, note = \"n\", tag = nil }\nprint(c.host, c.port, c.note, c.tag)\n",
+    "h\t1\tn\tnil")
+  local x = Programs.execute(HEAD .. "local c: Config = {\n  ...base,\n  port = 2,\n}\nprint(c.port)\n", false)
+  assert(x.lua:find("local c = {\n   host = base.host, retries = base.retries, note = base.note, tag = base.tag,\n   port = 2,?\n}", 1), x.lua)
 end
 
 local function test_the_source_is_copied_before_an_override_runs_that_changes_it()

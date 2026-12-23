@@ -105,7 +105,7 @@ end
 local function test_login_names_no_copy_of_the_token_when_its_request_fails()
   local headers: {string:string} = {}
   local opts: GithubDevice.Options = { timeout_ns = 1, request = function(_: string, _: string, how: Http.RequestOptions):
-      (Http.Body) | (nil, Failure)
+      (Http.Reply) | (nil, Failure)
     headers = how.headers or {}
     return nil, Failure.new("refused ghu_a.b%(c[, then ghu_a.b%(c[ again")
   end }
@@ -120,15 +120,15 @@ local function test_requests_take_a_classical_key_exchange_by_default()
   for _, given in ipairs({ "nil", "true", "false" }) do
     local seen: mut {string} = {}
     local opts: GithubDevice.Options = { timeout_ns = 1, classical = if given == "nil" then nil else given == "true" end,
-      request = function(_: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+      request = function(_: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
         local line = url .. " " .. tostring(how.classical)
         seen[#seen + 1] = line
         return { status = 404, body = "{}", headers = {} }
       end }
-    local _ = GithubDevice.start(CLIENT, opts)
-    local _ = GithubDevice.poll(CLIENT, "dc1", opts)
-    local _ = GithubDevice.refresh(CLIENT, "ghr_old", opts)
-    local _ = GithubDevice.login("ghu_abc", opts)
+    local _, _ = GithubDevice.start(CLIENT, opts)
+    local _, _ = GithubDevice.poll(CLIENT, "dc1", opts)
+    local _, _ = GithubDevice.refresh(CLIENT, "ghr_old", opts)
+    local _, _ = GithubDevice.login("ghu_abc", opts)
     local want = " " .. tostring(given ~= "false")
     local expected = table.concat({ "https://github.com/login/device/code" .. want,
       "https://github.com/login/oauth/access_token" .. want, "https://github.com/login/oauth/access_token" .. want,

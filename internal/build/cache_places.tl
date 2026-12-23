@@ -15,6 +15,8 @@
 ---   working directory, or a mounted file system.
 --- - No other run holds the rebuild lock ([`internal.build.rebuild_lock`]) of a build directory
 ---   ([`cache_places.busy`]): a run that builds, tests or boots uses the shared caches too.
+--- - Where it is a build directory, no run recorded a use of it since it was listed: such a run is about to work in it,
+---   and may take no lock.
 ---
 --- Every place is renamed aside before the first is removed, so a run that starts meanwhile finds all of a place or
 --- none, and makes its own. A removal that was cut short leaves the renamed directory, which is listed and which the next one takes.
@@ -25,6 +27,9 @@ local sys = require("cosmic.sys")
 local narrow = require("internal.build.narrow")
 local build_paths = require("internal.build.paths")
 local rebuild_lock = require("internal.build.rebuild_lock")
+local retire = require("internal.build.retire")
+local host_holders = require("internal.build.host_holders")
+local holders = require("internal.cosmic.holders")
 
 local record cache_places
   --- What `clean` does with a place.
@@ -47,6 +52,8 @@ local record cache_places
     why: string
     --- The files to say by themselves, each under `path`: a build directory's databases.
     files: {string}
+    --- The record of use of each build directory of the place when it was listed ([`use_of`]), by its path.
+    uses: {string:string}
   end
 
   --- What `list` found.
@@ -80,10 +87,11 @@ local record Shared
   dirs: {string}
 end
 
---- The names of what a run keeps in any cache while it writes, and the records of when a cache was last swept.
+--- The names of what a run keeps in any cache while it writes, of what a pass over it set aside to remove
+--- ([`internal.build.retire`]), and the records of when a cache was last swept.
 local passing <const>: {string} = {
   "^%.scratch", "%.writing%.%d", "^%.repair%-owner", "^%.stub%.", "^%.core%.", "^%.entry%-", "^%.cosmic%-",
-  "^%.verified", "^%.retired$", "^%.swept$",
+  "^%.verified", "^%.retired$", "^%.swept$", "%.pruning%-%d+$",
 }
 
 --- What zig keeps in a cache directory, and what [`internal.build.zig`] adds.
@@ -93,7 +101,7 @@ local zig_dirs <const>: {string} = { "^[bchopz]$", "^tmp$", "^args$", "^cosmic%-
 --- [`internal.build.shared_compiles`] and [`internal.build.check_memo`] (`build`),
 --- [`internal.build.shared_verdicts`], [`internal.build.standalone`], [`cmd.cosmic.version`], internal/build/zig.tl,
 --- [`internal.build.vendor`], [`internal.build.vendor_libs`], [`bin/cosmic-bootstrap`] and [`bin/cosmic`] (`outputs`).
---- A new one is added here.
+--- A new one is added here, or to `kept`, which [`internal.build.tree_checks.readers`]' `cache_names` holds the tree to.
 --- A database has SQLite's files and copies that were set aside beside it.
 local shared: {Shared} = {
   { name = "cores", variable = "COSMIC_PORTABLE_CACHE", files = { "^core%-[%x%-]+$" }, dirs = {} },
@@ -114,8 +122,14 @@ local shared: {Shared} = {
   { name = "bootstrap", files = { "^cosmic%-%x+$", "^entry%-%x+$" }, dirs = { "^outputs$" } },
 }
 
+--- The caches that `clean` leaves, each with why: no run makes again what they hold.
+local kept: {{ name: string, why: string }} = {
+  { name = "agent", why = "it holds the agent's home; `cosmic agent policy clear-home` empties it" },
+  { name = "evals", why = "it holds the results of evals, which nothing makes again" },
+}
+
 --- What a directory set aside to be removed has after its name, before the process's id.
-local ASIDE <const> = ".pruning-"
+local ASIDE <const> = retire.ASIDE
 
 --- Whether `name` is `base` set aside by a removal, this process's or one cut short.
 local function is_aside(name: string, base: string): boolean
@@ -179,6 +193,14 @@ local function trees(base: string, own?: string): {string}
     end
   end
   return out
+end
+
+--- What tells one record of use of the build directory at `path` ([`internal.build.paths`]' `prepare` writes a new file
+--- for each) from the next; "" where there is none.
+local function use_of(path: string): string
+  local st, _ = sys.lstat(build_paths.under(path).used)
+  if st == nil then return "" end
+  return ("%d %d %d"):format(st.ino, st.mtime, st.mtime_ns)
 end
 
 --- Whether a removal of `path` that was cut short left part of it aside.
@@ -272,6 +294,20 @@ local function shared_path(one: Shared, environment: {string:string}): string?
   return named
 end
 
+--- The launcher's cache of cores for a start where neither `$XDG_CACHE_HOME` nor `$HOME` is an absolute path, as
+--- [`internal.build.launcher`] names it: in `$TMPDIR`, or in /tmp. Nil where that is no directory of this user's,
+--- which the launcher would refuse, or where `$COSMIC_PORTABLE_CACHE` names it, which is listed as that.
+local function temp_cores(environment: {string:string}): string?
+  local given = environment["TMPDIR"] or ""
+  local parent = if given:sub(1, 1) == "/" then given:gsub("/+$", "") else "/tmp" end
+  local path = parent .. "/cosmic-cores-" .. tostring(sys.getuid())
+  local st, _ = sys.lstat(path)
+  if st == nil or st.kind ~= "dir" or st.uid ~= sys.getuid() then return nil end
+  local moved = environment["COSMIC_PORTABLE_CACHE"] or ""
+  if moved:sub(1, 1) == "/" and resolved(moved) == resolved(path) then return nil end
+  return path
+end
+
 --- The places that are there, for the project at `root`: its build directory, the shared caches, then what `clean`
 --- leaves unless told. `environment` is this process's own where nil.
 function cache_places.list(root: string, environment?: {string:string}): Found
@@ -287,7 +323,7 @@ function cache_places.list(root: string, environment?: {string:string}): Found
     end
     local why = claimed(own, root, variables, "")
     out[#out + 1] = { name = "tree", path = own, rule = if why == "" then "removed" else "kept" end, why = why,
-      files = files }
+      files = files, uses = { [own] = use_of(own) } }
   end
   for _, one in ipairs(shared) do
     local path = shared_path(one, variables)
@@ -295,28 +331,36 @@ function cache_places.list(root: string, environment?: {string:string}): Found
       local why = claimed(path, root, variables, one.variable or "")
       if why == "" and there(path) then why = unrecognized(path, one) end
       out[#out + 1] = { name = one.name, path = path, rule = if why == "" then "removed" else "kept" end, why = why,
-        files = {} }
+        files = {}, uses = {} }
     end
     local variable = one.variable
     local moved = if variable ~= nil then variables[variable] or "" else "" end
     if variable ~= nil and moved:sub(1, 1) == "/" and there(moved) and
         (path == nil or resolved(moved) ~= resolved(path)) then
       out[#out + 1] = { name = "$" .. variable, path = moved, rule = "kept",
-        why = "it is a path you chose, so remove it yourself", files = {} }
+        why = "it is a path you chose, so remove it yourself", files = {}, uses = {} }
     end
   end
   local base = bases(variables)[1]
-  if trouble == "" and base ~= nil and #trees(base, own) > 0 then
+  local others: {string} = if trouble == "" and base ~= nil then trees(base, own) else {} end
+  if base ~= nil and #others > 0 then
+    local uses: mut {string:string} = {}
+    for _, path in ipairs(others) do
+      uses[path] = use_of(path)
+    end
     out[#out + 1] = { name = "trees", path = base, rule = "named",
-      why = "the build directories of other projects; `cosmic cache clean trees` removes them", files = {} }
+      why = "the build directories of other projects; `cosmic cache clean trees` removes them", files = {}, uses = uses }
   end
-  for _, one in ipairs({
-      { name = "agent", why = "it holds the agent's home; `cosmic agent policy clear-home` empties it" },
-      { name = "evals", why = "it holds the results of evals, which nothing makes again" },
-  }) do
+  local cores = temp_cores(variables)
+  if cores ~= nil then
+    out[#out + 1] = { name = "temp-cores", path = cores, rule = "kept", files = {}, uses = {},
+      why = "it is in a directory for temporary files, so remove it yourself" }
+  end
+  for _, one in ipairs(kept) do
     local path, _ = Fs.cache_dir(one.name, { environment = variables, make = false })
     if path ~= nil and there(path) then
-      out[#out + 1] = { name = one.name, path = path, rule = "kept", why = one.why, files = {} }
+      out[#out + 1] = { name = one.name, path = path, rule = "kept", why = one.why, files = {},
+        uses = {} }
     end
   end
   return { places = out, trouble = trouble }
@@ -448,22 +492,53 @@ local function set_aside(path: string, into: Removal): boolean
   return why == ""
 end
 
---- Renames the build directory at `path` aside under its rebuild lock, as [`set_aside`] does.
-local function set_tree_aside(path: string, into: Removal): boolean
-  -- Only what an earlier removal left has no lock to take, nor a directory that stays.
-  if not there(path) or unsafe_parent(Fs.dirname(path)) ~= "" or unsafe(path) ~= "" then
-    return set_aside(path, into)
+--- Renames the build directory at `path` aside under its rebuild lock, as [`set_aside`] does. One that a live process
+--- is seen to run from or have open stays; the caller asked for the removal, so one of which that cannot be told goes.
+--- One whose record of use is no longer `use`, what it was when listed, stays too. That is read under the lock a run
+--- records its use under ([`internal.build.paths`]' `gate`), so a run that records it later finds the directory gone and
+--- makes a new one. One that recorded it before the listing and waits for the rebuild lock makes a new one once the wait
+--- ends ([`rebuild_lock.take`]). One that recorded it before, takes no lock and opens its first file there after
+--- the processes were listed is not seen.
+local function set_tree_aside(path: string, use: string, asker: host_holders.Asker, into: Removal): boolean
+  local parent = Fs.dirname(path)
+  local why = unsafe_parent(parent)
+  local present = there(path)
+  if why == "" and present then why = unsafe(path) end
+  if why ~= "" then
+    into.troubles[#into.troubles + 1] = why
+    return false
+  end
+  -- Only what an earlier removal left has no lock to take.
+  if not present then return true end
+  local held = host_holders.held(asker)
+  local pid = if held ~= nil then holders.holder_of(path, held) else nil end
+  if pid ~= nil then
+    into.troubles[#into.troubles + 1] = path .. ": the running process " .. tostring(pid) .. " uses it, so it stays"
+    return false
   end
   local lock, lock_why = rebuild_lock.claim(path)
   if lock == nil then
     if there(path) then
-      local why = if lock_why == "" then path .. ": another cosmic run uses it, so it stays" else lock_why end
-      into.troubles[#into.troubles + 1] = why
+      into.troubles[#into.troubles + 1] =
+        if lock_why == "" then path .. ": another cosmic run uses it, so it stays" else lock_why end
     end
     return not there(path)
   end
   local _held <close> = lock
-  return set_aside(path, into)
+  local gate = build_paths.gate(parent, "exclusive")
+  if gate == nil then
+    into.troubles[#into.troubles + 1] = path .. ": the lock on " .. parent ..
+      " that runs record their use under cannot be had, so it stays"
+    return false
+  end
+  local moved = false
+  if use_of(path) ~= use then
+    into.troubles[#into.troubles + 1] = path .. ": another cosmic run began to use it, so it stays"
+  else
+    moved = set_aside(path, into)
+  end
+  local _, _ = sys.close(gate)
+  return moved
 end
 
 --- Removes `places`, of [`cache_places.list`] for `root`, in turn. One that its rule keeps is a trouble.
@@ -471,6 +546,7 @@ function cache_places.clean(places: {Place}, root: string, environment?: {string
   local variables = environment or Env.all()
   local into: Removal = { removed = {}, troubles = {} }
   local aside: mut {string} = {}
+  local asker = host_holders.asker()
   for _, place in ipairs(places) do
     if place.rule == "kept" then
       into.troubles[#into.troubles + 1] = place.path .. ": " .. place.why
@@ -480,11 +556,12 @@ function cache_places.clean(places: {Place}, root: string, environment?: {string
         local why = claimed(path, root, variables, "")
         if why ~= "" then
           into.troubles[#into.troubles + 1] = path .. ": " .. why
-        elseif set_tree_aside(path, into) then
+        elseif set_tree_aside(path, place.uses[path] or "", asker, into) then
           aside[#aside + 1] = path
         end
       end
-    elseif if place.name == "tree" then set_tree_aside(place.path, into) else set_aside(place.path, into) end then
+    elseif if place.name == "tree" then set_tree_aside(place.path, place.uses[place.path] or "", asker, into) else
+        set_aside(place.path, into) end then
       aside[#aside + 1] = place.path
     end
   end
@@ -498,6 +575,18 @@ end
 function cache_places.names(): {string}
   local out: mut {string} = { "tree", "trees" }
   for _, one in ipairs(shared) do
+    out[#out + 1] = one.name
+  end
+  return out
+end
+
+--- Every name that a module of cosmic may give [`Fs.cache_dir`].
+function cache_places.known(): {string}
+  local out: mut {string} = { "trees" }
+  for _, one in ipairs(shared) do
+    out[#out + 1] = one.name
+  end
+  for _, one in ipairs(kept) do
     out[#out + 1] = one.name
   end
   return out

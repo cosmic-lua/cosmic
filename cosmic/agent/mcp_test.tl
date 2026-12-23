@@ -73,24 +73,25 @@ local function test_a_config_it_cannot_follow_is_refused_naming_what(tmp: string
   assert(none == nil and tostring(why):find("missing.json", 1, true) ~= nil, tostring(why))
 end
 
---- The run's mark is granted to a server started under a policy, and to it alone; a server whose policy reads the
---- mark's directory, or that has none, is named as one the mark does not find.
-local function test_a_server_under_a_policy_reads_the_runs_mark(tmp: string)
-  local data = tmp .. "/data"
-  assert(Fs.mkdirs(data))
-  local mark = assert(Sandbox.mark(data))
-  local script = Json.quote("read line; true < " .. mark.marked .. " && echo marked >&2; true < " .. mark.unmarked ..
-      " && echo hidden >&2; exit 3")
-  local servers = assert(loaded(tmp, '{"servers": {"held": {"command": ["/bin/sh", "-c", ' .. script .. ']}, ' ..
+--- A server that has no policy is named as one the run's mark does not find; one under a policy is not, whatever it
+--- reads.
+local function test_a_server_without_a_policy_is_named_unmarked(tmp: string)
+  local servers = assert(loaded(tmp, '{"servers": {"held": {"command": ["/x"]}, ' ..
       '"off": {"command": ["/x"], "sandbox": "off"}, "url": {"url": "https://x"}, ' ..
-      '"wide": {"command": ["/x"], "policy": {"grants": [{"path": ' .. Json.quote(data) .. ', "letters": "r"}]}}}}'))
-  assert(table.concat(AgentMcp.unmarked(servers, mark), " ") == "off wide")
-  local set = AgentMcp.new(servers, tmp, mark)
-  local _, why = AgentMcp.tools(set, "held")
+      '"wide": {"command": ["/x"], "policy": {"grants": [{"path": "/", "letters": "r"}]}}}}'))
+  assert(table.concat(AgentMcp.unmarked(servers), " ") == "off")
+end
+
+--- The run's mark is joined to the policy of a server it starts: one whose policy names another is refused, as a union
+--- refuses it.
+local function test_a_server_starts_under_the_runs_mark(tmp: string)
+  local own, runs = assert(Sandbox.mark()), assert(Sandbox.mark())
+  local servers = assert(loaded(tmp, '{"servers": {"a": {"command": ["/bin/sh"], "policy": {"grants": ' ..
+      '[{"profile": "system"}], "setup": {"mark": ' .. Json.quote(own) .. '}}}}}'))
+  local set = AgentMcp.new(servers, tmp, runs)
+  local tools, why = AgentMcp.tools(set, "a")
   AgentMcp.close(set)
-  local said = tostring(why)
-  assert(said:find("\nmarked\n", 1, true) ~= nil and said:find("hidden", 1, true) == nil, said)
-  Sandbox.unmark(mark)
+  assert(tools == nil and tostring(why):find("setup.mark: given two values", 1, true) ~= nil, tostring(why))
 end
 
 local function test_a_server_not_configured_is_named_so(tmp: string)

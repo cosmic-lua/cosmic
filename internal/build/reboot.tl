@@ -32,6 +32,7 @@ local build_paths = require("internal.build.paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local exit_status = require("internal.build.exit_status")
 local Fs = require("cosmic.fs")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local Proc = require("cosmic.proc")
@@ -133,6 +134,13 @@ local function host_only_tool(): boolean
   return prefix ~= nil and artifact.host_only(prefix)
 end
 
+--- The command that builds the checked core and its tool, run as `zig`, of the cores the running tool carries, as
+--- [`reboot.boot_command`] is.
+function reboot.sanitized_command(zig: string): {string}
+  if host_only_tool() then return { zig, "build", "sanitized" } end
+  return { zig, "build", "sanitized", "-Dboot-cores=all" }
+end
+
 --- What a tool stale against the core says when it does not boot.
 local function core_refusal(): string
   return "the tool is stale; run " ..
@@ -152,8 +160,8 @@ local foreign_refusal = "this cosmic is stale against the tree and is not " ..
 -- TODO: once a sanitized tool builds into a directory of its own, let it rebuild itself there.
 local function sanitized_refusal(): string
   return "the sanitized tool is stale or unsettled against the tree, and it rebuilds nothing, " ..
-    "since that would write the build directory another run may be using; run bin/zig build sanitized" ..
-    (if host_only_tool() then "" else " -Dboot-cores=all" end)
+    "since that would write the build directory another run may be using; run " ..
+    table.concat(reboot.sanitized_command("bin/zig"), " ")
 end
 
 --- Whether `tool`, the path the running tool was started as (by default this process's), is the checked suite's
@@ -202,6 +210,24 @@ end
 --- why the process must not be replaced.
 local entering: (function(): {string:string}?, string)? = nil
 
+--- A rebuild that failed in a process that goes on ([`reboot.recheck`]): the checkout it read ([`staged_state`]), and
+--- when it had failed, on the monotonic clock.
+local record Attempt
+  state: string
+  at_ns: integer
+end
+
+--- Whether [`reboot.recheck`] makes the check under way.
+local rechecking = false
+
+--- The checkout the rebuild the check under way started reads, and the last that failed.
+local attempted: string? = nil
+local failed_attempt: Attempt? = nil
+
+--- How long a rebuild that failed stands for a checkout that has not changed: what failed it may be outside the checkout,
+--- or in what [`staged_state`] does not see.
+local RETRY_NS <const> = Clock.seconds(120)
+
 --- Replaces this process with `program` running `argv`, in
 --- `environment`, after the hook of [`reboot.recheck`], if one is set,
 --- has said it may and added its entries. Returns only when it cannot,
@@ -237,6 +263,17 @@ local function state_of(handle: work.Handle, seen?: reboot.Seen): reboot.State?,
   return "core", ""
 end
 
+--- A digest of every file a stage of `handle` hashed: a rebuild may be refused for one the tool does not carry, a program
+--- under `ci/` or [`bin/cosmic-bootstrap`] say, which its fingerprint leaves out. The sources under `vendor/` and the modes
+--- of files are not in it, so a checkout mended there waits for `RETRY_NS`.
+local function staged_state(handle: work.Handle): string?, string
+  local rows, trouble = handle.db:rows("SELECT lower(hex(sha256(group_concat(path || ' ' || sha256, char(10) " ..
+      "ORDER BY path)))) FROM (SELECT path, sha256 FROM files UNION SELECT path, sha256 FROM tool " ..
+      "UNION SELECT path, sha256 FROM scanned)")
+  if rows == nil then return nil, tostring(trouble) end
+  return assert(rows[1], "a hash query answers one row"):text(1), ""
+end
+
 --- Closes `handle`, which the caller is giving up, and returns `trouble`.
 local function closing(handle: work.Handle, trouble: string): string
   local _, _ = work.close(handle)
@@ -257,11 +294,15 @@ local function not_built(handle: work.Handle, trouble: string, plain?: string): 
 end
 
 --- A copy of this process's environment, for a boot and the tool it enters
---- to run in.
+--- to run in, without the `marker` this process let go of
+--- ([`reboot.release_entry`]).
 local function running_in(): mut {string:string}
   local run_in: mut {string:string} = {}
   for name, value in pairs(sys.environ()) do
     run_in[name] = value
+  end
+  if released then
+    run_in[marker], run_in[marker_tool] = nil, nil
   end
   return run_in
 end
@@ -606,7 +647,14 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   local carried_path = layout.carried
   -- Required here: working the stamps out takes the harness's and the
   -- importer's code, which a start that rebuilds nothing never loads.
-  local stamping = if lean then nil else require("internal.build.stamps").fill end
+  -- A settling tool that carries the tree's code stamps by that, not by the name of its stamping code, which the stale
+  -- tool that wrote it may have taken by an older definition.
+  local stamping: (function(db: Sqlite.Handle): boolean, string)? = nil
+  if learned.code then
+    stamping = require("internal.build.stamps").fill_own
+  elseif not lean then
+    stamping = require("internal.build.stamps").fill
+  end
   local carried, carry_trouble = writer.carried(database_path, carried_path, stamping)
   if lean then
     local _, _ = Fs.remove(database_path)
@@ -752,7 +800,12 @@ end
 --- return. Returns nil where the tool is the tree's or the check was
 --- deferred, and otherwise the exit code of a check or a rebuild that
 --- failed, having said why on stderr: the tree is then left unchecked,
---- as nothing this tool derives of it can be trusted. `before_enter`,
+--- as nothing this tool derives of it can be trusted. Where `root` is a
+--- project, the tool is held to the checkout it was built from, as
+--- [`reboot.stale_exit`] says: that is what is checked and rebuilt, and a
+--- check deferred leaves the project staged by the tool as it is. With a
+--- lean tool ([`reboot.lean_exit`]) that is told on stderr, and 3 returned. A rebuild that failed is
+--- not made again, nor its reason said again, while the checkout has not changed, for two minutes. `before_enter`,
 --- when given, is asked only once the rebuild has succeeded,
 --- immediately before the exec, and nothing is written for the
 --- successor earlier: it returns the environment entries the successor
@@ -767,10 +820,22 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   local directory, _ = build_paths.optional(root)
   if directory ~= nil then unchecked_trees[directory] = nil end
   checkout_held = false
-  entering = before_enter
+  entering, rechecking, attempted = before_enter, true, nil
   local code = reboot.stale_exit(argv, true, root, seen)
-  entering = nil
-  if code ~= nil then leave_unchecked(root) end
+  entering, rechecking = nil, false
+  local attempt = attempted
+  if attempt ~= nil then failed_attempt = { state = attempt, at_ns = Clock.monotonic_ns() } end
+  -- A root that can have no build directory (one the build home is in) stages nothing, so it needs no mark.
+  if code ~= nil and directory ~= nil then unchecked_trees[directory] = true end
+  -- A run that failed exits, which lets go of the rebuild lock it took; this process goes on.
+  if code ~= nil then rebuild_lock.release() end
+  -- A check that is made replaces a lean tool, so this one was not. What the tool lacks is no code, so the project is
+  -- staged by it as it is.
+  if code == nil and meta_of(writer.lean_key, seen) ~= nil then
+    log:complain("this tool is a lean one, without the docs among others, and is not built again yet: another run may hold " ..
+        "the checkout it was built from, or that checkout may be gone")
+    return 3
+  end
   return code
 end
 
@@ -847,15 +912,15 @@ end
 
 --- Closes `handle` and replaces this process with the tool at `out`,
 --- running `argv` again in this process's environment, its `marker`
---- as it was. Returns the exit code when it cannot.
+--- as it was, or gone where it was let go of ([`running_in`]). Returns the exit code when it cannot.
 local function reenter(handle: work.Handle, out: string,
                        argv: {string}): integer
   local closed, close_trouble = work.close(handle)
   if not closed then
     log:complain(close_trouble)
-    return 1
+    return 5
   end
-  log:complain(enter(out, argv, sys.environ()))
+  log:complain(enter(out, argv, running_in()))
   return 3
 end
 
@@ -875,7 +940,7 @@ end
 --- there is no longer the one it runs (`replaced`) re-enters that
 --- tool too, rather than rebuild from an older one.
 ---
---- A re-entered run keeps `marker` as it was: a run a reboot entered
+--- A re-entered run keeps `marker` as it was, unless it let go of it: a run a reboot entered
 --- that waits on a rebuild that failed refuses rather than rebuild, so
 --- runs never rebuild one after another for good. The caller makes the
 --- `marker` refusal (`refusal`) before it comes here, so a run that
@@ -893,15 +958,28 @@ local function serialize(handle: work.Handle, root: string,
   local taken, trouble = rebuild_lock.take(root, 0, "rebuild")
   if taken == nil then
     log:complain(closing(handle, trouble))
-    return 1
+    return 5
   end
   local out, executable_trouble = Proc.executable()
   if out == nil then
     log:complain(closing(handle, tostring(executable_trouble)))
-    return 1
+    return 5
   end
   if taken == "held" then
     if not replaced(root, out) then
+      if rechecking then
+        local state, state_trouble = staged_state(handle)
+        if state == nil then
+          log:complain(closing(handle, state_trouble))
+          return 5
+        end
+        local last = failed_attempt
+        if last ~= nil and last.state == state and Clock.monotonic_ns() - last.at_ns < RETRY_NS then
+          local _, _ = work.close(handle)
+          return 3
+        end
+        attempted = state
+      end
       return nil
     end
     -- Another run's rebuild landed before this one took the lock: enter
@@ -913,7 +991,7 @@ local function serialize(handle: work.Handle, root: string,
   local closed, close_trouble = work.close(handle)
   if not closed then
     log:complain(close_trouble)
-    return 1
+    return 5
   end
   if reads then
     rebuild_lock.tell_not_waiting(argv[1] or "cosmic", root)
@@ -923,11 +1001,11 @@ local function serialize(handle: work.Handle, root: string,
     rebuild_lock.holder(root) .. "; waiting for it" .. rebuild_lock.suffix(root))
   if not waited then
     log:complain(wait_trouble)
-    return 1
+    return 5
   end
   -- Released at once: the run entered below takes it again if it must.
   rebuild_lock.release()
-  log:complain(enter(out, argv, sys.environ()))
+  log:complain(enter(out, argv, running_in()))
   return 3
 end
 
@@ -970,14 +1048,18 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   if rebuild_lock.holds(root) then
     boot_environment = rebuild_lock.hand(run_in, root)
   end
+  -- The mark an earlier boot's stage left would say that this one's refused the tree where it never ran.
+  local mark = build_paths.resolve(root).refused
+  local _, _ = Fs.remove(mark)
   local result, trouble = Child.run(reboot.boot_command(root .. "/bin/zig", host_only),
     { timeout_ns = Child.FOREVER, cwd = root, env = boot_environment, stdout = 2 })
   if result == nil then
     return command .. ": " .. tostring(trouble), false
   end
-  -- internal/build/zig.tl's `refused_status`: the boot's stage, seeded or zig's, refused the tree and said why. This file
-  -- cannot require that one, which runs on the pinned release.
-  if result.code == 5 then
+  -- The boot's stage, seeded or zig's, refused the tree and said why (internal/build/zig.tl's `refused_status`). With no
+  -- mark, it is internal/build/zig.tl that the pinned release refused.
+  local marked, _ = Fs.status(mark)
+  if result.code == exit_status.uncompiled and marked ~= nil and marked.exists then
     return command .. " refused the tree with its own checker, as it said above; fix that and run this again", true
   end
   if not result.ok then
@@ -1109,7 +1191,7 @@ function reboot.guard(handle: work.Handle, root: string,
   local state, state_trouble = state_of(handle, seen)
   if state == nil then
     log:complain(closing(handle, state_trouble))
-    return 1
+    return 5
   end
   if state == "fresh" and not unsettled(seen) then
     return nil
@@ -1119,7 +1201,7 @@ function reboot.guard(handle: work.Handle, root: string,
   local own, own_tool_trouble = tree.own_tool(root, tool)
   if own == nil then
     log:complain(closing(handle, own_tool_trouble))
-    return 1
+    return 5
   end
   if own and sanitized(root, tool) then
     log:complain(closing(handle, sanitized_refusal()))
@@ -1135,8 +1217,8 @@ function reboot.guard(handle: work.Handle, root: string,
       return 3
     end
     -- A lean tool ([`writer.lean_key`]) holds none of what a reader asks for: a reader waits for the run that
-    -- builds it again rather than read on with it.
-    local waited = serialize(handle, root, argv, reads == true and meta_of(writer.lean_key, seen) == nil)
+    -- builds it again rather than read on with it, but an editor's session, which cannot wait, goes on.
+    local waited = serialize(handle, root, argv, reads == true and (rechecking or meta_of(writer.lean_key, seen) == nil))
     if waited == read_on then
       return read_on_fresh
     end
@@ -1144,6 +1226,8 @@ function reboot.guard(handle: work.Handle, root: string,
       return waited
     end
     if only_unstamped(seen) then
+      -- This builds nothing, so a failure is not held against the checkout.
+      attempted = nil
       log:complain(restamp(handle, argv))
       return 3
     end
@@ -1180,7 +1264,7 @@ function reboot.guard(handle: work.Handle, root: string,
     local closed, close_trouble = work.close(handle)
     if not closed then
       log:complain(close_trouble)
-      return 1
+      return 5
     end
     log:complain(reboot.boot_into(root, argv))
     return 3
@@ -1248,6 +1332,8 @@ end
 --- it holds none of what a reader or a program asks for (docs, links, CA roots, notices), so no path that goes on
 --- unchecked, a run in a project or one that finds the working database busy among them, may run with it. Waits
 --- for the rebuild lock and settles in the checkout the tool was built from ([`reboot.guard`]), re-entering `argv`.
+--- A `cosmic lsp` that goes on with a session is not brought here: it settles before the first message it was handed, by
+--- [`reboot.recheck`], and where that check is not made it tells the person and serves with what the tool has.
 --- Nil for a tool that is not lean, or for `--version`, which reads only the file the tool runs from and so runs on
 --- a lean tool whose settle the tree refuses; else the exit code, having said why.
 function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
@@ -1268,12 +1354,12 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
   local handle, open_trouble = work.open(home, nil, "building a lean tool again before " .. (argv[1] or "the command"))
   if handle == nil then
     log:complain(open_trouble)
-    return 1
+    return 5
   end
   local staged, stage_trouble = work.stage(handle, standing)
   if staged == nil then
     log:complain(closing(handle, stage_trouble))
-    return 1
+    return 5
   end
   local code = reboot.guard(handle, home, argv, false, seen)
   if code == nil then
@@ -1281,7 +1367,7 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
         "run `bin/zig build boot` there"))
     return 3
   end
-  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`.
+  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`, and a session.
   log:complain("this lean tool runs nothing but `--version` until it is built again: fix what failed above, or run " ..
       "`bin/zig build boot` in " .. home)
   return code
@@ -1419,14 +1505,14 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     local found, root_trouble = Fs.absolute(".")
     if found == nil then
       log:complain(tostring(root_trouble))
-      return 1
+      return 5
     end
     at = found
   end
   local standing, own_trouble = reboot.standing(at, seen)
   if standing == nil then
     log:complain(own_trouble)
-    return 1
+    return 5
   end
   local away: string? = nil
   local waits_for_none = reads == true
@@ -1468,7 +1554,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
       -- The checkout's database is not the project's to fail on.
       if away ~= nil then return nil end
       log:complain(try_trouble)
-      return 1
+      return 5
     end
     local held = tried.handle
     if held == nil and away ~= nil then
@@ -1492,7 +1578,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     local opened, open_trouble = work.open(at, nil, "checking the tool against the tree before " .. (argv[1] or "the command"))
     if opened == nil then
       log:complain(open_trouble)
-      return 1
+      return 5
     end
     handle = opened
   end
@@ -1500,14 +1586,14 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
   local moved, moved_trouble = work.tool_moved(handle)
   if moved == nil then
     log:complain(closing(handle, moved_trouble))
-    return 1
+    return 5
   end
   local fresh = false
   if not moved then
     local recorded, recorded_trouble = identity.recorded_boot_hash(handle.db)
     if recorded == nil and recorded_trouble ~= "" then
       log:complain(closing(handle, recorded_trouble))
-      return 1
+      return 5
     end
     fresh = recorded ~= nil and recorded == (meta_of("boot_hash", seen) or "")
     -- A tool that is not the tree's own never settles ([`reboot.guard`]),
@@ -1530,7 +1616,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     local staged, stage_trouble = work.stage(handle, standing)
     if staged == nil then
       log:complain(closing(handle, stage_trouble))
-      return 1
+      return 5
     end
     local code = reboot.guard(handle, at, argv, waits_for_none, seen)
     if code == read_on then
@@ -1550,7 +1636,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
   local closed, close_trouble = work.close(handle)
   if not closed then
     log:complain(close_trouble)
-    return 1
+    return 5
   end
   return nil
 end

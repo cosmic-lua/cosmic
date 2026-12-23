@@ -9,20 +9,19 @@ local bare = require("internal.build.bare")
 local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.sandbox")
 local Defer = require("cosmic.defer")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
+local type Stream = require("cosmic.stream")
+local type sandbox_node = require("cmd.cosmic.sandbox_node")
+local type TsNode = require("cosmic.tailscale.node")
 local sys = require("cosmic.sys")
 local sandbox = require("cmd.cosmic.sandbox")
+local searchable = require("internal.build.searchable")
 local support = require("internal.build.test_support_fixture")
-
---- The node a record's spec describes.
-local function described<T>(spec: Shape.Spec<T>): Shape.Node
-  local describe = spec.describe
-  assert(describe ~= nil, "a spec that describes nothing")
-  return describe()
-end
+local ShapeFixture = require("internal.build.shape_fixture")
 
 local record Ran
   mut code: integer
@@ -104,13 +103,13 @@ local function test_each_option_sets_its_field()
   assert(letters(policy, "c") == "rwc" and letters(policy, "d") == "rwxc")
   same(ran.argv, { "prog" })
 
-  ran = run({ "--system", "--programs", "--isolate", "file", "--isolate", "proc", "--promise", "fork",
-    "--promise", "nest", "--network", "--connect", "github.com:443", "--loopback", "127.0.0.2", "--env", "HOME",
+  ran = run({ "--system", "--programs", "--isolate", "file", "--isolate", "proc", "--promise", "nest",
+    "--network", "--connect", "github.com:443", "--loopback", "127.0.0.2", "--env", "HOME",
     "--env", "TERM", "--set-env", "LANG=C", "--set-env", "EMPTY=", "--tmp", "prog" })
   policy = assert(ran.opts.policy)
   same(Sandbox.profiles(policy), { "system", "programs" })
   same(policy.isolate, { "file", "proc" })
-  same(Sandbox.calls(policy), { "fork", "nest" })
+  same(Sandbox.calls(policy), { "fork", "nest" }) -- fork is of --programs
   same(Sandbox.connects(policy), { "*:*", "github.com:443" })
   same(Sandbox.loopback(policy), { "127.0.0.2" })
   same(Sandbox.env(policy), { "HOME", "TERM" })
@@ -232,8 +231,8 @@ local function test_a_grant_names_its_letters_and_the_decoder_judges_them()
   local ran = refused({ "--grant", ".:xr", "prog" })
   assert(ran.err:find("rwxcu", 1, true) and ran.err:find("$.grants[0].letters", 1, true), ran.err)
   assert(not ran.err:find("sandbox: sandbox:", 1, true), ran.err)
-  assert(refused({ "--grant", ".:z", "prog" }).err:find("letters", 1, true))
-  assert(refused({ "--cap", ".git:rw", "prog" }).err:find("$.grants[0]", 1, true))
+  assert(refused({ "--grant", ".:rz", "prog" }).err:find("--grant .:rz: `z` is no letter of a grant", 1, true))
+  assert(refused({ "--cap", ".git:rw", "prog" }).err:find("--cap .git:rw: a cap leaves r or rx", 1, true))
   assert(refused({ "--grant", "", "prog" }).err:find("$.grants[0].path", 1, true))
   assert(refused({ "--grant", "../x", "prog" }).err:find("..", 1, true))
 end
@@ -294,6 +293,64 @@ local function test_a_connect_right_after_the_verb_is_the_relays_client()
   same(run({ "--system", "connect" }).argv, { "connect" })
 end
 
+--- A node that is only handed on.
+local class NoNode is TsNode.Dialer
+  function status(self): (TsNode.Status) | (nil, Failure)
+    return nil, Failure.new("asked")
+  end
+
+  function dial_duplex(self, _host: string, _port: integer, _timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+    return nil, Failure.new("asked")
+  end
+end
+
+--- A run with `--tailnet-node` starts the program through the node it
+--- joined, in place of the machine's, and one with no node starts nothing.
+local function test_a_tailnet_node_takes_the_place_of_the_machines()
+  local node: NoNode = {}
+  local failed: sandbox_node.Failed = function(_: string, _: integer, _: Failure) end
+  local dir, granted, seen = "", "", 0
+  local function runs(joins: boolean): integer, string
+    local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+      return sandbox.run(bare_fixture.argv("sandbox", { "--tailnet-node", "keys", "--cwd", "/w", "--grant", "a:rw",
+        "--grant", "/b", "--system", "--connect", "tag:db:5432", "prog" }), {
+          err = io.err,
+          run = function(_: {string}, opts: Child.Options): Child.Result?, string
+            assert(opts.tailnet == node and opts.tailscale == nil, "the node was not handed on")
+            assert(opts.route_failed == failed, "what is told of a connection not made was not handed on")
+            seen = seen + 1
+            return finished(3), ""
+          end,
+          join = function(opts: sandbox_node.Options): Child.Result?, string
+            dir, granted = opts.state, " " .. table.concat(opts.granted, " ") .. " "
+            if not joins then return nil, "the tailnet node: no" end
+            return opts.run(node, failed)
+          end,
+        })
+    end)
+    return got.code, got.err
+  end
+  assert(runs(true) == 3 and seen == 1)
+  assert(dir == "/w/keys", dir)
+  -- A profile's own paths too: they may hold the directory as a grant's do.
+  local system = Sandbox.paths(assert(Sandbox.profile("system")))
+  assert(#system > 0)
+  for _, path in ipairs({ "/w/a", "/b", system[1]!.path }) do
+    assert(granted:find(" " .. path .. " ", 1, true) ~= nil, path .. " is not in" .. granted)
+  end
+  local code, err = runs(false)
+  assert(code == 125 and seen == 1 and err:find("^cosmic: sandbox: the tailnet node: no") ~= nil, err)
+  assert(run({ "--connect", "tag:db:5432", "prog" }).opts.tailnet == nil)
+end
+
+local function test_a_tailnet_node_is_refused_where_it_has_no_use()
+  assert(refused({ "--tailnet-node", "d", "prog" }).err:find("give one, as --connect tag:db:5432", 1, true) ~= nil)
+  assert(refused({ "--tailnet-node", "d", "--network", "prog" }).err:find("--connect", 1, true) ~= nil)
+  assert(refused({ "--tailnet-node", "", "--connect", "a:1", "prog" }).err:find("takes a directory", 1, true) ~= nil)
+  assert(refused({ "--tailnet-node", "d", "--tailnet-node", "e", "--connect", "a:1", "prog" }).err:find("more than once", 1, true) ~= nil)
+  assert(refused({ "--tailnet-node", "d", "--connect", "a:1", "--explain", "prog" }).err:find("--explain", 1, true) ~= nil)
+end
+
 local function test_the_relays_decision_lines_go_to_the_verbs_standard_error()
   assert(run({ "--connect", "github.com:443", "prog" }).opts.relay_log == "inherit")
 end
@@ -315,6 +372,23 @@ local function test_the_programs_end_is_the_exit_status()
   local orphaned = run({ "p" }, { result = lost })
   assert(orphaned.code == 137 and orphaned.err == "cosmic: sandbox: the network relay died, so the program was ended\n",
     orphaned.err)
+end
+
+--- A loader that is not granted a library says only that the file is not there, and exits 127.
+local function test_a_program_that_exits_127_without_the_systems_files_gets_a_hint(tmp: string)
+  local loaded, plain = tmp .. "/loaded", tmp .. "/plain"
+  assert(Fs.write(loaded, "#!/bin/sh\n"))
+  assert(Fs.write(plain, "x"))
+  local ran = run({ loaded }, { result = finished(127) })
+  assert(ran.code == 127 and ran.err:find("--system grants the system's", 1, true) ~= nil, ran.err)
+  if Proc.find("sh") ~= nil and Sandbox.interpreter(assert(Proc.find("sh"))) ~= nil then
+    assert(run({ "sh" }, { result = finished(127) }).err:find("--system", 1, true) ~= nil, "a name of the PATH")
+  end
+  for _, words in ipairs({ { "--system", loaded }, { plain } }) do
+    ran = run(words, { result = finished(127) })
+    assert(ran.code == 127 and ran.err == "", ran.err)
+  end
+  assert(run({ loaded }, { result = finished(1) }).err == "")
 end
 
 local function test_a_start_that_fails_exits_125_with_the_reason(tmp: string)
@@ -384,7 +458,8 @@ local function test_database_sets_the_policys_database(tmp: string)
   assert(ran.code == 0 and ran.err == "", ran.err)
   assert(assert(assert(assert(ran.opts.policy).setup).database).path == real, tostring(assert(assert(assert(ran.opts.policy).setup).database).path))
   same(ran.argv, { (assert(Proc.executable())) })
-  local missing = refused({ "--database", tmp .. "/absent.db", "prog" })
+  local missing = run({ "--database", tmp .. "/absent.db", "prog" })
+  assert(missing.code == 125 and missing.argv == nil, missing.err)
   assert(missing.err:find("absent.db", 1, true), missing.err)
 end
 
@@ -466,6 +541,8 @@ local exempt <const>: {string:string} = {
     "and no value cannot start a program, so a command line has no use for it",
   database = "--database, --modules and --closure each name the database, and set it only once " ..
     "it is sealed or resolved (test_database_sets_the_policys_database)",
+  mark = "only Sandbox.end_marked, which has no verb, ends what a mark finds; the program that " ..
+    "keeps the mark sets it",
 }
 
 --- The options that set no field of the policy by themselves: the descriptors handed over and the
@@ -473,7 +550,7 @@ local exempt <const>: {string:string} = {
 --- test_each_option_sets_its_field).
 local others <const>: {string:boolean} = {
   ["--fd"] = true, ["--timeout"] = true, ["--cwd"] = true,
-  ["--network"] = true,
+  ["--network"] = true, ["--tailnet-node"] = true,
   ["--programs"] = true, ["--promise"] = true, ["--connect"] = true, ["--explain"] = true,
   ["--database"] = true, ["--modules"] = true, ["--closure"] = true,
 }
@@ -536,6 +613,8 @@ end
 --- each, and starts nothing; a start that would be refused exits 125.
 local function test_explain_prints_the_layers_and_starts_nothing(tmp: string)
   local own = assert(Proc.executable())
+  -- The user a root caller's program runs as searches only what every user may.
+  searchable.open(tmp)
   local ran = run({ "--explain", "--grant", tmp, "--promise", "fork", "--cpu-seconds", "5", "--", own, "print hi" })
   if ran.code ~= 0 and assert(sys.uname()).sysname == "Darwin" then
     assert(ran.err:find("Seatbelt", 1, true) ~= nil, ran.err)
@@ -553,13 +632,13 @@ local function test_explain_prints_the_layers_and_starts_nothing(tmp: string)
 end
 
 local function test_every_policy_field_has_a_flag()
-  local fields = assert(described(POLICY.spec).fields)
+  local fields = assert(ShapeFixture.described(POLICY.spec).fields)
   local names: mut {string} = {}
   for name in pairs(fields) do
     names[#names + 1] = name
   end
   table.sort(names)
-  assert(described(POLICY.spec).kind == "record" and #names > 0)
+  assert(ShapeFixture.described(POLICY.spec).kind == "record" and #names > 0)
   local seen: mut {string:boolean} = {}
   for _, name in ipairs(names) do
     if exempt[name] == nil and name ~= "limits" and name ~= "setup" then

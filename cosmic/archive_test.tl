@@ -16,6 +16,8 @@ local Zip = require("cosmic.zip")
 local Archive = require("cosmic.archive")
 local Test = require("cosmic.test")
 local type Failure = require("cosmic.failure")
+local FailureFixture = require("internal.build.failure_fixture")
+local FailingReaderFixture = require("internal.build.failing_reader_fixture")
 
 --- The target of the link at `path`, or nil where it is no link.
 local function link_of(path: string): string?
@@ -53,6 +55,17 @@ local function make_zip(path: string)
   assert(zw:add_dir("adir"))
   assert(zw:add_file("adir/short.txt", "hello there", { method = "store" }))
   assert(zw:close())
+end
+
+local function test_create_over_an_archive_keeps_its_permissions(tmp: string)
+  for _, name in ipairs({ "kept.tar", "kept.tar.gz", "kept.zip" }) do
+    local path = tmp .. "/" .. name
+    assert(Fs.write(path, "old", 0x180))
+    local writer = assert(Archive.create(path))
+    assert(writer:add_file("a.txt", "a"))
+    assert(writer:close())
+    assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180, name .. " is opened to others")
+  end
 end
 
 local function test_open_detects_a_plain_tar_by_its_ustar_magic(tmp: string)
@@ -1452,16 +1465,9 @@ local function test_create_refuses_a_name_it_cannot_write_and_creates_nothing(tm
   assert(#left == 0, table.concat(left, ","))
 end
 
---- `why`'s kind, errno and path and its words, said in an assertion.
-local function said(why?: Failure): string
-  if why == nil then return "no failure" end
-  return why.kind .. " " .. tostring(why.errno) .. " " .. tostring(why.path) .. ": " .. tostring(why)
-end
+local said = FailureFixture.said
 
---- Whether `why` is a failure of `kind`, `errno` and `path`.
-local function is_failure(why: Failure?, kind: Failure.Kind, errno: integer, path?: string): boolean
-  return why ~= nil and why.kind == kind and why.errno == errno and why.path == path
-end
+local is_failure = FailureFixture.is_failure
 
 local function test_a_missing_archive_keeps_its_errno_and_path(tmp: string)
   local missing = tmp .. "/missing.tar"
@@ -1476,26 +1482,7 @@ local function test_a_missing_archive_keeps_its_errno_and_path(tmp: string)
   assert(w == nil and is_failure(create_why, "system", sys.ENOENT, target), said(create_why))
 end
 
---- What [`failing_after`] returns.
-local class FailingAfter is Stream.Reader
-  mut data: string
-  failure: Failure
-
-  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
-    local data = self.data
-    if data == "" then return nil, self.failure end
-    self.data = ""
-    return data
-  end
-
-  function close(self): (true) | (nil, Failure) return true end
-end
-
---- A Reader that gives `data`, as one read, then fails with `failure`.
-local function failing_after(data: string, failure: Failure): Stream.Reader
-  local r: FailingAfter = { data = data, failure = failure, skip = nil }
-  return r
-end
+local failing_after = FailingReaderFixture.after
 
 local function test_a_stream_that_times_out_keeps_the_kind(tmp: string)
   local timeout = Failure.timeout()

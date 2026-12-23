@@ -3,9 +3,11 @@
 
 local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local c = require("internal.build.c")
 local rules = require("internal.build.c.rules")
+local confine = require("internal.build.confine")
 local tree = require("internal.build.c.tree")
 
 --- The core's C and the headers it includes, which zig parses to a syntax
@@ -22,7 +24,6 @@ Test.policy{
     { path = "core/", letters = "r" },
     { path = "vendor/bzip2/", letters = "r" },
     { path = "vendor/cares/include/", letters = "r" },
-    { path = "vendor/curl/include/", letters = "r" },
     { path = "vendor/expat/lib/", letters = "r" },
     { path = "vendor/lua/src/", letters = "r" },
     { path = "vendor/aws-lc/include/", letters = "r" },
@@ -751,6 +752,57 @@ local function test_a_shared_function_only_its_file_uses_is_found(tmp: string)
     finding.file .. " " .. finding.within)
 end
 
+--- A function that only another target's code calls from another file is shared, and one that only another target's code
+--- defines is its file's own, found under that target.
+local function test_sharing_is_judged_over_every_target(tmp: string)
+  local found = only(checked(tmp, {
+    ["shared.h"] = "int called (int x);\n#ifdef __APPLE__\nint alone (int x);\n#endif\n",
+    ["a.c"] = [[
+#include "shared.h"
+int called (int x) { return x + 2; }
+#ifdef __APPLE__
+int alone (int x) { return x * 3; }
+#endif
+]],
+    ["b.c"] = [[
+#include "shared.h"
+int total (void);
+int total (void) {
+#ifdef __APPLE__
+  return called(1);
+#else
+  return 5;
+#endif
+}
+]],
+  }, { "a.c", "b.c" }), "single-file")
+  one(found, "single-file", 3)
+  local finding = Array.at(found, 1)
+  assert(finding.within == "alone", finding.within)
+  assert(table.concat(assert(finding.variants), " ") == "aarch64-macos", table.concat(assert(finding.variants), " "))
+end
+
+--- Two files that each define a function for a target of its own, and call it there, do not share it: it is each one's
+--- own, and a call to the one is no use of the other.
+local function test_a_function_two_targets_define_is_each_files_own(tmp: string)
+  local function defining(condition: string): string
+    return "#include \"shared.h\"\n#if " .. condition .. "\nint apart (int x) { return x + 2; }\n" ..
+      "int uses (void) { return apart(1); }\n#endif\n"
+  end
+  local sources: mut {string: string} = {
+    ["shared.h"] = "int apart (int x);\n",
+    ["linux.c"] = defining("defined(__linux__)"),
+    ["mac.c"] = defining("defined(__APPLE__)"),
+  }
+  local found = only(checked(tmp, sources, { "linux.c", "mac.c" }), "single-file")
+  -- One line of the header, told once.
+  one(found, "single-file", 1)
+  assert(Array.at(found, 1).message:find("used only by linux.c", 1, true) ~= nil, Array.at(found, 1).message)
+  -- A third file that needs the one target's keeps the declaration in the header.
+  sources["third.c"] = "#include \"shared.h\"\n#ifdef __APPLE__\nint third (void) { return apart(2); }\n#endif\n"
+  none(only(checked(tmp, sources, { "linux.c", "mac.c", "third.c" }), "single-file"))
+end
+
 --- With one file of two checked, what the other refers to is not
 --- known, and nothing is said.
 local function test_a_partial_check_says_nothing_of_sharing(tmp: string)
@@ -780,6 +832,11 @@ local function test_an_unreadable_file_says_nothing_of_sharing(tmp: string)
   local outcomes = c.check(root, { "a.c", "b.c" }, tmp)
   assert(Array.at(outcomes, 2).findings == nil, "b.c was read")
   none(only(assert(Array.at(outcomes, 1).findings), "single-file"))
+  -- Nor where only another target's code cannot be read.
+  assert(Fs.write(tmp .. "/b.c", "#ifdef __APPLE__\nint total (void) { return undeclared; }\n#endif\n"))
+  outcomes = c.check(root, { "a.c", "b.c" }, tmp)
+  assert(assert(Array.at(outcomes, 2).trouble):find("aarch64-macos", 1, true) ~= nil, Array.at(outcomes, 2).trouble)
+  none(only(assert(Array.at(outcomes, 1).findings), "single-file"))
 end
 
 --- A compiler reads nothing it was not given: a header named by a path
@@ -796,12 +853,17 @@ local function test_a_compiler_reads_no_path_it_was_not_given(tmp: string)
   local sandboxed = root == "/tree"
   local outcome = only_outcome(c.check(root, { "case.c" }, tmp))
   local trouble = outcome.trouble
-  local not_found = outcome.findings == nil and trouble ~= nil and
-    trouble:find("AGENTS.md' file not found", 1, true) ~= nil
-  if not sandboxed and not not_found then
-    -- The kernel could confine none: the compiler read what it found,
-    -- which, not being C, it reports errors for rather than findings.
-    Test.skip("a compiler ran unconfined, and read " .. root .. "/AGENTS.md")
+  -- Read, it is no C, and the compiler reports an error on a line of it.
+  local was_read = trouble ~= nil and trouble:find("AGENTS%.md:%d+:%d+: ") ~= nil
+  -- Asked of the host here, not of what decided to hold the compiler: a host that has all a policy needs holds it.
+  local abi, _ = confine.landlock_abi()
+  local holds = false
+  if abi ~= nil then -- Linux: the probe of user namespaces raises elsewhere.
+    local userns, _ = confine.userns_available()
+    holds = userns and confine.own_proc_given() and (sys.getuid() ~= 0 or confine.may_map_ids())
+  end
+  if not sandboxed and was_read and not holds then
+    Test.skip("a compiler ran unconfined, and read " .. root .. "/AGENTS.md", "nest")
     return
   end
   assert(outcome.findings == nil, "the header was read")

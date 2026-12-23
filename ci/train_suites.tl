@@ -1,6 +1,5 @@
---- Which of the slow suites a train runs (ci.yml's `train-ref` job):
----
----     BASE=<commit> cosmic-ci train-suites
+--- Which of the slow suites a train runs, for ci/jobs.tl, which chooses
+--- every job of a run.
 ---
 --- The checked suite (the core built with sanitizers) and the checked
 --- narrowing suite run the tests the native suites run, on slower builds.
@@ -20,12 +19,10 @@
 --- where that holds every share of the checked suite, and
 --- `alone=run` for main tested alone (ci/train.tl's branch, as $GITHUB_REF
 --- names it), which stands on no saved verdict, to $GITHUB_OUTPUT. Where it
---- cannot tell what changed, the checked suite runs whole; where HEAD names
---- no share, as a train pushed with git alone, it writes no `checked`, and
---- ci.yml runs both suites whole.
+--- cannot tell what changed since $BASE, the checked suite runs whole; where
+--- HEAD names no share, as a train pushed with git alone, both do.
 local ChangedPaths = require("ci.changed_paths")
-local Env = require("cosmic.env")
-local Github = require("ci.github")
+local StepEnv = require("ci.step_env")
 
 local record TrainSuites
   --- What a train runs of the slow suites, as its commits name it.
@@ -67,7 +64,7 @@ end
 --- What the core is built from besides core/ (internal/build/seeded_boot_test.tl compares): a path, or a directory, which
 --- ends in `/` (internal/build/seeded_boot.tl's `c_inputs`).
 local CORE <const>: {string} = { "patch/", "vendor/", "build.zig", "build.zig.zon", "bin/zig.pin",
-  "internal/build/aws_lc.zig", "internal/build/patch.tl" }
+  "internal/build/aws_lc.zig", "internal/build/vendor_libs.zig", "internal/build/patch.tl" }
 
 --- Whether the core, on any platform, is built from `path`.
 function TrainSuites.builds_core(path: string): boolean
@@ -81,7 +78,7 @@ end
 --- The first path HEAD changed since `base` that the core is built from, ""
 --- for none; nil, and why, where git cannot say.
 local function core_changed(git: ChangedPaths.Git, base: string): string?, string
-  if not Github.is_commit(base) then return nil, "no base on main" end
+  if not ChangedPaths.is_commit(base) then return nil, "no base on main" end
   if not git({ "fetch", "--quiet", "--no-tags", "--depth=1", "origin", base }, 60).ok then
     return nil, "could not fetch " .. base
   end
@@ -93,34 +90,44 @@ local function core_changed(git: ChangedPaths.Git, base: string): string?, strin
   return "", ""
 end
 
---- One job of ci.yml's `checked` matrix, as JSON.
+--- One job of ci.yml's `checked` matrix, as JSON: share `share` of `count`,
+--- or, for a `count` of 1, the whole suite. A share is dealt by test name.
 local function job(phase: string, share: integer, count: integer): string
   local worker = "linux-x86_64-checked" .. (if phase == "narrowing" then "-narrowing" else "" end)
-  local name = worker .. "-" .. tostring(share) .. (if count == SHARES then "of" .. tostring(count) else "" end)
-  return ('{"name": "%s", "phase": "%s", "worker": "%s", "shard": "%d/%d"}'):format(name, phase, worker, share, count)
+  local name = worker .. (if count == 1 then "" else "-" .. tostring(share) end) .. (if count == SHARES then "of" .. tostring(count) else "" end)
+  local shard = if count == 1 then "" else tostring(share) .. "/" .. tostring(count) end
+  return ('{"name": "%s", "phase": "%s", "worker": "%s", "shard": "%s"}'):format(name, phase, worker, shard)
 end
 
 --- The `checked` job's matrix for the share `share`, with the checked suite
---- `whole`, in the three shares a manual run has, or not.
+--- `whole`, in three shares at once, or not. For a share of 0 the
+--- narrowing suite runs whole too, as on a manual run of a branch.
 function TrainSuites.matrix(share: integer, whole: boolean): string
   local jobs: mut {string} = {}
-  if whole then
-    for each = 1, 3 do
-      jobs[#jobs + 1] = job("checked", each, 3)
+  for _, phase in ipairs({ "checked", "narrowing" }) do
+    if share == 0 or whole and phase == "checked" then
+      for each = 1, 3 do
+        jobs[#jobs + 1] = job(phase, each, 3)
+      end
+    else
+      jobs[#jobs + 1] = job(phase, share, SHARES)
     end
-  else
-    jobs[#jobs + 1] = job("checked", share, SHARES)
   end
-  jobs[#jobs + 1] = job("narrowing", share, SHARES)
   return "[" .. table.concat(jobs, ", ") .. "]"
 end
 
---- The step, in `env`, with `git` and `host`'s outputs and lines: 0, or 1
+--- The `checked` job's matrix of the scheduled run and a manual run of main:
+--- each suite one job, whose run checks the C functions, which a share cannot.
+function TrainSuites.unshared(): string
+  return "[" .. job("checked", 1, 1) .. ", " .. job("narrowing", 1, 1) .. "]"
+end
+
+--- The step, in `env`, with `git` and `step`'s outputs and lines: 0, or 1
 --- where git cannot read HEAD.
-function TrainSuites.choose(env: {string:string}, host: Github.Host, git: ChangedPaths.Git): integer
+function TrainSuites.choose(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local message = git({ "log", "-1", "--format=%B", "HEAD" }, 60)
   if not message.ok then
-    host.print("train-suites: git cannot read HEAD")
+    step.print("jobs: git cannot read HEAD")
     return 1
   end
   local alone = (env["GITHUB_REF"] or ""):find("^refs/heads/train/main%-") ~= nil
@@ -131,31 +138,25 @@ function TrainSuites.choose(env: {string:string}, host: Github.Host, git: Change
   end
   local share = TrainSuites.named(message.output)
   if core == nil then
-    host.print("the whole checked suite runs: " .. why)
+    step.print("the whole checked suite runs: " .. why)
   elseif share.wide then
-    host.print("the whole checked suite runs: HEAD asks for it")
+    step.print("the whole checked suite runs: HEAD asks for it")
   elseif core ~= "" then
-    host.print("the whole checked suite runs: " .. core .. " changed")
+    step.print("the whole checked suite runs: " .. core .. " changed")
   end
   local whole = share.number == 0 or share.wide or core ~= ""
   if share.number == 0 then
-    host.print("HEAD names no share of the checked suites: both run whole")
+    step.print("HEAD names no share of the checked suites: both run whole")
   else
-    host.print("this train's share of the checked suites: " .. tostring(share.number) .. " of " .. tostring(SHARES))
-    host.output("checked=" .. TrainSuites.matrix(share.number, whole))
+    step.print("this train's share of the checked suites: " .. tostring(share.number) .. " of " .. tostring(SHARES))
   end
-  if whole then host.output("join=run") end
+  step.output("checked=" .. TrainSuites.matrix(share.number, whole))
+  if whole then step.output("join=run") end
   if alone then
-    host.print("this is main alone, which runs every test")
-    host.output("alone=run")
+    step.print("this is main alone, which runs every test")
+    step.output("alone=run")
   end
   return 0
-end
-
---- `driver.tl train-suites`, in the process's environment.
-function TrainSuites.command(_argv: {string}): integer
-  local env = Env.all()
-  return TrainSuites.choose(env, Github.live(env), ChangedPaths.live_git(env))
 end
 
 return TrainSuites

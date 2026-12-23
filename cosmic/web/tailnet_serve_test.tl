@@ -169,7 +169,7 @@ local function test_an_app_through_funnel_is_served_from_a_private_socket(tmp: s
   local d: Daemon = { config = {}, open = 0, socket = "", lines = {}, early = "", refuse = false }
   local said: mut {string} = {}
   local function note(line: string) said[#said + 1] = line end
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     on_stop = function(_: Net.Server) end,
     handle = function(req: Server.Request): Server.Reply return answer(d, req) end,
   }, function(address: Net.Address)
@@ -202,6 +202,7 @@ local function test_an_app_through_funnel_is_served_from_a_private_socket(tmp: s
     end
     note(tostring(not assert(Fs.status(Fs.dirname(d.socket))).exists))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(table.concat(said, "\n") == table.concat({
     "700",
     "db.tail1234.ts.net admin=true funnel=false",
@@ -224,7 +225,7 @@ local function test_a_refused_configuration_fails_the_serve_and_leaves_nothing(t
   assert(Fs.write(script, APP))
   local d: Daemon = { config = {}, open = 0, socket = "", lines = {}, early = "", refuse = true }
   local said: mut {string} = {}
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     on_stop = function(_: Net.Server) end,
     handle = function(req: Server.Request): Server.Reply return answer(d, req) end,
   }, function(address: Net.Address)
@@ -239,6 +240,7 @@ local function test_a_refused_configuration_fails_the_serve_and_leaves_nothing(t
     local shown = tostring(gone)
     said[#said + 1] = shown
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(table.concat(said, "\n") ==
       "served nil web: tailnet: tailscale: /localapi/v0/serve-config: Funnel not available\ntrue",
     table.concat(said, "\n"))

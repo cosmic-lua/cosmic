@@ -1,8 +1,8 @@
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
 local PrereleaseGate = require("ci.prerelease_gate")
 
-local base <const> = "https://api.test/repos/owner/repo"
 local head <const> = string.rep("a", 40)
 local tip <const> = string.rep("b", 40)
 local older <const> = string.rep("c", 40)
@@ -10,23 +10,12 @@ local older <const> = string.rep("c", 40)
 local committed <const> = '{"commit":{"committer":{"date":"2026-12-19T23:59:59Z"}}}'
 local releases_path <const> = "/releases?per_page=100"
 
---- A client that answers each path below the repository from `answers`
---- (a 404 where none), and records each request as "METHOD path".
+--- A client that returns, for each path below the repository, what
+--- `answers` holds for it (a 404 where nothing), and each request as
+--- "METHOD path".
 local function fake(answers: {string:string}): GithubApi.Client, {string}
-  local calls: mut {string} = {}
-  return {
-    base = "https://api.test",
-    send = function(request: GithubApi.Request): GithubApi.Reply?, string
-      local path = request.url:sub(#base + 1)
-      calls[#calls + 1] = request.method .. " " .. path
-      local answer = answers[path]
-      if request.method ~= "GET" or answer == nil then
-        return { status = 404, headers = {}, body = '{"message":"Not Found"}' }, ""
-      end
-      return { status = 200, headers = {}, body = answer }, ""
-    end,
-    fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
-  }, calls
+  local made = GithubApiFake.of(answers, "repos/owner/repo")
+  return made.client, made.calls
 end
 
 --- A run of `sha` from `repo`, as the API answers `actions/runs/7`.

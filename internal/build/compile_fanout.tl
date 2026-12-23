@@ -73,7 +73,7 @@ end
 
 --- The most copies where the host does not say what memory it has
 --- available (neither /proc/meminfo nor the kernel answers): four of a
---- build's largest, 1.5 GB each, are 6 GB, which a host with 8 GB has.
+--- build's largest, 768 MB each, are 3 GB, which a host with 4 GB has.
 local unmeasured <const> = 4
 
 --- The memory the host says is available, in bytes, nil where it does not

@@ -93,10 +93,10 @@
 --- https.
 ---
 --- It prints no summary: its output is data for a pipe. Exits 0 when it
---- did what was asked; 1 when the releases could not be listed, none
---- matches, or one fails verification; 2 for a command line it refused;
---- 5 when a file of the release could not be fetched, or a file or its
---- output could not be written.
+--- did what was asked; 1 when none matches, or one fails verification; 2
+--- for a command line it refused; 5 when the releases could not be
+--- listed, one could not be fetched, or a file or its output could not be
+--- written.
 ---
 --- The repository is cosmic-lua/cosmic, fixed: a fork's releases are
 --- not the ones the pin and bin/cosmic-bootstrap name.
@@ -343,9 +343,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       if name ~= "show" then typed[#typed + 1] = name end
     end
     table.sort(typed)
-    local near = Flags.nearest(stray, typed)
-    local meant = if #near > 0 then "; did you mean " .. table.concat(near, " or ") .. "?" else "" end
-    return refuse("no such command: " .. stray .. meant)
+    return refuse("no such command: " .. stray .. Flags.meant(stray, typed))
   end
   if #parsed.words ~= word_count then
     return refuse((if takes_file then "takes one file" else "takes no words" end) .. ", but was given " ..
@@ -354,7 +352,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local prefix = parsed.values["--commit"]
   if prefix ~= nil then
     if #prefix < 7 or #prefix > 40 or prefix:find("[^%x]") ~= nil then
-      return refuse("--commit wants 7 to 40 hex digits, not " .. prefix)
+      return refuse("--commit wants 7 to 40 hex digits, not " .. bare.shown(prefix))
     end
     prefix = prefix:lower()
   end
@@ -378,7 +376,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       if day ~= nil then ns = day + Clock.seconds(86400) - 1 end
     end
     if ns == nil then
-      return refuse("--until wants an RFC 3339 time or a date, not " .. until_text)
+      return refuse("--until wants an RFC 3339 time or a date, not " .. bare.shown(until_text))
     end
     until_ns = ns
   end
@@ -444,7 +442,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   --- followed. The API's response names the digests downloads are checked
   --- against, so its server is trusted by the minimal roots (and
   --- $SSL_CERT_FILE's), not every root the binary carries.
-  local function sending(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  local function sending(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local requested = to.requested
     if requested ~= nil then requested(url) end
     return Http.request(method, url, { ...how, timeout_ns = Http.FOREVER, script = scripted(),
@@ -521,7 +519,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       local refs_value, refs_why = Github.get(token, repo, refs_path, github)
       if refs_value == nil then return nil, {}, why_failed(assert(refs_why)) end
       local refs, refs_trouble = Shape.into(refs_value, REFS)
-      if refs == nil then return nil, {}, refs_path .. ": no list of refs: " .. refs_trouble end
+      if refs == nil then
+        return nil, {}, refs_path .. ": no list of refs: " .. tostring(refs_trouble)
+      end
       local by_commit: mut {string:mut {string}} = {}
       local order: mut {string} = {}
       for _, ref in ipairs(refs) do
@@ -576,7 +576,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       local value, why = Github.get(token, repo, path, github)
       if value == nil then return nil, why_failed(assert(why)) end
       local commits, shape_trouble = Shape.into(value, HISTORY)
-      if commits == nil then return nil, path .. ": no list of commits: " .. shape_trouble end
+      if commits == nil then
+        return nil, path .. ": no list of commits: " .. tostring(shape_trouble)
+      end
       for _, commit in ipairs(commits) do
         -- History that grew between two pages' requests repeats a commit.
         local commit_tags = tagged[commit.sha]
@@ -607,16 +609,18 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if listing then
     local count = assert(parsed.integers["-n"], "list's -n has a default")
     local found, why = matches(count)
-    if found == nil then return fail(why) end
+    if found == nil then return undone(why) end
     local shown: mut {verb.Release} = {}
     for _, r in ipairs(found) do
       if #shown == count then break end
       shown[#shown + 1] = r
     end
     if as_json then
-      if #shown == 0 then return written(to.out("[]\n")) end
-      local encoded = assert(Json.encode_any(shown, { layout = "expanded" }))
-      return written(to.out(encoded .. "\n"))
+      local rows: mut {string} = {}
+      for _, r in ipairs(shown) do
+        rows[#rows + 1] = assert(Json.encode_any(r)) .. "\n"
+      end
+      return written(to.out(table.concat(rows)))
     end
     local lines: mut {string} = {}
     for _, r in ipairs(shown) do
@@ -626,7 +630,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
 
   local found, why = matches(1)
-  if found == nil then return fail(why) end
+  if found == nil then return undone(why) end
   local release = found[1]
   if release == nil then
     local where = ""
@@ -638,12 +642,12 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local second = found[2]
   if prefix ~= nil and second ~= nil then
-    return fail("the commits of two releases start with " .. tostring(prefix) .. ", " .. release.commit ..
+    return undone("the commits of two releases start with " .. tostring(prefix) .. ", " .. release.commit ..
         " and " .. second.commit .. "; give more of it")
   end
 
   --- The release's file `name`, whole, or nil and a [`Miss`]: [`bare.undone`] when it could not be
-  --- fetched, [`bare.failed`] when it is larger than a release's own file can be.
+  --- fetched, or is larger than a release's own file can be.
   local function small(name: string): string?, Miss
     local url = assets_url .. release.tag .. "/" .. name
     local response, open_trouble = Http.open(url, opening())
@@ -658,7 +662,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     local _, _ = response:close()
     if body == nil then return nil, { code = bare.undone, why = url .. ": " .. tostring(over) } end
     if over then
-      return nil, { code = bare.failed, why = url .. ": more than " .. plural.count(max_small, "byte") }
+      return nil, { code = bare.undone, why = url .. ": more than " .. plural.count(max_small, "byte") }
     end
     return body, { code = bare.ok, why = "" }
   end
@@ -676,7 +680,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local source, decode_trouble = Shape.decode_into(source_text, SOURCE.spec)
   if source == nil then
-    return fail(release.tag .. ": source.json is no source record: " .. decode_trouble)
+    return fail(release.tag .. ": source.json is no source record: " .. tostring(decode_trouble))
   end
   if source.commit ~= release.commit then
     return fail(release.tag .. ": source.json names commit " .. source.commit)
@@ -751,7 +755,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     local _, _ = response:close()
     if body == nil then return undone(binary .. ": " .. tostring(over)) end
     if over then
-      return fail(binary .. ": more than " .. plural.count(max_binary, "byte"))
+      return undone(binary .. ": more than " .. plural.count(max_binary, "byte"))
     end
     local got = Hash.hex_sha256(body)
     if got ~= digest then
@@ -841,8 +845,8 @@ verb.spec = {
   bare = true,
   takes = "the criteria a release must meet",
   exits = "`release` prints the release, the list or the cached path and nothing after, and exits 0 when it " ..
-    "did what was asked, 1 when the releases could not be listed, none matches or one fails verification, 2 " ..
-    "for a command line it refused, 5 when a file of the release could not be fetched or a file or its output " ..
+    "did what was asked, 1 when no release matches or one fails verification, 2 " ..
+    "for a command line it refused, 5 when the releases could not be listed, one could not be fetched, or a file or its output " ..
     "could not be written.",
   passthrough = "every case reaches GitHub's API, so cmd/cosmic/release_test.tl holds it over a scripted transport",
 }

@@ -39,7 +39,7 @@ end
 
 local function test_a_mutant_turns_off_the_condition_alone()
   local sites = mutate.sites(SOURCE)
-  local text = mutate.mutant(SOURCE, sites[2]!)
+  local text = mutate.mutant(SOURCE, { sites[2]! })
   assert(text:find("\n  if (n < 0) and false then\n", 1, true) ~= nil, text)
   local _, changed = SOURCE:gsub("\n", "\n")
   local _, after = text:gsub("\n", "\n")
@@ -120,9 +120,15 @@ local function test_each_form_of_a_refusal_is_a_site()
   assert(table.concat(found, "; ") == "4 y == 2; 7 y == 3; 9 y == 4; 13 x == \"a\" or\n      x == \"b\"; 18 y == 5; 18 y == 6",
     table.concat(found, "; "))
   assert(sites[2]!.accepted == "race" and sites[1]!.accepted == nil)
-  local text = mutate.mutant(FORMS, sites[1]!)
+  -- The lines a run that takes the arm reaches: the body's, or the whole refusal's where they share a line.
+  local reached: mut {string} = {}
+  for i, site in ipairs(sites) do
+    reached[i] = tostring(site.first) .. "-" .. tostring(site.last)
+  end
+  assert(table.concat(reached, " ") == "5-5 7-7 10-10 16-16 18-18 18-18", table.concat(reached, " "))
+  local text = mutate.mutant(FORMS, { sites[1]! })
   assert(text:find("\n  elseif (y == 2) and false then\n", 1, true) ~= nil, text)
-  text = mutate.mutant(FORMS, sites[4]!)
+  text = mutate.mutant(FORMS, { sites[4]! })
   assert(text:find("if (x == \"a\" or\n      x == \"b\") and false -- the second\n  then\n", 1, true) ~= nil, text)
 end
 
@@ -149,10 +155,12 @@ local function test_a_finding_inside_a_long_string_is_not_marked()
   assert(mutate.marked(text, "m.tl", "m.tl: 1 error of nil_not_allowed in its bodies on line 1, marked 0; fix") == nil)
 end
 
---- A child run starts with no mark of the reboot that entered this process, and every other variable.
+--- A child run starts with no mark of the reboot that entered this process, is not told to stop at its first failure,
+--- and has every other variable.
 local function test_a_child_takes_no_reboot_mark()
-  local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = "/t", PATH = "/bin" })
-  assert(env["COSMIC_REBOOTED"] == nil and env["COSMIC_REBOOTED_TOOL"] == nil and env["PATH"] == "/bin")
+  local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = "/t", COSMIC_TEST_BAIL = "1", PATH = "/bin" })
+  assert(env["COSMIC_REBOOTED"] == nil and env["COSMIC_REBOOTED_TOOL"] == nil and env["COSMIC_TEST_BAIL"] == nil and env["PATH"] == "/bin")
+  assert(env["COSMIC_TEST_ON_CHECKED"] == "0", "a mutant would be judged on the checked core")
 end
 
 --- The tests are the modules whose imports reach the module, those that import it first, then those named like it; in
@@ -203,4 +211,72 @@ local function test_a_runs_failed_modules_are_read()
   end
   table.sort(names)
   assert(table.concat(names, ",") == "a.b_test,bad_test", table.concat(names, ","))
+end
+
+--- Several refusals are turned off in one text, one inside the condition of another too.
+local function test_a_mutant_turns_off_each_refusal_it_is_given()
+  local text = "if x then return nil end\nif y then return nil end\nif z then return nil end\n"
+  local sites = mutate.sites(text)
+  assert(mutate.mutant(text, { sites[3]!, sites[1]! }) == "if (x) and false then return nil end\n" ..
+      "if y then return nil end\nif (z) and false then return nil end\n")
+  assert(mutate.mutant(text, {}) == text)
+  local nested = "if f(function() if a then return nil end end) then return nil end\n"
+  assert(mutate.mutant(nested, mutate.sites(nested)) ==
+      "if (f(function() if (a) and false then return nil end end)) and false then return nil end\n")
+end
+
+--- The failed tests of a run, as selectors of the ones it was given; nil where it does not tell them all.
+local function test_a_runs_failed_tests_are_read()
+  local function told(tests: {string}, output: string, timed_out?: boolean): string
+    local failed = mutate.failed_tests(tests, { ok = false, timed_out = timed_out == true, output = output })
+    return if failed == nil then "unknown" else table.concat(failed, " ") end
+  end
+  local tests = { "a/b_test.tl", "c_test.tl:test_x", "c_test.tl:test_y", "d_test.tl:test_z", "doc/guides/x.md" }
+  assert(told(tests, "test: FAIL  a.b_test test_q: no\ntest: FAIL  a.b_test test_p: no: why\n" ..
+      "test: FAIL  c_test test_y: no\n") == "a/b_test.tl:test_p a/b_test.tl:test_q c_test.tl:test_y")
+  assert(told(tests, "test: FAIL  c_test: did not load\ntest: FAIL  doc.guides.x line 3: no\n") ==
+      "c_test.tl:test_x c_test.tl:test_y doc/guides/x.md")
+  assert(told(tests, "test: FAIL  12 more tests fail as these do\n") == "unknown")
+  assert(told(tests, "test: FAIL  c_test test_y: no\ntest: ERROR  /x: no\n") == "unknown")
+  assert(told(tests, "test: FAIL  c_test test_y: no\n", true) == "unknown")
+  assert(told(tests, "a.tl:1:2: (nil_not_allowed): refused\n") == "unknown")
+end
+
+--- What a mutant runs of the tests that failed: those it was to run, a file standing for its tests on either side.
+local function test_the_tests_two_choices_share()
+  local function both(tests: {string}, failed: {string}): string
+    return table.concat(mutate.both(tests, failed), " ")
+  end
+  assert(both({ "a_test.tl", "b_test.tl:test_x" }, { "a_test.tl:test_p", "b_test.tl:test_y" }) == "a_test.tl:test_p")
+  assert(both({ "b_test.tl:test_x", "c_test.tl" }, { "b_test.tl", "c_test.tl" }) == "c_test.tl b_test.tl:test_x")
+  assert(both({ "b_test.tl:test_x" }, { "b_test.tl:test_x" }) == "b_test.tl:test_x")
+  assert(both({ "b_test.tl:test_x" }, {}) == "")
+end
+
+--- An edit's place is told where the text holds it once, overlaps counted, and its mutant holds it as it is written.
+local function test_an_edit_is_made_where_its_text_is_once()
+  local text = "a = 1\nb = aa%1\n"
+  local site = assert(mutate.edited(text, { old = "aa%1", new = "%0" }))
+  assert(site.line == 2 and mutate.mutant(text, { site }) == "a = 1\nb = %0\n")
+  local over = assert(mutate.edited(text, { old = "1\nb", new = "" }))
+  assert(over.line == 1 and mutate.mutant(text, { over }) == "a =  = aa%1\n")
+  for old, times in pairs({ ["a"] = 3, ["zz"] = 0, [""] = 0 }) do
+    local none, why = mutate.edited(text, { old = old, new = "x" })
+    assert(none == nil and why:find("holds the text of --old " .. tostring(times) .. " times", 1, true) == 1, old .. why)
+  end
+  local _, overlapping = mutate.edited("xaaa", { old = "aa", new = "" })
+  assert(overlapping:find("2 times", 1, true) ~= nil, overlapping)
+end
+
+--- A mutant that does not parse is told so, whichever of the tool and the tests' build met it first; a tool that did
+--- not rebuild itself for another reason is an error.
+local function test_a_mutant_that_does_not_parse_is_not_compiled()
+  local site = assert(mutate.edited("x = 1\n", { old = "1", new = "=" }))
+  local finding = "cosmic: the tool is stale\nm.tl:1:5: expected an expression (expected_expression): write one\n"
+  for code, kind in pairs({ [3] = "not compiled", [4] = "not compiled", [5] = "error" }) do
+    local verdict = mutate.judged(site, { ok = false, timed_out = false, code = code, output = finding })
+    assert(verdict.kind == kind, tostring(code) .. " " .. verdict.kind)
+  end
+  local other = mutate.judged(site, { ok = false, timed_out = false, code = 3, output = "cosmic: no boot\n" })
+  assert(other.kind == "error", other.kind)
 end

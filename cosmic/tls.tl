@@ -187,29 +187,31 @@ local class Certs
 
   --- Obtains the pairs from the source now and serves them to every
   --- connection after, with `min_validity_ns` given to the source. True,
-  --- or false and why, the pairs before kept: a source that fails or
+  --- or nil and why, the pairs before kept: a source that fails or
   --- raises (what it raised is the why), or returns no pair, a pair whose certificate or key cannot be read,
   --- a key that is not its certificate's, or a leaf already expired or
   --- one that starts more than 5 minutes from now. The names a leaf holds are not checked here: a
   --- client is offered a pair by them, as [`cosmic.tls`] says.
-  function load(self, min_validity_ns?: integer): boolean, string
+  function load(self, min_validity_ns?: integer): (true) | (nil, Failure)
     local ran, obtained, why = pcall(self.source, min_validity_ns)
-    if not ran then return false, "tls: the source raised: " .. tostring(obtained) end
-    if obtained == nil then return false, why end
-    if #obtained == 0 then return false, "tls: the source answered no pair" end
-    if #obtained > 64 then return false, "tls: the source answered more than 64 pairs" end
+    if not ran then return nil, Failure.new("tls: the source raised: " .. tostring(obtained)) end
+    if obtained == nil then return nil, Failure.new(why) end
+    if #obtained == 0 then return nil, Failure.new("tls: the source answered no pair") end
+    if #obtained > 64 then
+      return nil, Failure.new("tls: the source answered more than 64 pairs")
+    end
     local leaves: mut {Leaf} = {}
     local now = self.now_ns()
     local due = math.maxinteger
     local life = math.maxinteger
     for i, pair in ipairs(obtained) do
       local leaf, bad = leaf_of(pair.cert)
-      if leaf == nil then return false, "tls: pair " .. tostring(i) .. ": " .. bad end
+      if leaf == nil then return nil, Failure.new("tls: pair " .. tostring(i) .. ": " .. bad) end
       if leaf.not_after_ns <= now then
-        return false, "tls: pair " .. tostring(i) .. "'s certificate has expired"
+        return nil, Failure.new("tls: pair " .. tostring(i) .. "'s certificate has expired")
       end
       if leaf.not_before_ns > now + NOT_BEFORE_LEEWAY_NS then
-        return false, "tls: pair " .. tostring(i) .. "'s certificate is not valid yet"
+        return nil, Failure.new("tls: pair " .. tostring(i) .. "'s certificate is not valid yet")
       end
       leaves[i] = leaf
       local span = math.max(leaf.not_after_ns - leaf.not_before_ns, 0)
@@ -221,14 +223,14 @@ local class Certs
     local clients = self.clients
     local config, refused = raw.config(obtained, self.alpn, clients and clients.ca,
       clients ~= nil and clients.required ~= false, self.classical)
-    if config == nil then return false, refused end
+    if config == nil then return nil, Failure.new(refused) end
     self.current = config
     self.held = leaves
     self.due_ns = due
     self.life_ns = life
     local lacking = self.lacking
     self.lacks = if lacking ~= nil then lacking() else nil end
-    return true, ""
+    return true
   end
 
   --- The leaves of the pairs served now, in the order the source gave
@@ -251,7 +253,7 @@ local class Certs
   end
 
   --- Internal: whether a server whose first load just failed tries
-  --- again. [`Net.serve`] reads it.
+  --- again.
   function tries_again(self): boolean
     local again = self.again
     return again ~= nil and again()
@@ -259,12 +261,11 @@ local class Certs
 
   --- Internal: loads the first pairs, trying again while `again` says
   --- to: after `retry_ns`, doubled after each failure, which goes to
-  --- `report`. `failed` is true where a load just failed so, to wait
-  --- before the first. True once loaded; false and why where a load
+  --- `report`. True once loaded; nil and why where a load
   --- fails for good, `stopping` says to stop, or a wait is cancelled. [`Net.serve`] runs it.
-  function begin(self, failed: boolean, report: function(trouble: string), stopping: function(): boolean): boolean, string
+  function begin(self, report: function(trouble: string), stopping: function(): boolean): (true) | (nil, Failure)
     local retry = self.retry_ns
-    local waits = failed
+    local waits = false
     while not stopping() do
       if waits then
         local waited, _ = Clock.sleep(retry)
@@ -272,12 +273,12 @@ local class Certs
         retry = math.min(retry * 2, RETRY_MOST_NS)
       end
       local loaded, why = self:load()
-      if loaded then return true, "" end
-      if stopping() or not self:tries_again() then return false, why end
-      report(why)
+      if loaded then return true end
+      if stopping() or not self:tries_again() then return nil, why end
+      report(tostring(why))
       waits = true
     end
-    return false, "tls: stopped before a certificate was loaded"
+    return nil, Failure.new("tls: stopped before a certificate was loaded")
   end
 
   --- Loads the pairs where none are, then renews them as they come due, until `stopping` says to stop
@@ -318,7 +319,7 @@ local class Certs
         if self.lacks ~= nil then
           -- A load that failed leaves what was lacking so: that is
           -- reported and waited on as the loop begins again.
-          if not ok then report(why) end
+          if not ok then report(tostring(why)) end
           stale = false
         elseif ok and self.due_ns > Clock.now_ns() then
           retry = self.retry_ns
@@ -327,7 +328,7 @@ local class Certs
           -- A source that returned leaves already due is tried again
           -- later too, so it is not asked again at once, without end.
           if not ok then
-            report(why)
+            report(tostring(why))
           elseif not stale then
             stale = true
             report("tls: the source answered certificates already due for renewal; serving them, and asking again")
@@ -484,19 +485,21 @@ local class Client
   --- or over memory where `fd` is false, asking for `server_name`; nil
   --- and why where none can be made.
   --- [`Net.Conn`]'s `start_tls` makes one.
-  function session(self, fd: integer | boolean, server_name?: string): raw_tls.Session?, string
+  function session(self, fd: integer | boolean, server_name?: string): (raw_tls.Session) | (nil, Failure)
     if self.verify and server_name == nil then
-      return nil, "tls: a client that verifies needs a server name to verify against"
+      return nil, Failure.new("tls: a client that verifies needs a server name to verify against")
     end
     if server_name ~= nil and (#server_name < 1 or #server_name > 255 or server_name:find("%z") ~= nil) then
-      return nil, "tls: a server name is 1 to 255 bytes, with no NUL"
+      return nil, Failure.new("tls: a server name is 1 to 255 bytes, with no NUL")
     end
     -- One that starts with a dot would verify against a certificate of
     -- any name under it.
     if server_name ~= nil and (server_name:sub(1, 1) == "." or server_name:find("..", 1, true) ~= nil) then
-      return nil, "tls: a server name has no empty label: it starts with no dot and holds no two together"
+      return nil, Failure.new("tls: a server name has no empty label: it starts with no dot and holds no two together")
     end
-    return raw.session(self.config, fd, server_name)
+    local made, why = raw.session(self.config, fd, server_name)
+    if made == nil then return nil, Failure.new(why) end
+    return made
   end
 
   --- Internal: `trouble`, a failed handshake's why, with what to do
@@ -514,18 +517,18 @@ local class Client
   end
 
   --- Internal: true where what a finished handshake settled holds to
-  --- the pins; false and why otherwise.
-  function accepts(self, info: Info): boolean, string
+  --- the pins; nil and why otherwise.
+  function accepts(self, info: Info): (true) | (nil, Failure)
     local pins = self.pins
-    if pins == nil then return true, "" end
+    if pins == nil then return true end
     local peer = info.peer
     if peer == nil then
-      return false, "tls: the server presented no certificate to hold to the pin"
+      return nil, Failure.new("tls: the server presented no certificate to hold to the pin")
     end
     if pins[peer.pin] ~= true then
-      return false, "tls: the server's key is none of the pinned ones: it is " .. peer.pin
+      return nil, Failure.new("tls: the server's key is none of the pinned ones: it is " .. peer.pin)
     end
-    return true, ""
+    return true
   end
 end
 

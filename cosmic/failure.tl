@@ -126,12 +126,12 @@ function Failure.system(errno: integer, path?: string, message?: string): Failur
 end
 
 --- A failure of `message` that a library returned with its own `code`,
---- and `extended_code` where it gives one: what [`cosmic.sqlite`]
---- returns. Its kind is `kind` where given: "cancelled" for a call a
---- caught signal stopped, "timeout" for one past its time limit; else
---- "library". Its errno is 0.
-function Failure.coded(message: string, code: integer, extended_code?: integer, kind?: Failure.Kind): Failure
-  return { kind = kind or "library", message = message, path = nil, errno = 0,
+--- and `extended_code` where it gives one, about `path` when one is
+--- given: what [`cosmic.sqlite`] returns. Its kind is `kind` where
+--- given: "cancelled" for a call a caught signal stopped, "timeout" for
+--- one past its time limit; else "library". Its errno is 0.
+function Failure.coded(message: string, code: integer, extended_code?: integer, kind?: Failure.Kind, path?: string): Failure
+  return { kind = kind or "library", message = message, path = path, errno = 0,
     line = nil, column = nil, code = code, extended_code = extended_code }
 end
 
@@ -177,6 +177,17 @@ end
 function Failure.within(why: Failure, context: string): Failure
   return { kind = why.kind, message = context .. ": " .. why.message, path = why.path, errno = why.errno,
     line = why.line, column = why.column, code = why.code, extended_code = why.extended_code }
+end
+
+--- `why`, about `path`: a new failure like it whose path is `path`, or
+--- `why` itself where it names a path already. For a call that knows
+--- which file it was at, of a failure from below that did not.
+---
+---     if not ok then return nil, Failure.about(why, path) end
+function Failure.about(why: Failure, path: string): Failure
+  if why.path ~= nil then return why end
+  return { kind = why.kind, message = why.message, path = path, errno = why.errno, line = why.line, column = why.column,
+    code = why.code, extended_code = why.extended_code }
 end
 
 --- The failure a wait's words name: kind "timeout" for "timed out"

@@ -10,13 +10,14 @@
 
 -- The project is built with the checker, which holds it to no ceiling: the Teal that [`cosmic.template`] writes is the new
 -- grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
-local Slots = require("cosmic.template.slots")
 local Htmx = require("cosmic.web.htmx")
 local GrammarMode = require("internal.build.grammar_mode")
 local Test = require("cosmic.test")
 local importer = require("internal.build.importer")
+local template_fixture = require("internal.build.template_fixture")
 local work = require("internal.build.work")
 
 -- Its builds word hints of the store's catalog and examples.
@@ -233,71 +234,39 @@ local function esc_attr(s: string): string
   return Html.raw_attr(Html.escape_attr(s))
 end
 
---- `value` as generated code's `require` answers it, which has no one type.
-local function untyped(value: any): any
-  return value
-end
-
--- TODO: once a `load` environment can hold a module and a function together without `any` (or a test can hand
--- `require` the real [`cosmic.html`] another way), [`load_module`] returns it typed and loses its `any_use`.
-
---- The module `path` of `lua`, loaded against the real [`cosmic.html`].
-local function load_module(lua: {string: string}, path: string): any
-  local loaded: mut {string: any} = {}
-  local function req(name: string): any
-    if name == "cosmic.html" then
-      return untyped(Html)
-    elseif name == "cosmic.template.slots" then
-      return untyped(Slots)
-    end
-    if loaded[name] == nil then
-      local source = assert(lua[name], "no module " .. name)
-      local env: mut {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding
-      env.require = req -- checked: map_field
-      local chunk = assert(load(source, "=" .. name, "t", env))
-      loaded[name] = chunk()
-    end
-    return loaded[name]
-  end
-  return req(path)
-end
-
---- What a compiled template exports.
+--- A loaded template, which takes the [`Page`] of these tests.
 local record Loaded
-  render: function(Page): any
+  --- What a text template renders.
+  text: function(page: Page): string
+  --- What an html template renders.
+  markup: function(page: Page): string
+end
+
+--- The module `page` of `lua`, loaded once: what it keeps from one render is seen in the next.
+local function loaded(lua: {string: string}): Loaded
+  local mod = template_fixture.load(lua, "page")
+  return {
+    text = function(page: Page): string return mod.text(page) end,
+    markup = function(page: Page): string return mod.markup(page) end,
+  }
+end
+
+--- What the module built from `template` renders for each page of `pages`: a string in `{{mode text}}`, else markup.
+local function renders(tmp: string, case: string, template: string, pages: {Page}): {string}
+  local lua, trouble = project(tmp, case, template)
+  assert(lua ~= nil, trouble)
+  local mod = loaded(lua)
+  local run = if template:find("{{mode text}}", 1, true) ~= nil then mod.text else mod.markup end
+  local outs: mut {string} = {}
+  for _, page in ipairs(pages) do
+    outs[#outs + 1] = run(page)
+  end
+  return outs
 end
 
 --- What `template` renders to for `page`.
 local function render(tmp: string, case: string, template: string, page: Page): string
-  local lua, trouble = project(tmp, case, template)
-  assert(lua ~= nil, trouble)
-  local mod = load_module(lua, "page")
-  assert(mod is Loaded, "page exports no render") -- checked: is_on_record
-  local out = mod.render(page)
-  if out is Html.SafeHtml then -- checked: is_on_record
-    return Html.raw(out)
-  end
-  assert(out is string, "render answered a " .. type(out))
-  return out
-end
-
---- What the module built from `template` renders for each page of `pages`.
-local function renders(tmp: string, case: string, template: string, pages: {Page}): {string}
-  local lua, trouble = project(tmp, case, template)
-  assert(lua ~= nil, trouble)
-  local mod = load_module(lua, "page")
-  assert(mod is Loaded, "page exports no render") -- checked: is_on_record
-  local outs: mut {string} = {}
-  for _, page in ipairs(pages) do
-    local out = mod.render(page)
-    if out is Html.SafeHtml then -- checked: is_on_record
-      outs[#outs + 1] = Html.raw(out)
-    else
-      assert(out is string, "render answered a " .. type(out))
-      outs[#outs + 1] = out
-    end
-  end
-  return outs
+  return Array.at(renders(tmp, case, template, { page }), 1)
 end
 
 --- What building `template` refuses with, which it must.
@@ -735,12 +704,9 @@ local function test_markup_from_another_template_goes_into_text_outside_svg_math
   local lua, trouble = build(tmp, "composed", { ["data.tl"] = DATA, ["inner.tmpl"] = TITLED,
     ["page.tmpl"] = HEAD .. "<p>{{. | inner.render}}</p><svg></svg><select></select>{{. | inner.render}}" })
   assert(lua ~= nil, trouble)
-  local mod = load_module(lua, "page")
-  assert(mod is Loaded, "page exports no render") -- checked: is_on_record
-  local made = mod.render({ title = "a\"b" })
-  assert(made is Html.SafeHtml, "render answered a " .. type(made)) -- checked: is_on_record
+  local made = loaded(lua).markup({ title = "a\"b" })
   local inner = '\n<title><img src=x onerror="a&quot;b"></title>'
-  assert(Html.raw(made) == "\n<p>" .. inner .. "</p><svg></svg><select></select>" .. inner, Html.raw(made))
+  assert(made == "\n<p>" .. inner .. "</p><svg></svg><select></select>" .. inner, made)
 end
 
 local function test_a_range_over_strings_and_a_with_over_an_optional_field(tmp: string)
@@ -805,16 +771,11 @@ local function test_a_block_that_adds_a_bare_attribute_renders_it_only_when_its_
       '<option {{if .flag}}selected {{end}}value="{{.cls}}">x</option><br{{if .flag}} hidden{{end}}/>\n' ..
       '<input{{if .flag}} required{{else}} readonly{{end}} name="b">')
   assert(lua ~= nil, trouble)
-  local mod = load_module(lua, "page")
-  assert(mod is Loaded, "page exports no render") -- checked: is_on_record
-  local on_made = mod.render({ flag = true, cls = "c\"" })
-  assert(on_made is Html.SafeHtml, "render answered a " .. type(on_made)) -- checked: is_on_record
-  local on = Html.raw(on_made)
+  local mod = loaded(lua)
+  local on = mod.markup({ flag = true, cls = "c\"" })
   assert(on == '\n<input type="checkbox" checked name="a"><input disabled>\n' ..
       '<option selected value="c&quot;">x</option><br hidden/>\n<input required name="b">', on)
-  local off_made = mod.render({ flag = false, cls = "c\"" })
-  assert(off_made is Html.SafeHtml, "render answered a " .. type(off_made)) -- checked: is_on_record
-  local off = Html.raw(off_made)
+  local off = mod.markup({ flag = false, cls = "c\"" })
   assert(off == '\n<input type="checkbox" name="a"><input>\n' ..
       '<option value="c&quot;">x</option><br/>\n<input readonly name="b">', off)
 end
@@ -847,30 +808,26 @@ local function test_a_range_runs_its_else_when_the_list_is_empty_and_reads_the_l
     ["page.tmpl"] = HEAD .. "<ul>{{range .list | counter.each}}<li>{{.}}</li>{{else}}<p>{{.title}}</p>{{end}}</ul>" ..
       "{{.title | counter.count}}" })
   assert(lua ~= nil, trouble)
-  local full = load_module(lua, "page")
-  assert(full is Loaded, "page exports no render") -- checked: is_on_record
-  local listed = full.render({ list = { "a", "<" }, title = "none" })
-  assert(listed is Html.SafeHtml and Html.raw(listed) == "\n<ul><li>a</li><li>&lt;</li></ul>1", tostring(listed)) -- checked: is_on_record
-  local empty = load_module(lua, "page")
-  assert(empty is Loaded, "page exports no render") -- checked: is_on_record
-  local none = empty.render({ list = {}, title = "<none>" })
-  assert(none is Html.SafeHtml and Html.raw(none) == "\n<ul><p>&lt;none&gt;</p></ul>1", tostring(none)) -- checked: is_on_record
+  -- Each page has a load of its own, so the counter starts at 0 for it.
+  local listed = loaded(lua).markup({ list = { "a", "<" }, title = "none" })
+  assert(listed == "\n<ul><li>a</li><li>&lt;</li></ul>1", listed)
+  local none = loaded(lua).markup({ list = {}, title = "<none>" })
+  assert(none == "\n<ul><p>&lt;none&gt;</p></ul>1", none)
 end
 
 local function test_a_range_else_reads_the_enclosing_dot(tmp: string)
   local lua, trouble = project(tmp, "else-dot", HEAD ..
       "{{range .items}}{{.name}};{{else}}{{range .list}}{{.}}{{else}}{{.title}}{{end}}{{end}}")
   assert(lua ~= nil, trouble)
-  local mod = load_module(lua, "page")
-  assert(mod is Loaded, "page exports no render") -- checked: is_on_record
+  local mod = loaded(lua)
   local rows: {Row} = {
     { page = { items = { { name = "a", n = 1 }, { name = "b", n = 2 } } }, want = "\na;b;" },
     { page = { items = {}, list = { "x", "y" } }, want = "\nxy" },
     { page = { items = {}, list = {}, title = "t<" }, want = "\nt&lt;" },
   }
   for _, case in ipairs(rows) do
-    local out = mod.render(case.page)
-    assert(out is Html.SafeHtml and Html.raw(out) == case.want, case.want) -- checked: is_on_record
+    local out = mod.markup(case.page)
+    assert(out == case.want, out)
   end
   local wrong = refused(tmp, "else-dot-wrong", HEAD .. "{{range .items}}{{.name}}\n{{else}}{{.name}}{{end}}")
   assert(wrong:find("page.tmpl:3:", 1, true) and wrong:find("name", 1, true), wrong)
@@ -958,10 +915,8 @@ local function test_a_range_with_bindings_reads_its_list_once(tmp: string)
       "{{range $i, $s := .list | counter.each}}{{$i}}{{$s}}{{end}}|" ..
       "{{with $.list | counter.some}}{{range $s := .}}{{$s}}{{end}}{{end}}|{{.title | counter.count}}" })
   assert(lua ~= nil, trouble)
-  local mod = load_module(lua, "page")
-  assert(mod is Loaded, "page exports no render") -- checked: is_on_record
-  local out = mod.render({ list = { "a", "b" }, title = "" })
-  assert(out == "1a2b|1a2b|ab|3", tostring(out))
+  local out = loaded(lua).text({ list = { "a", "b" }, title = "" })
+  assert(out == "1a2b|1a2b|ab|3", out)
 end
 
 --- Whatever the suite asks for, the new checker builds each form of a template, with no ceiling: ranges and `with`, a stage of

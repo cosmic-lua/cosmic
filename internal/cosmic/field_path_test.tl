@@ -13,6 +13,7 @@ local function test_a_key_that_is_no_identifier_is_quoted_as_json_quotes_it()
   assert(FieldPath.field("$", "a b") == '$["a b"]')
   assert(FieldPath.field("$", "1st") == '$["1st"]')
   assert(FieldPath.field("$", "") == '$[""]')
+  assert(FieldPath.field("$", "\u{9b}2J") == '$["\\u009b2J"]')
   assert(FieldPath.field("$", 'q"\\\n') == '$["q\\"\\\\\\u000a"]', FieldPath.field("$", 'q"\\\n'))
 end
 

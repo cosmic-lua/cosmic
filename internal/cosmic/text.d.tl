@@ -15,12 +15,15 @@ local record text
   -- adjacent ones as its first, a `+` and how many follow it (`5+3` is 5
   -- to 8), and one alone as itself; "" for an empty set.
   runs: function(set: {integer:boolean}): string
-  -- The set of the integers `text` spells as [`runs`] writes them, the
-  -- largest of them, and whether `text` is as `runs` would write that set:
-  -- ascending, no run that could be joined to the one before it, no `+0`
-  -- and no leading zero. Nil where `text` is empty or no such list, or a
-  -- run counts `longest` or more past its first.
-  line_set: function(text: string, longest: integer): (mut {integer:boolean}, integer, boolean) | (nil)
+  -- The largest line of `text`, a list of lines from 0 up as [`runs`] writes
+  -- a set of them, and how many lines it names. Nil where `text` is empty or
+  -- no such list, or names more than `most` lines.
+  runs_end: function(text: string, most: integer): integer?, integer?
+  -- Puts each line of `text`, a list [`runs_end`] took, in `set`. Where
+  -- `places` is given, a line past `base` is not itself put there but the one
+  -- `places` holds at the line less `base`. The first line `places` holds none
+  -- for, which are left out, or nil. An error where `text` is no such list.
+  add_runs: function(set: mut {integer:boolean}, text: string, base?: integer, places?: {integer}): integer?
   -- `text` with each line that holds a tab and ends with a newline
   -- rewritten after its first tab: each integer that opens a run there
   -- (digits, then optionally a `+` and any digits) spelled as its
@@ -90,6 +93,21 @@ local record text
   -- hex digits stays where `lenient`; else the answer is nil and the
   -- 1-based place of the first such `%`.
   url_unescape: function(text: string, lenient: boolean): string?, integer
+  -- The first pair of the query or form `text` at or after byte `at`, empty
+  -- pieces passed over: where to go on for the next, its name and its
+  -- value, a `+` in each read as a space and then its escapes as
+  -- [`url_unescape`] reads them. Nil and 0 where no pair is left; nil and
+  -- the 1-based place of a `%` it refuses.
+  query_pair: function(text: string, at: integer, lenient: boolean): (integer, string, string) | (nil, integer)
+  -- Where the parts of the absolute URL `text` meet, each from 1: the
+  -- first space or control byte (0 for none); the last byte of its scheme
+  -- (0, and nothing after it, where `text` does not start with a scheme
+  -- and `://`); the last byte of its authority; the byte after the
+  -- authority's first `@` (0 for none); the last byte of the run of
+  -- RFC 3986 reg-name bytes, escapes left out, that its host and port
+  -- start with; the last byte of its path; and its `#`, or one past its
+  -- end.
+  url_marks: function(text: string): integer, integer, integer, integer, integer, integer, integer
   -- Why [`unbase64`] refused a text: a length not a multiple of 4, one
   -- character over (unpadded), `=` out of place, a byte outside the
   -- alphabet, or nonzero bits in the last character.

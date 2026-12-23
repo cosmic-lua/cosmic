@@ -28,6 +28,7 @@ local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Template = require("cosmic.template")
 local Test = require("cosmic.test")
+local TemplateHtml5libFixture = require("internal.build.template_html5lib_fixture")
 
 Test.policy{ grants = { { path = "vendor/wpt-html-parsing/html/syntax/parsing/resources", letters = "r" } } }
 
@@ -65,12 +66,7 @@ local URL_ATTRS <const>: {string: boolean} = {
   profile = true, icon = true, lowsrc = true, dynsrc = true, classid = true, ["xlink:href"] = true,
 }
 
---- The attributes whose value a slot may never be in, by name: handlers,
---- and the ones that hold code or a list of URLs.
-local function is_code(attr: string): boolean
-  return attr:sub(1, 2) == "on" or attr == "style" or attr == "srcdoc" or attr == "srcset" or
-    attr == "imagesrcset" or attr == "ping"
-end
+local is_code = TemplateHtml5libFixture.is_code
 
 --- A case of a `.dat` file.
 local record Case
@@ -140,15 +136,7 @@ local function count(text: string, needle: string): integer
   end
 end
 
---- What a slot is, from the Teal the template compiles to.
-local function kind_of(out: string): string
-  for _, kind in ipairs({ "text", "rtext", "ftext", "attr", "url", "part" }) do
-    if out:find("parts[#parts + 1] = _" .. kind .. "(", 1, true) then
-      return kind
-    end
-  end
-  error("no slot in " .. out)
-end
+local kind_of = TemplateHtml5libFixture.kind_of
 
 --- The cuts of a text of `length` bytes to try: both ends and a few
 --- between, the same ones every run.

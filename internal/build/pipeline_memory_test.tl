@@ -131,9 +131,29 @@ local function test_a_build_that_kept_every_syntax_tree_is_over_the_budget()
 end
 
 local function test_a_build_that_resolves_a_record_in_each_module_holds_no_more_of_their_syntax()
-  -- The resolution reads the module in a build of its own: this build never meets the module before its text is replaced, so
-  -- the modules it requires are not lowered and read again, and kept, for each module that asks for a record.
+  -- The build lowers the module as it is written, then forgets it for the text resolved.
   local worst = held_while_compiling(false, true)
   assert(worst < BUDGET, ("the pipeline held %.0f KB after %d modules that resolve a record, over the budget of %d KB"):
       format(worst, MODULES, BUDGET))
+end
+
+local function test_a_compile_retires_each_module_it_requires_once_lowered_but_those_yet_to_be_written()
+  local entries: mut {{string}} = {}
+  local kinds: mut {string: string} = {}
+  for i = 0, 5 do
+    local file = ("m_%d.tl"):format(i)
+    entries[#entries + 1] = { file, text_of(i, false) }
+    kinds[file] = "module"
+  end
+  local pipeline = Pipeline.over(entries, kinds, options())
+  Test.raises(function() Pipeline.forget(pipeline) end, "are set before a compile")
+  pipeline.rest = { m_3 = true }
+  -- the first module compiled as well
+  assert(Pipeline.generate(module_of(5), pipeline))
+  local build = pipeline.build
+  assert(build:retired("m_1") and build:retired("m_2") and build:retired("m_4"))
+  assert(not build:retired("m_3"), "the caller has it yet to write")
+  Pipeline.forget(pipeline)
+  assert(not build:retired("m_3"))
+  assert(Pipeline.generate(module_of(3), pipeline))
 end

@@ -85,10 +85,13 @@ end
 --- standard library's. A module
 --- under `internal.cosmic`, a test module and an example module are
 --- never one, whatever database is read, as in [`Doc.index`], so a bare
---- name means what a user of a library means by it.
-function Search.modules_ending(db: Sqlite.Handle, query: string): {Entry}?, string
+--- name means what a user of a library means by it. A public source has no guide for those working on the tree
+--- ([`symbols.is_public_guide`]).
+function Search.modules_ending(db: Sqlite.Handle, public: boolean, query: string): {Entry}?, string
+  local guides = if public then " AND (d.module NOT GLOB 'doc.guides.*' OR " .. symbols.guide_module("d.module") ..
+      ")" else "" end
   local rows, trouble = db:rows(
-    "SELECT " .. columns .. " FROM docs d WHERE " .. symbols.module_ending_where("d") ..
+    "SELECT " .. columns .. " FROM docs d WHERE " .. symbols.module_ending_where("d") .. guides ..
       " ORDER BY d.module LIKE 'cosmic.%', d.module, d.id",
     { text(query) })
   if rows == nil then
@@ -287,12 +290,16 @@ local function spelled_as_code(word: string): string
   return "*`" .. word:lower() .. "[` ]*"
 end
 
+--- The SQL of the documentation of `d` a search ranks by: what a reader
+--- is shown, as `docs_fts` holds it, less its `@entry` lines.
+local SHOWN_TEXT <const> = link_text.untagged_sql("d.text")
+
 --- An SQL condition true when function `d` spells `?2` as code and `?3`
 --- (lowercase) is not one of its own parameters: documentation backticks its
 --- parameters (`path`, `name`) everywhere, so only a name that is not
 --- one says what the function stands in for.
 local STANDS_IN_SQL =
-  "(d.kind IN ('function', 'method') AND lower(d.text) GLOB ?2 AND NOT (d.signature GLOB '*(' || ?3 || '[?:]*' " ..
+  "(d.kind IN ('function', 'method') AND lower(" .. SHOWN_TEXT .. ") GLOB ?2 AND NOT (d.signature GLOB '*(' || ?3 || '[?:]*' " ..
   "OR d.signature GLOB '*, ' || ?3 || '[?:]*'))"
 
 --- Words a search never requires: they join the words that name
@@ -353,7 +360,7 @@ function Search.stand_ins(db: Sqlite.Handle, public: boolean,
                           name: string): {Entry}?, string
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE d.module <> 'cosmic.sys' " ..
-      "AND d.kind IN ('function', 'method') AND d.exported = 1 AND lower(d.text) GLOB ?1 AND " ..
+      "AND d.kind IN ('function', 'method') AND d.exported = 1 AND lower(" .. SHOWN_TEXT .. ") GLOB ?1 AND " ..
       symbols.shown_in(db, "d", public) .. " ORDER BY d.module, d.id LIMIT 20",
     { text(spelled_as_code(name)) })
   if rows == nil then
@@ -548,7 +555,7 @@ local function searched_docs(db: Sqlite.Handle, public: boolean,
     binds[#binds + 1] = like
     local at = "?" .. tostring(#binds)
     said = said .. "(d.symbol = '' AND (lower(d.module) LIKE " .. at ..
-      " OR lower(substr(d.text, 1, instr(d.text || char(10) || char(10), char(10) || char(10)) - 1)) LIKE " ..
+      " OR lower(substr(" .. SHOWN_TEXT .. ", 1, instr(" .. SHOWN_TEXT .. " || char(10) || char(10), char(10) || char(10)) - 1)) LIKE " ..
       at .. ")) DESC, "
   end
   local phrase = ""
@@ -558,7 +565,7 @@ local function searched_docs(db: Sqlite.Handle, public: boolean,
       typed[#typed + 1] = word:lower()
     end
     binds[#binds + 1] = text(table.concat(typed, " "))
-    phrase = "instr(replace(lower(d.text), char(10), ' '), ?" .. tostring(#binds) .. ") > 0 DESC, "
+    phrase = "instr(replace(lower(" .. SHOWN_TEXT .. "), char(10), ' '), ?" .. tostring(#binds) .. ") > 0 DESC, "
   end
   local rows, trouble = db:rows(
     "SELECT " .. columns .. ", d.id FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid " ..
@@ -628,6 +635,7 @@ local has_docs = Search.has_docs
 
 -- Doc.documented, its failure in words.
 function Search.documented_text(db: Sqlite.Handle): boolean?, string
+  Search.refuse_pure(db)
   return has_docs(db)
 end
 
@@ -877,8 +885,10 @@ function Search.shape(item: Entry): string
     return item.signature
   end
   if item.kind == "field" then
-    local rest = item.signature:match("^[%w_]+: function([<%(].*)$")
-    if rest ~= nil then return "function " .. item.source_symbol .. rest end
+    local optional, rest = item.signature:gsub("^mut ", ""):match("^[%w_]+(%??): function([<%(].*)$")
+    if optional ~= nil and rest ~= nil then
+      return "function " .. item.source_symbol .. optional .. rest
+    end
   end
   return item.kind .. " " .. item.source_symbol
 end

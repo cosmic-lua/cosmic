@@ -3,6 +3,7 @@
 --- says SQLite's code.
 
 local Sqlite = require("cosmic.sqlite")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 
 --- A prepared statement runs again and again, each run binding every
 --- parameter from its values and leaving none bound after; a run short
@@ -25,7 +26,7 @@ local function test_a_prepared_statement_binds_each_run_afresh()
   local rows = assert(totals:rows({ "you" }))
   assert(#rows == 1 and rows[1]:text(1) == "you")
   local q = assert(totals:query({ "me" }))
-  local row = assert(q:read())
+  local row = SqliteFixture.next_row(q)
   assert(row:integer(2) == 6)
   local _, _ = q:close()
   assert(assert(totals:one({ "you" })):integer(2) == 4)
@@ -40,10 +41,10 @@ local function test_a_statement_closed_under_its_query_lets_the_handle_close()
   local db = assert(Sqlite.memory())
   local statement = assert(db:prepare("SELECT 1 UNION ALL SELECT 2"))
   local q = assert(statement:query())
-  assert(assert(q:read()):integer(1) == 1)
+  assert(SqliteFixture.next_row(q):integer(1) == 1)
   statement:close()
   local after, why = q:read()
-  assert(after == nil and why ~= nil and why.code == Sqlite.MISUSE, tostring(why))
+  assert(after == nil and why.code == Sqlite.MISUSE, tostring(why))
   local _, _ = q:close()
   statement:close()
   assert(db:close())
@@ -59,7 +60,7 @@ local function test_a_statement_under_an_open_query_does_not_run()
     local statement = assert(db:prepare(sql))
     local values: {Sqlite.Param} = if statement:parameters() == 1 then { 1 } else {} end
     local q = assert(statement:query(values))
-    assert(assert(q:read()):integer(1) == 1)
+    assert(SqliteFixture.next_row(q):integer(1) == 1)
     local rows, busy = statement:rows(values)
     assert(rows == nil and busy.code == Sqlite.MISUSE, tostring(busy))
     local ran, again = statement:run(values)

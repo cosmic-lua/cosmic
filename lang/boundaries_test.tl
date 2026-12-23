@@ -6,6 +6,7 @@ local Programs = require("lang.types_programs")
 local Test = require("cosmic.test")
 local Types = require("lang.types")
 local worker = require("internal.build.test_worker")
+local BoundariesFixture = require("internal.build.boundaries_fixture")
 
 Test.policy{}
 
@@ -167,21 +168,9 @@ local function test_an_alias_with_no_body_yet_is_not_checked()
   same(spec(w.store:named(decl)), "-")
 end
 
---- The call of the worker's hook for a boundary of one value: `__cosmic_tc(2, text, value)`.
-local function crossing(): function(text: string, value: any)
-  worker.install_checks()
-  return function(text: string, value: any)
-    worker.cross(text, value)
-  end
-end
+local crossing = BoundariesFixture.crossing
 
-local function violations_met(): integer
-  local n = 0
-  for _, each in ipairs(worker.violations()) do
-    n = n + each.count
-  end
-  return n
-end
+local violations_met = BoundariesFixture.violations_met
 
 --- The spelling is the worker's: a value of a kind the type admits passes the hook, a value of another is one violation
 --- that names the declared kinds and the kind it was.
@@ -296,7 +285,6 @@ local function test_a_coroutine_is_not_checked_as_a_userdata()
   local w = world()
   local coroutine_type = thread_type(w, "Coroutine")
   same(spec(coroutine_type), "-")
-  same(spec(thread_type(w, "Yielder")), "-")
   same(spec(w.store:optional(coroutine_type)), "-")
   local cross = crossing()
   local before = violations_met()

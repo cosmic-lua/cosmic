@@ -5,6 +5,7 @@ local type Ast = require("lang.ast")
 local Codegen = require("lang.codegen")
 local CompileGrammar = require("internal.build.compile_grammar")
 local Compiled = require("internal.cosmic.compiled")
+local Ceilings = require("internal.build.ceilings")
 local Driver = require("internal.build.driver")
 local Hash = require("cosmic.hash")
 local Fixture = require("internal.build.syntax_typed_fixture")
@@ -319,13 +320,13 @@ local function test_lone_files_checked_in_one_build_are_each_answered_as_alone()
     { "f.tl", "local two = require(\"lone2\")\nreturn two\n" },
     { "g.tl", "local n: string = 1\nreturn n\n" },
   }
-  -- The stages by place, in one line.
+  -- The place, the code and the stage of each problem told, in one line.
   local function staged(made: Pipeline.Alone): string
     local keys: mut {string} = {}
-    for key, stage in pairs(made.stages) do
-      keys[#keys + 1] = key .. "=" .. stage
+    for _, line in ipairs(made.told) do
+      local p = line.problem
+      keys[#keys + 1] = if p ~= nil then p.stage .. ":" .. tostring(p.y) .. ":" .. tostring(p.x) .. ":" .. p.code else "-" end
     end
-    table.sort(keys)
     return table.concat(keys, " ")
   end
   local each = Pipeline.checked_alone_each(items, options())
@@ -578,27 +579,28 @@ local record Expected
   wanted: string
 end
 
-local DROPPED <const> = "m.tl:14: get: its error slot is dropped; bind both results, wrap it in assert(...), or return it whole"
+local DROPPED <const> = "get: its error slot is dropped (failure_dropped): bind both results, wrap it in assert(...), or return it whole"
 
 --- Programs the contract rules refuse, each refused by the compile with exactly these words.
 local REFUSALS <const>: {Refusal} = {
-  { program = "local v = get()\nuse(v)", says = DROPPED },
+  { program = "local v = get()\nuse(v)", says = "m.tl:14:11: " .. DROPPED },
   {
     program = "put()",
-    says = "m.tl:14: put: its failure is ignored; handle it, or discard both results on purpose: local _, _ = ...",
+    says = "m.tl:14:1: put: its failure is ignored (call_ignored): handle it, or discard both results on purpose: local _, _ = ...",
   },
-  { program = "use(get(), 1)", says = DROPPED },
+  { program = "use(get(), 1)", says = "m.tl:14:5: " .. DROPPED },
   {
     program = "local function f(): integer?, string\n  local v, err = get()\n  if v == nil then return 0, err end\n  return v, ''\nend\nuse(f)",
-    says = "m.tl:16: f: a failure answers nil beside its reason, never a value; a success's reason is \"\"",
+    says = "m.tl:16:20: f: a failure answers nil beside its reason, never a value (failure_with_value): return nil beside the " ..
+      "reason; a success's reason is \"\"",
   },
   {
     program = "local function f(): string?, integer\n  return nil, 127\nend\nuse(f)",
-    says = "m.tl:14: f: a failure's reason is exactly a string; this second result is not: declare it `string`, and " ..
+    says = "m.tl:14:1: f: a failure's reason is exactly a string; this second result is not (reason_not_string): declare it `string`, and " ..
       "return \"\" for it on success",
   },
-  { program = "if get() then use(1) end", says = DROPPED },
-  { program = "use((get()))", says = DROPPED },
+  { program = "if get() then use(1) end", says = "m.tl:14:4: " .. DROPPED },
+  { program = "use((get()))", says = "m.tl:14:6: " .. DROPPED },
 }
 
 local function test_the_compile_refuses_what_the_contract_rules_refuse_with_their_words()
@@ -613,7 +615,7 @@ end
 local function test_a_module_the_checker_refuses_is_told_its_breaches_in_the_same_refusal()
   local got = compile_says("local n: integer = 'x'\nlocal v = get()\nuse(v, n)")
   assert(got:find("m.tl: the compiler refused it", 1, true) == 1 and got:find("(not_assignable)", 1, true) ~= nil, got)
-  assert(got:find("\nm.tl:15: get: its error slot is dropped; bind both results", 1, true) ~= nil, got)
+  assert(got:find("\nm.tl:15:11: get: its error slot is dropped (failure_dropped): bind both results", 1, true) ~= nil, got)
   -- A project's refusal holds them too.
   local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
   local source = table.concat({
@@ -623,7 +625,7 @@ local function test_a_module_the_checker_refuses_is_told_its_breaches_in_the_sam
   local made, why = Pipeline.generate(module_of("m", "m.tl", "module", source, {}),
     Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, project))
   assert(made == nil and why:find("in its bodies on line 7", 1, true) ~= nil and
-      why:find("m.tl:3: M.of: an exported function answers one result", 1, true) ~= nil, tostring(why))
+      why:find("m.tl:3:1: M.of: an exported function answers one result", 1, true) ~= nil, tostring(why))
 end
 
 --- A rule that read a place the checker gave no type would refuse code that keeps it: a reason handed to a function the
@@ -704,6 +706,79 @@ local function test_a_call_the_checker_could_not_type_is_held_by_its_untyped_mar
   assert(made == nil and why:find("1 error of call in its calls on line 2, marked 0", 1, true) ~= nil, tostring(why))
   local allowed, allowed_why = generated((source:gsub('sys.unlink%("x"%)', 'sys.unlink("x") -- untyped: call')))
   assert(allowed ~= nil, tostring(allowed_why))
+end
+
+--- What [`Pipeline.review`] returns tells an editor which lines are the checker's own problems and which only count them,
+--- so it reads neither back out of their words.
+local function test_a_review_gives_each_line_the_problem_or_the_count_it_tells()
+  local function shape_of(source: string, project?: Pipeline.Options): string
+    local pipeline = Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, project or options())
+    local out: mut {string} = {}
+    for _, line in ipairs(Pipeline.review(module_of("m", "m.tl", "module", source, {}), pipeline)) do
+      local p, count = line.problem, line.count
+      if p ~= nil then
+        assert(line.text:find("m.tl:" .. tostring(p.y) .. ":" .. tostring(p.x) .. ": " .. p.msg, 1, true) == 1, line.text)
+        out[#out + 1] = p.stage .. " " .. p.code .. " " .. tostring(p.y)
+      elseif count ~= nil then
+        assert(line.text == Ceilings.counted(count), line.text)
+        out[#out + 1] = tostring(count.count) .. " of " .. count.code .. " on " .. tostring(count.line)
+      else
+        out[#out + 1] = line.text
+      end
+    end
+    return table.concat(out, ", ")
+  end
+  local bad = shape_of("local a: integer = \"x\"\nlocal unused = 1\nreturn a -- checked: export_not_declared\n")
+  assert(bad == "checked not_assignable 1, 1 of not_assignable on 1, warning unused_variable 2", bad)
+  local broken = shape_of("local a = = 1\n")
+  assert(broken:find("^syntax [%l_]+ 1") ~= nil, broken)
+  local untyped = shape_of("local sys = require(\"cosmic.sys\") -- checked: unchecked_binding\n" ..
+      "local v = sys.unlink(\"x\")\nreturn v -- checked: export_not_declared\n")
+  assert(untyped == "build call 2, 1 of call on 2", untyped)
+  -- The build's own refusals: a breach of the discipline, and what a project may not say.
+  local breach = shape_of(Fixture.PRELUDE .. "local v = get()\nuse(v)\nuse(get, put, name, pair, complain, lead, maybe, sget, log)\n")
+  assert(breach == "build failure_dropped 14", breach)
+  local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
+  local refused = shape_of("local a = package\nlocal b: any = a\nreturn b\n", project)
+  assert(refused:find("build project_refusal 1", 1, true) ~= nil, refused)
+  assert(shape_of("local n: integer = 1\nreturn n\n") == "")
+end
+
+--- The module of a guide is written from the guide, so its lines are none of the guide's: each line that refuses it, a count of
+--- any stage among them, names the guide's own line, or says it is about what is written around the examples.
+local function test_a_guide_is_refused_at_the_guide_s_own_lines()
+  local source = table.concat({
+    "-- Generated by internal.build.doctest from doc/guides/g.md.",
+    "local helper: integer = \"x\"",
+    "local function test_g(tmp: string)",
+    "  local _ = tmp",
+    "  -- doc 40 5",
+    "  local a: integer = \"y\"",
+    "  local b = 1",
+    "  local b = 2",
+    "  print(a, b, helper, later)",
+    "  local later = 3",
+    "end",
+    "-- line test_g 39",
+    "test_g(\"\")", "" }, "\n")
+  local file = "doc/guides/g.md"
+  local pipeline = Pipeline.over({ { file, source, "doc.guides.g" } }, { [file] = "test" }, options())
+  local m: plans.Module = {
+    path = "doc.guides.g", file = file, kind = "test", source = source, source_hash = "", requires = {}, tests = { "test_g" },
+    has_top_level_return = false, generated = true, key = "", graph_key = "", lua = "", inputs = nil,
+  }
+  local made, why = Pipeline.generate(m, pipeline)
+  assert(made == nil, "a guide with errors is refused")
+  local helpers = " of the helpers internal/build/doctest/generate.tl adds,"
+  for _, want in ipairs({
+      ":42:7: variable `b` shadows the variable `b` declared at 41:7 ", ": 1 error of shadows in its scopes on line 42,",
+      ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line 2:25: `\"x\"` is `string`",
+      ": 1 error of not_assignable in its bodies on generated line 2" .. helpers,
+      ":40:20: `\"y\"` is `string`", ": 1 error of not_assignable in its bodies on line 40,", ":41:7: unused variable b", ":43:21: `later` is used before",
+  }) do
+    assert(why:find("\n" .. file .. want, 1, true) ~= nil, want .. "\nis not in\n" .. why)
+  end
+  assert(why:find("declared at 44:7", 1, true) ~= nil and why:find("(line 44)", 1, true) ~= nil, why)
 end
 
 local function test_a_standard_library_module_is_held_to_its_stub()
@@ -942,12 +1017,12 @@ local function test_into_answers_the_records_type_and_no_annotation_can_say_anot
       "  s: string",
       "end",
       'local S = Shape.record_of("R")',
-      "local got, err: " .. annotation .. "?, string = S:into({ n = 1 })",
+      "local got, err: " .. annotation .. "?, string? = S:into({ n = 1 })",
       'local other: Other = { s = "x" }',
       "local function show(a: R?, b: string, c: Other): string",
       "  return tostring(a) .. b .. c.s",
       "end",
-      "return show(got, err, other) -- " .. EXPORT,
+      "return show(got, tostring(err), other) -- " .. EXPORT,
       "",
     }, "\n")
   end
@@ -986,6 +1061,71 @@ local function test_a_program_refused_for_its_types_is_refused_with_the_checkers
     assert(why:find("^m.tl: the compiler refused it\nm.tl:%d+:%d+: .+ %([%w_]+%): ") ~= nil, why)
     assert(why:find(wanted, 1, true) ~= nil, "expected " .. wanted .. " in:\n" .. why)
   end
+end
+
+--- A finding after a call the build completes is told at its place in the file, not in the text with the call completed: an
+--- error, a warning, the place a message names, and the problem beside the line.
+local function test_a_finding_after_a_completed_call_is_told_at_the_files_column()
+  local head = "local Shape = require(\"cosmic.shape\")\nlocal record R\n  n: integer\nend\n"
+  local call = 'local spec = Shape.record_of("R") '
+  --- The refusal of `line` after the call, built as a module of a tree and checked lone.
+  local function refused(line: string, wanted: string, column: integer)
+    local source = head .. call .. line .. "\nreturn spec.name\n"
+    local place = "m.tl:5:" .. tostring(column) .. ": "
+    local made, why = generated(source)
+    assert(made == nil and why:find(place .. wanted, 1, true) ~= nil, place .. wanted .. "\n" .. why)
+    local lone = Pipeline.checked_alone("m.tl", source, options())
+    local told = table.concat(lone.lines, "\n")
+    assert(lone.code == nil and told:find(place .. wanted, 1, true) ~= nil, place .. wanted .. "\n" .. told)
+  end
+  local bad = 'local bad: integer = "x"'
+  refused(bad, "", #call + (bad:find('"x"', 1, true) or 0))
+  refused("local unused = 1", "", #call + #"local " + 1)
+  local lone = Pipeline.checked_alone("m.tl", head .. call .. bad .. "\nreturn spec.name\n", options())
+  local problem = assert(assert(lone.told[1]).problem)
+  assert(problem.y == 5 and problem.x == #call + (bad:find('"x"', 1, true) or 0) and problem.stage == "checked" and
+      problem.code == "not_assignable", assert(lone.told[1]).text)
+  local twice = "local a = 1 local a = 2 print(a)"
+  local at = "declared at 5:" .. tostring(#call + #"local " + 1)
+  local _, why = generated(head .. call .. twice .. "\nreturn spec.name\n")
+  assert(why:find(at, 1, true) ~= nil, at .. "\n" .. why)
+  -- The place of a type a message names in parentheses.
+  local nested = "local record Q record In end end local v: In? = nil print(v, Q)"
+  local home = "nested in `Q` (5:" .. tostring(#call + (nested:find("In end", 1, true) or 0)) .. ")"
+  local _, says = generated(head .. call .. nested .. "\nreturn spec.name\n")
+  assert(says:find(home, 1, true) ~= nil, home .. "\n" .. says)
+  -- What a project's refusal names.
+  local whole = "local p = package print(p)"
+  local source = head .. call .. whole .. "\nreturn spec.name\n"
+  local plain = options()
+  local made, refusal = Pipeline.generate(module_of("m", "m.tl", "module", source, {}),
+    Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" },
+      { globals = plain.globals, types = true, standard = plain.standard, project = true }))
+  local kept = "m.tl:5:" .. tostring(#call + #"local p = " + 1) .. ": `package` holds"
+  assert(made == nil and refusal:find(kept, 1, true) ~= nil, kept .. "\n" .. refusal)
+end
+
+--- Whether an error is in a body or in the `return` is judged in the text the tree was read from: a call completed before it
+--- on its line does not move it out of either.
+local function test_an_error_after_a_completed_call_is_in_the_body_or_the_return_it_is_in()
+  local head = "local Shape = require(\"cosmic.shape\")\nlocal record R\n  n: integer\nend\n"
+  local call = 'local spec = Shape.record_of("R") '
+  local got = compile_says(head .. call .. "local function f() nosuch() end\nlocal v = get()\nuse(v, f, spec)")
+  assert(got:find("m.tl: the compiler refused it", 1, true) == 1 and
+      got:find("\nm.tl:19:11: get: its error slot is dropped", 1, true) ~= nil, got)
+  --- Whether the interface of the module `source`, which is refused, stands.
+  local function stands(source: string): boolean
+    local built = Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, options())
+    local made, why = Pipeline.generate(module_of("m", "m.tl", "module", source, {}), built)
+    assert(made == nil and why:find("not_assignable", 1, true) ~= nil, why)
+    return built.standing["m"] == true
+  end
+  local bad = 'local n: integer = "x" '
+  assert(stands(head .. call .. "local r: R = { n = 1 } local function f() " .. bad .. "print(n, spec) end f() return r\n"),
+    "an error in a body leaves the interface")
+  assert(not stands(marked(head .. "local function f(r: R): R return r end\n" .. call ..
+      "print(spec) return f({ n = \"x\" })", EXPORT)),
+    "an error in the return is one of the interface")
 end
 
 --- The options of [`options`] with one more module of the library, `cosmic.box`, for a kept checker to lower once.
@@ -1077,21 +1217,20 @@ local function test_the_edits_of_an_implied_require_are_told_at_the_texts_places
         named = tostring(p[2]) .. ":" .. tostring(p[3])
       end
     end
-    local lines: mut {string} = {}
+    local told: mut {Driver.Told} = {}
     local edits: mut {Rewrite.Edit} = {}
-    local stages: mut {string: string} = {}
     for _, p in ipairs(places) do
       local offset, y, x = p[1]!, p[2]!, p[3]!
-      lines[#lines + 1] = "f.tl:" .. tostring(y) .. ":" .. tostring(x) .. ": `bad` is refused, declared at " .. named ..
-        "; rename it (declared at " .. named .. ")"
+      local msg = "`bad` is refused, declared at " .. named .. "; rename it (declared at " .. named .. ")"
+      told[#told + 1] = { text = "f.tl:" .. tostring(y) .. ":" .. tostring(x) .. ": " .. msg, file = "f.tl", problem = {
+        kind = "error", stage = "checked", code = "c", msg = msg, fix = "", y = y, x = x, offset = offset, length = 3, removed = false } }
       edits[#edits + 1] = { code = "c", y = y, x = x, offset = offset, length = 3, before = "", after = "" }
-      stages[tostring(y) .. ":" .. tostring(x) .. ":c"] = "checked"
     end
-    return { code = nil, lines = lines, stages = stages, edits = edits }
+    return Pipeline.refused(told, edits)
   end
   local function implied(text: string): Pipeline.Alone
-    local made: Pipeline.Alone = { code = nil, lines = { "f.tl:1:1: `Json` is not declared" }, stages = {},
-      implicit = { { "Json", "cosmic.json" } } }
+    local made = Pipeline.refused({ { text = "f.tl:1:1: `Json` is not declared", file = "f.tl" } }, nil,
+      { { "Json", "cosmic.json" } })
     return Pipeline.implied(made, "f.tl", text, check)
   end
   -- The second check's edits and messages, told at the text's places, are what a check of the text alone gives.
@@ -1106,16 +1245,12 @@ local function test_the_edits_of_an_implied_require_are_told_at_the_texts_places
       assert(e.offset == w.offset and e.y == w.y and e.x == w.x, text .. ": " .. tostring(e.offset) .. " " ..
           tostring(e.y) .. ":" .. tostring(e.x) .. ", where " .. tostring(w.offset) .. " " .. tostring(w.y) .. ":" .. tostring(w.x))
     end
-    -- The stages, keyed by place and code, are the text's too.
-    local count = 0
-    for key, stage in pairs(got.stages) do
-      count = count + 1
-      assert(by_itself.stages[key] == stage, text .. ": stage " .. key)
+    -- The problems beside the lines are at the text's places too.
+    for i, line in ipairs(by_itself.told) do
+      local w, p = assert(line.problem), assert(assert(got.told[i]).problem)
+      assert(p.offset == w.offset and p.y == w.y and p.x == w.x and p.msg == w.msg, text .. ": " .. p.msg .. " at " ..
+          tostring(p.y) .. ":" .. tostring(p.x))
     end
-    for _ in pairs(by_itself.stages) do
-      count = count - 1
-    end
-    assert(count == 0, text .. ": " .. tostring(count) .. " stages more than the text's")
     assert(#got.lines == #by_itself.lines, tostring(#got.lines))
     for i, line in ipairs(got.lines) do
       assert(line == by_itself.lines[i], line .. ", where " .. tostring(by_itself.lines[i]))

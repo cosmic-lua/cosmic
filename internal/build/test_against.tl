@@ -38,6 +38,8 @@ local results = require("internal.build.results")
 local tree = require("internal.build.tree")
 local sys = require("cosmic.sys")
 local LibraryNames = require("internal.cosmic.library_names")
+local Lexer = require("lang.lexer")
+local TestNames = require("internal.build.test_names")
 local log = logger.log
 
 local record test_against
@@ -110,8 +112,17 @@ local record Copy
   selectors: mut {string}
 end
 
+--- Whether the test file `text` has a bench: a `local function bench_*` that begins a line, and is no line of a string.
 local function has_bench(text: string): boolean
-  return text:find("\nlocal function bench_", 1, true) ~= nil or text:sub(1, 21) == "local function bench_"
+  if text:find("local function bench_", 1, true) == nil then return false end
+  local tokens = Lexer.lex(text, "").tokens
+  for i = 1, Lexer.count(tokens) - 2 do
+    if Lexer.text(tokens, i) == "local" and Lexer.x(tokens, i) == 1 and Lexer.text(tokens, i + 1) == "function" and
+        TestNames.is_bench(Lexer.text(tokens, i + 2)) then
+      return true
+    end
+  end
+  return false
 end
 
 --- Where a file of the checkout goes in the copy: cosmic/ is cosmic's own, so its files go to stdlib/.
@@ -319,7 +330,7 @@ local function report(ask: test_against.Ask, copy: Copy, old: Side, new: Side, r
   for _, name in ipairs(names) do
     width = math.max(width, #shown(copy, name))
   end
-  if not ask.json then print(Bench.compared_header(rounds, width)) end
+  if not ask.json then local _, _ = logger.out(Bench.compared_header(rounds, width) .. "\n") end
   for _, name in ipairs(names) do
     local old_samples, new_samples = old.samples[name], new.samples[name]
     local want = #assert(new_samples)
@@ -331,24 +342,80 @@ local function report(ask: test_against.Ask, copy: Copy, old: Side, new: Side, r
     local compared = Bench.compare(
       Bench.timing(label, old.sizes[name] or 1, old_samples, old.bytes[name]),
       Bench.timing(label, new.sizes[name] or 1, assert(new_samples), new.bytes[name]))
-    print(if ask.json then Bench.compared_record(compared, old.binary, new.binary)
-      else Bench.compared_line(compared, width) end)
+    local _, _ = logger.out((if ask.json then Bench.compared_record(compared, old.binary, new.binary)
+      else Bench.compared_line(compared, width) end) .. "\n")
+  end
+end
+
+--- The names of the benches one child's output says it timed.
+local function timed_in(output: string): {string: boolean}
+  local names: mut {string: boolean} = {}
+  for text in output:gmatch("[^\n]+") do
+    local row = if text:sub(1, 1) == "{" then Json.decode_object(text) else nil end
+    local name = if row ~= nil then Json.string_of(row["name"]) else nil end
+    if name ~= nil then names[name] = true end
+  end
+  return names
+end
+
+--- Raises where a side timed no bench, as where each lacks what its test file requires, or lacks one that another
+--- of `sides` timed, or where it timed none of a file with benches, or not a bench, that `ask` selects by name: `timed` holds each side's.
+local function refuse_untimed(ask: test_against.Ask, copy: Copy, sides: {Side}, timed: {{string: boolean}})
+  for i, s in ipairs(sides) do
+    local here = assert(timed[i])
+    if next(here) == nil then
+      local what = if #copy.selectors == 0 then "" else " of " .. table.concat(copy.selectors, ", ") end
+      -- A binary's side is a copy, gone by the time this is read.
+      local where = if #copy.order == 0 then " in " .. s.root else " with that cosmic" end
+      error("test: --against: the " .. s.label .. " cosmic " .. s.binary .. " timed no bench" .. what ..
+          "; `cosmic test --bench`" .. where .. " says why", 0)
+    end
+    local missing: mut {string} = {}
+    for _, there in ipairs(timed) do
+      for name in pairs(there) do
+        if here[name] == nil then missing[#missing + 1] = shown(copy, name) end
+      end
+    end
+    for _, selector in ipairs(ask.selectors) do
+      local found = selector:find("%.tl:bench_[%w_]*$") == nil
+      if found and selector:find("%.tl$") ~= nil then
+        -- A file with no bench, as a pattern of files may give, is no bench left out.
+        local text, _ = Fs.read(ask.root .. "/" .. selector)
+        found = text == nil or not has_bench(text)
+      end
+      for _, name in ipairs(missing) do
+        found = found or name == selector
+      end
+      for name in pairs(here) do
+        local whole = shown(copy, name)
+        found = found or whole == selector or whole:sub(1, #selector + 1) == selector .. ":"
+      end
+      if not found then missing[#missing + 1] = selector end
+    end
+    table.sort(missing)
+    if #missing > 0 then
+      error("test: --against: the " .. s.label .. " cosmic " .. s.binary .. " did not time " ..
+          table.concat(missing, ", ") .. "; name benches that both sides have and this host can run, as x_test.tl:bench_x", 0)
+    end
   end
 end
 
 --- Runs `rounds` rounds of a child of each of `sides`, alternating which goes first, after one untimed child of
 --- each, and keeps each bench's fastest batch of each child (of `timing.best_of`) as that side's sample of the
 --- round.
-local function run_rounds(copy: Copy, sides: {Side}, rounds: integer, timing: results.Timing, guard: Signal.Guard)
+local function run_rounds(ask: test_against.Ask, copy: Copy, sides: {Side}, rounds: integer, timing: results.Timing, guard: Signal.Guard)
   local words: mut {string} = { "--rounds", tostring(timing.best_of), "--target-ms", tostring(timing.target_ms) }
   for _, selector in ipairs(copy.selectors) do
     words[#words + 1] = selector
   end
-  -- One untimed child each builds its copy and warms the page cache, so a binary that cannot run fails first.
-  for _, s in ipairs(sides) do
+  -- One untimed child each builds its copy and warms the page cache, so a binary that cannot run fails first, and so
+  -- does a bench one side cannot time.
+  local timed: mut {{string: boolean}} = {}
+  for i, s in ipairs(sides) do
     stop_on_signal(guard)
-    child(s, words, FIRST_SECONDS, guard)
+    timed[i] = timed_in(child(s, words, FIRST_SECONDS, guard))
   end
+  refuse_untimed(ask, copy, sides, timed)
   local tty = Proc.is_tty(2)
   for round = 1, rounds do
     if tty then
@@ -373,7 +440,7 @@ end
 
 local function compare(ask: test_against.Ask, copy: Copy, old: Side, new: Side, guard: Signal.Guard)
   local rounds = ask.rounds or test_against.DEFAULT_ROUNDS
-  run_rounds(copy, { new, old }, rounds, compare_timing(ask), guard)
+  run_rounds(ask, copy, { new, old }, rounds, compare_timing(ask), guard)
   report(ask, copy, old, new, rounds)
 end
 
@@ -586,7 +653,7 @@ local function old_of(ask: test_against.Ask): Old
   end
   local standing, standing_trouble = tree.standing(ask.root, ask.built)
   if standing == nil then
-    return { commit = "", why = "--against: " .. standing_trouble, code = 1 }
+    return { commit = "", why = "--against: " .. standing_trouble, code = 5 }
   end
   if standing.own then
     return { commit = "", why = "--against " .. binary .. " is a binary, and in cosmic's own tree a copy of a " ..
@@ -721,7 +788,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   local dir, dir_trouble = paths.directory(ask.root)
   if dir == nil then
     log:complain("test: --against " .. id .. ": " .. dir_trouble)
-    return 1
+    return 5
   end
   local path = results.path(dir)
   local there, _ = Fs.status(path)
@@ -729,14 +796,14 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   local db, open_trouble = results.open(path)
   if db == nil then
     log:complain("test: --against " .. id .. ": " .. open_trouble)
-    return 1
+    return 5
   end
   local arms, arms_why = db:rows("SELECT name, binary, path FROM arms WHERE round = ?1 ORDER BY name",
     { { text = id } })
   if arms == nil then
     local _, _ = db:close()
     log:complain("test: --against " .. id .. ": results " .. path .. ": " .. tostring(arms_why))
-    return 1
+    return 5
   end
   if #arms == 0 then
     local _, _ = db:close()
@@ -780,7 +847,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   local _, _ = db:close()
   if samples == nil then
     log:complain("test: --against " .. id .. ": " .. tostring(samples_why))
-    return 1
+    return 5
   end
   -- The old side is shown as the round and arm it is, not as a binary that ran.
   local old: Side = { label = "old", binary = id .. ":" .. arm, argv = {}, env = {}, fds = {}, root = ask.root,
@@ -844,7 +911,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   local launched, launch_trouble = Proc.relaunch()
   if launched == nil then
     log:complain("test: --against: cannot start this cosmic again: " .. tostring(launch_trouble))
-    return 1
+    return 5
   end
   local named, _ = Proc.executable()
   local new = in_place("new", named or assert(launched.argv[1]), launched.argv, launched.env, launched.fds,
@@ -852,7 +919,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   local guard, guard_trouble = Signal.guard()
   if guard == nil then
     log:complain("test: --against: signal guard: " .. tostring(guard_trouble))
-    return 1
+    return 5
   end
   local missed = false
   local ok, err = pcall(function()
@@ -867,7 +934,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
       local seconds = FIRST_SECONDS + #benches * (rounds + 8) * timing.target_ms // 100
       take_all(new, child(new, words, seconds, guard))
     else
-      run_rounds(copy, { new }, rounds, timing, guard)
+      run_rounds(ask, copy, { new }, rounds, timing, guard)
     end
     -- Only the benches both sides timed, each over the samples both have. A bench left out above was said.
     local only_new: mut {string} = {}
@@ -958,12 +1025,13 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   end)
   if not ok then log:complain(tostring(err)) end
   local _, _ = guard:close()
-  if not ok or missed then return 1 end
+  if not ok then return 5 end
+  if missed then return 1 end
   return 0
 end
 
 --- Runs the compare `ask` asks for and returns the exit code: 0 when both sides timed every bench, 2 for a
---- command line it refuses, 1 when a side failed.
+--- command line it refuses, 1 when some bench of a stored round has no sample to compare, 5 when the compare could not run.
 function test_against.run(ask: test_against.Ask): integer
   -- A word shaped as a round's id is a round where the results store has one, else a commit or a binary.
   local stored = stored_round(ask.old)
@@ -1007,7 +1075,7 @@ function test_against.run(ask: test_against.Ask): integer
   local launched, launch_trouble = Proc.relaunch()
   if launched == nil then
     log:complain("test: --against: cannot start this cosmic again: " .. tostring(launch_trouble))
-    return 1
+    return 5
   end
   -- Named as this program names itself, not by the core the relaunch starts.
   local named, _ = Proc.executable()
@@ -1018,7 +1086,7 @@ function test_against.run(ask: test_against.Ask): integer
   local guard, guard_trouble = Signal.guard()
   if guard == nil then
     log:complain("test: --against: signal guard: " .. tostring(guard_trouble))
-    return 1
+    return 5
   end
   local held: Held = {}
   local ok, err = pcall(function()
@@ -1065,7 +1133,7 @@ function test_against.run(ask: test_against.Ask): integer
   end
   -- Delivers a signal caught meanwhile, which ends this process now that its copies are gone.
   local _, _ = guard:close()
-  if not ok then return 1 end
+  if not ok then return 5 end
   return 0
 end
 

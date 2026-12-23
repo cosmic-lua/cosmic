@@ -8,10 +8,11 @@
 ---
 --- Like `cosmic json` it prints no summary: its standard output is data
 --- (a listing, the paths written) for a pipe or a `$(...)`, and its exit
---- status says how it went: 0 done, 1 a member or an input path
---- that is not there, or files that `extract` or `create` would overwrite without
---- `--force`, 2 a command line, or an archive or input it cannot read
---- or will not unpack. Complaints go to standard error. Its spec's
+--- status says how it went: 0 done, 1 a member that is not in the
+--- archive, or files that `extract` or `create` would overwrite without
+--- `--force`, 2 a command line it refuses, 5 an archive, an input or an
+--- output it cannot use, a name `--json` cannot write, or an archive it will not unpack. Complaints go
+--- to standard error. Its spec's
 --- `bare = true` makes it one of the bare verbs (internal/build/bare.tl).
 
 local Archive = require("cosmic.archive")
@@ -158,13 +159,13 @@ local function with_archive(file: string, to: verb.Io, on_path: function(string)
                             on_stream: function(Stream.Reader): Outcome): Outcome
   if file ~= "-" then return on_path(file) end
   local source, why = to.stdin()
-  if source == nil then return fail(bare.refused, why) end
+  if source == nil then return fail(bare.undone, why) end
   local head, peek_why = peek(source, 4)
-  if head == nil then return fail(bare.refused, trouble_of(file, file, peek_why)) end
+  if head == nil then return fail(bare.undone, trouble_of(file, file, peek_why)) end
   local replay = Stream.prepend(head, source)
   if head ~= "PK\3\4" and head ~= "PK\5\6" then return on_stream(replay) end
   local dir, spool_why = spool(replay)
-  if dir == nil then return fail(bare.refused, spool_why) end
+  if dir == nil then return fail(bare.undone, spool_why) end
   local outcome = on_path(dir .. "/stdin")
   local _, _ = Fs.remove_tree(dir)
   return outcome
@@ -177,37 +178,38 @@ local function with_entries(file: string, to: verb.Io,
                             body: function({Archive.Entry}): Outcome): Outcome
   if file ~= "-" then
     local entries, why = Archive.list(file)
-    if entries == nil then return fail(bare.refused, trouble_of(file, file, tostring(why))) end
+    if entries == nil then return fail(bare.undone, trouble_of(file, file, tostring(why))) end
     return body(entries)
   end
   local source, why = to.stdin()
-  if source == nil then return fail(bare.refused, why) end
+  if source == nil then return fail(bare.undone, why) end
   local head, peek_why = peek(source, 4)
-  if head == nil then return fail(bare.refused, trouble_of(file, file, peek_why)) end
+  if head == nil then return fail(bare.undone, trouble_of(file, file, peek_why)) end
   local replay = Stream.prepend(head, source)
   if head == "PK\3\4" or head == "PK\5\6" then
     local dir, spool_why = spool(replay)
-    if dir == nil then return fail(bare.refused, spool_why) end
+    if dir == nil then return fail(bare.undone, spool_why) end
     local entries, list_why = Archive.list(dir .. "/stdin")
     local _, _ = Fs.remove_tree(dir)
     if entries == nil then
-      return fail(bare.refused, trouble_of(file, dir .. "/stdin", tostring(list_why)))
+      return fail(bare.undone, trouble_of(file, dir .. "/stdin", tostring(list_why)))
     end
     return body(entries)
   end
   local reader, open_why = Archive.open(replay)
-  if reader == nil then return fail(bare.refused, trouble_of(file, file, tostring(open_why))) end
+  if reader == nil then return fail(bare.undone, trouble_of(file, file, tostring(open_why))) end
   local entries, list_why = Archive.list(reader)
-  if entries == nil then return fail(bare.refused, trouble_of(file, file, tostring(list_why))) end
+  if entries == nil then return fail(bare.undone, trouble_of(file, file, tostring(list_why))) end
   return body(entries)
 end
 
 --- A name written as [`bare.escape`] does with `named`: a backslash, tab,
 --- newline or return as \\, \t, \n or \r and any other control byte as
 --- \xHH, so a name never breaks a line or a column (`cosmic sql` escapes a
---- cell the same way).
+--- cell the same way). A byte that is no UTF-8 and a character that hides or
+--- reorders text are \xHH too: the archive's maker chose the name.
 local function escaped(text: string): string
-  return bare.escape(text, { named = true })
+  return bare.escape(text, { named = true, strict_utf8 = true })
 end
 
 ------------------------------------------------------------------
@@ -218,18 +220,20 @@ local function list(file: string, as_json: boolean, to: verb.Io): Outcome
   return with_entries(file, to, function(entries: {Archive.Entry}): Outcome
     local text: string
     if as_json then
-      local rows: mut {Json.Value} = {}
+      local rows: mut {string} = {}
       for _, entry in ipairs(entries) do
         local row: mut {string: Json.Value} = {
           path = entry.path, type = entry.kind, size = entry.size,
           mode = string.format("%04o", entry.mode & 0xfff), mtime = entry.mtime,
         }
         if entry.linkpath ~= "" then row["linkpath"] = entry.linkpath end
-        rows[#rows + 1] = row
+        local encoded, encode_why = Json.encode(row)
+        if encoded == nil then
+          return fail(bare.undone, escaped(entry.path) .. ": " .. tostring(encode_why))
+        end
+        rows[#rows + 1] = encoded .. "\n"
       end
-      local encoded, encode_why = Json.encode(Json.array(rows), { layout = "expanded" })
-      if encoded == nil then return fail(bare.refused, tostring(encode_why)) end
-      text = encoded .. "\n"
+      text = table.concat(rows)
     else
       local lines: mut {string} = {}
       for _, entry in ipairs(entries) do
@@ -241,7 +245,7 @@ local function list(file: string, as_json: boolean, to: verb.Io): Outcome
       text = if #lines > 0 then (table.concat(lines, "\n") .. "\n") else "" end
     end
     local ok, out_why = to.out(text)
-    if not ok then return fail(bare.refused, bare.lost(out_why)) end
+    if not ok then return fail(bare.undone, bare.lost(out_why)) end
     return fail(bare.ok, "")
   end)
 end
@@ -319,7 +323,7 @@ local function print_written(written: {string}, to: verb.Io): Outcome
   end
   local text = if #lines > 0 then (table.concat(lines, "\n") .. "\n") else "" end
   local ok, out_why = to.out(text)
-  if not ok then return fail(bare.refused, bare.lost(out_why)) end
+  if not ok then return fail(bare.undone, bare.lost(out_why)) end
   return fail(bare.ok, "")
 end
 
@@ -361,65 +365,123 @@ end
 --- stage refused each of those already, as a direct extraction would
 --- ([`Archive.ExtractOptions`]' `resolve_in`): these are for a
 --- destination that changed since, in their own words.
---- `rel` is the directory of `tree` looked at, "" for the top.
+--- `rel` is the path in `tree` looked at, with all under it, "" for the top.
 --- Checked, then moved: a file that appears at a path between this look
 --- and [`apply_steps`]' rename of it is replaced without a refusal. That
 --- stays -- only another process racing the extraction reaches it, and
 --- holding the destination still would need a lock no reader honours.
 local function plan_move(tree: string, dest: string, force: boolean, rel: string,
                          steps: mut {Step}, why_of: function(string): string): Outcome?
-  local names, list_why = names_in(if rel == "" then tree else tree .. "/" .. rel end)
-  if names == nil then return fail(bare.refused, list_why) end
-  for _, name in ipairs(names) do
-    local child = if rel == "" then name else rel .. "/" .. name end
-    local staged, staged_why = sys.lstat(tree .. "/" .. child)
-    if staged == nil then return fail(bare.refused, tree .. "/" .. child .. ": " .. staged_why) end
-    local target = dest .. "/" .. child
+  local target = dest .. "/" .. rel
+  local staged_mtime, before = 0, 0
+  if rel ~= "" then
     local there, there_why, errno = sys.lstat(target)
     if there == nil then
-      if errno ~= sys.ENOENT then return fail(bare.refused, target .. ": " .. there_why) end
-      steps[#steps + 1] = { rel = child, replace = false, keep = false, mtime = 0, before = 0, backup = "" }
-    elseif staged.kind == "dir" then
-      if there.kind == "link" then
-        return fail(bare.refused, why_of("archive: refusing to write through a symlink: " .. child .. "/"))
-      elseif there.kind ~= "dir" then
-        return fail(bare.refused, why_of("archive: " .. target .. " is not a directory"))
-      end
-      local trouble = plan_move(tree, dest, force, child, steps, why_of)
-      if trouble ~= nil then return trouble end
-      steps[#steps + 1] = { rel = child, replace = false, keep = true, mtime = staged.mtime,
-        before = there.mtime, backup = "" }
-    elseif not force then
-      -- Decided already from the listing; a path that appeared since is
-      -- one more that would be overwritten.
-      return fail(bare.failed, "would overwrite 1 existing path under " .. dest .. " (" ..
-          child .. "); nothing written, use --force to replace")
-    elseif there.kind == "dir" then
-      return fail(bare.refused, why_of(if staged.kind == "link" then ("archive: " .. target .. " is a directory") else
-        (target .. ": Is a directory") end))
-    else
-      local special = if staged.kind == "file" then Fs.create_refusal(target) else nil end
-      if special ~= nil then return fail(bare.refused, why_of(tostring(special))) end
-      steps[#steps + 1] = { rel = child, replace = true, keep = false, mtime = 0, before = 0, backup = "" }
+      if errno ~= sys.ENOENT then return fail(bare.undone, target .. ": " .. there_why) end
+      steps[#steps + 1] = { rel = rel, replace = false, keep = false, mtime = 0, before = 0, backup = "" }
+      return nil
     end
+    local staged, staged_why = sys.lstat(tree .. "/" .. rel)
+    if staged == nil then return fail(bare.undone, tree .. "/" .. rel .. ": " .. staged_why) end
+    if staged.kind ~= "dir" then
+      if not force then
+        -- Decided already from the listing; a path that appeared since is
+        -- one more that would be overwritten.
+        return fail(bare.failed, "would overwrite 1 existing path under " .. dest .. " (" ..
+            rel .. "); nothing written, use --force to replace")
+      elseif there.kind == "dir" then
+        return fail(bare.undone, why_of(if staged.kind == "link" then ("archive: " .. target .. " is a directory") else
+          (target .. ": Is a directory") end))
+      end
+      local special = if staged.kind == "file" then Fs.create_refusal(target) else nil end
+      if special ~= nil then return fail(bare.undone, why_of(tostring(special))) end
+      steps[#steps + 1] = { rel = rel, replace = true, keep = false, mtime = 0, before = 0, backup = "" }
+      return nil
+    end
+    if there.kind == "link" then
+      return fail(bare.undone, why_of("archive: refusing to write through a symlink: " .. rel .. "/"))
+    elseif there.kind ~= "dir" then
+      return fail(bare.undone, why_of("archive: " .. target .. " is not a directory"))
+    end
+    staged_mtime, before = staged.mtime, there.mtime
+  end
+  local names, list_why = names_in(if rel == "" then tree else tree .. "/" .. rel end)
+  if names == nil then return fail(bare.undone, list_why) end
+  for _, name in ipairs(names) do
+    local trouble = plan_move(tree, dest, force, if rel == "" then name else rel .. "/" .. name end, steps, why_of)
+    if trouble ~= nil then return trouble end
+  end
+  if rel ~= "" then
+    steps[#steps + 1] = { rel = rel, replace = false, keep = true, mtime = staged_mtime, before = before, backup = "" }
   end
   return nil
 end
 
---- How a move ended: `why` is "" when it was done, else what failed;
+--- How a move ended: `outcome` holds a complaint when it failed, and
 --- `whole` is false when a failed move could not be entirely undone.
 local record Moved
-  why: string
+  outcome: Outcome
   whole: boolean
+end
+
+--- Takes what a failed move put in place at new paths (`moved`) out of
+--- `dest`: the paths of `written` at or under one of them, and their
+--- directories. A directory that also holds what another extraction put
+--- there stays, with that; an empty one goes, though another may count on
+--- it. Returns whether all else went.
+local function take_out(dest: string, moved: {string: boolean}, written: {string}): boolean
+  local ours: mut {string: boolean} = {}
+  for _, name in ipairs(written) do
+    -- `name` and the directories above it, up to the path that was moved.
+    local above: mut {string} = {}
+    local at: string? = name
+    while at ~= nil do
+      above[#above + 1] = at
+      if moved[at] == true then
+        for _, path in ipairs(above) do
+          ours[path] = true
+        end
+        break
+      end
+      at = at:match("^(.*)/")
+    end
+  end
+  local paths: mut {string} = {}
+  for path in pairs(ours) do
+    paths[#paths + 1] = path
+  end
+  -- What is in a directory goes before it.
+  table.sort(paths, function(a: string, b: string): boolean return a > b end)
+  local whole = true
+  for _, path in ipairs(paths) do
+    local full = dest .. "/" .. path
+    local st, _ = sys.lstat(full)
+    if st ~= nil and st.kind == "dir" then
+      local gone, _, errno = sys.rmdir(full)
+      whole = whole and (gone == true or errno == sys.ENOTEMPTY or errno == sys.EEXIST)
+    elseif st ~= nil then
+      local gone, _ = sys.unlink(full)
+      whole = whole and gone == true
+    end
+  end
+  return whole
 end
 
 --- Does `steps`, moving each staged path from `tree` to `dest`, an
 --- existing file or link it replaces going aside under `aside` first.
---- On a failure every step done is undone, in reverse.
-local function apply_steps(tree: string, dest: string, aside: string, steps: {Step}): Moved
+--- A directory that appeared at a target since it was planned, as from
+--- another extraction, is moved into: `plan` appends the steps for that
+--- path anew. On a failure every step done is undone: `written` names
+--- what was unpacked, for [`take_out`].
+local function apply_steps(tree: string, dest: string, aside: string, steps: mut {Step}, written: {string},
+                           plan: function(string, mut {Step}): Outcome?, why_of: function(string): string): Moved
   local done = 0
-  local trouble = ""
-  for slot, step in ipairs(steps) do
+  local trouble: Outcome?
+  -- False once a file put aside could not be put back: the caller then keeps the stage, which holds it.
+  local whole = true
+  while done < #steps do
+    local slot = done + 1
+    local step = assert(steps[slot], "a slot up to #steps holds a step")
     local from, target = tree .. "/" .. step.rel, dest .. "/" .. step.rel
     if step.keep then
       local _, _ = Fs.set_mtime(target, step.mtime)
@@ -429,51 +491,56 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: {St
         step.backup = aside .. "/" .. tostring(slot)
         local moved, why = Fs.rename(target, step.backup)
         if not moved then
-          trouble = tostring(why)
+          -- A rename names the staged path it moved from: read as `dest`'s.
+          trouble = fail(bare.undone, why_of(tostring(why)))
           break
         end
       end
       local moved, why = Fs.rename(from, target)
+      if not moved and not step.replace and (why.errno == sys.ENOTEMPTY or why.errno == sys.EEXIST) then
+        local anew: mut {Step} = {}
+        local refused = plan(step.rel, anew)
+        if refused ~= nil then
+          trouble = refused
+          break
+        end
+        table.remove(steps, slot)
+        for offset, added in ipairs(anew) do
+          table.insert(steps, done + offset, added)
+        end
+        continue
+      end
       if not moved then
-        trouble = tostring(why)
-        if step.replace then local _, _ = Fs.rename(step.backup, target) end
+        trouble = fail(bare.undone, why_of(tostring(why)))
+        if step.replace then
+          local restored, _ = Fs.rename(step.backup, target)
+          whole = restored == true
+        end
         break
       end
     end
     done = slot
   end
-  if trouble == "" then return { why = "", whole = true } end
-  local whole = true
-  for slot = done, 1, -1 do
+  if trouble == nil then return { outcome = fail(bare.ok, ""), whole = true } end
+  local moved: mut {string: boolean} = {}
+  for slot = 1, done do
     local step = assert(steps[slot], "a step was made for each slot done")
-    local target = dest .. "/" .. step.rel
-    if step.keep then
-      local _, _ = Fs.set_mtime(target, step.before)
-    else
-      local back, _ = Fs.rename(target, tree .. "/" .. step.rel)
-      if step.replace then
-        local restored, _ = Fs.rename(step.backup, target)
-        back = back and restored
-      end
-      whole = whole and back == true
+    if not step.keep and not step.replace then moved[step.rel] = true end
+  end
+  whole = take_out(dest, moved, written) and whole
+  for slot = 1, done do
+    local step = assert(steps[slot], "a step was made for each slot done")
+    if step.replace then
+      local restored, _ = Fs.rename(step.backup, dest .. "/" .. step.rel)
+      whole = whole and restored == true
     end
   end
-  return { why = trouble, whole = whole }
-end
-
---- The directories above `dir` that do not exist yet, deepest first.
-local function missing_above(dir: string): {string}
-  local out: mut {string} = {}
-  local at = dir
-  while true do
-    local present, _ = Fs.status(at)
-    if present == nil or present.is_dir then break end
-    out[#out + 1] = at
-    local up = Fs.dirname(at)
-    if up == at then break end
-    at = up
+  -- Last, since each path put back or taken out changes its directory's time.
+  for slot = 1, done do
+    local step = assert(steps[slot], "a step was made for each slot done")
+    if step.keep then local _, _ = Fs.set_mtime(dest .. "/" .. step.rel, step.before) end
   end
-  return out
+  return { outcome = trouble, whole = whole }
 end
 
 --- The caps `extract` passes to [`Archive.extract`]: `--max-bytes` and `--max-entry-bytes`, or its defaults
@@ -483,17 +550,31 @@ local record Limits
   max_entry_bytes?: integer
 end
 
+--- Makes the directory `dest` and says whether this process did: it did not
+--- where something is there, or where it cannot be made, which is for the
+--- caller to meet and say. The directories above it may be made even so:
+--- all of `n/.` is, as mkdir takes no name that ends in a dot.
+local function made_new(dest: string): boolean
+  local there, _, errno = sys.lstat(dest)
+  if there ~= nil or errno ~= sys.ENOENT then return false end
+  local parents, _ = Fs.mkdirs(Fs.dirname(dest))
+  if not parents then return false end
+  local made, _ = sys.mkdir(dest)
+  return made == true
+end
+
 --- An archive read once, as it arrives: unpacked into a staging
---- directory (inside `dest` when that exists, else beside it), with
---- every check `extract` makes of a file made as the members go by, and
---- moved into `dest` only when the stream has ended cleanly and every
---- check passed. A failure removes the staging directory and leaves
---- `dest` as it was, the directories above a `dest` it would have made
---- included.
+--- directory inside `dest`, with every check `extract` makes of a file
+--- made as the members go by, and moved into place only when the stream
+--- has ended cleanly and every check passed. A failure removes the
+--- staging directory, and `dest` too where [`made_new`] made it and
+--- nothing else is in it, and leaves what `dest` held as it was. The
+--- directories above a `dest` made here stay, since another extraction may
+--- be about to use them.
 ---
---- What stays non-atomic: the move is one rename per path (one for the
---- whole tree when `dest` does not exist, which is all or nothing), and
---- a move that fails partway is undone, but a process killed in the
+--- What stays non-atomic: the move is one rename per path, and
+--- a move that fails partway is undone (where that fails too, the staging
+--- directory stays, with the replaced files), but a process killed in the
 --- middle of one leaves the paths moved so far, and a staging directory
 --- named `.cosmic-extract-*` to remove. The kernel has no rename of many
 --- paths at once, and journalling the move would cost more than a kill
@@ -503,33 +584,36 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
                                 wanted: {string}, selected: function(string): boolean, limits: Limits,
                                 to: verb.Io): Outcome
   local reader, open_why = Archive.open(source)
-  if reader == nil then return fail(bare.refused, trouble_of(file, file, tostring(open_why))) end
+  if reader == nil then return fail(bare.undone, trouble_of(file, file, tostring(open_why))) end
   local inner: Archive.Reader = reader
 
-  local dest_exists = false
-  local is_dir_status, _ = Fs.status(dest)
-  local is_dir = is_dir_status ~= nil and is_dir_status.is_dir
-  if is_dir == true then dest_exists = true end
-  local made: {string} = {}
-  local parent = if dest_exists then dest else Fs.dirname(dest) end
-  if not dest_exists then made = missing_above(parent) end
+  local made = false
   local function undo_made()
-    for _, dir in ipairs(made) do
-      local _, _ = sys.rmdir(dir)
+    -- Refused, and rightly, where another extraction is using it.
+    if made then local _, _ = sys.rmdir(dest) end
+  end
+  local found_stage: string?
+  local tries = 0
+  while found_stage == nil do
+    tries = tries + 1
+    made = made_new(dest)
+    local dest_made, dest_why = Fs.mkdirs(dest)
+    if not dest_made then
+      local _, _ = inner:close()
+      return fail(bare.undone, trouble_of(file, file, tostring(dest_why)))
     end
+    local made_stage, stage_why, errno = sys.mkdtemp(dest .. "/.cosmic-extract-XXXXXX")
+    -- Gone again: the extraction that made it failed, and removed it. It
+    -- is made anew. The tries end, for a directory that is there and takes
+    -- nothing says ENOENT too (/proc, a working directory that was removed).
+    if made_stage == nil and (errno ~= sys.ENOENT or tries == 100) then
+      local _, _ = inner:close()
+      undo_made()
+      return fail(bare.undone, trouble_of(file, file, dest .. ": " .. stage_why))
+    end
+    found_stage = made_stage
   end
-  local parents_made, parents_why = Fs.mkdirs(parent)
-  if not parents_made then
-    local _, _ = inner:close()
-    return fail(bare.refused, trouble_of(file, file, tostring(parents_why)))
-  end
-  local made_stage, stage_why = sys.mkdtemp(parent .. "/.cosmic-extract-XXXXXX")
-  if made_stage == nil then
-    local _, _ = inner:close()
-    undo_made()
-    return fail(bare.refused, trouble_of(file, file, parent .. ": " .. stage_why))
-  end
-  local stage: string = made_stage
+  local stage: string = found_stage
   local tree = stage .. "/tree"
   local function give_up(outcome: Outcome): Outcome
     local _, _ = Fs.remove_tree(stage)
@@ -595,7 +679,7 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   local written, extract_why = Archive.extract(watched, tree, {
     links = "create",
     filter = selected,
-    resolve_in = if dest_exists then dest else nil end,
+    resolve_in = dest,
     max_bytes = limits.max_bytes,
     max_entry_bytes = limits.max_entry_bytes,
   })
@@ -605,7 +689,7 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   local _, _ = inner:close()
   local finish_why = reading.finish_why
   if finish_why ~= nil then
-    return give_up(fail(bare.refused, trouble_of(file, file, tostring(finish_why))))
+    return give_up(fail(bare.undone, trouble_of(file, file, tostring(finish_why))))
   end
   local missing: mut {string} = {}
   for slot, member in ipairs(wanted) do
@@ -615,30 +699,21 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
     return give_up(fail(bare.failed, named(file) .. ": no such member: " .. table.concat(missing, ", ")))
   end
   if clashes.count > 0 then return give_up(overwrite_refusal(dest, clashes)) end
-  if written == nil then return give_up(fail(bare.refused, why_of(tostring(extract_why)))) end
+  if written == nil then return give_up(fail(bare.undone, why_of(tostring(extract_why)))) end
 
-  if not dest_exists then
-    local moved, move_why = Fs.rename(tree, dest)
-    if not moved then
-      -- `dest` is a file or a directory that appeared since: say what
-      -- a direct extraction would have.
-      local made_dest, made_why = Fs.mkdirs(dest)
-      return give_up(fail(bare.refused, trouble_of(file, file, tostring(if made_dest then move_why else made_why end))))
-    end
-    local _, _ = Fs.remove_tree(stage)
-    return print_written(written, to)
-  end
   local steps: mut {Step} = {}
-  local trouble = plan_move(tree, dest, force, "", steps, why_of)
+  local function plan(rel: string, into: mut {Step}): Outcome?
+    return plan_move(tree, dest, force, rel, into, why_of)
+  end
+  local trouble = plan("", steps)
   if trouble ~= nil then return give_up(trouble) end
-  local moved = apply_steps(tree, dest, stage .. "/aside", steps)
-  if moved.why ~= "" then
+  local moved = apply_steps(tree, dest, stage .. "/aside", steps, written, plan, why_of)
+  if moved.outcome.why ~= "" then
     if not moved.whole then
-      return fail(bare.refused, why_of(moved.why .. "; the paths it had moved could not all be put back, " ..
-          "and are under " .. stage))
+      return fail(bare.undone, moved.outcome.why .. "; the move could not be entirely undone: " .. dest ..
+          " holds what is left of it, and " .. stage .. "/aside the replaced files that were not put back")
     end
-    -- A rename names the staged path it moved from: read as `dest`'s.
-    return give_up(fail(bare.refused, why_of(moved.why)))
+    return give_up(moved.outcome)
   end
   local _, _ = Fs.remove_tree(stage)
   return print_written(written, to)
@@ -662,10 +737,31 @@ local function extract(file: string, dest: string, force: boolean, members: {str
     return false
   end
   return with_archive(file, to, function(path: string): Outcome
+    -- A directory made here holds nothing to replace, so where no member
+    -- is named there is nothing to look for, and a compressed tar is
+    -- decompressed once. Opened first, so that a file that is no archive
+    -- makes no directory.
+    if #wanted == 0 then
+      local reader, open_why = Archive.open(path)
+      if reader == nil then return fail(bare.undone, trouble_of(file, path, tostring(open_why))) end
+      if made_new(dest) then
+        local written, new_why = Archive.extract(reader, dest, {
+          links = "create",
+          max_bytes = limits.max_bytes,
+          max_entry_bytes = limits.max_entry_bytes,
+        })
+        if written ~= nil then return print_written(written, to) end
+        -- Only a directory nothing was written in goes. Those made above
+        -- it stay, since another extraction may be about to use them.
+        local _, _ = sys.rmdir(dest)
+        return fail(bare.undone, trouble_of(file, path, tostring(new_why)))
+      end
+      local _, _ = reader:close()
+    end
     -- One look first, for what a walk that writes would find too late:
     -- a member that is not in the archive, and files it would replace.
     local entries, why = Archive.list(path)
-    if entries == nil then return fail(bare.refused, trouble_of(file, path, tostring(why))) end
+    if entries == nil then return fail(bare.undone, trouble_of(file, path, tostring(why))) end
     local missing: mut {string} = {}
     for _, member in ipairs(wanted) do
       local found = false
@@ -691,7 +787,7 @@ local function extract(file: string, dest: string, force: boolean, members: {str
     -- No rollback: [`Archive.extract`] streams entries out as it reads
     -- them, so a refusal partway (an escaping link, a path through a
     -- symlink, a corrupt body) leaves the entries before it written.
-    -- A file is read twice anyway (the look above, then this), and an
+    -- A file is read twice here (the look above, then this), and an
     -- archive that arrives as a stream is staged instead
     -- ([`extract_streamed`]); a file, which is the caller's own, keeps
     -- `tar -x`'s way of extracting into a directory that already holds
@@ -704,7 +800,7 @@ local function extract(file: string, dest: string, force: boolean, members: {str
       max_entry_bytes = limits.max_entry_bytes,
     })
     if written == nil then
-      return fail(bare.refused, trouble_of(file, path, tostring(extract_why)))
+      return fail(bare.undone, trouble_of(file, path, tostring(extract_why)))
     end
     return print_written(written, to)
   end, function(source: Stream.Reader): Outcome
@@ -731,15 +827,20 @@ end
 --- outcome when one cannot be archived.
 local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
   local by_name: mut {string:Item} = {}
+  local skip_name = if skip_file ~= nil then Fs.basename(skip_file):lower() else "" end
+  local skip_any = skip_name:find("[\x80-\xff]") ~= nil
   -- The paths given that were the output file itself, left out of the archive.
   local left_out: mut {string} = {}
   local function add(name: string, full: string): Outcome?
     local st, why = sys.lstat(full)
-    if st == nil then return fail(bare.failed, full .. ": " .. why) end
+    if st == nil then return fail(bare.undone, full .. ": " .. why) end
     local item: Item = { name = name, full = full, kind = st.kind, mode = st.mode & 0x1ff,
       mtime = st.mtime, size = st.size, target = "" }
     if st.kind == "file" then
-      if skip_file ~= nil then
+      -- Resolving costs some four system calls, so a path is resolved only where its last name can be the output's.
+      -- A file system may ignore the case and the Unicode form of a name: lower() settles the first for ASCII, and
+      -- where the output's name has other bytes every path is resolved.
+      if skip_file ~= nil and (skip_any or Fs.basename(full):lower() == skip_name) then
         local same, _ = Fs.absolute(full)
         if same == skip_file then
           left_out[#left_out + 1] = full
@@ -748,20 +849,16 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
       end
     elseif st.kind == "link" then
       local target, target_why = Fs.readlink(full)
-      if target == nil then return fail(bare.refused, tostring(target_why)) end
+      if target == nil then return fail(bare.undone, tostring(target_why)) end
       item.target = target
     elseif st.kind ~= "dir" then
-      return fail(bare.refused, full .. ": neither a file, a directory nor a symlink")
+      return fail(bare.undone, full .. ": neither a file, a directory nor a symlink")
     end
     by_name[name] = item
     return nil
   end
   for _, given in ipairs(paths) do
     local name = normal(given)
-    if given == "" or given:sub(1, 1) == "/" or has_dotdot(given) then
-      return nil, fail(bare.refused, given .. ": an absolute path or one with .. would extract outside its " ..
-          "directory; run from the directory it is under")
-    end
     -- `.` is the working directory itself: its contents, named from it.
     local root = name == ""
     if not root then
@@ -788,10 +885,10 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
         end
         return false
       end })
-      if listed == nil then return nil, fail(bare.refused, tostring(walk_why)) end
+      if listed == nil then return nil, fail(bare.undone, tostring(walk_why)) end
       local stray = odd[1]
       if stray ~= nil then
-        return nil, fail(bare.refused, given .. "/" .. stray .. ": neither a file, a directory nor a symlink")
+        return nil, fail(bare.undone, given .. "/" .. stray .. ": neither a file, a directory nor a symlink")
       end
       for _, relative in ipairs(listed) do
         seen[#seen + 1] = { relative = relative, kind = "file" }
@@ -809,7 +906,7 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
   table.sort(names)
   local own_output = left_out[1]
   if #names == 0 and own_output ~= nil then
-    return nil, fail(bare.refused, own_output .. ": the archive being written is the only path given, and it is left out of itself; " ..
+    return nil, fail(bare.undone, own_output .. ": the archive being written is the only path given, and it is left out of itself; " ..
         "name a file or directory to put in it")
   end
   local items: mut {Item} = {}
@@ -847,6 +944,16 @@ end
 local function create(out: string, paths: {string}, reproducible: boolean, force: boolean, to: verb.Io): Outcome
   local format, format_why = Archive.format_of(out)
   if format == nil then return fail(bare.refused, bare_message(tostring(format_why))) end
+  -- The words are checked before any file is looked at: what they name does not change how they are refused.
+  for _, given in ipairs(paths) do
+    if given == "" then
+      return fail(bare.refused, "create: an empty path; " .. Flags.usage(Verb, "cosmic archive", { "create" }))
+    end
+    if given:sub(1, 1) == "/" or has_dotdot(given) then
+      return fail(bare.refused, given .. ": an absolute path or one with .. would extract outside its " ..
+          "directory; run from the directory it is under")
+    end
+  end
   -- Looked for, then written: a file that appears between the two is replaced, as `extract`'s own look leaves it.
   local there, _ = sys.lstat(out)
   if there ~= nil and not force then
@@ -865,7 +972,7 @@ local function create(out: string, paths: {string}, reproducible: boolean, force
   -- Created only once the items are gathered: its temporary neighbor
   -- would otherwise be gathered with them.
   local writer, writer_why = Archive.create(out, { deterministic = reproducible })
-  if writer == nil then return fail(bare.refused, bare_message(tostring(writer_why))) end
+  if writer == nil then return fail(bare.undone, bare_message(tostring(writer_why))) end
   for _, item in ipairs(packed) do
     local ok, why = true, ""
     if item.kind == "dir" then
@@ -880,17 +987,17 @@ local function create(out: string, paths: {string}, reproducible: boolean, force
     end
     if not ok then
       local _, _ = writer:abort()
-      return fail(bare.refused, item.full .. ": " .. why)
+      return fail(bare.undone, item.full .. ": " .. why)
     end
   end
   local closed, close_why = writer:close()
-  if not closed then return fail(bare.refused, out .. ": " .. tostring(close_why)) end
+  if not closed then return fail(bare.undone, out .. ": " .. tostring(close_why)) end
   local lines: mut {string} = {}
   for _, item in ipairs(packed) do
     lines[#lines + 1] = escaped(item.name)
   end
   local ok, out_why = to.out(if #lines > 0 then (table.concat(lines, "\n") .. "\n") else "" end)
-  if not ok then return fail(bare.refused, bare.lost(out_why)) end
+  if not ok then return fail(bare.undone, bare.lost(out_why)) end
   return fail(bare.ok, "")
 end
 
@@ -905,8 +1012,8 @@ local standard: verb.Io = {
 }
 
 --- Runs the subcommand Flags.dispatch read (`read`), reading and writing through `to`: returns the exit code: 0
---- done, 1 a member or input that is not there or files that would be overwritten, 2 a command line or an archive
---- it cannot read or unpack.
+--- done, 1 a member that is not there or files that would be overwritten, 2 a command line it refuses, 5 a name JSON cannot hold or a file it
+--- cannot read, pack, unpack or write.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("archive", to.err)
   local action = read.path[1] or ""
@@ -936,13 +1043,17 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     for slot = 2, #words do
       members[#members + 1] = words[slot]
     end
-    outcome = extract(archive_file, flags.values["-C"] or ".", flags.set["--force"] == true, members,
+    local into = flags.values["-C"]
+    -- An empty directory (`-C "$unset"`) would put each member under `/`.
+    if into == "" then return refuse("-C: an empty directory name") end
+    outcome = extract(archive_file, into or ".", flags.set["--force"] == true, members,
       { max_bytes = flags.integers["--max-bytes"], max_entry_bytes = flags.integers["--max-entry-bytes"] }, to)
   else
     local output = words[1]
     if #words < 2 or output == nil then
       return refuse("give an output file and at least one path")
     end
+    if output == "" then return refuse(bare.empty_file) end
     local paths: mut {string} = {}
     for slot = 2, #words do
       paths[#paths + 1] = words[slot]
@@ -974,7 +1085,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "a subcommand and its paths",
-  exits = "`archive` prints its listing or the paths it wrote, and exits 0, 1 or 2 as `json` does for those codes.",
+  exits = "`archive` prints its listing or the paths it wrote, and exits 0 when done, 1 for a member that is not there or files it would overwrite, 2 for a command line it refused, 5 for a file it could not read, pack or write, a name JSON cannot hold, or an archive it refused to unpack.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/archive_test.tl)",
 }
 

@@ -1,3 +1,4 @@
+/* The bindings of cosmic.protobuf: its messages and its writer. */
 #include "protobuf.h"
 
 #include <inttypes.h>

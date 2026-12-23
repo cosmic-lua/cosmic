@@ -32,6 +32,12 @@ local exempt: {string: string} = {
 }
 
 local parsing: {string: string} = {
+  ["internal/build/lsp/source.tl:source.refusal.reported"] =
+    "`src.refusing` says the text is the derive's own refusal, never the host's: the find asks which one it is, by the " ..
+    "text the same function gives here",
+  ["internal/cosmic/relay_route.tl:told_of"] =
+    "a dial's failure (cosmic.net's, a node's, another proxy's) keeps its cause in words alone, and the relay is told only " ..
+    "which of four it is",
   ["test/terminal/pty.tl:assert_terminal_refusal"] =
     "the CI terminal fixture checks the public rejection diagnostic, not a recovery decision",
 }
@@ -51,10 +57,6 @@ local casts: {string: string} = {
     "a stored row is a record with an array part for its slots, and the pinned release's grammar " ..
     "has no record with an array part that also implements Sqlite.Row",
 
-  ["internal/build/confine.tl:policy_kind"] =
-    "a record read raw, as the core reads it, so no metamethod answers for a field",
-  ["internal/build/confine.tl:plain_sandbox"] =
-    "a record read raw, as the core reads it, so no metamethod answers for a field",
   ["cosmic/shape.tl:trust"] =
     "the one cast from any, to the `{A}` of a list, of a dense table of what the element spec checked, " ..
     "which Json.with_holes has just marked a JSON array",

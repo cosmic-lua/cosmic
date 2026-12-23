@@ -916,6 +916,21 @@ local function pair(): (true, integer) | (false, string)
   end
   return false, "err"
 end
+local function late(): (string, true, integer) | (string, false, string)
+  if tick() % 3 ~= 0 then
+    return "won", true, tick()
+  end
+  return "lost", false, "err"
+end
+local function three(): (integer, nil, string) | (nil, string, integer) | (nil, nil, string)
+  local n = tick() % 3
+  if n == 0 then
+    return 5, nil, "a"
+  elseif n == 1 then
+    return nil, "bb", 7
+  end
+  return nil, nil, "ccc"
+end
 local function mixed(): integer | string
   if tick() % 5 < 2 then
     return 4
@@ -1041,12 +1056,12 @@ local function gen_shape(g: Gen)
     local after = Fuzz.pick(g.src, { "", "x = maybe()", "x = nil" })
     line("local function " .. n .. "()")
     line("  local x: integer? = maybe()")
-    line("  local step = coroutine.wrap(function(y: Yielder<nil, nil>)")
+    line("  local step = coroutine.wrap(function()")
     line("    if x ~= nil then")
-    line("      y:yield(nil)")
+    line("      coroutine.yield()")
     line("      print(x + 1)")
     line("    else")
-    line("      y:yield(nil)")
+    line("      coroutine.yield()")
     line("    end")
     line("  end)")
     line("  step()")
@@ -1081,10 +1096,15 @@ local function gen_shape(g: Gen)
     line("end")
     line("print(" .. n .. "())")
   elseif k == 10 then
-    -- The locals of a call that returns `(true, integer) | (false, string)`: a test of the first narrows the second, until
-    -- either is assigned, in a branch, a loop or a function.
+    -- The locals of a call that returns `(true, integer) | (false, string)`, perhaps after a value that tells nothing: a test
+    -- of the flag narrows the value after it, until either is assigned, in a branch, a loop or a function.
     line("local function " .. n .. "(): integer")
-    line("  local ok, r = pair()")
+    -- The lists may be told apart past their first value.
+    local function called(flag: string, value: string)
+      line("  local " .. (if g.src:int(0, 2) == 0 then "_, " .. flag .. ", " .. value .. " = late()" else
+        flag .. ", " .. value .. " = pair()" end))
+    end
+    called("ok", "r")
     line("  local total = 0")
     local first, second = "ok", "r"
     local tied = true
@@ -1099,7 +1119,7 @@ local function gen_shape(g: Gen)
       return tied or g.src:int(0, 2) == 0
     end
     for _ = 1, g.src:int(2, 6) do
-      local step = g.src:int(0, 9)
+      local step = g.src:int(0, 10)
       if step == 0 and reads() then
         line("  if " .. first .. " then total = total + " .. second .. " end")
       elseif step == 1 and reads() then
@@ -1134,8 +1154,25 @@ local function gen_shape(g: Gen)
             second .. " end")
       elseif step == 9 then
         first, second = fresh(g, "ok"), fresh(g, "r")
-        line("  local " .. first .. ", " .. second .. " = pair()")
+        called(first, second)
         tied = true
+      elseif step == 10 then
+        -- The tests that leave one of three lists, told apart by no one value, and a read of it. Another read is drawn now
+        -- and then, which the checker should refuse.
+        line("  do")
+        line("    local v, why, k = three()")
+        local tests, uses = Fuzz.pick(g.src, { "v", "v ~= nil", "not (v == nil)" }), { "v", "#k" }
+        local list = g.src:int(0, 2)
+        if list == 1 then
+          tests, uses = Fuzz.pick(g.src, { "why", "why ~= nil", "v == nil and why ~= nil" }), { "#why", "k" }
+        elseif list == 2 then
+          tests, uses = Fuzz.pick(g.src, { "v == nil and why == nil", "why == nil and v == nil", "not v and not why" }), { "#k" }
+        end
+        line("    if " .. tests .. " then")
+        line("      total = total + " .. (if g.src:int(0, 5) == 0 then Fuzz.pick(g.src, { "v", "#why", "#k", "k" }) else
+          Fuzz.pick(g.src, uses) end))
+        line("    end")
+        line("  end")
       end
     end
     line("  return total")
@@ -1173,7 +1210,7 @@ end
 local SHAPE_CONSTRUCTS <const>: {Construct} = {
   { label = "enum", pattern = "is Color" }, { label = "type test", pattern = "type%(v%) == " }, { label = "class", pattern = "v is A" }, { label = "tag", pattern = "v.kind" }, { label = "table", pattern = "is table" },
   { label = "closure", pattern = "local g = function" }, { label = "coroutine", pattern = "coroutine.wrap" }, { label = "assignment", pattern = "o = " }, { label = "declaration", pattern = "v is string" },
-  { label = "assignment after closure", pattern = "  x = " }, { label = "pair", pattern = "ok, r = pair%(%)" },
+  { label = "assignment after closure", pattern = "  x = " }, { label = "pair", pattern = "ok, r = " },
 }
 
 local function check_shapes(source: string): boolean, string

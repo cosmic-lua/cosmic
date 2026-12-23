@@ -11,6 +11,7 @@ local Cipher = require("cosmic.cipher")
 local Codec = require("cosmic.codec")
 local Key = require("cosmic.key")
 local Test = require("cosmic.test")
+local CryptoFixture = require("internal.build.crypto_fixture")
 
 Test.policy{ cpu_features = true }
 
@@ -18,22 +19,9 @@ local function unhex(hex: string): string
   return (assert(Codec.unhex(hex)))
 end
 
---- `n` bytes counting up from `start`, wrapping at 256: the inputs the
---- Go generator used, and libsodium's XChaCha20-Poly1305 key.
-local function seq(n: integer, start: integer): string
-  local bytes: mut {string} = {}
-  for i = 0, n - 1 do
-    bytes[#bytes + 1] = string.char((start + i) % 256)
-  end
-  return table.concat(bytes)
-end
+local seq = CryptoFixture.counting
 
---- `s` with bit `bit` (0 is the lowest bit of the first byte) inverted.
-local function flipped(s: string, bit: integer): string
-  local at = bit // 8 + 1
-  local byte = assert(s:byte(at))
-  return s:sub(1, at - 1) .. string.char(byte ~ (1 << (bit % 8))) .. s:sub(at + 1)
-end
+local flipped = CryptoFixture.flipped
 
 local nonce = seq(24, 0xa0)
 

@@ -43,6 +43,7 @@ local Sqlite = require("cosmic.sqlite")
 local build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
 local String = require("cosmic.string")
+local Url = require("cosmic.url")
 local bind = require("internal.build.bind")
 local plural = require("internal.build.plural")
 
@@ -400,6 +401,31 @@ local function patches_in(row: bom.Row): Patches?, string
   return { patched = patched, modified = modified }, ""
 end
 
+--- One object per component, for `cosmic bom --json`: its name, kind, version, license and url, the digests of what was
+--- fetched, the paths of cosmic's patches to it (`patched`) and of the tree's files that descend from it (`modified`).
+function bom.objects(rows: {bom.Row}): {{string: Json.Value}}?, string
+  local objects: mut {{string: Json.Value}} = {}
+  for _, row in ipairs(rows) do
+    local listed: Patches? = { patched = {}, modified = {} }
+    local trouble = ""
+    if row.patches ~= "" then listed, trouble = patches_in(row) end
+    if listed == nil then return nil, trouble end
+    local function paths_of(written: {string}): Json.Value
+      local found: mut {Json.Value} = {}
+      for _, entry in ipairs(written) do
+        local path = assert(entry:match("^(%S+)"), "patches_in refused a line naming no path")
+        found[#found + 1] = String.as_utf8(path)
+      end
+      return Json.array(found)
+    end
+    objects[#objects + 1] = { name = String.as_utf8(row.name), kind = String.as_utf8(row.kind),
+      version = String.as_utf8(row.version), license = String.as_utf8(row.license), url = String.as_utf8(row.url),
+      sha256 = String.as_utf8(row.sha256), sha3_256 = String.as_utf8(row.sha3_256),
+      patched = paths_of(listed.patched), modified = paths_of(listed.modified) }
+  end
+  return objects, ""
+end
+
 --- One line per component: name, version, license, and whether cosmic
 --- patches it or carries a modified descendant of it -- or, for data upstream releases on its own schedule (the
 --- CA roots, the time zones), that `cosmic pack --refresh` updates it.
@@ -456,14 +482,6 @@ function bom.notices(db: Build): string?, string
   return table.concat(parts, "\n"), ""
 end
 
---- `value` with every byte a URL query value may not hold as itself
---- written as `%XX`.
-local function escaped(value: string): string
-  return (value:gsub("[^%w%-%._~]", function(c: string): string
-    return string.format("%%%02X", (assert(c:byte(), "gsub hands over one byte")))
-  end))
-end
-
 --- The rows as a CycloneDX 1.6 document, `subject` naming what they
 --- are the materials of. A component's archive hash goes with the
 --- distribution reference it came from: it is upstream's as published,
@@ -487,8 +505,8 @@ function bom.cyclonedx(rows: {bom.Row}, subject: string, version: string): strin
       ["bom-ref"] = row.name,
       name = row.name,
       version = row.version,
-      purl = "pkg:generic/" .. escaped(row.name) .. "@" .. escaped(row.version) ..
-        "?download_url=" .. escaped(row.url),
+      purl = "pkg:generic/" .. Url.escape(row.name) .. "@" .. Url.escape(row.version) ..
+        "?download_url=" .. Url.escape(row.url),
       licenses = { { expression = row.license } },
       externalReferences = { reference },
     }

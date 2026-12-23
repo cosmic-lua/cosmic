@@ -10,7 +10,6 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Fake = require("cosmic.fake")
 local Poll = require("cosmic.poll")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
@@ -28,10 +27,7 @@ local function describe(result: Child.Result): string
     ", timed out " .. tostring(result.timed_out)
 end
 
---- The reporting program, built into `tmp`, by its real path.
-local function report_program(tmp: string): string
-  return (assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake")))))
-end
+local report_program = SeatbeltFixture.program
 
 --- What `binary` reports of its terminal when started on a pty of its own
 --- with the standard `streams` on it, under `policy` where given, and how it

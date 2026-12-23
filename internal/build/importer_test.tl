@@ -317,6 +317,20 @@ local function edit_invalidates_a_warm_dependent(file: string)
     "the changed declaration did not reach the checker: " .. trouble)
 end
 
+--- A module of a directory with an `init.tl` is private to it, and may answer two results: with that file gone it is held as
+--- any other, and a warm compile refuses it as a cold one does.
+local function test_a_module_no_longer_private_is_compiled_again()
+  local bar = "local record Bar\nend\nfunction Bar.of(s: string): string, string\n  return s, \"\"\nend\nreturn Bar\n"
+  local root = assert(write_fixture("no-longer-private", { ["foo/init.tl"] = "local record Foo\nend\nreturn Foo\n", ["foo/bar.tl"] = bar }))
+  assert(importer_fixture.compile_fixture(root))
+  assert(Fs.remove(root .. "/foo/init.tl"))
+  local result, warm = importer_fixture.compile_fixture(root)
+  assert(result == nil and warm:find("Bar.of: an exported function answers one result", 1, true) ~= nil, warm)
+  local fresh = assert(write_fixture("never-private", { ["foo/bar.tl"] = bar }))
+  local _, cold = importer_fixture.compile_fixture(fresh)
+  assert(warm == cold, cold)
+end
+
 --- An edit that changes the public type of a declaration of a binding must invalidate a warm dependent.
 local function test_declaration_edit_invalidates_a_warm_dependent()
   edit_invalidates_a_warm_dependent("types.d.tl")
@@ -626,7 +640,7 @@ local function test_a_project_file_named_for_a_module_of_the_language_is_refused
     tostring(trouble))
   -- `_G` is a module of the language too, and a type of the prelude or the library (`metatable`, `FILE`) is none: it keeps the
   -- generic fix.
-  local globals: {string: boolean} = { _G = true, metatable = false, FILE = false, Yielder = false }
+  local globals: {string: boolean} = { _G = true, metatable = false, FILE = false }
   for name, hinted in pairs(globals) do
     local named, named_trouble = write_fixture("language-module-hint", {
       ["main.tl"] = 'local s = require("' .. name .. '")\nreturn s\n',
@@ -635,7 +649,7 @@ local function test_a_project_file_named_for_a_module_of_the_language_is_refused
     local _, said = importer_fixture.compile_fixture(named)
     local global_hint = "`" .. name .. "` is a global the language declares, available without `require`"
     assert((said:find(global_hint, 1, true) ~= nil) == hinted, name .. ": " .. tostring(said))
-    assert((said:find("require a module of the project: `bin/cosmic docs` lists them", 1, true) ~= nil) == not hinted,
+    assert((said:find("require a module of the project: `cosmic docs` lists them", 1, true) ~= nil) == not hinted,
       name .. ": " .. tostring(said))
   end
   local other, other_trouble = write_fixture("language-module-unknown", {
@@ -643,7 +657,7 @@ local function test_a_project_file_named_for_a_module_of_the_language_is_refused
   })
   assert(other ~= nil, "could not write fixture: " .. tostring(other_trouble))
   local _, unknown = importer_fixture.compile_fixture(other)
-  assert(unknown:find("require a module of the project: `bin/cosmic docs` lists them", 1, true) ~= nil, tostring(unknown))
+  assert(unknown:find("require a module of the project: `cosmic docs` lists them", 1, true) ~= nil, tostring(unknown))
   -- A name of cosmic's that the binary has no module of is refused at the `require`, as a name of the tree's is, with
   -- no stop of the build that names no place.
   local missing, missing_trouble = write_fixture("cosmic-module-unknown", {
@@ -836,6 +850,58 @@ local function test_a_build_asked_for_again_is_the_one_before_only_while_nothing
   assert(Fs.remove(root .. "/y.tl"))
   local gone = compile_again(root)
   assert(#gone.modules == 1, "a file gone was served")
+end
+
+--- Compiles a tree of `texts`, which is accepted, and again with `text` as its `file`: the reason it is then refused.
+local function refused_after(name: string, texts: {string: string}, file: string, text: string): string
+  local root = assert(write_fixture(name, texts))
+  assert(importer_fixture.compile_fixture(root))
+  assert(Fs.write(root .. "/" .. file, text))
+  local result, warm = importer_fixture.compile_fixture(root)
+  assert(result == nil, "a warm compile kept what a cold one refuses")
+  local left: mut {string: string} = {}
+  for path, held in pairs(texts) do
+    left[path] = held
+  end
+  left[file] = text
+  local fresh = assert(write_fixture(name .. "-cold", left))
+  local _, cold = importer_fixture.compile_fixture(fresh)
+  assert(warm == cold, "warm: " .. warm .. "\ncold: " .. cold)
+  return warm
+end
+
+--- A stage of a template written in a call names a function by its import path, and the source only its module.
+local function test_a_stage_whose_function_changed_type_is_compiled_again()
+  local m = "local record M\nend\nfunction M.f(s: string): string\n  return s\nend\nreturn M\n"
+  local why = refused_after("stage-of-a-template", {
+    ["m.tl"] = m,
+    ["user.tl"] = "local Template = require(\"cosmic.template\")\nlocal _ = require(\"m\")\nlocal function show(b: string): string\n" ..
+      "  return Template.text(\"{{.b | m.f}}\", { b = b })\nend\nreturn show\n",
+  }, "m.tl", (m:gsub("s: string%): string\n  return s", "n: integer): string\n  return tostring(n)")))
+  assert(why:find("user.tl", 1, true) ~= nil and why:find("not_assignable", 1, true) ~= nil, why)
+end
+
+--- A stage's module is one the source requires, so a circle through a stage is refused as any other is.
+local function test_a_cycle_through_a_stage_is_refused()
+  local a = "local record A\nend\nfunction A.f(s: string): string\n  return s\nend\nreturn A\n"
+  local m = "local Template = require(\"cosmic.template\")\nlocal _ = require(\"a\")\nlocal record M\nend\n" ..
+    "function M.g(b: string): string\n  return Template.text(\"{{.b | a.f}}\", { b = b })\nend\nreturn M\n"
+  local back = "local M = require(\"m\")\n" .. (a:gsub("return s\n", "return M.g(s)\n"))
+  local why = refused_after("circle-of-a-stage", { ["a.tl"] = a, ["m.tl"] = m }, "a.tl", back)
+  assert(why:find("a cycle of imports reaches a", 1, true) ~= nil, why)
+  -- Without the `require` the stage is refused, so the circle is not reached another way.
+  why = refused_after("stage-not-required", { ["a.tl"] = a, ["m.tl"] = m }, "m.tl", (m:gsub("local _ = [^\n]*\n", "")))
+  assert(why:find("m.tl:5:32: the stage 'a.f' calls a module that this file does not require: add " ..
+      "`local _ = require(\"a\")` at the top of the file", 1, true) ~= nil, why)
+end
+
+--- A stage may name a function of the module the template is written in, which cannot require itself.
+local function test_a_stage_of_the_module_itself_is_no_other_module()
+  local text = "local Template = require(\"cosmic.template\")\nlocal record Own\nend\n" ..
+    "function Own.up(s: string): string\n  return s:upper()\nend\n" ..
+    "function Own.to(s: string): string\n  return Template.text(\"{{.s | site.own.up}}\", { s = s })\nend\nreturn Own\n"
+  assert(importer_fixture.compile_fixture((assert(write_fixture("stage-of-itself", { ["site/own.tl"] = text })))))
+  assert(importer_fixture.compile_fixture((assert(write_fixture("stage-of-its-init", { ["site/own/init.tl"] = text })))))
 end
 
 --- Mutually recursive declaration types are valid input to the checker. A
@@ -1281,7 +1347,7 @@ local function test_uses_of_a_record_field_follow_the_value_s_type()
   for _, row in ipairs(rows) do
     got[#got + 1] = tostring(row:integer(3)) .. " " .. row:text(1) .. " " .. row:text(2)
   end
-  local want = "6 shapes box, 7 shapes Box.area, 8 shapes Box.area, " ..
+  local want = "1 shapes , 2 counter , 6 shapes box, 7 shapes Box.area, 8 shapes Box.area, " ..
     "10 counter Tally.bump"
   assert(table.concat(got, ", ") == want, table.concat(got, ", "))
   local view = assert(docs.view({ shipped }))
@@ -1971,6 +2037,45 @@ local function test_a_file_refused_for_a_global_is_told_what_the_checker_says_on
   assert(refused:find("the compiler refused it", 1, true) == nil, refused)
 end
 
+--- A run that names a file stops at the first that does not parse, and says so too: where each module it requires
+--- parses, with all that one reaches, and its declarations stand.
+local function test_a_run_that_names_a_file_with_a_global_is_told_what_the_checker_says_of_it()
+  local function refused(files: {string:string}): string
+    local root = assert(write_fixture("repaired-global-named", files))
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = false }))
+    local outcome: importer.Outcome = { refused = false }
+    local result, trouble = importer.compile_for(handle, "importer-test", "main", nil, outcome)
+    work.close(handle)
+    assert(result == nil and outcome.refused, "the run is refused")
+    return trouble
+  end
+  local main = "local T = require(\"t\")\nlocal n: integer = T.next()\nreturn n\n"
+  local heading = "\nt.tl: with `local` written for `global`, as the fix says, the checker refuses this too\n"
+  local finding = heading .. "t.tl:7:10: `nosuch` is not declared (unknown_variable)"
+  local sound = "local record A\nend\nfunction A.f(n: integer): integer\n  return n\nend\nreturn A\n"
+  -- Required twice, and checked once.
+  local using = "local A = require(\"a\") local type _B = require(\"a\") " .. counting("A.f(nosuch)")
+  local plain = refused({ ["main.tl"] = main, ["t.tl"] = "local _ = 1\n" .. counting("nosuch") })
+  assert(plain:find("t.tl:2:1: `global` declares a global", 1, true) == 1 and plain:find(finding, 1, true) ~= nil, plain)
+  local with = refused({ ["main.tl"] = main, ["a.tl"] = sound, ["t.tl"] = using })
+  assert(with:find(heading, 1, true) ~= nil and with:find("`nosuch` is not declared", 1, true) ~= nil, with)
+  local unsound: {string:{string:string}} = {
+    ["its declarations do not stand"] = { ["a.tl"] = (sound:gsub("n: integer", "n: Nosuch")) },
+    -- What does not parse in these two sorts after `t.tl` by the hash of its text, the order such sources come in.
+    ["it does not parse"] = { ["a.tl"] = sound .. "local x = = 3\n" },
+    ["one it requires does not parse"] = { ["a.tl"] = "local _ = require(\"b\")\n" .. sound, ["b.tl"] = "local x = = 10\n" },
+  }
+  for what, files in pairs(unsound) do
+    local all: mut {string:string} = { ["main.tl"] = main, ["t.tl"] = using }
+    for file, source in pairs(files) do
+      all[file] = source
+    end
+    local said = refused(all)
+    assert(said:find("t.tl:", 1, true) == 1 and said:find("with `local` written", 1, true) == nil, what .. ": " .. said)
+  end
+end
+
 --- Only a text whose every error is a `global` is read so: after any other error of the parser the tree is no whole
 --- program, and a module that requires one whose declarations do not stand would be told of that one's faults. Each keeps
 --- the parser's line alone. A file that the checker refuses for nothing more says nothing more.
@@ -2057,7 +2162,7 @@ local function test_compile_rejects_a_dropped_error_slot()
   work.close(handle)
   assert(result ~= nil, trouble)
   local refused = table.concat(result.refused, "\n")
-  assert(refused:find("cosmic/dropped.tl:4: get: its error slot is dropped", 1, true), refused)
+  assert(refused:find("cosmic/dropped.tl:4:10: get: its error slot is dropped (failure_dropped)", 1, true), refused)
 end
 
 --- [`cosmic.sys`]'s documentation points into the header it is generated
@@ -2136,7 +2241,7 @@ local function identity_fixture(case: string): string
     ["cosmic/fs.tl"] = module_requiring({}),
     ["cosmic/removed.tl"] = module_requiring({}),
     ["internal/build/importer.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.plans", "internal.build.withheld", "internal.build.tree",
-      "internal.build.work", "internal.build.positions", "internal.cosmic.symbols", "internal.build.caches" }),
+      "internal.build.work", "internal.cosmic.symbols", "internal.build.caches" }),
     ["internal/build/plans.tl"] = module_requiring({ "internal.build.withheld", "internal.build.bind" }),
     ["internal/build/derivation.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.cache_names", "internal.build.bind" }),
     ["internal/build/analysis_schema.tl"] = module_requiring({}),
@@ -2147,7 +2252,6 @@ local function identity_fixture(case: string): string
     ["internal/build/tree.tl"] = module_requiring({ "cosmic.fs" }),
     ["internal/build/work.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.todo_scan" }),
     ["internal/build/todo_scan.tl"] = module_requiring({}),
-    ["internal/build/positions.tl"] = module_requiring({}),
     ["internal/cosmic/symbols.tl"] = module_requiring({}),
     ["internal/build/caches.tl"] = module_requiring({ "cosmic.fs", "internal.build.cache_names", "build.zig" }),
     ["internal/build/zig.tl"] = module_requiring({ "cosmic.fs" }),
@@ -2188,8 +2292,7 @@ end
 
 --- An edit to a module a compile and a parse do not run to decide what
 --- they store -- the working database's staging and records, the build's
---- reports, the check that fails a whole build before any key is looked
---- up, the host's caches and internal/build/zig.tl, which the caches reach, the
+--- reports, the host's caches and internal/build/zig.tl, which the caches reach, the
 --- catalog of removed names, which only a refusal quotes, though
 --- internal.build.withheld requires it -- compiles and parses nothing again: it moves
 --- neither the compiler's identity nor the analyzer's.
@@ -2197,7 +2300,7 @@ local function test_compiler_identity_leaves_out_what_shapes_no_compile()
   local root = identity_fixture("identity-leaves-out")
   local original = identities_of(root)
   assert(identities_of(root)[1] == original[1], "a second open moved the identity")
-  for _, path in ipairs({ "internal/build/importer.tl", "internal/build/work.tl", "internal/build/todo_scan.tl", "internal/build/positions.tl",
+  for _, path in ipairs({ "internal/build/importer.tl", "internal/build/work.tl", "internal/build/todo_scan.tl",
       "internal/cosmic/symbols.tl", "internal/build/caches.tl", "internal/build/zig.tl",
       "cosmic/fs.tl", "cosmic/removed.tl" }) do
     edit(root, path)
@@ -2262,10 +2365,7 @@ end
 ---
 --- The walk here reads the running binary's `imports`
 --- ([`Store.requires`]), where [`identity.compiler_identity`] reads the working
---- database's `requires`, which has rows for a declaration's source
---- (`.d.tl`) too. The two reach the same modules while no module of the
---- identity has a declaration of its own but build.compiler, which
---- requires nothing.
+--- database's `requires`; internal/build/code_hash_test.tl holds the two to the same edges.
 local function test_the_compiler_modules_are_closed_under_require()
   local modules = assert(identity.compiler_modules(Store.requires))
   local covered: mut {string:boolean} = {}
@@ -2303,8 +2403,7 @@ local function test_the_compiler_modules_are_closed_under_require()
     ["internal.build.identity"] = "fingerprints the tool and defines its identities",
     ["internal.build.work"] = "stages the tree and keeps the records; " ..
       "the schema a parse's rows are shaped by is internal.build.analysis_schema's",
-    ["internal.build.positions"] = "fails a whole build before any key is looked up, and stores nothing",
-    ["internal.build.library_record"] = "reads what the binary records of the library for that check of positions, which fails a " ..
+    ["internal.build.library_record"] = "reads what the binary records of the library for the check of positions, which fails a " ..
       "whole build before any key is looked up, and stores nothing",
     ["internal.build.pipeline"] = "the compile with the new checker, keyed by the code that reads it " ..
       "(`code_identity.coded`) and not by the compiler's identity, which a default run keeps",
@@ -2376,7 +2475,7 @@ local function test_the_writer_modules_are_closed_under_require()
   end
   for _, name in ipairs({ "internal.build.writer", "internal.build.identity", "internal.build.schema", "internal.build.bom",
       "internal.build.roots", "internal.build.tree", "internal.build.bind", "internal.cosmic.symbols",
-      "cosmic.sqlite", "cosmic.codec", "cosmic.store" }) do
+      "cosmic.sqlite", "cosmic.codec", "cosmic.mime", "cosmic.store" }) do
     assert(covered[name] == true, name .. " is not in the writer's identity: " ..
         table.concat(modules, ", "))
   end
@@ -2406,6 +2505,7 @@ local function test_the_writer_modules_are_closed_under_require()
     ["internal.build.library_record"] = "reads what the binary records of the library for the importer's check of positions, " ..
       "which refuses a build and fills no row",
     ["internal.build.code_identity"] = "names the code that reads, which only the compile's key holds",
+    ["internal.build.build_codes"] = "words the build's own refusals, held by the compile's key and the analyzer's through the code that reads",
     ["internal.build.error_catalog"] = "writes the catalog of the checker's codes, held by the compile's key through the code that reads",
     ["internal.build.reads.analyzer"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.receivers"] = "a declaration of what text a module reads, which a test's store follows; no code",
@@ -2505,7 +2605,7 @@ local function test_the_analyzer_modules_are_closed_under_require()
     assert(listed[name] ~= true, name .. ", which no parse runs, is in importer.analyzer_modules, so an edit to it " ..
         "would parse the tree again: " .. table.concat(modules, ", "))
   end
-  -- The privacy-by-position check, which only the importer calls, is in neither identity.
+  -- The privacy-by-position check, which no parse runs, is not: a compile's key asks it whether a module is private.
   assert(listed["internal.build.positions"] ~= true, table.concat(modules, ", "))
   -- The analysis schema is; the rest of the working database and the caches themselves, which reach internal/build/zig.tl, are not.
   assert(listed["internal.build.analysis_schema"] == true, table.concat(modules, ", "))
@@ -2566,7 +2666,7 @@ local function test_an_unjudged_compile_is_judged_by_the_next()
   work.close(handle)
   assert(result ~= nil, trouble)
   local refused = table.concat(result.refused, "\n")
-  assert(refused:find("cosmic/casting.tl:4: get: its error slot is dropped", 1, true), refused)
+  assert(refused:find("cosmic/casting.tl:4:10: get: its error slot is dropped (failure_dropped)", 1, true), refused)
 end
 
 --- `count` locals of a main chunk, each read.

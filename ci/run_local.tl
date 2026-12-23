@@ -8,6 +8,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
+local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
@@ -142,6 +143,10 @@ end
 --- The most of a `running` record read: one holds a few short lines.
 local record_limit <const> = 4096
 
+--- The most the candidates' zig cache may hold and be kept, in bytes: zig removes nothing from it, and a full run fills
+--- some 1 GB, to which each edit of the core's C adds.
+local zig_kept_limit <const> = 4 * 1024 * 1024 * 1024
+
 --- The text of the `running` record at `path`, or nil where there is none to read: the driver's user may have
 --- replaced it, so it is read only as a regular file, through no link, without waiting on a FIFO, and only so much.
 local function read_record(path: string): string?
@@ -217,13 +222,15 @@ local function fallback_value(values: {string:string}, name: string, fallback: s
 end
 
 --- The user a root caller's driver runs as: `COSMIC_CI_LOCAL_USER`, else
---- the user `sudo` came from, else "nobody".
+--- the user `sudo` came from, else "daemon", an account of every host this
+--- runs on. Never "nobody": Linux gives it the overflow id, which a sandbox
+--- refuses for its user (cosmic/sandbox/policy.tl).
 local function dropped_user(values: {string:string}): string
   local named = values["COSMIC_CI_LOCAL_USER"]
   if named ~= nil and named ~= "" then return named end
   local sudo = values["SUDO_USER"]
   if sudo ~= nil and sudo ~= "" and sudo ~= "root" then return sudo end
-  return "nobody"
+  return "daemon"
 end
 
 --- Adds the entries of `from` to `into`.
@@ -247,6 +254,19 @@ local function present(path: string): boolean
   return assert(Fs.status(path)).exists
 end
 
+--- The bytes of the files under `path`, links not followed; what cannot be read counts for none.
+local function tree_bytes(path: string): integer
+  local stat, _ = sys.lstat(path)
+  if stat == nil then return 0 end
+  if stat.kind ~= "dir" then return stat.size end
+  local total = 0
+  local names, _ = Fs.list(path)
+  for _, name in ipairs(names or {}) do
+    total = total + tree_bytes(path .. "/" .. name)
+  end
+  return total
+end
+
 --- Resolve the existing prefix before appending missing components.
 --- Containment checks must also hold when a parent is a symbolic link.
 local function resolved(path: string): string
@@ -266,6 +286,24 @@ local function owned_root(path: string)
   local st, why, errno = sys.lstat(path)
   assert(st == nil and errno == sys.ENOENT or st ~= nil and st.kind == "dir",
     path .. ": owned root must be a directory, never a symbolic link: " .. tostring(why))
+end
+
+--- Why another user than root could change what `path` leads to, or "": it is no link, nor is a directory above it, all
+--- are root's, and no other user can write there or, further up in one like /tmp, replace what is root's. Opening a
+--- database makes files beside it, and a copy of one is the driver's to read, so another user must not choose it.
+local function not_roots_alone(path: string): string
+  if path:sub(1, 1) ~= "/" then return path .. ": not an absolute path" end
+  local at = path
+  while true do
+    local st, why = sys.lstat(at)
+    if st == nil then return at .. ": " .. tostring(why) end
+    local sticky = st.mode & 0x200 ~= 0 and at ~= path and at ~= Fs.dirname(path)
+    if st.uid ~= 0 or st.kind == "link" or st.mode & 0x12 ~= 0 and not sticky then
+      return at .. ": a link, or another user than root can change it"
+    end
+    if at == "/" then return "" end
+    at = Fs.dirname(at)
+  end
 end
 
 --- Refuses the default base unless it is a directory of `uid`'s, no link,
@@ -324,6 +362,11 @@ local function remove_abandoned(base: string, kept: string)
   end
 end
 
+--- Whether `phase` starts a candidate: `build`, or `boot`, which is `build` without the suite.
+local function makes_candidate(phase: string): boolean
+  return phase == "build" or phase == "boot"
+end
+
 local function execute(argv: {string}, program: string): integer
   -- Before anything is copied, made or built.
   local out_of_order = Local.missing_phase(argv)
@@ -331,22 +374,9 @@ local function execute(argv: {string}, program: string): integer
   local root = Fs.dirname(Fs.dirname((assert(Fs.absolute(program)))))
   local caller_env = current.env_all()
   local relaunch = assert(Proc.relaunch())
-  local resolver_argv: mut {string} = {}
-  local resolver_env: mut {string:string} = {}
-  fill(resolver_env, caller_env)
-  local resolver_fds: mut {integer:integer | string} = {}
-  for _, word in ipairs(relaunch.argv) do
-    resolver_argv[#resolver_argv + 1] = word
-  end
-  for name, value in pairs(relaunch.env) do
-    resolver_env[name] = value
-  end
-  for number, fd in pairs(relaunch.fds) do
-    resolver_fds[number] = fd
-  end
-  resolver_argv[#resolver_argv + 1] = "--standalone"
-  resolver_argv[#resolver_argv + 1] = root .. "/internal/build/paths.tl"
-  resolver_argv[#resolver_argv + 1] = root
+  local resolver_argv, resolver_env, resolver_fds = Proc.relaunch_command(
+    { "--standalone", root .. "/internal/build/paths.tl", root }, caller_env, nil, false)
+  if resolver_argv == nil then error(tostring(resolver_env)) end
   local named = assert(current.child_run(resolver_argv, { env = resolver_env, fds = resolver_fds,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
   successful(named, "build directory")
@@ -377,6 +407,24 @@ local function execute(argv: {string}, program: string): integer
   local sum = assert(current.child_run({ cksum }, { timeout_ns = Child.FOREVER, input = root, stdout = "capture", stderr = "capture" }))
   successful(sum, "cksum")
   local key = assert((sum.stdout or ""):match("^(%d+) %d+\n$"), "cksum returned an invalid checksum")
+  local credentials: Child.Credentials? = nil
+  local user = ""
+  if uid == 0 then
+    user = dropped_user(env)
+    local account, why = current.proc_user(user)
+    local reason = why
+    if reason == "" then reason = "no user " .. user end
+    reason = reason .. "; set COSMIC_CI_LOCAL_USER"
+    assert(account ~= nil, reason)
+    assert(account.uid ~= 0 and account.gid ~= 0, "COSMIC_CI_LOCAL_USER must have nonzero user and group IDs")
+    -- Refused now, as the build takes minutes to reach the tests that would fail.
+    for _, id in ipairs({ account.uid, account.gid }) do
+      assert(id ~= 65534 and id ~= 65535, user .. " has the id " .. tostring(id) .. ", an overflow id, " ..
+          "which a sandbox refuses for its user, so the suite's sandbox tests fail; set COSMIC_CI_LOCAL_USER to another user, " ..
+          "such as daemon")
+    end
+    credentials = { user = account.uid, group = account.gid }
+  end
   local base = fallback_value(env, "TMPDIR", "/tmp") .. "/cosmic-ci-local-" .. tostring(uid)
   local state = env["COSMIC_CI_LOCAL"]
   if state == nil or state == "" then
@@ -400,18 +448,11 @@ local function execute(argv: {string}, program: string): integer
   assert(state ~= "/" and not Fs.within(state, root) and not Fs.within(root, state),
     "state must be outside and not contain the checkout")
   local candidate, project = state .. "/candidate", state .. "/ci"
-  local credentials: Child.Credentials? = nil
-  local user = ""
-  if uid == 0 then
-    user = dropped_user(env)
-    local account, why = current.proc_user(user)
-    local reason = why
-    if reason == "" then reason = "no user " .. user end
-    reason = reason .. "; set COSMIC_CI_LOCAL_USER"
-    assert(account ~= nil, reason)
-    assert(account.uid ~= 0 and account.gid ~= 0, "COSMIC_CI_LOCAL_USER must have nonzero user and group IDs")
-    credentials = { user = account.uid, group = account.gid }
-  end
+  -- The candidates' own project cache, which each leaves for the next. zig keys what it compiles by the paths of its
+  -- cache and its sources, and both stay the same from candidate to candidate.
+  local zig_kept = state .. "/zig-build"
+  -- There while a candidate boots on it, and after a boot that did not end well ([`ci.orchestration`]'s `boot`).
+  local zig_unfinished = zig_kept .. ".unfinished"
 
   -- A dropped user cannot execute root's private cached core (0500).
   -- Grant one nonwritable copy for this run without changing that cache.
@@ -452,31 +493,18 @@ local function execute(argv: {string}, program: string): integer
     cosmic = tool
     assert(Fs.chmod(runtime.path, 0x1c9))
   end
-  -- Every invocation gets new tables; Proc.relaunch is cached.
   local function driven(tail: {string}, values?: {string:string}, input?: string, timeout_ns?: integer): Child.Result
-    local words: mut {string} = {}
-    for at, word in ipairs(relaunch.argv) do
-      if at == 1 and runtime.fd >= 0 then
-        words[#words + 1] = runtime.path .. "/core"
-      else
-        words[#words + 1] = word
-      end
+    local command, child_env, command_fds = Proc.relaunch_command(tail, values or env, nil, false)
+    if command == nil then error(tostring(child_env)) end
+    local words: mut {string} = { table.unpack(command) }
+    local fds: mut {integer:integer | string} = {}
+    for destination, given in pairs(command_fds) do
+      fds[destination] = given
     end
-    for _, word in ipairs(tail) do
-      words[#words + 1] = word
-    end
-    local child_env: mut {string:string} = {}
-    fill(child_env, values or env)
-    for name, value in pairs(relaunch.env) do
-      child_env[name] = value
-    end
-    local fds: mut {integer:integer} = {}
-    for destination, given in pairs(relaunch.fds) do
-      if destination == core_slot then
-        fds[destination] = runtime.fd
-      else
-        fds[destination] = given
-      end
+    -- The user the driver runs as reaches the copy of the core, not the one this process runs.
+    if runtime.fd >= 0 then
+      words[1] = runtime.path .. "/core"
+      if core_slot ~= nil then fds[core_slot] = runtime.fd end
     end
     local answer, why = current.child_run(words, { cwd = "/", env = child_env, fds = fds,
       credentials = credentials, input = input, stdout = "capture", stderr = "capture", timeout_ns = timeout_ns or Child.FOREVER })
@@ -513,10 +541,13 @@ local function execute(argv: {string}, program: string): integer
   local boot, now_s = boot_id(), Clock.now_ns() // Clock.seconds(1)
   local own_pid = sys.getpid()
   local last_record = read_record(running_path)
+  -- Another run may be building on what this one would clear.
+  local shared_state = false
   if last_record ~= nil then
     local said = Local.unended(last_record, boot, now_s, function(pid: integer): Local.Liveness
       if pid == own_pid then return "unknown" end
       local alive, _, errno = sys.kill(pid, 0)
+      shared_state = alive or errno ~= sys.ESRCH
       if alive then return "alive" end
       return if errno == sys.ESRCH then "gone" else "unknown" end
     end)
@@ -532,6 +563,29 @@ local function execute(argv: {string}, program: string): integer
       assert(Fs.chmod(base, 0x1ed))
     end
     if assert(Fs.stat(state)).uid ~= credentials.user then reown(state, true) end
+  end
+  owned_root(zig_kept)
+  -- A boot that failed or was cut off may have been failed by its cache, and one past its limit only grows: a new
+  -- candidate, which a named phase does not make, starts another from the seed. Its driver's user removes it.
+  local builds = #argv == 0
+  for _, phase in ipairs(argv) do
+    builds = builds or makes_candidate(phase)
+  end
+  if builds and not shared_state and present(zig_kept) and
+      (present(zig_unfinished) or tree_bytes(zig_kept) > zig_kept_limit) then
+    say("removing the candidates' zig cache " .. zig_kept .. ": " ..
+        (if present(zig_unfinished) then "the last boot on it did not end well" else "it is past its limit" end))
+    -- Marked first, so that a removal cut off is made again, and what it left is not built on.
+    successful(probe("local F = require('cosmic.fs') assert(F.write(" .. string.format("%q", zig_unfinished) ..
+        ", '')) assert(F.remove_tree(" .. string.format("%q", zig_kept) ..
+        ")) assert(F.remove_tree(" .. string.format("%q", zig_unfinished) .. "))"), "zig cache removal")
+  end
+  -- Only the start of that cache ([`ci.orchestration`]'s `boot`) reads the seed, and its copy below.
+  if present(zig_kept .. "/zig-cache") then
+    seed = ""
+    assert(Fs.remove_tree(state .. "/zig-seed"))
+  end
+  if credentials then
     for _, path in ipairs({ state .. "/home", state .. "/tmp" }) do
       owned_root(path)
       assert(Fs.mkdirs(path))
@@ -564,7 +618,7 @@ local function execute(argv: {string}, program: string): integer
     successful(probe("local s = require('cosmic.sys') assert(s.access(" .. string.format("%q", state) ..
         ", s.W_OK)) assert(s.access(" .. string.format("%q", cosmic) .. ", s.X_OK)) assert(s.access(" ..
         string.format("%q", root .. "/ci/driver.tl") .. ", s.R_OK))", env), "driver access")
-    if present(seed) and not probe("local s = require('cosmic.sys') assert(s.access(" ..
+    if seed ~= "" and present(seed) and not probe("local s = require('cosmic.sys') assert(s.access(" ..
           string.format("%q", seed) .. ", s.R_OK | s.X_OK))", env).ok then
       -- Root reads the seed where the driver's user cannot (a private home
       -- directory), so hand that user a copy; without one the candidate
@@ -595,6 +649,46 @@ local function execute(argv: {string}, program: string): integer
     if assert(Fs.stat(zig_global)).uid ~= credentials.user then reown(zig_global, true) end
   end
 
+  -- A compile is keyed by content, so those of this checkout's own builds stand in a candidate. Says why there is no
+  -- copy, which costs time alone and does not end the run. The driver's user alone writes in the state's cache, as a
+  -- link of its making there would lead root elsewhere.
+  local function take_compiles(from: string, to: string): string
+    local there, unseen = Fs.status(from)
+    if there == nil then return tostring(unseen) end
+    local kept, hidden = Fs.status(to)
+    if kept == nil then return tostring(hidden) end
+    if not there.exists or kept.exists then return "" end
+    local readable = from
+    if credentials then
+      local changeable = not_roots_alone(from)
+      if changeable ~= "" then return changeable end
+      readable = runtime.path .. "/compiles.db"
+      local db, unopened = Sqlite.open(from)
+      if db == nil then return tostring(unopened) end
+      -- A child's run ends at a signal caught while it runs, and this copy, made here, is no child.
+      local held <close> = assert(current.signal_guard())
+      local copied, uncopied = db:snapshot(readable)
+      local _, _ = db:close()
+      local signal = held:cancelled()
+      if signal ~= 0 then error("cancelled by signal " .. tostring(signal), 0) end
+      if not copied then return tostring(uncopied) end
+      local given, ungiven = sys.chown(readable, assert(credentials.user), assert(credentials.group))
+      if not given then return tostring(ungiven) end
+    end
+    local placed = probe(string.format("local from, to = %q, %q local F = require('cosmic.fs') " ..
+        "assert(F.mkdirs(F.dirname(to), 448)) local db = assert(require('cosmic.sqlite').open(from)) " ..
+        "assert(db:snapshot(to))", readable, to))
+    if credentials then
+      local _, _ = Fs.remove(readable)
+    end
+    return if placed.ok then "" else placed.stderr or "" end
+  end
+  if builds and env["COSMIC_BUILD_CACHE"] == nil then
+    local from = cache .. "/build/cache.db"
+    local why = take_compiles(from, state .. "/cache/cosmic/build/cache.db")
+    if why ~= "" then say("could not copy " .. from .. ": " .. why) end
+  end
+
   -- The phase project belongs to the driver, which runs on the
   -- checkout's own tool from a copy of ci/ at the project's ci/ (laid
   -- out as CI stages it for the pinned release,
@@ -616,7 +710,7 @@ local function execute(argv: {string}, program: string): integer
     phases[#phases + 1] = word
   end
   if #phases == 0 then
-    phases = { "build", "local-boundary", "darwin-suite", "sandbox", "assemble",
+    phases = { "build", "local-boundary", "darwin-suite", "assemble",
       "fixtures", "portable", "portable-boundary" }
   end
   local function git_run(words: {string}, values?: {string:string}, input?: string): string
@@ -634,15 +728,29 @@ local function execute(argv: {string}, program: string): integer
   fill(driver_env, env)
   driver_env["GITHUB_WORKSPACE"], driver_env["RUNNER_TEMP"] = candidate, state .. "/runner"
   driver_env["GITHUB_RUN_ID"], driver_env["GITHUB_RUN_ATTEMPT"], driver_env["COSMIC_WORKER"] = "local", "1", "local"
+  -- `cosmic check` then checks as it does on CI: every file, on the exact core.
+  driver_env["COSMIC_CORE_SALT"] = "bytes"
   driver_env["TARGET"], driver_env["XDG_CACHE_HOME"] = target, state .. "/cache"
   driver_env["COSMIC_ZIG_CACHE_FROM"], driver_env["COSMIC_ZIG_GLOBAL_CACHE"] = seed, zig_global
+  driver_env["COSMIC_ZIG_CACHE_SEED"] = zig_kept
+  -- The caller's is the seed, never what a candidate builds in.
+  driver_env["COSMIC_ZIG_CACHE"] = ""
+  -- What a run of this checkout reached stands for the next, as main's verdicts stand for a pull request's run: a test
+  -- is keyed by what it declares, and runs again where any of it moved. Where no worker can be sandboxed nothing holds
+  -- a test to that, as CI's Linux legs hold it for the macOS one, so there every test runs. A caller's values are kept:
+  -- COSMIC_CI_EVENT= (empty) stands on nothing and runs every test.
+  for name, value in pairs({ COSMIC_CI_EVENT = "local", COSMIC_CI_DECLARED_KEYS = "1",
+      COSMIC_TEST_NO_SHARED = "unsandboxed",
+      COSMIC_VERDICT_CACHE = state .. "/cache/verdicts/verdicts.db" }) do
+    if env[name] == nil then driver_env[name] = value end
+  end
   -- Gating CI skips the fixed-point regression, its slowest fixture (ci.yml's
   -- COSMIC_CI_FIXED_POINT). On a small host its compiles also outlast the per-test
   -- bound. A caller's value, even "", is kept: any value but "skip" runs it.
   if env["COSMIC_CI_FIXED_POINT"] == nil then driver_env["COSMIC_CI_FIXED_POINT"] = "skip" end
   for _, phase in ipairs(phases) do
     assert(phase:match("^[%w_-]+$"), "invalid phase: " .. phase)
-    if phase == "build" then
+    if makes_candidate(phase) then
       local index_dir = assert(current.sys_mkdtemp(fallback_value(caller_env, "TMPDIR", "/tmp") .. "/cosmic-ci-local-index.XXXXXX"))
       local taken: Snapshot = { commit = "" }
       local worked, raised = pcall(function()
@@ -712,12 +820,14 @@ local function execute(argv: {string}, program: string): integer
       end
       say("candidate " .. snapshot .. " at " .. candidate)
     end
-    assert(present(candidate), "no candidate; run the build phase first")
+    assert(present(candidate), "no candidate; run the build or boot phase first")
     owned_root(state .. "/runner")
     owned_root(state .. "/logs")
+    owned_root(zig_kept)
     successful(probe("local F = require('cosmic.fs') assert(F.mkdirs(" ..
         string.format("%q", state .. "/runner") .. ")) assert(F.mkdirs(" ..
-        string.format("%q", state .. "/logs") .. "))", env), "phase directories")
+        string.format("%q", state .. "/logs") .. ")) assert(F.mkdirs(" ..
+        string.format("%q", zig_kept) .. "))", env), "phase directories")
     local path = state .. "/logs/" .. phase .. ".log"
     local fd, open_why = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC | sys.O_NOFOLLOW, 0x1a4)
     local log <close>: Opened = { fd = assert(fd, path .. ": " .. tostring(open_why)) }
@@ -738,8 +848,8 @@ local function execute(argv: {string}, program: string): integer
         local reading <close>: Opened = { fd = opened }
         local reader = Stream.lines(Stream.from_fd(opened), 65536)
         local lines = 0
-        -- `each` and `failure`, which return alike on the pinned release
-        -- and this tree, whose reads end differently.
+        -- `each`, which returns alike on the pinned release and this
+        -- tree, whose reads end differently.
         for line in reader:each() do
           -- A complaint names the trouble; a failing test says FAIL.
           if line:match("^FAIL") ~= nil or line:find(" FAIL", 1, true) ~= nil or line:match("^cosmic: ") ~= nil or
@@ -749,8 +859,11 @@ local function execute(argv: {string}, program: string): integer
             if lines >= 20 then break end
           end
         end
-        local stopped = reader:failure()
-        if stopped ~= "" then say("log diagnostics stopped: " .. stopped) end
+        -- The pinned release answers "" for none, and this tree nil.
+        local stopped = tostring(reader:failure())
+        if stopped ~= "" and stopped ~= "nil" then
+          say("log diagnostics stopped: " .. stopped)
+        end
         local _, _ = reading:close()
       else
         say("cannot read phase log: " .. tostring(read_why))
@@ -773,7 +886,8 @@ function Local.missing_phase(phases: {string}): string
   for _, phase in ipairs(phases) do
     if phase == "build" or phase == "local-suite" then
       suite = phase
-    elseif phase == "local-boundary" then
+    elseif phase == "local-boundary" or phase == "boot" then
+      -- A fresh candidate holds no suite's snapshot.
       suite = nil
     elseif (phase == "assemble" or phase == "format") and suite ~= nil then
       return "phases: " .. phase .. " after " .. suite .. " needs local-boundary after " .. suite .. " and before " ..

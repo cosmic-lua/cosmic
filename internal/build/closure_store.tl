@@ -42,6 +42,7 @@ local record closure_store
   --- raises for a key it names).
   mut withheld_row: string
   mut withheld_text: string
+  mut withheld_names: {string}
 
   --- What every closure store a projection yields is a function of,
   --- read once from the projection ([`closure_store.basis`]).
@@ -284,8 +285,7 @@ end
 --- holds, by each value of its column `of`: of each row's `columns`,
 --- each quoted (`quote`) so no two rows spell one line, in `order`. A
 --- text is quoted as a blob of its bytes, since quote() ends a text at
---- its first NUL, which a blob's hex does not (as [`internal.build.declared_key`]'s
---- `carried_digest` quotes it).
+--- its first NUL, which a blob's hex does not.
 local function grouped(db: Sqlite.Handle, of: string, columns: {string}, from: string,
                        order: string): {string:string}?, string
   local quoted: mut {string} = {}
@@ -534,7 +534,7 @@ end
 --- every row of it.
 local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, string
   local opened, trouble = Sqlite.open(whole)
-  if opened == nil then return nil, whole .. ": " .. tostring(trouble) end
+  if opened == nil then return nil, tostring(trouble) end
   local db: Sqlite.Handle = opened
   local function read(): closure_store.Basis?, string
     local rows, rows_trouble = db:rows(
@@ -771,27 +771,22 @@ end
 --- [`internal.build.tree_checks`] (`declarations`) refuses a declaration
 --- that requires a name the tree has neither of.
 local function declared(basis: closure_store.Basis, names: {string}): {string}
-  local seen: mut {string:boolean} = {}
-  local out: mut {string} = {}
-  local stack: mut {string} = {}
+  local roots: mut {string} = {}
   for _, name in ipairs(names) do
-    stack[#stack + 1] = name
+    roots[#roots + 1] = name
     for _, beside in ipairs(declared_beside[name] or {}) do
-      stack[#stack + 1] = beside
+      roots[#roots + 1] = beside
     end
   end
-  while #stack > 0 do
-    local name = table.remove(stack)
-    if name ~= nil and seen[name] ~= true and basis.decls[name] ~= nil then
-      seen[name] = true
-      out[#out + 1] = name
-      local requires = assert(basis.decl_requires[name], "a declaration is stored with its requires")
-      for _, required in ipairs(requires) do
-        stack[#stack + 1] = required
-      end
-    end
+  local reached, _ = CodeWalk.walk(roots, function(name: string): ({string}) | (nil, Failure)
+    if basis.decls[name] == nil then return {} end
+    local requires = assert(basis.decl_requires[name], "a declaration is stored with its requires")
+    return requires
+  end)
+  local out: mut {string} = {}
+  for _, name in ipairs(reached or {}) do
+    if basis.decls[name] ~= nil then out[#out + 1] = name end
   end
-  table.sort(out)
   return out
 end
 
@@ -1019,7 +1014,7 @@ local function closed(uses_from: string, image: boolean, bare: boolean): {string
     -- store's docs as a project reads the binary's finds them.
     "INSERT INTO main.public_modules SELECT path FROM whole.public_modules " ..
       "WHERE path IN temp.wanted OR path IN temp.declared ORDER BY path",
-    -- The stubs (internal.build.stub) of its standard-library modules, which a
+    -- The stubs (internal.build.syntax_stub) of its standard-library modules, which a
     -- checker run in the worker (teal.standard_text) reads as a
     -- project's does.
     "INSERT INTO main.stubs SELECT * FROM whole.stubs WHERE path IN temp.wanted ORDER BY path",
@@ -1036,7 +1031,7 @@ local function closed(uses_from: string, image: boolean, bare: boolean): {string
     -- which a closure finds by source module without scanning the rest.
     "INSERT INTO main.uses SELECT * FROM " .. uses_from .. " WHERE from_module IN temp.wanted " ..
       "ORDER BY module, symbol, from_module, line",
-    -- The links its modules and declarations make, as the uses: one from
+    -- The links its modules and declarations make: one from
     -- a Markdown, C or Zig file (from_module "") is no module's, so no
     -- closure's.
     "INSERT INTO main.links SELECT * FROM whole.links WHERE from_module IN temp.wanted " ..
@@ -1098,6 +1093,20 @@ local function closed_pure(image: boolean): {string}
   }
 end
 
+--- The tables of text-derived rows a pure store withholds.
+closure_store.withheld_names = {
+  "docs_words", "docs_fts", "catalog_fts", "examples_fts", "docs", "catalog", "examples", "links", "uses", "places",
+}
+
+--- The statement that puts, in the place of the table `name` a store withholds, a view of a table that does not exist.
+--- Its name is what SQLite prints after "no such table: main.", so a query of `name` still fails, and the failure says what
+--- the test is to declare.
+function closure_store.withheld_view(name: string): string
+  return "CREATE VIEW main." .. name .. " AS SELECT 1 FROM \"" .. name .. ", which this test's store withholds: " ..
+    "the test declares `Test.policy { store_text = true }`, or the module that reads it requires " ..
+    "internal.build.reads.all\""
+end
+
 --- The statements that leave the tables of text-derived rows out of a pure store ([`closure_store.write`]), the
 --- virtual tables first. Each moves with a comment, a blank line or a moved line of the module it describes: `docs`,
 --- `examples`, `links` and `uses` hold its comments, examples and lines, `docs_words` the words of the comments, `places` the line and column of each name,
@@ -1105,13 +1114,17 @@ end
 --- of no test that reads module text). `stubs` stays: it holds the rows of the modules a test names
 --- ([`text_kept`]) and the sources withheld otherwise fail ([`Store.withheld`]). The `pure_store` row says so to a
 --- reader that would otherwise take a missing table for a missing hint ([`internal.cosmic.symbols`]).
-local withheld_tables: {string} = {
+local withheld_tables: mut {string} = {
   "DROP TABLE main.docs_words",
   "DROP TABLE main.docs_fts", "DROP TABLE main.catalog_fts", "DROP TABLE main.examples_fts",
   "DROP TABLE main.docs", "DROP TABLE main.catalog", "DROP TABLE main.examples", "DROP TABLE main.links",
   "DROP TABLE main.uses", "DROP TABLE main.places",
   "INSERT OR REPLACE INTO main.meta (key, value) VALUES ('pure_store', X'31')",
 }
+for _, name in ipairs(closure_store.withheld_names) do
+  local view = closure_store.withheld_view(name)
+  withheld_tables[#withheld_tables + 1] = view
+end
 
 --- Writes at `path` a database holding the projection's `uses` rows
 --- keyed by the module that makes them, for [`closure_store.write`] to
@@ -1195,7 +1208,7 @@ local numbered_chunks: mut {string:string} = {}
 --- the store's bytes follow from [`closure_store.address`]'s pure address.
 --- The stripped bytecode is numbered by instruction ([`lua_tail.numbered`]), a function of the stripped
 --- bytecode the address digests, so the coverage hook still sees each instruction an imported module runs, which
---- the runner places at the line of the run's own text ([`internal.build.test`]'s `place_hits`).
+--- the runner places at the line of the run's own text ([`internal.build.test_hits`]'s `take`).
 ---
 --- With `bare` and no `own`, it is the full store without its text: the modules, their source, bytecode and stubs as
 --- the full store has them, and the tables of text-derived rows left out as the pure store leaves them

@@ -12,14 +12,10 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 --- What the examples start, as a program would: this program
---- itself, past its launcher ([`Proc.relaunch`]), so no start takes a
---- shell.
+--- itself, past its launcher ([`Proc.relaunch_command`]), so no start
+--- takes a shell. The `false` each gives leaves out a file run's own script,
+--- which would else be what the child runs.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
-
--- TODO: confine the processes these examples start, once an example
--- may declare what its processes need, as a test does through
--- internal.build.confine's `confine`: examples are shown by `cosmic docs`, and may
--- not import internal.build.confine.
 
 local Example = {} -- checked: literal_needs_type
 
@@ -29,14 +25,13 @@ local Example = {} -- checked: literal_needs_type
 --- it again once every child is gone.
 function Example.guard()
   local guard <close> = assert(Signal.guard())
-  -- This program again, past its launcher, each child exiting with its i.
-  local again = assert(Proc.relaunch())
   local running: mut {Child.Handle} = {}
   for i = 1, 3 do
-    local argv = { table.unpack(again.argv) }
-    argv[#argv + 1] = "-e"
-    argv[#argv + 1] = "return " .. tostring(i)
-    table.insert(running, (assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = again.env, fds = again.fds }))))
+    -- cosmic again, past its launcher and not a file run's own script
+    -- (`false`), exiting with its i.
+    local argv, env, fds = Proc.relaunch_command({ "-e", "return " .. tostring(i) }, nil, nil, false)
+    if argv == nil then error(tostring(env)) end
+    table.insert(running, (assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = env, fds = fds }))))
   end
   while #running > 0 and guard:cancelled() == 0 do
     local done, trouble = Child.wait_any(running, Clock.ms(100))
@@ -65,15 +60,14 @@ end
 --- stands in for a Ctrl-C or a `kill`.
 function Example.supervisor()
   local guard <close> = assert(Signal.guard())
-  -- This program again, past its launcher, each child sleeping a minute.
-  local again = assert(Proc.relaunch())
   local running: mut {Child.Handle} = {}
   local names: mut {Child.Handle:string} = {}
   for _, name in ipairs({ "build", "upload" }) do
-    local argv = { table.unpack(again.argv) }
-    argv[#argv + 1] = "-e"
-    argv[#argv + 1] = "local _, _ = require('cosmic.clock').sleep(60 * 1000000000)"
-    local h = assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = again.env, fds = again.fds }))
+    -- cosmic again, past its launcher, sleeping a minute.
+    local argv, env, fds = Proc.relaunch_command({ "-e",
+      "local _, _ = require('cosmic.clock').sleep(60 * 1000000000)" }, nil, nil, false)
+    if argv == nil then error(tostring(env)) end
+    local h = assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = env, fds = fds }))
     running[#running + 1] = h
     names[h] = name
   end
@@ -116,12 +110,10 @@ end
 --- release, which keeps a signal that lands between them.
 function Example.release()
   local guard <close> = assert(Signal.guard())
-  -- This program again, past its launcher, running an empty chunk.
-  local again = assert(Proc.relaunch())
-  local argv = { table.unpack(again.argv) }
-  argv[#argv + 1] = "-e"
-  argv[#argv + 1] = ""
-  local h = assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = again.env, fds = again.fds }))
+  -- cosmic again, past its launcher, running an empty chunk.
+  local argv, env, fds = Proc.relaunch_command({ "-e", "" }, nil, nil, false)
+  if argv == nil then error(tostring(env)) end
+  local h = assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = env, fds = fds }))
   local result: Child.Result?
   while result == nil do
     local state = assert(h:try_wait())
@@ -146,20 +138,18 @@ end
 --- a filter fed through its stdin stream while its stdout stream is
 --- read, neither side stalling on the other however much goes through.
 function Example.start()
-  -- This program again, past its launcher, as a filter: stdin to
+  -- cosmic again, past its launcher, as a filter: stdin to
   -- stdout, upper-cased, until stdin ends.
-  local again = assert(Proc.relaunch())
-  local argv = { table.unpack(again.argv) }
-  argv[#argv + 1] = "-e"
-  argv[#argv + 1] = [[
+  local argv, env, fds = Proc.relaunch_command({ "-e", [[
 local Fs = require("cosmic.fs")
 while true do
   local s = assert(Fs.take(0, 65536))
   if s == "" then break end
   assert(Fs.put(1, s:upper()))
-end]]
+end]] }, nil, nil, false)
+  if argv == nil then error(tostring(env)) end
   local h <close> = assert(Child.start(argv,
-    { timeout_ns = Child.FOREVER, env = again.env, fds = again.fds, stdin = "stream", stdout = "stream" }))
+    { timeout_ns = Child.FOREVER, env = env, fds = fds, stdin = "stream", stdout = "stream" }))
   local stdin = assert(h.stdin_stream)
   assert(stdin:write("streamed\n"))
   assert(stdin:close())
@@ -171,22 +161,20 @@ end
 --- stdout is a "stream", read a line at a time, and each line is printed
 --- the moment the child writes it and collected for after the wait.
 function Example.tee()
-  -- This program again, past its launcher, writing two lines.
-  local again = assert(Proc.relaunch())
-  local argv = { table.unpack(again.argv) }
-  argv[#argv + 1] = "-e"
-  argv[#argv + 1] = [[
+  -- cosmic again, past its launcher, writing two lines.
+  local argv, env, fds = Proc.relaunch_command({ "-e", [[
 local Fs = require("cosmic.fs")
 assert(Fs.put(1, "compiling\n"))
-assert(Fs.put(1, "linking\n"))]]
-  local h <close> = assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = again.env, fds = again.fds, stdout = "stream" }))
+assert(Fs.put(1, "linking\n"))]] }, nil, nil, false)
+  if argv == nil then error(tostring(env)) end
+  local h <close> = assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = env, fds = fds, stdout = "stream" }))
   local lines = Stream.lines(assert(h.stdout_stream))
   local kept: mut {string} = {}
   for line in lines:each() do
     print(line)
     kept[#kept + 1] = line
   end
-  assert(lines:failure() == "", lines:failure())
+  assert(lines:failure() == nil, lines:failure())
   assert(assert(h:wait()).ok)
   assert(#kept == 2 and kept[1] == "compiling" and kept[2] == "linking")
 end
@@ -194,15 +182,13 @@ end
 --- Both outputs forwarded in bounded rounds to separate borrowed Writers;
 --- a byte limit resumes the transfer without changing the child's status.
 function Example.drain()
-  local again = assert(Proc.relaunch())
-  local argv = { table.unpack(again.argv) }
-  argv[#argv + 1] = "-e"
-  argv[#argv + 1] = [[
+  local argv, env, fds = Proc.relaunch_command({ "-e", [[
 local Fs = require("cosmic.fs")
 assert(Fs.put(1, "output\n"))
-assert(Fs.put(2, "diagnostic\n"))]]
+assert(Fs.put(2, "diagnostic\n"))]] }, nil, nil, false)
+  if argv == nil then error(tostring(env)) end
   local h <close> = assert(Child.start(argv,
-    { timeout_ns = Child.FOREVER, env = again.env, fds = again.fds, stdout = "stream", stderr = "stream" }))
+    { timeout_ns = Child.FOREVER, env = env, fds = fds, stdout = "stream", stderr = "stream" }))
   local options: Child.DrainOptions = {
     stdout = Stream.to_fd(Fs.stdout), stderr = Stream.to_fd(Fs.stderr),
     timeout_ns = Clock.seconds(5), max_bytes = 8,

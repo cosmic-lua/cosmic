@@ -3,11 +3,10 @@
 --- chose `h2` by ALPN.
 
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
-local Fetch = require("cosmic.http.fetch")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -15,15 +14,12 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local HttpsFixture = require("internal.build.https_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
 local TIMEOUT <const> = Clock.seconds(10)
-
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
 
 --- Serves `handle` on the loopback, over TLS with ALPN `alpn` where it
 --- is given, while `fn` runs with the server's base URL; what went to
@@ -31,7 +27,7 @@ end
 local function serving(handle: function(Server.Request): Server.Reply, fn: function(base: string), alpn?: {string}): {string}
   local tls: Tls.Certs? = nil
   if alpn ~= nil then
-    tls = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }), { alpn = alpn })
+    tls = Tls.certs(Tls.static({ TlsFixture.pair("a") }), { alpn = alpn })
   end
   return assert(Server.serving({ handle = handle, tls = tls }, function(address: Net.Address)
     local scheme = if alpn ~= nil then "https" else "http" end
@@ -61,7 +57,7 @@ local function test_a_post_over_tls_that_chose_h2_streams_its_response()
     return { status = 201, body = req.version .. " " .. tostring(req.headers["content-type"]) .. " " .. assert(Stream.read_all(req.body)) }
   end, function(base: string)
     local response <close> = assert(Http.open(base .. "/echo", {
-      timeout_ns = TIMEOUT, version = "2", method = "POST", body = "x=1", roots = "none", ca = fixture("ca.pem"),
+      timeout_ns = TIMEOUT, version = "2", method = "POST", body = "x=1", roots = "none", ca = TlsFixture.read("ca.pem"),
     }))
     assert(response.status == 201, tostring(response.status))
     assert(response.url == base .. "/echo", response.url)
@@ -75,7 +71,7 @@ local function test_a_server_whose_alpn_chose_http1_fails_naming_alpn()
   local said = serving(function(_: Server.Request): Server.Reply
     return { status = 200 }
   end, function(base: string)
-    local got, why = Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem") })
+    local got, why = Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem") })
     assert(got == nil)
     assert(why.message:find("did not choose h2 by ALPN", 1, true) ~= nil, why.message)
   end, { "http/1.1" })
@@ -108,49 +104,72 @@ local function test_a_slow_response_fails_as_a_timeout()
   assert(#said == 0, table.concat(said, "\n"))
 end
 
-local function test_fail_status_and_unsupported_options_fail_with_a_reason()
+local function test_fail_status_fails_with_the_status()
   local said = serving(function(_: Server.Request): Server.Reply
     return { status = 410, body = "gone" }
   end, function(base: string)
     local got, why = Http.get(base .. "/x", { timeout_ns = TIMEOUT, version = "2", fail_status = true })
     assert(got == nil)
     assert(why.code == 410, tostring(why.code))
-    local retried, refused = Http.get(base .. "/x", { timeout_ns = TIMEOUT, version = "2", retry = { attempts = 2 } })
-    assert(retried == nil)
-    assert(refused.message:find("opts.retry", 1, true) ~= nil, refused.message)
   end)
   assert(#said == 0, table.concat(said, "\n"))
 end
 
-local function test_an_option_version_2_does_not_take_is_refused_and_nothing_is_sent()
-  local reached, dialed = 0, 0
-  local said = serving(function(_: Server.Request): Server.Reply
-    reached = reached + 1
-    return { status = 200, body = "" }
+local function test_retry_and_pace_hold_for_each_attempt()
+  local starts: mut {integer} = {}
+  local said = serving(function(req: Server.Request): Server.Reply
+    local now = Clock.monotonic_ns()
+    starts[#starts + 1] = now
+    if #starts < 3 then return { status = 429, headers = { ["Retry-After"] = "0" } } end
+    return { status = 200, body = Stream.read_all(req.body) or "" }
   end, function(base: string)
-    local function refused(opts: Http.GetOptions, name: string)
-      local got, why = Http.get(base .. "/", opts)
-      assert(got == nil, name)
-      assert(why.message:find("does not take opts." .. name, 1, true) ~= nil, why.message)
-    end
-    refused({ timeout_ns = TIMEOUT, version = "2", dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
-      dialed = dialed + 1
-      return nil, Failure.new("dialed")
-    end }, "dial")
-    refused({ timeout_ns = TIMEOUT, version = "2", via = Net.unix("/nowhere") }, "via")
-    refused({ timeout_ns = TIMEOUT, version = "2", script = { "" } }, "script")
-    refused({ timeout_ns = TIMEOUT, version = "2", pace = Http.pacer(1) }, "pace")
-    refused({ timeout_ns = TIMEOUT, version = "2", low_speed_bytes = 1 }, "low_speed_bytes")
-    refused({ timeout_ns = TIMEOUT, version = "2", low_speed_ns = Clock.seconds(1) }, "low_speed_ns")
+    local got = assert(Http.request("POST", base .. "/", { timeout_ns = TIMEOUT, version = "2", body = "again",
+      retry = { attempts = 3 }, pace = Http.pacer(Clock.ms(60)) }))
+    assert(got.status == 200 and got.body == "again", got.body)
   end)
   assert(#said == 0, table.concat(said, "\n"))
-  assert(reached == 0 and dialed == 0, ("reached %d, dialed %d"):format(reached, dialed))
-  -- One no declaration names, as an option added later is at first.
-  local later = Fetch.untaken({ timeout_ns = 1, version = "2", added_later = true })
-  assert(later:find("does not take opts.added_later", 1, true) ~= nil, later)
-  assert(Fetch.untaken({ "dial" }):find("only named options", 1, true) ~= nil)
-  local taken = Fetch.untaken({ timeout_ns = 1, version = "2" })
-  assert(taken == "", taken)
+  assert(#starts == 3, tostring(#starts))
+  local took = starts[3]! - starts[1]!
+  assert(took >= Clock.ms(100), tostring(took))
+end
+
+local function test_a_dialed_request_goes_as_http2_in_the_clear_and_over_tls()
+  for _, secure in ipairs({ false, true }) do
+    local dials: mut {string} = {}
+    local said = serving(function(req: Server.Request): Server.Reply
+      return { status = 200, body = req.version }
+    end, function(base: string)
+      local port = assert(math.tointeger(tonumber(base:match("%d+$") or "")))
+      local function dial(host: string, asked: integer): (Net.Conn) | (nil, Failure)
+        dials[#dials + 1] = host .. ":" .. tostring(asked)
+        return Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = TIMEOUT })
+      end
+      local url = if secure then "https://localhost/" else "http://inside.test/" end
+      local got = assert(Http.get(url, { timeout_ns = TIMEOUT, version = "2", dial = dial, roots = "none", ca = TlsFixture.read("ca.pem") }))
+      assert(got.body == "HTTP/2", got.body)
+    end, if secure then { "h2" } else nil end)
+    assert(#said == 0, table.concat(said, "\n"))
+    assert(table.concat(dials, " ") == (if secure then "localhost:443" else "inside.test:80" end), table.concat(dials, " "))
+  end
+end
+
+local function test_the_urls_user_info_goes_as_authorization()
+  local said = serving(function(req: Server.Request): Server.Reply
+    return { status = 200, body = req.headers["authorization"] or "none" }
+  end, function(base: string)
+    local url = base:gsub("//", "//ann:s%%65cret@", 1) .. "/"
+    local got = assert(Http.get(url, { timeout_ns = TIMEOUT, version = "2" }))
+    assert(got.body == "Basic " .. Codec.base64("ann:secret"), got.body)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_script_is_no_version_2_connection()
+  local ok, why = pcall(function()
+    local _, _ = Http.get("http://a.test/", { timeout_ns = TIMEOUT, version = "2", script = { "" } })
+  end)
+  assert(not ok)
+  assert(tostring(why):find("h2_fetch_test", 1, true) ~= nil and tostring(why):find("opts.script takes no", 1, true) ~= nil, tostring(why))
 end
 
 local function test_open_outside_a_run_says_where_it_runs()
@@ -311,7 +330,7 @@ local function test_a_request_goes_through_a_proxy_by_connect_over_tls_and_in_th
       local asked = ""
       local proxy = Poll.spawn(function() asked = tunnelled(listener, port) end)
       assert(Env.with(scheme .. "_proxy", "http://127.0.0.1:" .. tostring(listener.address.port), function()
-        local got, why = Http.get(scheme .. "://node.a.test:8443/", { timeout_ns = TIMEOUT, version = "2", ca = fixture("ca.pem") })
+        local got, why = Http.get(scheme .. "://node.a.test:8443/", { timeout_ns = TIMEOUT, version = "2", ca = TlsFixture.read("ca.pem") })
         assert(got ~= nil, tostring(why))
         assert(got.body == "HTTP/2 node.a.test:8443", got.body)
       end))
@@ -329,28 +348,79 @@ local function test_options_are_refused_at_the_callers_line()
   assert(not ok and tostring(why):find("h2_fetch_test", 1, true) ~= nil, tostring(why))
 end
 
---- With no deadline, a server that goes silent after its SETTINGS is
---- found by the stall guard: a PING, then a failure of kind "timeout".
-local function test_a_silent_server_fails_by_the_stall_guard_with_no_deadline()
+--- Serves one connection at a listener of its own, its request answered by
+--- `frames` and then `trickle` every 20 ms, or nothing where it is nil,
+--- while `fn` runs with its URL.
+local function trickling(frames: {H2.Frame}, trickle: H2.Frame?, fn: function(url: string))
   Poll.run(function()
     local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = TIMEOUT }))
     local server = Poll.spawn(function()
       local conn <close> = assert(listener:accept())
       assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" })))
-      -- Read, and answer nothing, until the client gives up.
+      -- The preface and the request, read at least in part.
+      local asked, unread = conn:read(65536)
+      assert(asked is string, tostring(unread))
+      for _, frame in ipairs(frames) do
+        assert(conn:write(H2.frame(frame)))
+      end
+      -- Until the client gives up and closes.
       while true do
-        local chunk, _ = conn:read(65536)
-        if chunk == nil or chunk == false then break end
+        if trickle ~= nil then
+          if not conn:write(H2.frame(trickle)) then break end
+          assert(Clock.sleep(Clock.ms(20)))
+        else
+          local chunk, _ = conn:read(65536)
+          if chunk == nil or chunk == false then break end
+        end
       end
     end)
-    local port = listener.address.port!
-    local got, why = Fetch.open(("http://127.0.0.1:%d/"):format(port), "GET", {}, {
-      version = "2", timeout_ns = Http.FOREVER, stall_ns = Clock.ms(100),
-      escape = function(url: string): (string?, string) return url, "" end,
-    })
-    assert(got == nil and why.kind == "timeout", tostring(why))
+    fn(("http://127.0.0.1:%d/"):format(listener.address.port!))
     assert(server:join(TIMEOUT))
   end)
+end
+
+--- With no deadline, a server that answers with nothing, or with PINGs, or
+--- with a body that trickles, is caught by the stall guard: any frame it
+--- sends would hold a guard of silence open.
+local function test_a_trickling_server_fails_by_the_stall_guard_with_no_deadline()
+  local opts: Http.OpenOptions = { timeout_ns = Http.FOREVER, version = "2", low_speed_bytes = 1000, low_speed_ns = Clock.ms(300) }
+  local said = "under opts.low_speed_bytes, 1000 a second, for 0.3 s"
+  local function unanswered(url: string)
+    local got, why = Http.open(url, opts)
+    assert(got == nil and why.kind == "timeout" and why.message:find(said, 1, true) ~= nil, tostring(why))
+  end
+  trickling({}, nil, unanswered)
+  trickling({}, { type = H2.PING, flags = 0, stream = 0, payload = ("p"):rep(8) }, unanswered)
+  -- 0x88 is `:status: 200` in HPACK's static table.
+  trickling({ { type = H2.HEADERS, flags = H2.END_HEADERS, stream = 1, payload = "\x88" } },
+    { type = H2.DATA, flags = 0, stream = 1, payload = "x" }, function(url: string)
+      local response <close> = assert(Http.open(url, opts))
+      local text, why = Stream.read_all(response)
+      assert(text == nil and why.kind == "timeout" and why.message:find(said, 1, true) ~= nil, tostring(why))
+      local more, still = response:read()
+      assert(more == nil and still.kind == "timeout", tostring(still))
+    end)
+end
+
+--- The time a caller takes between two reads is no stall of the server's.
+local function test_a_slow_reader_is_not_caught_by_the_stall_guard()
+  local said = serving(function(_: Server.Request): Server.Reply
+    return { status = 200, body = ("x"):rep(3000) }
+  end, function(base: string)
+    local response <close> = assert(Http.open(base .. "/", {
+      timeout_ns = TIMEOUT, version = "2", low_speed_bytes = 1000, low_speed_ns = Clock.ms(200),
+    }))
+    local size = 0
+    while true do
+      local chunk, why = response:read(1000)
+      if chunk == nil then error(why) end
+      if chunk == false then break end
+      size = size + #chunk
+      assert(Clock.sleep(Clock.ms(300)))
+    end
+    assert(size == 3000, tostring(size))
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
 end
 
 --- Spaces and tabs inside a value stay; only its ends are trimmed.
@@ -368,7 +438,7 @@ local function test_a_long_inner_run_of_spaces_is_kept_and_the_ends_trimmed()
   assert(seen == inner)
 end
 
---- Options core/http.c checks for curl are checked on version 2 too.
+--- Options are checked on version 2 too.
 local function test_redirect_options_out_of_range_raise_at_the_caller()
   for _, most in ipairs({ -1, 40000 }) do
     local ok, why = pcall(function()
@@ -382,29 +452,24 @@ end
 --- A client certificate (`opts.identity`) reaches a server that asks
 --- for one; without it, a server that requires one refuses.
 local function test_an_identity_is_presented_to_a_server_that_asks()
-  assert(Server.serving({
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }),
-      { alpn = { "h2" }, clients = { ca = fixture("client-ca.pem"), required = true } }),
-    handle = function(req: Server.Request): Server.Reply
-      local info = req.tls
-      local peer = info and info.peer
-      return { status = 200, body = if peer ~= nil and peer.verified then peer.uris[1] or "?" else "none" end }
-    end,
-  }, function(address: Net.Address)
-    local base = "https://127.0.0.1:" .. tostring(assert(address.port)) .. "/"
+  HttpsFixture.serving(function(req: Server.Request): Server.Reply
+    local info = req.tls
+    local peer = info and info.peer
+    return { status = 200, body = if peer ~= nil and peer.verified then peer.uris[1] or "?" else "none" end }
+  end, function(base: string)
     local opts: Http.GetOptions = {
-      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem"),
-      identity = { cert = fixture("client.pem"), key = fixture("client.key") },
+      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem"),
+      identity = TlsFixture.pair("client"),
     }
     local got = assert(Http.get(base, opts))
     assert(got.status == 200 and got.body == "spiffe://cosmic.test/client", got.body)
-    local refused, why = Http.get(base, { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem") })
+    local refused, why = Http.get(base, { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem") })
     assert(refused == nil and tostring(why):find("certificate required", 1, true) ~= nil, tostring(why))
-  end))
+  end, { alpn = { "h2" }, clients = { ca = TlsFixture.read("client-ca.pem"), required = true } })
 end
 
 --- Only the first origin is shown the identity, a redirect back to it
---- included, as curl shows it: A redirects to B (one server listening
+--- included: A redirects to B (one server listening
 --- at two ports, so two origins), which redirects back to A.
 local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_to()
   local a = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
@@ -412,10 +477,10 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
   local a_base = "https://127.0.0.1:" .. tostring(assert(a.address.port))
   local b_base = "https://127.0.0.1:" .. tostring(assert(b.address.port))
   local seen: mut {string} = {}
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     listening = { a, b },
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }),
-      { alpn = { "h2" }, clients = { ca = fixture("client-ca.pem"), required = false } }),
+    tls = Tls.certs(Tls.static({ TlsFixture.pair("b") }),
+      { alpn = { "h2", "http/1.1" }, clients = { ca = TlsFixture.read("client-ca.pem"), required = false } }),
     handle = function(req: Server.Request): Server.Reply
       local info = req.tls
       local peer = info and info.peer
@@ -427,14 +492,18 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
       return { status = 200, body = "ok" }
     end,
   }, function(_: Net.Address)
-    local got = assert(Http.get(a_base .. "/", {
-      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem"),
-      identity = { cert = fixture("client.pem"), key = fixture("client.key") },
-    }))
-    assert(got.status == 200 and got.body == "ok", got.body)
+    local versions: {Http.Version} = { "1.1", "2" }
+    for _, version in ipairs(versions) do
+      local got = assert(Http.get(a_base .. "/", {
+        timeout_ns = TIMEOUT, version = version, roots = "none", ca = TlsFixture.read("ca.pem"),
+        identity = TlsFixture.pair("client"),
+      }))
+      assert(got.status == 200 and got.body == "ok", got.body)
+    end
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local said = table.concat(seen, ", ")
-  assert(said == "/ client, /b none, /back client", said)
+  assert(said == ("/ client, /b none, /back client, "):rep(2):sub(1, -3), said)
 end
 
 --- `opts.pin` names the key of the URL's origin: a redirect to another
@@ -445,17 +514,18 @@ local function test_a_redirect_to_another_origin_fails_with_a_pin()
   local a_base = "https://127.0.0.1:" .. tostring(assert(a.address.port))
   local b_base = "https://127.0.0.1:" .. tostring(assert(b.address.port))
   local seen: mut {string} = {}
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     listening = { a, b },
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }), { alpn = { "h2" } }),
+    tls = Tls.certs(Tls.static({ TlsFixture.pair("b") }), { alpn = { "h2" } }),
     handle = function(req: Server.Request): Server.Reply
       seen[#seen + 1] = req.path
       return { status = 302, headers = { Location = b_base .. "/b" } }
     end,
   }, function(_: Net.Address)
-    local got, why = Http.get(a_base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem"),
-      pin = assert(Http.public_key_pin(fixture("b.pem"))) })
+    local got, why = Http.get(a_base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem"),
+      pin = assert(Http.public_key_pin(TlsFixture.read("b.pem"))) })
     assert(got == nil and tostring(why):find("whose key opts.pin does not pin", 1, true) ~= nil, tostring(why))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(table.concat(seen, ", ") == "/", table.concat(seen, ", "))
 end

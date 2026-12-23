@@ -5,26 +5,21 @@
 --- testdata/tls's; its README says how they were made.
 
 local Array = require("cosmic.array")
-local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 local Web = require("cosmic.web")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
-local A <const>: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
-local CLIENT <const>: Tls.Pair = { cert = fixture("client.pem"), key = fixture("client.key") }
+local A <const>: Tls.Pair = TlsFixture.pair("a")
+local CLIENT <const>: Tls.Pair = TlsFixture.pair("client")
 
 --- A client that trusts testdata/tls's CA, presenting `identity`.
 local function presenting(identity?: Tls.Pair): Tls.Client
-  return (assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), identity = identity })))
+  return (assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), identity = identity })))
 end
 
 --- The certificates of `A`, asking clients for theirs as `clients` says.
@@ -81,7 +76,7 @@ end
 
 local function test_a_required_certificate_is_verified_and_seen_by_the_server()
   local failures: mut {string} = {}
-  served(asking({ ca = fixture("client-ca.pem") }), failures, function(port: integer)
+  served(asking({ ca = TlsFixture.read("client-ca.pem") }), failures, function(port: integer)
     local said = answer(port, presenting(CLIENT))
     assert(said == "CN=cosmic test client spiffe://cosmic.test/client client@cosmic.test true\n", said)
   end)
@@ -90,7 +85,7 @@ end
 
 local function test_a_required_certificate_refuses_a_client_without_one()
   local failures: mut {string} = {}
-  served(asking({ ca = fixture("client-ca.pem") }), failures, function(port: integer)
+  served(asking({ ca = TlsFixture.read("client-ca.pem") }), failures, function(port: integer)
     -- TLS 1.3 ends the handshake for the client before the server reads
     -- its certificate: the refusal comes at its first read.
     local said = answer(port, presenting())
@@ -102,7 +97,7 @@ end
 local function test_a_required_certificate_refuses_one_of_another_ca()
   local failures: mut {string} = {}
   -- The server's own CA, which signed no client certificate here.
-  served(asking({ ca = fixture("ca.pem") }), failures, function(port: integer)
+  served(asking({ ca = TlsFixture.read("ca.pem") }), failures, function(port: integer)
     local said = answer(port, presenting(CLIENT))
     assert(said:find("^failed: ") ~= nil, said)
   end)
@@ -112,7 +107,7 @@ end
 
 local function test_an_optional_certificate_serves_clients_with_and_without()
   local failures: mut {string} = {}
-  served(asking({ ca = fixture("ca.pem"), required = false }), failures, function(port: integer)
+  served(asking({ ca = TlsFixture.read("ca.pem"), required = false }), failures, function(port: integer)
     assert(answer(port, presenting()) == "none\n")
     -- Presented but not verified: the session goes on, the peer marked so.
     local said = answer(port, presenting(CLIENT))
@@ -124,7 +119,7 @@ end
 local function test_a_certificate_not_for_client_authentication_is_refused()
   local failures: mut {string} = {}
   -- a.pem is for serverAuth alone, and signed by ca.pem.
-  served(asking({ ca = fixture("ca.pem") }), failures, function(port: integer)
+  served(asking({ ca = TlsFixture.read("ca.pem") }), failures, function(port: integer)
     local said = answer(port, presenting(A))
     assert(said:find("^failed: ") ~= nil, said)
   end)
@@ -136,7 +131,7 @@ local function test_certs_refuses_clients_without_roots()
     "opts.clients.ca must be")
   local certs = Tls.certs(Tls.static({ A }), { clients = { ca = "not a certificate" } })
   local ok, why = certs:load()
-  assert(not ok and why:find("the roots", 1, true) ~= nil, why)
+  assert(not ok and tostring(why):find("the roots", 1, true) ~= nil, why)
 end
 
 --- GET / over HTTPS from a client of `client` to `port`: the status
@@ -184,7 +179,7 @@ local function test_require_client_cert_admits_the_clients_it_accepts()
     local served_app, who, want = case.app, case.who, case.want
     assert(Web.serve(served_app, {
       listeners = { Net.tcp("127.0.0.1", 0) },
-      tls = asking({ ca = fixture(case.roots), required = false }),
+      tls = asking({ ca = TlsFixture.read(case.roots), required = false }),
       on_ready = function(addresses: {Net.Address}, server: Net.Server)
         local ok, trouble: boolean, any = pcall(function()
           local identity = if who == "client" then CLIENT else nil end

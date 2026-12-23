@@ -152,6 +152,22 @@ local function test_isolate_file_has_a_proc_of_its_own_holding_its_own_processes
   assert(mounts.code == 0 and mount_at(mounts.said, "/proc") ~= nil, mounts.said)
 end
 
+--- A child in a pid namespace of its own that catches nothing is ended by a
+--- timeout's SIGTERM, not left for the SIGKILL after the grace period: it is
+--- its namespace's pid 2, not the pid 1 that would pass over a signal it does
+--- not catch from outside the namespace.
+local function test_a_timeout_ends_a_child_of_a_pid_space_that_catches_nothing(tmp: string)
+  local at = placed(tmp)
+  local ran, why = Child.run({ at.probe, "sleep-forever" }, { cwd = at.work, timeout_ns = 200000000,
+    policy = { isolate = { "file" }, grants = at.grants }, stdout = "null", stderr = "null" })
+  if ran == nil then
+    assert(ChildPolicy.unsandboxable(tostring(why)), why)
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
+    return
+  end
+  assert(ran.timed_out and ran.signal == sys.SIGTERM, "ended by " .. tostring(ran.signal))
+end
+
 local function test_a_grant_with_from_appears_at_its_name_and_the_host_path_does_not(tmp: string)
   local at = placed(tmp)
   assert(Fs.mkdirs(tmp .. "/hostdata"))
@@ -285,6 +301,18 @@ local function test_a_grant_of_tmp_with_x_makes_the_sandboxs_own_tmp_executable(
     grants = at.grants }
   local named = ChildPolicy.under(at.probe, elsewhere, at.work, { "env-of", "TMPDIR" })
   assert(named.said == "TMPDIR=/tmp\n", named.said)
+  -- One in a directory granted w and c stays, but not where the grant reads alone.
+  -- Its own name in the root, since one beneath /tmp stays whatever grants it.
+  local dir = assert(Fs.absolute(tmp)) .. "/granted"
+  assert(Fs.mkdirs(dir .. "/temp"))
+  local function named_under(want: string, ...: Sandbox.Grant)
+    local inside: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true, set_env = { TMPDIR = "/granted/temp" } },
+      grants = ChildPolicy.with(at.grants, ...) }
+    local said = ChildPolicy.under(at.probe, inside, at.work, { "env-of", "TMPDIR" }).said
+    assert(said == "TMPDIR=" .. want .. "\n", said)
+  end
+  named_under("/granted/temp", { path = "/granted", from = dir, letters = "rwxc" })
+  named_under("/tmp", { path = "/granted", from = dir, letters = "rx" })
   for _, bad in ipairs({ "/tmp/../etc", "/tmp/./x", "/tmp/a/../b" }) do
     local odd_dir: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true, set_env = { TMPDIR = bad } },
       grants = at.grants }
@@ -391,7 +419,7 @@ local function test_a_u_grant_beside_a_directory_of_sockets_is_refused_or_held(t
       assert(ChildPolicy.unsandboxable(tostring(why)), why)
       assert(granted:close())
       assert(other:close())
-      Test.skip(tostring(why))
+      Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
       return
     end
   else
@@ -481,13 +509,14 @@ local function test_a_root_that_cannot_be_built_says_which_step_failed(tmp: stri
     { path = "/x/l/y", letters = "r", from = tmp .. "/under" }) }
   local result, why = Child.run({ at.probe, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = policy, cwd = at.home })
   assert(result == nil)
-  if not why.message:find("root could not be built", 1, true) then
+  if not why.message:find("Symbolic link loop", 1, true) then
     assert(ChildPolicy.unsandboxable(tostring(why)), why)
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     return
   end
-  assert(why.message:find("Symbolic link loop", 1, true) and why.message:find("step of making", 1, true), why)
+  assert(why.message:find("root could not be built", 1, true) and why.message:find("step of making", 1, true), why)
   assert(not why.message:find("user namespace", 1, true), why)
+  assert(not ChildPolicy.unsandboxable(tostring(why)), "the fixture takes it for the host's refusal, so a test would skip: " .. tostring(why))
 end
 
 local function test_a_directory_nothing_grants_cannot_be_started_in_under_isolate_file(tmp: string)
@@ -496,7 +525,7 @@ local function test_a_directory_nothing_grants_cannot_be_started_in_under_isolat
     policy = { isolate = { "file" }, grants = at.grants } })
   assert(result == nil)
   if ChildPolicy.unsandboxable(tostring(why)) then
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     return
   end
   assert(why.message:find("must be at, beneath or above a grant", 1, true), why)
@@ -541,6 +570,22 @@ local function test_a_link_the_root_shows_is_run_by_its_name_under_isolate_file(
     grants = { { profile = "system" }, { path = tmp .. "/w/bin/python", letters = "r" } } }
   local on_the_way = ChildPolicy.under(tmp .. "/real/python", by_chain, tmp, {})
   assert(on_the_way.code == 0 and on_the_way.said == tmp .. "/real/python\n", on_the_way.said)
+  -- With `tmp`, /tmp is the root's own but for what is granted beneath it,
+  -- as `tmp` is where the tests' scratch is there.
+  local own_tmp: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true },
+    grants = { { profile = "system" }, { path = tmp .. "/real", letters = "r" } } }
+  local beneath_tmp = ChildPolicy.under(tmp .. "/real/python", own_tmp, tmp .. "/real", {})
+  assert(beneath_tmp.code == 0 and beneath_tmp.said == tmp .. "/real/python\n", beneath_tmp.said)
+  -- What the root shows by a grant's `from` is not the host's there, and a
+  -- link in a grant beneath it is run by its real path.
+  assert(Fs.mkdirs(tmp .. "/shown/bin"))
+  assert(Fs.mkdirs(tmp .. "/other/bin"))
+  assert(sys.symlink("../../real/run.sh", tmp .. "/shown/bin/python"))
+  local by_from: Sandbox.Policy = { isolate = { "file" }, grants = { { profile = "system" },
+    { path = tmp .. "/shown", letters = "r", from = tmp .. "/other" }, { path = tmp .. "/shown/bin", letters = "r" },
+    { path = tmp .. "/real", letters = "r" } } }
+  local beneath_from = ChildPolicy.under(tmp .. "/shown/bin/python", by_from, tmp .. "/real", {})
+  assert(beneath_from.code == 0 and beneath_from.said == assert(sys.realpath(script)) .. "\n", beneath_from.said)
   local real = ChildPolicy.under(lone, policy, tmp .. "/real", {})
   local real_path = assert(sys.realpath(script))
   assert(real.code == 0 and real.said == real_path .. "\n", real.said)
@@ -563,4 +608,21 @@ local function test_a_refused_namespace_fails_naming_the_remedy(tmp: string)
   assert(ran.said:find("kernel.unprivileged_userns_clone", 1, true) and
       ran.said:find("kernel.apparmor_restrict_unprivileged_userns", 1, true), ran.said)
   assert(String.starts_with(ran.said, "child: start: ") or ran.said:find("start: ", 1, true) ~= nil, ran.said)
+end
+
+--- This process's OOM score, or a sandbox's as its `cat` said it.
+local function oom_score(text: string): integer
+  return (assert(math.tointeger(tonumber((text:gsub("%s", "")))), text))
+end
+
+--- Where memory runs out the kernel prefers the sandbox to the process
+--- that started it, whose own score a child started on its memory leaves.
+local function test_a_sandbox_has_a_higher_oom_score_than_its_starter(tmp: string)
+  local at = placed(tmp)
+  local path = "/proc/self/oom_score_adj"
+  local before = oom_score(assert(Fs.read(path)))
+  if before >= 1000 then Test.skip("this process has the highest OOM score there is") end
+  local ran = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = at.grants }, at.work, { "cat", path })
+  assert(oom_score(ran.said) == math.min(before + 200, 1000), tostring(before) .. ": " .. ran.said)
+  assert(oom_score(assert(Fs.read(path))) == before, "this process's own score moved")
 end

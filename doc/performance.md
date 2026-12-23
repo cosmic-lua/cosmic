@@ -24,6 +24,74 @@ and `--json` prints every sample. To see what the host's own noise gives,
 compare a commit with itself. Set `--rounds` before a compare, not after
 its first result, and do not run it again until it says what was hoped for.
 
+`bench.yml` runs a compare on a GitHub runner, for a thread whose own host
+is not quiet, or is not arm64 or a Mac. Start it by hand; the table is at
+the end of the last step's log:
+
+```text
+gh workflow run bench.yml --ref <branch> -f platform=linux-aarch64 -f benches="cosmic/url_test.tl cosmic/fs_test.tl:bench_list_1000_files"
+```
+
+The platforms are `linux-x86_64`, `linux-aarch64` and `macos-aarch64`. The
+old side is the commit where the branch left main, or what `-f against=`
+names, a branch or a whole commit id. It takes some 5 minutes, and then for
+each bench half a minute on Linux and a minute or more on macOS. The change
+it finds in 9 runs of 10:
+
+- `linux-aarch64`, 20 rounds: 3%. 10 rounds: 5%.
+- `linux-x86_64`, 20 rounds: 5%. 40 rounds: 3%.
+- `macos-aarch64`, 40 rounds: 10%. 20 rounds: 15%.
+
+These are of 34 benches of one commit against itself, on 3 runners of each
+platform (December 2026), with the change put into the numbers. A bench that
+reads or writes files needs a larger change. Of a commit against
+itself, 1 verdict in 30 was "faster" or "slower" on Linux and 1 in 17 on
+macOS: of many benches, some will say so by chance. The first number of
+each platform is its default; `-f rounds=` sets another. It builds the host's
+core alone, so it refuses the benches of `portable_cost_tool_test.tl`.
+
+A compare of an edit of the core's C times one placement of the code on each
+side. A function's address decides how its loops fall across the cache lines
+of 64 bytes, and an edit can move every function after it. This alone moved
+times of a vector scan by 10 to 20%, in either direction (December 2026).
+To judge such an edit on Linux, compare several placements. Here `../old` is
+a checkout of the old commit, the edit is committed, and the hot code is in
+`core/json.c`:
+
+```sh
+(
+  for tree in . ../old; do
+    git -C "$tree" diff --quiet HEAD -- core/json.c || exit 1
+  done
+  trap 'git restore core/json.c; git -C ../old restore core/json.c' EXIT
+  trap 'exit 1' INT TERM
+  for pad in 0 16 32 48; do
+    for tree in . ../old; do
+      {
+        echo "__attribute__((naked, used, retain)) static void placement (void) { __asm__(\".skip $pad\"); }"
+        git -C "$tree" show HEAD:core/json.c
+      } > "$tree/core/json.c"
+      (cd "$tree" && bin/zig build boot) || exit 1
+    done
+    bin/cosmic test --bench --against ../old cosmic/json_test.tl:bench_decode_small
+  done
+)
+```
+
+It stops at once where either [`core/json.c`] has uncommitted edits, and puts
+both files back when it ends; run `bin/zig build boot` in each tree after it.
+The added function never runs. It puts `$pad` bytes before the file's other
+functions, so it moves them, and each file of `core/` and libc linked after
+it, to four places 16 bytes apart in a cache line. The vendored code keeps its
+places. A cloud container of 4 CPUs took half a minute for each build and five
+minutes for each compare.
+
+Believe the edit made the code faster, or slower, only where all four
+compares give that verdict; the mean of their four paired ratios is then the
+size of the change. Otherwise no change is shown, which does not say that
+there is none. One verdict can be the host's noise: with the same source on
+both sides, one of the four said `slower`.
+
 What a build read and compiled is a count, not a time: the test of
 `internal/build/tool_cost_tool_test.tl` holds that a build nothing moved
 for reads and compiles nothing, and that an edit of one module's body
@@ -114,6 +182,7 @@ two sides in alternation:
 bin/cosmic test --bench --against <old> cosmic/http/server_test.tl cosmic/poll_test.tl
 ```
 
+[`core/json.c`]: ../core/json.c
 [`core/profile.h`]: ../core/profile.h
 [`cosmic/http/server_test.tl`]: ../cosmic/http/server_test.tl
 [`cosmic/poll_test.tl`]: ../cosmic/poll_test.tl

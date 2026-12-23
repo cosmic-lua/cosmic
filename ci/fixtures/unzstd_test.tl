@@ -3,6 +3,7 @@ local Fixture = require("ci.fixture")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local String = require("cosmic.string")
 
 --- The zstd decode stub (core/unzstd.c) of the host's target, built by
 --- `bin/zig build` into the build directory beside the core, run as the
@@ -25,7 +26,6 @@ Test.policy{
     "COSMIC_VERDICT_CACHE",
     "COSMIC_AUTO_BOOT",
     "COSMIC_TEST_SANDBOX",
-    "COSMIC_SANDBOX",
     "COSMIC_TEST_HELD",
     "COSMIC_BOOTSTRAP", "COSMIC_BUILD_HOME",
     "COSMIC_ZIG",
@@ -69,9 +69,7 @@ Test.policy{
 local junk_before <const> = 1000
 local junk_after <const> = 100
 
-local function byte_at(data: string, at: integer): integer
-  return (assert(data:byte(at), "a byte at " .. tostring(at)))
-end
+local byte_at = String.byte_at
 
 local function le32(n: integer): string
   return string.pack("<I4", n)
@@ -192,7 +190,7 @@ local function test_the_checksum_must_be_present_and_right(tmp: string)
   local good = frame_of(raw)
   local unchecked = good:sub(1, 4) .. string.char(byte_at(good, 5) & ~0x04) .. good:sub(6, -5)
   refused(run(tmp, "no-checksum", unchecked, #raw), 1, "no checksum", #raw, "no checksum")
-  local flipped = good:sub(1, -2) .. string.char(byte_at(good, -1) ~ 1)
+  local flipped = good:sub(1, -2) .. string.char(byte_at(good, #good) ~ 1)
   refused(run(tmp, "bad-checksum", flipped, #raw), 1, "checksum", #raw, "a wrong checksum")
 end
 

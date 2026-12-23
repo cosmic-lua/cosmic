@@ -10,6 +10,7 @@
 local Stream = require("cosmic.stream")
 local Fuzz = require("cosmic.fuzz")
 local Multipart = require("cosmic.http.multipart")
+local FuzzFixture = require("internal.build.fuzz_fixture")
 
 local BOUNDARIES <const>: {string} = { "x", "----WebKitFormBoundaryAbC123xYz", "a b c", "--", "'()+_,-./:=?",
   string.rep("B", 70), "boundary", "0", "-" }
@@ -40,12 +41,7 @@ local function reduced(raw: string): string
   return base
 end
 
---- The field `i` of an unpacked input, which the generators pack whole.
-local function packed(fields: {string}, i: integer): string
-  local field = fields[i]
-  assert(field, "the generator packs field " .. tostring(i))
-  return field
-end
+local packed = FuzzFixture.field
 
 --- The integer field `i` of an unpacked input.
 local function packed_integer(fields: {string}, i: integer): integer

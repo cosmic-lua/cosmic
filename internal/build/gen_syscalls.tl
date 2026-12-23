@@ -146,15 +146,36 @@ function generator.descriptor_field(field: Field): boolean
   return not field.kind:match("^function%(") and named_descriptor(field.name, field.description)
 end
 
+--- The returns of a fallible call whose results are `results`, the first
+--- `boolean` or `T?`: its value alone, or the failure and its reason. Two
+--- lists, so that a reason is never read as there where the call succeeded.
+local function alternatives(results: {string}): string
+  local first = results[1]!
+  local failed: mut {string} = { if first == "boolean" then "false" else "nil" end }
+  for i = 2, #results do
+    failed[#failed + 1] = results[i]
+  end
+  local value = if first == "boolean" then "true" else first:sub(1, -2) end
+  return "(" .. value .. ") | (" .. table.concat(failed, ", ") .. ")"
+end
+
 --- Turns a LuaCATS type into a Teal one. The two agree on everything
 --- this header uses except the spelling of a union and of a function:
 --- a field's type is one word, so `fun(self:Socket):boolean,string`
 --- is written without spaces, and becomes
---- `function(self: Socket): boolean, string`.
+--- `function(self: Socket): boolean, string`. One that returns a
+--- value, a string and an integer is fallible as a call is, and returns
+--- [`alternatives`]; one whose alternatives are others writes them
+--- itself, `fun(self:Lookup):(string,string,integer)|(nil)`.
 local function teal_type(text: string): string
   if text:sub(1, 4) == "fun(" then
-    local spaced = text:sub(5):gsub("([^,%(%)%s|]+)|nil", "%1?"):gsub(":", ": "):gsub(",", ", ")
-    return "function(" .. spaced
+    local spaced = text:sub(4):gsub("([^,%(%)%s|]+)|nil", "%1?"):gsub(":", ": "):gsub(",", ", "):gsub("%)|%(", ") | (")
+    local parameters, returned = spaced:match("^(%b()): (.*)$")
+    local first = if returned ~= nil then returned:match("^([^,()]+), string, integer$") else nil end
+    if parameters ~= nil and first ~= nil and (first == "boolean" or first:sub(-1) == "?") then
+      return "function" .. parameters .. ": " .. alternatives({ first, "string", "integer" })
+    end
+    return "function" .. spaced
   end
   local parts: mut {string} = {}
   for piece in text:gmatch("[^|]+") do
@@ -596,14 +617,7 @@ local function signature(call: Call): string
   local text = "function(" .. table.concat(parameters, ", ") .. ")"
   local first = results[1]
   if #results >= 3 and first ~= nil and first ~= "false" then
-    -- A fallible call gives its value alone, or the failure and its reason: two lists, so that a reason is never read
-    -- as there where the call succeeded.
-    local failed: mut {string} = { if first == "boolean" then "false" else "nil" end }
-    for i = 2, #results do
-      failed[#failed + 1] = results[i]
-    end
-    local value = if first == "boolean" then "true" else first:sub(1, -2) end
-    text = text .. ": (" .. value .. ") | (" .. table.concat(failed, ", ") .. ")"
+    text = text .. ": " .. alternatives(results)
   elseif #results > 0 then
     text = text .. ": " .. table.concat(results, ", ")
   else

@@ -12,6 +12,7 @@ local DriverFixture = require("ci.driver_fixture")
 local Fixture = require("ci.fixture")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Jobs = require("ci.jobs")
 local State = require("ci.state")
 local Test = require("cosmic.test")
 
@@ -35,12 +36,6 @@ Test.policy{
 --- One case of a test that runs the driver over a fixture: a named
 --- scenario and its expected outcome, one record for each test that
 --- tables them.
-local record SandboxCase
-  name: string
-  said: string
-  require: string
-  ok: boolean
-end
 local record StandsCase
   event: string
   stands: boolean
@@ -419,8 +414,8 @@ local function test_a_failed_build_is_said_again_at_the_end(tmp: string)
   Fixture.contains(again.out, "error: the build broke")
   lacks(again.out, "compiling")
   lacks(again.out, "the tree does not build")
-  -- One whose tree the compiler refuses, which bin/zig exits 5 for, is named so: a train is taken apart by it.
-  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nexit 5\n", 493)
+  -- One whose tree the compiler refuses, which bin/zig exits 4 for, is named so: a train is taken apart by it.
+  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nexit 4\n", 493)
   local refused_temp = tmp .. "/refused-temp"
   assert(Fs.mkdirs(refused_temp))
   local refused = Fixture.call("refused", append(base, { "platform", "build" }), project, tmp .. "/logs",
@@ -457,12 +452,12 @@ local function test_a_failed_build_is_said_again_at_the_end(tmp: string)
 end
 
 --- A local run names a project cache to start from
---- (COSMIC_ZIG_CACHE_FROM), a developer's shared one: the build copies
---- it into o/ and builds with the copy, leaving the one it came from as
---- it was.
-local function test_a_local_build_copies_the_project_cache_into_o(tmp: string)
+--- (COSMIC_ZIG_CACHE_FROM), a developer's shared one, and keeps its own under
+--- COSMIC_ZIG_CACHE_SEED: the first build copies the one into the other whole and builds with the copy, leaving the
+--- one it came from as it was, and the next builds with what the first left.
+local function test_a_local_build_starts_its_own_project_cache_once(tmp: string)
   local base, project = command(tmp)
-  local fake, from = tmp .. "/fake", tmp .. "/from"
+  local fake, from, seed = tmp .. "/fake", tmp .. "/from", tmp .. "/kept"
   assert(Fs.mkdirs(fake .. "/bin"))
   assert(Fs.mkdirs(from .. "/o"))
   assert(Fs.write(from .. "/o/entry", "compiled"))
@@ -470,69 +465,42 @@ local function test_a_local_build_copies_the_project_cache_into_o(tmp: string)
   Fixture.write(fake .. "/bin/zig", [[#!/bin/sh
 printf '%s' "$COSMIC_ZIG_CACHE" > "$COSMIC_ZIG_CACHE/named"
 printf '%s' "$COSMIC_BOOT_WHOLE" > "$COSMIC_ZIG_CACHE/whole"
-exit 9
+[ -f "${COSMIC_ZIG_CACHE%/zig-cache}.unfinished" ] || exit 7
+exit "${ZIG_STATUS-9}"
 ]], 493)
   local runner_temp = tmp .. "/runner-temp"
   assert(Fs.mkdirs(runner_temp))
-  -- Under CI the job's own seed is inherited: an empty one names none.
-  local outcome = Fixture.call("local-build", append(base, { "platform", "build" }),
-    project, tmp .. "/logs", context(fake, runner_temp, {
-      TARGET = "x86_64-linux-musl", COSMIC_ZIG_CACHE_FROM = from,
-      COSMIC_ZIG_CACHE_SEED = "",
-    }))
-  assert(not outcome.result.ok, "the build passed a failed bin/zig")
-  local copy = assert(Fs.absolute(fake)) .. "/o/zig-cache"
-  assert(assert(Fs.read(copy .. "/o/entry")) == "compiled", "the project cache was not copied into o/")
-  assert(assert(Fs.read(copy .. "/named")) == copy, "the build did not use the copy")
-  -- A tree with a refused file gets no tool on CI (internal/build/boot.tl).
-  assert(assert(Fs.read(copy .. "/whole")) == "1", "the boot was not told to refuse a tree that is not whole")
-  assert(assert(Fs.status(from .. "/named")).exists == false, "the build wrote the cache it copied")
-end
-
---- Where COSMIC_CI_REQUIRE_SANDBOX=1 (ci.yml's Linux legs), the sandbox
---- phase fails where the probe says a confined test's parts did not all
---- hold, and passes where they did; without it (a local run) it passes
---- either way. It writes the report to the summary in every case. Like
---- every operation on such a leg, the probe runs with each `cosmic test`
---- worker required sandboxed (COSMIC_TEST_SANDBOX=1) and each confine
---- of a test held to confining (COSMIC_SANDBOX=must), and without
---- either where the leg does not require it.
-local function test_the_sandbox_phase_fails_where_confinement_is_unavailable(tmp: string)
-  local base, project = command(tmp)
-  local cases: {SandboxCase} = {
-    { name = "unavailable", said = "Confinement: **unavailable** (unveil).", require = "1", ok = false },
-    { name = "available", said = "Confinement: available.", require = "1", ok = true },
-    { name = "unrequired", said = "Confinement: **unavailable** (unveil).", require = "", ok = true },
-  }
-  for _, case in ipairs(cases) do
-    local fake = tmp .. "/" .. case.name
-    local runner_temp = fake .. "-runner-temp"
-    assert(Fs.mkdirs(fake .. "/o/bin"))
-    assert(Fs.mkdirs(runner_temp))
-    assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
-    Fixture.write(fake .. "/o/bin/cosmic", "#!/bin/sh\nprintf '| Part |\\n\\n" ..
-        case.said .. "\\nswitch=%s mode=%s.\\n' \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_SANDBOX\"\n", 493)
-    local summary = runner_temp .. "/summary.md"
-    local outcome = Fixture.call("sandbox-" .. case.name, append(base, { "platform", "sandbox" }),
-      project, tmp .. "/logs", context(fake, runner_temp, {
-        TARGET = "x86_64-linux-musl", GITHUB_STEP_SUMMARY = summary,
-        COSMIC_CI_REQUIRE_SANDBOX = case.require,
-        -- Unset for the driver, whatever this test's own run was given
-        -- (a developer's COSMIC_TEST_SANDBOX=0, or ci.yml's driver
-        -- check's; internal/build/test_inputs.tl pins COSMIC_SANDBOX): the leg
-        -- sets each, or leaves it.
-        COSMIC_TEST_SANDBOX = "", COSMIC_SANDBOX = "",
+  -- A copy an earlier run was cut off in.
+  assert(Fs.mkdirs(seed .. "/zig-cache.partial/o"))
+  assert(Fs.write(seed .. "/zig-cache.partial/o/cut", "off"))
+  local function build(name: string, status: string)
+    local outcome = Fixture.call(name, append(base, { "platform", "build" }),
+      project, tmp .. "/logs", context(fake, runner_temp, { ZIG_STATUS = status,
+        TARGET = "x86_64-linux-musl", COSMIC_ZIG_CACHE_FROM = from,
+        COSMIC_ZIG_CACHE_SEED = seed,
       }))
-    assert(outcome.result.ok == case.ok, "the sandbox phase answered " ..
-        tostring(outcome.result.ok) .. " where the probe said " .. case.said)
-    Fixture.contains(summary, case.said)
-    Fixture.contains(summary, if case.require == "1" then "switch=1 mode=must." else "switch= mode=." end)
-    if not case.ok then Fixture.contains(outcome.err, "cannot confine a test") end
+    assert(not outcome.result.ok, "the build passed a failed bin/zig")
   end
+  build("first", "9")
+  local unfinished = seed .. ".unfinished"
+  assert(assert(Fs.status(unfinished)).exists, "a boot that failed left no mark")
+  local kept = seed .. "/zig-cache"
+  assert(assert(Fs.read(kept .. "/o/entry")) == "compiled", "the project cache was not copied")
+  assert(not assert(Fs.status(kept .. "/o/cut")).exists, "a copy cut off was built with")
+  assert(assert(Fs.read(kept .. "/named")) == kept, "the build did not use the copy")
+  -- A tree with a refused file gets no tool on CI (internal/build/boot.tl).
+  assert(assert(Fs.read(kept .. "/whole")) == "1", "the boot was not told to refuse a tree that is not whole")
+  assert(assert(Fs.status(from .. "/named")).exists == false, "the build wrote the cache it copied")
+  assert(Fs.write(from .. "/o/entry", "another"))
+  assert(Fs.write(kept .. "/o/first", "left"))
+  build("second", "4")
+  assert(not assert(Fs.status(unfinished)).exists, "a tree the compiler refuses was said to have failed the cache")
+  assert(assert(Fs.read(kept .. "/o/entry")) == "compiled", "the kept cache was copied over")
+  assert(assert(Fs.read(kept .. "/o/first")) == "left", "the first build's cache was not kept")
 end
 
---- A suite stands on declared-key verdicts in a push's run and a pull
---- request's, and nowhere else: on a Linux leg, its workers
+--- A suite stands on declared-key verdicts in a push's run, a pull
+--- request's and ci/run-local's (`local`), and nowhere else: on a Linux leg, its workers
 --- sandboxed, and required to be, and on the macOS leg, keyed by what
 --- they declare with no sandbox (COSMIC_CI_DECLARED_KEYS); a leg that
 --- is neither, and the events ci.yml keeps for the weekly run and a
@@ -542,7 +510,7 @@ local function test_a_suite_stands_on_verdicts_in_a_push_or_a_pull_request()
   local function words(env: {string:string}): string
     return table.concat(Orchestration.test_words(env), " ")
   end
-  for _, event in ipairs({ "push", "pull_request" }) do
+  for _, event in ipairs({ "push", "pull_request", "local" }) do
     local linux = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_DECLARED_KEYS = "0",
       COSMIC_CI_EVENT = event }
     assert(Orchestration.stands(linux) and words(linux) == "test", event)
@@ -562,7 +530,7 @@ local function test_a_suite_stands_on_verdicts_in_a_push_or_a_pull_request()
       assert(not Orchestration.stands(env) and words(env) == "test --all", leg .. " " .. event)
     end
   end
-  assert(not Orchestration.stands({}), "run-local, and any run that names no event")
+  assert(not Orchestration.stands({}), "a run that names no event")
   -- Standing, it may stand on what another run reached; else not.
   local pushed: {string:string} = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "push" }
   pushed = Orchestration.shares(pushed)
@@ -779,12 +747,12 @@ local function test_a_sandboxed_fixture_keeps_verdicts_beside_the_legs(tmp: stri
     { event = "workflow_dispatch", stands = false } }
   for _, case in ipairs(cases) do
     local env: {string:string} = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = case.event,
-      COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must",
+      COSMIC_TEST_SANDBOX = "1",
       COSMIC_VERDICT_CACHE = tmp .. "/v/verdicts.db", COSMIC_BUILD_CACHE = tmp .. "/build.db" }
     local fixture = Orchestration.fixture(env, tmp .. "/tmp", tmp .. "/fixture-compiles.db",
       fixtures)
     assert(fixture["COSMIC_VERDICT_CACHE"] == fixtures, "the fixture keeps its verdicts apart")
-    assert(fixture["COSMIC_TEST_SANDBOX"] == "1" and fixture["COSMIC_SANDBOX"] == "must",
+    assert(fixture["COSMIC_TEST_SANDBOX"] == "1",
       "the fixture's workers are sandboxed where the leg's are")
     assert((fixture["COSMIC_TEST_NO_SHARED"] == nil) == case.stands, case.event)
     assert(fixture["COSMIC_BUILD_CACHE"] == tmp .. "/fixture-compiles.db")
@@ -799,7 +767,7 @@ end
 local function test_fixture_run_shares_only_a_sandboxed_fixtures_verdicts(tmp: string)
   local Orchestration = require("ci.orchestration")
   local legs: {string:{string:string}} = {
-    linux = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must" },
+    linux = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_TEST_SANDBOX = "1" },
     macos = { COSMIC_CI_DECLARED_KEYS = "1" },
   }
   for leg, values in pairs(legs) do
@@ -885,7 +853,7 @@ end
 --- which it does not run. Each
 --- unsandboxed one names each variable it and its children read
 --- ([`Fixture.inherited`] and the COSMIC_FIXTURE_* it requires) and
---- declares nothing else but `tool` where it needs it: nothing holds it
+--- declares nothing else but `tool` and the host's zig cache where it needs them: nothing holds it
 --- to a declaration, and it shares no verdict for one to key, but a
 --- release that keys every unsandboxed run by declaration gives its
 --- worker only the variables it declares. Any fixture that asks
@@ -1257,6 +1225,52 @@ local function test_the_checked_job_boots_and_builds_what_the_checked_phase_read
   assert(not again.result.ok, "checked-build laid a decoder over another")
 end
 
+--- `assemble` runs again on a work directory where an earlier attempt failed or ended: what it makes goes first, the
+--- unpacked source's build directory with it. What other phases left stays.
+local function test_assemble_clears_what_an_earlier_attempt_left(tmp: string)
+  local base, project = command(tmp)
+  local fake = tmp .. "/again"
+  local runner_temp = fake .. "-runner-temp"
+  local work = runner_temp .. "/cosmic-ci/platform"
+  assert(Fs.mkdirs(fake .. "/bin"))
+  assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
+  -- It stops the phase at its first step after the clearing.
+  Fixture.write(fake .. "/bin/verify-codesign", "#!/bin/sh\nexit 9\n", 493)
+  local made = { "product/cosmic", "product-setup/logs/out", "contract/format/program", "contract/launcher/launcher",
+    "launcher-setup/logs/out", "prebuilt/targets.tsv", "runtime/old.db", "runtime-setup/logs/out",
+    "portable-source/AGENTS.md", "portable-source.tar",
+    "portable-diagnostics/cosmic-portable" }
+  local kept = { "local-diagnostics/local-test.out", "suite-cores/core" }
+  local env = context(fake, runner_temp, { TARGET = "x86_64-linux-musl", COSMIC_CI_FORMAT = "skip" })
+  -- The tree's resolver names a build directory outside the source it builds, and only of a source that is there.
+  local built = tmp .. "/built"
+  assert(Fs.write(fake .. "/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths\n" ..
+      "  main: function(argv: {string}): integer\nend\nfunction Paths.main(argv: {string}): integer\n" ..
+      "  local root = assert(Fs.absolute(assert(argv[1])))\n" ..
+      "  assert(Fs.put(Fs.stdout, \"" .. built .. "/\" .. Fs.basename(root) .. \"\\n\"))\n  return 0\nend\nreturn Paths\n"))
+  for _, list in ipairs({ made, kept }) do
+    for _, name in ipairs(list) do
+      assert(Fs.mkdirs(Fs.dirname(work .. "/" .. name)))
+      assert(Fs.write(work .. "/" .. name, "left"))
+    end
+  end
+  -- The second attempt finds no source, as after a new `build`, and the build directory of one.
+  for attempt = 1, 2 do
+    assert(Fs.mkdirs(built .. "/portable-source"))
+    assert(Fs.write(built .. "/portable-source/build.db", "left"))
+    local outcome = Fixture.call("assemble-again", append(base, { "platform", "assemble" }), project, tmp .. "/logs", env)
+    assert(outcome.result.code == 9, tostring(outcome.result.code) .. ": " .. Fixture.read(outcome.err))
+    assert(not assert(Fs.status(built .. "/portable-source")).exists,
+      "attempt " .. tostring(attempt) .. " kept the source's build directory")
+  end
+  for _, name in ipairs(made) do
+    assert(not assert(Fs.status(work .. "/" .. name)).exists, "assemble kept an earlier attempt's " .. name)
+  end
+  for _, name in ipairs(kept) do
+    assert(assert(Fs.status(work .. "/" .. name)).exists, "assemble removed " .. name)
+  end
+end
+
 --- The native suite (`build`) writes its row, with what its output
 --- said; where the row cannot be written -- here an operations database
 --- whose suite_runs table has another shape -- the suite's own status
@@ -1291,6 +1305,17 @@ local function test_the_native_suite_writes_its_row_and_a_lost_row_fails_nothing
         TMPDIR = tmp }))
     local err = Fixture.read(outcome.err)
     assert(outcome.result.ok, case.name .. ": the build phase failed: " .. err)
+    if not case.broken then
+      -- The suite and its boundary run again by name on the same work directory, where the old boundary is gone until
+      -- its phase runs: it would vouch for the new suite's database.
+      local environment = context(fake, runner_temp, { TARGET = "x86_64-linux-musl", TMPDIR = tmp })
+      local boundary = runner_temp .. "/cosmic-ci/platform/local-diagnostics/local-boundary"
+      for _, phase in ipairs({ "local-boundary", "local-boundary", "local-suite" }) do
+        local again = Fixture.call("native-again", append(base, { "platform", phase }), project, tmp .. "/logs", environment)
+        assert(again.result.ok, phase .. " again: " .. Fixture.read(again.err))
+        assert(assert(Fs.status(boundary)).exists == (phase == "local-boundary"), phase .. ": the boundary's snapshot")
+      end
+    end
     local db = assert(Sqlite.open(database))
     if case.broken then
       local count = assert(db:rows("SELECT COUNT(*) FROM suite_runs"))
@@ -1298,7 +1323,7 @@ local function test_the_native_suite_writes_its_row_and_a_lost_row_fails_nothing
       assert(err:find("local suite: row not recorded", 1, true), err)
     else
       local rows = State.suite_rows(db)
-      assert(#rows == 1, case.name .. ": " .. tostring(#rows) .. " suite rows")
+      assert(#rows == 2, case.name .. ": " .. tostring(#rows) .. " suite rows")
       local row = rows[1]
       assert(assert(row).suite == "local" and row.phase == "build" and row.status == "pass")
       assert(row.exit_code == 0 and row.tests == 9 and row.ran == 5 and row.stood == 4)
@@ -1308,25 +1333,16 @@ local function test_the_native_suite_writes_its_row_and_a_lost_row_fails_nothing
     end
     local phases = assert(db:rows("SELECT phase, status FROM operation_events " ..
         "WHERE event = 'complete' AND phase IN ('local suite', 'platform: build') ORDER BY id"))
-    assert(#phases == 2 and assert(phases[1]):text(2) == "success" and assert(phases[2]):text(2) == "success",
+    assert(#phases == (if case.broken then 2 else 3 end) and assert(phases[1]):text(2) == "success" and assert(phases[2]):text(2) == "success",
       case.name .. ": the phases did not succeed")
     assert(db:close())
   end
 end
 
---- ci.yml's platform legs on a full run, by name: the entries of the
---- `include` list the scheduled run takes, one of
---- those the expression chooses between (internal/build/workflows_test.tl reads both).
-local function full_run_legs(platform: CiWorkflow.Job): {string: {string: string}}
-  local matrix = assert(assert(platform.strategy).matrix)
-  local include = matrix.include
-  assert(include is string, "the platform job's include is no expression")
-  -- The scheduled run's list, which a manual run of main also runs; a manual run of a branch runs the last, which
-  -- leaves macOS out.
-  local full = assert(include:match("%(github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-%) && " ..
-      "'(%[[^']-%])' || '%[[^']-%]'%) }}$"), "the legs are no run's choice: " .. include)
-  local entries, why: {{string: string}}?, string = Shape.decode_into(full, Shape.list(Shape.map(Shape.string)))
-  assert(entries ~= nil, why)
+--- ci.yml's platform legs on a full run, by name.
+local function full_run_legs(): {string: {string: string}}
+  local entries, why = Shape.decode_into(Jobs.platform("full"), Shape.list(Shape.map(Shape.string)))
+  assert(entries ~= nil, tostring(why))
   local legs: mut {string: {string: string}} = {}
   for _, entry in ipairs(entries) do
     legs[assert(entry["name"])] = entry
@@ -1387,7 +1403,7 @@ end
 local function platform_legs_and_env(): {string: {string: string}}, {string: string}
   local text = assert(Fs.read(".github/workflows/ci.yml"))
   local platform = assert(CiWorkflow.parse(text).jobs["platform"])
-  return full_run_legs(platform), assert(platform.env)
+  return full_run_legs(), assert(platform.env)
 end
 
 --- The fixed-point regression, the slowest fixture on every leg, runs
@@ -1660,12 +1676,12 @@ local function test_the_macos_leg_stands_on_verdicts_keyed_by_declarations(tmp: 
     local words, env = suite_run({
       COSMIC_CI_EVENT = event, COSMIC_CI_REQUIRE_SANDBOX = "0",
       -- As the macOS leg's environment, whatever the run of this test holds.
-      COSMIC_CI_DECLARED_KEYS = "1", COSMIC_TEST_SANDBOX = "", COSMIC_SANDBOX = "" })
+      COSMIC_CI_DECLARED_KEYS = "1", COSMIC_TEST_SANDBOX = "" })
     assert(table.concat(words, " ") == "test",
       event .. ": the macOS leg ran --all")
     assert(env["COSMIC_TEST_NO_SHARED"] == nil, event .. ": the macOS leg stands on no shared verdict")
     assert(env["COSMIC_CI_DECLARED_KEYS"] == nil, event .. ": the suite was given the driver's switch")
-    assert((env["COSMIC_TEST_SANDBOX"] or "") == "" and env["COSMIC_SANDBOX"] ~= "must",
+    assert((env["COSMIC_TEST_SANDBOX"] or "") == "",
       event .. ": the macOS leg's suite was held to a sandbox")
   end
   local all, scheduled = suite_run({ COSMIC_CI_EVENT = "schedule",
@@ -1713,8 +1729,7 @@ local function test_a_listed_module_runs_where_it_would_stand(tmp: string)
   assert(Fs.write(project .. "/a_test.tl", "local function test_a()\n  assert(true)\nend\n"))
   assert(Fs.write(project .. "/b_test.tl", "local function test_b()\n  assert(true)\nend\n"))
   local env = Fixture.environment({ COSMIC_TEST_SANDBOX = "0",
-    COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_ALL = "", COSMIC_TEST_NO_SHARED = "",
-    COSMIC_SANDBOX = "", TMPDIR = tmp })
+    COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_ALL = "", COSMIC_TEST_NO_SHARED = "", TMPDIR = tmp })
   local function run(label: string, words: {string}): string
     local outcome = Fixture.call_with_environment(label, append({ host }, words), project,
       tmp .. "/logs", env)
@@ -1936,11 +1951,11 @@ local function test_noexec_launcher_declares_its_grant_and_keeps_keyed_verdicts(
     assert(Orchestration.noexec_fixture(target), target .. ": no noexec fixture scheduled")
     local env = Orchestration.fixture_run("launcher_noexec", {
       COSMIC_CI_EVENT = "push", COSMIC_CI_REQUIRE_SANDBOX = "1",
-      COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must",
+      COSMIC_TEST_SANDBOX = "1",
       COSMIC_FIXTURE_TARGET = target,
       COSMIC_VERDICT_CACHE = tmp .. "/verdicts.db",
     }, tmp .. "/tmp", tmp .. "/compiles.db")
-    assert(env["COSMIC_TEST_SANDBOX"] == "1" and env["COSMIC_SANDBOX"] == "must")
+    assert(env["COSMIC_TEST_SANDBOX"] == "1")
     assert(env["COSMIC_VERDICT_CACHE"] == tmp .. "/fixtures.db" and env["COSMIC_TEST_NO_SHARED"] == nil)
   end
   for _, target in ipairs({ "aarch64-macos", "x86_64-windows", "", "unknown" }) do
@@ -2017,7 +2032,7 @@ local function test_a_fixture_is_given_its_legs_promises(tmp: string)
   for _, source in ipairs({ "format", "runtime" }) do
     local env: {string:string} = {
       COSMIC_WORKER = "linux-x86_64-checked", COSMIC_CI_EVENT = "push",
-      COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must",
+      COSMIC_TEST_SANDBOX = "1",
       COSMIC_VERDICT_CACHE = tmp .. "/verdicts.db",
     }
     env = Orchestration.promise(env)
@@ -2029,7 +2044,6 @@ local function test_a_fixture_is_given_its_legs_promises(tmp: string)
     assert((given:gsub("env:COSMIC_FIXTURE_[%w_]+,", "")) == candidate,
       "the fixture changed its leg's promises: " .. given)
     assert(fixture["COSMIC_TEST_LEG"] == "linux-x86_64-checked")
-    assert(fixture["COSMIC_SANDBOX"] == "must", "fixture confinement is no longer held")
     assert(fixture["COSMIC_TEST_SANDBOX"] == (if source == "runtime" then "1" else "0" end))
   end
   local words, candidate = suite_run({ COSMIC_WORKER = "linux-x86_64-checked" })
@@ -2131,9 +2145,6 @@ end
 
 local type Orch = require("ci.orchestration")
 
---- A bound for a group that should end at once: only a hang reaches it.
-local lane_hang_guard = Clock.seconds(20)
-
 --- Groups of `/bin/sh` scripts for [`ci.orchestration.run_groups`], whose log
 --- goes to `sink` when it ends, with an `events` list of how each ended.
 local record LaneRig
@@ -2165,7 +2176,7 @@ local function lane_rig(tmp: string): LaneRig
       start = function(): Runner.Running
         events[#events + 1] = "start:" .. name
         return Runner.spawn(c, name, { argv = { "/bin/sh", "-c", script }, cwd = candidate,
-          output = out, error = err, timeout_ns = timeout_ns or lane_hang_guard })
+          output = out, error = err, timeout_ns = timeout_ns })
       end,
       finish = function(outcome: Runner.Outcome): integer
         events[#events + 1] = "finish:" .. name .. ":" .. outcome.status
@@ -2247,14 +2258,13 @@ local function gone(pid: integer): boolean
 end
 
 local function pid_of(path: string): integer
-  assert(Fixture.appears(path, lane_hang_guard), "the command never wrote " .. path)
   return assert(math.tointeger(tonumber((assert(Fs.read(path)):gsub("%s", "")))))
 end
 
---- A shell loop that waits for `path` to exist, for ten seconds at most: the event a group waits on, in place of a guess
---- at how long the other group takes.
+--- A shell loop that waits for `path` to exist: the event a group waits on, in place of a guess at how long the other
+--- group takes.
 local function wait_for(path: string): string
-  return "i=0; while [ ! -e " .. path .. " ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done"
+  return "while [ ! -e " .. path .. " ]; do sleep 0.01; done"
 end
 
 local function test_a_failing_group_stops_the_other_lane_and_starts_nothing_after(tmp: string)
@@ -2396,6 +2406,77 @@ local function test_the_format_check_lays_out_only_the_paths_changed(tmp: string
   end
 end
 
+--- A pull request's `check` job runs the test modules it changed with type checks and unsandboxed, each from the
+--- tree's own tool, and its `product` job those of the checked core that the change reaches from the one assemble
+--- built. A change that reaches none starts nothing, nor does a list that cannot be read but for the
+--- checked core's, all of which then run; a run that fails fails its phase. A search for a train's bad change runs the
+--- tests named as the suite of its worker does.
+local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
+  local base, project = command(tmp)
+  local fake, runner_temp = tmp .. "/tree", tmp .. "/runner-temp"
+  for _, dir in ipairs({ fake .. "/o/bin", fake .. "/o/sanitized/bin", fake .. "/bin", fake .. "/ci", runner_temp .. "/cosmic-ci" }) do
+    assert(Fs.mkdirs(dir))
+  end
+  assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
+  local db = assert(Sqlite.open(fake .. "/o/cosmic.db", { writable = true }))
+  assert(db:exec("CREATE TABLE modules (path TEXT, file TEXT, kind TEXT, source BLOB); " ..
+      "CREATE TABLE imports (path TEXT, requires TEXT); CREATE TABLE decl_imports (path TEXT, requires TEXT); " ..
+      "INSERT INTO modules VALUES ('a', 'a.tl', 'module', deflate('')), ('a_test', 'a_test.tl', 'test', deflate('')), " ..
+      "('b_test', 'b_test.tl', 'test', deflate('Test.policy{ requires = { \"checked\" } }')); " ..
+      "INSERT INTO imports VALUES ('b_test', 'a')"))
+  assert(db:close())
+  local tool = "#!/bin/sh\ncase \",$COSMIC_TEST_PROMISES,\" in *,checked,*) echo x > \"$0.promised\" ;; esac\n" ..
+    "printf '%s|%s|%s|%s|%s\\n' \"$*\" \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_TEST_TIMEOUT\" " ..
+    "\"$COSMIC_TEST_LEG\" \"$COSMIC_TEST_PLATFORM\" >> \"$0.ran\"\n" ..
+    "if [ -e unchecked ]; then :; else echo 'test: run-time types: 3 fact wraps and 2 parameter checks written in the compile'; fi\n" ..
+    "if [ -e writes ]; then echo x >> written; fi\n"
+  Fixture.write(fake .. "/o/bin/cosmic", tool, 493)
+  Fixture.write(fake .. "/o/sanitized/bin/cosmic", tool .. "exit 3\n", 493)
+  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$0.ran\"\n", 493)
+  assert(Fs.write(fake .. "/b_test.tl", ""))
+  for _, case in ipairs({
+      { phase = "changed-types", listed = "a.tl\na_test.tl\n", ok = "yes",
+          ran = "test --all --check-types a_test.tl|1|120|linux-x86_64|\n" },
+      { phase = "changed-unsandboxed", listed = "a.tl\na_test.tl\n", ok = "yes",
+          ran = "test --all a_test.tl|0||macos-aarch64|other\n" },
+      { phase = "changed-core", listed = "a_test.tl\n", ok = "yes" },
+      { phase = "changed-core", listed = "a.tl\n", ok = "no", ran = "test --all b_test.tl|1|120|linux-x86_64-checked|\n" },
+      { phase = "changed-core", ok = "no", ran = "test --all b_test.tl|1|120|linux-x86_64-checked|\n" },
+      { phase = "changed-types", listed = "a.tl\n", ok = "yes" },
+      { phase = "changed-unsandboxed", ok = "yes" },
+      -- A checked run that carried no check, and an unsandboxed one that wrote into the checkout, fail.
+      { phase = "changed-types", listed = "a_test.tl\n", ok = "no", mark = "unchecked",
+          ran = "test --all --check-types a_test.tl|1|120|linux-x86_64|\n" },
+      { phase = "changed-unsandboxed", listed = "a_test.tl\n", ok = "no", mark = "writes",
+          ran = "test --all a_test.tl|0||macos-aarch64|other\n" },
+      { phase = "named-suite", ok = "yes", ran = "test --all b_test.tl|1||linux-x86_64|\n" },
+      { phase = "named-suite", ok = "yes", worker = "linux-x86_64-checked-narrowing",
+          ran = "test --check-types --all b_test.tl|1|120|linux-x86_64-checked-narrowing|\n" },
+      { phase = "named-suite", ok = "no", worker = "linux-x86_64-checked",
+          ran = "test --all b_test.tl|1|120|linux-x86_64-checked|\n" },
+  }) do
+    if case.mark ~= nil then assert(Fs.write(fake .. "/" .. case.mark, "")) end
+    local phase = assert(case.phase)
+    local ran_by = fake .. (if phase == "changed-core" or case.worker == "linux-x86_64-checked" then "/o/sanitized" else "/o" end) .. "/bin/cosmic.ran"
+    local _, _ = Fs.remove(ran_by)
+    local promised = ran_by:gsub("ran$", "promised")
+    local _, _ = Fs.remove(promised)
+    local list = tmp .. "/changed-paths"
+    local _, _ = Fs.remove(list)
+    if case.listed ~= nil then assert(Fs.write(list, case.listed)) end
+    local outcome = Fixture.call(phase, append(base, { "platform", phase }), project, tmp .. "/logs",
+      context(fake, runner_temp, { TARGET = "x86_64-linux-musl", TMPDIR = tmp, COSMIC_WORKER = case.worker or "linux-x86_64",
+        COSMIC_CI_NAMED_TESTS = "b_test", COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "pull_request", COSMIC_CI_FORMAT_CHANGED = list }))
+    assert(outcome.result.ok == (case.ok == "yes"), phase .. ": " .. Fixture.read(outcome.err))
+    local ran, _ = Fs.read(ran_by)
+    assert(ran == case.ran, phase .. " ran " .. tostring(ran))
+    -- The core of a checked run has no such instruments, whatever its leg promises.
+    assert(assert(Fs.status(promised)).exists == (ran ~= nil and ran:find("linux-x86_64-checked|", 1, true) ~= nil), phase .. "'s promises")
+  end
+  -- Only the checked core's search builds it.
+  assert(Fixture.read(fake .. "/bin/zig.ran") == "build sanitized -Dboot-cores=all\n")
+end
+
 --- A suite stops starting tests its margin before the driver would end
 --- it (COSMIC_TEST_DEADLINE), so a suite that runs out of time keeps the
 --- verdicts it reached; what else its environment holds stays.
@@ -2414,4 +2495,29 @@ local function test_the_ended_line_names_the_remains_of_a_failed_exit()
   local line = Orchestration.ended_line("build", { status = "exit", code = 2, elapsed_ns = 0,
     trouble = "child: process group 7 still has members after SIGKILL" })
   assert(line == "\nerror: build: exit: child: process group 7 still has members after SIGKILL\n", line)
+end
+
+--- What a manual run gives `cosmic test` is a word each, and nothing at all is refused rather than run as the whole tree.
+local function test_the_given_words_are_run_as_they_are()
+  local Orchestration = require("ci.orchestration")
+  assert(table.concat(Orchestration.given_words(" cosmic/net_test.tl  ci;ls\n"), "|") == "test|--all|cosmic/net_test.tl|ci;ls")
+  for _, none in ipairs({ "", " \n", "--jobs 4", "a_test.tl --list" }) do
+    Test.raises(function() Orchestration.given_words(none) end, "names no test")
+  end
+end
+
+--- A named module is run by its file, one that is not there is left out, and what is no module's name is refused.
+local function test_the_named_modules_are_run_by_their_files()
+  local Orchestration = require("ci.orchestration")
+  local function words(text: string): string
+    local found = Orchestration.named_words(text, function(path: string): boolean
+      return path ~= "gone_test.tl"
+    end)
+    return if found == nil then "none" else table.concat(found, " ") end
+  end
+  assert(words("a.b_test gone_test c_test") == "test --all a/b_test.tl c_test.tl", words("a.b_test gone_test c_test"))
+  assert(words("gone_test") == "none" and words("") == "none")
+  for _, bad in ipairs({ "--jobs", "a.b", "a/b_test", "a_test;ls" }) do
+    Test.raises(function() words(bad) end, "names no test module")
+  end
 end

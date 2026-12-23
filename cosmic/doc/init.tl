@@ -61,7 +61,9 @@ local modules_of = Search.modules_of
 local named = Search.named
 local named_all = Search.named_all
 local refuse_pure = Search.refuse_pure
+local call_line = Pages.call_line
 local compact_text = Pages.compact_text
+local is_offered = Pages.is_offered
 local render_text = Pages.render_text
 local taking_of = Members.taking_of
 local text = Examples.text
@@ -83,7 +85,8 @@ local record Doc
 end
 
 --- Whether `db` holds documentation at all: what a caller asks of a database before it lists it among a view's,
---- one that holds none finds nothing. Nil and a [`Failure`] when it cannot be read.
+--- one that holds none finds nothing. Nil and a [`Failure`] when it cannot be read. A test's store withholds its
+--- documentation where the test does not declare `store_text` ([`Test.policy`]), and this raises on one.
 function Doc.documented(db: Sqlite.Handle): (boolean) | (nil, Failure)
   local value, why = documented_text(db)
   if value == nil then return nil, Failure.new(why) end
@@ -97,7 +100,10 @@ local function view_text(databases: {Sqlite.Handle}, public?: {boolean}): View?,
     scope[index] = flag
   end
   local owners: mut {string: integer} = {}
+  local kept: mut {integer: boolean} = {}
   for index, db in ipairs(databases) do
+    local marked, _ = db:rows("SELECT 1 FROM meta WHERE key = ?1", { { text = symbols.kept_key } })
+    kept[index] = marked ~= nil and #marked > 0
     local rows, trouble = db:rows(symbols.owned_modules(""))
     if rows == nil then
       refuse_pure(db)
@@ -109,7 +115,7 @@ local function view_text(databases: {Sqlite.Handle}, public?: {boolean}): View?,
       end
     end
   end
-  return { databases = databases, public = scope, owners = owners,
+  return { databases = databases, public = scope, owners = owners, kept = kept,
     use_counts = {}, link_counts = {}, value_records = {}, public_modules = {}, commands = {} }, ""
 end
 
@@ -153,7 +159,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
   if #held == 0 then return db, "" end
   -- Opened by its path, as the store attached it: a build that replaced the file since is read in its place.
   local opened, open_trouble = Sqlite.open(projection)
-  if opened == nil then return nil, projection .. ": " .. tostring(open_trouble) end
+  if opened == nil then return nil, tostring(open_trouble) end
   local function failed(trouble: string): Sqlite.Handle?, string
     local _, _ = opened:close()
     return nil, trouble
@@ -161,7 +167,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
   local own = "cmd." .. name .. "."
   local own_guides = own .. "doc.guides."
   -- The module the program names as its pages, which its build carries for being named
-  -- ([`internal.build.embed`]'s `pages_named`) where it is the project's, and none a program would not carry for its own:
+  -- ([`internal.build.pages_named`]) where it is the project's, and none a program would not carry for its own:
   -- the rule [`embed.database`] holds a build to, which a change to one changes in both.
   local paged = "(m.path = " .. Sqlite.literal(pages or "") .. " AND m.kind = 'module' AND " ..
     "instr('/' || m.file, '/internal/') = 0 AND (m.path NOT GLOB 'cmd.*' OR substr(m.path, 1, " .. tostring(#own) ..
@@ -236,14 +242,11 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
     " AND instr(substr(d.module, " .. tostring(#own_guides + 1) .. "), '.') = 0) OR (d.symbol = '' AND " ..
     symbols.guide_module("d.module") .. " AND NOT EXISTS (SELECT 1 FROM main.docs o WHERE o.symbol = '' AND " ..
     "o.module = " .. Sqlite.literal(own_guides) .. " || substr(d.module, 12))) ORDER BY d.id"
-  -- And the rows of a type a module it documents aliases from a module it keeps to itself, and of its members, as
-  -- its build carries them ([`internal.build.embed`]'s `copy_documentation`).
+  -- And the rows of a type a module it documents aliases from a module it keeps to itself, and of what is declared
+  -- under it, as its build carries them ([`internal.build.embed`]'s `copy_documentation`).
   statements[#statements + 1] = "INSERT INTO temp.docs (" .. table.concat(names, ", ") .. ") SELECT " ..
-    table.concat(names, ", ") .. " FROM main.docs d WHERE d.id IN (SELECT d.id FROM main.docs d JOIN " ..
-    "(SELECT b.requires, b.name, p.signature FROM main.docs p JOIN main.bound b ON b.path = p.module WHERE " ..
-    "p.module IN (SELECT path FROM temp.public_modules) AND " .. symbols.alias_signature("p.signature") ..
-    ") a ON a.requires = d.module WHERE d.module NOT IN (SELECT path FROM temp.public_modules) AND " ..
-    "d.symbol <> '' AND " .. symbols.reached_by_alias("d", "a") .. ") ORDER BY d.id"
+    table.concat(names, ", ") .. " FROM main.docs d WHERE d.module NOT IN (SELECT path FROM temp.public_modules) AND d.id IN (" ..
+    symbols.named_types("main.", "p.module IN (SELECT path FROM temp.public_modules)") .. ") ORDER BY d.id"
   -- The index of each and the words of those rows: each stored index made again in `temp`, where its content
   -- table is the one above, and the words counted as [`internal.build.schema`]'s `rebuild` counts them, unstemmed.
   for _, row in ipairs(indexes) do
@@ -466,8 +469,8 @@ end
 
 --- Every module `view` holds, by name, with the first sentence of its
 --- documentation ("" for one it does not document) -- no test or
---- example, which a reader never calls: what `cosmic docs` lists when
---- asked nothing. Each `closed` is "": the list `cosmic docs` prints
+--- example, which a reader never calls. `cosmic docs` asked nothing lists
+--- them in its own order, less some ([`Doc.answer`]). Each `closed` is "": the list `cosmic docs` prints
 --- judges it ([`marked`]), which no other reader of the index pays for.
 function Doc.index(view: Doc.View): ({Doc.Summary}) | (nil, Failure)
   local value, why = index_text(view)
@@ -508,10 +511,10 @@ end
 
 -- Doc.exact, its failure in words.
 local function exact_text(view: View, query: string): {Entry}?, string
-  if query:match("^%l[%w_]*$") ~= nil then
+  if query:match("^%l[%w_%-]*$") ~= nil then
     local modules, modules_trouble = across(view,
-      function(db: Sqlite.Handle, _: boolean): {Entry}?, string
-        return modules_ending(db, query)
+      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+        return modules_ending(db, public, query)
       end, entry_module)
     if modules == nil then
       return nil, modules_trouble
@@ -573,9 +576,7 @@ end
 --- typed code), each marked with whether its own file or a test uses it: what could be local, or dropped. A link to
 --- one is no use.
 function Doc.unused(view: Doc.View): ({Doc.Unused}) | (nil, Failure)
-  local found, trouble = across(view, Usage.unused_of, function(u: Doc.Unused): string
-    return u.module
-  end)
+  local found, trouble = Usage.unused_across(view)
   if found == nil then return nil, Failure.new(trouble) end
   return found
 end
@@ -758,8 +759,11 @@ local function marked(view: View, index: {Summary}): {Summary}
 end
 
 --- The modules `cosmic docs <words...>` lists when [`Doc.asked`] names no
---- query: every module for no words, the standard library's modules and
---- guides for `cosmic`. Nil and why when a database cannot be read; a mark that cannot be judged
+--- query. For no words these are the tree's own modules, then those of a
+--- public source: the library a project builds with, less the pages of
+--- the tool's verbs ([`symbols.is_tool_page`]), which no project
+--- requires. For `cosmic` they are the standard library's modules and
+--- guides. Nil and why when a database cannot be read; a mark that cannot be judged
 --- is left off.
 local function modules_asked(view: View, words: {string}): {Summary}?, string
   local index, trouble = index_text(view)
@@ -769,7 +773,17 @@ local function modules_asked(view: View, words: {string}): {Summary}?, string
   -- Only the list of every module is marked: `cosmic` lists the library's public modules and guides, none of which
   -- is ever marked.
   if table.concat(words, " ") == "" then
-    return marked(view, index), ""
+    local own: mut {Summary} = {}
+    local shipped: mut {Summary} = {}
+    for _, summary in ipairs(index) do
+      local owner = view.owners[summary.module]
+      if owner == nil or view.public[owner] ~= true then
+        own[#own + 1] = summary
+      elseif not symbols.is_tool_page(summary.module) then
+        shipped[#shipped + 1] = summary
+      end
+    end
+    return marked(view, table.move(shipped, 1, #shipped, #own + 1, own)), ""
   end
   local library: mut {Summary} = {}
   for _, summary in ipairs(index) do
@@ -848,7 +862,8 @@ local function answer_text(view: View, words: {string}): Answer?, string
 end
 
 --- What `cosmic docs <words...>` prints, short of its summary:
---- - no words: every module ([`Doc.index`]);
+--- - no words: every module ([`Doc.index`]), the tree's own first, less
+---   the pages of the tool's verbs outside cosmic's own tree;
 --- - `cosmic` (or `cosmic.`) alone: the standard library's modules and
 ---   guides, which no search for the word could list in a page;
 --- - several words, each a qualified name ([`Fs.read`] [`Fs.write`]):
@@ -872,9 +887,21 @@ local BRIEF_NOTE <const> = 100
 --- What a search for `words` finds, a line each and no page: `Module.name(signature) -- first sentence`, for each
 --- function the query names or the search relates to, in the order [`Doc.lookup`] gives, leaving out the modules'
 --- tests and examples. For a name that several modules share ("walk"), or a word to search for, which a page of each
---- would show whole and at length. `found` is false when there is no line; `said` counts them.
+--- would show whole and at length. A field of a function's type is listed where its module hands it out itself, or
+--- where it is a method. No words list the modules [`Doc.answer`] does. `found` is false when there is no
+--- line; `said` counts them.
 --- Nil and a [`Failure`] when a database cannot be read.
 function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
+  if table.concat(words, " ") == "" then
+    local index, trouble = modules_asked(view, words)
+    if index == nil then return nil, Failure.new(trouble) end
+    local lines: mut {string} = {}
+    for _, summary in ipairs(index) do
+      local note = clipped((if summary.closed ~= "" then "(" .. summary.closed .. ") " else "" end) .. summary.text, BRIEF_NOTE)
+      lines[#lines + 1] = summary.module .. (if note ~= "" then " -- " .. note else "" end)
+    end
+    return { lines = lines, found = #lines > 0, said = String.counted(#lines, "line") }
+  end
   -- Several by_name names are each looked up as alone, as [`Doc.answer`] does; other words are one query.
   local by_name = #words > 1
   for _, word in ipairs(words) do
@@ -899,12 +926,17 @@ function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failur
   local lines: mut {string} = {}
   local seen: mut {string: boolean} = {}
   for _, entry in ipairs(found) do
-    local listed = (entry.kind == "function" and entry.signature:sub(1, 15) ~= "local function ") or entry.kind == "module"
+    local called, called_why = is_offered(view, entry)
+    if called == nil then return nil, Failure.new(called_why) end
+    local listed = called or (entry.kind == "function" and entry.signature:sub(1, 15) ~= "local function ") or
+      entry.kind == "module"
     local module = entry.module
     if listed and module:sub(-5) ~= "_test" and module:sub(-8) ~= "_example" then
-      local name = if entry.kind == "module" then module else module .. " " .. clipped(entry.signature:gsub("^function ", ""), BRIEF_SIGNATURE) end
-      if seen[name] ~= true then
-        seen[name] = true
+      local name = if entry.kind == "module" then module else module .. " " .. clipped(call_line(entry), BRIEF_SIGNATURE) end
+      -- A method that its record declares and its module defines (`function Watch.close(self: Watch)`) is one line.
+      local key = module .. " " .. entry.symbol
+      if seen[key] ~= true then
+        seen[key] = true
         local note = clipped(first_sentence(entry.text), BRIEF_NOTE)
         lines[#lines + 1] = name .. (if note ~= "" then " -- " .. note else "" end)
       end
@@ -919,7 +951,7 @@ end
 function Doc.listing(brief: Doc.Answer): string?
   local first: string? = nil
   for _, line in ipairs(brief.lines) do
-    first = line:match("^%S+ ([%w_.:]+)%(")
+    first = line:match("^%S+ ([%w_.:]*[%w_])[<%(:?]")
     if first ~= nil then break end
   end
   if first == nil then return nil end

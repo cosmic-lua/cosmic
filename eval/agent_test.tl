@@ -281,7 +281,7 @@ CREATE TABLE requests (session INTEGER, input_tokens INTEGER, output_tokens INTE
   cache_write_5m INTEGER, cache_write_1h INTEGER, cost REAL, ms INTEGER, status INTEGER);
 CREATE TABLE outputs (session INTEGER, tool TEXT, input TEXT, text TEXT);
 INSERT INTO sessions VALUES (1, '/tmp/bench-a-todos-1'), (2, '/tmp/bench-a-todos-2');
-INSERT INTO requests VALUES (2, NULL, NULL, NULL, NULL, NULL, NULL, 0, 529),
+INSERT INTO requests VALUES (2, NULL, NULL, NULL, NULL, NULL, NULL, 0, 529), (2, NULL, NULL, NULL, NULL, NULL, NULL, 0, 200),
   (2, 10, 1, 100, 5, NULL, 0.25, 1500, 200), (2, 20, 2, 200, NULL, 7, 0.5, 500, 200),
   (1, 999, 999, 999, 999, 999, 9.0, 9, 200);
 INSERT INTO outputs VALUES (2, 'run', '{}', 'The checker refused the snippet, so it did not run:
@@ -291,7 +291,7 @@ INSERT INTO outputs VALUES (2, 'run', '{}', 'The checker refused the snippet, so
   (2, 'run', '{"code":"Host.grep(\"a\", Host.find(\".\")) Host.grep(\"b\", {}) local c: {Host.Count} = MyHost.top()\nHost.write(\"x\", \"\")"}', 'ok'), (1, 'read', '', '');
 ]]))
   local s = assert(Agent.spent_in(db, "bench-a-todos-2"))
-  assert(s.requests == 3 and s.input == 30 and s.output == 3 and s.cache_read == 300 and s.cache_write == 12)
+  assert(s.requests == 4 and s.input == 30 and s.output == 3 and s.cache_read == 300 and s.cache_write == 12)
   assert(s.cost == 0.75 and s.seconds == 2 and s.tools == 4 and s.runs == 3)
   assert(s.helpers["bash"] == 1 and s.helpers["grep"] == 1 and s.helpers["find"] == 1 and s.helpers["write"] == 1)
   assert(s.helpers["Count"] == nil and s.helpers["top"] == nil)
@@ -733,10 +733,10 @@ local function test_a_run_that_ends_before_its_first_request_is_broken_and_ends_
   local first = assert(results[1])
   assert(first.grade == "broken" and first.why == "sandbox: $.profiles[0]: there is no profile \"cosmic\"")
   local stopped = first.stopped or ""
-  assert(stopped:find("before its first request (exit 2)", 1, true) ~= nil, stopped)
+  assert(stopped:find("before a request was answered (exit 2)", 1, true) ~= nil, stopped)
   assert(assert(written["/o/t/todos-1.txt"]):find("grade: broken\n", 1, true) == 1)
   local report = Agent.report(o, results)
-  assert(report:find("- t: 0 of 0 passed (1 broken, left out: the agent ended before its first request);", 1, true) ~= nil, report)
+  assert(report:find("- t: 0 of 0 passed (1 broken, left out: the agent ended before a request was answered);", 1, true) ~= nil, report)
   assert(report:find("- t: 0 of 0 passed, 1 broken;", 1, true) ~= nil, report)
   assert(report:find("  - broken: sandbox: $.profiles[0]: there is no profile \"cosmic\"\n", 1, true) ~= nil, report)
   -- Once a run made its requests, a later run's error is the model's or the run's own: the round goes on.
@@ -1124,6 +1124,21 @@ local function test_a_new_round_in_the_same_out_copies_the_binary_again(tmp: str
   assert(fresh.arm.sha ~= first.arm.sha and Fs.read(fresh.tool.path) == "two" and fresh.note == nil)
 end
 
+--- A portable cosmic starts with `#!/bin/sh`, as a script does, and is copied as any binary is; a script runs from
+--- where it is.
+local function test_a_portable_binary_is_copied_and_a_script_is_not(tmp: string)
+  local database = "SQLite format 3\0"
+  local head = "#!/bin/sh\n: the launcher\nexit 1\n"
+  local portable = head .. database .. "CosmicT1" .. string.pack(">I4I4I8I8I8I8", 2, 48, 0, #head, #head, #database)
+  assert(Fs.write(tmp .. "/portable", portable))
+  local copied = assert(Agent.freeze({ name = "p", path = tmp .. "/portable" }, tmp .. "/out"))
+  assert(copied.note == nil and copied.tool.path == tmp .. "/out/p/tool/cosmic", copied.note)
+  assert(Fs.read(copied.tool.path) == portable)
+  assert(Fs.write(tmp .. "/script", head))
+  local script = assert(Agent.freeze({ name = "s", path = tmp .. "/script" }, tmp .. "/out"))
+  assert(script.tool.path == tmp .. "/script" and (script.note or ""):find("is a script", 1, true) ~= nil, script.note)
+end
+
 local function test_a_template_task_draws_its_target_by_the_seed_the_task_and_the_rep()
   local task: Agent.Task = { name = "t", prompt = "Read {dir}/ and {url}.", truth = "truth {dir}", check = "check {dir}",
     setup = "setup {dir}", choices = { { dir = "a" }, { dir = "b" }, { dir = "c" } } }
@@ -1399,6 +1414,58 @@ local function round_of(tmp: string, more: {string}, paused?: function()): (inte
     if paused ~= nil then paused() end
   end })
   return code, asked, pauses, line
+end
+
+--- With no key, each run is signed by the token then in the file, and given no empty key, which would sign before it;
+--- with neither, no round starts. A run the API refused, whose request no answer came to, is broken and the round is
+--- not whole.
+local function test_a_round_with_no_key_signs_each_run_by_the_token_file(tmp: string)
+  assert(Fs.write(tmp .. "/cosmic", "a binary"))
+  local file = tmp .. "/token"
+  local given: mut {{string: string}} = {}
+  local refused = false
+  local checked = 0
+  local system: Agent.System = {
+    retarget = function(_: string, _: string, _: string) end,
+    fresh = function(prefix: string): string return "/tmp/" .. prefix .. "1" end,
+    discard = function(_: string) end,
+    run = function(argv: {string}, _: string, env: {string: string}?, _: integer): Agent.Output
+      -- A check runs what the model wrote: it is given nothing that signs in.
+      if argv[1] == "bash" and env ~= nil then
+        assert(env["ANTHROPIC_AUTH_TOKEN_FILE"] == nil and env["PATH"] == "/bin")
+        checked = checked + 1
+      end
+      if argv[3] == "ask" and env ~= nil then
+        given[#given + 1] = env
+        assert(Fs.write(file, "two"))
+        if refused then return { code = 1, stdout = "", stderr = "HTTP 403" } end
+      end
+      return { code = 0, stdout = "x.tl:1\n", stderr = "" }
+    end,
+    spent = function(_: string, _: string): Agent.Spent?
+      if not refused then return nil end
+      return { requests = 1, input = 0, output = 0, cache_read = 0, cache_write = 0, cost = 0, seconds = 0, tools = 0,
+        runs = 0, refused = 0, codes = {}, first_read = 0, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0,
+        helpers = {} }
+    end,
+    put = function(_: string, _: string) end,
+    serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
+      return nil, "none"
+    end,
+  }
+  local function round(name: string, env: {string: string}): integer
+    return Agent.main({ "--tool", "a=" .. tmp .. "/cosmic", "--fixture", "/f", "--out", tmp .. "/" .. name, "--tasks",
+      "todos", "--reps", "2" }, { system = system, env = env, pause = function() end })
+  end
+  assert(round("none", { ANTHROPIC_API_KEY = "" }) == 2 and #given == 0)
+  assert(Fs.write(file, "one"))
+  assert(round("signed", { ANTHROPIC_API_KEY = "", ANTHROPIC_AUTH_TOKEN_FILE = file, PATH = "/bin" }) == 0)
+  assert(checked == 2)
+  assert(#given == 2 and given[1]!["ANTHROPIC_AUTH_TOKEN"] == "one" and given[2]!["ANTHROPIC_AUTH_TOKEN"] == "two")
+  assert(given[1]!["ANTHROPIC_API_KEY"] == nil)
+  refused = true
+  assert(round("refused", { ANTHROPIC_API_KEY = "", ANTHROPIC_AUTH_TOKEN_FILE = file, PATH = "/bin" }) == 3)
+  assert(#given == 3, "a refused round went on: " .. tostring(#given))
 end
 
 local function test_a_round_with_a_mistyped_drop_asks_no_agent(tmp: string)

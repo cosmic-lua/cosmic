@@ -1,7 +1,11 @@
 local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
 local PrereleaseFollow = require("ci.prerelease_follow")
+local PrereleaseFixture = require("ci.prerelease_fixture")
 
-local base <const> = "https://api.test/repos/owner/repo"
+--- The commit the run tested, and another.
+local head <const> = string.rep("a", 40)
+local other <const> = string.rep("d", 40)
 --- 2026-11-23T12:00:00Z, in seconds since the epoch.
 local noon <const> = 1795435200
 
@@ -20,37 +24,25 @@ end
 --- takes it), and records each request as "METHOD path body".
 local function fake(runs: string, status?: integer, issues?: string, tip?: string): GithubApi.Client, {string}
   local calls: mut {string} = {}
-  return {
-    base = "https://api.test",
-    send = function(request: GithubApi.Request): GithubApi.Reply?, string
-      local path = request.url:sub(#base + 1)
-      calls[#calls + 1] = request.method .. " " .. path .. " " .. (request.body or "")
-      if request.method == "GET" and path:find("^/issues") ~= nil then
-        return { status = 200, headers = {}, body = issues or "[]" }, ""
-      end
-      if request.method == "GET" and path == "/commits/main" then
-        return { status = 200, headers = {}, body = '{"sha":"' .. (tip or "abc123") .. '"}' }, ""
-      end
-      if request.method == "GET" then return { status = 200, headers = {}, body = runs }, "" end
-      return { status = status or accepted(request.method, path), headers = {}, body = "" }, ""
-    end,
-    fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
-  }, calls
+  local made = GithubApiFake.new(function(method: string, path: string, body: string): GithubApi.Reply?
+    calls[#calls + 1] = method .. " " .. path .. " " .. body
+    if method ~= "GET" then return GithubApiFake.reply("", status or accepted(method, path)) end
+    if path:find("^/issues") ~= nil then return GithubApiFake.reply(issues or "[]") end
+    if path == "/branches/main" then
+      return GithubApiFake.reply('{"name":"main","commit":{"sha":"' .. (tip or head) .. '"}}')
+    end
+    return GithubApiFake.reply(runs)
+  end, "repos/owner/repo")
+  return made.client, calls
 end
 
 local function context(client: GithubApi.Client, event: string, conclusion: string,
                        attempt?: integer, branch?: string): PrereleaseFollow.Context
   return { client = client, repository = "owner/repo", event = event, conclusion = conclusion,
-    attempt = attempt or 1, run_id = "42", branch = branch or "main", head_sha = "abc123", now = noon, window = 6 * 3600 }
+    attempt = attempt or 1, run_id = "42", branch = branch or "main", head_sha = head, now = noon, window = 6 * 3600 }
 end
 
-local function runs_text(...: string): string
-  local items: mut {string} = {}
-  for _, item in ipairs({ ... }) do
-    items[#items + 1] = item
-  end
-  return '{"workflow_runs":[' .. table.concat(items, ",") .. "]}"
-end
+local runs_text = PrereleaseFixture.runs
 
 --- A green push with no full run of main in the window starts one.
 local function test_a_green_push_starts_a_full_run_where_none_is_recent()
@@ -140,11 +132,11 @@ local function test_a_red_push_opens_the_issue_once()
   local said = PrereleaseFollow.follow(context(client, "push", "failure"))
   assert(said == "main is red: an issue is opened", said)
   assert(#calls == 3 and calls[1] == "GET /issues?state=open&creator=github-actions%5Bbot%5D&per_page=100 " and
-      calls[2] == "GET /commits/main ", table.concat(calls, "|"))
+      calls[2] == "GET /branches/main ", table.concat(calls, "|"))
   local opened = assert(calls[3])
   assert(opened:find("^POST /issues {") ~= nil, opened)
   assert(opened:find('"title":"main is red"', 1, true) ~= nil, opened)
-  assert(opened:find("https://github.com/owner/repo/actions/runs/42 of abc123", 1, true) ~= nil, opened)
+  assert(opened:find("https://github.com/owner/repo/actions/runs/42 of " .. head, 1, true) ~= nil, opened)
   local again, more = fake(runs_text(), nil, '[{"number":9,"title":"main is red"}]')
   said = PrereleaseFollow.follow(context(again, "push", "failure"))
   assert(said:find("#9 is open already", 1, true), said)
@@ -159,10 +151,10 @@ local function test_a_green_push_closes_the_issue()
   assert(said:find("issue #9 is closed", 1, true) and said:find("one is started", 1, true), said)
   assert(assert(calls[3]):find("/dispatches", 1, true) ~= nil, table.concat(calls, "|"))
   assert(assert(calls[4]):find("^GET /issues") ~= nil, table.concat(calls, "|"))
-  assert(calls[5] == "GET /commits/main ", table.concat(calls, "|"))
+  assert(calls[5] == "GET /branches/main ", table.concat(calls, "|"))
   local comment = assert(calls[6])
   assert(comment:find("^POST /issues/9/comments {") ~= nil, comment)
-  assert(comment:find("runs/42 of abc123 passed", 1, true) ~= nil, comment)
+  assert(comment:find("runs/42 of " .. head .. " passed", 1, true) ~= nil, comment)
   assert(calls[7] == 'PATCH /issues/9 {"state":"closed"}', calls[7])
   assert(#calls == 7, table.concat(calls, "|"))
 end
@@ -170,13 +162,13 @@ end
 --- A push run of a commit that is no longer main's tip, a re-run of an
 --- older run that ends out of order, neither opens nor closes the issue.
 local function test_a_push_run_behind_main_leaves_the_issue_alone()
-  local red, red_calls = fake(runs_text(), nil, "[]", "def456")
+  local red, red_calls = fake(runs_text(), nil, "[]", other)
   local said = PrereleaseFollow.follow(context(red, "push", "failure"))
-  assert(said == "main is red: the run tested abc123, not main's tip def456: the issue is left as it is", said)
-  assert(#red_calls == 2 and red_calls[2] == "GET /commits/main ", table.concat(red_calls, "|"))
-  local green, green_calls = fake(runs_text(), nil, '[{"number":9,"title":"main is red"}]', "def456")
+  assert(said == "main is red: the run tested " .. head .. ", not main's tip " .. other .. ": the issue is left as it is", said)
+  assert(#red_calls == 2 and red_calls[2] == "GET /branches/main ", table.concat(red_calls, "|"))
+  local green, green_calls = fake(runs_text(), nil, '[{"number":9,"title":"main is red"}]', other)
   said = PrereleaseFollow.follow(context(green, "push", "success"))
-  assert(said:find("main is green: the run tested abc123, not main's tip def456", 1, true) == 1, said)
+  assert(said:find("main is green: the run tested " .. head .. ", not main's tip " .. other, 1, true) == 1, said)
   assert(said:find("one is started", 1, true), said)
   for _, call in ipairs(green_calls) do
     assert(call:find("^POST /issues") == nil and call:find("^PATCH") == nil, table.concat(green_calls, "|"))

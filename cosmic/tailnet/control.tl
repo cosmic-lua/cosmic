@@ -21,7 +21,7 @@
 --- `X-Tailscale-Handshake` header, so the handshake costs no round trip
 --- of its own. Over the secured stream the server may send an "early
 --- payload" first (5 bytes `\xff\xff\xffTS`, a 4-byte length and JSON),
---- which is read and kept, and then HTTP/2 ([`cosmic.http.h2`]) carries
+--- which is read and dropped, and then HTTP/2 ([`cosmic.http.h2`]) carries
 --- every request: `/machine/register` and `/machine/map`. The Noise key
 --- is fetched only as the URL names it, so over TLS for an `https` URL:
 --- it is what the handshake authenticates the server by, and a key read
@@ -101,7 +101,8 @@ local ENDPOINT_TYPES <const>: {string: integer} = {
 }
 
 local ZERO_NODE_KEY <const> = "nodekey:" .. string.rep("0", 64)
--- TODO: tailnet lock: a node's own NLKey and its signatures, in place of the zero key.
+-- TODO: tailnet lock: a node's own NLKey and its signatures, in place of the zero key, one of
+-- them over the early payload's `nodeKeyChallenge`, which EarlyReader drops.
 local ZERO_NL_KEY <const> = "nlpub:" .. string.rep("0", 64)
 
 local record Control
@@ -221,17 +222,23 @@ local record Control
     timeout_ns?: integer
     --- For `poll`: answers control's requests to the node (c2n: a map
     --- message's `PingRequest` of type `c2n`, which carries an HTTP/1
-    --- request). Each runs in a task of its own, killed past a minute
-    --- (unanswered) or when the client closes; what it returns is posted
-    --- back to control as the HTTP/1 response (a nil body is an empty
-    --- one), and a handler that raises, or returns parts that do not
-    --- format, answers 500. At most 16 run at once, each until its
+    --- request). Each runs in a task of its own, killed past
+    --- `c2n_timeout_ns` (unanswered) or when the client closes; what it
+    --- returns is posted back to control as the HTTP/1 response (a nil
+    --- body is an empty one), and a handler that raises, or returns
+    --- parts that do not format, answers 500. At most 16 run at once, each until its
     --- answer is posted; one past them is dropped. Nil leaves them
     --- unanswered, as Go's client does with no c2n handler.
     on_c2n?: function(request: Message.Request): Message.ResponseParts
+    --- For `poll`: how long `on_c2n` may run on one request, in
+    --- nanoseconds: a minute where nil, as Go's.
+    c2n_timeout_ns?: integer
   end
 
-  --- A connection to a control server, from [`Control.connect`].
+  --- A connection to a control server, from [`Control.connect`]. A
+  --- server may say it takes no more requests on it (HTTP/2's GOAWAY):
+  --- the first one refused after that closes the client, which ends its
+  --- `poll` too, so connect again.
   interface Client
     --- The server's host, as the URL names it.
     host: string
@@ -239,9 +246,6 @@ local record Control
     version: integer
     --- The server's Noise key.
     control_key: Key.Public
-    --- The node-key challenge of the early payload (`chalpub:...`),
-    --- "" until and unless the server sends one.
-    challenge: function(Client): string
     --- Registers `opts.node`: what control answered, or nil and a
     --- [`Failure`] for a refusal (an HTTP status but 200, its `code`, or
     --- control's `Error`, in its words, of [`Control.REFUSED`]) or a
@@ -264,11 +268,6 @@ local record Control
     --- answered 200, nil and a [`Failure`] in control's words otherwise.
     set_dns: function(Client, node: Key.Public, name: string, kind: string, value: string,
                       timeout_ns?: integer): (true) | (nil, Failure)
-    --- Sends `body`, JSON, to `path` and returns the response, for a
-    --- request this module has no call of; `node_key` goes in control's
-    --- load-balancing header.
-    post: function(Client, path: string, body: string, node_key?: Key.Public,
-                   timeout_ns?: integer): (H2.Response) | (nil, Failure)
     --- Closes the connection. Safe to call more than once.
     close: function(Client): (true) | (nil, Failure)
   end
@@ -304,7 +303,7 @@ local function target(url: string, fallback?: boolean): (Target) | (nil, Failure
   end
   local host = parts.host
   local port = parts.port
-  local name = if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end
+  local name = Exchange.bracketed(host)
   local named = if port ~= nil then name .. ":" .. tostring(port) else name end
   if parts.scheme == "https" then
     if port ~= nil then
@@ -397,69 +396,54 @@ function Control.server_key(opts: Control.Options): (Key.Public) | (nil, Failure
 end
 
 --- What reads the secured stream ahead of HTTP/2: on the first read it
---- takes the early payload, where the server sent one, and hands HTTP/2
+--- drops the early payload, where the server sent one, and hands HTTP/2
 --- every byte after; where none came, the 9 bytes read are HTTP/2's
 --- first frame header, and are handed on first.
 local class EarlyReader is Stream.Reader
-  --- The secured stream.
-  conn: Noise.Conn
+  --- The secured stream, HTTP/2's first bytes put back once they are read.
+  mut source: Stream.Reader
   --- Whether the first read took the early payload's place.
   mut started: boolean
-  --- Bytes read that are HTTP/2's, handed on first.
-  mut pending: string
-  --- The early payload's node-key challenge, "" for none.
-  mut challenge: string
-  --- Why reading ended, for every later read.
+  --- Why the early payload did not read, for every later read.
   mut failure?: Failure
   --- Never present.
   skip?: function(EarlyReader, n: integer): (true) | (nil, Failure)
 
+  --- Internal: reads the early payload, or puts back what is not one.
+  function start(self): (true) | (nil, Failure)
+    local head, why = Stream.read_exact(self.source, 9)
+    if head == nil then return nil, why end
+    if head:sub(1, 5) ~= EARLY_MAGIC then
+      self.source = Stream.prepend(head, self.source)
+      return true
+    end
+    local length = string.unpack(">I4", head, 6)
+    if length > EARLY_MOST then
+      return nil, refuse("an early payload of " .. String.counted(length, "byte") .. " is past the most")
+    end
+    local payload, why2 = Stream.read_exact(self.source, length)
+    if payload == nil then return nil, why2 end
+    -- It holds the challenge a node key signs under tailnet lock, which
+    -- this client does not take part in (the TODO at ZERO_NL_KEY).
+    if Json.decode_object(payload) == nil then
+      return nil, refuse("the early payload is not a JSON object")
+    end
+    return true
+  end
+
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if not self.started then
       self.started = true
-      local head, why = Stream.read_exact(self.conn, 9)
-      if head == nil then
-        self.failure = why
-        return nil, why
-      end
-      if head:sub(1, 5) == EARLY_MAGIC then
-        local length = string.unpack(">I4", head, 6)
-        if length > EARLY_MOST then
-          local failure = refuse("an early payload of " .. String.counted(length, "byte") .. " is past the most")
-          self.failure = failure
-          return nil, failure
-        end
-        local payload, why2 = Stream.read_exact(self.conn, length)
-        if payload == nil then
-          self.failure = why2
-          return nil, why2
-        end
-        local decoded = Json.decode(payload)
-        local o = Json.object_of(decoded)
-        if o == nil then
-          local failure = refuse("the early payload is not a JSON object")
-          self.failure = failure
-          return nil, failure
-        end
-        local challenge = o["nodeKeyChallenge"]
-        if challenge is string then self.challenge = challenge end
-      else
-        self.pending = head
-      end
+      local _, why = self:start()
+      self.failure = why
     end
     local failure = self.failure
     if failure ~= nil then return nil, failure end
-    if self.pending ~= "" then
-      local n = max_bytes or #self.pending
-      local out = self.pending:sub(1, n)
-      self.pending = self.pending:sub(n + 1)
-      return out
-    end
-    return self.conn:read(max_bytes)
+    return self.source:read(max_bytes)
   end
 
   function close(self): (true) | (nil, Failure)
-    return self.conn:close()
+    return self.source:close()
   end
 end
 
@@ -497,20 +481,13 @@ local function upgrade(host: string, attempt: Attempt, control: Key.Public, opts
 end
 
 --- Reads a body whole, at most `most` bytes.
-local function body_of(response: H2.Response, most: integer): (string) | (nil, Failure)
-  local parts: mut {string} = {}
-  local have = 0
-  while true do
-    local chunk, why = response:read()
-    if chunk == nil then return nil, why end
-    if chunk == false then break end
-    have = have + #chunk
-    if have > most then
-      return nil, refuse("a response's body is past " .. String.counted(most, "byte"))
-    end
-    parts[#parts + 1] = chunk
+local function whole(response: H2.Response, most: integer): (string) | (nil, Failure)
+  local body, why = Stream.read_up_to(response, most + 1)
+  if body == nil then return nil, why end
+  if #body > most then
+    return nil, refuse("a response's body is past " .. String.counted(most, "byte"))
   end
-  return table.concat(parts)
+  return body
 end
 
 --- How long `response` asks the client to wait, where it is
@@ -567,7 +544,7 @@ end
 local function status_refusal(what: string, response: H2.Response): Failure
   local wait = retry_after(response)
   -- The status is the failure to tell: a body that cannot be read adds no words to it.
-  local body, _ = body_of(response, BODY_MOST)
+  local body, _ = whole(response, BODY_MOST)
   local _, _ = response:close()
   local words = String.trim(body or ""):sub(1, 200)
   local note = ""
@@ -611,8 +588,6 @@ local class Connected is Control.Client
   authority: string
   --- The HTTP/2 client over the secured stream.
   h2: H2.Client
-  --- What reads the secured stream ahead of HTTP/2.
-  early: EarlyReader
   --- This machine's public key, 32 bytes.
   machine_public: string
   --- Whether `close` was called.
@@ -621,20 +596,12 @@ local class Connected is Control.Client
   mut last_ping: string
   --- The tasks answering c2n requests, which `close` kills.
   c2n: mut {Poll.Task: boolean}
-  --- The timers that kill a c2n handler past its minute, which `close` cancels.
+  --- The timers that kill a c2n handler past its limit, which `close` cancels.
   timers: mut {Poll.Task: boolean}
 
-  function challenge(self): string
-    return self.early.challenge
-  end
-
-  function post(self, path: string, body: string, node_key?: Key.Public,
-                timeout_ns?: integer): (H2.Response) | (nil, Failure)
-    return self:send(path, body, if node_key ~= nil then { node_key } else {} end, timeout_ns)
-  end
-
-  --- Internal: `post`, with a load-balancing header of each key of
-  --- `lb_keys` in turn (Go's ts2021.AddLBHeader, which skips a nil one).
+  --- Internal: sends `body` to `path` and returns the response, with a
+  --- load-balancing header of each key of `lb_keys` in turn (Go's
+  --- ts2021.AddLBHeader, which skips a nil one).
   --- `content_type` is "application/json" where nil, and none where "".
   function send(self, path: string, body: string, lb_keys: {Key.Public}, timeout_ns?: integer,
                 content_type?: string): (H2.Response) | (nil, Failure)
@@ -648,10 +615,18 @@ local class Connected is Control.Client
     if #lb == 1 then headers["ts-lb"] = lb[1]! elseif #lb > 1 then headers["ts-lb"] = lb end
     -- Go sends every request with the scheme https, whatever the outer
     -- connection: control's HTTP/2 server sees what Go's clients send.
-    return self.h2:request({
+    local response, why = self.h2:request({
       method = "POST", path = path, authority = self.authority, scheme = "https", headers = headers, body = body,
       timeout_ns = timeout_ns,
     })
+    if response ~= nil then return response end
+    -- A server that sent GOAWAY takes no more requests, yet may leave the
+    -- map poll open: end the client, so that its caller connects again.
+    -- A request the server had taken ends with it, to be asked again.
+    if why.code == H2.REFUSED_STREAM and not self.h2:usable() then
+      local _, _ = self:close()
+    end
+    return nil, why
   end
 
   function register(self, opts: Control.RegisterOptions): (Control.Registration) | (nil, Failure)
@@ -673,7 +648,7 @@ local class Connected is Control.Client
     if response.status ~= 200 then
       return nil, status_refusal("POST /machine/register", response)
     end
-    local body, why2 = body_of(response, BODY_MOST)
+    local body, why2 = whole(response, BODY_MOST)
     local _, _ = response:close()
     if body == nil then return nil, why2 end
     local decoded = Json.decode(body)
@@ -724,8 +699,10 @@ local class Connected is Control.Client
   --- carries, in a task of its own: `handler`'s response, posted to the
   --- request's URL, which Go posts to `/` where it names no path. A
   --- payload that is no HTTP/1 request is dropped, as Go drops it, and
-  --- so is a request past the most running at once.
-  function answer_c2n(self, ping: {string: Json.Value}, handler: function(Message.Request): Message.ResponseParts)
+  --- so is a request past the most running at once. A handler that runs
+  --- past `limit_ns` is ended, unanswered.
+  function answer_c2n(self, ping: {string: Json.Value}, handler: function(Message.Request): Message.ResponseParts,
+                      limit_ns: integer)
     local url, payload = ping["URL"], ping["Payload"]
     if not url is string or not payload is string then return end
     local parts = Url.parse(url)
@@ -776,17 +753,17 @@ local class Connected is Control.Client
       if not self.closed then
         local posted = self:send(path, given, {}, C2N_REPLY_NS, "")
         if posted ~= nil then
-          local _ = body_of(posted, BODY_MOST)
+          local _, _ = whole(posted, BODY_MOST)
           local _, _ = posted:close()
         end
       end
       forget()
     end)
     self.c2n[task!] = true
-    -- A handler past Go's minute is ended, unanswered. A `<close>` of
-    -- its that raises as it is killed ends nothing more.
+    -- A `<close>` of the handler's that raises as it is killed ends
+    -- nothing more.
     timer = Poll.spawn(function()
-      local slept = Clock.sleep(C2N_HANDLER_NS)
+      local slept = Clock.sleep(limit_ns)
       if slept == nil then return end
       local t = task!
       timer = nil
@@ -801,10 +778,11 @@ local class Connected is Control.Client
   function poll(self, opts: Control.MapOptions): (true) | (nil, Failure)
     local on_netmap = opts.on_netmap
     if on_netmap == nil then error("tailnet.control: poll takes on_netmap", 2) end
+    Poll.checked_ns(opts.c2n_timeout_ns, "tailnet.control", "opts.c2n_timeout_ns", 2)
     local watchdog_ns = opts.watchdog_ns or WATCHDOG_NS
     -- The watchdog covers the request too, up to the response's headers,
     -- as Go's does: a server may answer PINGs and never the request.
-    local response, why = self:post("/machine/map", self:map_request(opts, true), opts.node.public, watchdog_ns)
+    local response, why = self:send("/machine/map", self:map_request(opts, true), { opts.node.public }, watchdog_ns)
     if response == nil then
       if why.kind == "timeout" then
         return nil, refuse(("control did not answer the map request in %d ms"):format(watchdog_ns // 1000000))
@@ -862,12 +840,10 @@ local class Connected is Control.Client
         end
         text = decoded
       end
-      local value, why5 = Json.decode(text, { null_value = Json.null })
-      if value == nil then
-        return finish(nil, refuse("a map message is not JSON: " .. why5.message))
+      local o, why5 = Json.decode_object(text, { null_value = Json.null })
+      if o == nil then
+        return finish(nil, refuse("a map message is not a JSON object: " .. why5.message))
       end
-      local o = Json.object_of(value)
-      if o == nil then return finish(nil, refuse("a map message is not a JSON object")) end
       -- Control asks once per URL; a repeat of the last, of any type, is
       -- ignored, as Go's isUniquePingRequest ignores it.
       local ping = Json.object_of(o["PingRequest"])
@@ -875,9 +851,11 @@ local class Connected is Control.Client
       if ping ~= nil and url is string and url ~= "" and url ~= self.last_ping then
         self.last_ping = url
         local on_c2n = opts.on_c2n
-        if ping["Types"] == "c2n" and on_c2n ~= nil then self:answer_c2n(ping, on_c2n) end
+        if ping["Types"] == "c2n" and on_c2n ~= nil then
+          self:answer_c2n(ping, on_c2n, opts.c2n_timeout_ns or C2N_HANDLER_NS)
+        end
       end
-      local netmap, why6 = session:apply_value(o)
+      local netmap, why6 = session:apply(o)
       if netmap == nil then return finish(nil, why6) end
       if netmap ~= false then on_netmap(netmap) end
     end
@@ -888,22 +866,22 @@ local class Connected is Control.Client
     local request: {string: Json.Value} = {
       Version = self.version, NodeKey = TailKey.public_text("node", node), Name = name, Type = kind, Value = value,
     }
-    local response, why = self:post("/machine/set-dns", assert(Json.encode(request)), node, timeout_ns)
+    local response, why = self:send("/machine/set-dns", assert(Json.encode(request)), { node }, timeout_ns)
     if response == nil then return nil, why end
     if response.status ~= 200 then
       return nil, status_refusal("POST /machine/set-dns", response)
     end
-    local _, why2 = body_of(response, BODY_MOST)
+    local _, why2 = whole(response, BODY_MOST)
     local _, _ = response:close()
     if why2 ~= nil then return nil, why2 end
     return true
   end
 
   function update(self, opts: Control.MapOptions): (true) | (nil, Failure)
-    local response, why = self:post("/machine/map", self:map_request(opts, false), opts.node.public, opts.timeout_ns)
+    local response, why = self:send("/machine/map", self:map_request(opts, false), { opts.node.public }, opts.timeout_ns)
     if response == nil then return nil, why end
     if response.status ~= 200 then return nil, status_refusal("POST /machine/map", response) end
-    local _, why2 = body_of(response, MESSAGE_MOST)
+    local _, why2 = whole(response, MESSAGE_MOST)
     local _, _ = response:close()
     if why2 ~= nil then return nil, why2 end
     return true
@@ -963,12 +941,12 @@ function Control.connect(opts: Control.Options): (Control.Client) | (nil, Failur
     local secured, why = upgrade(host, attempt, control, opts, version)
     if secured ~= nil then
       local early: EarlyReader = {
-        conn = secured, started = false, pending = "", challenge = "", failure = nil, skip = nil,
+        source = secured, started = false, failure = nil, skip = nil,
       }
       local client: Connected = {
         host = host, authority = t.authority, version = version, control_key = control,
         machine_public = opts.machine.public.bytes,
-        h2 = H2.client(early, secured), early = early, closed = false, last_ping = "", c2n = {},
+        h2 = H2.client(early, secured), closed = false, last_ping = "", c2n = {},
         timers = {},
       }
       return client

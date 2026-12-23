@@ -75,32 +75,32 @@ local function test_a_broken_loopback_probe_cannot_become_a_skip()
   Test.raises(function() ask(host, "loopback") end, "probe failed")
 end
 
---- Where workers run sandboxed each has a loopback of its own, so
---- `loopback` is present (`worker`) without the direct probe of this
---- process saying present -- or being asked at all; false and nil
---- keep the direct probe's result.
-local function test_loopback_answers_from_sandboxed_workers_without_the_direct_probe()
-  local calls: mut {integer} = { 0 }
-  local refused_probe = function(): boolean, string
-    calls[1] = (calls[1] or 0) + 1
-    return false, "TCP 127.0.0.1: Operation not permitted"
+--- Where workers run sandboxed the probe is told so, and `loopback` is keyed
+--- `worker`; what refuses this process its sockets holds its workers too, so
+--- it is absent there all the same.
+local function test_loopback_of_sandboxed_workers_is_refused_where_this_process_is()
+  local told: mut {boolean} = {}
+  local function given(own_namespace: boolean): boolean, string
+    told[#told + 1] = own_namespace
+    return true, ""
   end
-  local worker = ask(host_requires.new({ sandboxed_workers = true, loopback = refused_probe }), "loopback")
+  local worker = ask(host_requires.new({ sandboxed_workers = true, loopback = given }), "loopback")
   assert(worker.kind == "present" and worker.key == "worker" and worker.why == "", worker.why)
-  assert(calls[1] == 0, "the direct probe was asked though workers are sandboxed")
-  local broken = ask(host_requires.new({ sandboxed_workers = true, loopback = function(): boolean, string
-    error("probe failed")
-  end }), "loopback")
-  assert(broken.kind == "present" and broken.key == "worker")
-  local direct = ask(host_requires.new({ sandboxed_workers = false, loopback = refused_probe }), "loopback")
-  assert(direct.kind == "skipped" and direct.key == "" and
-      direct.why == "loopback is refused: TCP 127.0.0.1: Operation not permitted", direct.why)
-  assert(calls[1] == 1)
-  Test.raises(function()
-    ask(host_requires.new({ sandboxed_workers = false, loopback = function(): boolean, string
-      error("probe failed")
+  local direct = ask(host_requires.new({ sandboxed_workers = false, loopback = given }), "loopback")
+  assert(direct.kind == "present" and direct.key == "tcp+udp", direct.why)
+  assert(#told == 2 and told[1] == true and told[2] == false)
+  for _, sandboxed in ipairs({ true, false }) do
+    local refused = ask(host_requires.new({ sandboxed_workers = sandboxed, loopback = function(): boolean, string
+      return false, "TCP 127.0.0.1: Operation not permitted"
     end }), "loopback")
-  end, "probe failed")
+    assert(refused.kind == "skipped" and refused.key == "" and
+        refused.why == "loopback is refused: TCP 127.0.0.1: Operation not permitted", refused.why)
+    Test.raises(function()
+      ask(host_requires.new({ sandboxed_workers = sandboxed, loopback = function(): boolean, string
+        error("probe failed")
+      end }), "loopback")
+    end, "probe failed")
+  end
 end
 
 --- The real probe of this host gives present or skipped, never n/a:
@@ -313,10 +313,14 @@ local function test_landlock_is_held_to_the_kernels_abi()
   assert(ask(host, "landlock:" .. tostring((abi + 1))).why:find("below", 1, true))
 end
 
---- `root` follows the run's user, and `proc` the mount.
+--- `root` follows the run's user where workers run unsandboxed, is absent where a sandbox makes each worker a user of
+--- its own, and `proc` follows the mount.
 local function test_root_and_proc_follow_the_host()
   local host = host_requires.new()
   assert((ask(host, "root").kind == "present") == (sys.getuid() == 0))
+  local held = ask(host_requires.new({ sandboxed_workers = true }), "root")
+  assert(held.kind == "skipped" and held.why:find(if sys.getuid() == 0 then "COSMIC_TEST_SANDBOX=0" else "not root" end, 1, true) ~= nil,
+    held.why)
   if assert(sys.uname()).sysname == "Linux" then
     assert((ask(host, "proc").kind == "present") == (assert(Fs.status("/proc/self")).is_dir))
   end
@@ -454,7 +458,7 @@ local function test_relaunch_follows_proc_relaunch()
     assert(answer.kind == "present" and answer.key == "relaunch", answer.kind .. ": " .. answer.why)
   end
   local function native(): (Proc.Relaunch) | (nil, Failure)
-    return nil, Failure.new(Proc.NO_ARTIFACT)
+    return nil, Failure.system(sys.ENOSYS, nil, Proc.NO_ARTIFACT)
   end
   assert(ask(host_requires.new({ relaunch = native }), "relaunch").kind == "na")
   local function lost(): (Proc.Relaunch) | (nil, Failure)

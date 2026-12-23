@@ -33,9 +33,8 @@ conflict with the parent's squash.
    worktree's commits.
 4. `bin/zig build boot` there: the host's core, taken from a release
    where the tree's C is the pinned release's
-   ([`internal/build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, `pin`
-   asks the network nothing, and `newest` also tries the newest release), and the
-   tree, which is all the loop below runs. Copying an existing cosmic
+   ([`internal/build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, and
+   `pin` asks the network nothing), and the tree, which is all the loop below runs. Copying an existing cosmic
    executable is not a substitute. That tool carries the host's core
    alone; `cosmic build` of a portable program (`--host` needs none) runs
    `bin/zig build boot -Dboot-cores=all` itself, once, and goes on (with
@@ -70,9 +69,13 @@ conflict with the parent's squash.
 - `bin/cosmic check .` when the change touches what the whole-tree
   checks read, or a stdlib API that `ci/` or a file of
   [`ci/bootstrap-files.txt`] uses: it also checks `ci/` on the pinned
-  release, from a staged copy ([`internal/build/fix/pinned_ci.tl`]). it takes 5 to 11 minutes (`timeout 2400`) where no
-  checkout of the host has checked the tree's files with the same
-  checking code, and about 3 where one has: what a check found of a file
+  release, from a staged copy ([`internal/build/fix/pinned_ci.tl`]). in a
+  fresh checkout it takes 1 to 2 minutes: a file, and the code that checks
+  it, that are as they were at the merge base with `origin/main` are taken
+  to have passed in CI, so its Teal layout and its C analysis are not run
+  again ([`internal/build/landed.tl`]). where the checking code, the
+  compiler or what the core declares changed, it is 3 to 11 minutes (`timeout 2400`). with `COSMIC_CORE_SALT=bytes` it takes
+  no verdict from main, as in CI. what a check found of a file
   is kept by the file's content, and the checkouts whose `cosmic fix`
   is the same bytecode on a core of the same declarations (on CI, the same core) share it
   ([`internal/build/check_memo.tl`]). it says which of its checks it is on.
@@ -93,11 +96,15 @@ conflict with the parent's squash.
 - a change to a harness module needs nothing recorded: every key holds
   the harness's code. see "changing the harness" in [`doc/testing.md`]
   for the `epoch` bump a change outside its code may need.
-- a change to how the running tool rebuilds itself (`build/reboot`,
-  `build/identity`, the seed, the startup handshake): `ci/run-local build
+- a change to how the running tool rebuilds itself (`internal/build/reboot`,
+  `internal/build/identity`, the seed, the startup handshake): `ci/run-local boot
   self-rebuild`. It boots a candidate and runs CI's self-rebuild fixtures
-  on it, as only the full run-local does otherwise; about 3 minutes after the
-  build ([`ci/README.md`]).
+  on it, as only the full run-local does otherwise; about 2 minutes after the
+  boot ([`ci/README.md`]).
+- a scripted edit (`sed`, a string replace) says nothing where its text is
+  not found, and `cosmic fix` may have laid that text out anew since you
+  read it. make the script fail unless it replaced as many places as you
+  expect, and read `git diff` before you commit.
 - a documentation-only edit needs no test run, but still
   `bin/cosmic fix` on the doc. comments follow [`doc/writing.md`].
 
@@ -250,18 +257,21 @@ it is closed. train.yml builds and lands the trains, from the pull requests
 that are ready and whose checks passed ([`ci/train.tl`]). a push to any other branch runs no CI: the checks above, run
 locally, are the branch's.
 
-a pull request runs two jobs. `check` runs `cosmic check` of what it
-changed, with the checks spanning files over the whole tree, and the root
-caller's tests; where the change moves the driver's pin, a fixture or what
-runs them ([`ci/changed_paths.tl`]), it also runs linux-x86_64's assemble
-and regressions, and asks GitHub's API for an answer through the driver.
+a pull request runs three jobs. `check` runs `cosmic check` of what it
+changed, with the checks spanning files over the whole tree, the root
+caller's tests, and what of the change's tests the native suite does not say
+([`ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
+with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
+regressions, and those tests of the checked core that load what the change changed.
 `linux-x86_64` runs the native suite, which stands on main's verdicts and
 so runs only the tests the change reaches. its last check is named `gate`,
 not `ci`, since these jobs are not enough to move main. once it is green
 and reviewed, mark the pull request ready (`gh pr ready`): that hands it to
-the next train, so keep it a draft until then. a comment on it says which
-train it is on, and where one puts it off, and why; push a fix, and it boards
-again. make it a draft again to keep a change from landing. do not merge it by the button, and do not turn auto-merge
+the next train, so keep it a draft until then. the trains comment on it only
+where one failed or could not take it, or main was merged into it, and the
+comment says why. where it puts the head off, push a fix, and it boards
+again. joining a train and landing leave no comment: the train's commit names the
+pull request, and the action closes it once main holds it. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects or the change at fault in it is looked for, and the others board the next. do not merge it by the button, and do not turn auto-merge
 on. start a next PR that depends on this one only once it has landed.
 
 a change under .github/workflows/ is put off with a comment, since the App that
@@ -272,16 +282,22 @@ push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
     bin/cosmic ci/driver.tl train-by-hand train/hand-123-124-1797912345
 
 the first builds a train of the ready, green pull requests it names, on the
-running train if there is one, pushes it, which starts its tests, and prints
+running train if no test of it has failed and it holds no suspects of a failed one, pushes it, which starts its tests, and prints
 its name. the second, once they passed, moves main to it: only where `ci`
-passed on that very commit, main did not move to anything else, and no pull request in it
-changed since, and never by force. where it refuses, it says why; build the train
+passed on that very commit, main did not move to anything else, and each pull request in it
+is open, no draft and still holds the commit that was tested, and never by force. where it refuses, it says why; build the train
 again. never push to main in any other way: GitHub does not stop an
-admin's push of an untested commit. the next train waits for one made by
-hand, and closes its pull requests.
+admin's push of an untested commit. the trains wait for one made by
+hand, but for the one it stands on, and the next closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
+
+a push to a pull request does not stop the train it is on: the tested commit
+lands, and the pull request stays open for the rest. the action merges
+main into its branch then, and says so in a comment: fetch the branch before
+the next push. to stop a train that would land a fault, make the
+pull request a draft.
 
 a train runs every Linux leg's native suite, linux-x86_64's
 assemble and regressions, the root caller's tests, and the format check of
@@ -298,12 +314,24 @@ first, with macOS: a manual run
 (`workflow_dispatch` on the branch, from the Actions tab or
 `gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
 daily run does. without `macos` a branch's manual run runs no macOS.
+while you work on it, run only the tests you need there:
+`gh workflow run tests.yml --ref <branch> -f platform=macos-aarch64 -f tests="cosmic/net_test.tl"`.
+it takes some 5 minutes, and at most 30 of tests. `linux-aarch64`, `alpine-x86_64` and `linux-x86_64` are the
+other platforms, for a test that fails on one of them alone. read
+in its log how many tests ran (`tests passed in`): one that needs what the platform lacks does
+not run, and the run is green.
+
+to time a change on Linux or macOS runners, start `bench.yml` by hand: see
+[Performance](performance.md).
 
 a train tests each change with the others in it, so it can fail where each
-change passed alone. every job runs, and a suite runs every
+change passed alone. every job runs, unless two failed the same test, and a suite runs every
 test, so one run names most failures. but where the compiler refuses a
-file of the tree, each job ends at its boot, in minutes, and names the file. the train is halved until the change that
-fails is alone. a break in a share of the checked suites may land with a train that ran
+file of the tree, each job ends at its boot, in minutes, and names the file: each change of
+the train is then built alone on the ones before it, and the first one that does not build is put off. where tests failed,
+they alone run again on each change of the train, in some 5 minutes, and the first one they
+fail with is put off, with a comment; the others ride the next train. where that names none and the train fails again, it is halved until the change that
+fails is alone; where one of them was pushed to since, the rest first ride together once. the other pull requests land meanwhile, on a train of their own. a break in a share of the checked suites may land with a train that ran
 another share, and fail a later one: main is then tested alone, and where it
 fails too, nobody's change is put off. the failed pull requests wait, a comment on them
 says what main fails and what landed since it last passed, and the one that
@@ -378,7 +406,7 @@ the guide examples in `doc/guides/` are checked while the tool boots, with
 the seed's checker, so an example cannot show a checker rule or a language
 change until the pin moves to a release that has it.
 a change to what the generator in [`lang/codegen.tl`] writes also differs from
-the seed, which the bridge refuses unless the change adds `lang/SEED_DIFFERS`
+the seed, which the bridge refuses unless the change adds [`lang/SEED_DIFFERS`]
 naming, one a line, each seed source whose Lua differs ([`lang/codegen.tl`], ...):
 source paths, no comments. a difference in a file not listed still fails the
 boot, as does a listed file that does not differ; the pin move that takes a
@@ -401,7 +429,7 @@ the tool named can be older than the tree's generator.
 [`bin/verify-codesign`]: ../bin/verify-codesign
 [`bin/zig`]: ../bin/zig
 [`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
-[`ci/changed_paths.tl`]: ../ci/changed_paths.tl
+[`ci/changed_tests.tl`]: ../ci/changed_tests.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/README.md`]: ../ci/README.md
 [`ci/run-local`]: ../ci/run-local
@@ -417,6 +445,7 @@ the tool named can be older than the tree's generator.
 [`internal/build/ceilings_base.tl`]: ../internal/build/ceilings_base.tl
 [`internal/build/check_memo.tl`]: ../internal/build/check_memo.tl
 [`internal/build/fix/pinned_ci.tl`]: ../internal/build/fix/pinned_ci.tl
+[`internal/build/landed.tl`]: ../internal/build/landed.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl
 [`internal/build/paths.tl`]: ../internal/build/paths.tl
 [`internal/build/seed.tl`]: ../internal/build/seed.tl
@@ -425,4 +454,5 @@ the tool named can be older than the tree's generator.
 [`internal/build/vendor_libs.tl`]: ../internal/build/vendor_libs.tl
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`lang/codegen.tl`]: ../lang/codegen.tl
+[`lang/SEED_DIFFERS`]: ../lang/SEED_DIFFERS
 [`Proc.find`]: ../cosmic/proc.tl

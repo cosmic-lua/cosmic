@@ -209,7 +209,8 @@ local SYNC <const>: {string: boolean} = {
 
 --- The deepest nesting of blocks, expressions and types the parser follows,
 --- the size of Lua's limit on syntax levels (which counts its C levels, so the
---- two differ by a few): deeper input is an error, not a stack overflow.
+--- two differ by a few): deeper input is an error, not a stack overflow. A loop over an array is two of Lua's levels
+--- ([`lang.codegen`]), so about a hundred of them nested are Lua's own error, at the load.
 local MAX_NESTING <const> = 200
 
 local RENAME <const>: {string: string} = {
@@ -293,13 +294,11 @@ local function report(code: Parser.Code, index: integer, msg: string, fix?: stri
     return
   end
   S.reported[index] = code
-  local place: Parser.Place = nil -- checked: nil_not_allowed
-  if other ~= nil then
-    place = { y = S.ys[other], x = Lexer.x(S.tokens, other), offset = S.tokens.offset[other], length = #S.texts[other] } -- checked: index_may_be_nil*2, nil_not_allowed
-  end
+  local place = Lexer.place(S.tokens, at)
   table.insert(S.errors, {
-    filename = S.name, code = code, msg = msg, fix = fix or SyntaxCodes.fix(code), y = S.ys[at], x = Lexer.x(S.tokens, at), offset = S.tokens.offset[at], -- checked: index_may_be_nil*2
-    length = #S.texts[at], other = place, -- checked: nil_not_allowed
+    filename = S.name, code = code, msg = msg, fix = fix or SyntaxCodes.fix(code),
+    y = place.y, x = place.x, offset = place.offset, length = place.length,
+    other = if other ~= nil then Lexer.place(S.tokens, other) else nil end,
   })
 end
 
@@ -2263,7 +2262,7 @@ local function parse_local(): Ast.Stat
   local scope: Ast.Scope = if S.text == "global" then "global" else "local" end
   advance()
   if scope == "global" and not S.decl then
-    report("global_in_program", first, "`global` declares a global, which only a declaration file does")
+    report("global_in_program", first, "`global` declares a global, which a program may not")
   end
   if S.text == "function" and scope == "local" then
     local ffirst = S.pos
@@ -2376,7 +2375,9 @@ local function parse_function_statement(): Ast.Stat
       fix)
   elseif #path == 1 then
     report("bare_function", first, "`function " .. joined .. "(...)` declares a global",
-      "write `local function " .. joined .. "(...)`; a program's globals are the ones a declaration file declares")
+      "write `local function " .. joined .. "(...)`, or `" .. joined .. " = function(...)` where a local " ..
+        "`" .. joined .. "` is declared above; a module shares a function by returning it for " ..
+        "others to `require`")
   elseif #path > 2 then
     local parts: mut {string} = {}
     for i, n in ipairs(path) do
@@ -2732,6 +2733,35 @@ local function final_value(first: integer, e: Ast.Exp): Ast.Stat?
   return { kind = "Return", id = 0, first = first, last = S.pos - 1, values = { whole } }
 end
 
+--- The operators other languages join to a `=`: `a += 1`.
+local COMPOUND <const>: {string: boolean} = {
+  ["+"] = true, ["-"] = true, ["*"] = true, ["/"] = true, ["//"] = true, ["%"] = true, ["^"] = true, [".."] = true,
+  ["|"] = true, ["&"] = true, ["<<"] = true, [">>"] = true,
+}
+
+--- `target += value`, which Lua does not have: refused with the assignment to write, and read on as that assignment, at
+--- the operator.
+local function compound_assignment(first: integer, target: Ast.Exp): Ast.Stat
+  local op = S.text
+  local at = S.pos
+  local named = quoted_text(first, at - 1)
+  advance()
+  advance()
+  local reported = #S.errors
+  local values = parse_explist()
+  local fix = "write the whole assignment, as `a = a " .. op .. " b`"
+  -- A target with a call or parentheses in it cannot be written twice as it is.
+  local bare = named:gsub("%[[\"'][^\"']*[\"']%]", "")
+  if bare:find("[({\"']") == nil and #values == 1 and #S.errors == reported then
+    local value = quoted_text(at + 2, S.pos - 1)
+    -- An operator in the value may bind looser than this one.
+    if S.pos - 1 > at + 2 then value = "(" .. value .. ")" end
+    fix = "write `" .. named .. " = " .. named .. " " .. op .. " " .. value .. "`"
+  end
+  report("not_a_statement", at, "the language has no `" .. op .. "=`", fix)
+  return { kind = "Assign", id = 0, first = first, last = S.pos - 1, targets = { target }, values = values }
+end
+
 --- A call, or an assignment, which begins with a name or a parenthesis.
 local function parse_expression_statement(): Ast.Stat
   local first = S.pos
@@ -2770,6 +2800,9 @@ local function parse_expression_statement(): Ast.Stat
     return { kind = "CallStat", id = 0, first = first, last = S.pos - 1, call = e }
   elseif (e.kind == "Error") then
     return e
+  end
+  if COMPOUND[S.text] == true and peek_text(1) == "=" then
+    return compound_assignment(first, e)
   end
   local final = final_value(first, e)
   if final ~= nil then
@@ -2873,7 +2906,7 @@ parse_statement = function(): Ast.Stat
     stat = handler()
   elseif S.kind == "identifier" and DECL_WORD[S.text] == true and peek_kind(1) == "identifier" then
     report("bare_declaration", first, "`" .. S.text .. " " .. peek_text(1) .. "` declares a type that nothing scopes",
-      "write `local " .. S.text .. " " .. peek_text(1) .. "`; a declaration file writes `global`")
+      "write `local " .. S.text .. " " .. peek_text(1) .. "`; a module shares a type by returning it for others to `require`")
     stat = parse_typedecl(first, nil)
   elseif S.kind == "identifier" or S.text == "(" or (S.kind == "keyword" and RESERVED_NAME[S.text] == true) then
     stat = parse_expression_statement()

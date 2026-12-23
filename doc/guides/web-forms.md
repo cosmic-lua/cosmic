@@ -40,7 +40,7 @@ The statuses keep four failures apart:
 
 A form re-renders on 422 with every field's error. An API responds with
 `application/problem+json`, each error with the JSON Pointer of the value
-that failed (a JSON body reports its first failure). A route's `on_invalid`
+that failed. A route's `on_invalid`
 turns the refusal into whatever the route wants, as `refuse` does below;
 [`Input.errors_by_field`] gives the messages and [`Input.value`] the text the
 person typed (leave a password out with `secret`). A rule no spec can state,
@@ -287,36 +287,17 @@ local function test_the_routes_body_limit_lets_its_upload_past_the_servers()
 end
 ```
 
-`cosmic test` builds the project and runs both test files. The next block
-does it through [`cosmic.child`], as the guide for the command line does,
-and prints its summary, or everything the run said when it did not pass.
+`cosmic test` builds the project and runs both test files. `--quiet` leaves out the
+figures of a run that passes.
 
-```teal
-local Child = require("cosmic.child")
-local Env = require("cosmic.env")
-local Proc = require("cosmic.proc")
-local Clock = require("cosmic.clock")
-
-local relaunch = assert(Proc.relaunch())
-local env = Env.all()
-for name, value in pairs(relaunch.env) do env[name] = value end
-env["COSMIC_TEST_SANDBOX"] = "0"
-local argv = { table.unpack(relaunch.argv) }
-argv[#argv + 1] = "test"
-local said = assert(Child.run(argv,
-  { env = env, fds = relaunch.fds, cwd = tmp, stdout = "capture", stderr = "capture",
-    timeout_ns = Clock.seconds(120) }))
-local out = (said.stderr or "") .. (said.stdout or "")
-local passed = out:match("test: %d+ tests? passed")
--- The whole run where it did not pass, so a failure says which test and why.
-print(passed or out)
+```sh
+cosmic test --quiet
 ```
 
 ```output
 test: 9 tests passed
 ```
 
-[`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.shape`]: ../../cosmic/shape.tl
 [`cosmic.web`]: ../../cosmic/web/init.tl
 [`Input.errors_by_field`]: ../../cosmic/web/input.tl

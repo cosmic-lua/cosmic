@@ -12,6 +12,7 @@
 ---     assert(Fields.qvalue("0.5") == 500)
 --- @public
 
+local Failure = require("cosmic.failure")
 local raw = require("internal.cosmic.text")
 
 local record Fields
@@ -87,15 +88,18 @@ end
 --- @param name string The header's name
 --- @param value string | {string} Its value, or its values
 --- @return true | nil True where it can be written
---- @return string | nil Why it cannot
-function Fields.sendable(name: string, value: string | {string}): (true) | (nil, string)
+--- @return Failure Why it cannot
+function Fields.sendable(name: string, value: string | {string}): (true) | (nil, Failure)
   if not Fields.token(name) then
-    return nil, ("header %q: its name is no token"):format(name)
+    return nil, Failure.new(("header %q: its name is no token"):format(name))
   end
-  local list: {string} = if value is string then { value } else value end
-  for _, entry in ipairs(list) do
+  if value is string then
+    if not Fields.controls(value) then return true end
+    value = { value }
+  end
+  for _, entry in ipairs(value) do
     if Fields.controls(entry) then
-      return nil, ("header %s: its value holds a control byte"):format(name)
+      return nil, Failure.new(("header %s: its value holds a control byte"):format(name))
     end
   end
   return true
@@ -165,7 +169,7 @@ end
 ---
 ---     local params = assert(Fields.params('text/html; Charset="utf-8"', 10))
 ---     assert(params.charset == "utf-8")
-function Fields.params(text: string, from?: integer, opts?: Fields.ParamsOptions): ({string:string}) | (nil, string)
+function Fields.params(text: string, from?: integer, opts?: Fields.ParamsOptions): ({string:string}) | (nil, Failure)
   local strict = opts ~= nil and opts.strict == true
   local escapes = opts ~= nil and opts.escapes == true
   local params: mut {string:string} = {}
@@ -182,17 +186,19 @@ function Fields.params(text: string, from?: integer, opts?: Fields.ParamsOptions
       last, name = ends, found
     end
     if last == nil or name == nil then
-      if strict then return nil, "a parameter is malformed" end
+      if strict then return nil, Failure.new("a parameter is malformed") end
       -- Lenient: skip to the next `;`, so a later parameter (an Accept range's q=0) is still read.
       local skip = text:find(";", pos + 1, true)
       if skip == nil then return params end
       pos = skip
     else
       local value, ends, closed = param_value(text, last + 1, escapes)
-      if strict and not closed then return nil, "a quote is not closed" end
+      if strict and not closed then return nil, Failure.new("a quote is not closed") end
       pos = ends
       local key = name:lower()
-      if strict and params[key] ~= nil then return nil, "it names " .. key .. " twice" end
+      if strict and params[key] ~= nil then
+        return nil, Failure.new("it names " .. key .. " twice")
+      end
       params[key] = value
     end
   end

@@ -25,12 +25,13 @@ local Store = require("cosmic.store")
 local Tailscale = require("cosmic.tailscale")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
-local Udp = require("internal.build.udp_fixture")
+local DnsQuestion = require("internal.build.dns_question_fixture")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
 local fixture = require("internal.build.child_policy_database_fixture")
 local type Stream = require("cosmic.stream")
 local type TsStatus = require("cosmic.tailscale.node")
+local SyscallsFixture = require("internal.build.syscalls_fixture")
 
 --- [`Store.seal`] reads the rows of every module it carries through
 --- [`Store.databases()`], which a worker without the store is not given (the
@@ -277,11 +278,7 @@ local function while_waiting(tmp: string, body: function(handle: Child.Handle))
   if refusal_value ~= nil then Test.skip(refusal_value) end
 end
 
---- Whether the process `pid` is gone: reaped, or never there.
-local function gone(pid: integer): boolean
-  local alive, _, errno = sys.kill(pid, 0)
-  return not alive and errno == sys.ESRCH
-end
+local gone = SyscallsFixture.gone
 
 --- What the program says of its flows, and the port its servers left
 --- ungranted: ends the test, skipped, where the host gives no sandbox.
@@ -713,7 +710,7 @@ end
 
 --- The reply of a name server that knows `svc.test` at 127.0.0.2 alone.
 local function dns_answer(query: string): string
-  local asked = Udp.question(query)
+  local asked = DnsQuestion.question(query)
   local id = string.unpack(">I2", query)
   local head = query:sub(13, asked.after)
   if asked.name ~= "svc.test" then
@@ -747,14 +744,14 @@ local function test_the_relay_resolves_through_the_name_servers_its_starter_read
   local refusal: string? = nil
   local granted_target = ""
   serving(function(granted: integer, _ungranted: integer)
-    local udp = assert(Udp.bind("127.0.0.1", 0))
+    local udp = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local stub = Poll.spawn(function()
       while true do
-        local packet, _ = Udp.receive(udp)
+        local packet, _ = udp:receive()
         if packet == nil then return end
-        local asked = Udp.question(packet.data)
+        local asked = DnsQuestion.question(packet.data)
         table.insert(queries, tostring(asked.qtype) .. " " .. asked.name)
-        assert(Udp.send(udp, dns_answer(packet.data), packet.address))
+        assert(udp:send(dns_answer(packet.data), packet.address))
       end
     end)
     local port = tostring(granted)
@@ -771,7 +768,7 @@ local function test_the_relay_resolves_through_the_name_servers_its_starter_read
       result, why = ran, tostring(trouble)
     end)
     stub:cancel()
-    udp:close()
+    local _, _ = udp:close()
     local ended = result
     if ended == nil then
       assert(ChildPolicy.unsandboxable(why), "the start was refused: " .. why)
@@ -810,6 +807,9 @@ return function(argv: {string}): integer
       timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture",
       policy = { setup = { database = { path = argv[1] or "" } },
         grants = { { connect = "localhost:5432" }, { connect = "localhost:5433" } } },
+      route_failed = function(host: string, at: integer, failure: Failure)
+        local _, _ = Fs.put(Fs.stderr, ("%s:%d %s\n"):format(host, at, tostring(failure)))
+      end,
       routes = { ["localhost:5432"] = function(_: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
         local conn, failure = Net.connect(Net.tcp("127.0.0.2", port), { timeout_ns = timeout_ns })
         if conn == nil then return nil, failure end
@@ -852,6 +852,25 @@ local function test_a_routed_localhost_is_reached_behind_an_upstream_proxy(tmp: 
   assert(assert(said["localhost:5433"]):find("is not relayed through the upstream proxy", 1, true) ~= nil, said["localhost:5433"])
 end
 
+--- Why a routed connection was not made is told to the starter alone.
+local function test_a_failed_route_is_told_to_its_starter(tmp: string)
+  local script = tmp .. "/routed.tl"
+  assert(Fs.write(script, ROUTED))
+  -- A port nothing listens on.
+  local shut = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
+  local port = assert(shut.address.port)
+  assert(shut:close())
+  local started = Test.cosmic({ "--standalone", script, sealed_client(tmp), tostring(port) },
+    { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local told = result.stderr or ""
+  if not result.ok and ChildPolicy.unsandboxable(told) then Test.skip(told) end
+  assert(result.ok, "exit " .. tostring(result.code) .. ": " .. told)
+  assert(told:find("localhost:5432 ", 1, true) ~= nil and told:find("127.0.0.2:" .. tostring(port), 1, true) ~= nil, told)
+  local said = assert(result.stdout)
+  assert(said:find("connection refused", 1, true) ~= nil and said:find("127.0.0.2", 1, true) == nil, said)
+end
+
 --- A tailnet of two: this node, and `db`, tagged `tag:db`.
 local function status(): Tailscale.Status
   local function peer(id: string, user: integer, addresses: {string}, tags: {string}): Tailscale.Peer
@@ -876,8 +895,14 @@ end
 local class StandInNode is TsStatus.Dialer
   port: integer
   dialled: mut {string}
+  mut asked: integer
+  --- The suffix the node has once it has been asked; nil to keep its own.
+  later?: string
 
   function status(self): (Tailscale.Status) | (nil, Failure)
+    self.asked = self.asked + 1
+    local later = self.later
+    if later ~= nil and self.asked > 1 then return { ...status(), magic_dns_suffix = later } end
     return status()
   end
 
@@ -907,7 +932,7 @@ local function test_a_tailnet_target_goes_through_the_node(tmp: string)
   Poll.run(function()
     local listener = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
     local echo = echoing(listener)
-    local node: StandInNode = { port = assert(listener.address.port), dialled = {} }
+    local node: StandInNode = { port = assert(listener.address.port), dialled = {}, asked = 0, later = nil }
     local result, why = Child.run({ assert(Proc.executable()), "targets", "100.64.0.9:5432", "db.tail1234.ts.net:5432",
       "100.64.0.9:5433", "127.0.0.2:" .. tostring(node.port) }, {
         policy = { setup = { database = { path = database } },
@@ -938,11 +963,38 @@ local function test_a_tailnet_target_goes_through_the_node(tmp: string)
   assert(table.concat(dialled, ",") == "100.64.0.9:5432,100.64.0.9:5432", table.concat(dialled, ","))
 end
 
+--- A start that pins its node's MagicDNS suffix makes no connection once
+--- the node has another: the program is refused, and nothing is dialled.
+local function test_a_node_that_changes_its_pinned_suffix_is_dialled_no_more(tmp: string)
+  local database = sealed_client(tmp)
+  local refusal: string? = nil
+  Poll.run(function()
+    local node: StandInNode = { port = 1, dialled = {}, asked = 0, later = "github.com" }
+    local result, why = Child.run({ assert(Proc.executable()), "targets", "100.64.0.9:5432" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "tag:db:5432" } } },
+      tailnet = node, tailnet_suffix = "tail1234.ts.net", stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(60),
+    })
+    if result == nil then
+      assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
+      refusal = tostring(why)
+      return
+    end
+    local fields = fixture.fields(assert(result.stdout))
+    local told = tostring(fields["100.64.0.9:5432"])
+    assert(told:find("^HTTP/1%.1 50%d ") ~= nil, told)
+    assert(#node.dialled == 0, table.concat(node.dialled, ","))
+    assert(node.asked == 2, "the node was asked " .. tostring(node.asked) .. " times")
+  end)
+  local refused = refusal
+  if refused ~= nil then Test.skip(refused) end
+end
+
 --- A start whose tailnet target the node routes runs in a task of
 --- Poll.run, which serves the relay: one outside a run is refused,
 --- naming the target, before anything starts.
 local function test_a_routed_start_outside_a_run_is_refused(tmp: string)
-  local node: StandInNode = { port = 1, dialled = {} }
+  local node: StandInNode = { port = 1, dialled = {}, asked = 0, later = nil }
   local child, why = Child.start({ assert(Proc.executable()) }, {
     policy = { setup = { database = { path = (sealed_client(tmp)) } }, grants = { { connect = "tag:db:5432" } } },
     tailnet = node, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
@@ -954,6 +1006,7 @@ local function test_a_routed_start_outside_a_run_is_refused(tmp: string)
   end
   assert(message:find('connect "100.64.0.9:5432" goes through the tailnet node', 1, true) ~= nil, message)
   assert(#node.dialled == 0)
+  assert(node.asked == 1, "the start read its node's status " .. tostring(node.asked) .. " times")
 end
 
 --- A connection the starter accepts where the child cannot listen is

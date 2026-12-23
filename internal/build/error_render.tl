@@ -19,10 +19,11 @@
 ---
 --- The build prints the errors of a compile through [`ErrorRender.line`] ([`internal.build.pipeline`]).
 local Driver = require("internal.build.driver")
-local ParseDerive = require("internal.build.parse_derive")
 local RemovedFix = require("internal.build.removed_fix")
+local SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local symbols = require("internal.cosmic.symbols")
+local TerminalText = require("internal.build.terminal_text")
 
 local record ErrorRender
   --- The databases a pointer looks a name up in, and whether each is read as the public standard library, asked for only
@@ -58,7 +59,7 @@ local record ErrorRender
   --- the column. `read` gives a file's text by the name the line uses, or nil. Left alone: a line whose file is no `.tl`
   --- (a template's or a guide's lines are of the Teal made from it, not of the file), whose file `read` cannot give, whose
   --- line is past the file's end, or whose path holds a space. The caret counts a UTF-8 character as one column and a tab
-  --- as a tab. Only what is printed for a person goes through it: every reader of the lines themselves (the LSP, the tree
+  --- as a tab, and what a terminal would act on in the source line is shown escaped ([`TerminalText.lines`]). Only what is printed for a person goes through it: every reader of the lines themselves (the LSP, the tree
   --- checks) reads them without.
   annotated: function(text: string, read: function(file: string): string?): string
 end
@@ -74,7 +75,7 @@ local function head_of(file: string, problem: Driver.Problem): string
 end
 
 -- The line a syntax error is told by is kept with a parse that broke, so the parse's own module writes it.
-ErrorRender.line = ParseDerive.line
+ErrorRender.line = SourceParse.line
 
 --- The name an error about an unresolved name is about: the name read, or the module `require`d. nil for any other error.
 local function unresolved_name(result: Driver.Outcome, problem: Driver.Problem): string?
@@ -82,7 +83,7 @@ local function unresolved_name(result: Driver.Outcome, problem: Driver.Problem):
     return nil
   end
   local tokens = result.chunk.tokens
-  local at = RemovedFix.token_at(tokens, problem.offset)
+  local at = RemovedFix.token_at(tokens, problem.tree_offset or problem.offset)
   if at == nil then
     return nil
   end
@@ -208,8 +209,8 @@ function ErrorRender.annotated(text: string, read: function(file: string): strin
         local number = tostring(row)
         local gutter = string.rep(" ", #number)
         -- The caret keeps the tabs before the column, so that it stands under the column however wide a tab is shown.
-        local before = shown:sub(1, math.max(column - 1, 0)):gsub("[\128-\191]", ""):gsub("[^\t]", " ")
-        out[#out + 1] = "  " .. number .. " | " .. shown
+        local before = TerminalText.lines(shown:sub(1, math.max(column - 1, 0))):gsub("[\128-\191]", ""):gsub("[^\t]", " ")
+        out[#out + 1] = "  " .. number .. " | " .. TerminalText.lines(shown)
         out[#out + 1] = "  " .. gutter .. " | " .. before .. "^"
       end
     end

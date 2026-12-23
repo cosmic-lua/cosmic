@@ -138,6 +138,14 @@ local function test_within_adds_what_was_being_done_and_keeps_the_cause()
   assert(coded.kind == "cancelled" and coded.code == 5 and coded.extended_code == 261)
 end
 
+local function test_about_names_a_path_and_keeps_the_cause()
+  local coded = Failure.about(Failure.coded("busy", 5, 261, "cancelled"), "a.db")
+  assert(coded.kind == "cancelled" and coded.code == 5 and coded.extended_code == 261)
+  assert(tostring(coded) == "a.db: busy", tostring(coded))
+  local named = Failure.coded("busy", 5, nil, nil, "b.db")
+  assert(Failure.about(named, "a.db") == named and named.path == "b.db")
+end
+
 local function test_of_words_names_a_wait_by_its_kind()
   local late = Failure.of_words("timed out")
   assert(late.kind == "timeout" and late.message == "timed out", late.kind)

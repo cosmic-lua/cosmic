@@ -1,8 +1,8 @@
 --- A git repository read and written in place, with no `git` program
 --- and no libgit2: the object store (loose objects and packs, deltas
---- resolved), refs (loose and packed), the index, and enough of the
---- write side to stage files and commit them, as `git add` and
---- `git commit` do.
+--- resolved), refs (loose and packed), the index, and the write side:
+--- files staged and committed, branches made, merged and rebased, and
+--- linked worktrees.
 ---
 ---     local Git = require("cosmic.git")
 ---     local repo = assert(Git.open("."))
@@ -12,9 +12,9 @@
 --- What it refuses rather than gets wrong: SHA-256 repositories, the
 --- reftable ref store, a split or sparse index, and any repository
 --- extension it does not know. Every object it reads is hashed and
---- checked against the name it was asked for. `push` sends commits to
---- a remote over smart HTTP, as `git push` does; fetch, merge and
---- checkout are not here.
+--- checked against the name it was asked for. [`Repo.push`] and
+--- [`Repo.fetch`] reach a remote over smart HTTP. It makes no repository:
+--- `git init`, `git clone` and a checkout of another branch are not here.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -31,6 +31,8 @@ local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local sums = require("internal.cosmic.compress")
 local PackIndex = require("internal.cosmic.git_pack_index")
+local Heap = require("internal.cosmic.heap")
+local HeldTree = require("internal.cosmic.held_tree")
 local RelativeName = require("internal.cosmic.relative_name")
 
 local record Git
@@ -190,7 +192,8 @@ local record Git
   record FetchOptions
     --- Sent with each request, as `Authorization`: none for a public repository.
     headers?: {string:string}
-    --- How long each of the two requests may take.
+    --- How long each request may take: two, or a third for what
+    --- [`Repo.fetch`] asks for again.
     timeout_ns: integer
     --- True to take a server that offers no hybrid ML-KEM key exchange,
     --- as [`Http.Options.classical`] does: false by default.
@@ -219,7 +222,7 @@ local record Git
     --- remote's tracking refs whose branch is gone from the remote, as
     --- `git fetch --prune` does.
     prune?: boolean
-    --- For tests: the server's two replies, as [`Http.Options.script`].
+    --- For tests: the server's replies in turn, as [`Http.Options.script`].
     script?: {string}
     --- For tests with a `script`: what each request wrote is appended.
     sent?: mut {string}
@@ -405,10 +408,18 @@ local record Git
     --- `opts.prune` drops tracking refs of gone branches. A shallow store
     --- says so to the remote; a shallow remote's cut commits that the fetch
     --- brings become cut in the store too. A URL with credentials in it is
-    --- refused, as `push` refuses it. A pack refused once kept is taken
-    --- out again, but a failure while refs move (a tracking ref, a tag)
-    --- leaves the refs moved before it. A tag whose object the remote does
-    --- not send (one without `include-tag`) is not followed.
+    --- refused, as `push` refuses it. A reply is checked before its
+    --- pack is kept, and a pack once kept stays: another process may have
+    --- kept the same one. Everything a tip reaches is in the store before
+    --- a ref moves to it, as `git fetch` checks: what a ref of the store
+    --- reaches is taken for whole, and the rest is read, all of it in a
+    --- store with no ref. Where a part is missing, the pack is not kept and
+    --- the remote is asked once more, for all that no ref reaches. A failure
+    --- while refs move (a tracking ref, a tag) leaves the refs moved before
+    --- it. A tag whose object the remote does not send (one without
+    --- `include-tag`) is not followed. Where the store lacks a part of what
+    --- one of the followed tags reaches, none is set of those on an object
+    --- it had before: `tags = "all"` asks for each.
     fetch: function(Repo, url: string, refs: {string}, opts: FetchOptions): (Fetched) | (nil, Failure)
     --- Keeps `pack` (version 2 or 3, its trailing checksum checked) in the
     --- store with an index of version 2: every delta is resolved and every
@@ -1834,13 +1845,14 @@ end
 
 --- The offset from UTC of the local zone at `time` (Unix seconds), as
 --- git writes it: `+0000`, `-0800`. The zone is `TZ`'s, or the host's
---- (/etc/localtime) where `TZ` is unset, as git reads them; UTC where
---- that names no zone.
+--- (/etc/localtime) where `TZ` is unset, as git reads them. UTC where
+--- `local_zone` of cosmic.time fails, as for a zone the binary does not carry: git
+--- would read the host's own file there. The offset says only where a commit
+--- was made, and its time is right either way.
 local function local_offset(time: integer): string
   local Time = require("cosmic.time")
   local tz = Env.get("TZ")
   local zone, _ = Time.local_zone({ tz = tz, unset = tz == nil })
-  -- git reads a zone it cannot use as UTC.
   if zone == nil then return "+0000" end
   local seconds = Time.civil(time * NS, zone).offset
   local sign = if seconds < 0 then "-" else "+" end
@@ -1852,11 +1864,18 @@ end
 -- files under a lock
 ------------------------------------------------------------------
 
+--- The modes git makes a file it may write again, and a directory or a
+--- program, with: less the umask, so under 002 a group shares them.
+local FILE_MODE <const> = 0x1b6
+local DIR_MODE <const> = 0x1ff
+
 --- The mode git gives a file of mode `mode` under core.sharedRepository
 --- (calc_shared_perm): what `group` or `all` may do is added, and an
---- octal mode stands in place of the permission bits. Nil where the
---- umask's mode stands (`umask`, `false`, or not set).
-local function shared_mode(c: Config, mode: integer): (integer | false) | (nil, Failure)
+--- octal mode stands in place of the permission bits. False where the
+--- umask's mode stands (`umask`, `false`, or not set). A directory its
+--- group may use also takes the setgid bit, so that what is made in it is
+--- the group's.
+local function shared_mode(c: Config, mode: integer, is_dir?: boolean): (integer | false) | (nil, Failure)
   local value = config_get(c, "core.sharedrepository")
   if value == nil or value == "umask" then return false end
   local bits: integer
@@ -1883,7 +1902,84 @@ local function shared_mode(c: Config, mode: integer): (integer | false) | (nil, 
   end
   if mode & 0x80 == 0 then bits = bits & ~0x92 end
   if mode & 0x40 ~= 0 then bits = bits | (bits & 0x124) >> 2 end
+  if is_dir == true and bits & 0x30 ~= 0 then bits = bits | 0x400 end
   return if replaces then (mode & ~0x1FF) | bits else mode | bits end
+end
+
+--- Gives `path`, a file or directory this process has just made, the mode
+--- core.sharedRepository in `c` asks for. Where the setgid bit is refused
+--- (a sandbox without `setid`), a directory goes without it; one that has
+--- it from its parent keeps it and its mode, since the group's members
+--- could not read what is made in it otherwise.
+local function share_path(c: Config, path: string): (true) | (nil, Failure)
+  if config_get(c, "core.sharedrepository") == nil then return true end
+  local st, _, errno = sys.lstat(path)
+  if st == nil then return nil, Failure.system(errno, path) end
+  local mode, trouble = shared_mode(c, st.mode & 0xFFF, st.kind == "dir")
+  if mode == nil then return nil, trouble end
+  if mode == false or mode == st.mode & 0xFFF then return true end
+  local set, _, set_errno = sys.chmod(path, mode)
+  if set then return true end
+  if set_errno ~= sys.EPERM or mode & 0x400 == 0 then
+    return nil, Failure.system(set_errno, path)
+  end
+  if st.mode & 0x400 ~= 0 then return true end
+  local rest, _, rest_errno = sys.chmod(path, mode & ~0x400)
+  if not rest then return nil, Failure.system(rest_errno, path) end
+  return true
+end
+
+--- Makes the directory `dir` and those above it that are missing, each
+--- with the mode core.sharedRepository in `c` asks for. One that is there
+--- keeps its mode. As in git, a directory has the umask's mode for the
+--- moment before it gets this one, and refuses another member's write then.
+local function shared_dirs(c: Config, dir: string): (true) | (nil, Failure)
+  local missing: mut {string} = {}
+  if config_get(c, "core.sharedrepository") ~= nil then
+    local at = dir
+    while at ~= "" and at ~= "/" and at ~= "." do
+      local st, _ = sys.stat(at)
+      if st ~= nil then break end
+      missing[#missing + 1] = at
+      at = Fs.dirname(at)
+    end
+  end
+  for i = #missing, 1, -1 do
+    local made, _, errno = sys.mkdir(missing[i]!, DIR_MODE)
+    if made then
+      local shared, trouble = share_path(c, missing[i]!)
+      if not shared then return nil, trouble end
+    elseif errno ~= sys.EEXIST then
+      return nil, Failure.system(errno, missing[i]!)
+    end
+  end
+  return Fs.mkdirs(dir, DIR_MODE)
+end
+
+--- Makes the store's file at `path` with `write`, which writes the file it
+--- is given the name of. Where core.sharedRepository is set in `c`, that is
+--- a name of its own (`tmp_obj_`, which `git gc` takes out), and the file has
+--- its mode before it is renamed to `path`: another member of the group may
+--- read `path` at once, or rename the same object onto it, and only a file's
+--- owner may change its mode.
+local function store_file(c: Config, path: string, write: function(string): (true) | (nil, Failure)): (true) | (nil, Failure)
+  if config_get(c, "core.sharedrepository") == nil then return write(path) end
+  local token, rtrouble = Rand.entropy(8)
+  if token == nil then return nil, Failure.new("git: " .. tostring(rtrouble)) end
+  local staged = Fs.dirname(path) .. "/tmp_obj_" .. Codec.hex(token)
+  local wrote, wtrouble = write(staged)
+  if not wrote then return nil, wtrouble end
+  local shared, strouble = share_path(c, staged)
+  if not shared then
+    local _, _ = sys.unlink(staged)
+    return nil, strouble
+  end
+  local moved, _, errno = sys.rename(staged, path)
+  if not moved then
+    local _, _ = sys.unlink(staged)
+    return nil, Failure.system(errno, path)
+  end
+  return true
 end
 
 --- Takes `path`'s lock as git does: creates `path.lock`, which no
@@ -1892,7 +1988,7 @@ end
 --- [`commit_lock`] or dropped with [`drop_lock`].
 local function take_lock(c: Config, path: string, data: string): (string) | (nil, Failure)
   local lock = path .. ".lock"
-  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1b6)
+  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, FILE_MODE)
   if fd == nil then
     if errno == sys.EEXIST then
       return refuse("another git process holds the lock; remove it if none runs", lock)
@@ -1921,6 +2017,25 @@ local function take_lock(c: Config, path: string, data: string): (string) | (nil
     return nil, ctrouble
   end
   return lock
+end
+
+--- Writes `data` in place of what the held lock `lock` holds, which
+--- makes the lock a new file: it gets a shared repository's mode again.
+local function write_locked(c: Config, lock: string, data: string): (true) | (nil, Failure)
+  local wrote, trouble = Fs.write(lock, data, FILE_MODE)
+  if not wrote then return nil, trouble end
+  return share_path(c, lock)
+end
+
+--- Appends `line` to the reflog at `path`, made where it is missing. It
+--- gets a shared repository's mode each time, as in git; one that is
+--- another member's keeps the mode it has.
+local function append_log(c: Config, path: string, line: string): (true) | (nil, Failure)
+  local logged, trouble = Fs.append(path, line, FILE_MODE)
+  if not logged then return nil, trouble end
+  local shared, strouble = share_path(c, path)
+  if not shared and strouble.errno ~= sys.EPERM then return nil, strouble end
+  return true
 end
 
 local function commit_lock(lock: string): (true) | (nil, Failure)
@@ -1997,6 +2112,12 @@ local function parse_tree(oid: string, data: string): ({Git.TreeEntry}) | (nil, 
     at = nul + 21
   end
   return entries
+end
+
+--- Whether a tree entry's mode is a tree's, which old histories write
+--- with a zero before it.
+local function is_tree_mode(mode: string): boolean
+  return mode == "40000" or mode:find("^0+40000$") ~= nil
 end
 
 --- The mode in a tree entry as the integer an index entry holds.
@@ -2224,10 +2345,13 @@ local function remote_of(url: string, opts: RemoteOptions, redirected: string): 
   if scheme ~= nil and userinfo ~= nil and rest ~= nil then
     return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
   end
-  local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
+  local headers: mut {string:string} = {}
+  local named = false
   for k, v in pairs(opts.headers or {}) do
     headers[k] = v
+    named = named or k:lower() == "user-agent"
   end
+  if not named then headers["User-Agent"] = "git/cosmic" end
   return {
     url = url, base = (url:gsub("/+$", "")), headers = headers, timeout_ns = opts.timeout_ns,
     classical = opts.classical, script = opts.script, sent = opts.sent, redirected = redirected,
@@ -2239,8 +2363,6 @@ end
 --- name starts `tmp_`, which `git gc` takes out of a pack directory, for
 --- the one case it stays: an unlink that fails.
 local function unnamed_file(dir: string): (integer) | (nil, Failure)
-  local made, mtrouble = Fs.mkdirs(dir)
-  if not made then return nil, mtrouble end
   local token, rtrouble = Rand.entropy(8)
   if token == nil then return nil, Failure.new("git: " .. tostring(rtrouble)) end
   local path = dir .. "/tmp_reply_" .. Codec.hex(token)
@@ -2497,11 +2619,19 @@ local record StagedWrite
   st?: sys.Stat
 end
 
---- Writes `data` as `name` in `d`: a file of `mode` (`100644`,
---- `100755`) or a link (`120000`, `data` its target).
+--- Writes `data` as `name` in `d`, a name nothing has: a file of `mode`
+--- (`100644`, `100755`), less the umask, or a link (`120000`, `data` its
+--- target). A failure leaves nothing there.
 local function write_entry(d: Fs.Dir, name: string, mode: string, data: string): (true) | (nil, Failure)
   if mode ~= "120000" then
-    return d:write(name, data, if mode == "100755" then 0x1ed else 0x1a4 end)
+    local fd, _, errno = sys.openat(d.fd, name, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL,
+      if mode == "100755" then DIR_MODE else FILE_MODE end)
+    if fd == nil then return nil, Failure.system(errno, d.path .. "/" .. name) end
+    local wrote, wtrouble = Fs.put(fd, data)
+    local closed, ctrouble = Fs.close(fd)
+    if wrote and closed then return true end
+    local _, _ = d:remove(name)
+    return nil, Failure.within(if not wrote then wtrouble else ctrouble! end, d.path .. "/" .. name)
   end
   links_placed = links_placed + 1
   local temporary = ".linking." .. tostring(sys.getpid()) .. "." .. tostring(links_placed)
@@ -2513,6 +2643,11 @@ local function write_entry(d: Fs.Dir, name: string, mode: string, data: string):
     return nil, Failure.system(errno, d.path .. "/" .. name)
   end
   return true
+end
+
+--- `path`, taken from `dir` where it is relative.
+local function from_dir(dir: string, path: string): string
+  return if path:sub(1, 1) == "/" then path else dir .. "/" .. path end
 end
 
 --- `path` with no link and no `..` in it, as [`Fs.absolute`] makes it,
@@ -2577,6 +2712,73 @@ local record StoredEntry
   stream: string
 end
 
+--- The entry at `offset` of the pack at `path` from its bytes `raw`, which
+--- start there: its `stream` is the rest of them.
+local function stored_entry(path: string, offset: integer, raw: string): (StoredEntry) | (nil, Failure)
+  local c = raw:byte(1)!
+  local kind_number = (c >> 4) & 7
+  local size = c & 0x0F
+  local shift = 4
+  local at = 2
+  while c & 0x80 ~= 0 do
+    c = raw:byte(at) or 0
+    at = at + 1
+    size = size | ((c & 0x7F) << shift)
+    shift = shift + 7
+  end
+  if size < 0 or size > MAX_OBJECT or shift > 60 then
+    return refuse("pack entry too large", path)
+  end
+  local base_offset: integer? = nil
+  local base_oid: string? = nil
+  if kind_number == 6 then
+    local back: integer
+    back, at = offset_varint(raw, at)
+    if back <= 0 or back > offset then return refuse("delta base outside the pack", path) end
+    base_offset = offset - back
+  elseif kind_number == 7 then
+    if #raw < at + 19 then return refuse("pack entry is truncated", path) end
+    base_oid = Codec.hex(raw:sub(at, at + 19))
+    at = at + 20
+  elseif KINDS[kind_number] == nil then
+    return refuse("pack entry of unknown type " .. tostring(kind_number), path)
+  end
+  return { code = kind_number, size = size, base_offset = base_offset, base_oid = base_oid, stream = raw:sub(at) }
+end
+
+--- The most times [`Repository.peek_object`] looks: enough for HEAD's
+--- commit, a tag on it and its tree. A caller that reads more is better
+--- served by the parsed indexes.
+local PEEKS <const> = 4
+--- The most bytes [`peek`] reads of an entry, and the most it expands to.
+local PEEK_BYTES <const> = 1 << 16
+
+--- What the entry at `offset` of the pack at `path` holds: nil where it is
+--- a delta, where one read does not hold all of it, or where anything is
+--- wrong. Where the entry ends is not known, so the caller checks the
+--- object's name.
+local function peek(path: string, offset: integer): Resolved?
+  if offset < 12 then return nil end
+  local opened, _ = Fs.open_read(path)
+  if opened == nil then return nil end
+  local raw: string? = nil
+  do
+    local file <close> = opened
+    local got, _ = sys.pread(file.fd, PEEK_BYTES, offset)
+    raw = got
+  end
+  if raw == nil or raw == "" then return nil end
+  local entry, _ = stored_entry(path, offset, raw)
+  local kind = if entry ~= nil then KINDS[entry.code] else nil end
+  if entry == nil or kind == nil or entry.size > PEEK_BYTES then return nil end
+  local decoder, _ = Compress.decoder("zlib")
+  if decoder == nil then return nil end
+  local d <close> = decoder
+  local data, _ = d:update(entry.stream, entry.size + 1)
+  if data == nil or #data ~= entry.size then return nil end
+  return { kind = kind, data = data }
+end
+
 --- The key of the entry at `offset` of `p` in a table of entries.
 local function place_key(p: Pack, offset: integer): string
   return p.path .. "@" .. tostring(offset)
@@ -2585,6 +2787,79 @@ end
 --- What a method calls that is made after the methods: `open`, the
 --- repository found from a path, as [`Git.open`] opens it.
 local record Late end
+
+--- Why a fetch that brings the commits `kept` cut is refused where one of
+--- them is no cut of `cuts` any more; nil where each is.
+local function lost_cut(cuts: {string:boolean}, kept: {string}): Failure?
+  for _, oid in ipairs(kept) do
+    if cuts[oid] == nil then
+      return Failure.new("git: the cut at " .. oid ..
+          " went while the fetch ran (the history was deepened, or pruned); fetch again")
+    end
+  end
+  return nil
+end
+
+--- What a fetch asks a remote for.
+local record Asking
+  remote: Remote
+  ad: Advertisement
+  --- Each ref asked for and the object it is at there, and their order.
+  found: {string:string}
+  order: {string}
+  --- Every ref the remote has, sorted.
+  names: {string}
+  --- The branch the remote's HEAD names.
+  head?: string
+  tags: Git.FetchTags
+end
+
+--- What a fetch has [`Repository.keep_pack_bytes`] do on the way: a
+--- refusal of `settle` or `land` adds nothing to the store.
+local record KeepSteps
+  --- Called once the pack is whole and before any of it is in the store,
+  --- with what tells the kind of an object the pack holds, and what the
+  --- pack names that the store holds and it does not: commits and what
+  --- tags are on, then trees.
+  settle: function((function(string): Git.Kind?), {string}, {string}): (true) | (nil, Failure)
+  --- Called once the pack is written under a temporary name, or is found
+  --- in the store.
+  land: function(): (true) | (nil, Failure)
+  --- Called before a pack is refused that names what neither it nor the
+  --- store holds.
+  lacks: function()
+end
+
+--- What the remote sent for an [`Asking`].
+local record Brought
+  objects: integer
+  --- The kind of an object the pack holds; nil where no pack came.
+  arrived?: function(string): Git.Kind?
+end
+
+--- The objects the refs `order` are at in `found`.
+local function wanted_tips(order: {string}, found: {string:string}): {string}
+  local tips: mut {string} = {}
+  for _, ref in ipairs(order) do
+    tips[#tips + 1] = found[ref]!
+  end
+  return tips
+end
+
+--- A commit to walk, the `turn`th put in the queue.
+local record Queued
+  commit: Git.Commit
+  turn: integer
+end
+
+--- Whether `a` is walked before `b`: the newer commit, and of those made
+--- in one second the one queued first, so that a tip's parent waits for
+--- the haves that may reach it.
+local function walked_before(a: Queued, b: Queued): boolean
+  local x, y = a.commit.committer.time, b.commit.committer.time
+  if x ~= y then return x > y end
+  return a.turn < b.turn
+end
 
 local class Repository is Git.Repo
   gitdir: string
@@ -2599,6 +2874,10 @@ local class Repository is Git.Repo
   object_dirs: {string}
   --- The packs of each object directory, read when first needed.
   mut packs?: {Pack}
+  --- What [`peek_object`] finds objects by while `packs` is nil, and how
+  --- many times it has looked.
+  mut names?: {PackIndex.Names}
+  mut peeks: integer
   --- Commits whose parents a shallow clone left out.
   mut shallow?: {string:boolean}
   --- Resolved pack objects by "<pack path>@<offset>", for delta bases.
@@ -2612,6 +2891,7 @@ local class Repository is Git.Repo
   function list_packs(self): {Pack}
     local packs = self.packs
     if packs ~= nil then return packs end
+    self.names = nil
     local found: mut {Pack} = {}
     for _, dir in ipairs(self.object_dirs) do
       local names, _ = sys.readdir(dir .. "/pack")
@@ -2635,6 +2915,45 @@ local class Repository is Git.Repo
     end
     self.packs = found
     return found
+  end
+
+  --- The object `oid` as the first pack that names it holds it, read with
+  --- no index parsed: parsing looks at every entry, and a caller may want
+  --- one commit. nil where a look is not enough, for
+  --- [`find_packed`] to find the object or to say what is wrong.
+  function peek_object(self, oid: string): Git.Object?
+    if self.packs ~= nil or self.peeks >= PEEKS then return nil end
+    self.peeks = self.peeks + 1
+    local names = self.names
+    if names == nil then
+      local found: mut {PackIndex.Names} = {}
+      for _, dir in ipairs(self.object_dirs) do
+        local listed, _ = sys.readdir(dir .. "/pack")
+        local sorted: mut {string} = {}
+        for name in pairs(listed or {}) do
+          if name:find("%.idx$") then sorted[#sorted + 1] = name end
+        end
+        table.sort(sorted)
+        for _, name in ipairs(sorted) do
+          local path = dir .. "/pack/" .. name
+          local idx, _ = Fs.read(path)
+          local pack = if idx ~= nil then (PackIndex.names(idx, path)) else nil end
+          if pack ~= nil then found[#found + 1] = pack end
+        end
+      end
+      self.names = found
+      names = found
+    end
+    local raw = raw_of(oid)
+    for _, pack in ipairs(names) do
+      local offset = PackIndex.find(pack, raw)
+      if offset ~= nil then
+        local found = peek(pack.path, offset)
+        if found == nil or (name_of(found.kind, found.data)) ~= oid then return nil end
+        return { oid = oid, kind = found.kind, data = found.data }
+      end
+    end
+    return nil
   end
 
   --- Where a pack holds `oid`: the first that does, false where none does.
@@ -2661,35 +2980,7 @@ local class Repository is Git.Repo
       raw, rtrouble = Fs.take_at(file.fd, stop - offset, offset, p.path)
     end
     if raw == nil then return nil, rtrouble! end
-    local c = raw:byte(1)!
-    local kind_number = (c >> 4) & 7
-    local size = c & 0x0F
-    local shift = 4
-    local at = 2
-    while c & 0x80 ~= 0 do
-      c = raw:byte(at) or 0
-      at = at + 1
-      size = size | ((c & 0x7F) << shift)
-      shift = shift + 7
-    end
-    if size < 0 or size > MAX_OBJECT or shift > 60 then
-      return refuse("pack entry too large", p.path)
-    end
-    local base_offset: integer? = nil
-    local base_oid: string? = nil
-    if kind_number == 6 then
-      local back: integer
-      back, at = offset_varint(raw, at)
-      if back <= 0 or back > offset then return refuse("delta base outside the pack", p.path) end
-      base_offset = offset - back
-    elseif kind_number == 7 then
-      if #raw < at + 19 then return refuse("pack entry is truncated", p.path) end
-      base_oid = Codec.hex(raw:sub(at, at + 19))
-      at = at + 20
-    elseif KINDS[kind_number] == nil then
-      return refuse("pack entry of unknown type " .. tostring(kind_number), p.path)
-    end
-    return { code = kind_number, size = size, base_offset = base_offset, base_oid = base_oid, stream = raw:sub(at) }
+    return stored_entry(p.path, offset, raw)
   end
 
   --- What the pack entry at `offset` holds, its deltas applied. Its name
@@ -2761,6 +3052,8 @@ local class Repository is Git.Repo
     if loose == nil then return nil, ltrouble end
     local object: Git.Object? = if loose ~= false then loose else nil end
     if object == nil then
+      local peeked = if rescanned ~= true then self:peek_object(oid) else nil end
+      if peeked ~= nil then return peeked end
       local stored = self:find_packed(oid)
       if stored ~= false then
         local found, trouble = self:read_packed(stored.pack, stored.offset, depth)
@@ -2833,11 +3126,14 @@ local class Repository is Git.Repo
     if oid == nil then return nil, ntrouble end
     if self:has(oid) then return oid end
     local dir = self.object_dirs[1]! .. "/" .. oid:sub(1, 2)
-    local made, mtrouble = Fs.mkdirs(dir)
+    local made, mtrouble = shared_dirs(self.config, dir)
     if not made then return nil, mtrouble end
     local packed, ctrouble = Compress.encode("zlib", kind .. " " .. tostring(#data) .. "\0" .. data)
     if packed == nil then return nil, ctrouble end
-    local ok, trouble = Fs.write(dir .. "/" .. oid:sub(3), packed, 0x124)
+    local path = dir .. "/" .. oid:sub(3)
+    local ok, trouble = store_file(self.config, path, function(at: string): (true) | (nil, Failure)
+      return Fs.write(at, packed, 0x124)
+    end)
     if not ok then return nil, trouble end
     return oid
   end
@@ -4140,7 +4436,7 @@ local class Repository is Git.Repo
   function lock_ref(self, ref: string, old: string?, new: string): (string) | (nil, Failure)
     if not valid_ref(ref) then return refuse("not a ref name: " .. ref) end
     local path = self:ref_path(ref)
-    local made, mtrouble = Fs.mkdirs(Fs.dirname(path))
+    local made, mtrouble = shared_dirs(self.config, Fs.dirname(path))
     if not made then return nil, mtrouble end
     local lock, ltrouble = take_lock(self.config, path, new .. "\n")
     if lock == nil then return nil, ltrouble end
@@ -4171,12 +4467,12 @@ local class Repository is Git.Repo
       local log_path = (if name == "HEAD" then self.gitdir else self.commondir end) .. "/logs/" .. name
       local present, _ = sys.lstat(log_path)
       if log_all or present ~= nil then
-        local dir_ok, dtrouble = Fs.mkdirs(Fs.dirname(log_path))
+        local dir_ok, dtrouble = shared_dirs(self.config, Fs.dirname(log_path))
         if not dir_ok then
           drop_lock(lock)
           return nil, dtrouble
         end
-        local logged, atrouble = Fs.append(log_path, line)
+        local logged, atrouble = append_log(self.config, log_path, line)
         if not logged then
           drop_lock(lock)
           return nil, atrouble
@@ -4211,12 +4507,12 @@ local class Repository is Git.Repo
     -- The branch is made last but for HEAD, so a failure leaves no
     -- branch, at most a line of HEAD's reflog.
     local was = if from ~= false then from:gsub("^refs/heads/", "") else oid end
-    local logs, log_trouble = Fs.mkdirs(self.gitdir .. "/logs")
+    local logs, log_trouble = shared_dirs(self.config, self.gitdir .. "/logs")
     if not logs then
       drop_lock(lock)
       return nil, log_trouble
     end
-    local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", oid .. " " .. oid .. " " .. format_person(who) ..
+    local logged, atrouble = append_log(self.config, self.gitdir .. "/logs/HEAD", oid .. " " .. oid .. " " .. format_person(who) ..
         "\tcheckout: moving from " .. was .. " to " .. name .. "\n")
     if not logged then
       drop_lock(lock)
@@ -4315,15 +4611,17 @@ local class Repository is Git.Repo
   --- The commits `tips` reach and `haves` do not, each a commit oid. It
   --- walks newest first by committer time, as merge_base does, and
   --- stops once every commit left to visit is reached from a have: a
-  --- clock skew can then leave in a commit a have reaches, never leave
-  --- out one it does not.
-  function new_commits(self, tips: {string}, haves: {string}): ({Git.Commit}) | (nil, Failure)
-    local shallow = self:shallow_set()
+  --- clock skew, or commits of one second, can then leave in a commit a
+  --- have reaches, never leave out one it does not.
+  function new_commits(self, tips: {string}, haves: {string}, cuts?: {string:boolean}): ({Git.Commit}) | (nil, Failure)
+    local shallow = cuts or self:shallow_set()
     -- 1: reached from a tip; 2: reached from a have.
     local flags: mut {string:integer} = {}
     local known: mut {string:Git.Commit} = {}
     local queued: mut {string:boolean} = {}
-    local queue: mut {Git.Commit} = {}
+    -- A heap, as a store may have a ref at each of many thousand commits.
+    local queue: mut {integer:Queued} = {}
+    local size, turns = 0, 0
     local function enqueue(oid: string): (true) | (nil, Failure)
       local c = known[oid]
       if c == nil then
@@ -4332,9 +4630,9 @@ local class Repository is Git.Repo
         known[oid] = read
         c = read
       end
-      local i = #queue + 1
-      while i > 1 and queue[i - 1]!.committer.time < c.committer.time do i = i - 1 end
-      table.insert(queue, i, c)
+      size = size + 1
+      turns = turns + 1
+      Heap.push(queue, size, { commit = c, turn = turns }, walked_before)
       queued[oid] = true
       return true
     end
@@ -4353,11 +4651,12 @@ local class Repository is Git.Repo
     local also, atrouble = seed(haves, 2)
     if also == nil then return nil, atrouble end
     local interesting = 0
-    for _, c in ipairs(queue) do
-      if flags[c.oid] == 1 then interesting = interesting + 1 end
+    for oid in pairs(queued) do
+      if flags[oid] == 1 then interesting = interesting + 1 end
     end
     while interesting > 0 do
-      local c = table.remove(queue, 1)!
+      local c = Heap.pop(queue, size, walked_before).commit
+      size = size - 1
       queued[c.oid] = nil
       local f = flags[c.oid]!
       if f == 1 then interesting = interesting - 1 end
@@ -4369,7 +4668,8 @@ local class Repository is Git.Repo
             flags[parent] = had | f
             if queued[parent] == nil then
               local ok, trouble = enqueue(parent)
-              if ok == nil then return nil, trouble end
+              -- History the haves reach that cannot be read ends there, as in git.
+              if ok == nil and f & 2 == 0 then return nil, trouble end
             end
             if had | f == 1 then interesting = interesting + 1 end
           end
@@ -4417,14 +4717,14 @@ local class Repository is Git.Repo
           if be ~= nil then
             if be.oid == e.oid then
               same = true
-            elseif be.mode == "40000" then
+            elseif is_tree_mode(be.mode) then
               subs[#subs + 1] = be.oid
             end
           end
         end
         if same then
           -- the base holds it, and so does the remote
-        elseif e.mode == "40000" then
+        elseif is_tree_mode(e.mode) then
           local ok, strouble = self:tree_objects(e.oid, subs, sent, into)
           if ok == nil then return nil, strouble end
         else
@@ -4677,16 +4977,20 @@ local class Repository is Git.Repo
 
   --- What [`keep_pack`] does with the pack in `pack` from byte `first`
   --- on, read a window at a time where `pack` is a file: what it holds
-  --- of the pack is a window, not the whole.
-  function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
-    local kept, trouble = self:keep_pack_from(pack, first, limits)
+  --- of the pack is a window, not the whole. A pack once in the store is
+  --- never taken out, as another process may have kept the same one and
+  --- moved its refs to it.
+  function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
+                           steps?: KeepSteps): (integer) | (nil, Failure)
+    local kept, trouble = self:keep_pack_from(pack, first, limits, steps)
     local failed = pack.failed()
     if failed ~= nil then return nil, failed end
     if kept == nil then return nil, trouble end
     return kept
   end
 
-  function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
+  function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
+                          steps?: KeepSteps): (integer) | (nil, Failure)
     local given: Git.PackLimits = limits or {}
     local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
     local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
@@ -4830,6 +5134,9 @@ local class Repository is Git.Repo
     -- in the store, so a ref moved to a fetched commit reaches only
     -- objects that are there.
     local names: mut {string:boolean} = {}
+    -- Those of them that name more: commits and what a tag is on, and trees.
+    local roots: mut {string:boolean} = {}
+    local trees: mut {string:boolean} = {}
     local shallow = self:shallow_set()
     local resolved = 0
     -- The bytes of the bases being resolved, along one chain.
@@ -4861,9 +5168,11 @@ local class Repository is Git.Repo
         local c, ctrouble = parse_commit(oid, data)
         if c == nil then return nil, ctrouble end
         names[c.tree] = true
+        trees[c.tree] = true
         if shallow[oid] ~= true then
           for _, p in ipairs(c.parents) do
             names[p] = true
+            roots[p] = true
           end
         end
       elseif kind == "tree" then
@@ -4871,6 +5180,7 @@ local class Repository is Git.Repo
         if listed == nil then return nil, ttrouble end
         for _, t in ipairs(listed) do
           if t.mode ~= "160000" then names[t.oid] = true end
+          if is_tree_mode(t.mode) then trees[t.oid] = true end
         end
       elseif kind == "tag" then
         local target = data:match("^object (%x+)\n")
@@ -4878,6 +5188,7 @@ local class Repository is Git.Repo
           return refuse("tag " .. oid .. " names no object")
         end
         names[target] = true
+        roots[target] = true
       end
       -- Every entry is indexed, so a reader finds where each ends: an
       -- object held twice is refused, as git sends none.
@@ -4933,6 +5244,7 @@ local class Repository is Git.Repo
       if by_oid[oid] == nil and not self:has(oid) then absent[#absent + 1] = oid end
     end
     if #absent > 0 then
+      if steps ~= nil then steps.lacks() end
       table.sort(absent)
       return refuse("the pack names " .. String.counted(#absent, "object") .. " neither it nor the store holds, " ..
           absent[1]! .. " first")
@@ -4953,28 +5265,55 @@ local class Repository is Git.Repo
     -- A read that failed reads as no bytes: nothing is kept of it.
     local read_failed = pack.failed()
     if read_failed ~= nil then return nil, read_failed end
+    if steps ~= nil then
+      local function stored(named: {string:boolean}): {string}
+        local out: mut {string} = {}
+        for oid in pairs(named) do
+          if by_oid[oid] == nil then out[#out + 1] = oid end
+        end
+        return out
+      end
+      local settled, strouble = steps.settle(function(oid: string): Git.Kind?
+        local i = by_oid[oid]
+        return if i ~= nil then entries[i]!.kind else nil end
+      end, stored(roots), stored(trees))
+      if not settled then return nil, strouble end
+    end
     local dir = self.object_dirs[1]! .. "/pack"
-    local made, mtrouble = Fs.mkdirs(dir)
+    local made, mtrouble = shared_dirs(self.config, dir)
     if not made then return nil, mtrouble end
     local name = dir .. "/pack-" .. Codec.hex(checksum)
     local present, _ = sys.lstat(name .. ".idx")
     if present == nil then
-      local file, ftrouble = Fs.create(name .. ".pack", 0x124)
-      if file == nil then return nil, ftrouble end
-      local wrote, wtrouble = pieces(function(piece: string): (true) | (nil, Failure)
-        return file:write(piece)
-      end, pack.size)
-      if not wrote then
-        local _, _ = file:abort()
-        return nil, wtrouble
-      end
-      local closed, ctrouble = file:close()
-      if not closed then return nil, ctrouble end
-      local indexed, itrouble = Fs.write(name .. ".idx", PackIndex.write(objects, checksum), 0x124)
-      if not indexed then
-        local _, _ = Fs.remove(name .. ".pack")
-        return nil, itrouble
-      end
+      local index = PackIndex.write(objects, checksum)
+      local packed, ptrouble = store_file(self.config, name .. ".pack", function(target: string): (true) | (nil, Failure)
+        local file, ftrouble = Fs.create(target, 0x124)
+        if file == nil then return nil, ftrouble end
+        local wrote, wtrouble = pieces(function(piece: string): (true) | (nil, Failure)
+          return file:write(piece)
+        end, pack.size)
+        if not wrote then
+          local _, _ = file:abort()
+          return nil, wtrouble
+        end
+        if steps ~= nil then
+          local landing, ltrouble = steps.land()
+          if not landing then
+            local _, _ = file:abort()
+            return nil, ltrouble
+          end
+        end
+        return file:close()
+      end)
+      if not packed then return nil, ptrouble end
+      local indexed, itrouble = store_file(self.config, name .. ".idx", function(target: string): (true) | (nil, Failure)
+        return Fs.write(target, index, 0x124)
+      end)
+      -- The pack stays without an index, unread until one is written: another process may be about to index the same one.
+      if not indexed then return nil, itrouble end
+    elseif steps ~= nil then
+      local landing, ltrouble = steps.land()
+      if not landing then return nil, ltrouble end
     end
     self.packs = nil
     self.pack_trouble = nil
@@ -5049,7 +5388,7 @@ local class Repository is Git.Repo
         end
       end
       if dropped then
-        local wrote, wtrouble = Fs.write(plock, table.concat(kept))
+        local wrote, wtrouble = write_locked(self.config, plock, table.concat(kept))
         if not wrote then
           drop_lock(plock)
           drop_lock(lock)
@@ -5089,8 +5428,10 @@ local class Repository is Git.Repo
 
   --- Adds the cuts `added` to the store's `shallow` file and takes out
   --- `removed`, as git keeps the commits a shallow history is cut at:
-  --- read and written under its lock, and gone once it names none.
-  function write_shallow(self, added: {string}, removed: {string}): (true) | (nil, Failure)
+  --- read under its lock, which then holds what the file is to be, "" for
+  --- no file. [`commit_shallow`] puts it in place; [`drop_lock`] leaves the
+  --- file as it was. Refused where a cut of `kept` is no longer there.
+  function stage_shallow(self, added: {string}, removed: {string}, kept: {string}): (string) | (nil, Failure)
     local path = self.commondir .. "/shallow"
     local lock, ltrouble = take_lock(self.config, path, "")
     if lock == nil then return nil, ltrouble end
@@ -5103,6 +5444,11 @@ local class Repository is Git.Repo
     for oid in (text or ""):gmatch("%x+") do
       set[oid] = true
     end
+    local gone = lost_cut(set, kept)
+    if gone ~= nil then
+      drop_lock(lock)
+      return nil, gone
+    end
     for _, oid in ipairs(added) do
       set[oid] = true
     end
@@ -5114,19 +5460,489 @@ local class Repository is Git.Repo
       cuts[#cuts + 1] = oid
     end
     table.sort(cuts)
-    self.shallow = nil
-    if #cuts == 0 then
-      local gone, gtrouble = Fs.remove(path)
-      drop_lock(lock)
-      if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
-      return true
-    end
-    local wrote, wtrouble = Fs.write(lock, table.concat(cuts, "\n") .. "\n")
+    if #cuts == 0 then return lock end
+    local wrote, wtrouble = write_locked(self.config, lock, table.concat(cuts, "\n") .. "\n")
     if not wrote then
       drop_lock(lock)
       return nil, wtrouble
     end
-    return commit_lock(lock)
+    return lock
+  end
+
+  --- Makes what [`stage_shallow`] left in `lock` the store's `shallow`
+  --- file, and drops the lock.
+  function commit_shallow(self, lock: string): (true) | (nil, Failure)
+    self.shallow = nil
+    local st, _, errno = sys.lstat(lock)
+    if st == nil then
+      drop_lock(lock)
+      return nil, Failure.system(errno, lock)
+    end
+    if st.size > 0 then return commit_lock(lock) end
+    local gone, gtrouble = Fs.remove(self.commondir .. "/shallow")
+    drop_lock(lock)
+    if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
+    return true
+  end
+
+  --- Every object a ref of the store is at, HEAD among them.
+  function ref_oids(self): ({string:boolean}) | (nil, Failure)
+    local out: mut {string:boolean} = {}
+    local at, _ = self:head()
+    if at ~= nil and at ~= false then out[at] = true end
+    local names, ntrouble = self:refs_under("refs/")
+    if names == nil then return nil, ntrouble end
+    local packed, ptrouble = Fs.read(self.commondir .. "/packed-refs")
+    if packed == nil and ptrouble.errno ~= sys.ENOENT then return nil, ptrouble end
+    local packed_at: mut {string:string} = {}
+    for line in (packed or ""):gmatch("[^\n]+") do
+      local oid, name = line:match("^(%x+) (.+)$")
+      if oid ~= nil and name ~= nil then packed_at[name] = oid end
+    end
+    for _, name in ipairs(names) do
+      -- A loose ref stands before a packed one. A symbolic one names a ref
+      -- that is listed too.
+      local text, trouble = Fs.read(self.commondir .. "/" .. name)
+      if text == nil and trouble.errno ~= sys.ENOENT and trouble.errno ~= sys.ENOTDIR and trouble.errno ~= sys.EISDIR then
+        return nil, trouble
+      end
+      local oid = if text ~= nil then (text:gsub("%s+$", "")) else packed_at[name] end
+      if oid ~= nil and is_oid(oid) then out[oid] = true end
+    end
+    return out
+  end
+
+  --- True where the store holds everything `roots` and `trees` reach, as
+  --- git's check_connected finds before a ref moves; else the first thing
+  --- it lacks. What a ref reaches is taken for whole, though a part of it
+  --- be missing, so the walk ends where it meets that; history ends at the
+  --- commits `cuts`. `roots` are of any kind, `trees` are trees.
+  ---
+  --- The trees of the commits where new history meets a ref's are read
+  --- first, but not beneath one of `trees`: a pack leaves out the trees it
+  --- shares with those, so what is read is about what changed.
+  function reaches_whole(self, roots: {string}, trees: {string}, cuts: {string:boolean}): (true) | (nil, Failure)
+    if #roots == 0 and #trees == 0 then return true end
+    local refs, rtrouble = self:ref_oids()
+    if refs == nil then return nil, rtrouble end
+    -- Trees not known to be whole, and how many.
+    local open: mut {string:boolean} = {}
+    local left = 0
+    local function unproven(tree: string)
+      if open[tree] == nil then
+        open[tree] = true
+        left = left + 1
+      end
+    end
+    for _, tree in ipairs(trees) do
+      unproven(tree)
+    end
+    -- Commits no ref is at, and those a ref reaches.
+    local commits: mut {string} = {}
+    local edge: mut {string} = {}
+    local pending: mut {string} = table.move(roots, 1, #roots, 1, {})
+    local seen: mut {string:boolean} = {}
+    while #pending > 0 do
+      local oid = table.remove(pending)!
+      if seen[oid] == nil then
+        seen[oid] = true
+        if refs[oid] == true then
+          edge[#edge + 1] = oid
+        else
+          local object, trouble = self:read(oid)
+          if object == nil then return nil, trouble end
+          if object.kind == "commit" then
+            commits[#commits + 1] = oid
+          elseif object.kind == "tree" then
+            unproven(oid)
+          elseif object.kind == "tag" then
+            local target = object.data:match("^object (%x+)\n")
+            if target == nil then return refuse("tag " .. oid .. " is malformed") end
+            pending[#pending + 1] = target
+          end
+        end
+      end
+    end
+    if #commits > 0 then
+      local haves: mut {string} = {}
+      for oid in pairs(refs) do
+        local peeled, _ = self:peel(oid)
+        if peeled ~= nil then haves[#haves + 1] = peeled end
+      end
+      local fresh, ftrouble = self:new_commits(commits, haves, cuts)
+      if fresh == nil then return nil, ftrouble end
+      local is_fresh: mut {string:boolean} = {}
+      for _, c in ipairs(fresh) do
+        is_fresh[c.oid] = true
+      end
+      for _, oid in ipairs(commits) do
+        if is_fresh[oid] == nil then edge[#edge + 1] = oid end
+      end
+      for _, c in ipairs(fresh) do
+        unproven(c.tree)
+        if cuts[c.oid] == nil then
+          for _, parent in ipairs(c.parents) do
+            if is_fresh[parent] == nil then edge[#edge + 1] = parent end
+          end
+        end
+      end
+    end
+    local known: mut {string:boolean} = {}
+    for _, oid in ipairs(edge) do
+      if left == 0 then return true end
+      local peeled, _ = self:peel(oid)
+      local c = if peeled ~= nil then (self:commit_info(peeled)) else nil end
+      local stack: mut {string} = if c ~= nil then { c.tree } else {} end
+      while left > 0 and #stack > 0 do
+        local tree = table.remove(stack)!
+        if known[tree] == nil then
+          known[tree] = true
+          if open[tree] == true then
+            open[tree] = nil
+            left = left - 1
+          else
+            local entries, _ = self:tree(tree)
+            for _, e in ipairs(entries or {}) do
+              if is_tree_mode(e.mode) then
+                stack[#stack + 1] = e.oid
+              elseif e.mode ~= "160000" then
+                known[e.oid] = true
+              end
+            end
+          end
+        end
+      end
+    end
+    local stack: mut {string} = {}
+    for tree in pairs(open) do
+      stack[#stack + 1] = tree
+    end
+    while #stack > 0 do
+      local tree = table.remove(stack)!
+      if known[tree] == nil then
+        known[tree] = true
+        local entries, trouble = self:tree(tree)
+        if entries == nil then return nil, trouble end
+        for _, e in ipairs(entries) do
+          if is_tree_mode(e.mode) then
+            stack[#stack + 1] = e.oid
+          elseif e.mode ~= "160000" and known[e.oid] == nil then
+            if not self:has(e.oid) then
+              return refuse("object " .. e.oid .. " is not in the store")
+            end
+            known[e.oid] = true
+          end
+        end
+      end
+    end
+    return true
+  end
+
+  --- Has the remote send what the store lacks of what `asking` found, and
+  --- keeps it, once the store would hold all that each tip reaches.
+  --- A commit the store holds is first taken to have its whole history
+  --- here. Where one has not, nothing is kept and the remote is asked once
+  --- more, `again`, with only what a ref reaches taken for whole.
+  function bring(self, asking: Asking, opts: Git.FetchOptions, again?: boolean): (Brought) | (nil, Failure)
+    local url, r, ad, found, order = asking.remote.url, asking.remote, asking.ad, asking.found, asking.order
+    local depth, remote = opts.depth, opts.remote
+    local reached: {string:boolean}? = nil
+    if again == true then
+      local refs, rtrouble = self:ref_oids()
+      if refs == nil then return nil, rtrouble end
+      reached = refs
+    end
+    local wants: mut {string} = {}
+    local wanted: mut {string:boolean} = {}
+    for _, name in ipairs(order) do
+      local oid = found[name]!
+      -- Deepening asks again for what the store has: its cut moves.
+      local taken = self:has(oid) and (reached == nil or reached[oid] == true)
+      if wanted[oid] == nil and (depth ~= nil or not taken) then
+        wanted[oid] = true
+        wants[#wants + 1] = oid
+      end
+    end
+    if #wants == 0 then
+      self.shallow = nil
+      local whole, wtrouble = self:reaches_whole(wanted_tips(order, found), {}, self:shallow_set())
+      if whole then return { objects = 0 } end
+      if again ~= true then return self:bring(asking, opts, true) end
+      return nil, wtrouble
+    end
+    -- What the store has that the remote may share: HEAD, the tracking
+    -- and local branches of each ref asked for, and each ref the remote
+    -- has that the store holds too.
+    local haves: mut {string} = {}
+    local had: mut {string:boolean} = {}
+    local function have(oid: string?)
+      if oid == nil then return end
+      if had[oid] == true or not self:has(oid) then return end
+      local peeled, _ = self:peel(oid)
+      if peeled == nil then return end
+      if had[peeled] == true then return end
+      had[oid] = true
+      had[peeled] = true
+      haves[#haves + 1] = peeled
+    end
+    local mine, _ = self:head()
+    if mine ~= nil and mine ~= false then have(mine) end
+    for _, ref in ipairs(order) do
+      local branch = (if ref == "HEAD" then asking.head or "" else ref end):match("^refs/heads/(.+)$")
+      if branch ~= nil then
+        for _, local_ref in ipairs({ "refs/heads/" .. branch, "refs/remotes/" .. (remote or "origin") .. "/" .. branch }) do
+          local oid, _ = self:resolve_ref(local_ref)
+          if oid is string then have(oid) end
+        end
+      end
+    end
+    for _, name in ipairs(asking.names) do
+      if #haves >= 256 then break end
+      local oid = ad.refs[name]!
+      if reached == nil or reached[oid] == true then have(oid) end
+    end
+    local caps = "ofs-delta agent=git/cosmic"
+    -- Read again, as another process may have cut or deepened the history.
+    self.shallow = nil
+    local shallow = self:shallow_set()
+    local cuts: mut {string} = {}
+    for oid in pairs(shallow) do
+      cuts[#cuts + 1] = oid
+    end
+    table.sort(cuts)
+    if #cuts > 0 or depth ~= nil then
+      if ad.caps["shallow"] == nil then
+        return refuse(url .. " cannot fetch " .. (if depth ~= nil then "a cut history" else "into a shallow repository" end))
+      end
+      caps = caps .. " shallow"
+    end
+    if asking.tags == "follow" and ad.caps["include-tag"] ~= nil then
+      caps = caps .. " include-tag"
+    end
+    local request: mut {string} = { pkt("want " .. wants[1]! .. " " .. caps .. "\n") }
+    for i = 2, #wants do
+      request[#request + 1] = pkt("want " .. wants[i]! .. "\n")
+    end
+    for _, oid in ipairs(cuts) do
+      request[#request + 1] = pkt("shallow " .. oid .. "\n")
+    end
+    if depth ~= nil then request[#request + 1] = pkt("deepen " .. tostring(depth) .. "\n") end
+    request[#request + 1] = "0000"
+    for _, oid in ipairs(haves) do
+      request[#request + 1] = pkt("have " .. oid .. "\n")
+    end
+    do
+      local v = pkt("done\n")
+      request[#request + 1] = v
+    end
+    local packs = self.object_dirs[1]! .. "/pack"
+    local made, mtrouble = shared_dirs(self.config, packs)
+    if not made then return nil, mtrouble end
+    local sent, strouble = remote_exchange(r, "/git-upload-pack", MAX_FETCH, table.concat(request),
+      "application/x-git-upload-pack-request", "application/x-git-upload-pack-result", packs)
+    if sent == nil then return nil, strouble end
+    local reply_file = sent.file
+    local _ <close> = Defer.new(function()
+      local fd = reply_file
+      reply_file = nil
+      if fd ~= nil then local _, _ = sys.close(fd) end
+    end)
+    if sent.status ~= 200 then
+      return refuse(url .. " answered the fetch with status " .. tostring(sent.status))
+    end
+    -- pkt-lines (shallow and unshallow lines, a flush, NAK, ACK), then
+    -- the pack.
+    local cut_now: mut {string:boolean} = {}
+    for oid in pairs(shallow) do
+      cut_now[oid] = true
+    end
+    local unshallowed: mut {string} = {}
+    -- Read from the staged file a window at a time: the pack is kept
+    -- from it with no copy of it held.
+    local body = Fs.positional_string(sent.body)
+    local staged_fd = sent.file
+    if staged_fd ~= nil then body = Fs.positional(staged_fd, sent.size, "a fetch's reply") end
+    local at = 1
+    while body.sub(at, at + 3) ~= "PACK" do
+      local failed = body.failed()
+      if failed ~= nil then return nil, failed end
+      local digits = body.sub(at, at + 3)
+      local n = if digits:find("^%x%x%x%x$") ~= nil then math.tointeger(tonumber(digits, 16)) else nil end
+      if n == nil or (n ~= 0 and n <= 4) or at + math.max(n, 4) - 1 > body.size then
+        return refuse(url .. " sent no pack")
+      end
+      if n == 0 then
+        at = at + 4
+      else
+        local line = body.sub(at + 4, at + n - 1)
+        if line:find("^ERR ") ~= nil then
+          return refuse(url .. " refused the fetch: " .. (line:sub(5):gsub("\n$", "")))
+        end
+        local word, oid = line:match("^(%a+) (%x+)\n?$")
+        if word == "shallow" or word == "unshallow" then
+          -- A server cuts a history only where it was asked to.
+          if depth == nil or oid == nil or not is_oid(oid) then
+            return refuse(url .. " sent a " .. word .. " line the fetch did not ask for")
+          end
+          if word == "shallow" then
+            cut_now[oid] = true
+          else
+            cut_now[oid] = nil
+            unshallowed[#unshallowed + 1] = oid
+          end
+        end
+        at = at + n
+      end
+    end
+    -- Another process may have kept a pack since the packs were listed.
+    self.packs = nil
+    self.pack_trouble = nil
+    -- A shallow remote's own cuts stay cuts here, for the commits this
+    -- fetch brings alone: a commit the store holds with its parents keeps
+    -- its history, which another process may have cut there since.
+    self.shallow = nil
+    local cut_since = self:shallow_set()
+    -- TODO: a commit the store holds with its parents, whose history ends
+    -- further on though no ref reaches it, is refused each time a shallow
+    -- remote cuts there. The cure waits on a walk that says, for each of
+    -- several commits at once, whether the store holds its history.
+    for _, oid in ipairs(ad.shallow) do
+      local c = if cut_since[oid] == nil and self:has(oid) then (self:commit_info(oid)) else nil end
+      local parented = c ~= nil
+      if c ~= nil then
+        for _, parent in ipairs(c.parents) do
+          if not self:has(parent) then parented = false end
+        end
+      end
+      if not parented then cut_now[oid] = true end
+    end
+    -- The pack is checked against the cut it makes, as a cut commit's
+    -- parents may be missing, and every refusal comes before the pack is
+    -- in the store. Where the cuts change, `shallow` is locked while the
+    -- pack and its index get their names, so `git gc` drops no cut whose
+    -- commit is about to land. A fetch that brings an old cut again and
+    -- changes none takes no lock, as in git, and only sees it is there.
+    -- A process killed between the index's rename and shallow's, or a
+    -- refusal of the second, leaves a commit that is uncut and lacks its
+    -- parents, as in git: [`reaches_whole`] keeps a ref from moving to it.
+    if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
+    local staged_cuts: string? = nil
+    local _ <close> = Defer.new(function()
+      self.shallow = nil
+      local lock = staged_cuts
+      if lock ~= nil then drop_lock(lock) end
+    end)
+    local added: mut {string} = {}
+    local removed: mut {string} = {}
+    -- Old cuts the pack brings again: each is to be there still.
+    local kept: mut {string} = {}
+    local arrived: (function(string): Git.Kind?)? = nil
+    local partial = false
+    local function settle(arriving: function(string): Git.Kind?, roots: {string}, trees: {string}): (true) | (nil, Failure)
+      arrived = arriving
+      local function held(oid: string): boolean
+        return arriving(oid) ~= nil or self:has(oid)
+      end
+      for _, oid in ipairs(wants) do
+        if not held(oid) then return refuse(url .. " sent a pack without " .. oid) end
+      end
+      -- A commit no longer cut has its parents now. One the pack holds
+      -- has them already: a pack that names an object neither it nor the
+      -- store holds is refused before this.
+      for _, oid in ipairs(unshallowed) do
+        local whole = arriving(oid) == "commit" and cut_now[oid] == nil
+        if arriving(oid) == nil then
+          local c, _ = self:commit_info(oid)
+          whole = c ~= nil
+          if c ~= nil then
+            for _, parent in ipairs(c.parents) do
+              if not held(parent) then whole = false end
+            end
+          end
+        end
+        if not whole then
+          partial = true
+          return refuse(url .. " uncut " .. oid .. " but sent no parents of it")
+        end
+      end
+      -- Cuts the store will not hold are no cuts of its history; one
+      -- that is no commit is refused.
+      for oid in pairs(cut_now) do
+        if shallow[oid] ~= nil then
+          if arriving(oid) ~= nil then kept[#kept + 1] = oid end
+        elseif held(oid) then
+          local kind = arriving(oid)
+          if kind == nil then
+            local c, _ = self:read_kind(oid, "commit")
+            if c ~= nil then kind = "commit" end
+          end
+          if kind ~= "commit" then
+            return refuse(url .. " cut the history at " .. oid .. ", which is no commit")
+          end
+          added[#added + 1] = oid
+        end
+      end
+      for oid in pairs(shallow) do
+        if cut_now[oid] == nil then removed[#removed + 1] = oid end
+      end
+      -- What the pack holds names only what it or the store holds, so
+      -- what is left to look at is in the store: the tips it had, what
+      -- the pack names there, and the parents of a commit uncut there.
+      -- The walk stops at the old cuts too, as refs reach past one only
+      -- through a commit this fetch uncuts.
+      local starts: mut {string} = table.move(roots, 1, #roots, 1, {})
+      for _, oid in ipairs(wanted_tips(order, found)) do
+        if arriving(oid) == nil then starts[#starts + 1] = oid end
+      end
+      for _, oid in ipairs(unshallowed) do
+        if arriving(oid) == nil then
+          local c, ctrouble = self:commit_info(oid)
+          if c == nil then return nil, ctrouble end
+          for _, parent in ipairs(c.parents) do
+            if arriving(parent) == nil then starts[#starts + 1] = parent end
+          end
+        end
+      end
+      local cuts_seen: mut {string:boolean} = {}
+      for _, set in ipairs({ shallow, cut_since, cut_now }) do
+        for oid in pairs(set) do
+          cuts_seen[oid] = true
+        end
+      end
+      local whole, wtrouble = self:reaches_whole(starts, trees, cuts_seen)
+      if not whole then
+        partial = true
+        return nil, wtrouble
+      end
+      return true
+    end
+    local function land(): (true) | (nil, Failure)
+      if #added == 0 and #removed == 0 then
+        self.shallow = nil
+        local gone = lost_cut(self:shallow_set(), kept)
+        if gone ~= nil then return nil, gone end
+        return true
+      end
+      local lock, ltrouble = self:stage_shallow(added, removed, kept)
+      if lock == nil then return nil, ltrouble end
+      staged_cuts = lock
+      return true
+    end
+    self.shallow = cut_now
+    local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, { settle = settle, land = land, lacks = function()
+      partial = true
+    end })
+    if indexed == nil then
+      if partial and again ~= true then return self:bring(asking, opts, true) end
+      return nil, itrouble
+    end
+    local lock = staged_cuts
+    staged_cuts = nil
+    if lock ~= nil then
+      local cut, ctrouble = self:commit_shallow(lock)
+      if not cut then return nil, ctrouble end
+    end
+    return { objects = indexed, arrived = arrived }
   end
 
   function fetch(self, url: string, refs: {string}, opts: Git.FetchOptions): (Git.Fetched) | (nil, Failure)
@@ -5203,196 +6019,10 @@ local class Repository is Git.Repo
         if name:find("^refs/tags/.") ~= nil then take(name, ad.refs[name]!) end
       end
     end
-    local wants: mut {string} = {}
-    local wanted: mut {string:boolean} = {}
-    for _, name in ipairs(order) do
-      local oid = found[name]!
-      -- Deepening asks again for what the store has: its cut moves.
-      if wanted[oid] == nil and (depth ~= nil or not self:has(oid)) then
-        wanted[oid] = true
-        wants[#wants + 1] = oid
-      end
-    end
-    local objects = 0
-    if #wants > 0 then
-      -- What the store has that the remote may share: HEAD, the tracking
-      -- and local branches of each ref asked for, and each ref the remote
-      -- has that the store holds too.
-      local haves: mut {string} = {}
-      local had: mut {string:boolean} = {}
-      local function have(oid: string?)
-        if oid == nil then return end
-        if had[oid] == true or not self:has(oid) then return end
-        local peeled, _ = self:peel(oid)
-        if peeled == nil then return end
-        if had[peeled] == true then return end
-        had[oid] = true
-        had[peeled] = true
-        haves[#haves + 1] = peeled
-      end
-      local mine, _ = self:head()
-      if mine ~= nil and mine ~= false then have(mine) end
-      for _, ref in ipairs(order) do
-        local branch = (if ref == "HEAD" then head or "" else ref end):match("^refs/heads/(.+)$")
-        if branch ~= nil then
-          for _, local_ref in ipairs({ "refs/heads/" .. branch, "refs/remotes/" .. (remote or "origin") .. "/" .. branch }) do
-            local oid, _ = self:resolve_ref(local_ref)
-            if oid is string then have(oid) end
-          end
-        end
-      end
-      for _, name in ipairs(names) do
-        if #haves >= 256 then break end
-        have(ad.refs[name])
-      end
-      local caps = "ofs-delta agent=git/cosmic"
-      local shallow = self:shallow_set()
-      local cuts: mut {string} = {}
-      for oid in pairs(shallow) do
-        cuts[#cuts + 1] = oid
-      end
-      table.sort(cuts)
-      if #cuts > 0 or depth ~= nil then
-        if ad.caps["shallow"] == nil then
-          return refuse(url .. " cannot fetch " .. (if depth ~= nil then "a cut history" else "into a shallow repository" end))
-        end
-        caps = caps .. " shallow"
-      end
-      if tags == "follow" and ad.caps["include-tag"] ~= nil then caps = caps .. " include-tag" end
-      local request: mut {string} = { pkt("want " .. wants[1]! .. " " .. caps .. "\n") }
-      for i = 2, #wants do
-        request[#request + 1] = pkt("want " .. wants[i]! .. "\n")
-      end
-      for _, oid in ipairs(cuts) do
-        request[#request + 1] = pkt("shallow " .. oid .. "\n")
-      end
-      if depth ~= nil then request[#request + 1] = pkt("deepen " .. tostring(depth) .. "\n") end
-      request[#request + 1] = "0000"
-      for _, oid in ipairs(haves) do
-        request[#request + 1] = pkt("have " .. oid .. "\n")
-      end
-      do
-        local v = pkt("done\n")
-        request[#request + 1] = v
-      end
-      local sent, strouble = remote_exchange(r, "/git-upload-pack", MAX_FETCH, table.concat(request),
-        "application/x-git-upload-pack-request", "application/x-git-upload-pack-result", self.object_dirs[1]! .. "/pack")
-      if sent == nil then return nil, strouble end
-      local reply_file = sent.file
-      local _ <close> = Defer.new(function()
-        local fd = reply_file
-        reply_file = nil
-        if fd ~= nil then local _, _ = sys.close(fd) end
-      end)
-      if sent.status ~= 200 then
-        return refuse(url .. " answered the fetch with status " .. tostring(sent.status))
-      end
-      -- pkt-lines (shallow and unshallow lines, a flush, NAK, ACK), then
-      -- the pack.
-      local cut_now: mut {string:boolean} = {}
-      for oid in pairs(shallow) do
-        cut_now[oid] = true
-      end
-      local unshallowed: mut {string} = {}
-      -- Read from the staged file a window at a time: the pack is kept
-      -- from it with no copy of it held.
-      local body = Fs.positional_string(sent.body)
-      local staged_fd = sent.file
-      if staged_fd ~= nil then body = Fs.positional(staged_fd, sent.size, "a fetch's reply") end
-      local at = 1
-      while body.sub(at, at + 3) ~= "PACK" do
-        local failed = body.failed()
-        if failed ~= nil then return nil, failed end
-        local digits = body.sub(at, at + 3)
-        local n = if digits:find("^%x%x%x%x$") ~= nil then math.tointeger(tonumber(digits, 16)) else nil end
-        if n == nil or (n ~= 0 and n <= 4) or at + math.max(n, 4) - 1 > body.size then
-          return refuse(url .. " sent no pack")
-        end
-        if n == 0 then
-          at = at + 4
-        else
-          local line = body.sub(at + 4, at + n - 1)
-          if line:find("^ERR ") ~= nil then
-            return refuse(url .. " refused the fetch: " .. (line:sub(5):gsub("\n$", "")))
-          end
-          local word, oid = line:match("^(%a+) (%x+)\n?$")
-          if word == "shallow" or word == "unshallow" then
-            -- A server cuts a history only where it was asked to.
-            if depth == nil or oid == nil or not is_oid(oid) then
-              return refuse(url .. " sent a " .. word .. " line the fetch did not ask for")
-            end
-            if word == "shallow" then
-              cut_now[oid] = true
-            else
-              cut_now[oid] = nil
-              unshallowed[#unshallowed + 1] = oid
-            end
-          end
-          at = at + n
-        end
-      end
-      -- A shallow remote's own cuts stay cuts here, for the commits this
-      -- fetch brings alone: a commit the store holds keeps its history.
-      for _, oid in ipairs(ad.shallow) do
-        if not self:has(oid) then cut_now[oid] = true end
-      end
-      -- The pack is checked against the cut it makes: a cut commit's
-      -- parents may be missing. A pack kept here and refused after is
-      -- taken out again, so no commit stays without its parents uncut.
-      if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
-      local pack_name = self.object_dirs[1]! .. "/pack/pack-" .. Codec.hex(body.sub(body.size - 19, body.size))
-      local pack_was, _ = sys.lstat(pack_name .. ".idx")
-      local function unkept(_: nil, trouble: Failure): (nil, Failure)
-        self.shallow = nil
-        if pack_was == nil then
-          local _, _ = Fs.remove(pack_name .. ".idx")
-          local _, _ = Fs.remove(pack_name .. ".pack")
-          self.packs = nil
-        end
-        return nil, trouble
-      end
-      self.shallow = cut_now
-      local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits)
-      if indexed == nil then return unkept(nil, itrouble) end
-      objects = indexed
-      for _, oid in ipairs(wants) do
-        if not self:has(oid) then return unkept(refuse(url .. " sent a pack without " .. oid)) end
-      end
-      -- A commit no longer cut has its parents now.
-      for _, oid in ipairs(unshallowed) do
-        local c, _ = self:commit_info(oid)
-        local whole = c ~= nil
-        if c ~= nil then
-          for _, parent in ipairs(c.parents) do
-            if not self:has(parent) then whole = false end
-          end
-        end
-        if not whole then
-          return unkept(refuse(url .. " uncut " .. oid .. " but sent no parents of it"))
-        end
-      end
-      -- Cuts the store does not hold are no cuts of its history; one
-      -- that is no commit is refused.
-      local added: mut {string} = {}
-      local removed: mut {string} = {}
-      for oid in pairs(cut_now) do
-        if shallow[oid] == nil and self:has(oid) then
-          local c, _ = self:read_kind(oid, "commit")
-          if c == nil then
-            return unkept(refuse(url .. " cut the history at " .. oid .. ", which is no commit"))
-          end
-          added[#added + 1] = oid
-        end
-      end
-      for oid in pairs(shallow) do
-        if cut_now[oid] == nil then removed[#removed + 1] = oid end
-      end
-      self.shallow = nil
-      if #added > 0 or #removed > 0 then
-        local wrote, wtrouble = self:write_shallow(added, removed)
-        if not wrote then return unkept(nil, wtrouble) end
-      end
-    end
+    local asking: Asking = { remote = r, ad = ad, found = found, order = order, names = names, head = head, tags = tags }
+    local brought, btrouble = self:bring(asking, opts)
+    if brought == nil then return nil, btrouble end
+    local arrived = brought.arrived
     local who, _ = self:identity("committer")
     if who == nil then
       who = { name = "cosmic", email = "cosmic@localhost", time = Clock.now_ns() // NS, tz = "+0000" }
@@ -5446,6 +6076,10 @@ local class Repository is Git.Repo
     -- store now holds. A tag is never moved.
     local set_tags: mut {string:string} = {}
     local held: mut {string} = {}
+    local new_tags: mut {string} = {}
+    -- Tags' objects known to be whole, and those the store had.
+    local proven: mut {string:boolean} = {}
+    local followed: mut {string} = {}
     if tags ~= "none" then
       for _, name in ipairs(names) do
         local oid = ad.refs[name]!
@@ -5454,9 +6088,13 @@ local class Repository is Git.Repo
           if current == nil then return nil, ctrouble end
           if current == false then
             if self:has(oid) then
-              local moved, mtrouble = self:update_ref(name, nil, oid, "fetch: storing head", who!, false)
-              if not moved then return nil, mtrouble end
-              set_tags[name] = oid
+              new_tags[#new_tags + 1] = name
+              -- What was asked for was found whole before a ref moved.
+              if found[name] ~= nil or (arrived ~= nil and arrived(oid) ~= nil) then
+                proven[oid] = true
+              else
+                followed[#followed + 1] = oid
+              end
             end
           elseif current ~= oid then
             held[#held + 1] = name
@@ -5464,43 +6102,17 @@ local class Repository is Git.Repo
         end
       end
     end
-    return { refs = found, head = head, objects = objects, tags = set_tags, held = held, pruned = pruned }
-  end
-
-  --- The directory that holds `path`'s last part, from the top of the
-  --- worktree down by [`Fs.Dir`], each part opened from the one above,
-  --- never through a link; with `make`, missing directories are made.
-  function parent_dir(self, path: string, make: boolean): (Fs.Dir, string) | (nil, Failure)
-    local real, why = sys.realpath(self.worktree)
-    if real == nil then return nil, Failure.new(why, self.worktree) end
-    local parts: mut {string} = {}
-    for part in path:gmatch("[^/]+") do
-      parts[#parts + 1] = part
-    end
-    local at, trouble = Fs.dir(real)
-    if at == nil then return nil, trouble end
-    for i = 1, #parts - 1 do
-      local part = parts[i]!
-      if make then
-        local st, strouble = at:status(part)
-        if st == nil then
-          at:close()
-          return nil, strouble
-        end
-        if not st.exists then
-          local made, mtrouble = at:mkdir(part)
-          if not made then
-            at:close()
-            return nil, mtrouble
-          end
-        end
+    -- One walk for them all, as the remote says how many there are.
+    local follow = self:reaches_whole(followed, {}, self:shallow_set()) == true
+    for _, name in ipairs(new_tags) do
+      local oid = ad.refs[name]!
+      if follow or proven[oid] == true then
+        local moved, mtrouble = self:update_ref(name, nil, oid, "fetch: storing head", who!, false)
+        if not moved then return nil, mtrouble end
+        set_tags[name] = oid
       end
-      local inner, itrouble = at:dir(part)
-      at:close()
-      if inner == nil then return nil, itrouble end
-      at = inner
     end
-    return at, parts[#parts]!
+    return { refs = found, head = head, objects = brought.objects, tags = set_tags, held = held, pruned = pruned }
   end
 
   function fast_forward(self, rev: string, given?: Git.Person): (string) | (nil, Failure)
@@ -5578,16 +6190,16 @@ local class Repository is Git.Repo
   --- becomes a file, when a submodule changes, when a blob is missing, or
   --- when a path would be one `add` refuses under the new tree's
   --- attributes (`verb` names the caller in that message). Each part of a
-  --- path is reached from the one above by [`Fs.Dir`], never through a
-  --- link. The caller holds the index's lock, `index_lock`, which gets
-  --- the new index: true when it was written, false when the index does
-  --- not change; the caller commits or drops the lock either way. Each
-  --- write is staged beside its path first, so a failure while staging
-  --- (a full disk) changes nothing; a file that becomes a directory has
-  --- the directory staged whole under a name of its own beside it. A
-  --- failure after that, while files are removed or renamed into place,
-  --- can leave the worktree partly written; the staged names it holds
-  --- are taken out where they can be.
+  --- path is reached from the one above ([`internal.cosmic.held_tree`]),
+  --- never through a link. The caller holds the index's lock,
+  --- `index_lock`, which gets the new index: true when it was written,
+  --- false when the index does not change; the caller commits or drops the
+  --- lock either way. Each write is staged beside its path first, so a
+  --- failure while staging (a full disk) changes nothing; a file that
+  --- becomes a directory has the directory staged whole under a name of its
+  --- own beside it. A failure after that, while files are removed or
+  --- renamed into place, can leave the worktree partly written; the staged
+  --- names it holds are taken out where they can be.
   function checkout_tree(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
                          index_lock: string, fresh?: boolean): (boolean) | (nil, Failure)
     -- A worktree just made holds nothing to keep: its HEAD names the
@@ -5755,12 +6367,22 @@ local class Repository is Git.Repo
     -- Nothing untracked may stand where a new file goes, or where one of
     -- its directories goes; each part is looked at from the one above,
     -- and a link where a directory goes is in the way.
+    local opened, held_trouble = HeldTree.open(self.worktree)
+    if opened == nil then return nil, held_trouble end
+    local held <close> = opened
+    -- Each directory of a new file already looked at: true where it is
+    -- there and stays, false where nothing beneath it can be in the way.
+    local passed: mut {string:boolean} = {}
     for _, path in ipairs(writes) do
       if old[path] == nil then
         local prefix = ""
         for part in path:gmatch("[^/]+") do
           prefix = if prefix == "" then part else prefix .. "/" .. part end
-          local d, leaf = self:parent_dir(prefix, false)
+          local known = passed[prefix]
+          if known == false then break end
+          if known == true then continue end
+          passed[prefix] = false
+          local d, leaf = held:parent(prefix)
           if d == nil then
             if leaf.errno ~= sys.ENOENT then
               return refuse(prefix .. " is in the way of " .. path .. ": " .. leaf.message)
@@ -5768,7 +6390,6 @@ local class Repository is Git.Repo
             break
           end
           local seen, seen_trouble = d:status(leaf)
-          d:close()
           if seen == nil then return nil, seen_trouble end
           if not seen.exists then break end
           -- A tracked file there goes first, and nothing stands beneath
@@ -5797,6 +6418,7 @@ local class Repository is Git.Repo
           if prefix == path or not seen.is_dir then
             return refuse(prefix .. " is untracked and in the way of " .. path)
           end
+          passed[prefix] = true
         end
       end
     end
@@ -5810,6 +6432,8 @@ local class Repository is Git.Repo
     local staged: mut {StagedWrite} = {}
     local made_dirs: mut {string} = {}
     local made_dir: mut {string:boolean} = {}
+    -- The directories that were there, and stay while writes are staged.
+    local there_dir: mut {string:boolean} = {}
     -- Each file that becomes a directory, and the staged name of the
     -- directory, in the order they are made.
     local dir_swaps: mut {StagedWrite} = {}
@@ -5817,13 +6441,18 @@ local class Repository is Git.Repo
     -- How many staged writes are renamed into place: the rest are
     -- taken out on a failure.
     local swapped = 0
+    --- Removes the empty directory `dir`.
+    local function drop_dir(dir: string): (true) | (nil, Failure)
+      local up, leaf = held:parent(dir)
+      if up == nil then return nil, leaf end
+      return up:rmdir(leaf)
+    end
     local function drop_staged()
       for i = #staged, swapped + 1, -1 do
         local w = staged[i]!
-        local d, _ = self:parent_dir(w.path, false)
+        local d, _ = held:parent(w.path)
         if d ~= nil then
           local _, _ = d:remove(w.temporary)
-          d:close()
         end
       end
     end
@@ -5835,11 +6464,7 @@ local class Repository is Git.Repo
     local function unstage(_: nil, trouble: Failure): (nil, Failure)
       drop_staged()
       for i = #made_dirs, 1, -1 do
-        local up, leaf = self:parent_dir(made_dirs[i]!, false)
-        if up ~= nil then
-          local _, _ = up:rmdir(leaf)
-          up:close()
-        end
+        local _, _ = drop_dir(made_dirs[i]!)
       end
       return nil, trouble
     end
@@ -5860,14 +6485,13 @@ local class Repository is Git.Repo
         end
         for i = 1, #parts - 1 do
           prefix = if prefix == "" then parts[i]! else prefix .. "/" .. parts[i]! end
-          if made_dir[prefix] == nil then
-            local d, leaf = self:parent_dir(prefix, false)
+          if made_dir[prefix] == nil and there_dir[prefix] == nil then
+            local d, leaf = held:parent(prefix)
             if d == nil then
               if leaf.errno ~= sys.ENOENT then return unstage(nil, leaf) end
               missing[#missing + 1] = prefix
             else
               local seen, seen_trouble = d:status(leaf)
-              d:close()
               if seen == nil then return unstage(nil, seen_trouble) end
               if not seen.exists then
                 missing[#missing + 1] = prefix
@@ -5888,46 +6512,43 @@ local class Repository is Git.Repo
                 target = swap .. target:sub(#prefix + 1)
                 done = false
                 break
+              else
+                there_dir[prefix] = true
               end
             end
           end
         end
         if done then
           for _, dir in ipairs(missing) do
-            local up, leaf = self:parent_dir(dir, false)
+            local up, leaf = held:parent(dir)
             if up == nil then return unstage(nil, leaf) end
-            local made, mtrouble = up:mkdir(leaf)
-            up:close()
+            local made, mtrouble = up:mkdir(leaf, DIR_MODE)
             if not made then return unstage(nil, mtrouble) end
             made_dir[dir] = true
             made_dirs[#made_dirs + 1] = dir
           end
         end
       end
-      local d, leaf = self:parent_dir(target, false)
+      local d, leaf = held:parent(target)
       if d == nil then return unstage(nil, leaf) end
       local there, ttrouble = d:status(leaf)
       if there == nil then
-        d:close()
         return unstage(nil, ttrouble)
       end
       -- A directory there goes with the removals; one that stays is
       -- refused before the first change.
       if there.exists and there.is_dir and going_dirs[if fold then path:lower() else path end] == nil then
-        d:close()
         return unstage(refuse(path .. " is a directory in the worktree"))
       end
       local temporary = stage_prefix .. tostring(n)
       local taken, ktrouble = d:status(temporary)
       if taken == nil or taken.exists then
-        d:close()
         if taken == nil then return unstage(nil, ktrouble) end
         return unstage(refuse(path .. ": its staged name " .. temporary .. " is taken"))
       end
       local e = new[path]!
       local wrote, wtrouble = write_entry(d, temporary, e.mode, blobs[path]!)
       local now, _ = d:status(temporary)
-      d:close()
       if not wrote then return unstage(nil, wtrouble) end
       staged[#staged + 1] = {
         path = target, temporary = temporary, leaf = leaf, of = path, st = if now ~= nil then now.stat else nil end,
@@ -5944,10 +6565,9 @@ local class Repository is Git.Repo
         for j = dirs_swapped + 1, #dir_swaps do
           local swap = dir_swaps[j]!.temporary
           if w.path:sub(1, #swap + 1) == swap .. "/" then
-            local d, _ = self:parent_dir(w.path, false)
+            local d, _ = held:parent(w.path)
             if d ~= nil then
               local _, _ = d:remove(w.leaf)
-              d:close()
             end
           end
         end
@@ -5957,31 +6577,23 @@ local class Repository is Git.Repo
         for j = dirs_swapped + 1, #dir_swaps do
           local swap = dir_swaps[j]!.temporary
           if dir == swap or dir:sub(1, #swap + 1) == swap .. "/" then
-            local up, leaf = self:parent_dir(dir, false)
-            if up ~= nil then
-              local _, _ = up:rmdir(leaf)
-              up:close()
-            end
+            local _, _ = drop_dir(dir)
           end
         end
       end
       return nil, trouble
     end
     for _, path in ipairs(removes) do
-      local d, name = self:parent_dir(path, false)
+      local d, name = held:parent(path)
       if d == nil then
         if name.errno ~= sys.ENOENT then return late(nil, name) end
       else
         local gone, gtrouble = d:remove(name)
-        d:close()
         if gone == nil and gtrouble.errno ~= sys.ENOENT then return late(nil, gtrouble) end
         -- Directories left empty go too, as git removes them.
         local dir = Fs.dirname(path)
         while dir ~= "." and dir ~= "" and dir ~= "/" do
-          local up, leaf = self:parent_dir(dir, false)
-          if up == nil then break end
-          local emptied, _ = up:rmdir(leaf)
-          up:close()
+          local emptied, _ = drop_dir(dir)
           if emptied == nil then break end
           dir = Fs.dirname(dir)
         end
@@ -5989,27 +6601,24 @@ local class Repository is Git.Repo
     end
     -- The swap: each staged write renamed into place, in its directory.
     for _, w in ipairs(staged) do
-      local d, dtrouble = self:parent_dir(w.path, false)
+      local d, dtrouble = held:parent(w.path)
       if d == nil then return late(nil, dtrouble) end
       local moved, _, errno = sys.renameat(d.fd, w.temporary, w.leaf)
-      d:close()
       if not moved then return late(nil, Failure.system(errno, w.path)) end
       swapped = swapped + 1
     end
     -- Each staged directory renamed to the file it replaces, now gone.
     for _, w in ipairs(dir_swaps) do
-      local d, dtrouble = self:parent_dir(w.path, false)
+      local d, dtrouble = held:parent(w.path)
       if d == nil then return late(nil, dtrouble) end
       -- A rename replaces an empty directory: one made there since the
       -- removal is refused, not taken over.
       local there, ttrouble = d:status(w.leaf)
       if there == nil or there.exists then
-        d:close()
         if there == nil then return late(nil, ttrouble) end
         return late(refuse(w.path .. " was made again while " .. verb .. " replaced it"))
       end
       local moved, _, errno = sys.renameat(d.fd, w.temporary:match("[^/]*$")!, w.leaf)
-      d:close()
       if not moved then return late(nil, Failure.system(errno, w.path)) end
       dirs_swapped = dirs_swapped + 1
     end
@@ -6043,17 +6652,15 @@ local class Repository is Git.Repo
         return a < b
       end)
       for i, dir in ipairs(recased) do
-        local d, leaf = self:parent_dir(dir, false)
+        local d, leaf = held:parent(dir)
         if d == nil then return nil, leaf end
         local was_leaf = old_by_folded[dir:lower()]!:match("[^/]*$")!
         local a, atrouble = d:status(was_leaf)
         if a == nil then
-          d:close()
           return nil, atrouble
         end
         local b, btrouble = d:status(leaf)
         if b == nil then
-          d:close()
           return nil, btrouble
         end
         local sa, sb = a.stat, b.stat
@@ -6063,17 +6670,14 @@ local class Repository is Git.Repo
           local between = stage_prefix .. "r" .. tostring(i)
           local moved, _, errno = sys.renameat(d.fd, was_leaf, between)
           if not moved then
-            d:close()
             return nil, Failure.system(errno, dir)
           end
           local placed, _, place_errno = sys.renameat(d.fd, between, leaf)
           if not placed then
             local _, _ = sys.renameat(d.fd, between, was_leaf)
-            d:close()
             return nil, Failure.system(place_errno, dir)
           end
         end
-        d:close()
       end
     end
     -- A removed path at or beneath a written one, or above one, leaves
@@ -6637,13 +7241,30 @@ local class Repository is Git.Repo
   end
 
   --- The common directory with no link and no `..` in it, and the main
-  --- worktree's top where it can tell (a common directory named `.git`
-  --- is in it), for the checks that keep a removal out of them.
+  --- worktree's top where it can tell (`core.worktree` of its own config
+  --- names it, as in a submodule; else a common directory named `.git` is
+  --- in it), for the checks that keep a removal out of them.
   function common_and_main(self): (string, string?) | (nil, Failure)
     local common, trouble = Fs.absolute(self.commondir)
     if common == nil then return nil, trouble end
     local main: string? = nil
     if common:match("/%.git$") ~= nil then main = Fs.dirname(common) end
+    -- Read here, not taken from `local_config`: a linked worktree does not
+    -- read the main one's config.worktree.
+    local config: Config = {}
+    for _, name in ipairs({ "config", "config.worktree" }) do
+      local file = common .. "/" .. name
+      local text, _ = Fs.read(file)
+      if text ~= nil and (name == "config" or config_bool(config, "extensions.worktreeconfig", false)) then
+        local ok, ptrouble = parse_config(text, config, { file = file, gitdir = common, depth = 0, included = { files = 0 } })
+        if not ok then return nil, ptrouble end
+      end
+    end
+    local named = config_get(config, "core.worktree")
+    if named ~= nil then
+      local real, _ = sys.realpath(from_dir(common, named))
+      main = real or main
+    end
     return common, main
   end
 
@@ -6671,7 +7292,7 @@ local class Repository is Git.Repo
   end
 
   function worktrees(self): ({Git.Worktree}) | (nil, Failure)
-    local common, ctrouble = self:common_and_main()
+    local common, ctrouble = Fs.absolute(self.commondir)
     if common == nil then return nil, ctrouble end
     local dir = common .. "/worktrees"
     local names, ltrouble = Fs.list(dir)
@@ -6736,11 +7357,16 @@ local class Repository is Git.Repo
     local there, _ = sys.lstat(top)
     local made_top = false
     if there == nil then
-      local parents, ptrouble2 = Fs.mkdirs(Fs.dirname(top))
+      local parents, ptrouble2 = shared_dirs(self.config, Fs.dirname(top))
       if not parents then return nil, ptrouble2 end
-      local made, _, errno = sys.mkdir(top, 0x1ed)
+      local made, _, errno = sys.mkdir(top, DIR_MODE)
       if not made then return nil, Failure.system(errno, top) end
       made_top = true
+      local shared_top, shared_trouble = share_path(self.config, top)
+      if not shared_top then
+        local _, _ = sys.rmdir(top)
+        return nil, shared_trouble
+      end
     else
       if there.kind ~= "dir" then return refuse(top .. " exists and is not a directory") end
       local inside, itrouble = Fs.list(top)
@@ -6753,7 +7379,7 @@ local class Repository is Git.Repo
       :gsub("%.lock$", ""):gsub("%.+$", "")
     if base == "" then base = "worktree" end
     local admins = common .. "/worktrees"
-    local made_admins, matrouble = Fs.mkdirs(admins)
+    local made_admins, matrouble = shared_dirs(self.config, admins)
     if not made_admins then
       if made_top then local _, _ = sys.rmdir(top) end
       return nil, matrouble
@@ -6762,7 +7388,7 @@ local class Repository is Git.Repo
     local admin = admins .. "/" .. name
     local n = 1
     while true do
-      local made, _, errno = sys.mkdir(admin, 0x1ed)
+      local made, _, errno = sys.mkdir(admin, DIR_MODE)
       if made then break end
       if errno ~= sys.EEXIST then
         if made_top then local _, _ = sys.rmdir(top) end
@@ -6789,13 +7415,15 @@ local class Repository is Git.Repo
     end
     -- Locked while it is made, as git locks it, so a prune meanwhile
     -- leaves it be.
-    local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n")
+    local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n", FILE_MODE)
     if not locked then return undo(nil, ltrouble) end
     for _, f in ipairs({ { top .. "/.git", "gitdir: " .. admin .. "\n" }, { admin .. "/gitdir", top .. "/.git\n" },
         { admin .. "/commondir", "../..\n" }, { admin .. "/HEAD", oid .. "\n" } }) do
-      local wrote, trouble = Fs.write(f[1]!, f[2]!)
+      local wrote, trouble = Fs.write(f[1]!, f[2]!, FILE_MODE)
       if not wrote then return undo(nil, trouble) end
     end
+    local shared, share_trouble = share_path(self.config, admin .. "/HEAD")
+    if not shared then return undo(nil, share_trouble) end
     local wt, otrouble = Late.open(top, true)
     if wt == nil then return undo(nil, otrouble) end
     local lock, ktrouble = take_lock(wt.config, wt:index_path(), "")
@@ -6890,7 +7518,7 @@ local class Repository is Git.Repo
       end
     end
     -- An empty worktrees directory goes too, as git takes it out.
-    local common, _ = self:common_and_main()
+    local common, _ = Fs.absolute(self.commondir)
     if common ~= nil then local _, _ = sys.rmdir(common .. "/worktrees") end
     return pruned
   end
@@ -7044,8 +7672,18 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
   if config_bool(repo_config, "core.bare", false) and common_text == nil and not env_tree then
     return refuse("a bare repository has no worktree", commondir)
   end
-  if config_get(repo_config, "core.worktree") ~= nil and not env_tree then
-    return refuse("core.worktree is not supported", commondir)
+  -- git writes core.worktree in each submodule it makes, and may honor any
+  -- directory there. Here the worktree is always the one `.git` was found
+  -- in, so a config cannot lead a checkout elsewhere. Git passes over the
+  -- main worktree's in a linked one, but not under extensions.worktreeConfig.
+  local config_tree = config_get(repo_config, "core.worktree")
+  if config_tree ~= nil and not env_tree and
+      (common_text == nil or config_bool(repo_config, "extensions.worktreeconfig", false)) then
+    local named, _ = sys.realpath(from_dir(real_gitdir or gitdir, config_tree))
+    local real_top, _ = sys.realpath(top)
+    if named == nil or named ~= real_top then
+      return refuse("core.worktree is " .. config_tree .. ", not " .. top, commondir)
+    end
   end
   for name, values in pairs(repo_config) do
     local list = config[name]
@@ -7068,14 +7706,18 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
   end
   local repo: Repository = {
     gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config, local_config = repo_config,
-    object_dirs = object_dirs, packs = nil, shallow = nil, cache = {}, cached = 0, pack_trouble = nil,
+    object_dirs = object_dirs, packs = nil, names = nil, peeks = 0, shallow = nil, cache = {}, cached = 0, pack_trouble = nil,
   }
   return repo
 end
 
 --- Opens the repository whose worktree holds `path` (default the
 --- current directory), looking up from it for `.git` as git does. A
---- bare repository is refused: this module works on a worktree.
+--- bare repository is refused: this module works on a worktree. So is
+--- one whose `core.worktree` names another directory than the worktree
+--- found so; a submodule's, as git writes it, names that one. It is not
+--- looked at where GIT_WORK_TREE names the worktree, nor in a linked
+--- worktree, except with `extensions.worktreeConfig`, as git does.
 ---
 --- The environment says what it does to git. GIT_DIR names the
 --- repository's own directory, and the worktree is then `path` (git:

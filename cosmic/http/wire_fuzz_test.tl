@@ -13,6 +13,7 @@ local Stream = require("cosmic.stream")
 local wire = require("cosmic.http.wire")
 local type Failure = require("cosmic.failure")
 local text_raw = require("internal.cosmic.text")
+local FuzzFixture = require("internal.build.fuzz_fixture")
 
 local LIMITS <const>: wire.Limits = { head_bytes = 512, body_bytes = 256, line_bytes = 128, max_headers = 8 }
 
@@ -45,13 +46,6 @@ local record Request
   --- "none", "length" or "chunked".
   mut framing: string
   chunks: mut {string}
-end
-
---- Why [`wire.check`] refuses `reply`, "" where it does not.
-local function trouble_of(reply: wire.Reply): string
-  local ok, why = wire.check(reply)
-  if ok then return "" end
-  return tostring(why)
 end
 
 --- Draws one request's fields onto `fields`, each a letter and its text.
@@ -122,12 +116,7 @@ local function pair_of(pair: {string}): string, string
   return name, value
 end
 
---- The field `i` of an unpacked input, which the generators pack whole.
-local function unpacked(fields: {string}, i: integer): string
-  local field = fields[i]
-  assert(field, "the generator packs field " .. tostring(i))
-  return field
-end
+local unpacked = FuzzFixture.field
 
 --- The integer in field `i` of an unpacked input.
 local function unpacked_integer(fields: {string}, i: integer): integer
@@ -201,12 +190,11 @@ local function transcript(data: string, sizes: {integer}): string
   local input = wire.input(pieces(data, sizes))
   local out: mut {string} = {}
   for count = 1, #data + 1 do
-    local read = wire.read_head(input, LIMITS)
-    local head = read.head
+    local head, refusal = wire.read_head(input, LIMITS)
     if head == nil then
-      assert(read.status == 0 or REFUSALS[read.status] == true, "status " .. tostring(read.status))
-      if read.status ~= 0 then Fuzz.label("refused") end
-      out[#out + 1] = "end " .. tostring(read.status) .. " " .. read.why
+      assert(refusal.status == 0 or REFUSALS[refusal.status] == true, "status " .. tostring(refusal.status))
+      if refusal.status ~= 0 then Fuzz.label("refused") end
+      out[#out + 1] = "end " .. tostring(refusal.status) .. " " .. refusal.why
       return table.concat(out, "\n")
     end
     Fuzz.label("head")
@@ -389,10 +377,11 @@ local function fuzz_a_written_request_reads_back(): Fuzz.Target
       local body = table.concat(r.chunks)
       if #body > LIMITS.body_bytes then return true, "" end
       local in_put = wire.input(Stream.from_string(written(r)))
-      local read = wire.read_head(in_put, LIMITS)
-      local head = read.head
+      local head, refusal = wire.read_head(in_put, LIMITS)
       if r.eol ~= "\r\n" then
-        if read.status ~= 400 then return false, "a head of bare LFs was not refused 400" end
+        if head ~= nil or refusal.status ~= 400 then
+          return false, "a head of bare LFs was not refused 400"
+        end
         Fuzz.label("refused bare LF")
         return true, ""
       end
@@ -408,12 +397,16 @@ local function fuzz_a_written_request_reads_back(): Fuzz.Target
       end
       for _, expectation in ipairs(expectations) do
         if expectation ~= "100-continue" then
-          if read.status ~= 417 then return false, "an expectation was taken: " .. expectation end
+          if head ~= nil or refusal.status ~= 417 then
+            return false, "an expectation was taken: " .. expectation
+          end
           Fuzz.label("refused expectation")
           return true, ""
         end
       end
-      if head == nil then return false, "refused: " .. tostring(read.status) .. " " .. read.why end
+      if head == nil then
+        return false, "refused: " .. tostring(refusal.status) .. " " .. refusal.why
+      end
       if head.method ~= r.method or head.target ~= target_field(r.target, 1) or head.version ~= r.version or
           head.path ~= target_field(r.target, 2) or head.query ~= target_field(r.target, 3) then
         return false, "the request line read differs"
@@ -506,7 +499,8 @@ local function fuzz_a_reply_is_framed_as_its_status_and_method_say(): Fuzz.Targe
       end
       local bodiless = status < 200 or status == 204 or status == 304
       local sent_text = if kind == "none" then "" else text end
-      local why = trouble_of(reply)
+      local sendable, refused = wire.check(reply)
+      local why = if sendable then "" else tostring(refused) end
       if bodiless and kind ~= "none" and not (kind == "string" and text == "") then
         if why == "" then return false, "a body for a " .. tostring(status) .. " was taken" end
         Fuzz.label("bodiless")
@@ -739,7 +733,8 @@ local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
       end
       if names > 64 then Fuzz.label("many names") end
       local reply: wire.Reply = { status = 200, headers = headers, date = "" }
-      local checked = trouble_of(reply)
+      local sendable, refused = wire.check(reply)
+      local checked = if sendable then "" else tostring(refused) end
       local refusal, refused_as = header_refusal(headers)
       if refusal ~= "" then
         if checked ~= refusal then

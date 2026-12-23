@@ -5,6 +5,7 @@
 --- here as literals.
 
 local Compress = require("cosmic.compress")
+local Defer = require("cosmic.defer")
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Fs = require("cosmic.fs")
@@ -17,7 +18,7 @@ local fixture = require("internal.build.child_lua_fixture")
 local Bench = require("cosmic.bench")
 local GitFixture = require("internal.build.git_fixture")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" }, { path = "/etc/passwd", letters = "r" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" }, { path = "/etc/passwd", letters = "r" }, { calls = "setid" } } }
 
 --- HEAD, HEAD~1 and HEAD~2 of the scratch repository, its tag `v1`
 --- (an annotated tag, so its own object) and HEAD~2's a.txt.
@@ -31,11 +32,7 @@ local FIRST_A <const> = "5626abf0f72e58d7a153368ba57db4c673c0e171"
 --- are known.
 local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
 
---- Writes `text` at `root`/`path`, making its directories.
-local function put(root: string, path: string, text: string)
-  assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
-  assert(Fs.write(root .. "/" .. path, text))
-end
+local put = GitFixture.put
 
 --- A copy of the scratch repository at `tmp`/repo: two commits on
 --- `main`, packed, a third left loose, and a tag on the first.
@@ -459,6 +456,104 @@ local function test_git_dir_and_tz_in_the_environment(tmp: string)
   assert(tz == "-0800", tz)
   local utc = with_env(chunk, {}, { GIT_DIR = root .. "/.git", GIT_WORK_TREE = root, TZ = "UTC0" }, elsewhere)
   assert(utc == "+0000", utc)
+end
+
+--- A submodule as `git submodule add` makes one: its files under the superproject's .git/modules, `core.worktree` there
+--- naming its directory and the .git file there naming them. It opens as any repository, and a linked worktree of it
+--- does. One whose `core.worktree` names another directory is refused, whoever wrote it.
+local function test_open_a_submodule_that_git_made(tmp: string)
+  local top = assert(Fs.absolute(tmp)) .. "/super"
+  empty(top, "main")
+  local made = scratch(tmp)
+  local sub = top .. "/app/sub"
+  local gitdir = top .. "/.git/modules/app/sub"
+  assert(Fs.mkdirs(Fs.dirname(gitdir)))
+  assert(Fs.mkdirs(Fs.dirname(sub)))
+  assert(Fs.rename(made .. "/.git", gitdir))
+  assert(Fs.rename(made, sub))
+  put(sub, ".git", "gitdir: ../../.git/modules/app/sub\n")
+  local config = assert(Fs.read(gitdir .. "/config"))
+  local function names(worktree: string)
+    put(gitdir, "config", config .. "[core]\n\tworktree = " .. worktree .. "\n")
+  end
+  names("../../../../app/sub")
+  local repo = assert(Git.open(sub, true))
+  assert(repo.worktree == sub and repo:head() == THIRD, repo.worktree)
+  assert(assert(Git.open(sub .. "/dir", true)).worktree == sub)
+  put(sub, "new.txt", "new\n")
+  assert(repo:add({ "new.txt" }))
+  assert(repo:commit({ message = "in a submodule", author = WHO, committer = WHO }))
+  local st = assert(repo:status())
+  assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "status is not clean")
+  -- A linked worktree has the submodule's config, which names the main one.
+  local wt = assert(repo:worktree_add(tmp .. "/wt", THIRD))
+  assert(assert(Git.open(tmp .. "/wt", true)):head() == THIRD)
+  local none, why = wt:worktree_add(sub, "HEAD")
+  assert(none == nil and tostring(why):find("main worktree", 1, true) ~= nil, tostring(why))
+  -- With extensions.worktreeConfig git takes core.worktree for the linked one too.
+  put(gitdir, "config", assert(Fs.read(gitdir .. "/config")) .. "[extensions]\n\tworktreeConfig = true\n")
+  assert(Git.open(sub, true))
+  local other, other_why = Git.open(tmp .. "/wt", true)
+  assert(other == nil and tostring(other_why):find("core.worktree is ../../../../app/sub, not", 1, true) ~= nil,
+    tostring(other_why))
+  -- Its own config.worktree names it, a relative path from its own files.
+  put(gitdir, "worktrees/wt/config.worktree", "[core]\n\tworktree = " .. string.rep("../", 7) .. "wt\n")
+  assert(Git.open(tmp .. "/wt", true))
+  for _, elsewhere in ipairs({ "../../../..", tmp, "../../../../app/none", "." }) do
+    names(elsewhere)
+    local refused, trouble = Git.open(sub, true)
+    assert(refused == nil and tostring(trouble):find("core.worktree is " .. elsewhere, 1, true) ~= nil, tostring(trouble))
+  end
+end
+
+--- The main worktree is kept from a removal of a linked one it is in, wherever its config names it: a submodule's, by
+--- the config or the config.worktree that `git sparse-checkout` moves the name to.
+local function test_worktree_remove_keeps_a_main_worktree_its_config_names(tmp: string)
+  local made = scratch(tmp)
+  local top = assert(Fs.absolute(tmp))
+  local gitdir = top .. "/modules/sub"
+  assert(Fs.mkdirs(top .. "/modules"))
+  assert(Fs.rename(made .. "/.git", gitdir))
+  put(made, ".git", "gitdir: " .. gitdir .. "\n")
+  local config = assert(Fs.read(gitdir .. "/config"))
+  put(gitdir, "config", config .. "[core]\n\tworktree = " .. made .. "\n")
+  local repo = assert(Git.open(made, true))
+  assert(repo:worktree_add(top .. "/big", "HEAD"))
+  local from = assert(repo:worktree_add(top .. "/other", "HEAD"))
+  assert(Fs.rename(made, top .. "/big/main"))
+  local named = "[core]\n\tworktree = " .. top .. "/big/main\n"
+  local function kept()
+    local gone, why = from:worktree_remove(top .. "/big", true)
+    assert(gone == nil and tostring(why):find("main worktree", 1, true) ~= nil, tostring(why))
+    assert(assert(Fs.status(top .. "/big/main/a.txt")).exists)
+  end
+  put(gitdir, "config", config .. named)
+  kept()
+  put(gitdir, "config", config .. "[extensions]\n\tworktreeConfig = true\n")
+  put(gitdir, "config.worktree", named)
+  kept()
+  -- A config that cannot be read names no main worktree: nothing is removed, and the worktrees are still listed.
+  put(gitdir, "config.worktree", "worktree\n")
+  assert(#assert(from:worktrees()) == 2)
+  assert(#assert(from:worktree_prune()) == 0)
+  assert(from:worktree_remove(top .. "/big", true) == nil)
+  assert(assert(Fs.status(top .. "/big/main/a.txt")).exists)
+end
+
+--- Where the common directory is named .git and its config names another directory than the one it is in, that one is
+--- the main worktree.
+local function test_worktree_remove_keeps_the_main_worktree_of_a_dot_git_elsewhere(tmp: string)
+  local made = scratch(tmp)
+  local top = assert(Fs.absolute(tmp))
+  local repo = assert(Git.open(made, true))
+  assert(repo:worktree_add(top .. "/big", "HEAD"))
+  local from = assert(repo:worktree_add(top .. "/other", "HEAD"))
+  put(top, "big/main/a.txt", "mine\n")
+  local config = assert(Fs.read(made .. "/.git/config"))
+  put(made, ".git/config", config .. "[core]\n\tworktree = " .. top .. "/big/main\n")
+  local gone, why = from:worktree_remove(top .. "/big", true)
+  assert(gone == nil and tostring(why):find("main worktree", 1, true) ~= nil, tostring(why))
+  assert(Fs.read(top .. "/big/main/a.txt") == "mine\n")
 end
 
 --- An index with one submodule entry (mode 160000) and no checksum, which `read_index` accepts: `status` names the
@@ -1277,6 +1372,58 @@ local function test_an_index_write_keeps_the_extensions_that_hold(tmp: string)
   assert(extensions_of(root) == "")
 end
 
+--- The umask alone cuts the modes of what a commit and a new worktree
+--- make, as in git: 002 leaves them to the group, 077 to no one else.
+local function test_the_umask_cuts_each_mode(tmp: string)
+  local before = sys.umask(2)
+  local _ <close> = Defer.new(function() sys.umask(before) end)
+  for _, mask in ipairs({ 2, 0x3f }) do
+    sys.umask(mask)
+    local root = tmp .. "/repo" .. tostring(mask)
+    local top_of_worktree = tmp .. "/wt" .. tostring(mask)
+    empty(root, "main")
+    put(root, "a", "a\n")
+    put(root, "sub/run", "#!/bin/sh\n")
+    assert(sys.chmod(root .. "/sub/run", 0x1c0))
+    local repo = assert(Git.open(root))
+    --- The files and directories beneath `top`, `top` itself as "".
+    local function beneath(top: string): mut {string:boolean}
+      local names: mut {string:boolean} = { [""] = true }
+      for _, name in ipairs(assert(Fs.walk(top, { skip = function(dir: string): boolean
+        names[dir] = true
+        return false
+      end }))) do
+        names[name] = true
+      end
+      return names
+    end
+    local had = beneath(root)
+    assert(repo:add({ "a", "sub/run" }))
+    assert(repo:commit({ message = "one", author = WHO, committer = WHO }))
+    assert(repo:worktree_add(top_of_worktree, "HEAD"))
+    local function check(top: string, made: {string:boolean}, was: {string:boolean}): integer
+      local n = 0
+      for name in pairs(made) do
+        if was[name] == nil then
+          n = n + 1
+          local st = assert(Fs.stat(top .. "/" .. name))
+          local want = 0x1b6
+          if st.kind == "dir" or name == "sub/run" then
+            want = 0x1ff
+          elseif name:find("^%.git/objects/") ~= nil then
+            want = 0x124
+          end
+          want = want & ~mask
+          assert(st.mode & 0xfff == want, string.format("%s/%s is %o, not %o", top, name, st.mode & 0xfff, want))
+        end
+      end
+      return n
+    end
+    assert(check(root, beneath(root), had) > 20, "too little was made")
+    assert(check(top_of_worktree, beneath(top_of_worktree), {}) == 5, "the worktree holds .git, a, sub and sub/run")
+  end
+end
+
 --- core.sharedRepository gives the index the mode git gives it: what the group or all may do is added to the umask's
 --- mode, and an octal mode stands alone.
 local function test_shared_repository_gives_the_index_its_mode(tmp: string)
@@ -1309,6 +1456,73 @@ local function test_shared_repository_gives_the_index_its_mode(tmp: string)
   assert(not assert(Fs.status(root .. "/.git/index.lock")).exists, "the lock is left")
 end
 
+--- core.sharedRepository gives what git shares of a repository the mode git gives it: loose objects, packs, refs, reflogs,
+--- a linked worktree's HEAD, and each directory made for them, with its setgid bit. One that was there keeps its mode.
+local function test_shared_repository_covers_the_store_and_the_logs(tmp: string)
+  -- A system may refuse the setgid bit, or drop it, where the directory's group is not this user's.
+  assert(Fs.mkdirs(tmp .. "/probe"))
+  assert(sys.chmod(tmp .. "/probe", 0x1F8))
+  local _, _ = sys.chmod(tmp .. "/probe", 0x5F8)
+  local refused = 0x400 & ~assert(Fs.stat(tmp .. "/probe")).mode
+  local packs = "testdata/git/scratch/dotgit/objects/pack/"
+  local pack = ""
+  for _, name in ipairs(assert(Fs.list(packs))) do
+    if name:sub(-5) == ".pack" then pack = assert(Fs.read(packs .. name)) end
+  end
+  for value, want in pairs({ ["group"] = { dir = 0x5F8, file = 0x1B0, object = 0x120 },
+      ["all"] = { dir = 0x5FD, file = 0x1B4, object = 0x124 }, ["0640"] = { dir = 0x5E8, file = 0x1A0, object = 0x120 },
+      ["0600"] = { dir = 0x1C0, file = 0x180, object = 0x100 } }) do
+    local root = tmp .. "/" .. value
+    empty(root, "main")
+    local config = assert(Fs.read(root .. "/.git/config"))
+    put(root, ".git/config", config .. "[core]\n\tsharedRepository = " .. value .. "\n")
+    local before = assert(Fs.stat(root .. "/.git/refs/heads")).mode
+    put(root, "a", value .. "\n")
+    local repo = assert(Git.open(root))
+    assert(repo:add({ "a" }))
+    local oid = assert(repo:commit({ message = "one", author = WHO, committer = WHO }))
+    assert(repo:branch("x/y", WHO))
+    assert(repo:index_pack(pack))
+    assert(repo:worktree_add(tmp .. "/p-" .. value .. "/wt-" .. value, "HEAD"))
+    --- Raises unless `path` has the bits a named value adds, or exactly those of an octal one.
+    local function has(path: string, bits: integer)
+      local mode = assert(Fs.stat(root .. "/.git/" .. path)).mode & 0xFFF
+      assert(if value:sub(1, 1) == "0" then mode == bits else mode & bits == bits end,
+        value .. " " .. path .. " " .. string.format("%o", mode))
+    end
+    local object = "objects/" .. oid:sub(1, 2)
+    for _, dir in ipairs({ object, "objects/pack", "logs", "logs/refs/heads", "logs/refs/heads/x", "refs/heads/x", "worktrees" }) do
+      has(dir, want.dir & ~refused | before & 0x400)
+    end
+    for _, dir in ipairs({ "p-" .. value, "p-" .. value .. "/wt-" .. value }) do
+      has("../../" .. dir, want.dir & ~refused | before & 0x400)
+    end
+    for _, file in ipairs({ "index", "logs/HEAD", "logs/refs/heads/main", "refs/heads/main", "refs/heads/x/y",
+        "worktrees/wt-" .. value .. "/HEAD", "worktrees/wt-" .. value .. "/index" }) do
+      has(file, want.file)
+    end
+    has(object .. "/" .. oid:sub(3), want.object)
+    for _, name in ipairs(assert(Fs.list(root .. "/.git/objects/pack"))) do
+      has("objects/pack/" .. name, want.object)
+      assert(assert(Fs.stat(root .. "/.git/objects/pack/" .. name)).mode & 0x92 == 0, name .. " is writable")
+    end
+    assert(assert(Fs.stat(root .. "/.git/refs/heads")).mode == before, "a directory that was there")
+    assert(sys.chmod(root .. "/.git/logs/HEAD", 0x1A4))
+    put(root, "a", "two\n")
+    assert(repo:add({ "a" }))
+    assert(repo:commit({ message = "two", author = WHO, committer = WHO }))
+    has("logs/HEAD", want.file)
+  end
+  -- The mode is set before the file has its name, so a mode refused leaves no file.
+  local root = tmp .. "/refused"
+  empty(root, "main")
+  assert(Fs.mkdirs(root .. "/.git/objects/pack"))
+  put(root, ".git/config", assert(Fs.read(root .. "/.git/config")) .. "[core]\n\tsharedRepository = 0040\n")
+  local kept, why = assert(Git.open(root)):index_pack(pack)
+  assert(kept == nil and tostring(why):find("core.sharedRepository is 0040", 1, true) ~= nil, tostring(why))
+  assert(#assert(Fs.list(root .. "/.git/objects/pack")) == 0, "a file is left")
+end
+
 --- A checkout records what the tree holds and the stat data of the file it wrote, with no second read of it: where
 --- core.filemode is off an executable stays one, and no entry is smudged.
 local function test_a_checkout_records_the_trees_entries(tmp: string)
@@ -1325,7 +1539,7 @@ local function test_a_checkout_records_the_trees_entries(tmp: string)
   local wt = assert(assert(Git.open(root)):worktree_add(tmp .. "/wt", "HEAD"))
   local st = assert(wt:status())
   assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "staged " .. tostring(#st.staged))
-  assert(assert(Fs.stat(tmp .. "/wt/run")).mode & 0x1ff == 0x1ed)
+  assert(assert(Fs.stat(tmp .. "/wt/run")).mode & 0x40 ~= 0)
 end
 
 --- A file added where a directory was takes the directory's entries out of the index, and one added beneath what was a
@@ -1408,8 +1622,8 @@ local function test_add_refuses_what_a_filter_would_change(tmp: string)
 end
 
 --- Benches. A copy of the scratch repository with 100 files more and 30 commits more on `main`, each of one changed
---- file: opening it, `status`, `log`, a revision, the packed first commit's tree and a blob of it, and an add and a
---- commit.
+--- file: opening it, `status`, `log`, a revision, the packed first commit's tree and a blob of it, an add, a commit and
+--- a checkout.
 
 --- The bench repository at `dir`/repo, and the repository open.
 local function sample_repo(dir: string): (string, Git.Repo)
@@ -1515,6 +1729,22 @@ local function bench_add_and_commit(b: Bench.B)
     put(root, "f2.txt", "edit " .. tostring(i) .. "\n")
     assert(repo:add({ "f2.txt" }))
     assert(repo:commit({ message = "edit", author = WHO, committer = WHO }))
+  end
+end
+
+--- A checkout of many files in directories three deep, each file and directory made.
+local function bench_worktree_add(b: Bench.B)
+  local root, repo = sample_repo(b.dir)
+  local paths: mut {string} = {}
+  for i = 1, if b.n == 1 then 20 else 500 end do
+    paths[i] = string.format("many/%02d/in/%d.txt", i % 40, i)
+    put(root, paths[i]!, tostring(i))
+  end
+  assert(repo:add(paths))
+  assert(repo:commit({ message = "many", author = WHO, committer = WHO }))
+  b.reset()
+  for i = 1, b.n do
+    assert(repo:worktree_add(b.dir .. "/wt" .. tostring(i), "HEAD"))
   end
 end
 

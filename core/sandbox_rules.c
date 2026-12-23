@@ -714,7 +714,7 @@ static uint64_t grants_net_handled (long abi) {
   return handled;
 }
 
-/* Whether the root a strict start builds from the `count` paths `resolved`
+/* Whether the root a start builds from the `count` paths `resolved`
  * (each placed at `at`, or at its own name where that is NULL) shows no
  * directory and no socket file of the host's, and no descriptor the child
  * is handed leads to one: the facts a unix socket is harmless on where no
@@ -724,8 +724,8 @@ static uint64_t grants_net_handled (long abi) {
  * pid namespace (core/sandbox_root.c's `place_proc`), and the paths bound: each a file that is
  * not a socket, which a bind shows alone. A directory bound -- /dev, a
  * parent of a socket -- shows whatever a host process put in it, and the
- * /proc of the host, which strict never binds, shows the host's
- * processes' roots.
+ * /proc of the host, which no root binds, shows the host's processes'
+ * roots.
  * A descriptor handed leads to a directory when it is one, and to a socket
  * file when it was opened O_PATH: /proc/self/fd/N then opens what is
  * beneath it, or connects to it. `source` and `top` are the plan's: the
@@ -760,11 +760,42 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
 #define SO_DOMAIN 39
 #endif
 
+/* Why a process with no ruleset (a `nest` one) is not handed `fd`, which
+ * is no socket, or NULL. It may open /proc/self/fd/N, which gives it the
+ * file anew, for what `fd` was not opened for:
+ *
+ * - One opened with O_PATH was opened for nothing. isatty is false for a
+ *   terminal's, so the start's refusal of terminals does not see it.
+ * - A device open for less than both is opened for the rest. The null,
+ *   zero, full, random and urandom devices hold nothing of anyone's, and
+ *   a standard stream is often one of them open one way.
+ *
+ * A directory or a regular file is refused before the start
+ * (cosmic/child/hold.tl's `nest_descriptors`). An end of a pipe is handed,
+ * and the program may open the other end the same way, where the pipe's
+ * owner may: a ruleset would not stop it, since Landlock governs no pipe
+ * without a name. doc/threat_model.md says why streams are not relayed. */
+static const char *reopened_for_more (int fd) {
+  struct stat st;
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) return errno == EBADF ? NULL : "cannot be looked at";
+  if ((flags & O_PATH) != 0) return "is opened with O_PATH";
+  if (fstat(fd, &st) != 0) return "cannot be looked at";
+  if ((!S_ISCHR(st.st_mode) && !S_ISBLK(st.st_mode)) || (flags & O_ACCMODE) == O_RDWR) return NULL;
+  if (S_ISCHR(st.st_mode) && major(st.st_rdev) == 1) {
+    unsigned int device = minor(st.st_rdev);
+    if (device == 3 || device == 5 || device == 7 || device == 8 || device == 9) return NULL;
+  }
+  return "is a device not open for reading and writing";
+}
+
 /* 0 where descriptor `fd` (the process's `named`), handed to a process
  * held by a ruleset of Landlock ABI `abi` (0 for none), reaches no
  * address the hold does not govern; else EOPNOTSUPP, with why in
  * `message`: what a policy that asks to be held whole (`setup.whole`) is
- * refused for. The promises filter refuses a socket the process makes,
+ * refused for, and what every start that promises `nest` is refused for,
+ * since no ruleset holds it (`abi` 0). The promises filter refuses a
+ * socket the process makes,
  * and a network namespace of its own holds those it may make, but a
  * socket handed in is the caller's network's, and only Landlock holds
  * where it connects, binds or sends:
@@ -780,19 +811,39 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  *   below ABI 6, and below ABI 9 a socket file anywhere the root shows
  *   one: `unix_tmp` is a root that shows none ([`root_shows_no_socket`]).
  *
- * A descriptor that is no socket is left be. Below each of those ABIs the
+ * A descriptor that is no socket is left be, but under `nest`
+ * ([`reopened_for_more`]). Below each of those ABIs the
  * rest of a hold has a stand-in -- the filter holds truncation (ABI 3),
  * device ioctls (ABI 5) and signals (ABI 6), and a `u` grant is refused
  * (ABI 9) -- so a handed socket is what a start cannot hold whole. This is
  * checked once, at the start: a connected unix socket may pass a socket
  * in later (SCM_RIGHTS), which no hold sees. */
-int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp, char *message, size_t room) {
+int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp, int nest, char *message,
+                             size_t room) {
   int family = 0, type = 0, protocol = 0, listening = 0;
   socklen_t size = sizeof family;
   const char *why = NULL;
   if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &family, &size) != 0) {
-    if (errno == ENOTSOCK) return 0;
-    why = "is a socket whose family cannot be told";
+    int trouble = errno;
+    struct stat st;
+    /* EBADF is a closed one, or one opened with O_PATH, which leads to a
+     * socket file all the same: a connect to /proc/self/fd/N reaches it. */
+    bool socket_file = trouble == EBADF && fstat(fd, &st) == 0 && S_ISSOCK(st.st_mode);
+    if ((trouble == ENOTSOCK || trouble == EBADF) && !socket_file) {
+      const char *more = nest ? reopened_for_more(fd) : NULL;
+      if (more == NULL) return 0;
+      snprintf(message, room,
+               "descriptor %d %s: calls \"nest\" gives Landlock up, so the program could open it again through "
+               "/proc/self/fd/%d for what it was not opened for; hand it a pipe, or a device opened O_RDWR",
+               named, more, named);
+      return EOPNOTSUPP;
+    }
+    if (socket_file) {
+      if (!nest && abi >= LANDLOCK_ABI_RESOLVE_UNIX) return 0;
+      why = "is a socket file opened with O_PATH, whose connects Landlock holds from ABI 9";
+    } else {
+      why = "is a socket whose family cannot be told";
+    }
   }
   size = sizeof type;
   if (why == NULL && getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) != 0)
@@ -826,6 +877,13 @@ int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp
     why = "is a socket of a family no Landlock ABI holds";
   }
   if (why == NULL) return 0;
+  if (nest) {
+    snprintf(message, room,
+             "descriptor %d %.*s: calls \"nest\" gives Landlock up, so nothing would hold where the program "
+             "connects or sends with it; hand it a pipe, or a unix stream or seqpacket socket that is "
+             "connected or listening", named, (int)strcspn(why, ","), why);
+    return EOPNOTSUPP;
+  }
   snprintf(message, room,
            "descriptor %d %s; this kernel gives Landlock ABI %ld, so a policy held whole (setup.whole) "
            "cannot be: hand no such socket, or run a newer kernel", named, why, abi);
@@ -895,13 +953,30 @@ static bool clean_absolute (const char *path) {
 
 /* A line of /proc/self/mountinfo: its mount id, its device
  * (`major:minor`), the directory of that device it shows (`root`) and
- * where (`point`), both with their octal escapes read. */
+ * where (`point`), both with their octal escapes read, and whether its
+ * file system was mounted as another user's than host root (`owned`). */
 struct mount_line {
   uint64_t id;
   char dev[32];
   char *root;
   char *point;
+  bool owned;
 };
+
+/* Whether `options`, a file system's options as mountinfo shows them, name
+ * a user but root as the owner of its root or of all it holds (`uid=`:
+ * tmpfs, vfat, exfat, cifs and others). They print the host's id,
+ * whatever namespace reads it; ntfs3 prints the reader's, so in a
+ * namespace that maps no root one of root's names another user too. */
+static bool options_owned (const char *options) {
+  for (const char *at = options; *at != '\0';) {
+    size_t length = strcspn(at, ",");
+    if (strncmp(at, "uid=", 4) == 0 && strtoull(at + 4, NULL, 10) != 0) return true;
+    at += length;
+    if (*at == ',') at++;
+  }
+  return false;
+}
 
 /* `text` with mountinfo's octal escapes (`\040` a space) read, in place. */
 static void mount_unescape (char *text) {
@@ -962,6 +1037,11 @@ static int mounts_read (struct mount_line **lines, char **text) {
   int found = 0;
   char *save = NULL;
   for (char *line = strtok_r(buffer, "\n", &save); line != NULL && found < count; line = strtok_r(NULL, "\n", &save)) {
+    /* Past ` - ` lie the type, the source, which may be empty, and the options. */
+    const char *options = strstr(line, " - ");
+    if (options != NULL) options += 2;
+    for (int k = 0; options != NULL && k < 2; k++) options = strchr(options + 1, ' ');
+    bool owned = options != NULL && options_owned(options + 1);
     char *fields[5];
     char *word_save = NULL;
     int n = 0;
@@ -974,6 +1054,7 @@ static int mounts_read (struct mount_line **lines, char **text) {
     mount_unescape(fields[4]);
     out[found].root = fields[3];
     out[found].point = fields[4];
+    out[found].owned = owned;
     found++;
   }
   *lines = out;
@@ -1407,6 +1488,20 @@ static bool mount_continues (uint64_t here, uint64_t above, int up) {
   return continues;
 }
 
+/* Whether the mount `id` shows a file system another user than host root
+ * owns ([`options_owned`]). False for an id /proc/self/mountinfo does not
+ * list and where it cannot be read. */
+static bool mount_owned (uint64_t id) {
+  struct mount_line *lines;
+  char *text;
+  int count = mounts_read(&lines, &text);
+  bool owned = false;
+  for (int m = 0; m < count; m++) owned = owned || (lines[m].id == id && lines[m].owned);
+  cosmic_free(lines);
+  cosmic_free(text);
+  return owned;
+}
+
 /* Whether each directory from `dir` up to / is the system's: its owner
  * [`system_owner`], and no group or other may write it. Where the
  * system's owner is the overflow uid, a user the namespace does not map
@@ -1416,15 +1511,17 @@ static bool mount_continues (uint64_t here, uint64_t above, int up) {
  * beneath a directory of nobody's own or one any user writes (/tmp),
  * the walk meets it. The walk also fails where it leaves a bind whose
  * `..` is not the bound directory's own on its file system
- * ([`mount_continues`]): the directories above it there are not walked.
- * Where the kernel gives no mount id (STATX_MNT_ID, Linux 5.8), it fails
+ * ([`mount_continues`]): the directories above it there are not walked;
+ * and where it meets a file system mounted as another user's
+ * ([`mount_owned`]), such as a tmpfs for nobody, unless that is a
+ * sandbox's own root ([`own_root_dir`]). Where the kernel gives no mount id (STATX_MNT_ID, Linux 5.8), it fails
  * at the first `..`, so no overflow-owned link is the system's but in /.
  *
- * TODO: a directory or file system the system made for host 65534 in
- * directories only root writes (one root chowned to nobody, a tmpfs
- * mounted uid=65534, NFS all_squash, vfat uid=65534), which a sandbox
- * held as nobody may write, reads as the system's, and so does a link it
- * left there; and so does the root of a file system a sandbox's own root
+ * TODO: a directory the system made for host 65534 in directories only
+ * root writes (one root chowned to nobody, NFS all_squash, or a file
+ * system mounted uid=65534 where /proc cannot tell), which a sandbox held
+ * as nobody may write, reads as the system's, and so does a link it left
+ * there; and so does the root of a file system a sandbox's own root
  * binds just beneath, which is not walked. No stat in such a namespace
  * tells host 65534 from root; waits on a way to tell them apart, such as
  * an id-mapped mount of each grant. */
@@ -1433,6 +1530,7 @@ static bool system_ancestry (int dir) {
   if (stat("/", &root) != 0) return false;
   int at = openat(dir, ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
   bool system = false;
+  uint64_t told = 0; /* the last mount [`mount_owned`] was asked of */
   for (int depth = 0; at >= 0 && depth < PATH_MAX / 2; depth++) {
     if (fstat(at, &at_st) != 0) break;
     if (at_st.st_dev == root.st_dev && at_st.st_ino == root.st_ino) {
@@ -1440,9 +1538,12 @@ static bool system_ancestry (int dir) {
       break;
     }
     if (!system_owner(at_st.st_uid) || (at_st.st_mode & (S_IWGRP | S_IWOTH)) != 0) break;
+    uint64_t here = mount_of(at);
+    if (here != 0 && here != told && mount_owned(here) && !own_root_dir(at)) break;
+    told = here;
     int up = openat(at, "..", O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (up < 0) break;
-    uint64_t here = mount_of(at), above = mount_of(up);
+    uint64_t above = mount_of(up);
     close(at);
     at = up;
     if (here == 0 || above == 0 || (here != above && !mount_continues(here, above, at))) break;
@@ -1934,7 +2035,7 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
    *   keeps open: a descriptor handed is checked (above), the rest are
    *   closed.
    *
-   * Both need `unix_bound` (a root of its own, not the host's: strict and
+   * Both need `unix_bound` (a root of its own, not the host's:
    * unveiling, not `proc` alone) and `offline`, a network namespace of its
    * own, which holds the abstract sockets (below ABI 6 nothing else does:
    * an abstract name is the network namespace's, so a host client's is not
@@ -2708,8 +2809,6 @@ COSMIC_SYSCALL(restrict_self, 2) {
     return restrict_refused(L, ECHILD, "this process has a child, pid %ld, not waited for: end "
                             "it and wait for it first, since a restriction holds what a process "
                             "starts after it, not what it started", child);
-  /* TODO: give the refusal of a second thread below a test, once the core
-   * can start a thread a test may use: no test reaches it today. */
   int threads = thread_count(&error);
   if (threads < 0)
     return restrict_refused(L, error, "the threads of this process cannot be counted "
@@ -2744,7 +2843,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
     long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
     for (int i = 0; i < 3 + kept_count; i++) {
       int fd = i < 3 ? i : kept[i - 3];
-      error = cosmic_whole_descriptor(fd, fd, abi < 0 ? 0 : abi, sockets_kept, 0, message, sizeof message);
+      error = cosmic_whole_descriptor(fd, fd, abi < 0 ? 0 : abi, sockets_kept, 0, 0, message, sizeof message);
       if (error != 0) {
         close(ruleset);
         return restrict_refused(L, error, "%s", message);
@@ -3059,10 +3158,10 @@ COSMIC_SYSCALL(own_proc, 0) {
 }
 
 #if defined(__APPLE__)
-/* sandbox_check's filter of a path, and its flag to log nothing of the ask
+/* sandbox_check's filter of a Mach service by its name, and its flag to log nothing of the ask
  * (libsandbox's SANDBOX_CHECK_NO_REPORT, read from it where it is
- * exported, so a refusal of `unmarked` is never logged as a violation). */
-enum { SEATBELT_FILTER_PATH = 1, SEATBELT_NO_REPORT = 0x40000000 };
+ * exported, so a refusal is never logged as a violation). */
+enum { SEATBELT_FILTER_GLOBAL_NAME = 2, SEATBELT_NO_REPORT = 0x40000000 };
 
 static int seatbelt_no_report (void) {
   const int *exported = seatbelt_symbol("SANDBOX_CHECK_NO_REPORT");
@@ -3071,17 +3170,19 @@ static int seatbelt_no_report (void) {
 
 /* Whether the process `pid` is one of `uid`'s, not this process, alive
  * (no zombie: a killed one stays listed until it is reaped), and held by
- * a profile that lets it read `marked` and not `unmarked`. None runs as
+ * a profile that lets it look up the service `mark` and not `none`, a
+ * name no profile allows by itself: a process whose every lookup is
+ * allowed, as one no profile holds is, is not marked. None runs as
  * another user: a held process executes no setuid program, which the
  * kernel refuses it whatever its profile (forbidden-exec-sugid). */
-static bool seatbelt_marks (seatbelt_check_function check, pid_t pid, uid_t uid, const char *marked,
-                            const char *unmarked) {
+static bool seatbelt_marks (seatbelt_check_function check, pid_t pid, uid_t uid, const char *mark,
+                            const char *none) {
   if (pid <= 0 || pid == getpid()) return false;
   struct proc_bsdshortinfo info;
   if (proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, (int)sizeof info) != (int)sizeof info) return false;
   if (info.pbsi_uid != uid || info.pbsi_status == SZOMB) return false;
-  int type = SEATBELT_FILTER_PATH | seatbelt_no_report();
-  return check(pid, "file-read-data", type, marked) == 0 && check(pid, "file-read-data", type, unmarked) == 1;
+  int type = SEATBELT_FILTER_GLOBAL_NAME | seatbelt_no_report();
+  return check(pid, "mach-lookup", type, mark) == 0 && check(pid, "mach-lookup", type, none) == 1;
 }
 
 /* Every pid there is, into `*pids` (a block of the guard's), and how
@@ -3119,10 +3220,10 @@ static int seatbelt_all_pids (struct cosmic_guard *guard, pid_t **pids, int *err
 }
 #endif
 
-COSMIC_SYSCALL(seatbelt_end_marked, 2) {
-  const char *marked = luaL_checkstring(L, 1);
-  const char *unmarked = luaL_checkstring(L, 2);
+COSMIC_SYSCALL(seatbelt_end_marked, 1) {
+  const char *mark = luaL_checkstring(L, 1);
 #if defined(__APPLE__)
+  const char *none = lua_pushfstring(L, "%s.none", mark);
   void *symbol = seatbelt_symbol("sandbox_check");
   seatbelt_check_function check = NULL;
   memcpy(&check, &symbol, sizeof check);
@@ -3144,7 +3245,7 @@ COSMIC_SYSCALL(seatbelt_end_marked, 2) {
     int stopped = 0;
     int refused = 0;
     for (int i = 0; i < count; i++) {
-      if (!seatbelt_marks(check, pids[i], uid, marked, unmarked)) continue;
+      if (!seatbelt_marks(check, pids[i], uid, mark, none)) continue;
       if (kill(pids[i], SIGSTOP) == 0) pids[stopped++] = pids[i];
       else if (errno != ESRCH) refused = errno;
     }
@@ -3156,7 +3257,7 @@ COSMIC_SYSCALL(seatbelt_end_marked, 2) {
     for (int i = 0; i < stopped; i++) {
       /* One no longer marked is a pid let go and taken by another process
        * of this user since the search: it goes on. */
-      if (!seatbelt_marks(check, pids[i], uid, marked, unmarked)) kill(pids[i], SIGCONT);
+      if (!seatbelt_marks(check, pids[i], uid, mark, none)) kill(pids[i], SIGCONT);
       else if (kill(pids[i], SIGKILL) == 0) ended++;
     }
     /* Those stopped are killed first, so a refusal leaves none stopped. */
@@ -3168,8 +3269,7 @@ COSMIC_SYSCALL(seatbelt_end_marked, 2) {
   }
   return cosmic_fail(L, EAGAIN);
 #else
-  (void)marked;
-  (void)unmarked;
+  (void)mark;
   return cosmic_fail(L, ENOSYS);
 #endif
 }

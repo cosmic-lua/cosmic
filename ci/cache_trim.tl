@@ -7,11 +7,9 @@
 --- saved names that entry's key again and saves nothing new. `fresh=<n>` is
 --- how many retained compiles a copy of what the leg restored lacks. Unknown
 --- tables and unreadable caches are retained and reported.
+local BuildPaths = require("ci.build_paths")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local Launch = require("ci.launch")
-local Maps = require("ci.maps")
-local Proc = require("cosmic.proc")
 local Seams = require("ci.seams")
 local StepEnv = require("ci.step_env")
 local String = require("cosmic.string")
@@ -87,7 +85,7 @@ local report_limit <const> = 4 * 1024 * 1024
 local function report(text: string, request: CacheTrim.Request): Report?, string
   local paths = request.paths
   local value, why = REPORT:decode_into(text)
-  if value == nil then return nil, why end
+  if value == nil then return nil, tostring(why) end
   if value.version ~= 1 then return nil, "unsupported cache report version" end
   if #value.files ~= #paths then return nil, "cache report names another file set" end
   if #value.warnings > 0 then
@@ -209,41 +207,24 @@ end
 
 --- Runs the driver's trim of `request`'s files and reads its report.
 local function invoke(request: CacheTrim.Request): Invoked
-  local start, why = Proc.relaunch()
-  if start == nil then return { trouble = tostring(why) } end
-  local cosmic = Launch.cosmic()
-  if cosmic ~= nil then
-    -- A host program of the driver relaunches itself, not cosmic.
-    start = { argv = { cosmic }, env = {}, fds = {}, cwd = start.cwd }
-  end
-  local argv: mut {string} = {}
-  for _, word in ipairs(start.argv) do
-    argv[#argv + 1] = word
-  end
-  for _, word in ipairs({ "cache", "trim", request.family }) do
-    argv[#argv + 1] = word
-  end
+  local words: mut {string} = { "cache", "trim", request.family }
   for _, path in ipairs(request.paths) do
-    argv[#argv + 1] = path
+    words[#words + 1] = path
   end
   if request.whole then
-    argv[#argv + 1] = "--whole"
+    words[#words + 1] = "--whole"
   else
-    argv[#argv + 1] = "--since-ns"
-    argv[#argv + 1] = tostring(request.since_ns)
+    words[#words + 1] = "--since-ns"
+    words[#words + 1] = tostring(request.since_ns)
   end
   local restored = request.restored
   if restored ~= nil then
-    argv[#argv + 1] = "--restored"
-    argv[#argv + 1] = restored
+    words[#words + 1] = "--restored"
+    words[#words + 1] = restored
   end
-  argv[#argv + 1] = "--json"
-  local env = Maps.with(Seams.calls().env_all(), start.env)
-  local fds: mut {integer:integer | string} = {}
-  for fd, given in pairs(start.fds) do
-    fds[fd] = given
-  end
-  local result, trouble = Seams.calls().child_run(argv, { timeout_ns = Child.FOREVER, env = env, fds = fds,
+  words[#words + 1] = "--json"
+  local driver = BuildPaths.driver(words, Seams.calls().env_all())
+  local result, trouble = Seams.calls().child_run(driver.argv, { timeout_ns = Child.FOREVER, env = driver.env, fds = driver.fds,
     stdout = "capture", stderr = "capture", capture_limit = report_limit })
   if result == nil then return { trouble = trouble } end
   if result.truncated then return { trouble = "cache maintenance report was truncated" } end

@@ -50,6 +50,7 @@ local function test_mistakes_are_refused_with_why()
     { word = "--check=yes", why = "--check takes no value" },
     { word = "--jobs", why = "--jobs needs a value" },
     { word = "--nope=1", why = "no such option: --nope" },
+    { word = "--=1", why = "no such option: --=1; an option's name goes before the \"=\"" },
   }
   for _, next_word in ipairs({ "--check", "--" }) do
     local got, why = Flags.parse({ "x", "--jobs", next_word }, 2, spec)
@@ -361,6 +362,47 @@ local function test_dispatch_runs_the_command_with_its_own_options()
   assert(refused == nil and trouble == "clean: no such option: --jobs; usage: prog clean", trouble)
   assert(#ran == 2)
   Test.raises(function() Flags.dispatch({ "x" }, 1, {}, "prog") end)
+end
+
+--- A refusal of an option that no other is near names the `--help` that lists them, where its usage line does not.
+local function test_an_unknown_option_is_refused_with_where_the_options_are_listed()
+  local quiet: {string: boolean | Flags.Option} = { ["--quiet"] = { about = "say less" } }
+  local count: Flags.Command = { spec = quiet, usage = "[options] <file>",
+    run = function(_: Flags.Parsed): integer return 0 end }
+  local size: Flags.Command = { spec = quiet, usage = "[--quiet] <file>",
+    run = function(_: Flags.Parsed): integer return 0 end }
+  local listing = "; `prog count --help` lists the options"
+  for _, case in ipairs({
+      { line = { "count", "--zz" }, why = "count: no such option: --zz" .. listing .. "; usage: prog count [options] <file>" },
+      { line = { "count", "--quite" }, why = "count: no such option: --quite; did you mean --quiet?; usage: prog count " ..
+            "[options] <file>" },
+      { line = { "size", "--zz" }, why = "size: no such option: --zz; usage: prog size [--quiet] <file>" },
+  }) do
+    local ran, why = Flags.dispatch(case.line, 1, { count = count, size = size }, "prog")
+    assert(ran == nil and why == case.why, why)
+  end
+  -- `prog --help` lists the commands, so one typed by no word is asked about by its name.
+  local alone: Flags.Command = { spec = quiet, usage = "[options] <file>", typed = "", run = count.run }
+  local ran, why = Flags.dispatch({ "--zz" }, 1, { count = alone }, "prog")
+  assert(ran == nil and why == "no such option: --zz; `prog help count` lists the options; usage: prog [options] <file>", why)
+  local own_help: Flags.Command = { run = count.run }
+  local answers, unsaid = Flags.dispatch({ "--zz" }, 1, { count = alone, help = own_help }, "prog")
+  assert(answers == nil and unsaid == "no such option: --zz; usage: prog [options] <file>", unsaid)
+  -- A usage line that names some of the options does not show the rest.
+  local two: Flags.Command = { usage = "[--quiet] <file>", run = count.run,
+    spec = { ["--quiet"] = { about = "say less" }, ["--slowly"] = { about = "take care" } } }
+  local part, partly = Flags.dispatch({ "count", "--zz" }, 1, { count = two }, "prog")
+  assert(part == nil and partly == "count: no such option: --zz" .. listing .. "; usage: prog count [--quiet] <file>", partly)
+  local listed = assert(Flags.dispatch({ "help", "count" }, 1, { count = alone }, "prog"))
+  assert(listed.help:find("--quiet", 1, true) ~= nil, listed.help)
+  -- None is named where the help would list no option, or `--help` is the command's own.
+  local none: {string: boolean | Flags.Option} = {}
+  local aided: {string: boolean | Flags.Option} = { ["--help"] = { about = "aid" } }
+  for _, options in ipairs({ none, aided }) do
+    local own: Flags.Command = { spec = options, usage = "[options] <file>", run = count.run }
+    local _, plain = Flags.dispatch({ "own", "--zz" }, 1, { own = own }, "prog")
+    assert(plain == "own: no such option: --zz; usage: prog own [options] <file>", plain)
+  end
 end
 
 --- A hidden command runs, and its own help says so; no list of commands and no "did you mean" names it.
@@ -978,7 +1020,7 @@ local function test_a_command_runs_by_its_spelling_or_by_no_word()
   assert(asked.help:find("usage: prog <command>", 1, true) == 1, asked.help)
   local refused, why = Flags.dispatch({ "--loud", "f.tl" }, 1, commands, "prog")
   -- The line never named `run`, so its refusal does not either.
-  assert(refused == nil and why == "no such option: --loud; usage: prog <file> [args...]", why)
+  assert(refused == nil and why == "no such option: --loud; `prog help run` lists the options; usage: prog <file> [args...]", why)
   assert(assert(Flags.dispatch({ "help", "version" }, 1, commands, "prog")).help:find("usage: prog --version", 1, true) == 1)
 end
 

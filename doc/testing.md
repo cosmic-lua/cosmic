@@ -17,7 +17,8 @@ run that gives a test's name alone needs the whole tree):
 The status is 4 when tests failed too. So a script that tries a changed
 tree (a mutation run) tells a change the checker refused from one a test
 caught. A refusal in a module that a named run does not need leaves the
-run at 0 or 1. So does a failure to read, stage or write. `cosmic build`,
+run at 0 or 1. With no failed test and no refused module, a failure to
+read, stage or write is 5. `cosmic build`,
 a file run, `-e` and `--standalone` exit 4 for the same reason. A program
 that returns 4 itself looks the same. `cosmic help exit` lists every
 status.
@@ -64,19 +65,22 @@ to the bytes one operation reads for a rate in GB/s.
   `assert`: its check is that its body runs.
 - `cosmic test --bench [selector...]` runs only the benches of what the
   selectors name, whatever verdict stands, one worker at a time. Each
-  runs once as a test. Then, with coverage off, `b.n` doubles until one
-  call takes `--target-ms` (50), and `--rounds` (6) calls of that size
-  are timed. It prints the fastest and the median ns per operation of
-  each bench, or one JSON object per bench with `--json`. Then stdout
-  holds only the objects, and the run's other lines go to stderr:
+  runs once as a test. Then, with coverage off, `b.n` grows until one
+  call takes `--target-ms` (50). That call is the first of the
+  `--rounds` (6) of its size that are timed. It prints the fastest and
+  the median ns per operation of each bench, or one JSON object per
+  bench with `--json`. Then stdout holds only the objects, and the
+  run's other lines go to stderr:
   `cosmic test --bench --json | cosmic json --lines '$.name'`.
 - `--rounds`, `--target-ms` and `--json` without `--bench` are refused,
   and so is a `--bench` whose selectors name no bench.
 - `cosmic test --bench --against <old> [file or directory...]` compares
   two sides. They alternate for `--rounds` rounds (20, at least 6). Each
   bench gets both bests, the paired ratio, its 95% band and a verdict:
-  faster, slower or the same. The old side must know `--bench`. `<old>`
-  is one of these:
+  faster, slower or the same. The old side must know `--bench`. Against a
+  commit, a checkout or a binary, the run fails before the rounds where
+  a side times no bench, or none of a file named that has one, or lacks
+  one that the other side has. `<old>` is one of these:
   - A commit of the checkout's repository (`main`, `HEAD~3`) or a checkout
     of cosmic. A commit is written into `against/` of the build directory,
     once per commit. Each side runs in its own checkout with its own tool,
@@ -169,6 +173,10 @@ stands on another checkout's pass.
   it, in this checkout or another. It is the way to run a test again that
   passed.
 - `--no-shared` (`COSMIC_TEST_NO_SHARED=1`) stands on no shared verdict.
+  `COSMIC_TEST_NO_SHARED=unsandboxed` does so, and shares none, only where
+  no worker is sandboxed.
+- `COSMIC_TEST_ON_CHECKED=0` keeps a run off the checked core (see `checked`
+  below). `--mutate` sets it for the runs it starts.
 - `COSMIC_TEST_FOREIGN_KERNEL=1` is set only by CI's checked gathering
   run. It also looks a test up in the shared cache under the key of
   another host. That key differs from this host's in its kernel alone
@@ -210,7 +218,7 @@ stands on another checkout's pass.
   A failure of the environment (no portable core, a build directory that
   cannot be made) removes no executable of its own. But a program refused
   in the same run has had its executable removed before the failure is
-  found. A failure to read, stage or write is status 1. It outranks the
+  found. A failure to read, stage or write is status 5. It outranks the
   refusal, which is named all the same.
 
   The Teal a template compiles to is written in the new grammar
@@ -314,11 +322,14 @@ run says so and why. It trusts the declaration. An undeclared read
 works, but its change moves no key, so the verdict goes stale. Declare
 every read anyway. A sandboxed run on another host enforces it.
 
+A start that fails with no sign that the host refused it fails the run,
+since cosmic may be at fault. So it does on a host whose root is an
+initramfs, or whose disk is full. Set `COSMIC_TEST_SANDBOX=0` there.
+
 A container that masks parts of /proc (Docker without
 `--security-opt systempaths=unconfined`) refuses a confined process a
 procfs of its own. Such a start fails rather than show the host's
-/proc. `COSMIC_SANDBOX_HOST_PROC=1` opts in to the host's /proc,
-read-only, which a key does not hold.
+/proc.
 
 Unsandboxed verdicts are kept apart from sandboxed ones. Their key also
 holds the tree's path. They are shared only through a file
@@ -393,7 +404,7 @@ The rules:
     (`{ connect = "host:port" }`),
   - `isolate` and `limits`,
   - `setup` and its fields (`set_env`, `set_env_digests`, `tmp`, `user`,
-    `group`, `database`): the harness chooses what a worker's start sets
+    `group`, `database`, `mark`): the harness chooses what a worker's start sets
     up.
 
   [`Test.policy`]'s doc lists them.
@@ -604,12 +615,13 @@ places declares `store_text`. A test that starts the program (`lua`,
 
 What makes the store sound is that a read of text it withholds fails: a
 source is withheld ([`Store.withheld`]) and a table is absent.
-`cosmic check .` also runs a lint, `text_readers`
-([`internal.build.tree_checks`]). It finds most modules that read text and asks
-them to declare it, so the failure is met early. A reader it misses (a
-table named at run time) is met by the first test that reaches it. That
-test declares `store_text`, or its module declares the read. The lint is
-a heuristic and no part of the guarantee.
+The failure of a query says what to declare: a view of the table's name
+stands in its place, and SQLite prints its words after "no such table".
+The first test that reaches such a read declares `store_text`, or its
+module declares the read. A reader that first asks the schema whether the
+table is there must not take a withheld one for an absent one: it asks for a
+table or a view, and so meets the failure, or refuses a store whose `meta`
+has a `pure_store` row, as [`cosmic.doc`] does.
 
 The pure store is held for a sandboxed worker alone: unsandboxed, a worker
 reads the real tree, which a key without the imports' sources would not follow.
@@ -694,7 +706,7 @@ fake carries it. [`Fake.place`] copies the fake and writes the text
 that the copy reads with [`Fake.given`].
 
 ```text
--- build/git_fake.tl
+-- the fake, in a module of its own, such as internal/build/git_fake.tl
 local Fake = require("cosmic.fake")
 local function main(argv: {string}): integer
   print(Fake.given() or "")
@@ -704,8 +716,8 @@ return main
 
 -- the test
 local Fake = require("cosmic.fake")
-local _ = require("build.git_fake")
-local program = assert(Fake.build(tmp .. "/fake", "build.git_fake"))
+local _ = require("internal.build.git_fake")
+local program = assert(Fake.build(tmp .. "/fake", "internal.build.git_fake"))
 assert(Fake.place(program, tmp .. "/bin/git", "abc1234"))
 ```
 
@@ -724,7 +736,10 @@ with an Io that keeps each line it writes, and returns its status and
 both streams. [`Testing.check`] holds every command to the rules of
 help: a line of its own, examples that say what they do and that its
 options take, and `see` names that exist. Its checks ask for more: an
-example for every command, a section of the index, a page.
+example for every command, a section of the index. Given the
+`documented` that `main` gives [`cosmic.flags`], it takes the program's
+topics from there, and asks for a page for every command where
+`documented` names `pages`.
 
     local Testing = require("cosmic.flags.testing")
     local ran = Testing.capture(function(io: Flags.Io): integer
@@ -798,6 +813,12 @@ requirement and the fix. Run `bin/zig version` to install the pinned zig.
 A test of what only the checked (sanitized) core reaches, such as a
 refused allocation or a fault point, declares `requires = { "checked" }`.
 Every other core finds it not applicable. The checked leg promises it.
+`cosmic test FILE` of such a file builds the checked core
+(`bin/zig build sanitized`) and runs the file's tests on it, after the
+rest of the run passed. It does so for files named on the command line,
+not for a directory or a whole run, and not with `--quiet`, a deadline or
+`COSMIC_AUTO_BOOT=0`. The line that such a run ends its n/a tests with
+gives the command to run them by hand.
 
 ### CI legs
 
@@ -805,7 +826,8 @@ Each CI leg promises a list of requirements in
 [`ci/capabilities.json`]. Add a name to a leg's list in the same
 change where a module first requires it. `bin/cosmic check .`
 fails a requirement no leg promises, because a module that is n/a or
-skipped on every leg runs nowhere.
+skipped on every leg runs nowhere. A module that requires `root` runs only
+where [`.github/scripts/root-tests.sh`] names it, and the same check holds it to that.
 
 A leg's run (`COSMIC_TEST_LEG` names the leg) fails a module for an n/a or
 a skip of a requirement the leg promises. This is so on macOS too, where
@@ -838,7 +860,7 @@ passes having checked nothing.
 
 `Test.skip(reason, need)` names the requirement the skip stands for:
 one of the `requires` names, such as `"nest"`. In a leg's run or a held
-run (`COSMIC_SANDBOX=must`, `COSMIC_CI_REQUIRE_SANDBOX=1` or
+run (`COSMIC_CI_REQUIRE_SANDBOX=1` or
 `COSMIC_TEST_SANDBOX=1`), the test fails when the leg promises that
 name in ci/capabilities.json. A skip for a promised host
 fact cannot hide lost coverage. A skip with no `need`, or for a name
@@ -966,7 +988,15 @@ gates the merge.
 
 `cosmic test --check-types` (`COSMIC_TEST_CHECK_TYPES=1`) shows where the
 checker's conclusion from a test is false at run time. It compiles the
-tree with a check at the reads of a place a test narrowed (below).
+tree with a check at the reads of a place a test narrowed (below). A run
+that names its tests compiles so only the modules those tests may load
+([`internal.build.checked_reach`]), those they require for a type alone among
+them. The rest are the plain build's: taken from the last one, or compiled
+without checks where none stands. A module that an earlier run compiled with
+its checks keeps them. So after a build, a first checked run of one test file
+takes seconds, not a minute. A test
+module that declares `store` can read every module: a run that chooses one
+compiles the whole tree with checks.
 
 Its verdicts are its own. A checked run stands on the pass an earlier
 checked run earned under the same key, and never on an unchecked run's.
@@ -987,23 +1017,45 @@ check at the entry of a function for each typed parameter
 `)` that ends the parameters, so no line moves and a tail call stays one.
 It hands the hook the values and the kinds the declared types admit. A
 value of another kind is a row of kind `parameter` at the line of the
-caller.
+caller. So is a table that is no instance of the class a parameter
+declares, where the module declares the class above the function.
 
-A parameter declared under `cosmic/` raises there, "parameter violated at
-<caller>: ...". So the first violation fails the test that met it. The
-caller or the declaration is wrong. The fix is the declaration (`T?` where
+A parameter declared under `cosmic/` or `internal/cosmic/` raises there,
+"parameter violated at <caller>: ...". So the first violation fails the
+test that met it. The caller or the declaration is wrong. The fix is the declaration (`T?` where
 nil really flows) or the caller. So a test cannot pass a wrong kind to a
 typed `cosmic/` parameter on purpose. The run fails too, in its summary,
 for a violation a `pcall` swallowed, naming the first. A parameter
 declared elsewhere is reported, and the function runs on. A variadic
 parameter, `self` and a parameter typed `any` are not checked.
 
-It writes no check of a returned value or a field write yet, so the run
-reports rows of kind `fact` and `parameter`. The compile is keyed apart
-from an unchecked one ([`importer.checked_tool`]). cosmic's callers are
-typed Teal, so a module need not re-check a declared type at run time. It
-checks the values a type cannot express and data from outside the
-program.
+The values of a `return`, of a write of a record's field and of a `local`
+are checked too ([`lang.boundary_checks`]). A `local` is checked where it
+declares its type. It is checked also where a function of the Lua library,
+called by its global name, gives the value: only a declaration says what
+that returns. A wrong value raises in `cosmic/` and
+`internal/cosmic/` outside their tests, and is reported elsewhere. Among
+those not checked are:
+
+- a last value of a `return` that is a call or `...`
+- a `return` of a function that declares no results, or of a file
+- a literal, with a table or a function written in place
+- a field given in a table literal
+- a write of a field on more than one line
+- a `local` with no type that a method, `pcall`, `xpcall` or a larger
+  expression gives its value
+- an assignment to a `local` after its declaration
+- a value typed `any`, a type variable or `Coroutine`
+
+A check compares the kind of the value, and that an integer of an enum is
+one of its members. So it does not see a wrong element of an array, a
+string that its enum does not have, or a table of another class, but for a
+parameter of a class its own module declares above it.
+
+The compile is keyed apart from an unchecked one
+([`importer.checked_tool`]). cosmic's callers are typed Teal, so a module
+need not re-check a declared type at run time. It checks the values a type
+cannot express and data from outside the program.
 
 Three tests compare the bytecode of a module with the binary's
 ([`internal/build/harness_epoch_test.tl`], [`cosmic/store_seal_test.tl`],
@@ -1012,7 +1064,7 @@ modules carry checks.
 
 The run ends with the count, the distinct violations and the commonest
 ten, each with the line that sent the value: the caller for a parameter,
-the `return` or the write for the others. `cosmic sql --build 'SELECT *
+the `return`, the write or the `local` for the others. `cosmic sql --build 'SELECT *
 FROM type_violations'` lists all of them, from the latest checked run.
 `type_violation_tests` lists the tests that met each, which are the tests
 that never stand. A line beneath says how many fact wraps and parameter
@@ -1074,7 +1126,8 @@ checker takes to run without one.
 Those properties run it with the hook the tool's worker defines
 ([`internal.build.test_worker`]'s `install_checks`). That hook is `__fact`.
 [`lang.fact_wraps`] gives a read a call of it, which passes the place,
-the kinds, the enum strings, the classes and the tag. A narrowing is
+the kinds, the enum strings, the classes and the tag, or, for records
+no tag tells apart, the field each alone requires. A narrowing is
 checked once ([`FactWraps.once`]): the reads of the same narrowing of the
 same place that follow a checked one, in a region it dominates, with no
 call, write or loop between, carry no call.
@@ -1102,7 +1155,8 @@ on the scheduled run and a manual run of main, in three shares at once
 `-3`) on a manual run of a branch, and one share of four on a train
 (`linux-x86_64-checked-narrowing-2of4`), the next train the next. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
-(ci/README.md's "what runs where"). `bin/cosmic test --check-types` runs
+(ci/README.md's "what runs where"). A pull request runs so the test modules it
+changed ([`ci/changed_tests.tl`]). `bin/cosmic test --check-types` runs
 it anywhere.
 
 The wraps slow some code more than other code, so a speed test that
@@ -1285,10 +1339,7 @@ A worker forks only where every test can be given that:
   or its scratch directory alone where that is the host's. The worker puts
   that back between tests. A host cache a module declares is every worker's
   as it is, and is left so.
-- the module declares none of these:
-  - `loopback`, whose sockets one test would leave the next,
-  - `nests`, whose worker no Landlock ruleset holds,
-  - `noexec`, whose private directory the worker does not put back.
+- the module does not declare `nests`, whose worker no Landlock ruleset holds.
 - the kernel's Landlock scopes signals (ABI 6, Linux 6.12).
 - the load left the worker as it was but for its memory: it started no
   process and left no descriptor open, no file written, no filter added and
@@ -1311,11 +1362,21 @@ What a test in a copy sees that one in a worker of its own does not:
 - the time the status of its directory, of `TMPDIR` and of `/tmp` last
   changed (`ctime`) is when the test before it was cleared away, not when
   its worker started.
+- a module that declares `loopback` has one network for all the tests that
+  share its worker. No socket of an earlier test is open, but a connection
+  it closed may still be in TIME_WAIT. That can hold a port the kernel chose
+  for an earlier client. So a test listens at port 0, or at a port below
+  the ones the kernel chooses (32768 and up). It does not assert that the
+  network has no other connection.
 
 No key says whether a test ran in a copy, so a verdict earned in one stands
 where a worker of the test's own would run it, and the other way.
 
 ### output
+
+`cosmic test --quiet` prints one line for a run that passes, such as
+`test: 3 tests passed`, with no figure that moves from run to run. Any
+other run prints its whole report on stderr.
 
 What a test prints is shown only when it fails, beneath its failure as
 `  | ` lines: its last 4096 bytes, under a line that says so when there
@@ -1352,6 +1413,9 @@ a test slower (the checked core about 3 times, a compile-heavy one 5 times). A m
 (`profiles = { "cosmic" }`, which gives it `lua`, or `tool`) has 30 seconds at
 least: each start pays the program's startup. `--timeout <seconds>` or
 `COSMIC_TEST_TIMEOUT` sets another for the run. The limit a test ran under is part of its key.
+The time the runner is busy starting, recording and ending workers, or is not scheduled, is not
+counted: it reads no worker then, and a report can be more than its pipe holds. In a busy run a
+test that hangs is ended that much later.
 
 The limits are a test's on a four-core x86-64 host. A slower host says how
 many times slower it is with `COSMIC_TEST_SLOWDOWN` (a whole number, 1 by
@@ -1402,6 +1466,48 @@ has not written yet, or records one, it starts and collects no other.
 processors), not how many ran at once.
 `settling` is the coverage and the records kept. The `runs` table holds
 each test's own time ([measuring](guides/measuring.md)).
+
+### waits
+
+A test of a timeout, a retry or a timer holds the clock, so that it does
+not wait. [`Testing.hold`] of [`cosmic.clock.testing`] holds it to the end
+of the block:
+
+```text
+local Testing = require("cosmic.clock.testing")
+
+local function test_a_quiet_peer_times_out()
+  local time <close> = Testing.hold()
+  local got, why = client:read()
+  assert(got == nil and why.kind == "timeout")
+  assert(time:passed() == Clock.seconds(30))
+end
+```
+
+The clock stands still while code runs, and goes to the nearest deadline
+once every task waits. So a slow host makes no timeout early, and the test
+can name the exact time that passed. To let time pass, call [`Clock.sleep`].
+A wait on a descriptor outside a task ends on a whole millisecond, as it
+does on the host's clock.
+
+Take the hold before [`Poll.run`]. It raises in a run, since the tasks
+would go on past the hold with deadlines of the held clock.
+
+The held clock reaches what waits through [`cosmic.clock`] and
+[`cosmic.poll`]. Some waits need the host's clock:
+
+- A child process, or a task that waits on a request of [`cosmic.http`].
+  The clock runs at the host's speed meanwhile, so the test is right and
+  saves no time.
+- A program that is not a child of the test, and a name server that does
+  not answer. The clock can pass a deadline before the answer, so do not
+  hold it there.
+- A wait that holds the whole thread in C: SQLite's lock wait outside a
+  task. It takes real time, and the held clock does not count it.
+- Work that never stops. No time passes until every task waits.
+
+A test moved to a held clock can stop catching its bug. Break the code it
+guards, and see it fail.
 
 ### failures
 
@@ -1489,10 +1595,9 @@ no later run stands on a row that lacks its lines.
   assertion failure. Inspect the elapsed time and the slow work first.
   Do not raise the limit silently.
 - Make a failure happen for real rather than stub a library function.
-  A test that replaces a function on a module's table (build/cache_test.tl
-  once replaced `Sqlite.run`) stops reaching the code once the API
-  becomes methods (`db:run`), and the stub needs a `field_fixed` marker,
-  which the ceilings refuse. A
+  A test that replaces a function on a module's table (`Sqlite.run`, say)
+  stops reaching the code once the API becomes methods (`db:run`), and
+  the stub needs a `field_fixed` marker, which the ceilings refuse. A
   real condition holds: a temporary trigger that raises, a reader that
   holds the WAL, `db:limit("attached", 0)`.
 - The ceilings refuse a new marker even in a new test. A test that
@@ -1502,15 +1607,13 @@ no later run stands on a row that lacks its lines.
   integer` keys with a typed comparator, not a bare `table.sort`
   (cosmic/json_fuzz_test.tl's `any_table`, `same_layout` and
   `sorted_keys`).
-- [`internal.build.confine`]'s `confine` holds a process in a root of its own,
-  which needs a user namespace and a procfs of its own pid namespace
-  ([`confine.userns_available`], [`confine.own_proc_given`]). A host that
-  lacks either runs the process unconfined (COSMIC_SANDBOX_HOST_PROC=1
-  stands in for the procfs; under COSMIC_SANDBOX=must the start is
-  refused), and a test of what it hides skips, sandboxed or not. A test that probes whether the kernel
-  confined a process asks about a directory outside the test's own
-  (`enter`'s `own`): a confined process reads and changes its own, so
-  a probe there sees it on every host and skips everywhere.
+- A test holds a process it starts by a policy ([`Child.Options`]'s
+  `policy`), as a program does. A policy with `isolate` "file" needs a
+  user namespace and a procfs of its own pid namespace
+  ([`confine.userns_available`], [`confine.own_proc_given`]). On a host
+  that lacks either, the start fails; it never runs the process unheld.
+  So a module that starts one declares `{ calls = "nest" }`, and
+  `requires` "nest" or skips.
 
 ## benchmarking a full run
 
@@ -1544,9 +1647,10 @@ alone, and the closure of [`internal/build/declared_key.tl`] and the shared verd
 [`internal.build.harness_epoch_test`] holds that set to everything a worker runs
 and to the standard-library modules `library` in
 [`internal.build.harness_epoch`] names. The runner around it,
-[`internal/build/test.tl`], and the types they share, [`internal/build/test_state.tl`], are
-not held: an edit to either (a progress line, the coverage, the summary)
-moves no digest. Where a part of the runner could be either, it is in
+[`internal/build/test.tl`], with its parts ([`internal.build.test_selection`],
+[`internal.build.test_hits`], [`internal.build.test_coverage`]), and the types they
+share, [`internal/build/test_state.tl`], are not held: an edit to one of them (a
+progress line, the coverage, the summary) moves no digest. Where a part of the runner could be either, it is in
 [`internal/build/test_key.tl`].
 
 The hooks of a checked run (`install_checks`, the hooks it defines, what
@@ -1555,11 +1659,10 @@ an edit to them moves every key, the ordinary suites' too.
 
 `epoch` stays as a lever for a change the modules' code does not show:
 the host or the toolchain a verdict stands on, or verdicts cached wrongly
-under the keys as they were. Bump it in that edit. A bump appends the old
-token to `retired` and draws a new one;
-[`internal.build.harness_epoch_test`] prints both lines. On a merge conflict in
-`epoch`, keep neither side. Set the bare count, and the test prints a
-fresh value. Two bumps conflict on that line by design.
+under the keys as they were. Bump it in that edit: set it to `""`, and
+[`internal.build.harness_epoch_test`] prints a fresh value. On a merge conflict in
+`epoch`, keep neither side and do the same. Two bumps conflict on that line by
+design.
 
 A train that finds the change's keys moved runs those tests,
 and the shared verdict cache has no entry under them.
@@ -1567,11 +1670,12 @@ and the shared verdict cache has no entry under them.
 Other rules:
 
 - A held run fails instead of falling back. Hold a run with
-  `COSMIC_TEST_SANDBOX=1`, `COSMIC_SANDBOX=must` or
-  `COSMIC_CI_REQUIRE_SANDBOX=1`. CI's Linux legs hold theirs.
+  `COSMIC_TEST_SANDBOX=1` or `COSMIC_CI_REQUIRE_SANDBOX=1`. CI's Linux legs hold theirs.
 - Never set `COSMIC_TEST_HARNESS_EPOCH`, `COSMIC_TEST_HARNESS_SALT` or
   `COSMIC_TEST_PLATFORM=other` to run a suite. They are for the runner's own tests
-  ([`internal.build.sandboxed_verdicts_test`]).
+  ([`internal.build.sandboxed_verdicts_test`]). The one exception is a pull
+  request's run of its changed tests as macOS runs them, which sets the last
+  so that a module that requires what only Linux has is n/a there.
 - A tool's database carries, as stamps, the identities a run keys by that
   are functions of the tool's own rows ([`internal.build.stamps`]).
   `COSMIC_STAMPS=0` has a run work them out instead, and reach the same
@@ -1584,29 +1688,37 @@ Other rules:
   each with its reason. [`internal.build.harness_epoch_test`] holds them to it.
 - What else of the tree the runner calls, such as the sandbox probe
   ([`internal.build.test_sandbox_probe`]), must fail loudly and never pass.
-- Only the sandbox's own tests nest one sandbox in another with
-  [`internal.build.confine`]'s `confine`. Where the kernel cannot confine, it
-  starts the process unconfined. `must_confine` fails the spawn
-  instead.
+- The compilers a test starts ([`internal.build.c`]) are held by the
+  worker's sandbox, and by a policy of their own in an unsandboxed run on
+  Linux.
 - [`internal.build.confine`]'s `sandbox_platform` is for the probe of the host
   alone. `bin/cosmic check .` fails a use elsewhere.
 - A root confines only two deep, so a root runner runs each sandboxed
   worker as a user of its own. Where the kernel refuses a sandbox that
   deep, those tests call [`Test.skip`].
 
+[`.github/scripts/root-tests.sh`]: ../.github/scripts/root-tests.sh
 [`bin/cosmic`]: ../bin/cosmic
 [`bin/zig`]: ../bin/zig
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
+[`Child.Options`]: ../cosmic/child/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
+[`ci/changed_tests.tl`]: ../ci/changed_tests.tl
+[`Clock.sleep`]: ../cosmic/clock.tl
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl
 [`cosmic.bench`]: ../cosmic/bench.tl
+[`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
+[`cosmic.clock`]: ../cosmic/clock.tl
+[`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.fake.steps`]: ../cosmic/fake/steps.tl
 [`cosmic.fake`]: ../cosmic/fake/init.tl
 [`cosmic.flags.testing`]: ../cosmic/flags/testing.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
+[`cosmic.http`]: ../cosmic/http/init.tl
 [`cosmic.layout`]: ../cosmic/layout.tl
+[`cosmic.poll`]: ../cosmic/poll.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.store`]: ../cosmic/store.tl
 [`cosmic.template`]: ../cosmic/template/init.tl
@@ -1634,6 +1746,7 @@ Other rules:
 [`Fuzz.targets`]: ../cosmic/fuzz.tl
 [`importer.checked_tool`]: ../internal/build/importer.tl
 [`internal.build.c`]: ../internal/build/c/init.tl
+[`internal.build.checked_reach`]: ../internal/build/checked_reach.tl
 [`internal.build.checker_declarations`]: ../internal/build/checker_declarations.tl
 [`internal.build.closure_store`]: ../internal/build/closure_store.tl
 [`internal.build.code_walk`]: ../internal/build/code_walk.tl
@@ -1656,9 +1769,12 @@ Other rules:
 [`internal.build.stamps`]: ../internal/build/stamps.tl
 [`internal.build.standard_text`]: ../internal/build/standard_text.tl
 [`internal.build.test_child`]: ../internal/build/test_child.tl
+[`internal.build.test_coverage`]: ../internal/build/test_coverage.tl
+[`internal.build.test_hits`]: ../internal/build/test_hits.tl
 [`internal.build.test_returns`]: ../internal/build/test_returns.tl
 [`internal.build.test_sandbox_probe`]: ../internal/build/test_sandbox_probe.tl
 [`internal.build.test_sandbox`]: ../internal/build/test_sandbox.tl
+[`internal.build.test_selection`]: ../internal/build/test_selection.tl
 [`internal.build.test_worker`]: ../internal/build/test_worker.tl
 [`internal.build.tree_checks`]: ../internal/build/tree_checks/init.tl
 [`internal.cosmic.symbols`]: ../internal/cosmic/symbols.tl
@@ -1683,6 +1799,7 @@ Other rules:
 [`lang/check_assigned_fuzz_test.tl`]: ../lang/check_assigned_fuzz_test.tl
 [`lang/check_flow_fuzz_test.tl`]: ../lang/check_flow_fuzz_test.tl
 [`lang/check_total_fuzz_test.tl`]: ../lang/check_total_fuzz_test.tl
+[`Poll.run`]: ../cosmic/poll.tl
 [`Proc.relaunch`]: ../cosmic/proc.tl
 [`results.test_times`]: ../internal/build/results.tl
 [`Store.withheld`]: ../cosmic/store.tl
@@ -1697,3 +1814,4 @@ Other rules:
 [`test_key.sealed_stamps`]: ../internal/build/test_key.tl
 [`Testing.capture`]: ../cosmic/flags/testing.tl
 [`Testing.check`]: ../cosmic/flags/testing.tl
+[`Testing.hold`]: ../cosmic/clock/testing.tl

@@ -7,6 +7,7 @@
 local TestSandboxFixture = require("internal.build.test_sandbox_fixture")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local root_fixture = require("internal.build.root_fixture")
 local type raw_process = require("internal.cosmic.process")
 local Fake = require("cosmic.fake")
 
@@ -31,7 +32,8 @@ end
 --- Whether `sandbox` is refused as an argument, which raises before any
 --- start.
 local function raises(probe: string, sandbox: raw_process.Sandbox): boolean
-  return not pcall(process.spawn, { path = probe, argv = { probe }, sandbox = sandbox }) -- checked: overload_none
+  local started, _ = pcall(process.spawn, { path = probe, argv = { probe }, sandbox = sandbox })
+  return not started
 end
 
 --- A child's `user` is given with its `group` and `unveil`, and is not
@@ -40,8 +42,8 @@ local function test_a_user_is_refused_unless_given_with_its_group_and_unveil(tmp
   local probe = probe_in(tmp)
   local user = if sys.getuid() == 65533 then 65531 else 65533 end
   local sandboxes: {raw_process.Sandbox} = {
-    { unveil = { reads = { probe }, writes = {} }, user = 0, group = user },
-    { unveil = { reads = { probe }, writes = {} }, user = user },
+    { unveil = root_fixture.of { reads = { probe }, writes = {} }, user = 0, group = user },
+    { unveil = root_fixture.of { reads = { probe }, writes = {} }, user = user },
     { offline = true, user = user, group = user },
   }
   for _, sandbox in ipairs(sandboxes) do
@@ -53,27 +55,25 @@ end
 local function test_an_idmapped_bind_is_refused_without_a_user(tmp: string)
   local probe = probe_in(tmp)
   assert(sys.mkdir(tmp .. "/closed", 0x1c0))
-  local ok, trouble = pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
-    sandbox = { unveil = { reads = { probe }, writes = {}, binds = { { path = tmp .. "/closed", idmap = true } } } } })
+  local ok, trouble = pcall(process.spawn, { path = probe, argv = { probe },
+    sandbox = { unveil = root_fixture.of { reads = { probe }, writes = {}, binds = { { path = tmp .. "/closed", idmap = true } } } } })
   assert(not ok and tostring(trouble):find("idmap requires a user", 1, true) ~= nil, tostring(trouble))
 end
 
 --- An unveiled path is absolute, and a name it is bound at is plain and
---- absolute, is not /, is given for a path unveiled, and is given once;
+--- absolute, is not /, and is given once;
 --- none is beneath the old root's.
 local function test_an_unveiled_path_is_absolute_and_bound_at_a_plain_name(tmp: string)
   local probe = probe_in(tmp)
   local tree, scratch = tmp .. "/checkout", tmp .. "/scratch"
   for _, dir in ipairs({ tree, scratch }) do assert(sys.mkdir(dir, 0x1c0)) end
-  assert(raises(probe, { unveil = { reads = { "relative" } } }), "an unveiled path must be absolute")
+  assert(raises(probe, { unveil = root_fixture.of { reads = { "relative" } } }), "an unveiled path must be absolute")
   for _, bad in ipairs({ "relative", "/", "/a/../b", "/a/" }) do
-    assert(raises(probe, { unveil = { reads = { tree }, at = { [tree] = bad } } }), "bound at " .. bad)
+    assert(raises(probe, { unveil = root_fixture.of { reads = { tree }, at = { [tree] = bad } } }), "bound at " .. bad)
   end
-  assert(raises(probe, { unveil = { reads = { tree }, at = { [scratch] = "/tmp" } } }),
-    "at a path not unveiled")
-  assert(raises(probe, { unveil = { reads = { tree, scratch }, at = { [tree] = "/x", [scratch] = "/x" } } }),
+  assert(raises(probe, { unveil = root_fixture.of { reads = { tree, scratch }, at = { [tree] = "/x", [scratch] = "/x" } } }),
     "two paths at one name")
-  assert(raises(probe, { unveil = { reads = { tree }, at = { [tree] = "/.old/x" } } }),
+  assert(raises(probe, { unveil = root_fixture.of { reads = { tree }, at = { [tree] = "/.old/x" } } }),
     "beneath the old root's")
 end
 
@@ -90,16 +90,16 @@ local function test_a_sandbox_the_platform_lacks_is_refused(tmp: string)
   local user = if sys.getuid() == 65533 then 65531 else 65533 end
   local sandboxes: {raw_process.Sandbox} = {
     { offline = true },
-    { unveil = { reads = { probe } }, offline = true },
-    { unveil = { reads = { probe }, writes = { tmp } }, offline = true },
-    { unveil = { reads = { probe, tmp }, at = { [tmp] = "/tree" } }, offline = true },
-    { unveil = { reads = { probe }, writes = {} }, offline = true, user = user, group = user },
-    { strict = true, user = user, group = user, unveil = { reads = { probe }, writes = {},
+    { unveil = root_fixture.of { reads = { probe } }, offline = true },
+    { unveil = root_fixture.of { reads = { probe }, writes = { tmp } }, offline = true },
+    { unveil = root_fixture.of { reads = { probe, tmp }, at = { [tmp] = "/tree" } }, offline = true },
+    { unveil = root_fixture.of { reads = { probe }, writes = {} }, offline = true, user = user, group = user },
+    { user = user, group = user, unveil = root_fixture.of { reads = { probe }, writes = {},
       binds = { { path = tmp, idmap = true } } } },
     { proc = true, user = user, group = user },
   }
   for index, sandbox in ipairs(sandboxes) do
-    local ok, pid, trouble, errno = pcall(process.spawn, { path = probe, argv = { probe }, cwd = tmp, -- checked: overload_none
+    local ok, pid, trouble, errno = pcall(process.spawn, { path = probe, argv = { probe }, cwd = tmp,
        sandbox = sandbox })
     assert(ok, "a start of a sandbox the platform lacks is refused, not raised, " .. tostring(index) .. ": " .. tostring(pid))
     assert(pid == nil and (errno == sys.ENOSYS or errno == sys.EPERM or errno == sys.EACCES or

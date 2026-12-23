@@ -10,6 +10,7 @@ local testing = require("internal.cosmic.testing")
 -- Required, so the fake's main is of this test's closure.
 local _fake = require("internal.build.syscalls_tool_fake")
 
+local root_fixture = require("internal.build.root_fixture")
 Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { calls = "nest" } },
@@ -48,12 +49,11 @@ local function test_a_start_with_no_room_for_its_init_fails_and_leaves_no_child(
   local before = children()
   testing.fail_at("spawn_pair_room")
   local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "sleep", "30000" }, cwd = "/",
-    sandbox = { unveil = { reads = reads }, offline = true } })
+    sandbox = { unveil = root_fixture.of { reads = reads }, offline = true } })
   local unfired = testing.fail_at()
   if unfired and pid == nil then Test.skip("the kernel refused the unveiled start: " .. tostring(trouble)) end
   assert(not unfired, "an unveiled start never reached the room for its init")
-  -- ENOMEM is 12 on every system cosmic runs on; sys names no constant for it.
-  assert(pid == nil and errno == 12, "a start with no room for its init: " .. tostring(pid) ..
+  assert(pid == nil and errno == sys.ENOMEM, "a start with no room for its init: " .. tostring(pid) ..
     " " .. tostring(trouble))
   assert(#process.sandbox_inits() == 0, "an init was recorded with no room for it")
   local after = children()

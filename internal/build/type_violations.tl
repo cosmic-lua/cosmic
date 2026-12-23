@@ -1,5 +1,5 @@
 --- Which of the violations a checked run ([`internal.build.test`]) met fail it. The hook raises at the first violation of a
---- parameter declared under cosmic/, or of a return value or a field written in its code outside a test file
+--- parameter declared under cosmic/, or of a return value, a field written or a local in its code outside a test file
 --- ([`internal.build.test_worker`]), which fails the test that met it; a `pcall` in the code under test can swallow that raise,
 --- so the run fails for the row the hook kept all the same.
 local record TypeViolations
@@ -13,7 +13,7 @@ local record TypeViolations
     test: string
   end
 
-  --- The first row of `rows` that is a parameter declared under cosmic/, or a return value or a field written in a file
+  --- The first row of `rows` that is a parameter declared under cosmic/, or a return value, a field written or a local in a file
   --- there other than a test, as a line naming it and the test, or "". One of a listed fixture file met by the test that owns it is skipped: the
   --- hook's own tests violate those on purpose.
   library: function(rows: {Row}): string
@@ -41,10 +41,10 @@ end
 
 function TypeViolations.library(rows: {TypeViolations.Row}): string
   for _, met in ipairs(rows) do
-    -- A parameter's target names where it is declared, in parentheses; a return value or a field written is where it is.
+    -- A parameter's target names where it is declared, in parentheses; any other is where it is.
     local library = if met.kind == "parameter" then
       met.target:find("(cosmic/", 1, true) ~= nil or met.target:find("(internal/cosmic/", 1, true) ~= nil
-      else (met.kind == "return" or met.kind == "field") and
+      else (met.kind == "return" or met.kind == "field" or met.kind == "local") and
         (met.at:sub(1, 7) == "cosmic/" or met.at:sub(1, 16) == "internal/cosmic/") and
         met.at:find("_test.tl:", 1, true) == nil end
     if library and not fixture(met) then

@@ -11,15 +11,9 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local type sqlite = require("internal.cosmic.sqlite")
-local type Failure = require("cosmic.failure")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 
---- The connection [`Sqlite.open`] opens at `path`, under the typed handle
---- this test reaches past: nil and why where it does not open.
-local function open(path: string, opts?: Sqlite.OpenOptions): (sqlite.Handle) | (nil, Failure)
-  local handle, why = Sqlite.open(path, opts)
-  if handle == nil then return nil, why end
-  return handle.connection
-end
+local open = SqliteFixture.connection
 
 --- Asserts `value, message` is the failure shape SQLite's methods use:
 --- `nil` or `false`, then a non-empty message. SQLite has no errno, so
@@ -626,10 +620,8 @@ local function test_exec_result_reports_readonly_and_malformed_databases(tmp: st
   assert(denied.code == 8 and denied.reason ~= "", "SQLITE_READONLY was not retained")
   assert(readonly:close())
   assert(Fs.write(tmp .. "/bad", string.rep("not a database", 32)))
-  local bad = assert(open(tmp .. "/bad"))
-  local malformed = bad:exec_result("SELECT * FROM sqlite_schema")
-  assert(malformed.code == 26 and malformed.reason ~= "", "SQLITE_NOTADB was not retained")
-  assert(bad:close())
+  local bad, malformed = open(tmp .. "/bad")
+  assert(bad == nil and malformed.code == 26 and malformed.message ~= "", "SQLITE_NOTADB was not retained")
 end
 
 --- An expression deeper than the depth limit is refused, not compiled

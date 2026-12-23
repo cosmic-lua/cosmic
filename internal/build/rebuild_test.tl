@@ -7,8 +7,11 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
+local importer = require("internal.build.importer")
 local rebuild = require("internal.build.rebuild")
+local run_stamp = require("internal.build.run_stamp")
 local work = require("internal.build.work")
+local writer = require("internal.build.writer")
 
 local function test_a_directory_that_is_no_project_is_never_staged(tmp: string)
   local root = tmp .. "/stray"
@@ -155,6 +158,39 @@ local function test_a_build_nothing_moved_for_builds_nothing(tmp: string)
   assert(rebuild.here("fix", true, root))
   local after = last()
   assert(after == "4 0 1 PASS " .. assert(edited:match(" (%d+)$")), "a build after the edit's wrote again: " .. after)
+end
+
+--- A build whose working database another run staged an edit into, after the write ended its transaction, keeps its
+--- key over what it built: a run of the edited tree does not take its projection, and one of the tree put back does.
+local function test_a_build_is_not_kept_for_an_edit_staged_beside_it(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  local before = "--- A.\nlocal record A\nend\n\nreturn A\n"
+  assert(Fs.write(root .. "/a.tl", before))
+  local tool, whole = run_stamp.own_tool(), run_stamp.whole
+  local projection = build_paths.resolve(root).projection
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = false }))
+  local result = assert(importer.compile(handle, tool))
+  assert(writer.write_result(handle, projection, result))
+  local signed = writer.signed()
+  assert(Fs.write(root .. "/a.tl", (before:gsub("A%.", "A, edited."))))
+  assert(not assert(rebuild.stage(root)).busy)
+  run_stamp.mark(handle.dir, assert(run_stamp.key_of(tool, whole, signed.rows, signed.links)), whole, signed.signature)
+  assert(work.close(handle))
+  --- Whether a run of the tree as it stands takes the projection there.
+  local function stands(): boolean
+    local next_run = assert(work.open(root))
+    assert(work.stage(next_run, { own = false }))
+    local key = assert(run_stamp.key(next_run.db, root, false, tool, whole))
+    local held = run_stamp.holds(next_run.dir, key, whole, projection)
+    assert(work.close(next_run))
+    return held
+  end
+  assert(not stands(), "an edit staged beside the write is taken as built")
+  assert(Fs.write(root .. "/a.tl", before))
+  assert(rebuild.stage(root))
+  assert(stands(), "the tree the build was of is not")
 end
 
 --- A build that failed between two passing ones leaves the next unchanged build all modules cached.

@@ -8,9 +8,10 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
-local Udp = require("internal.build.udp_fixture")
+local DnsQuestion = require("internal.build.dns_question_fixture")
 local _ = require("internal.build.relay_children_test")
 local test_child = require("internal.build.test_child")
 
@@ -21,7 +22,7 @@ local TYPE_A <const> = 1
 
 --- The name and type a query asks, and where its question ends.
 local function question(query: string): string, integer, integer
-  local asked = Udp.question(query)
+  local asked = DnsQuestion.question(query)
   return asked.name, asked.qtype, asked.after
 end
 
@@ -47,16 +48,16 @@ local function test_the_upstream_is_resolved_once_and_an_ungranted_name_never(tm
   local queries: mut {string} = {}
   local lines: mut {string} = {}
   Poll.run(function()
-    local udp = assert(Udp.bind("127.0.0.1", 0))
+    local udp = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local port = assert(udp.address.port)
     local serving = Poll.spawn(function()
       while true do
-        local packet, why = Udp.receive(udp, Clock.ms(20))
+        local packet, why = udp:receive(Clock.ms(20))
         if packet ~= nil then
           local asked, qtype = question(packet.data)
           table.insert(queries, tostring(qtype) .. " " .. asked)
-          assert(Udp.send(udp, answer(packet.data), packet.address))
-        elseif why ~= Poll.TIMEOUT then
+          assert(udp:send(answer(packet.data), packet.address))
+        elseif why.kind ~= "timeout" then
           return
         end
       end
@@ -79,7 +80,7 @@ local function test_the_upstream_is_resolved_once_and_an_ungranted_name_never(tm
       lines[#lines + 1] = line
     end
     serving:cancel()
-    udp:close()
+    local _, _ = udp:close()
   end)
   table.sort(queries)
   assert(table.concat(lines, "|") == "upstream 127.0.0.1|api.test:443 200|api.test:443 200|api.test:443 200|" ..

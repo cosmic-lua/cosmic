@@ -14,7 +14,7 @@ Model {{.model}}; runs of each task with each tool: {{.reps}}; fixture {{.fixtur
 {{end}}## all tasks
 
 {{range .totals -}}
-- {{.tool}}: {{.passed}} of {{.n}} passed{{with .unfit}} ({{.}} unfit on this fixture, left out){{end}}{{with .broken}} ({{.}} broken, left out: the agent ended before its first request){{end}}; ${{.cost | eval.report_data.fixed4}}, {{.cache_read | eval.report_data.fixed0}} cache read, {{.cache_write | eval.report_data.fixed0}} cache write, {{.output | eval.report_data.fixed0}} out a run; ${{.total | eval.report_data.fixed3}} in all
+- {{.tool}}: {{.passed}} of {{.n}} passed{{with .unfit}} ({{.}} unfit on this fixture, left out){{end}}{{with .broken}} ({{.}} broken, left out: the agent ended before a request was answered){{end}}; ${{.cost | eval.report_data.fixed4}}, {{.cache_read | eval.report_data.fixed0}} cache read, {{.cache_write | eval.report_data.fixed0}} cache write, {{.output | eval.report_data.fixed0}} out a run; ${{.total | eval.report_data.fixed3}} in all
 {{end}}
 {{- with .sets}}
 ## tuned and held-out tasks

@@ -102,6 +102,8 @@ local record Relation
   --- - `mismatch`: no rule relates the two forms. `nominal`: two declarations, the target
   ---   not an interface. `not_listed`: the target is an interface the source's declaration
   ---   neither lists nor has each field of; `field` is the first field it lacks.
+  ---   `mut_as_fixed`: the target declares fixed the field `field`, which a test may narrow, and the record of a literal
+  ---   has it `mut`.
   ---   `declaration_value`: a declaration used as a value, the table of its
   ---   functions, where a value of it is wanted, or the reverse. `variable`: a type variable, below only itself and its bounds.
   --- - `nil`: the source is `nil` and the target admits none. `number_for_integer`: a `number`
@@ -137,6 +139,7 @@ local record Relation
     "invariant_key"
     "invariant_generic"
     "not_listed"
+    "mut_as_fixed"
     "declaration_value"
     "record_as_map"
     "map_as_record"
@@ -1112,10 +1115,33 @@ local function field_pairs(j: Relation.Judge, b: Named, a: Named): {Type}?
   return out
 end
 
+--- Whether a test may show more of a value of `t` than its type says: which member of a union or an enum it is, which
+--- class an interface holds, or that of a fixed field of a record or class, by a path through it.
+local function testable(t: Type, seen: mut {integer: boolean}): boolean
+  if t.tag == "union" or t.tag == "var" then
+    return true
+  elseif not (t.tag == "named") or t.value or seen[t.id] == true then
+    return false
+  end
+  seen[t.id] = true
+  local kind, body = t.decl.kind, t.decl.body
+  if kind == "enum" or kind == "interface" then
+    return true
+  elseif body == nil or not (kind == "record" or kind == "class") then
+    return false
+  end
+  for _, f in ipairs(body.fields) do
+    if testable(f.type, seen) then
+      return true
+    end
+  end
+  return false
+end
+
 --- Whether `a`, a record inferred for a literal of named items ([`Types.inferred_record`]) or a record type in braces
 --- ([`Types.shape`]), is below the record `b`, declared, inferred or in braces, as the literal would be: it has each field of `b` that is not omittable or nilable, and no
 --- field `b` lacks; a field `b` declares `mut` is of exactly its type, since a write through `b` would store one, and
---- another is below its type. Nil where it is, else the refusal naming the first field that differs.
+--- another is below its type, and not `mut` in `a` where a test of it narrows its type. Nil where it is, else the refusal naming the first field that differs.
 local function shaped(j: Relation.Judge, a: Named, b: Named, why: boolean): Relation.Refusal?
   defined(b)
   local abody = assert(a.decl.body, "an inferred record is defined where it is made")
@@ -1153,6 +1179,12 @@ local function shaped(j: Relation.Judge, a: Named, b: Named, why: boolean): Rela
       elseif rel(j, if mine.omittable == true then j.store:optional(mine.type) else mine.type end,
           if s.omittable then j.store:optional(s.type) else s.type end, false) ~= nil then
         return refused(field, true)
+      elseif mine.mut == true and testable(mine.type, {}) then
+        -- A test of the fixed field holds across a call, and a write through the record's own name would undo it.
+        if not why then
+          return j.none
+        end
+        return { code = "mut_as_fixed", path = {}, sub = a, super = b, field = field, has_name = true }
       end
     end
   end
@@ -1885,8 +1917,8 @@ function Variance.of(j: Relation.Judge, decl: Types.Decl): {integer: integer}
       break
     end
   end
-  -- A parameter the body does not use is invariant: an opaque declaration (`Coroutine<Y, R, S>`) or a tag
-  -- (`Tagged<Meters>`) means it by its name alone.
+  -- A parameter the body does not use is invariant: a tag (`Tagged<Meters>`)
+  -- means it by its name alone.
   for i = 1, #body.tparams do
     if current[i] == 0 then
       current[i] = INVARIANT

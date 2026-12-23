@@ -129,6 +129,10 @@ local record Session
     --- Whether `destroy` revokes: false for a signed cookie, which
     --- lives until it expires wherever it was copied.
     revocable: boolean
+    --- Whether what a session holds stays on the server, its token being an
+    --- id: nil for a store that puts it in the cookie, signed or encrypted,
+    --- also where that one can revoke. [`Handle.on_server`] says it.
+    on_server?: boolean
     --- Notes that the session `token` names was used at `now`, from the
     --- client address `from` ("" where none is known), for a store that
     --- keeps when each session was last seen. `data` is the session as the
@@ -207,6 +211,10 @@ local record Session
     take_flashes: function(Handle): {Flash}
     --- Whether the request came without a valid session.
     is_new: function(Handle): boolean
+    --- Whether what the session holds stays on the server
+    --- ([`Store.on_server`]): false for a signed cookie, which the browser
+    --- can read and which has little room.
+    on_server: function(Handle): boolean
     --- The session's id where the store has one (SQLite), else "". It is a
     --- credential: never log it.
     id: function(Handle): string
@@ -483,6 +491,7 @@ local function make_handle(st: State): Session.Handle
       delete_value(st, FLASH)
       return out
     end,
+    on_server = function(_: Session.Handle): boolean return st.opts.store.on_server == true end,
     is_new = function(_: Session.Handle): boolean
       ensure(st)
       return not st.valid

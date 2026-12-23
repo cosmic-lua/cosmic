@@ -20,7 +20,6 @@
 --- field it alone declares ([`Declarations.presence_field`]), as the one whose field the value holds; and `T?` for a
 --- field that may be missing. Anything else (a function, another union of more than one type, a generic, an interface,
 --- a class, a record that holds itself) is refused where the call is, naming the field.
-local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
 local Driver = require("internal.build.driver")
@@ -35,14 +34,7 @@ local record ShapeSpecs
   type Splice = RecordCalls.Splice
 
   --- What [`ShapeSpecs.splices`] found of a source.
-  record Found
-    --- Each call's splice, the last in the source first; none where a call was refused.
-    splices: {Splice}
-    --- What was refused, as the compiler words a refusal (`file:line: ...`); "" where nothing was.
-    refusal: string
-    --- The line of the call refused; 0 where none was.
-    line: integer
-  end
+  type Found = RecordCalls.Found
 
   --- What a compile splices into `source`, the text `module` of `build` was read from: for each
   --- `Shape.record_of("name")` it holds, the call's spec and the node that describes the record, put after the name
@@ -51,9 +43,9 @@ local record ShapeSpecs
   --- module but the few that use it, or that the compiler would refuse anyway.
   ---
   --- Where a call cannot be resolved (a name that is not a string literal, a record the module does not reach, a
-  --- field with no shape), none, and the refusal, as the compiler words one (`file:line: ...`), with the call's line
-  --- ([`ShapeSpecs.Found`]).
-  splices: function(build: Driver.Build, module: string, file: string, source: string): Found
+  --- field with no shape), none, and the refusal ([`ShapeSpecs.Found`]). A text that does not parse has none, but with
+  --- `recovered`, for the calls in what the parser recovers of it.
+  splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): Found
 
   --- `source` with each of `splices` put in, the last first as [`ShapeSpecs.splices`] returns them.
   spliced: function(source: string, splices: {Splice}): string
@@ -174,22 +166,20 @@ local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: strin
       inner = S .. ".build.optional(" .. own .. ", " .. inner .. ")"
       node = optional_node(node)
     end
-    local step = ("%s.build.step(sh_path, %q)"):format(S, field.name)
     checks[#checks + 1] = ("local sh_c%d = %s "):format(k, inner)
-    reads[#reads + 1] = ("local sh_v%d, sh_e%d = sh_c%d.check(%s.build.get(sh_t, %q), %s) %s"):format(
-      k, k, k, S, field.name, step,
-      if nilable or ((field.type.tag == "union") and field.type.nilable) then ("if sh_e%d ~= \"\" then return nil, sh_e%d end"):format(k, k) else
-        ("if sh_v%d == nil then return nil, %s.build.failed(sh_e%d, %s) end"):format(k, S, k, step) end)
+    reads[#reads + 1] = ("local sh_f%d, sh_v%d = sh_c%d.check(%s.build.get(sh_t, %q)) " ..
+      "if not sh_f%d then return false, %s.build.under(sh_v%d, %q) end"):format(
+        k, k, k, S, field.name, k, S, k, field.name)
     names[#names + 1] = ("%q"):format(field.name)
     built[#built + 1] = ("[%q] = sh_v%d"):format(field.name, k)
     nodes[#nodes + 1] = ("[%q] = %s"):format(field.name, node)
   end
   g.holding[decl] = nil
   g.mode = outer
-  local check = ("(function(%s: %s.Mode): %s.Spec<%s> %sreturn { check = function(sh_value: any, sh_path: string): %s?, string " ..
-    "local sh_t, sh_why = %s.build.object(sh_value, sh_path, { %s }, %s) if sh_t == nil then return nil, sh_why end %s " ..
-    "return { %s }, \"\" end } end)"):format(own, S, S, spelled, table.concat(checks), spelled, S,
-      table.concat(names, ", "), own, table.concat(reads, " "), table.concat(built, ", "))
+  local check = ("(function(%s: %s.Mode): %s.Spec<%s> %sreturn { check = function(sh_value: any): (true, %s) | (false, %s.Miss) " ..
+    "local sh_f, sh_t = %s.build.object(sh_value, { %s }, %s) if not sh_f then return false, sh_t end %s " ..
+    "local sh_r: %s = { %s } return true, sh_r end } end)"):format(own, S, S, spelled, table.concat(checks), spelled, S, S,
+      table.concat(names, ", "), own, table.concat(reads, " "), spelled, table.concat(built, ", "))
   return { spec = check, node = ('{ kind = "record", optional = false, fields = { %s } }'):format(table.concat(nodes, ", ")) }, ""
 end
 
@@ -247,11 +237,11 @@ gen_spec = function(g: Gen, t: Type, path: string): Written?, string
       local arms: mut {string} = {}
       local listed: mut {string} = {}
       for _, value in ipairs(values) do
-        arms[#arms + 1] = ('if sh_v == %q then return %q, "" end'):format(value, value)
+        arms[#arms + 1] = ('if sh_v == %q then return true, %q end'):format(value, value)
         listed[#listed + 1] = ("%q"):format(value)
       end
-      return { spec = ("(function(): %s.Spec<%s> return { check = function(sh_v: any, sh_p: string): %s?, string %s " ..
-        "return nil, %s.build.not_one_of(sh_p, sh_v, %s) end } end)()"):format(S, spelled, spelled, table.concat(arms, " "),
+      return { spec = ("(function(): %s.Spec<%s> return { check = function(sh_v: any): (true, %s) | (false, %s.Miss) %s " ..
+        "return false, %s.build.not_one_of(sh_v, %s) end } end)()"):format(S, spelled, spelled, S, table.concat(arms, " "),
           S, table.concat(listed, ", ")),
         node = ('{ kind = "one_of", optional = false, values = { %s } }'):format(table.concat(listed, ", ")) }, ""
     elseif decl.kind == "record" then
@@ -316,36 +306,41 @@ function Unions.gen(g: Gen, t: Types.Union, path: string): Written?, string
     local written, why = gen_spec(g, r, path)
     if written == nil then return nil, why end
     checks[#checks + 1] = ("local sh_c%d = %s "):format(k, written.spec)
-    arms[#arms + 1] = ("if sh_i == %d then return sh_c%d.check(sh_v, sh_p) end "):format(i, k)
+    -- The last arm needs no test: `arm` names one of them.
+    local told = if i < #records then ("if sh_i == %d then return sh_c%d.check(sh_v) end "):format(i, k) else ("return sh_c%d.check(sh_v) "):format(k) end
+    arms[#arms + 1] = told
     nodes[#nodes + 1] = written.node
     names[#names + 1] = ("%q"):format(by[i])
   end
-  local spec = ("(function(): %s.Spec<%s> %sreturn { check = function(sh_v: any, sh_p: string): ((%s)?, string) " ..
-    "local sh_i, sh_why = %s.build.arm(sh_v, sh_p, { %s }) %sreturn nil, sh_why end } end)()"):format(S, whole,
-      table.concat(checks), whole, S, table.concat(names, ", "), table.concat(arms))
+  local spec = ("(function(): %s.Spec<%s> %sreturn { check = function(sh_v: any): (true, %s) | (false, %s.Miss) " ..
+    "local sh_f, sh_i = %s.build.arm(sh_v, { %s }) if not sh_f then return false, sh_i end %send } end)()"):format(S, whole,
+      table.concat(checks), whole, S, S, table.concat(names, ", "), table.concat(arms))
   return { spec = spec, node = ('{ kind = "union", optional = false, arms = { %s }, by = { %s } }'):format(
     table.concat(nodes, ", "), table.concat(names, ", ")) }, ""
 end
 
---- The first use of cosmic.shape's `record_of` that the build does not complete, as a refusal and its line, or "" and 0
+--- What to write for a name the build cannot read, and for one that is no record.
+local QUOTED <const> = "write the name out in the call: `%s.record_of(\"Name\")`"
+local NAMED <const> = "name a record this module declares above the call, or one of a module it requires at its top level"
+
+--- The first use of cosmic.shape's `record_of` that the build does not complete, as a refusal, or nil
 --- ([`RecordCalls.stray_use`] says what is followed). A call that way raises when it runs; the build refuses it where it
 --- stands, unless the first line of the use ends in the comment [`UNRESOLVED_ON_PURPOSE`].
-local function stray_use(chunk: Ast.Chunk, file: string, source: string, shape: string?): string, integer
-  local stray = RecordCalls.stray_use(chunk, source, "cosmic.shape", shape, { record_of = true }, UNRESOLVED_ON_PURPOSE)
+local function stray_use(read: Driver.Outcome, source: string, shape: string?): ShapeSpecs.Found?
+  local stray = RecordCalls.stray_use(read.chunk, source, "cosmic.shape", shape, { record_of = true }, UNRESOLVED_ON_PURPOSE)
   if stray == nil then
-    return "", 0
+    return nil
   end
-  local at = stray.line
-  return ("%s:%d: record_of: read other than as a call written Shape.record_of(\"Name\"), which the build " ..
-    "completes; written so, it has no check and raises when it runs. Bind cosmic.shape at the module's top level and call " ..
-    "Shape.record_of(\"Name\") there; a use that means to fail at run time ends its first line in `%s`"
-  ):format(file, at, UNRESOLVED_ON_PURPOSE), at
+  return RecordCalls.refused(read, stray.node, "record_of: read other than as a call written Shape.record_of(\"Name\"), which " ..
+      "the build completes; written so, it has no check and raises when it runs",
+    "bind cosmic.shape at the module's top level and call Shape.record_of(\"Name\") there; a use that means to fail at run " ..
+      "time ends its first line in `" .. UNRESOLVED_ON_PURPOSE .. "`")
 end
 
-function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, source: string): ShapeSpecs.Found
-  local none: {Splice} = {}
+function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, source: string,
+                            recovered?: boolean): ShapeSpecs.Found
   if not source:find("record_of", 1, true) then
-    return { splices = none, refusal = "", line = 0 }
+    return { splices = {} }
   end
   -- A module that names `record_of` without requiring cosmic.shape at its top level (in a comment, a string, or
   -- another table's field) has nothing to splice: that is seen in its syntax, before lowering it and all it requires.
@@ -357,28 +352,25 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
   if read ~= nil and not read.broken then
     local top = RecordCalls.required(read.chunk)["cosmic.shape"]
     if file:sub(-3) ~= ".md" then
-      local stray, stray_line = stray_use(read.chunk, file, source, top)
-      if stray ~= "" then return { splices = none, refusal = stray, line = stray_line } end
+      local stray = stray_use(read, source, top)
+      if stray ~= nil then return stray end
     end
     if top == nil then
-      return { splices = none, refusal = "", line = 0 }
+      return { splices = {} }
     end
   end
   build:lower({ module })
   local outcome = build:result(module, false)
-  if outcome == nil or outcome.broken then
-    return { splices = none, refusal = "", line = 0 }
+  if outcome == nil or (outcome.broken and recovered ~= true) then
+    return { splices = {} }
   end
   local chunk = outcome.chunk
   local aliases = RecordCalls.required(chunk)
   local shape = aliases["cosmic.shape"]
   if shape == nil then
-    return { splices = none, refusal = "", line = 0 }
+    return { splices = {} }
   end
-  local pattern, pattern_trouble = Match.compile("$S.record_of($N, $$$MORE)")
-  if pattern == nil then
-    return { splices = none, refusal = pattern_trouble, line = 0 }
-  end
+  local pattern = assert(Match.compile("$S.record_of($N, $$$MORE)"))
   local calls: mut {Match.Hit} = {}
   for _, hit in ipairs(Match.find_all(pattern, chunk, chunk)) do
     local on = hit.caps["_S"]
@@ -389,38 +381,38 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
   end
   local splices: mut {Splice} = {}
   for _, hit in ipairs(calls) do
-    local span = Node.span(chunk, hit.node)
-    local where = ("%s:%d: %s.record_of"):format(file, span.y, shape)
+    local where = shape .. ".record_of"
+    --- The refusal of this call for `why`.
+    local function refused(why: string, fix: string): ShapeSpecs.Found
+      return RecordCalls.refused(outcome, hit.node, where .. why, fix)
+    end
     local more = hit.caps["___MORE"]
     -- A call that already has its check and node is left as it is: they are functions and data the checker types.
     if more ~= nil and #more.nodes > 0 then continue end
     local named = assert(hit.caps["_N"], "the pattern captures _N")
     local literal = named.nodes[1]
     if literal == nil or not ((literal.kind == "String")) then
-      return { splices = none, line = span.y,
-        refusal = where .. ": the name must be a string literal, which the build reads" }
+      return refused(": the name must be a string literal, which the build reads", QUOTED:format(shape))
     end
     local name_token = named.first
     local written = Lexer.text(chunk.tokens, name_token)
     local quote = written:sub(1, 1)
     if literal.long or (quote ~= '"' and quote ~= "'") or written:find("\\", 1, true) ~= nil then
-      return { splices = none, line = span.y,
-        refusal = where .. ": the name must be a plain quoted string with no escape in it" }
+      return refused(": the name must be a plain quoted string with no escape in it", QUOTED:format(shape))
     end
     local target, unresolved = RecordCalls.resolve_name(build, outcome, literal.value, Node.base(hit.node).first, aliases)
     if target == nil then
-      return { splices = none, line = span.y,
-        refusal = ("%s(%q): %s"):format(where, literal.value, unresolved) }
+      return refused(("(%q): %s"):format(literal.value, unresolved), NAMED)
     end
     local at = target.type
     if not ((at.tag == "named")) or at.decl.kind ~= "record" then
       local what = "a type, not a record"
       if (at.tag == "named") then
-        what = if at.decl.kind == "enum" then "an enum, which " .. shape .. ".one_of checks" else
+        what = if at.decl.kind == "enum" then "an enum, not a record" else
           "a " .. at.decl.kind .. ", not a record" end
       end
-      return { splices = none, line = span.y,
-        refusal = ("%s(%q): it is %s"):format(where, literal.value, what) }
+      return refused(("(%q): it is %s"):format(literal.value, what),
+        if at.tag == "named" and at.decl.kind == "enum" then "call " .. shape .. ".one_of with its values" else NAMED end)
     end
     local g: Gen = {
       shape = shape, store = build.program.store, judge = build.program.judge, holding = {}, count = 0, mode = "",
@@ -431,8 +423,8 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
     }
     local made, refusal = gen_record(g, at, at.decl, literal.value)
     if made == nil then
-      return { splices = none, line = span.y,
-        refusal = ("%s(%q): %s"):format(where, literal.value, refusal) }
+      return refused(("(%q): %s"):format(literal.value, refusal),
+        "make the record one that has a shape, or check the value by a spec written by hand")
     end
     splices[#splices + 1] = {
       at = Lexer.stop(chunk.tokens, name_token) - 1,
@@ -442,7 +434,7 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
   table.sort(splices, function(a: Splice, b: Splice): boolean
     return a.at > b.at
   end)
-  return { splices = splices, refusal = "", line = 0 }
+  return { splices = splices }
 end
 
 function ShapeSpecs.spliced(source: string, splices: {Splice}): string

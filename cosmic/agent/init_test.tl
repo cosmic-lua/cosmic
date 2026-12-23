@@ -389,6 +389,15 @@ local function test_a_turn_ends_where_its_budget_is_spent()
   ok, why = s:prompt("go")
   assert(not ok and why:find(Agent.BUDGET_SPENT .. ": ", 1, true) == 1 and why:find("of 0 s", 1, true) ~= nil, why)
   assert(#a.sent == 0)
+  -- time: less than none sends none either, and more than an integer holds is no limit.
+  s, a = kept({ text_reply("never") })
+  s.budget = { seconds = -1e300 }
+  ok, why = s:prompt("go")
+  assert(not ok and why:find(Agent.BUDGET_SPENT .. ": ", 1, true) == 1 and #a.sent == 0, why)
+  s, a = kept({ text_reply("one") })
+  s.budget = { seconds = 1e300 }
+  ok, why = s:prompt("go")
+  assert(ok and #a.sent == 1, why)
   -- time: a command that runs past it is ended, and the turn ends with why.
   s, a = kept({ { content = { say_call("t1", "", true) }, stop_reason = "tool_use" }, text_reply("never") })
   s.budget = { seconds = 1 }

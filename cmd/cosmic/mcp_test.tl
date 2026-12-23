@@ -36,8 +36,9 @@ local function test_a_command_line_it_cannot_read_is_refused()
     local ran = run(words)
     assert(ran.code == 2 and ran.out == "" and ran.err:find(says, 1, true) ~= nil, ran.err)
   end
-  refused({}, "name an action")
-  refused({ "list" }, "list is no action")
+  refused({}, "needs a command: call, discover, ")
+  refused({ "tool" }, "no such command: tool; did you mean tools?")
+  refused({ "--timeout", "5", "tools", "--", "x" }, "no such command: --timeout")
   refused({ "call", "--", "x" }, "call takes 1 or 2 words")
   refused({ "tools", "extra", "--", "x" }, "tools takes 0 words after it")
   refused({ "tools" }, "name the server")
@@ -52,9 +53,9 @@ local function test_a_command_line_it_cannot_read_is_refused()
   refused({ "tools", "--url", "https://me:secret@example.com/mcp" }, "--url holds credentials")
   assert(not run({ "tools", "--url", "https://me:secret@example.com/mcp" }).err:find("secret", 1, true))
   local absent = run({ "tools", "--", "no-such-server" })
-  assert(absent.code == 1 and absent.err:find("no program no-such-server to run on the PATH", 1, true) ~= nil, absent.err)
+  assert(absent.code == 5 and absent.err:find("no program no-such-server to run on the PATH", 1, true) ~= nil, absent.err)
   local empty = run({ "tools", "--", "" })
-  assert(empty.code == 1 and empty.out == "" and empty.err ~= "", "an empty name is a server that failed")
+  assert(empty.code == 5 and empty.out == "" and empty.err ~= "", "an empty name is a server that failed")
   assert(verb.program_slot({ "mcp", "tools", "--", "srv", "--", "x" }) == 4)
   assert(verb.program_slot({ "mcp", "tools", "--" }) == nil)
 end
@@ -87,7 +88,7 @@ local function server(): McpServer.Instance
 end
 
 local function test_it_prints_what_a_server_over_http_answers()
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = server():handler{ authorize = McpServer.bearer(TOKEN) },
   }, function(address: Net.Address)
     local url = "http://127.0.0.1:" .. tostring(address.port) .. "/mcp"
@@ -118,26 +119,27 @@ local function test_it_prints_what_a_server_over_http_answers()
     local lists = asked({ "resources" })
     assert(lists.code == 0 and lists.out:find("note://one", 1, true) ~= nil, lists.out)
     local unset = run({ "tools", "--url", url, "--token-env", "MCP_TOKEN" })
-    assert(unset.code == 1 and unset.err:find("is not set", 1, true) ~= nil, unset.err)
+    assert(unset.code == 5 and unset.err:find("is not set", 1, true) ~= nil, unset.err)
     local wrong_token = run({ "tools", "--url", url, "--token-env", "MCP_TOKEN", "--timeout", "20" }, TOKEN .. "x")
-    assert(wrong_token.code == 1 and not wrong_token.err:find(TOKEN, 1, true), "a refused token is not printed")
+    assert(wrong_token.code == 5 and not wrong_token.err:find(TOKEN, 1, true), "a refused token is not printed")
     assert(wrong_token.err:find("401", 1, true) ~= nil and not wrong_token.err:find("--token-env", 1, true),
       wrong_token.err)
     local stranger = run({ "tools", "--url", url, "--timeout", "20" })
-    assert(stranger.code == 1 and stranger.err:find("401", 1, true) ~= nil and
+    assert(stranger.code == 5 and stranger.err:find("401", 1, true) ~= nil and
         stranger.err:find("name that with --token-env", 1, true) ~= nil, stranger.err)
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local _ = Clock
 end
 
 local function test_a_token_goes_over_plain_http_only_to_a_loopback_host()
   local ran = run({ "tools", "--url", "http://192.0.2.1/mcp", "--token-env", "MCP_TOKEN" }, TOKEN)
-  assert(ran.code == 1 and ran.err:find("in the clear", 1, true) ~= nil and not ran.err:find(TOKEN, 1, true), ran.err)
+  assert(ran.code == 5 and ran.err:find("in the clear", 1, true) ~= nil and not ran.err:find(TOKEN, 1, true), ran.err)
   local upper = run({ "tools", "--url", "HTTP://192.0.2.1/mcp", "--token-env", "MCP_TOKEN" }, TOKEN)
-  assert(upper.code == 1 and upper.err:find("in the clear", 1, true) ~= nil, upper.err)
+  assert(upper.code == 5 and upper.err:find("in the clear", 1, true) ~= nil, upper.err)
   local tricked = run({ "tools", "--url", "http://127.0.0.1:1@192.0.2.1/mcp", "--token-env", "MCP_TOKEN" }, TOKEN)
   assert(tricked.code == 2 and tricked.err:find("holds credentials", 1, true) ~= nil, tricked.err)
   local unread = run({ "tools", "--url", "http://127.0.0.1/a b", "--token-env", "MCP_TOKEN" }, TOKEN)
-  assert(unread.code == 1 and unread.err:find("--url", 1, true) ~= nil and not unread.err:find(TOKEN, 1, true),
+  assert(unread.code == 5 and unread.err:find("--url", 1, true) ~= nil and not unread.err:find(TOKEN, 1, true),
     unread.err)
 end

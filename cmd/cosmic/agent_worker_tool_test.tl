@@ -13,6 +13,7 @@ local Tools = require("cosmic.agent.tools")
 local Worker = require("cosmic.agent.worker")
 local sys = require("cosmic.sys")
 local _ = require("internal.build.standalone")
+local AgentWorkerFixture = require("internal.build.agent_worker_fixture")
 --- What `cosmic agent worker` loads, which the store of this module's run must hold: the tests start that verb of
 --- this program. cmd.cosmic.verb_list names every verb's module, so an edit to any of them reruns these tests.
 local type _ = require("cmd.cosmic.agent")
@@ -59,13 +60,7 @@ local function tools_run(name: string, input: {string: Json.Value}, context: Too
   return result
 end
 
---- A set whose worker is `cosmic agent worker` of this program, as the agent starts it. Its first snippet ends in
---- about 60 ms; a child of this module ([`internal.build.test_child`]) took 1.3 s, checking its `-e` chunk and loading the
---- module first.
-local function set_of_worker(): Worker.Set
-  local started = Test.cosmic({ "agent", "worker" }, { env = Test.environment(), timeout_ns = -1 })
-  return Worker.new(started.argv, started.options)
-end
+local set_of_worker = AgentWorkerFixture.set
 
 --- `answer` as JSON text, for an assertion's message.
 local function shown(answer: Worker.Answer): string
@@ -277,6 +272,65 @@ local function test_an_answer_holds_any_bytes_and_a_large_value_and_the_snippet_
   local read = run(w, Fs_take, 10)
   assert(read["ok"] == true and read["value"] == true, shown(read))
   assert(w.started == 1, "one worker answered all")
+  worker_close(w)
+end
+
+--- A stop check that holds the thread past the snippet's time does not cost it an answer that came meanwhile.
+local function test_an_answer_that_came_as_a_stop_check_held_the_thread_is_taken()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  -- The worker is started, in `dir`, so the time of the next snippet is its own.
+  assert(assert(worker_run(w, "return 1\n", { cwd = dir, seconds = 60 }))["value"] == 1)
+  local held = false
+  -- The snippet goes on once the first check holds the thread, which it does until the snippet's time is out and its
+  -- last statement ran, however slow the host.
+  local answer, why = worker_run(w, "local Fs, Clock = require(\"cosmic.fs\"), require(\"cosmic.clock\")\n" ..
+      "while not assert(Fs.status(\"held\")).exists do assert(Clock.sleep(Clock.ms(20))) end\n" ..
+      "assert(Fs.write(\"ran\", \"\"))\nreturn 7\n",
+    { cwd = dir, seconds = 2, stopped = function(): boolean
+      if not held then
+        held = true
+        assert(Fs.write(dir .. "/held", ""))
+        local from = Clock.monotonic_ns()
+        while Clock.monotonic_ns() < from + Clock.seconds(3) or
+            (not assert(Fs.status(dir .. "/ran")).exists and Clock.monotonic_ns() < from + Clock.seconds(20)) do
+          local _, _ = sys.nanosleep(Clock.ms(50))
+        end
+        -- And a while for the answer itself.
+        local _, _ = sys.nanosleep(Clock.seconds(1))
+      end
+      return false
+    end })
+  assert(answer ~= nil and answer["value"] == 7, tostring(why))
+  worker_close(w)
+end
+
+--- A snippet whose call was still served at its time ran past it, though it answers at once when the call ends.
+local function test_a_snippet_whose_call_ends_past_its_time_ran_past_it()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  assert(assert(worker_run(w, "return 1\n", { cwd = dir, seconds = 60 }))["value"] == 1)
+  local serving, asking, held = false, false, false
+  local answer, why = worker_run(w, "local _, _ = pcall(require(\"cosmic.agent.host\").history, \"SELECT 1\")\nreturn 7\n",
+    { cwd = dir, seconds = 2, serve = function(_: string, _: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
+      serving = true
+      while true do
+        asking = true
+        local over = budget.over()
+        asking = false
+        if over or not Clock.sleep(Clock.ms(1)) then break end
+      end
+      return nil, Failure.new("stopped at the time limit")
+    end, stopped = function(): boolean
+      -- One check, not the call's own, holds the thread past the snippet's time, so the call ends in the last look for
+      -- an answer.
+      if serving and not asking and not held then
+        held = true
+        local _, _ = sys.nanosleep(Clock.ms(2500))
+      end
+      return false
+    end })
+  assert(answer == nil and tostring(why):find("ran past 2 seconds", 1, true) ~= nil, tostring(why))
   worker_close(w)
 end
 
@@ -881,7 +935,7 @@ local function test_a_failed_fetch_raises_in_the_snippet()
   local w = set_of_worker()
   local dir = assert(Fs.mkdtemp("agent-worker-"))
   local context: Tools.Context = { cwd = dir, worker = w }
-  local ran = tools_run("run", { code = "local Fetch = require(\"cosmic.fetch\")\nlocal _, none = Fetch.request(\"http://127.0.0.1:1/\", { timeout = 5 })\n" ..
+  local ran = tools_run("run", { code = "local Fetch = require(\"cosmic.fetch\")\nlocal _, none = Fetch.request(\"http://127.0.0.1:1/\", { timeout_ns = 5000000000 })\n" ..
       "print(tostring(none))\n" ..
       "local _, why = Fetch.request(\"file:///etc/passwd\")\nprint(tostring(why))\n" }, context)
   assert(not ran.is_error and ran.text:find("^fetch: http://127.0.0.1:1/: ") ~= nil, ran.text)
@@ -989,8 +1043,7 @@ local function test_a_snippet_edits_a_file_and_a_miss_says_which_edit()
   worker_close(w)
 end
 
---- A write refused beneath what the worker's start named its sandbox holding read-only (a cap in COSMIC_SANDBOX_HELD,
---- [`Sandbox.held`]) says which name holds it and the --grant that reopens it; refused elsewhere, as beneath a source a
+--- A write refused beneath what a request names the worker's sandbox holding read-only says which name holds it and the --grant that reopens it; refused elsewhere, as beneath a source a
 --- grant reopened, it says nothing of a grant.
 local function test_a_refused_write_is_told_as_held_only_where_the_worker_holds_it()
   -- Root writes past a mode, so the refusal below needs another user: CI's runners are one.
@@ -1007,10 +1060,10 @@ local function test_a_refused_write_is_told_as_held_only_where_the_worker_holds_
   -- The mode comes back however the cases end, so the scratch directory can go.
   local ok, trouble = pcall(function()
     for _, case in ipairs({ { held = dir .. "/cosmic", told = true }, { held = dir .. "/build", told = false } }) do
-      local env = Test.environment()
-      env["COSMIC_SANDBOX_HELD"] = "path rwxc " .. dir .. "\ncap r " .. case.held
-      local started = Test.cosmic({ "agent", "worker" }, { env = env, timeout_ns = -1 })
-      local w = Worker.new(started.argv, started.options)
+      local w = set_of_worker()
+      -- Its first request starts it, under no policy, which names nothing held; the mode alone refuses the write.
+      assert(assert(worker_run(w, "return 1\n", { cwd = dir, seconds = 60 }))["ok"] == true)
+      w.read_only = { case.held }
       local answer = assert(worker_run(w, code, { cwd = dir, seconds = 60 }))
       local why = tostring(answer["error"])
       assert(answer["ok"] == false and why:find("host: write: ", 1, true) ~= nil, shown(answer))
@@ -1052,7 +1105,7 @@ local function test_a_snippet_requires_a_module_of_the_working_directory_and_see
       "  if n < 0 then return nil, 1 end\n  return n * 2, 0\nend\nreturn U\n"))
   local held = run(w, "local U = require(\"util\")\nreturn { n = U.twice(1) }\n", nil, dir)
   local said = Json.to_array(held["refused"])!
-  assert(tostring(said[1]):find("^util%.tl:3: U%.twice: a failure's reason is exactly a string") ~= nil, shown(held))
+  assert(tostring(said[1]):find("^util%.tl:3:1: U%.twice: a failure's reason is exactly a string") ~= nil, shown(held))
   worker_close(w)
 end
 
@@ -1127,6 +1180,24 @@ local function test_a_snippet_checks_a_file_it_wrote_without_running_it()
   assert(deep["ok"] ~= true and tostring(deep["error"]):find("util.tl:3:", 1, true) ~= nil, shown(deep))
   local after = run(w, "local U = require(\"util\")\nreturn { n = U.twice(2) }\n", nil, dir)
   assert(after["refused"] ~= nil, shown(after))
+  -- A file whose grammar is refused is told of the modules it does not require in the same answer, each once, and of no
+  -- name that is no module.
+  assert(Fs.write(dir .. "/top.tl", "type Row = {n: integer}\nlocal a = Fs.read(\"a\")\nlocal b = Fs.read(\"b\")\n" ..
+      "local c = Shell.find(\".\")\nreturn { a, b, c, Zork }\n"))
+  local both = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
+  assert(both:find("(bare_declaration)", 1, true) ~= nil, both)
+  assert(both:find("where it means these, add at its top `local Fs = require(\"cosmic.fs\")`, " ..
+      "`local Shell = require(\"cosmic.shell\")`", 1, true) ~= nil, both)
+  assert(both:find("zork", 1, true) == nil, both)
+  -- Where the grammar passes, each name not declared has a line of its own, and nothing is added.
+  assert(Fs.write(dir .. "/top.tl", "return Fs.read(\"a\")\n"))
+  local scoped = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
+  assert(scoped:find("(unknown_variable)", 1, true) ~= nil and scoped:find("where it means these", 1, true) == nil, scoped)
+  -- Nor where the grammar refused is that of a module it requires.
+  assert(Fs.write(dir .. "/util.tl", "type Row = {n: integer}\nreturn {}\n"))
+  assert(Fs.write(dir .. "/top.tl", "local util = require(\"util\")\nreturn { util, Fs.read(\"a\") }\n"))
+  local near = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
+  assert(near:find("util.tl:1:", 1, true) ~= nil and near:find("where it means these", 1, true) == nil, near)
   local gone = run(w, "Host.check(\"none.tl\")\n", nil, dir)
   assert(gone["ok"] ~= true, shown(gone))
   worker_close(w)

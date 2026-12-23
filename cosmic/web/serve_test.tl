@@ -7,6 +7,7 @@ local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
 local Input = require("cosmic.web.input")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Response = require("cosmic.web.response")
 local Server = require("cosmic.http.server")
 local Shape = require("cosmic.shape")
@@ -16,17 +17,9 @@ local Web = require("cosmic.web")
 local sys = require("cosmic.sys")
 local unix_socket = require("internal.build.unix_socket")
 local type Failure = require("cosmic.failure")
+local WebSinkFixture = require("internal.build.web_sink_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" } }
-
---- A sink that keeps its lines.
-local function recording(): Web.Sink, {string}
-  local lines: mut {string} = {}
-  local sink: Web.Sink = { line = function(_self: Web.Sink, text: string)
-    lines[#lines + 1] = text
-  end }
-  return sink, lines
-end
 
 --- A reader of `pieces`, one a read.
 local function pieces_of(pieces: {string}): Stream.Reader
@@ -166,11 +159,11 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
         close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
       }, "text/event-stream")
     end) },
-    lifespan = function(_app: Web.App): Web.Shutdown?, string
+    lifespan = function(_app: Web.App): (Web.Shutdown) | (nil, Failure)
       -- In the server's run: it may wait on Poll.
       assert(Clock.sleep(Clock.ms(1)))
       events[#events + 1] = "lifespan start"
-      return function() events[#events + 1] = "lifespan stop" end, ""
+      return function() events[#events + 1] = "lifespan stop" end
     end,
   }
   app:on_stop(function() events[#events + 1] = "app stop 1" end)
@@ -180,8 +173,8 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
   end)
   app:on_stop(function() events[#events + 1] = "app stop 3" end)
   local started = Clock.monotonic_ns()
-  local sink, lines = recording()
-  app.spec.sink = sink -- checked: field_fixed
+  local recorded = WebSinkFixture.recording()
+  app.spec.sink = recorded.sink -- checked: field_fixed
   local ok, why = Web.serve(app, {
     listeners = { Net.tcp("127.0.0.1", 0) },
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
@@ -199,13 +192,13 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
   assert(Clock.monotonic_ns() - started < Clock.seconds(5), "the stream ended at once, not at the grace")
   assert(table.concat(events, ", ") == "lifespan start, app stop 1, app stop 2, app stop 3, caller stop, " ..
       "stream saw stopping, lifespan stop", table.concat(events, ", "))
-  assert(app:stopping() and #lines == 1 and lines[1]:find("a failing stop function", 1, true) ~= nil, table.concat(lines, "|"))
+  assert(app:stopping() and #recorded.lines == 1 and recorded.lines[1]:find("a failing stop function", 1, true) ~= nil, table.concat(recorded.lines, "|"))
 end
 
 local function test_a_lifespan_that_fails_stops_serve_before_it_listens()
   local listened: boolean = false
-  local app = Web.app{ routes = {}, lifespan = function(_app: Web.App): Web.Shutdown?, string
-    return nil, "no database"
+  local app = Web.app{ routes = {}, lifespan = function(_app: Web.App): (Web.Shutdown) | (nil, Failure)
+    return nil, Failure.new("no database")
   end }
   local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) },
     on_ready = function(_addresses: {Net.Address}, _server: Net.Server) listened = true end })
@@ -213,38 +206,48 @@ local function test_a_lifespan_that_fails_stops_serve_before_it_listens()
 end
 
 local function test_serve_warns_when_debug_meets_a_listener_beyond_the_loopback()
-  local sink, lines = recording()
-  local app = Web.app{ routes = {}, debug = true, sink = sink }
+  local recorded = WebSinkFixture.recording()
+  local app = Web.app{ routes = {}, debug = true, sink = recorded.sink }
   -- Not an address of this host: the bind fails, after the warning.
   local ok, _ = Web.serve(app, { listeners = { Net.tcp("10.255.255.1", 0) } })
   assert(not ok)
-  assert(#lines >= 1 and lines[1]:find("debug is on", 1, true) ~= nil, table.concat(lines, "|"))
+  assert(#recorded.lines >= 1 and recorded.lines[1]:find("debug is on", 1, true) ~= nil, table.concat(recorded.lines, "|"))
   -- A socket file is how a proxy reaches an app: beyond the loopback too.
-  local socket_sink, socket_lines = recording()
-  local socket_app = Web.app{ routes = {}, debug = true, sink = socket_sink }
+  local socket_recorded = WebSinkFixture.recording()
+  local socket_app = Web.app{ routes = {}, debug = true, sink = socket_recorded.sink }
   local _, _ = Web.serve(socket_app, { listeners = { Net.unix("/nonexistent-dir/app.sock") } })
-  assert(#socket_lines >= 1 and socket_lines[1]:find("debug is on", 1, true) ~= nil, table.concat(socket_lines, "|"))
-  local quiet_sink, quiet = recording()
-  local local_app = Web.app{ routes = {}, debug = true, sink = quiet_sink }
+  assert(#socket_recorded.lines >= 1 and socket_recorded.lines[1]:find("debug is on", 1, true) ~= nil, table.concat(socket_recorded.lines, "|"))
+  local quiet_recorded = WebSinkFixture.recording()
+  local local_app = Web.app{ routes = {}, debug = true, sink = quiet_recorded.sink }
   assert(Web.serve(local_app, { listeners = { Net.tcp("127.0.0.1", 0) },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server) server:stop() end }))
-  assert(#quiet == 0)
+  assert(#quiet_recorded.lines == 0)
+end
+
+--- Puts `serve` in the place of [`Server.serve`].
+local function serving_with(serve: function(spec: Server.ServeSpec): (true) | (nil, Failure))
+  Server.serve = serve -- checked: field_fixed
+end
+
+--- Puts `spawn` in the place of [`Poll.spawn`].
+local function spawning_with(spawn: function(fn: function()): Poll.Task)
+  Poll.spawn = spawn -- checked: field_fixed
 end
 
 local function test_serve_gives_the_server_a_grace_of_ten_seconds_unless_told_otherwise()
   local graces: mut {integer} = {}
   local real = Server.serve
-  Server.serve = function(spec: Server.ServeSpec): (true) | (nil, Failure) -- checked: field_fixed
+  serving_with(function(spec: Server.ServeSpec): (true) | (nil, Failure)
     local spec_grace_ns = assert(spec.grace_ns, "expected spec.grace_ns")
     graces[#graces + 1] = spec_grace_ns
     return true
-  end
+  end)
   local ran, err = pcall(function()
     local app = Web.app{ routes = {} }
     assert(Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) } }))
     assert(Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) }, grace_ns = Clock.ms(250) }))
   end)
-  Server.serve = real -- checked: field_fixed
+  serving_with(real)
   assert(ran, tostring(err))
   assert(graces[1] == Clock.seconds(10), "the default grace: " .. tostring(graces[1]))
   assert(graces[2] == Clock.ms(250), "an explicit grace is forwarded")
@@ -302,11 +305,30 @@ local function test_the_loopback_client_refuses_a_chunk_size_that_is_garbage()
   end)
 end
 
+--- A header that would end its line and begin another is refused, not sent as two.
+local function test_the_loopback_client_refuses_a_request_no_client_may_write()
+  Web.with_server(Web.app{ routes = {} }, function(client: Web.LoopbackClient)
+    local ok, why = pcall(function()
+      local _, _ = client:get("/", { headers = { ["x-a"] = "1\r\nx-b: 2" } })
+    end)
+    assert(not ok and tostring(why):find("send a request no client may send with `raw`", 1, true) ~= nil, tostring(why))
+    assert(assert(client:get("/")).status == 404)
+  end)
+end
+
+--- All that `client` sent `peer`, once it can send no more: its connection is closed, so none is still on its way.
+local function all_sent(client: Web.LoopbackClient, peer: Net.Conn): string
+  assert(client.conn:close())
+  peer:set_timeout(Clock.seconds(5))
+  return (assert(Stream.read_all(peer)))
+end
+
 --- A reply the head earns is read before any of the body goes out: a
 --- server that refuses on the head and closes with the body unread resets
 --- the connection, which on BSD drops the reply from the client's buffer.
 --- Here the reply waits before the request is sent, and the server's end
---- finds the head alone.
+--- finds the head alone, also where the client is held up between its write
+--- and its read for as long as makes a read give other tasks a turn.
 local function test_the_loopback_client_writes_no_body_past_a_reply_to_its_head()
   local app = Web.app{ routes = {} }
   Web.with_server(app, function(client: Web.LoopbackClient)
@@ -317,15 +339,21 @@ local function test_the_loopback_client_writes_no_body_past_a_reply_to_its_head(
     client.buf = ""
     local refusal = "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     assert(peer:write(refusal))
-    local reply = assert(client:post("/up", { body = ("x"):rep(256 * 1024), content_type = "text/plain" }))
-    assert(reply.status == 413, tostring(reply.status))
-    peer:set_timeout(0)
-    local got = ""
-    while true do
-      local piece, _ = peer:read()
-      if not piece is string or piece == "" then break end
-      got = got .. piece
-    end
+    -- A loopback may deliver after the write returns.
+    assert(Poll.readable(conn.fd, Clock.seconds(5)))
+    local real = Poll.spawn
+    spawning_with(function(fn: function()): Poll.Task
+      local held = Clock.monotonic_ns() + Clock.ms(3)
+      while Clock.monotonic_ns() < held do
+      end
+      return real(fn)
+    end)
+    local ran, answered = pcall(function(): integer
+      return assert(client:post("/up", { body = ("x"):rep(256 * 1024), content_type = "text/plain" })).status
+    end)
+    spawning_with(real)
+    assert(ran and answered == 413, tostring(answered))
+    local got = all_sent(client, peer)
     local _, head_end = got:find("\r\n\r\n", 1, true)
     assert(head_end ~= nil and head_end == #got, "the client wrote " .. tostring(#got - (head_end or 0)) ..
         " bytes of body past a reply to its head")
@@ -347,16 +375,123 @@ local function test_the_loopback_client_sends_the_whole_body_past_a_reply_that_k
     local size = 256 * 1024
     local reply = assert(client:post("/up", { body = ("x"):rep(size), content_type = "text/plain" }))
     assert(reply.status == 200, tostring(reply.status))
-    peer:set_timeout(0)
-    local got = ""
-    while true do
-      local piece, _ = peer:read()
-      if not piece is string or piece == "" then break end
-      got = got .. piece
-    end
+    local got = all_sent(client, peer)
     local _, head_end = got:find("\r\n\r\n", 1, true)
     assert(head_end ~= nil and #got - head_end == size, "the client wrote " .. tostring(#got - (head_end or 0)) ..
         " bytes of a body of " .. tostring(size))
+  end)
+end
+
+--- Gives `client` a connection to a peer of the test's own, and returns the peer.
+local function lone_peer(client: Web.LoopbackClient): Net.Conn
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local conn = assert(Net.connect(listener.address, { timeout_ns = Clock.seconds(5) }))
+  local peer = assert(listener:accept())
+  client.conn = conn
+  client.buf = ""
+  client:set_timeout(Clock.seconds(5))
+  return peer
+end
+
+--- More than the sockets between a client and a peer that stops reading hold.
+local STUCK_BODY <const> = 32 << 20
+
+--- Takes the head and some of the body of what `client` sends, and then no more, until the client is stuck. Returns
+--- how many bytes it took.
+local function take_until_stuck(client: Web.LoopbackClient, peer: Net.Conn): integer
+  local taken = 0
+  while taken < 1024 do taken = taken + #Test.chunk(peer) end
+  -- A socket still growing its buffer takes no byte for a moment too, so many looks in a row must agree.
+  local full = 0
+  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+  while full < 50 do
+    assert(Clock.monotonic_ns() < deadline, "the client was never stuck")
+    full = if Poll.writable(client.conn.fd, 0) then 0 else full + 1 end
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+  return taken
+end
+
+--- A refusal that comes once the server has stopped taking the body is read while the body still waits to go out:
+--- the client that first sent it all would wait for room, and on BSD lose the reply to the close's reset. A
+--- `100 Continue` before it ends neither the reply nor the sending.
+local function test_the_loopback_client_reads_a_refusal_while_the_body_is_stuck()
+  local app = Web.app{ routes = {} }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    for _, interim in ipairs({ "", "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\n\r\n" }) do
+      local peer <close> = lone_peer(client)
+      if interim ~= "" then assert(peer:write(interim)) end
+      local refusing = Poll.spawn(function()
+        take_until_stuck(client, peer)
+        assert(peer:write("HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+      end)
+      local reply = assert(client:post("/up", { body = ("x"):rep(STUCK_BODY), content_type = "text/plain" }))
+      assert(reply.status == 413, tostring(reply.status))
+      assert(refusing:join())
+    end
+  end)
+end
+
+--- A server that takes a body late and then says nothing fails the request one limit after the body, not two.
+local function test_the_loopback_client_waits_once_for_a_server_silent_after_a_body()
+  local app = Web.app{ routes = {} }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local peer <close> = lone_peer(client)
+    client:set_timeout(Clock.seconds(1))
+    local took_last = 0
+    local taking = Poll.spawn(function()
+      assert(Clock.sleep(Clock.ms(300)))
+      local taken = 0
+      while taken < STUCK_BODY do taken = taken + #Test.chunk(peer) end
+      took_last = Clock.monotonic_ns()
+    end)
+    local reply, why = client:post("/up", { body = ("x"):rep(STUCK_BODY), content_type = "text/plain" })
+    local waited = Clock.monotonic_ns() - took_last
+    assert(reply == nil and why.kind == "timeout", tostring(why))
+    assert(taking:join())
+    assert(waited < Clock.ms(1900), tostring(waited // Clock.ms(1)) .. " ms")
+  end)
+end
+
+--- A reply that keeps the connection is no answer where the server then takes none of the body.
+local function test_the_loopback_client_fails_when_the_body_is_never_taken()
+  local app = Web.app{ routes = {} }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local peer <close> = lone_peer(client)
+    client:set_timeout(Clock.ms(200))
+    assert(peer:write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+    local reply, why = client:post("/up", { body = ("x"):rep(STUCK_BODY), content_type = "text/plain" })
+    assert(reply == nil and why.kind == "timeout", tostring(why))
+  end)
+end
+
+--- A cancelled request sends no more of its body, and leaves no connection on which a next request would be read as
+--- the rest of it.
+local function test_the_loopback_client_stops_sending_when_its_caller_is_cancelled()
+  local app = Web.app{ routes = {} }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local peer <close> = lone_peer(client)
+    -- A reply that keeps the connection, so the request goes on for the body alone.
+    assert(peer:write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+    local why = ""
+    local asking = Poll.spawn(function()
+      local _, failure = client:post("/up", { body = ("x"):rep(STUCK_BODY), content_type = "text/plain" })
+      why = if failure ~= nil then failure.kind else "a reply" end
+    end)
+    local taken = take_until_stuck(client, peer)
+    asking:cancel()
+    assert(asking:join())
+    assert(why == "cancelled", why)
+    local _, closed = client:get("/next")
+    assert(tostring(closed):find("the connection is closed", 1, true) ~= nil,
+      "the connection was left in the middle of a body: " .. tostring(closed))
+    peer:set_timeout(Clock.seconds(5))
+    while true do
+      local piece = peer:read()!
+      if piece == false then break end
+      taken = taken + #piece
+    end
+    assert(taken < STUCK_BODY, "the whole body went out after the cancel")
   end)
 end
 

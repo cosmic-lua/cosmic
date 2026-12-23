@@ -12,6 +12,7 @@ local type raw_socket = require("internal.cosmic.socket")
 
 local raw = require("internal.cosmic.socket")
 local socket_fixture = require("internal.build.socket_fixture")
+local DeepPathFixture = require("internal.build.deep_path_fixture")
 
 --- A TCP socket refused on the worker's own loopback.
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -145,7 +146,7 @@ local function test_an_address_is_read_once(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local path = tmp .. "/s.sock"
   local reads = 0
-  local fickle: metatable<raw_socket.Address> = { -- checked: literal_missing
+  local fickle: metatable<raw_socket.Address> = {
     __index = function(_: raw_socket.Address, key: string): any
       if key == "kind" then return "unix" end -- checked: any_use
       if key ~= "path" then return nil end -- checked: any_use
@@ -160,31 +161,9 @@ local function test_an_address_is_read_once(tmp: string)
   assert(not assert(Fs.status(path)).exists, "the socket file was left")
 end
 
-local DEEP_PART <const> = string.rep("d", 200)
-local DEEP_LEVELS <const> = 24
+local enter_deep = DeepPathFixture.enter
 
---- A directory under `tmp` whose whole path is past any platform's
---- PATH_MAX, made and entered one component at a time, since no call
---- can name it whole.
-local function enter_deep(tmp: string)
-  assert(sys.chdir(tmp))
-  for _ = 1, DEEP_LEVELS do
-    local made, why, errno = sys.mkdir(DEEP_PART)
-    assert(made or errno == sys.EEXIST, why)
-    assert(sys.chdir(DEEP_PART))
-  end
-end
-
---- Removes what [`enter_deep`] made, deepest first, which the harness
---- could not: its own removal names each path whole.
-local function remove_deep(tmp: string)
-  enter_deep(tmp)
-  local _, _ = sys.unlink("s.sock")
-  for _ = 1, DEEP_LEVELS do
-    assert(sys.chdir(".."))
-    assert(sys.rmdir(DEEP_PART))
-  end
-end
+local remove_deep = DeepPathFixture.remove
 
 --- A listener at a path past PATH_MAX -- a name bound from a working
 --- directory that deep -- removes its socket file when closed and when

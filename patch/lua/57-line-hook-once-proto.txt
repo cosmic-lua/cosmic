@@ -1,0 +1,9 @@
+file: src/lobject.h
+note: Coverage has the line hook for each instruction once a window. A function keeps a bit for each instruction the hook has had its turn at, and the window the bits are of (patch/lua/65-line-hook-once-mark.txt sets them).
+--- find
+  int lastlinedefined;  /* debug information  */
+--- replace
+  int lastlinedefined;  /* debug information  */
+  unsigned int hookedwindow;  /* the window the bits of 'hooked' are of */
+  lu_byte *hooked;  /* a bit for each instruction the line hook had, or NULL */
+--- end

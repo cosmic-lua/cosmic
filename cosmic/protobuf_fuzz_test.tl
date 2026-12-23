@@ -3,6 +3,7 @@
 --- what it accepts is written back and read again as the same fields; [`Protobuf.describe`] is as total, and
 --- succeeds where decode does. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
+local type Failure = require("cosmic.failure")
 local Fuzz = require("cosmic.fuzz")
 local Protobuf = require("cosmic.protobuf")
 
@@ -87,6 +88,11 @@ local function fields_differ(got: {Protobuf.Field}, want: {Protobuf.Field}): str
     end
   end
   return ""
+end
+
+--- The words of `why`, or "" where there is none.
+local function said(why: Failure?): string
+  return if why == nil then "" else why.message end
 end
 
 --- "" where a result that may be a failure is a value and no reason, or a reason and no value; or what is wrong
@@ -246,11 +252,11 @@ local function fuzz_decode_is_total_and_what_it_reads_is_written_back(): Fuzz.Ta
     gen = gen_input,
     check = function(input: string): boolean, string
       local message, why = Protobuf.decode(input)
-      local trouble = shape_trouble("decode", message == nil, why)
+      local trouble = shape_trouble("decode", message == nil, said(why))
       if trouble ~= "" then return false, trouble end
       -- The bound on fields refuses exactly the messages past it.
       local few, few_why = Protobuf.decode(input, { max_fields = 3 })
-      trouble = shape_trouble("decode under max_fields", few == nil, few_why)
+      trouble = shape_trouble("decode under max_fields", few == nil, said(few_why))
       if trouble ~= "" then return false, trouble end
       if message == nil then
         if few ~= nil then return false, "refused, and read under a bound" end
@@ -272,14 +278,16 @@ local function fuzz_decode_is_total_and_what_it_reads_is_written_back(): Fuzz.Ta
       -- What was read is written, in no more bytes, and what is written holds the same fields: reading and
       -- writing it again changes no byte.
       local bytes, encode_why = Protobuf.encode(fields)
-      if bytes == nil then return false, "what was read is not written: " .. encode_why end
+      if bytes == nil then
+        return false, "what was read is not written: " .. tostring(encode_why)
+      end
       if #bytes > #input then return false, "written back in more bytes than were read" end
       local again, again_why = Protobuf.decode(bytes)
-      if again == nil then return false, "what was written is not read: " .. again_why end
+      if again == nil then return false, "what was written is not read: " .. tostring(again_why) end
       trouble = fields_differ(again:fields(), fields)
       if trouble ~= "" then return false, "written and read again, " .. trouble end
       local twice, twice_why = Protobuf.encode(again:fields())
-      if twice ~= bytes then return false, "written twice, it differs: " .. twice_why end
+      if twice ~= bytes then return false, "written twice, it differs: " .. said(twice_why) end
       return true, ""
     end,
     requires = { "refused", "read", "past max_fields", "read an embedded message", "refused an embedded message",
@@ -298,7 +306,7 @@ local function fuzz_describe_is_total_and_answers_where_decode_does(): Fuzz.Targ
         local ok, answer, _ = pcall(Protobuf.describe, input, opts)
         if not ok then return false, "describe raised: " .. tostring(answer) end
         local shown, why = Protobuf.describe(input, opts)
-        local trouble = shape_trouble("describe", shown == nil, why)
+        local trouble = shape_trouble("describe", shown == nil, said(why))
         if trouble ~= "" then return false, trouble end
         if (shown == nil) ~= (Protobuf.decode(input, opts) == nil) then
           return false, "describe and decode disagree on whether the bytes are a message"
@@ -331,11 +339,13 @@ local function fuzz_what_a_writer_writes_is_read_as_written(): Fuzz.Target
     gen = gen_message,
     check = function(input: string): boolean, string
       local message, why = Protobuf.decode(input)
-      if message == nil then return false, "what was written is not read: " .. why end
+      if message == nil then return false, "what was written is not read: " .. tostring(why) end
       -- A writer writes each varint in the fewest bytes, as `encode` does, so the fields written back are the
       -- bytes.
       local bytes, encode_why = Protobuf.encode(message:fields())
-      if bytes ~= input then return false, "read and written again, it differs: " .. encode_why end
+      if bytes ~= input then
+        return false, "read and written again, it differs: " .. said(encode_why)
+      end
       local trouble = read_all(message, { left = 400 })
       if trouble ~= "" then return false, trouble end
       return true, ""
@@ -358,13 +368,13 @@ local function fuzz_decode_varint_is_total_and_reads_what_varint_writes(): Fuzz.
     end,
     check = function(input: string): boolean, string
       local read, why = Protobuf.decode_varint(input)
-      local trouble = shape_trouble("decode_varint", read == nil, why)
+      local trouble = shape_trouble("decode_varint", read == nil, said(why))
       if trouble ~= "" then return false, trouble end
       if read == nil then
         Fuzz.label("refused")
         -- With fewer than 10 bytes, the only failure is the bytes ending inside it.
-        if #input < 10 and (why ~= "protobuf: the bytes end inside a varint" or input:find("[\x00-\x7f]") ~= nil) then
-          return false, "refused short bytes that hold a whole varint, or for another reason: " .. why
+        if #input < 10 and (tostring(why) ~= "protobuf: the bytes end inside a varint" or input:find("[\x00-\x7f]") ~= nil) then
+          return false, "refused short bytes that hold a whole varint, or for another reason: " .. tostring(why)
         end
         return true, ""
       end

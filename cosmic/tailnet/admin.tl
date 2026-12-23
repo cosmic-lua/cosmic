@@ -40,7 +40,7 @@ local Url = require("cosmic.url")
 
 local record Admin
   --- What sends a request: [`Http.request`] is one.
-  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
 
   --- Who calls the API, on which tailnet, and how each request goes.
   record Client
@@ -246,7 +246,7 @@ local refuse <const> = Failure.refuser("tailnet.admin")
 
 --- What Tailscale said of a request it refused: its `message`, or the
 --- start of a body that is not JSON.
-local function said(response: Http.Body): string
+local function said(response: Http.Reply): string
   local status = "status " .. tostring(response.status)
   local object = Json.decode_object(response.body)
   if object == nil then
@@ -266,18 +266,6 @@ local function said(response: Http.Body): string
     end
   end
   return status .. ": " .. table.concat(parts, "; ")
-end
-
---- `client.request` with the client's `classical`.
-local function sender(request: Admin.Request?, classical: boolean?): Admin.Request
-  local send: Admin.Request = request or Http.request
-  if classical ~= true then return send end
-  return function(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
-    return send(method, url, {
-      headers = how.headers, timeout_ns = how.timeout_ns, body = how.body, body_length = how.body_length, follow = how.follow,
-      max_bytes = how.max_bytes, classical = true,
-    })
-  end
 end
 
 --- `api` with no trailing slash, or a failure where it is not https
@@ -310,14 +298,14 @@ end
 --- when its status is not 200.
 --- `also` is a status besides 200 the caller reads itself.
 local function exchange(client: Admin.Client, method: string, path: string, call: Call,
-                        also?: integer): (Http.Body) | (nil, Failure)
+                        also?: integer): (Http.Reply) | (nil, Failure)
   local base, unsafe = root(client.api)
   if base == nil then return nil, unsafe end
   return JsonApi.send({
     module = "tailnet.admin", method = method, url = base .. path, label = path, token = client.token, accept = call.accept,
     headers = call.headers, body = call.body, content_type = call.content_type, timeout_ns = client.timeout_ns,
     request = client.request, classical = client.classical, want = { 200, also or 200 },
-    refused = function(what: string, response: Http.Body): Failure
+    refused = function(what: string, response: Http.Reply): Failure
       return Failure.new("tailnet.admin: " .. what .. ": " .. said(response))
     end,
   })
@@ -393,7 +381,7 @@ function Admin.oauth_token(id: string, secret: string, opts: Admin.TokenOptions)
   local base, unsafe = root(opts.api)
   if base == nil then return nil, unsafe end
   local got, trouble = Oauth.post(base .. "/oauth/token", form,
-    { timeout_ns = opts.timeout_ns, request = sender(opts.request, opts.classical) })
+    { timeout_ns = opts.timeout_ns, request = opts.request, classical = opts.classical })
   if got == nil then return refuse(JsonApi.scrub(tostring(trouble), secret)) end
   local tokens, refused = Oauth.tokens(got)
   if tokens == nil then return refuse(JsonApi.scrub(tostring(refused), secret)) end

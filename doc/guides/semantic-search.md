@@ -82,7 +82,7 @@ local function embed_texts(texts: {string}, model: string, key: string): Embedde
   end
   local parsed, mismatch = Shape.into(decoded, REPLY.spec)
   if parsed == nil then
-    return nil, "embeddings: " .. mismatch
+    return nil, "embeddings: " .. tostring(mismatch)
   end
   if #parsed.data ~= #texts then
     return nil, "embeddings: asked for " .. tostring(#texts) .. " vectors, got " .. tostring(#parsed.data)

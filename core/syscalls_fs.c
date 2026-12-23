@@ -39,6 +39,10 @@
 #ifndef SYS_fchmodat2
 #define SYS_fchmodat2 452
 #endif
+/* Likewise RENAME_NOREPLACE. */
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE 1
+#endif
 /* The magic number of /proc's filesystem (linux/magic.h), and the inode
  * of its root (PROC_ROOT_INO). */
 #define COSMIC_PROC_SUPER_MAGIC 0x9fa0
@@ -713,6 +717,8 @@ COSMIC_SYSCALL(write, 4) {
     luaL_argcheck(L, most >= 0, 4, "count is negative");
     if ((lua_Unsigned)most < left) left = (size_t)most;
   }
+  /* The checked core's fault point fails a write as a full disk would. */
+  if (COSMIC_FAULT("write")) return cosmic_fail(L, ENOSPC);
   ssize_t put;
   COSMIC_RETRY(put, write(fd, data + start, left));
   if (put < 0) {
@@ -1018,6 +1024,48 @@ COSMIC_SYSCALL(rename, 2) {
   return cosmic_ok(L);
 }
 
+/* The host's own move that never replaces: 0, or the errno. */
+static int renamed_new (const char *from, const char *to) {
+  /* The checked core's fault point is a file system without it. */
+  if (COSMIC_FAULT("rename_new")) return EINVAL;
+#if defined(__APPLE__)
+  return renamex_np(from, to, RENAME_EXCL) == 0 ? 0 : errno;
+#else
+  return syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) == 0 ? 0 : errno;
+#endif
+}
+
+/* Ends a move done by links, `from` and `to` naming one file: 0 with
+ * `to` alone left, or the errno. Where `from` stays, `to` is taken back,
+ * but only once both are seen to name the file: an NFS server can say
+ * ENOENT of an unlink it did, and then `to` is the file's one name. */
+static int unlinked_old (const char *from, const char *to) {
+  if (unlink(from) == 0) return 0;
+  int number = errno;
+  struct stat old;
+  struct stat made;
+  if (lstat(from, &old) != 0) return errno == ENOENT ? 0 : number;
+  if (lstat(to, &made) == 0 && old.st_dev == made.st_dev && old.st_ino == made.st_ino)
+    (void)unlink(to);
+  return number;
+}
+
+COSMIC_SYSCALL(rename_new, 2) {
+  const char *from = cosmic_path(L, 1);
+  if (from == NULL) return cosmic_fail_effect(L, EINVAL);
+  const char *to = cosmic_path(L, 2);
+  if (to == NULL) return cosmic_fail_effect(L, EINVAL);
+  int number = renamed_new(from, to);
+  if (number == 0) return cosmic_ok(L);
+  /* EINVAL is Linux's answer for a file system without the move (NFS),
+   * ENOTSUP macOS's, ENOSYS that of a kernel without the call. */
+  if (number != EINVAL && number != ENOTSUP && number != ENOSYS)
+    return cosmic_fail_effect(L, number);
+  if (linkat(AT_FDCWD, from, AT_FDCWD, to, 0) != 0) return cosmic_fail_effect(L, errno);
+  number = unlinked_old(from, to);
+  return number == 0 ? cosmic_ok(L) : cosmic_fail_effect(L, number);
+}
+
 /* Opens the directory `path` names, reached with no link anywhere on it,
  * its last part's included, in *found, which the caller closes: 0, or
  * the errno met -- ELOOP for a link, ENOTDIR for a part that is no
@@ -1199,6 +1247,69 @@ COSMIC_SYSCALL(rmdirat, 2) {
   const char *name = cosmic_path(L, 2);
   if (name == NULL || !one_name(name)) return cosmic_fail_effect(L, EINVAL);
   if (unlinkat(dir, name, AT_REMOVEDIR) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
+/* [`cosmic_remove_held`], at the name `at`, which it cuts at its last part. */
+static int remove_held_at (int fd, char *at) {
+  struct stat own, there;
+  if (fstat(fd, &own) != 0) return errno;
+  char *slash = strrchr(at, '/');
+  if (slash == NULL || slash[1] == '\0') return EINVAL;
+  const char *name = slash + 1;
+  *slash = '\0';
+  int above = -1;
+  int number = open_dir_unlinked(slash == at ? "/" : at, &above);
+  if (number != 0) return number;
+  if (fstatat(above, name, &there, AT_SYMLINK_NOFOLLOW) != 0) number = errno;
+  else if (there.st_dev != own.st_dev || there.st_ino != own.st_ino) number = ESTALE;
+  else if (unlinkat(above, name, S_ISDIR(own.st_mode) ? AT_REMOVEDIR : 0) != 0) number = errno;
+  close(above);
+  return number;
+}
+
+/* `path` with the links above its last part resolved, and that part as it
+ * is, a link there being no name of the file. 0, or an errno. */
+static int first_name (const char *path, char out[PATH_MAX]) {
+  char above[PATH_MAX];
+  const char *slash = strrchr(path, '/');
+  const char *name = slash == NULL ? path : slash + 1;
+  int length = slash == NULL ? snprintf(above, sizeof above, ".")
+                             : snprintf(above, sizeof above, "%.*s/", (int)(slash - path), path);
+  if (length < 0 || (size_t)length >= sizeof above) return ENAMETOOLONG;
+  if (realpath(above, out) == NULL) return errno;
+  size_t used = strlen(out);
+  if (used == 1) used = 0;
+  length = snprintf(out + used, PATH_MAX - used, "/%s", name);
+  return length < 0 || (size_t)length >= PATH_MAX - used ? ENAMETOOLONG : 0;
+}
+
+/* Whether `number` is what a name gives that the file has left. */
+static bool moved_away (int number) {
+  return number == ENOENT || number == ESTALE || number == ENOTDIR || number == ELOOP;
+}
+
+int cosmic_remove_held (int fd, const char *path) {
+  char at[PATH_MAX];
+  /* First by `path`: of a file with a second link, the system may give
+   * the other name, which is not this one's to remove. */
+  int number = first_name(path, at);
+  if (number == 0) number = remove_held_at(fd, at);
+  /* One moved between the two steps is sought again, a few times: a
+   * process may move it as often as it likes. */
+  for (int tries = 0; moved_away(number) && tries < 8; tries++) {
+    if (!descriptor_path(fd, at)) break;
+    number = remove_held_at(fd, at);
+  }
+  return number;
+}
+
+COSMIC_SYSCALL(remove_held, 2) {
+  int fd = cosmic_checkfd(L, 1);
+  const char *path = cosmic_path(L, 2);
+  if (path == NULL) return cosmic_fail_effect(L, EINVAL);
+  int number = cosmic_remove_held(fd, path);
+  if (number != 0) return cosmic_fail_effect(L, number);
   return cosmic_ok(L);
 }
 
@@ -1450,6 +1561,72 @@ COSMIC_SYSCALL(readdir, 1) {
   return 1;
 }
 
+COSMIC_SYSCALL(linked_names, 2) {
+  const char *path = cosmic_path(L, 1);
+  if (path == NULL) return cosmic_fail(L, EINVAL);
+  bool skips = !lua_isnoneornil(L, 2);
+  if (skips) luaL_checktype(L, 2, LUA_TTABLE);
+  struct cosmic_guard *guard = cosmic_guard_push(L, release_dir);
+  DIR *dir = opendir(path);
+  if (dir == NULL) return cosmic_fail(L, errno);
+  guard->resource = dir;
+  /* As in `readdir` above. */
+  int fd = dirfd(dir);
+  if (fd < 0) return cosmic_fail(L, errno);
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
+  lua_createtable(L, 0, 3);
+  int found = lua_gettop(L);
+  lua_newtable(L);
+  int dirs = found + 1;
+  lua_newtable(L);
+  int files = found + 2;
+  lua_Integer dir_count = 0, file_count = 0;
+  int untold = 0;
+  for (;;) {
+    errno = 0;
+    struct dirent *entry = readdir(dir);
+    if (entry == NULL) {
+      if (errno != 0) return cosmic_fail(L, errno);
+      break;
+    }
+    if (cosmic_dot_entry(entry->d_name)) continue;
+    if (skips) {
+      lua_pushstring(L, entry->d_name);
+      lua_rawget(L, 2);
+      bool skipped = lua_toboolean(L, -1);
+      lua_pop(L, 1);
+      if (skipped) continue;
+    }
+    unsigned char type = COSMIC_FAULT("readdir_d_type") ? DT_UNKNOWN : entry->d_type;
+    if (type == DT_LNK) continue;
+    struct stat st;
+    if (type != DT_DIR) {
+      if (fstatat(fd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno != ENOENT && untold == 0) untold = errno;
+        continue;
+      }
+      if (S_ISLNK(st.st_mode)) continue;
+      if (S_ISDIR(st.st_mode)) type = DT_DIR;
+    }
+    if (type == DT_DIR) {
+      lua_pushstring(L, entry->d_name);
+      lua_rawseti(L, dirs, ++dir_count);
+    } else if (st.st_nlink > 1) {
+      lua_createtable(L, 0, 4);
+      lua_pushstring(L, entry->d_name);
+      lua_setfield(L, -2, "name");
+      push_field(L, "dev", (lua_Integer)st.st_dev);
+      push_field(L, "ino", (lua_Integer)st.st_ino);
+      push_field(L, "nlink", (lua_Integer)st.st_nlink);
+      lua_rawseti(L, files, ++file_count);
+    }
+  }
+  lua_setfield(L, found, "files");
+  lua_setfield(L, found, "dirs");
+  push_field(L, "untold", untold);
+  return 1;
+}
+
 COSMIC_SYSCALL(getcwd, 0) {
   char room[PATH_MAX];
   if (getcwd(room, sizeof room) == NULL) {
@@ -1576,13 +1753,27 @@ static struct timespec time_or_omit (lua_State *L, int index) {
   return at;
 }
 
-COSMIC_SYSCALL(utimensat, 5) {
-  const char *path = cosmic_path(L, 1);
+/* Arguments 2 to 5 as the access and the modification time, one of which
+ * must be given. */
+static void two_times (lua_State *L, struct timespec times[2]) {
   luaL_argcheck(L, !lua_isnoneornil(L, 2) || !lua_isnoneornil(L, 4), 2,
                 "neither an access nor a modification time");
-  struct timespec times[2];
   times[0] = time_or_omit(L, 2);
   times[1] = time_or_omit(L, 4);
+}
+
+COSMIC_SYSCALL(futimens, 5) {
+  int fd = cosmic_checkfd(L, 1);
+  struct timespec times[2];
+  two_times(L, times);
+  if (futimens(fd, times) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
+COSMIC_SYSCALL(utimensat, 5) {
+  const char *path = cosmic_path(L, 1);
+  struct timespec times[2];
+  two_times(L, times);
   if (path == NULL) return cosmic_fail_effect(L, EINVAL);
   /* Not followed, as the call is not: on Linux /proc/<pid>/fd/<n> is a
    * link, whose own times are the ones set, so this refuses only a name

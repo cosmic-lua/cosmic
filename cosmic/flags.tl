@@ -36,7 +36,9 @@
 --- with what it writes caught, and holds each command to the rules of help.
 
 local Distance = require("internal.cosmic.distance")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local String = require("cosmic.string")
 local source_run = require("internal.cosmic.source_run")
 local type Doc = require("cosmic.doc")
 local type Stream = require("cosmic.stream")
@@ -242,10 +244,10 @@ local record Flags
     --- module. A built program documents a module it carries that any module may require, or one under its own
     --- `cmd/<name>/`, which it carries whether its main requires it or not (a test or an example aside); it carries
     --- another where its main requires it, and documents the module a module it carries names as `pages` by a string
-    --- (`{ pages = "commands" }`, or a local bound to that string and written there), which it carries
-    --- for that, but a test, an example, one under `internal/` and one of another program's `cmd/<name>/`; a field of
-    --- a module it requires that binds it so names it too (`{ pages = Names.pages }`). A name made at run time is not
-    --- known to the build, which carries no module for it.
+    --- (`{ pages = "commands" }`), which it carries for that, but a test, an example, one under `internal/` and one of
+    --- another program's `cmd/<name>/`. The build follows the string through locals, fields and the modules a
+    --- `require` reaches (`{ pages = Names.pages }`), but not through what a function is given or returns, a loop,
+    --- an index that is no written string or a string made of others, for which it carries no module.
     pages?: string
     --- The titles of the sections of the program's help ([`Flags.Command`]'s `group`), in the order to show
     --- them; a title not among them follows, those in order by title. In order by title when nil.
@@ -333,14 +335,6 @@ local function is_required(entry: boolean | Flags.Option): boolean
   return entry.required == true
 end
 
---- `words` joined as a sentence lists them: "a", "a or b", "a, b or c".
-local function either(words: {string}): string
-  if #words <= 1 then
-    return words[1] or ""
-  end
-  return table.concat(words, ", ", 1, #words - 1) .. " or " .. words[#words]
-end
-
 --- What a whole number within `range` is, as a refusal and help say it: "a whole number from 1
 --- to 9", "at least 1", "at most 9", or none.
 local function range_text(range: Flags.Range): string
@@ -366,7 +360,7 @@ local function refusal_of(name: string, entry: Flags.Option, value: string): str
       if choice == value then found = true end
     end
     if not found then
-      return name .. " takes " .. either(choices) .. ", not " .. shown, nil
+      return name .. " takes " .. String.listed(choices, "or") .. ", not " .. shown, nil
     end
   end
   local range = entry.integer
@@ -440,10 +434,15 @@ function Flags.nearest(word: string, names: {string}): {string}
   return out
 end
 
---- What a refusal of `word` ends with when `names` holds any near it
---- ([`Flags.nearest`]): "; did you mean build?", or "; did you mean one of
---- build, built?". "" when none is near.
-local function meant(word: string, names: {string}): string
+--- What a refusal of a mistyped `word` ends with when `names` holds any near
+--- it by [`Flags.nearest`]'s rule: "; did you mean build?", or "; did you
+--- mean one of build, built?". "" when none is near.
+---
+---     Flags.meant("biuld", { "build", "test" })  -- => "; did you mean build?"
+--- @param word string The word given
+--- @param names {string} The names it could have been
+--- @return string The ending, or ""
+function Flags.meant(word: string, names: {string}): string
   local found = Flags.nearest(word, names)
   if #found == 0 then
     return ""
@@ -474,9 +473,10 @@ end
 
 --- [`Flags.parse`], for it and for [`Flags.dispatch`], whose commands take
 --- options no spec names ("--help"): `also` holds those, for a refusal to
---- name beside the spec's when a mistyped option is near one.
+--- name beside the spec's when a mistyped option is near one, and `listed`
+--- is what the refusal of an option that none is near ends with.
 local function read(argv: {string}, from: integer, spec: {string:boolean | Flags.Option},
-                    also: {string}): Flags.Parsed?, string
+                    also: {string}, listed?: string): Flags.Parsed?, string
   local function nameable(name: string): boolean
     return name:sub(1, 1) == "-" and name ~= "-" and name ~= "--" and name:find("=", 2, true) == nil
   end
@@ -531,6 +531,10 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
   end
   for _, name in ipairs(also) do
     known[#known + 1] = name
+  end
+  local function unknown(word: string, shown: string): string
+    local meant = Flags.meant(word, known)
+    return "no such option: " .. shown .. (if meant ~= "" then meant else listed or "" end)
   end
   -- Whether the spec names an option that begins with a digit ("-1"), which then is what such a word is.
   local digits = false
@@ -593,12 +597,15 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
     elseif word == "--" then
       options = false
     elseif word:sub(2, 2) == "-" or named[word] ~= nil or whole(word) then
+      if word:sub(1, 3) == "--=" then
+        return nil, "no such option: " .. word .. "; an option's name goes before the \"=\""
+      end
       local typed, value = word:match("^(%-%-?[^=]+)=(.*)$")
       if typed == nil then typed = word end
       local name = named[typed] or typed
       local entry = spec[name]
       if entry == nil then
-        return nil, "no such option: " .. name .. meant(name, known)
+        return nil, unknown(name, name)
       elseif entry is Flags.Option and entry.moved ~= nil then
         return nil, "no such option: " .. typed .. "; " .. entry.moved
       elseif takes_value(entry) then
@@ -612,7 +619,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
         flag(name)
       end
     elseif named[word:sub(1, 2)] == nil then
-      return nil, "no such option: " .. word .. meant(word, known)
+      return nil, unknown(word, word)
     else
       local at = 2
       while at <= #word do
@@ -623,9 +630,9 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
         if letter == "=" then
           return nil, "-" .. word:sub(at - 1, at - 1) .. " takes no value"
         elseif not letter:match("^%w$") then
-          return nil, "no such option: " .. word .. meant(word, known)
+          return nil, unknown(word, word)
         elseif entry == nil then
-          return nil, "no such option: " .. typed .. " in " .. word .. meant(word, known)
+          return nil, unknown(word, typed .. " in " .. word)
         elseif entry is Flags.Option and entry.moved ~= nil then
           return nil, "no such option: " .. typed .. "; " .. entry.moved
         elseif takes_value(entry) then
@@ -960,7 +967,7 @@ local function option_rows(spec: {string:boolean | Flags.Option}): {Row}
     local about = if entry is Flags.Option then entry.about else nil end
     local notes: mut {string} = {}
     if entry is Flags.Option then
-      if entry.choices ~= nil then notes[#notes + 1] = either(entry.choices) end
+      if entry.choices ~= nil then notes[#notes + 1] = String.listed(entry.choices, "or") end
       local range = entry.integer
       if range ~= nil then notes[#notes + 1] = range_text(range) end
       if entry.default ~= nil then notes[#notes + 1] = "default: " .. entry.default end
@@ -1435,6 +1442,20 @@ local function documentation(program: string, commands: {string:Flags.Command},
   return view, ""
 end
 
+--- Whether the usage line `usage` leaves out an option of `spec`, one that is gone aside.
+local function unshown(spec: {string:boolean | Flags.Option}, usage: string): boolean
+  local named: mut {string:boolean} = {}
+  for word in usage:gmatch("%-[%w-]+") do
+    named[word] = true
+  end
+  for name, entry in pairs(spec) do
+    if named[name] ~= true and not (entry is Flags.Option and entry.moved ~= nil) then
+      return true
+    end
+  end
+  return false
+end
+
 --- The help of the command `name`: what [`Flags.help`] writes of it, then the doc comment of its field of the
 --- pages record, where `documented` names one and the field has a comment.
 local function command_help(program: string, name: string, commands: {string:Flags.Command},
@@ -1548,7 +1569,9 @@ end
 --- command's spec refuses, or a command with no `run`. For a line the
 --- spec refuses, `why` holds the command's name, the refusal and its usage
 --- line -- "build: --jobs is required; usage: prog build [options] <file>"
---- -- so a program that prints `why` shows how to type the line. Only the
+--- -- so a program that prints `why` shows how to type the line. An option
+--- it does not know and has none near, where the usage line says
+--- `[options]`, is refused with the help that lists them. Only the
 --- first line of a multi-line `usage` is shown. Empty
 --- `commands` raises, as does a command whose `see` names itself or no
 --- command of `commands` ("help" is one, held or not) or topic of
@@ -1762,7 +1785,7 @@ function Flags.dispatch(argv: {string}, from: integer,
         held[#held + 1] = other
       end
       local what = if next(topics) ~= nil then "no such command or topic: " else "no such command: " end
-      return nil, what .. asked .. meant(asked, held)
+      return nil, what .. asked .. Flags.meant(asked, held)
     end
     local asked_help, asked_trouble = command_help(program, asked, commands, documented)
     if asked_help == nil then
@@ -1827,7 +1850,7 @@ function Flags.dispatch(argv: {string}, from: integer,
       local typed = other.typed or held
       if typed ~= "" and other.hidden ~= true then known[#known + 1] = typed end
     end
-    return nil, "no such command: " .. name .. meant(name, known)
+    return nil, "no such command: " .. name .. Flags.meant(name, known)
   end
   -- The words the command keeps are not its spec's to read.
   local own = argv
@@ -1865,9 +1888,15 @@ function Flags.dispatch(argv: {string}, from: integer,
     end
     return { code = 0, help = help }, ""
   end
-  local parsed, why = read(own, first, spec, { "--help" })
+  local usage_line = Flags.usage(command, called(program, name, command))
+  -- A program's own `help` command says what it likes of a command typed by no word.
+  local helped = command.typed ~= "" or commands["help"] == nil
+  -- `--help` after the program's name asks about the program, so a command typed by no word is asked about by name.
+  local asks = if command.typed == "" then program .. " help " .. name else called(program, name, command) .. " --help" end
+  local listed = if spec["--help"] == nil and helped and unshown(spec, usage_line) then
+    "; `" .. asks .. "` lists the options" else "" end
+  local parsed, why = read(own, first, spec, { "--help" }, listed)
   if parsed == nil then
-    local usage_line = Flags.usage(command, called(program, name, command))
     -- A command typed by no word is not named in its refusal: the line never said it.
     local label = if command.typed == "" then "" else name .. ": " end
     return nil, label .. why .. "; " .. usage_line
@@ -2006,16 +2035,12 @@ end
 ---     local reader, why = Flags.reader(parsed.words[1] or "-")
 --- @param path string The file, or "-"
 --- @return Stream.Reader | nil The bytes, to read
---- @return string Why there is none, naming the file
-function Flags.reader(path: string): (Stream.Reader) | (nil, string)
+--- @return Failure Why there is none, naming the file
+function Flags.reader(path: string): (Stream.Reader) | (nil, Failure)
   local streams = require("cosmic.stream")
-  if path ~= "-" then
-    local reader, failure = streams.open(path)
-    if reader == nil then return nil, tostring(failure) end
-    return reader
-  end
+  if path ~= "-" then return streams.open(path) end
   if require("cosmic.proc").is_tty(Fs.stdin) then
-    return nil, "standard input is a terminal; pipe the input in, or name a file"
+    return nil, Failure.new("standard input is a terminal; pipe the input in, or name a file")
   end
   return streams.from_fd(Fs.stdin)
 end
@@ -2028,37 +2053,35 @@ end
 ---     -- cosmic tool --key - < key.pem: the key from standard input
 --- @param path string The file, or "-"
 --- @return string | nil The bytes
---- @return string Why there are none
-function Flags.read(path: string): (string) | (nil, string)
-  if path ~= "-" then
-    local text, failure = Fs.read(path)
-    if text == nil then return nil, tostring(failure) end
-    return text
-  end
+--- @return Failure Why there are none
+function Flags.read(path: string): (string) | (nil, Failure)
+  if path ~= "-" then return Fs.read(path) end
   local reader, why = Flags.reader(path)
   if reader == nil then return nil, why end
   local text, trouble = require("cosmic.stream").read_all(reader)
-  if text == nil then return nil, "standard input: " .. tostring(trouble) end
+  if text == nil then return nil, Failure.within(trouble, "standard input") end
   return text
 end
 
 --- Writes `data` whole to the file `path` names, through [`Fs.write_output`] (a new file is renamed into
 --- place once complete, standard output or a device is written in place), or to standard output for
---- "-". False and why, naming the file, when the bytes did not all go.
+--- "-". Nil and why, naming the file, when the bytes did not all go.
 --- @param path string The file, or "-"
 --- @param data string The bytes
---- @param mode integer | nil A new file's mode, as [`Fs.write_output`] takes it
---- @return boolean Whether they all went
---- @return string Why not, or "" when they did
-function Flags.write(path: string, data: string, mode?: integer): boolean, string
-  if path == "-" then
-    local wrote, why = Fs.put(Fs.stdout, data)
-    if not wrote then return false, "standard output: " .. tostring(why) end
-    return true, ""
-  end
-  local wrote, failure = Fs.write_output(path, data, mode)
-  if not wrote then return false, tostring(failure) end
-  return true, ""
+--- @param mode integer | nil The file's mode, as [`Fs.write_output`] takes it: nil keeps a replaced file's, less the umask
+--- @return true | nil True when they all went
+--- @return Failure Why they did not
+function Flags.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
+  if path ~= "-" then return Fs.write_output(path, data, mode) end
+  local wrote, why = Fs.put(Fs.stdout, data)
+  if not wrote then return nil, Failure.within(why, "standard output") end
+  return true
+end
+
+--- `why` said of standard input, before the path it names: the path is the spool's, which no caller gave.
+local function unspooled(why: Failure): Failure
+  local words = "standard input: " .. tostring(why)
+  return if why.errno ~= 0 then Failure.system(why.errno, nil, words) else Failure.new(words) end
 end
 
 --- `bytes`, standard input's (read with [`Flags.read`]`("-")`), kept in a new file named `name` in a
@@ -2074,15 +2097,15 @@ end
 --- @param name string The file's name, which a message that names the file shows
 --- @param mode integer | nil The file's mode, as [`Fs.write`] takes it (0755 for an executable)
 --- @return Flags.Spool | nil The file, or nil when it could not be written
---- @return string Why not, when there is no file
-function Flags.spool(bytes: string, name: string, mode?: integer): (Flags.Spool) | (nil, string)
+--- @return Failure Why not, when there is no file
+function Flags.spool(bytes: string, name: string, mode?: integer): (Flags.Spool) | (nil, Failure)
   local dir, dir_why = Fs.mkdtemp("cosmic-stdin-")
-  if dir == nil then return nil, "standard input: " .. tostring(dir_why) end
+  if dir == nil then return nil, unspooled(dir_why) end
   local path = dir .. "/" .. name
   local wrote, why = Fs.write(path, bytes, mode)
   if not wrote then
     local _, _ = Fs.remove_tree(dir)
-    return nil, "standard input: " .. tostring(why)
+    return nil, unspooled(why)
   end
   return { path = path, dir = dir }
 end
@@ -2102,7 +2125,7 @@ function Flags.one_stdin(values: {string:string}, names: {string}): string
   end
   if #named < 2 then return "" end
   table.sort(named)
-  local listed = table.concat(named, ", ", 1, #named - 1) .. " and " .. assert(named[#named], "two at least")
+  local listed = String.listed(named)
   if #named == 2 then
     return listed .. " both read standard input, which is read once; give one of them a file"
   end

@@ -20,8 +20,9 @@
 ---
 --- A compile starts the pinned zig itself where it is installed
 --- (`compiler`), and [`bin/zig`], which fetches it, where it is not.
---- Each compiler starts under internal.build.confine's `declaring`, given what it
---- runs from and what it compiles, plus the system's paths:
+--- In a test nothing else holds, each compiler starts under a policy
+--- ([`compiler_policy`]), given what it runs from and what it compiles,
+--- plus the system's programs:
 ---
 --- - only where [`bin/zig`] runs the compile, the scripts and pins that
 ---   name the one zig it runs, and the bootstrap cosmic that runs
@@ -46,9 +47,12 @@
 
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
+local Sandbox = require("cosmic.sandbox")
 local String = require("cosmic.string")
+local sys = require("cosmic.sys")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local confine = require("internal.build.confine")
 local layout = require("internal.build.c.layout")
@@ -60,7 +64,9 @@ local plural = require("internal.build.plural")
 local Clock = require("cosmic.clock")
 local Sqlite = require("cosmic.sqlite")
 local check_memo = require("internal.build.check_memo")
+local MemoFan = require("internal.build.memo_fan")
 local inputs = require("internal.build.c.inputs")
+local type landed_base = require("internal.build.landed_base")
 
 local record c
   --- What checking one file came to: its findings, or why it could not
@@ -81,19 +87,21 @@ local record c
     defines: {string}
     --- The macros whose appearance in a file's tree lets it differ from the first variant's.
     tells: {string}
+    --- Those for which the analyzer reads the file under this variant too, none where it never does.
+    analyzed: {string}
   end
 
   --- One compile: the file, by index, and the variant, by index.
   record Job
     file: integer
     variant: integer
-    --- Whether the job runs clang's static analyzer over the file (under the first variant), not a dump of its tree.
+    --- Whether the job runs clang's static analyzer over the file, not a dump of its tree.
     analyze?: boolean
   end
 
   mut variants: {c.Variant}
   mut own_warnings: {string}
-  mut analyzed: {string}
+  analyzed: function(path: string): boolean
 end
 
 --- How many compilers run at once: one for each processor this process may run on, up to 8. A dump is CPU-bound, so
@@ -101,8 +109,15 @@ end
 --- each dump it captures until it is read. Eight at once on two processors held about 800 MB.
 local parallel <const> = math.min(8, Proc.cpu_count())
 
---- How much of a dump is kept: core/vector.c's is 19 MB, more than Child's default of 16 MiB (core/http.c's was 41 MB
---- before its dump left out curl's type-checking macros, see [`command`]), and a dump that lost its beginning would be
+--- The fewest dumps a copy of this process is made for ([`MemoFan.fan`]): each takes a tenth of a second or more.
+local least_dumps <const> = 4
+
+--- How long a compile is waited for in a run of dumps alone, and in one that also runs the analyzer, which takes far
+--- longer over a large file.
+local dump_seconds <const> = 120
+local analysis_seconds <const> = 600
+
+--- How much of a dump is kept: core/vector.c's is 19 MB, more than Child's default of 16 MiB, and a dump that lost its beginning would be
 --- checked only from where it resumes.
 local dump_limit <const> = 256 * 1024 * 1024
 
@@ -114,7 +129,7 @@ local function include_dirs(root: string, cwd: string): {string}
   local out: mut {string} = {}
   for _, dir in ipairs({
       "core", "vendor/lua/src", "vendor/sqlite", "vendor/miniz",
-      "vendor/aws-lc/include", "vendor/aws-lc", "vendor/bzip2", "vendor/xz/src/liblzma/api", "vendor/cares/include", "vendor/curl/include",
+      "vendor/aws-lc/include", "vendor/aws-lc", "vendor/bzip2", "vendor/xz/src/liblzma/api", "vendor/cares/include",
       "vendor/yyjson/src", "vendor/zstd/lib", "vendor/expat/lib",
       "vendor/nanopb", "vendor/sha1dc", "vendor/mimalloc/include",
   }) do
@@ -130,6 +145,12 @@ local target_tells <const>: {string} = {
   "__APPLE__", "__MACH__", "__linux__", "__aarch64__", "__arm64__", "__x86_64__",
   "__amd64__", "__NR_", "COSMIC_TARGET",
 }
+--- The macros that tell a target of another system, or of another architecture, from the first: the analyzer, which
+--- takes seconds over a large file, reads a file for such a target only where its text names one. They do not tell a
+--- branch on a macro of a system header alone (`MSG_NOSIGNAL`).
+local system_tells <const>: {string} = { "__APPLE__", "__MACH__", "__linux__" }
+local machine_tells <const>: {string} = { "__aarch64__", "__arm64__", "__x86_64__", "__amd64__" }
+
 local checked_tells <const>: {string} = {
   "COSMIC_CHECKED", "COSMIC_CONFIGURATION", "LUAI_ASSERT", "LUA_USE_APICHECK",
 }
@@ -154,36 +175,33 @@ c.variants = {
   { name = "x86_64-linux-musl", target = "x86_64-linux-musl", defines = {
     "-DCOSMIC_TARGET_ID=1", "-DCOSMIC_TARGET_NAME=\"x86_64-linux-musl\"",
     "-DCOSMIC_CONFIGURATION_ID=1", "-DCOSMIC_CONFIGURATION_NAME=\"release\"" },
-    tells = target_tells },
+    tells = target_tells, analyzed = {} },
   { name = "aarch64-linux-musl", target = "aarch64-linux-musl", defines = {
     "-DCOSMIC_TARGET_ID=2", "-DCOSMIC_TARGET_NAME=\"aarch64-linux-musl\"",
     "-DCOSMIC_CONFIGURATION_ID=1", "-DCOSMIC_CONFIGURATION_NAME=\"release\"" },
-    tells = target_tells },
+    tells = target_tells, analyzed = machine_tells },
   { name = "aarch64-macos", target = "aarch64-macos", defines = {
     "-DCOSMIC_TARGET_ID=3", "-DCOSMIC_TARGET_NAME=\"aarch64-macos\"",
     "-DCOSMIC_CONFIGURATION_ID=1", "-DCOSMIC_CONFIGURATION_NAME=\"release\"" },
-    tells = target_tells },
-  { name = "x86_64-linux-musl checked", target = "x86_64-linux-musl", defines = checked_defines, tells = checked_tells },
+    tells = target_tells, analyzed = system_tells },
+  { name = "x86_64-linux-musl checked", target = "x86_64-linux-musl", defines = checked_defines, tells = checked_tells,
+    analyzed = {} },
 }
 
 --- The warnings the core's own C builds under, as errors (build.zig's `own_warnings`, which internal/build/c/variants_test.tl
---- holds this to): the analyzer runs under them, as `bin/zig build analyze` does.
+--- holds this to): the analyzer and the dumps of [`c.check`]'s `warned` run under them.
 c.own_warnings = {
   "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion", "-Wsign-conversion", "-Wundef", "-Wwrite-strings",
   "-Wmissing-prototypes", "-Wstrict-prototypes", "-Wimplicit-fallthrough", "-Wvla", "-Wmissing-noreturn",
 }
 
---- The files under `core/` that build.zig's `analyze` runs clang's static analyzer over (its `core_sources` and the
---- extras it names), written out here as the variants are; internal/build/c/variants_test.tl holds them to build.zig.
-c.analyzed = {
-  "assertions.c", "bigint.c", "boot.c", "cache_owner.c", "cipher.c", "coverage.c", "compress.c", "crypto.c", "csv.c",
-  "environment.c", "errnos.c", "executable.c", "hash.c", "html.c", "http.c", "json.c", "xml.c", "namespace_calls.c",
-  "sign.c", "protobuf.c", "regex.c", "socket.c", "sqlite.c", "store.c", "strnlen.c", "surface.c", "sandbox_root.c", "sandbox_rules.c", "spawn.c", "syscalls.c", "syscalls_fs.c", "text.c",
-  "tls.c", "trust.c", "vector.c", "vfs.c", "main.c", "portable.c", "profile.c", "hook.c", "promises.c", "rand.c", "read.c", "startup.c",
-  "entry.c", "startup_hook.c", "testing.c", "testing_checked.c", "unzstd.c",
-}
+--- Whether `path`, relative to the root, is a file `cosmic check` runs clang's static analyzer over: the core's own C, not
+--- its tests or the vendored libraries, whose findings are theirs. Nothing else runs it: no build does.
+function c.analyzed(path: string): boolean
+  return path:match("^core/[^/]+%.c$") ~= nil and not String.ends_with(path, "_test.c")
+end
 
---- The defines build.zig's `analyze` gives the analyzer in place of a target's (`addSyntaxFlags`).
+--- The defines the analyzer is given in place of a target's.
 local analyze_defines <const>: {string} = {
   "-DCOSMIC_TARGET_ID=1", "-DCOSMIC_TARGET_NAME=\"analyze\"",
   "-DCOSMIC_CONFIGURATION_ID=1", "-DCOSMIC_CONFIGURATION_NAME=\"analyze\"",
@@ -191,7 +209,7 @@ local analyze_defines <const>: {string} = {
 
 --- The compiler's command line for `file` under `variant`, `zig` the
 --- program that runs it ([`compiler`]): a dump of its syntax tree, or with `analyze` a run of clang's static analyzer
---- whose every finding is an error, with the flags build.zig's `analyze` gives it, its report written to `report`
+--- whose every finding is an error, with the core's own warnings, its report written to `report`
 --- (`/dev/null` in the command line a memo's key is made of, the same from run to run).
 local function command(root: string, zig: string, file: string, cwd: string, variant: c.Variant, analyze?: boolean,
                        report?: string, warned?: boolean): {string}
@@ -202,11 +220,7 @@ local function command(root: string, zig: string, file: string, cwd: string, var
       out[#out + 1] = word
     end
   else
-    -- CURL_DISABLE_TYPECHECK: curl's type-checking macros wrap each curl_easy_setopt and curl_easy_getinfo in a
-    -- statement expression that tests the value against every option's type. They only warn, and only in a build;
-    -- in a dump they made core/http.c's tree 41 MB of text and 120 MB once read, against 4 MB and 5 MB without them.
-    -- What the rules read of the file is the same, but for the references to curl's own warning functions.
-    for _, word in ipairs({ "-E", "-o", "/dev/null", "-Xclang", "-ast-dump", "-DCURL_DISABLE_TYPECHECK" }) do
+    for _, word in ipairs({ "-E", "-o", "/dev/null", "-Xclang", "-ast-dump" }) do
       out[#out + 1] = word
     end
   end
@@ -272,10 +286,45 @@ local function standalone_compiles(variables: {string:string}): string?
   return dir
 end
 
+--- What the compilers a test starts are held to where nothing holds the
+--- test itself ([`confine.unheld_test`]): `reads` to read and run, `writes`
+--- and the test's own directories to change, beside the system's programs;
+--- `env`, their environment; and no network. Nil where they are started
+--- as they are: no test runs (`cosmic check`), a sandboxed worker holds them
+--- with itself, or this host lacks what a policy needs (Landlock, user
+--- namespaces, a /proc of its own, and a root caller's right to map another
+--- user). internal/build/c/rules_test.tl skips where one ran so, naming
+--- `nest`, which fails the run of a CI leg that promises it. A policy the host refuses for
+--- anything else (root without CAP_SYS_ADMIN) fails the compile.
+-- TODO: hold the compilers of `cosmic check` too, which run on every
+-- machine that checks the tree, once their start's cost is measured.
+local function compiler_policy(reads: {string}, writes: {string}, env: {string:string}): Sandbox.Policy?
+  local own = confine.unheld_test()
+  if own == nil then return nil end
+  -- Landlock first: the probe of user namespaces raises on a system that is not Linux.
+  local abi, _ = confine.landlock_abi()
+  if abi == nil then return nil end
+  local userns, _ = confine.userns_available()
+  if not userns or not confine.own_proc_given() or (sys.getuid() == 0 and not confine.may_map_ids()) then
+    return nil
+  end
+  local grants: mut {Sandbox.Grant} = { { profile = "system" }, { profile = "programs" }, { calls = "fork" } }
+  local function give(paths: {string}, letters: string)
+    for _, path in ipairs(paths) do
+      local there, _ = Fs.stat(path)
+      if there ~= nil then grants[#grants + 1] = { path = path, letters = letters } end
+    end
+  end
+  give(reads, "rx")
+  give(writes, "rwxc")
+  give(own, "rwxc")
+  return { grants = grants, isolate = { "file" }, setup = { set_env = env, tmp = true } }
+end
+
 --- The bootstrap cosmic whose sha256 is `digest` (the pin's third line), where `variables` caches it
 --- ([`bin/cosmic-bootstrap`]'s `cosmic-<sha256>`), fetched first where it is not cached yet (a cleared cache, a new
---- pin): a confined compiler, given the cache to read and no network, could not fetch it, and every check would fail
---- with the fetch's error. The fetch is bin/cosmic-bootstrap's own (`--raw-path`), run unconfined with `variables`;
+--- pin): a held compiler ([`compiler_policy`]), given the cache to read and no network, could not fetch it, and every check would fail
+--- with the fetch's error. The fetch is bin/cosmic-bootstrap's own (`--raw-path`), run unheld with `variables`;
 --- bin/cosmic has run it already wherever it started the check, so this is a run that did not. Returns its path, or nil
 --- and why where it is not there after: where the script could not start (a test's sandbox that is not given it, or
 --- the `sh` it runs on), why names the script and the start's error, not a fetch that never ran.
@@ -566,9 +615,13 @@ end
 --- What the memo keeps of a run the analyzer passed: a run that found something is run again, so it says so again.
 local analyzed_clean <const> = "analyzed 1"
 
---- What a run of the analyzer over `file` came to: a finding for each warning it reports (every one fails, as
+--- What the memo keeps of a tree whose every file passed where main's checks ran ([`internal.build.landed`]), under the
+--- keys of all its dumps: that they pass, and nothing of what each defines and refers to.
+local landed_clean <const> = "landed 1"
+
+--- What a run of the analyzer over `file` under `variant` came to: a finding for each warning it reports (every one fails, as
 --- `-analyzer-werror` and `-Werror` make it), or, where clang failed and named no line, why.
-local function analysis(file: string, result: Child.Result?, trouble: string): c.Outcome
+local function analysis(file: string, variant: string, result: Child.Result?, trouble: string): c.Outcome
   if result == nil then return { file = file, trouble = trouble } end
   if result.ok then return { file = file, findings = {} } end
   local err = tostring(result.stderr or "")
@@ -577,7 +630,7 @@ local function analysis(file: string, result: Child.Result?, trouble: string): c
     local at, row, kind, message = line:match("^(.-):(%d+):%d+: ([%a ]+): (.*)$")
     if at ~= nil and row ~= nil and message ~= nil and (kind == "warning" or kind == "error" or kind == "fatal error") then
       findings[#findings + 1] = { file = at, line = math.tointeger(row) or 0, rule = "analyzer", within = "the file",
-        message = message, variants = { assert(c.variants[1]).name } }
+        message = message, variants = { variant } }
     end
   end
   if #findings == 0 then
@@ -614,12 +667,26 @@ local function held_in<K is Key, V>(map: {K: V}, key: K): V
   return (must(map[key], "the key was set before it is read"))
 end
 
---- Whether the tree of `file` (a path relative to `cwd`) can differ under
---- `variant` from the first's: its text, or that of a header of the tree it
---- includes, names one of the variant's `tells`. A header is found as the compiler finds one of the
+--- Sorts `jobs`, whose files `path` names, by the size of the file, largest first: a run of the analyzer takes longer
+--- over a larger file, and one of the longest started last would run on alone.
+local function longest_first(jobs: mut {integer}, path: function(integer): string)
+  local sizes: mut {integer: integer} = {}
+  for _, job in ipairs(jobs) do
+    local status, _ = Fs.stat(path(job))
+    sizes[job] = if status ~= nil then status.size else 0 end
+  end
+  table.sort(jobs, function(a: integer, b: integer): boolean
+    local size_a, size_b = held_in(sizes, a), held_in(sizes, b)
+    if size_a ~= size_b then return size_a > size_b end
+    return a < b
+  end)
+end
+
+--- Whether the text of `file` (a path relative to `cwd`), or that of a header of the tree it
+--- includes, names one of `tells`: whether its tree can differ under a variant with those from the first's. A header is found as the compiler finds one of the
 --- tree's own, beside the including file or in core/; one it cannot read is
 --- taken to differ. `memo` keeps the result for each path.
-local function sensitive(root: string, cwd: string, file: string, variant: c.Variant,
+local function sensitive(root: string, cwd: string, file: string, tells: {string},
                          memo: mut {string: boolean}): boolean
   local function visit(path: string, stack: mut {string: boolean}): boolean
     local remembered = memo[path]
@@ -629,7 +696,7 @@ local function sensitive(root: string, cwd: string, file: string, variant: c.Var
     local text, _ = Fs.read(path)
     local found = text == nil
     if text ~= nil then
-      for _, name in ipairs(variant.tells) do
+      for _, name in ipairs(tells) do
         if text:find(name, 1, true) then
           found = true
           break
@@ -658,23 +725,81 @@ local function sensitive(root: string, cwd: string, file: string, variant: c.Var
   return visit(if file:sub(1, 1) == "/" then file else cwd .. "/" .. file end, {})
 end
 
+--- Settles in `results` the compiles of `jobs` left to run (those with a key in `keys`) that passed where main's checks ran
+--- ([`internal.build.landed`]), as [`c.check`] says, keeping each in `store`; `reads` is what each compile could read.
+--- `every` holds the keys of the dumps of the whole tree; nil where the run is not over it, or a dump has no key, and
+--- then no dump is settled.
+local function settle_landed(store: Sqlite.Handle, landed: function(): landed_base.Base?, jobs: {c.Job}, files: {string},
+                             keys: mut {integer: string}, reads: {integer: {string}},
+                             results: mut {integer: c.Outcome}, every: string?)
+  local dumps_due = false
+  for j in pairs(keys) do
+    if nth(jobs, j).analyze ~= true then dumps_due = true end
+  end
+  local function settle(j: integer)
+    results[j] = { file = nth(files, nth(jobs, j).file), findings = {} }
+    keys[j] = nil
+  end
+  local function settle_dumps()
+    dumps_due = false
+    for j in ipairs(jobs) do
+      if keys[j] ~= nil and nth(jobs, j).analyze ~= true then settle(j) end
+    end
+  end
+  local tree_key = check_memo.key(landed_clean, "c", every or "")
+  if dumps_due and every ~= nil and check_memo.get(store, "c", tree_key) == landed_clean then
+    settle_dumps()
+  end
+  if next(keys) == nil then return end
+  local base = landed()
+  if base == nil or not base:runs({ "internal.build.c" }) then return end
+  -- The compiler; what every file is held to beside its own reads is the core's declarations, which `runs` compares. A
+  -- header taken out can have another found in its place, or be what a probe (`__has_include`) found.
+  if not base:all({ "bin/zig.pin" }) or not base:keeps({ "%.[ch]$", "^core/", "^vendor/" }) then
+    return
+  end
+  local same_tree = every ~= nil
+  for j, job in ipairs(jobs) do
+    local read = reads[j]
+    local same = read ~= nil and base:all(read)
+    if job.analyze ~= true then
+      if not same then same_tree = false end
+    elseif same then
+      local key = keys[j]
+      if key ~= nil then
+        check_memo.put(store, "c", key, analyzed_clean)
+        settle(j)
+      end
+    end
+  end
+  if dumps_due and same_tree then
+    check_memo.put(store, "c", tree_key, landed_clean)
+    settle_dumps()
+  end
+end
+
 --- Checks every one of `files`, paths relative to `cwd` (by default
 --- `root`, cosmic's own tree), a few compilers at a time. The outcomes
 --- come back in the order of `files`. A header two of them include is
 --- checked with each, and what is found in it is reported once. When
 --- `files` are every C file under `cwd`, a function no file but its own
---- refers to ("single-file") is found too, with the file defining it,
+--- refers to under any variant ("single-file") is found too, with the file defining it,
 --- as long as every one of them could be read. `limit` is the most bytes
 --- of one file's syntax tree that are read, by default `dump_limit`; a
 --- file whose tree is larger is refused rather than half checked. With `store`, a database for [`internal.build.check_memo`],
 --- a compile whose inputs have not changed ([`internal.build.c.inputs`]) is not run again: what the checks made of its tree is
 --- read from the memo, and one that is made is kept there. A run over every C file drops the rows it did not use.
---- Each file `analyze` names is also run through clang's static analyzer, under the first variant and the core's own
---- warnings, and what it reports joins the file's findings (rule `analyzer`); the memo keeps a run that found nothing.
+--- Each file `analyze` names is also run through clang's static analyzer, under the first variant and each other whose
+--- branches it holds (the variant's `analyzed`), with the core's own warnings, and what it reports joins the file's findings (rule `analyzer`); the memo keeps a run that found nothing.
 --- With `warned`, every dump is made under the core's warnings as errors too (`cosmic fix` in cosmic's own tree): a file
 --- that warns under a variant fails, naming it, so a warning only another target's branch makes is met locally.
+---
+--- `landed`, asked only where a compile is left to run, gives what main's checks passed: a file whose compile reads what
+--- it read there passes the analyzer, which is not run; and where that is so of every file of the tree, none is compiled,
+--- since a rule reads no file but these ("single-file" reads what they all refer to). One changed file has each file
+--- dumped again, since that rule asks them all, but only the changed ones analyzed.
 function c.check(root: string, files: {string}, cwd?: string, limit?: integer, store?: Sqlite.Handle,
-                 analyze?: {string: boolean}, warned?: boolean): {c.Outcome}
+                 analyze?: {string: boolean}, warned?: boolean, landed?: function(): landed_base.Base?): {c.Outcome}
   cwd = cwd or root
   local declared = declared_in(root)
   local outcomes: mut {c.Outcome} = {}
@@ -703,10 +828,21 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   for v = 2, #c.variants do
     memo[v] = {}
     for i, file in ipairs(files) do
-      if sensitive(root, cwd, file, nth(c.variants, v), held_in(memo, v)) then -- checked: view_as_mut
+      if sensitive(root, cwd, file, nth(c.variants, v).tells, held_in(memo, v)) then -- checked: view_as_mut
         local used = held_in(ran, i)
         used[#used + 1] = v -- checked: view_written
         jobs[#jobs + 1] = { file = i, variant = v }
+      end
+    end
+  end
+  -- The analyzer again for each target whose own branches the file, or a header of the tree it includes, holds.
+  if analyze ~= nil then
+    for v = 2, #c.variants do
+      local named: mut {string: boolean} = {}
+      for i, file in ipairs(files) do
+        if analyze[file] == true and sensitive(root, cwd, file, nth(c.variants, v).analyzed, named) then
+          jobs[#jobs + 1] = { file = i, variant = v, analyze = true }
+        end
       end
     end
   end
@@ -733,6 +869,10 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   -- The key each compile's outcome is kept under, for those whose inputs can be known and that the memo lacks; those it
   -- holds are settled here.
   local keys: mut {integer: string} = {}
+  -- The files each compile that has a key could read, and the key of every dump but one that has none (`unkeyed`).
+  local read_by: mut {integer: {string}} = {}
+  local dump_keys: mut {string} = {}
+  local unkeyed = false
   local stored = false
   if store ~= nil and install ~= nil then
     local prepared, _ = check_memo.prepare(store, "c")
@@ -750,17 +890,21 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     for j, job in ipairs(jobs) do
       local file = assert(files[job.file])
       local words = command(root, zig, file, cwd, assert(c.variants[job.variant]), job.analyze, nil, warned)
-      -- The analyzer's command line is a reader of its own.
-      local which_reader = if job.analyze == true then 0 else job.variant end
+      -- The analyzer's command line under a variant is a reader of its own.
+      local which_reader = if job.analyze == true then -job.variant else job.variant end
       local reader = readers[which_reader]
       if reader == nil then
         reader = inputs.reader(root, dirs, words, first_reader)
         if first_reader == nil then first_reader = reader end
         readers[which_reader] = reader
       end
-      local read = inputs.key(reader, absolute(file), words, assert(install))
-      if read ~= nil then
+      local read, read_files = inputs.key(reader, absolute(file), words, assert(install))
+      if read == nil then
+        unkeyed = true
+      else
+        read_by[j] = read_files
         local key = check_memo.key(salt, "c", context .. "\0" .. read)
+        if job.analyze ~= true then dump_keys[#dump_keys + 1] = key end
         local text = check_memo.get(store, "c", key)
         local findings, unit: mut {rules.Finding}?, rules.Unit?
         if job.analyze == true then
@@ -784,32 +928,94 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
       end
     end
   end
-  local function compile()
-    local running: mut {Child.Handle} = {}
-    local next_job = 1
-    while next_job <= #jobs or #running > 0 do
-      while next_job <= #jobs and #running < parallel do
-        local job = nth(jobs, next_job)
-        -- A compile the memo settled is not run.
-        if results[next_job] == nil then
-          local handle, trouble = Child.start(
-            command(root, zig, nth(files, job.file), cwd, nth(c.variants, job.variant), job.analyze,
-              deps .. "/analysis-" .. tostring(next_job) .. ".plist", warned), { timeout_ns = Child.FOREVER,
-                cwd = cwd, env = env, stdout = "capture", stderr = "capture",
-                capture_limit = limit or dump_limit,
-              })
-          if handle == nil then
-            results[next_job] = { file = nth(files, job.file), trouble = tostring(trouble) }
-          else
-            running[#running + 1] = handle
-            which[handle] = next_job
+  if store ~= nil and landed ~= nil and cwd == root and next(keys) ~= nil then
+    settle_landed(store, landed, jobs, files, keys, read_by, results,
+      if unkeyed or not whole(cwd, files) then nil else table.concat(dump_keys, "\0") end)
+  end
+  local function compile(policy?: Sandbox.Policy)
+    -- A compile the memo settled is not run.
+    local dumps: mut {integer} = {}
+    local analyses: mut {integer} = {}
+    for j, job in ipairs(jobs) do
+      if results[j] == nil then
+        if job.analyze == true then
+          analyses[#analyses + 1] = j
+        else
+          dumps[#dumps + 1] = j
+        end
+      end
+    end
+    local function path_of(j: integer): string
+      return absolute(nth(files, nth(jobs, j).file))
+    end
+    longest_first(dumps, path_of)
+    longest_first(analyses, path_of)
+    -- What a copy starts ends with the copy, which can be ended for running too long. Where no policy holds it, that is
+    -- zig alone: the clang it started is left with no reader for its dump.
+    local function start(j: integer, in_copy: boolean): (Child.Handle) | (nil, Failure)
+      local job = nth(jobs, j)
+      return Child.start(
+        command(root, zig, nth(files, job.file), cwd, nth(c.variants, job.variant), job.analyze,
+          deps .. "/analysis-" .. tostring(j) .. ".plist", warned), { timeout_ns = Child.FOREVER,
+            cwd = cwd, env = if policy == nil then env else nil end, policy = policy, stdout = "capture", stderr = "capture",
+            capture_limit = limit or dump_limit, ends_with_parent = in_copy,
+          })
+    end
+    -- Keeps what the rules made of the tree of job `j`, for the memo too.
+    local function settle(j: integer, findings: mut {rules.Finding}, unit: rules.Unit, text: string)
+      results[j] = { file = unit.file, findings = findings }
+      units[j] = unit
+      local key = keys[j]
+      if store ~= nil and key ~= nil then check_memo.put(store, "c", key, text) end
+    end
+    -- Reading a dump takes as long as clang takes to make it, so one process that reads them all keeps the other
+    -- processors waiting: copies of this one each make and read a share. A dump that a copy did not settle, for want of
+    -- memory for copies or because clang refused the file, is made below, where its trouble is told.
+    local run_pid = sys.getpid()
+    local _ = MemoFan.fan(#dumps, function(pieces: {integer}, keep: function(key: string, value: string))
+      for _, piece in ipairs(pieces) do
+        -- A run that was killed wants no more dumps.
+        if sys.getppid() ~= run_pid then return end
+        local j = nth(dumps, piece)
+        local handle, _ = start(j, true)
+        if handle ~= nil then
+          local result, _ = handle:wait(Clock.seconds(dump_seconds))
+          local _, _ = handle:close()
+          if result ~= nil then
+            local made, unit = outcome(root, nth(files, nth(jobs, j).file), result, "", declared, limit or dump_limit)
+            local findings = made.findings
+            if findings ~= nil and unit ~= nil then keep(tostring(j), encoded(findings, unit)) end
           end
         end
-        next_job = next_job + 1
+      end
+    end, function(key: string, text: string)
+      local j = math.tointeger(tonumber(key)) or 0
+      local findings, unit = decoded(nth(files, nth(jobs, j).file), text)
+      if findings ~= nil and unit ~= nil then settle(j, findings, unit, text) end
+    end, least_dumps)
+    local due: mut {integer} = {}
+    for _, j in ipairs(dumps) do
+      if results[j] == nil then due[#due + 1] = j end
+    end
+    for _, j in ipairs(analyses) do
+      due[#due + 1] = j
+    end
+    local running: mut {Child.Handle} = {}
+    local next_due = 1
+    while next_due <= #due or #running > 0 do
+      while #running < parallel and next_due <= #due do
+        local started = nth(due, next_due)
+        next_due = next_due + 1
+        local handle, trouble = start(started, false)
+        if handle == nil then
+          results[started] = { file = nth(files, nth(jobs, started).file), trouble = tostring(trouble) }
+        else
+          running[#running + 1] = handle
+          which[handle] = started
+        end
       end
       if #running > 0 then
-        -- The analyzer takes far longer over a large file than a dump does.
-        local limit_s = if analyzing then 600 else 120 end
+        local limit_s = if analyzing then analysis_seconds else dump_seconds end
         local done, failed = Child.wait_any(running, Clock.seconds(limit_s))
         if done == nil then
           local trouble = failed.message
@@ -830,7 +1036,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
           local job = nth(jobs, finished)
           local made, unit: c.Outcome, rules.Unit?
           if job.analyze == true then
-            made = analysis(nth(files, job.file), result, wait_trouble)
+            made = analysis(nth(files, job.file), nth(c.variants, job.variant).name, result, wait_trouble)
             local made_key = keys[finished]
             if store ~= nil and made_key ~= nil and made.findings ~= nil and #assert(made.findings) == 0 then
               check_memo.put(store, "c", made_key, analyzed_clean)
@@ -839,12 +1045,10 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
             made, unit = outcome(root, nth(files, job.file), result, wait_trouble, declared, limit or dump_limit)
           end
           results[finished] = made
-          if unit ~= nil then units[finished] = unit end
-          local made_findings = made.findings
-          local made_key = keys[finished]
           -- A compile that made findings made a unit too.
-          if job.analyze ~= true and store ~= nil and made_key ~= nil and made_findings ~= nil and unit ~= nil then
-            check_memo.put(store, "c", made_key, encoded(made_findings, unit))
+          local findings = made.findings
+          if findings ~= nil and unit ~= nil then
+            settle(finished, findings, unit, encoded(findings, unit))
           end
           -- A finished handle keeps its Result, whose dump can be tens of megabytes: let it go.
           which[done] = nil
@@ -918,7 +1122,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     local writes: mut {string} = { deps }
     local kept = if direct then nil else standalone_compiles(env) end
     if kept ~= nil then writes[#writes + 1] = kept end
-    confine.declaring({ reads = reads, writes = writes }, compile)
+    compile(compiler_policy(reads, writes, env))
     return ""
   end)
   local _, _ = Fs.remove_tree(deps)
@@ -928,27 +1132,23 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     if is_whole and compiled then
       check_memo.finish(store, "c")
     else
-      check_memo.finish(store, "c", nil, true)
+      check_memo.finish(store, "c", true)
     end
   end
   if not compiled then error(trouble, 0) end
   -- A file's outcome is the first variant's, with the findings of the
   -- others added; a variant that could not be read fails the file, named
-  -- when it is not the first. Only the first variant's tree is shared
-  -- across files (below): the others are partial, and which functions a
-  -- file refers to is the first's to say.
-  -- TODO: share a function across files under every variant's units, not
-  -- the first's: a function only a macOS-only (or checked-only) file refers
-  -- to is read as referred to by none in the first variant, and a header
-  -- function only the other variants' files refer to is not flagged. This
-  -- waits on rules.single_file taking one unit per variant and file.
-  local first_unit: mut {integer: rules.Unit} = {}
+  -- when it is not the first.
+  -- The unit made of each file under each variant it was read under, by that variant.
+  local by_variant: mut {integer: mut {integer: rules.Unit}} = {}
   local at: mut {string: rules.Finding} = {}
   for i, file in ipairs(files) do
     local variants: mut {string} = {}
     local findings: mut {rules.Finding} = {}
     local out: c.Outcome = { file = file, variants = variants }
     outcomes[i] = out
+    local made: mut {integer: rules.Unit} = {}
+    by_variant[i] = made
     for _, v in ipairs(held_in(ran, i)) do
       local job = 0
       for j, candidate in ipairs(jobs) do
@@ -966,11 +1166,9 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         out.trouble = (if v == 1 then "" else name .. ": " end) .. assert(result.trouble)
         break
       end
-      if v == 1 then
-        out.findings = findings
-        local first = units[job]
-        if first ~= nil then first_unit[i] = first end
-      end
+      if v == 1 then out.findings = findings end
+      local unit = units[job]
+      if unit ~= nil then made[v] = unit end
       for _, f in ipairs(reported) do
         local key = f.file .. ":" .. tostring(f.line) .. ":" .. f.rule .. ":" .. f.within
         local same = at[key]
@@ -996,36 +1194,58 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
       local reported, out_findings = result.findings, out.findings
       if reported == nil then
         out.findings = nil
-        out.trouble = out.trouble or ("the analyzer: " .. assert(result.trouble))
+        out.trouble = out.trouble or ((if job.variant == 1 then "" else nth(c.variants, job.variant).name .. ": " end) ..
+          "the analyzer: " .. assert(result.trouble))
       elseif out_findings ~= nil then
         for _, f in ipairs(reported) do
-          out_findings[#out_findings + 1] = f
+          -- One found under two targets is said once, naming both.
+          local same: rules.Finding? = nil
+          for _, found in ipairs(out_findings) do
+            if found.rule == f.rule and found.file == f.file and found.line == f.line and found.message == f.message then
+              same = found
+            end
+          end
+          if same == nil then
+            out_findings[#out_findings + 1] = f
+          else
+            local named = assert(same.variants)
+            local name = nth(c.variants, job.variant).name
+            named[#named + 1] = name
+          end
         end
       end
     end
   end
   if is_whole then
-    local every: mut {rules.Unit} = {}
-    local by_file: mut {string: c.Outcome} = {}
-    for i = 1, #files do
-      local unit = first_unit[i]
-      if unit ~= nil then every[#every + 1] = unit end
-      local own = nth(outcomes, i)
-      by_file[own.file] = own
-    end
     -- A file that could not be read refers to what is not known: its
     -- own trouble is the finding, rather than guesses about the rest.
-    local known = #every == #files
-    for _, f in ipairs(if known then rules.single_file(every) else {} end) do -- checked: literal_needs_type
-      for _, u in ipairs(every) do
-        local o = by_file[u.file]
-        if o ~= nil and u.defines[f.within] ~= nil then
-          local findings = o.findings
-          if findings ~= nil then
-            f.variants = { nth(c.variants, 1).name }
-            findings[#findings + 1] = f
+    local known = true
+    for i = 1, #files do
+      for _, v in ipairs(held_in(ran, i)) do
+        if held_in(by_variant, i)[v] == nil then known = false end
+      end
+    end
+    -- Every file's unit under each variant. A file not dumped under one has the same tree there as under the first.
+    local by_all: mut {{rules.Unit}} = {}
+    for v = 1, if known then #c.variants else 0 end do
+      local every: mut {rules.Unit} = {}
+      for i = 1, #files do
+        local made = held_in(by_variant, i)
+        every[i] = made[v] or held_in(made, 1)
+      end
+      by_all[v] = every
+    end
+    for i = 1, #files do
+      local findings = nth(outcomes, i).findings
+      for _, f in ipairs(rules.single_file(i, by_all)) do
+        local named: mut {string} = {}
+        for _, v in ipairs(held_in(ran, i)) do
+          if nth(nth(by_all, v), i).defines[f.within] ~= nil then
+            named[#named + 1] = nth(c.variants, v).name
           end
         end
+        f.variants = named
+        if findings ~= nil then findings[#findings + 1] = f end
       end
     end
   end

@@ -1,3 +1,4 @@
+local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -112,11 +113,11 @@ end
 --- whatever the fixture's own worker is given (COSMIC_TEST_SANDBOX=1
 --- where the leg sandboxes it), unless the fixture says otherwise.
 local function test_a_fixtures_children_run_cosmic_test_unsandboxed()
-  local sandboxed = { COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must" }
+  local sandboxed = { COSMIC_TEST_SANDBOX = "1" }
   local child = Fixture.environment_of(sandboxed)
   assert(child["COSMIC_TEST_SANDBOX"] == "0",
     "a fixture's child sandboxes the workers of a cosmic test it runs")
-  assert(child["COSMIC_SANDBOX"] == "must" and sandboxed["COSMIC_TEST_SANDBOX"] == "1")
+  assert(sandboxed["COSMIC_TEST_SANDBOX"] == "1")
   assert(Fixture.environment_of(sandboxed, { COSMIC_TEST_SANDBOX = "1" })["COSMIC_TEST_SANDBOX"] ==
       "1", "a fixture cannot choose its child's sandbox")
   assert(Fixture.environment()["COSMIC_TEST_SANDBOX"] == "0")
@@ -191,6 +192,16 @@ local function test_a_version_2_trailer_is_carried_through_a_rewrite(tmp: string
   assert(parts.version == 2 and parts.magic == "CosmicT1" and parts.head == ArtifactRow.apart(bytes).head,
     "a rewrite changed the trailer's version or the head")
   assert(ArtifactRow.meta(rewritten, tmp .. "/c.db")["built_from"] == "/elsewhere")
+end
+
+--- What a child wrote as it ended is seen; one that ends without writing is told, and not waited for.
+local function test_a_wait_for_a_childs_file_ends_with_the_child(tmp: string)
+  for _, writes in ipairs({ true, false }) do
+    local path = tmp .. "/" .. tostring(writes)
+    local child <close> = assert(Child.start({ "/bin/sh", "-c", if writes then "echo up > " .. path else "exit 0" end },
+      { timeout_ns = Child.FOREVER }))
+    assert(Fixture.appears(path, child) == writes)
+  end
 end
 
 --- A call that exited 0 but whose settle left remains did not succeed,

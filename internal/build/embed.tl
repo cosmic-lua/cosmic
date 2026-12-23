@@ -4,7 +4,7 @@
 --- catalog, the bill of materials and the name of the main module, and of the
 --- project's modules those its main requires, directly or through another
 --- module, those under its own `cmd/<name>/`, a test or an example aside, and
---- the module it names as its pages ([`pages_named`]): no other program's
+--- the module it names as its pages ([`PagesNamed.of`]): no other program's
 --- ([`embed.database`]). It holds the project's documentation too, for the
 --- program's users to read: the docs, uses, links and examples of the modules
 --- it carries that any module may require, that sit under its own
@@ -33,13 +33,14 @@ local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local Store = require("cosmic.store")
+local Flags = require("cosmic.flags")
+local String = require("cosmic.string")
 local clock = require("internal.build.clock")
 local artifact = require("internal.build.artifact")
 local commit_stamp = require("internal.build.commit_stamp")
 local type raw_store = require("internal.cosmic.store")
 local GrammarMode = require("internal.build.grammar_mode")
-local type Ast = require("lang.ast")
-local SyntaxNode = require("internal.build.syntax_node")
+local PagesNamed = require("internal.build.pages_named")
 local importer = require("internal.build.importer")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local shared_compiles = require("internal.build.shared_compiles")
@@ -137,6 +138,10 @@ end
 
 local module_columns = { "path", "file", "kind", "source_hash", "key",
   "bytecode", "tests", "source" }
+--- What a program's modules are read as, column for column of `module_columns`: every one but the key, which only a
+--- build reads ([`internal.build.writer`]): a copy of it would be a read of this program that no part of a test's key
+--- covers ([`internal.build.declared_key`]'s "keys of modules").
+local module_values = "path, file, kind, source_hash, X'', bytecode, tests, source"
 local module_column_list = table.concat(module_columns, ", ")
 local catalog_columns = { "kind", "module", "symbol", "message", "text",
   "file", "line" }
@@ -242,130 +247,6 @@ local record Readable
   own_guide_prefix: string
 end
 
---- A field of another module a `pages` names ([`pages_named`]), whose value [`strings_of_field`] reads.
-local record PagesField
-  --- The module, by the name its file `require`s it by.
-  module: string
-  --- The field's name.
-  field: string
-end
-
---- The modules `source`, the text of the module file `file`, names as the `pages` of a [`Flags.Documented`]: each
---- string written as the `pages` field of a table literal (`{ pages = "commands" }`), or held there by a local the
---- file binds to a string (`local PAGES <const> = "commands"`, then `{ pages = PAGES }`); the fields of a
---- `Documented` are fixed, so no later assignment sets one. Such a name reaches its module by no `require`, so
---- [`embed.database`] carries and documents it beside the closure of main. A field of that name in a table that is
---- no `Documented`, naming a module of the project, has that module carried and documented all the same, as has each
---- string a local of that name is bound to anywhere in the file, whatever its scope. A field of a module the file
---- requires (`local Names = require("names")`, then `{ pages = Names.pages }`) names what that module binds the
---- field to ([`strings_of_field`]): given as references, each module and field, which [`embed.database`] reads.
---- A name made at run time names none: it is not known before the program runs. A file that does not parse names
---- none.
----
---- TODO: follow a name a module reaches less directly: a field of a
---- module bound by more than its `require` (`require("names").pages`), a
---- field the other module takes from a third (`{ docs_module =
---- Other.docs_module }`), a field of a field (`Names.a.b`). The program
---- carries no module for it, and the build does not say. It waits on the
---- checker telling the build the value an expression holds.
-local function pages_named(source: string, file: string): {string}, {PagesField}
-  local chunk, _ = SyntaxNode.parse(source, file, "tl")
-  local out: mut {string} = {}
-  local fields: mut {PagesField} = {}
-  if chunk == nil then return out, fields end
-  -- The strings each local name is bound to where a string literal is its value (`local name = "text"`), every
-  -- such binding of the name in the file; one bound to anything else adds nothing.
-  local bound: mut {string: mut {string}} = {}
-  -- And the module each local name is bound to by a `require` of a literal name (`local Names = require("names")`).
-  local required: mut {string: mut {string}} = {}
-  SyntaxNode.walk(chunk, function(node: Ast.Node)
-    if node.kind == "Local" then
-      for index, binding in ipairs(node.bindings) do
-        local value = node.values[index]
-        if value ~= nil and value.kind == "String" then
-          local strings = bound[binding.name] or {}
-          strings[#strings + 1] = value.value
-          bound[binding.name] = strings
-        elseif value ~= nil and value.kind == "Call" and value.callee.kind == "Name" and
-            value.callee.text == "require" then
-          local first = value.args[1]
-          if first ~= nil and first.kind == "String" then
-            local modules = required[binding.name] or {}
-            modules[#modules + 1] = first.value
-            required[binding.name] = modules
-          end
-        end
-      end
-    end
-  end)
-  --- Adds what `value` names: a string, or the strings a local of its name is bound to.
-  local function add(value: Ast.Exp)
-    if value.kind == "String" then
-      out[#out + 1] = value.value
-    elseif value.kind == "Name" then
-      for _, held in ipairs(bound[value.text] or {}) do
-        out[#out + 1] = held
-      end
-    elseif value.kind == "Field" and value.object.kind == "Name" then
-      for _, module in ipairs(required[value.object.text] or {}) do
-        fields[#fields + 1] = { module = module, field = value.name }
-      end
-    end
-  end
-  SyntaxNode.walk(chunk, function(node: Ast.Node)
-    if node.kind == "Named" and node.name == "pages" then
-      add(node.value)
-    end
-  end)
-  return out, fields
-end
-
---- The strings the module file `file`, of text `source`, binds its field `field` to: each string written as that field
---- of a table literal (`{ pages = "commands" }`), or assigned to it (`names.pages = "commands"`), or held there by a
---- local the file binds to a string, or written as a keyed field (`["pages"] = "commands"`). More than one where the
---- file binds it more than once, all of them; none where it binds it to anything else, or does not parse.
-local function strings_of_field(source: string, file: string, field: string): {string}
-  local chunk, _ = SyntaxNode.parse(source, file, "tl")
-  local out: mut {string} = {}
-  if chunk == nil then return out end
-  local bound: mut {string: mut {string}} = {}
-  SyntaxNode.walk(chunk, function(node: Ast.Node)
-    if node.kind == "Local" then
-      for index, binding in ipairs(node.bindings) do
-        local value = node.values[index]
-        if value ~= nil and value.kind == "String" then
-          local strings = bound[binding.name] or {}
-          strings[#strings + 1] = value.value
-          bound[binding.name] = strings
-        end
-      end
-    end
-  end)
-  --- Adds what `value` holds: a string, or the strings a local of its name is bound to.
-  local function add(value: Ast.Exp)
-    if value.kind == "String" then
-      out[#out + 1] = value.value
-    elseif value.kind == "Name" then
-      for _, held in ipairs(bound[value.text] or {}) do
-        out[#out + 1] = held
-      end
-    end
-  end
-  SyntaxNode.walk(chunk, function(node: Ast.Node)
-    if node.kind == "Named" and node.name == field then
-      add(node.value)
-    elseif node.kind == "Keyed" and node.key.kind == "String" and node.key.value == field then
-      add(node.value)
-    elseif node.kind == "Assign" then
-      for index, target in ipairs(node.targets) do
-        local value = node.values[index]
-        if value ~= nil and target.kind == "Field" and target.name == field then add(value) end
-      end
-    end
-  end)
-  return out
-end
-
 --- The prefix of the import paths under the program `main`'s own
 --- `cmd/<name>/` ("cmd.spam."), or nil when `main` is no `cmd.<name>.main`.
 local function own_prefix(main: string): string?
@@ -380,7 +261,7 @@ end
 --- `cmd/<name>/` but the main itself, a test, an example and one under an
 --- `internal/` directory: only that program can require them, so its users
 --- read them as they read a public one; and each it names as its pages
---- ([`pages_named`]) wherever it sits, which the program names to be read. And each guide, a Markdown file
+--- ([`PagesNamed.of`]) wherever it sits, which the program names to be read. And each guide, a Markdown file
 --- directly under `doc/guides/` or the program's own `cmd/<name>/doc/guides/`,
 --- its own in place of one of the project's of the same name.
 local function documented_modules(out: Sqlite.Handle, main: string, own: string, paged: {string}): Readable?, string
@@ -429,17 +310,20 @@ end
 
 --- Copies into `out` the documentation of the attached project that
 --- `readable` names, as the tool carries the standard library's
---- ([`internal.build.writer`]'s `carry`): which modules are documented, every doc row of one and each
---- guide's own row, each example of one, and each use and each
---- link to a symbol whose two ends are documented, so where a module the
---- program keeps to itself, or does not carry, calls a function is not told; and the names a
---- documented module binds its requires to, which say what a type it aliases
---- is. And the rows of a type a documented module aliases from a module
---- the project keeps to itself, and of its members
---- ([`symbols.reached_by_alias`]), as [`internal.build.writer`] carries those of
---- `internal.cosmic.*`: the alias's page in the program's `docs`
---- ([`Flags.dispatch`]) lists them, though no query finds them on their
---- own ([`symbols.shown_docs`]).
+--- ([`internal.build.writer`]'s `carry`):
+---
+--- - which modules are documented, every doc row of each, each guide's own
+---   row, and each example;
+--- - each use and each link to a symbol whose two ends are documented. A
+---   call from a module the program keeps to itself, or does not carry, is
+---   not told;
+--- - the rows of a type a documented module aliases from a module the
+---   project keeps to itself, and of what is declared under it
+---   ([`symbols.named_types`]). The alias's page in the program's `docs`
+---   ([`Flags.dispatch`]) lists them, though no query finds them on their
+---   own ([`symbols.shown_docs`]);
+--- - the names each module of those rows binds to the modules it requires,
+---   which say what a type it aliases is.
 local function copy_documentation(out: Sqlite.Handle, readable: Readable): boolean, string
   local public: Sqlite.Value = { texts = readable.public }
   local guides: Sqlite.Value = { texts = readable.guides }
@@ -459,10 +343,7 @@ local function copy_documentation(out: Sqlite.Handle, readable: Readable): boole
   ok, trouble = out:run(
     "INSERT INTO docs (module, symbol, source_symbol, exported, kind, signature, text, file, line) " ..
       "SELECT module, symbol, source_symbol, exported, kind, signature, text, file, line FROM project.docs d " ..
-      "WHERE d.id IN (SELECT d.id FROM project.docs d JOIN (SELECT b.requires, b.name, p.signature " ..
-      "FROM project.docs p JOIN project.bound b ON b.path = p.module WHERE p.module IN carray(?1) AND " ..
-      symbols.alias_signature("p.signature") .. ") a ON a.requires = d.module " ..
-      "WHERE d.module NOT IN carray(?1) AND d.symbol <> '' AND " .. symbols.reached_by_alias("d", "a") .. ") " ..
+      "WHERE d.module NOT IN carray(?1) AND d.id IN (" .. symbols.named_types("project.", "p.module IN carray(?1)") .. ") " ..
       "ORDER BY id",
     { public })
   if not ok then
@@ -490,7 +371,8 @@ local function copy_documentation(out: Sqlite.Handle, readable: Readable): boole
     return false, tostring(trouble)
   end
   ok, trouble = out:run(
-    "INSERT INTO bound SELECT * FROM project.bound b WHERE b.path IN carray(?1) ORDER BY path, name", { public })
+    "INSERT INTO bound SELECT * FROM project.bound b WHERE b.path IN carray(?1) OR " ..
+      "b.path IN (SELECT module FROM docs WHERE symbol <> '') ORDER BY path, name", { public })
   if not ok then
     return false, tostring(trouble)
   end
@@ -500,6 +382,45 @@ local function copy_documentation(out: Sqlite.Handle, readable: Readable): boole
       "WHERE e.module IN carray(?1) ORDER BY id", { public })
   if not answered then return false, tostring(answer_why) end
   return answered, ""
+end
+
+--- Copies into `out` the standard library `binary`, the running program's database, holds: its modules, what each
+--- requires, and every declaration. Read as the modules and declarations it copies, by name, so a test that builds a
+--- program is told it read those, not every module of this one (the build's own among them): the lists of their names
+--- are told apart. False and why where a table cannot be copied.
+local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle): boolean, string
+  local library = LibraryNames.where("path")
+  local names: mut {string} = {}
+  -- Of every kind, as the edges copied are.
+  local listed, trouble = binary:rows("SELECT path FROM modules WHERE " .. library .. " UNION ALL SELECT path FROM decls")
+  if listed == nil then return false, tostring(trouble) end
+  for _, row in ipairs(listed) do
+    names[#names + 1] = row:text(1)
+  end
+  -- A binary written before `decl_imports` existed has no such table,
+  -- and one written by a tool that lacked the rows has an empty one:
+  -- the project's own rows fill in for any module it holds byte for byte.
+  local has_edges, edges_trouble = binary:rows("SELECT 1 FROM sqlite_master WHERE name = 'decl_imports'")
+  if has_edges == nil then return false, tostring(edges_trouble) end
+  local copied, why = false, ""
+  local _ = artifact.read_as(names, function(): boolean
+    copied, why = copy_rows(binary, out, "modules", module_columns,
+      "SELECT " .. module_values .. " FROM modules WHERE kind = 'module' AND " .. library .. " ORDER BY path")
+    if copied then
+      copied, why = copy_rows(binary, out, "imports", { "path", "requires" },
+        "SELECT path, requires FROM imports WHERE " .. library .. " ORDER BY path, requires")
+    end
+    if copied and #has_edges > 0 then
+      copied, why = copy_rows(binary, out, "decl_imports", { "path", "requires" },
+        "SELECT path, requires FROM decl_imports WHERE " .. library .. " ORDER BY path, requires")
+    end
+    if copied then
+      copied, why = copy_rows(binary, out, "decls", { "path", "source" }, "SELECT path, source FROM decls ORDER BY path")
+    end
+    return copied
+  end)
+  if not copied then return false, why end
+  return true, ""
 end
 
 --- The database one executable carries, as bytes: the project's own
@@ -531,7 +452,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
   local _, _ = Fs.remove(building .. ".vacuumed")
   local opened, open_trouble = Sqlite.open(building, { writable = true })
   if opened == nil then
-    return nil, building .. ": " .. tostring(open_trouble)
+    return nil, tostring(open_trouble)
   end
   -- Written aside, read back whole and removed, and begun again from nothing if a build is cut short: a journal
   -- on disk and a sync at each commit would only cost time. MEMORY, not OFF, which a defensive handle refuses.
@@ -551,40 +472,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
   local made, trouble = out:transact(function(): (true) | (nil, Failure)
     -- The standard library first, so a project's row never stands in
     -- for a `cosmic.*` module; then the project's own modules.
-    local copied, copy_trouble = copy_rows(binary, out, "modules",
-      module_columns,
-      "SELECT " .. module_column_list .. " FROM modules WHERE kind = " ..
-        "'module' AND " .. LibraryNames.where("path") .. " ORDER BY path")
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
-    copied, copy_trouble = copy_rows(binary, out, "imports",
-      { "path", "requires" },
-      "SELECT path, requires FROM imports WHERE " .. LibraryNames.where("path") .. " " ..
-        "ORDER BY path, requires")
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
-    -- A binary written before `decl_imports` existed has no such table,
-    -- and one written by a tool that lacked the rows has an empty one:
-    -- the project's own rows fill in below for any module it holds
-    -- byte for byte.
-    local has_edges, edges_trouble = binary:rows(
-      "SELECT 1 FROM sqlite_master WHERE name = 'decl_imports'")
-    if has_edges == nil then
-      return nil, edges_trouble
-    end
-    if #has_edges > 0 then
-      copied, copy_trouble = copy_rows(binary, out, "decl_imports",
-        { "path", "requires" },
-        "SELECT path, requires FROM decl_imports WHERE " .. LibraryNames.where("path") .. " " ..
-          "ORDER BY path, requires")
-      if not copied then
-        return nil, Failure.new(copy_trouble)
-      end
-    end
-    copied, copy_trouble = copy_rows(binary, out, "decls",
-      { "path", "source" }, "SELECT path, source FROM decls ORDER BY path")
+    local copied, copy_trouble = copy_library(binary, out)
     if not copied then
       return nil, Failure.new(copy_trouble)
     end
@@ -660,9 +548,9 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
     -- example is a root beside main, whether main requires it or not: no
     -- other program may require it, and a module [`Flags.Documented`]'s
     -- `pages` names by a string alone is often one.
-    -- A module a carried one names as the `pages` of a `.dispatch` call
-    -- ([`pages_named`]) is a root too, with what it requires, until none is
-    -- named that the program does not carry: the call reaches it by a string,
+    -- A module a carried one names as the `pages` of a table
+    -- ([`PagesNamed.of`]) is a root too, with what it requires, until none is
+    -- named that the program does not carry: the program reaches it by a string,
     -- and without it the commands it documents would have no page.
     local own = own_prefix(main)
     if own == nil then
@@ -673,7 +561,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       "UNION SELECT i.requires FROM project.imports i " ..
       "JOIN carried c ON i.path = c.path) " ..
       "INSERT OR IGNORE INTO modules (" .. module_column_list .. ") " ..
-      "SELECT " .. module_column_list .. " FROM project.modules " ..
+      "SELECT " .. module_values .. " FROM project.modules " ..
       "WHERE path IN (SELECT path FROM carried) ORDER BY path"
     local pages_roots: mut {string} = { main }
     local read_list: mut {string} = {}
@@ -697,24 +585,25 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
         read_list[#read_list + 1] = path
         local source = row:text(3)
         if source:find("pages", 1, true) ~= nil then
-          local names, fields = pages_named(source, row:text(2))
-          for _, name in ipairs(names) do
-            named[name] = true
-          end
-          -- A field of another module of the project's: what that module binds it to.
-          for _, field in ipairs(fields) do
+          -- The first trouble of reading a module a name is reached through.
+          local unread: Failure? = nil
+          local names = PagesNamed.of(source, row:text(2), function(module: string): PagesNamed.Source?
             local held, held_trouble = out:rows(
               "SELECT file, CAST(inflate(source) AS TEXT) FROM project.modules WHERE path = ?1 AND length(source) > 0",
-              { text(field.module) })
+              { text(module) })
             if held == nil then
-              return nil, held_trouble
+              unread = unread or held_trouble
+              return nil
             end
             local row_of = held[1]
-            if row_of ~= nil then
-              for _, name in ipairs(strings_of_field(row_of:text(2), row_of:text(1), field.field)) do
-                named[name] = true
-              end
-            end
+            return if row_of ~= nil then { file = row_of:text(1), text = row_of:text(2) } else nil end
+          end)
+          local unread_trouble = unread
+          if unread_trouble ~= nil then
+            return nil, unread_trouble
+          end
+          for _, name in ipairs(names) do
+            named[name] = true
           end
         end
       end
@@ -871,18 +760,48 @@ local record Program
   file: string
 end
 
---- The programs of the staged tree that `paths` choose: the import path of each `cmd/<name>/main.tl` and its file.
-local function staged_programs(handle: work.Handle, paths: {string}): {Program}?, string
+--- The programs of the staged tree: the import path of each `cmd/<name>/main.tl` and its file.
+local function staged_programs(handle: work.Handle): {Program}?, string
   local rows, trouble = handle.db:rows(
     "SELECT path, file FROM inputs WHERE kind = 'main' ORDER BY path")
   if rows == nil then return nil, tostring(trouble) end
   local programs: mut {Program} = {}
   for _, row in ipairs(rows) do
-    if narrow.holds(paths, row:text(2)) then
-      programs[#programs + 1] = { path = row:text(1), file = row:text(2) }
-    end
+    programs[#programs + 1] = { path = row:text(1), file = row:text(2) }
   end
   return programs, ""
+end
+
+--- The ending of the refusal of a `path` that holds no program: the program its last name is, those it is near,
+--- or the programs there are, at most `most` of them.
+local function program_choices(path: string, programs: {Program}): string
+  local most <const> = 8
+  local directories: mut {string} = {}
+  local names: mut {string} = {}
+  local directory_of: mut {string:string} = {}
+  for _, program in ipairs(programs) do
+    local directory = Fs.dirname(program.file)
+    local name = Fs.basename(directory)
+    directories[#directories + 1] = directory
+    names[#names + 1] = name
+    directory_of[name] = directory
+  end
+  if #directories == 0 then return "" end
+  local asked = Fs.basename((path:gsub("/main%.tl$", "")))
+  local named = directory_of[asked]
+  if named ~= nil then return "; did you mean " .. named .. "?" end
+  local near: mut {string} = {}
+  for _, name in ipairs(Flags.nearest(asked, names)) do
+    near[#near + 1] = assert(directory_of[name], "a near name is one of names")
+  end
+  if #near > 0 then return "; did you mean " .. String.listed(near, "or") .. "?" end
+  if #directories == 1 then return "; the one program is in " .. String.listed(directories) end
+  local shown: mut {string} = {}
+  for _, directory in ipairs(directories) do
+    if #shown < most then shown[#shown + 1] = directory end
+  end
+  if #directories > most then shown[#shown + 1] = tostring(#directories - most) .. " more" end
+  return "; the programs are in " .. String.listed(shown)
 end
 
 --- What `-o` directories hold of this build's own, so that a program not made removes the copy cosmic wrote and
@@ -978,10 +897,14 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   -- A projection a build that stopped in the middle left behind is no one's.
   local _, _ = Fs.remove(project .. ".partial")
   local paths = under or {}
-  local scope, scope_trouble = staged_programs(handle, paths)
-  if scope == nil then
+  local programs, programs_trouble = staged_programs(handle)
+  if programs == nil then
     local _, _ = work.close(handle)
-    return nil, scope_trouble
+    return nil, programs_trouble
+  end
+  local scope: mut {Program} = {}
+  for _, program in ipairs(programs) do
+    if narrow.holds(paths, program.file) then scope[#scope + 1] = program end
   end
   local held = manifest_read(root)
   -- A copy the user has removed is no longer one to remember, or every later build would say it is not ours.
@@ -1090,7 +1013,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     end
     if not held_path then
       tidy()
-      return nil, answer("no cmd/<name>/main.tl under " .. path)
+      return nil, answer("no cmd/<name>/main.tl under " .. path .. program_choices(path, programs))
     end
   end
   withdraw_all("its program was not built", made)

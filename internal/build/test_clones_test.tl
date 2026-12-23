@@ -98,6 +98,35 @@ local function test_heads_are_the_first_line_without_the_name_or_a_comment_and_t
     "  local function nested() end",
     "local function second<T>(a: T): T return a end"))
   assert(#scan.heads == 2, #scan.heads)
-  assert(assert(scan.heads[1]).key == "(a: string): string\nreturn a\nend\nlocal function test_one() end", assert(scan.heads[1]).key)
+  assert(assert(scan.heads[1]).key == "(a: string): string\nreturn a\nend", assert(scan.heads[1]).key)
   assert(assert(scan.heads[2]).key == "<T>(a: T): T return a end", assert(scan.heads[2]).key)
+end
+
+--- What takes apart a fixture's answer has no size, so it is no copy; one that does more has, and so has one that takes
+--- apart what another module answers, or passes more than names.
+local function test_a_helper_that_only_takes_apart_a_fixtures_answer_has_no_size()
+  local function sized(module: string, ...: string): string
+    local found = read(source("local fixture = require(\"" .. module .. "\")",
+      "local function run(root: string): string, integer", ...))
+    assert(#found == 1, #found)
+    return assert(assert(found[1])[3])
+  end
+  local answer = "  return ran.text, ran.code"
+  assert(sized("internal.build.a_fixture", "  local ran = fixture.run(root)", answer, "end") == "0")
+  assert(sized("internal.build.a", "  local ran = fixture.run(root)", answer, "end") ~= "0")
+  assert(sized("internal.build.a_fixture", "  local ran = fixture.run(root, { \"--all\" })", answer, "end") ~= "0")
+  assert(sized("internal.build.a_fixture", "  local ran = fixture.run(root)", "  return ran.text, root.code", "end") ~= "0")
+  assert(sized("internal.build.a_fixture", "  local ran = fixture.run(root)", "  return ran.text", "end") ~= "0")
+  assert(sized("internal.build.a_fixture", "  local ran = fixture.run(root)", "  assert(ran.ok)", answer, "end") ~= "0")
+end
+
+--- The key two copies are found by ends with the helper: what follows a short one in its file is no part of it.
+local function test_a_short_helpers_head_holds_nothing_after_its_end()
+  local short = { "local function twice(a: string): string", "  return a .. a", "end" }
+  local one = TestClones.scan(source(table.concat(short, "\n"), "local x = 1"))
+  local other = TestClones.scan(source(table.concat(short, "\n"), "", "return 2"))
+  assert(assert(one.heads[1]).key == assert(other.heads[1]).key, assert(one.heads[1]).key)
+  local line = "local function one(): integer return 1 end"
+  assert(assert(TestClones.scan(source(line, "local x = 1")).heads[1]).key ==
+      assert(TestClones.scan(source(line, "return 2")).heads[1]).key)
 end

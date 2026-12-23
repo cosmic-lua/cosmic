@@ -59,7 +59,7 @@ local function test_a_policy_runs_a_sealed_database_under_a_sandbox(tmp: string)
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   if result == nil then
     assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     return
   end
   assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))
@@ -84,7 +84,7 @@ local function test_a_policy_holds_the_database_to_its_digest(tmp: string)
       stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   if ran == nil then
     assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     return
   end
   assert(ran.ok, "exit " .. tostring(ran.code) .. ": " .. tostring(ran.stderr))
@@ -162,7 +162,7 @@ local function under_nest(tmp: string, mode: string, policy: Sandbox.Policy): {s
       timeout_ns = Clock.seconds(60) })
   if result == nil then
     assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
   end
   local held = assert(result, "Test.skip ends the test where the start is refused")
   assert(held.ok, "exit " .. tostring(held.code) .. ": " .. tostring(held.stderr))

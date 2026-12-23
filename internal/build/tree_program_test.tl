@@ -105,32 +105,50 @@ local function test_a_module_without_a_call_to_resolve_is_left_as_it_is_and_one_
   }, {})))
   assert(#assert(TreeProgram.splice(build, "a", "a.tl")) == 0 and #assert(TreeProgram.splice(build, "b", "b.tl")) == 0)
   local lacking, why = TreeProgram.splice(build, "nowhere", "nowhere.tl")
-  assert(lacking == nil and why:find("nowhere.tl", 1, true) ~= nil, tostring(why))
+  assert(lacking == nil and why!.text:find("nowhere.tl", 1, true) ~= nil and why!.problem == nil, why!.text)
   assert(build:parsed("a") ~= nil and not assert(build:parsed("a")).broken)
 end
 
-local function test_a_splice_keeps_of_what_it_lowered_in_passing_only_the_modules_with_calls_of_their_own()
-  local index = TreeProgram.index({
-    { "cosmic/shape.tl", "return {}\n" },
-    { "main.tl", "-- record_of\nlocal Shape = require(\"cosmic.shape\")\nlocal a = require(\"lib.a\")\n" ..
-        "local b = require(\"lib.b\")\nlocal c = require(\"lib.c\")\nreturn { Shape, a, b, c }\n" },
-    { "lib/a.tl", "return 1\n" },
-    { "lib/b.tl", "-- record_of\nreturn 2\n" },
-    { "lib/c.tl", "-- record_of\nlocal a = require(\"lib.a\")\nreturn a\n" },
-  }, {})
+local function test_the_modules_a_module_requires_are_lowered_and_retired_but_those_yet_to_be_written()
   local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
-  build:provide(Driver.files(index))
+  build:provide(Driver.files(TreeProgram.index({
+    { "main.tl", "local b = require(\"lib.b\")\nlocal c = require(\"lib.c\")\nreturn { b, c }\n" },
+    { "lib/a.tl", "return 1\n" },
+    { "lib/b.tl", "return 2\n" },
+    { "lib/c.tl", "local a = require(\"lib.a\")\nreturn a\n" },
+  }, {})))
+  TreeProgram.lower_required(build, "main", { ["lib.b"] = true })
+  assert(build:retired("lib.a") and build:retired("lib.c") and not build:retired("lib.b"))
+  assert(build.program.modules["main"] == nil, "the module itself is not lowered")
+  assert(build.timing.lowerings == 3, tostring(build.timing.lowerings))
+  assert(assert(build:result("main", false)).lowered ~= nil)
+  assert(build.timing.lowerings == 4, tostring(build.timing.lowerings))
+end
+
+local function test_a_splice_lowers_what_the_module_requires_once()
+  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  build:provide(Driver.files(TreeProgram.index({
+    { "cosmic/shape.tl", "local record Shape\n  record_of: function(name: string, check?: string, node?: string): string\nend\n" ..
+        "function Shape.record_of(name: string, _check?: string, _node?: string): string\n  return name\nend\nreturn Shape\n" },
+    { "lib/box.tl", "local record Box\n  record Lid\n    n: string\n  end\nend\nreturn Box\n" },
+    { "main.tl", "local Shape = require(\"cosmic.shape\")\nlocal type Box = require(\"lib.box\")\n" ..
+        "local _: Box.Lid? = nil\nlocal shape = Shape.record_of(\"lib.box.Lid\")\nreturn shape\n" },
+    { "plain.tl", "-- record_of\nlocal Shape = require(\"cosmic.shape\")\nreturn Shape\n" },
+  }, {})))
+  TreeProgram.lower_required(build, "main", {})
+  assert(build:retired("cosmic.shape") and build:retired("lib.box") and build.timing.lowerings == 2)
+  local program = build.program
   local done, why = TreeProgram.splice(build, "main", "main.tl")
-  assert(done ~= nil, why)
-  local scratch = build:scratch()
-  -- lib.b and lib.c have calls of their own, which their own splices read, so they are held
-  assert(not scratch:retired("lib.b") and not scratch:retired("lib.c"))
-  assert(scratch:retired("main") and scratch:retired("lib.a"))
-  -- a module that names record_of and requires no resolver's module has nothing to splice, and lowers nothing
-  local other = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
-  other:provide(Driver.files(index))
-  assert(#assert(TreeProgram.splice(other, "lib.c", "lib/c.tl")) == 0)
-  assert(not other:scratch():retired("lib.a"))
+  if done == nil then error(why.text) end
+  assert(#done == 1)
+  local read = assert(build:parsed("main"))
+  assert(read.text:find("record_of(\"lib.box.Lid\", ", 1, true) ~= nil, read.text)
+  build:lower({ "main" })
+  -- main as it was written, and with its call resolved: what it requires is not lowered again
+  assert(build.program == program and build.timing.lowerings == 4, tostring(build.timing.lowerings))
+  -- a module with no call to resolve is lowered as it stands
+  assert(#assert(TreeProgram.splice(build, "plain", "plain.tl")) == 0)
+  assert(not build:retired("plain") and assert(build:parsed("plain")).text:find("record_of", 1, true) ~= nil)
 end
 
 local function test_a_module_meant_for_a_name_is_none_that_requires_the_file_directly_or_not()

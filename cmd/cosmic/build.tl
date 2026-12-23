@@ -71,7 +71,7 @@ local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: 
   local tool, trouble = embed.tree_tool(root, out)
   if tool == nil then
     log:complain("build: " .. trouble)
-    return 1
+    return 5
   end
   log:say(tool)
   -- What the running tool carries is what the file holds: the file is the tool that runs.
@@ -113,10 +113,14 @@ local function run(argv: {string}, at?: string, carried?: string): integer
   local root, root_trouble = Fs.absolute(at or ".")
   if root == nil then
     log:complain("build: " .. tostring(root_trouble))
-    return 1
+    return 5
   end
   local out: string? = nil
   local given = parsed.values["-o"]
+  if given == "" then
+    log:complain("build: -o: an empty directory name")
+    return 2
+  end
   if given ~= nil then
     local directory, directory_trouble = out_directory(root, given)
     if directory == nil then
@@ -128,7 +132,7 @@ local function run(argv: {string}, at?: string, carried?: string): integer
   local standing, standing_trouble = tree.standing(root, carried)
   if standing == nil then
     log:complain("build: " .. standing_trouble)
-    return 1
+    return 5
   end
   if standing.own then return run_own(argv, root, parsed, out, started) end
   -- Read before the build, once for every program: a commit made while it compiles is not the one built.
@@ -137,7 +141,7 @@ local function run(argv: {string}, at?: string, carried?: string): integer
     local read, stamp_trouble = commit_stamp.read(root, out)
     if read == nil then
       log:complain("build: " .. stamp_trouble)
-      return 1
+      return 5
     end
     stamp = read
   end
@@ -145,7 +149,7 @@ local function run(argv: {string}, at?: string, carried?: string): integer
   local report: embed.Report = { unbuilt = {}, removed = {}, refusal = "" }
   local names, trouble = embed.tree(root, host, narrow.paths(root, parsed.words), roots, carried, outcome, out,
     report, arch, stamp)
-  -- The refusals are named whatever else happens; a failure to read, stage or write is 1 and outranks them
+  -- The refusals are named whatever else happens; a failure to read, stage or write is 5 and outranks them
   -- ([`exit_status.uncompiled`] is for a run that failed only because a file did not compile).
   local refused = report.refusal ~= ""
   if names == nil and report.host_only == true then
@@ -166,7 +170,7 @@ local function run(argv: {string}, at?: string, carried?: string): integer
     for _, line in ipairs(report.removed) do
       log:complain(line)
     end
-    return if outcome.refused and not refused then exit_status.uncompiled else 1 end
+    return if outcome.refused and not refused then exit_status.uncompiled else 5 end
   end
   if refused then log:complain(report.refusal) end
   for _, line in ipairs(report.unbuilt) do

@@ -46,8 +46,9 @@
 --- accept, to read or to write waits through the run, so its other
 --- tasks go on meanwhile: a server serves each connection in a task of
 --- its own. A cancelled task's wait there fails "cancelled", and a
---- signal does not end one. Anywhere else a wait holds the thread until
---- it ends.
+--- signal does not end one. A cancelled task's accept, receive and read
+--- fail so even where they would not wait. Anywhere else a wait holds
+--- the thread until it ends.
 ---
 --- [`Net.serve`] is that server, for any protocol: a function of a
 --- connection, run for each one accepted at any of its listeners, whose
@@ -74,7 +75,8 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
-local Dns = require("cosmic.dns")
+-- Only the type: the DNS codec loads where a program looks a record up.
+local type Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Ip = require("internal.cosmic.ip")
@@ -85,6 +87,7 @@ local Connection = require("internal.cosmic.connection")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
 local Tls = require("cosmic.tls")
+local Waits = require("internal.cosmic.waits")
 
 --- The raw module behind this one lives under the reserved
 --- `internal.cosmic.` namespace, which only cosmic's own tree may require.
@@ -93,6 +96,17 @@ local type raw_socket = require("internal.cosmic.socket")
 local raw = require("internal.cosmic.socket")
 
 local waited = Connection.waited
+
+--- Asked each time before a call takes a connection or a datagram: one
+--- that finds its answer there never waits, where a cancel is otherwise
+--- seen, and one whose wait has ended may be cancelled before it goes on.
+local task_cancelled = assert(Waits.cancelled, "net: cosmic.poll sets cancelled as it loads")
+
+--- Called before accept or receive takes anything: a loop whose socket
+--- always has something queued never waits, so no other task could run to
+--- cancel it. The socket's timeout is read before it, for another task
+--- may set that meanwhile, and whether it is open after it.
+local give_way = assert(Waits.give_way, "net: cosmic.poll sets give_way as it loads")
 
 -- How a listener is made: a class ([`SocketListener`]) implementing the
 -- public interface it is returned as, so one costs one table and no
@@ -142,20 +156,22 @@ local class SocketListener
   --- (this call's, or the listener's). Nil and a [`Failure`] where none
   --- comes: of kind "timeout" when the wait ends, "cancelled" in a task of
   --- [`Poll.run`] that is cancelled or for a signal a [`Signal.guard`]
-  --- caught (message "interrupted"), else "other" (a closed listener, or
-  --- the system's words).
+  --- caught (message "interrupted"), "closed" for a closed listener, else
+  --- "other" (the system's words). A cancelled task's call fails so even
+  --- where a connection is there to take, and leaves it to the next call.
   function accept(self, wait_ns?: integer): (Connection.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    if not self.open then return nil, Failure.closed("net: the listener is closed") end
     wait_ns = wait_ns or self.limit
+    give_way()
     local fd = self.fd
     while true do
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
+      if not self.open then return nil, Failure.closed("net: the listener is closed") end
       local connection, why, errno = raw.accept(fd)
       if connection ~= nil then return Connection.new(connection, self.limit) end
       if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
       local ready, waiting = waited(fd, false, wait_ns)
       if not ready then return nil, Failure.of_words(waiting) end
-      if not self.open then return nil, Failure.closed("net: the listener is closed") end
     end
   end
 
@@ -283,23 +299,26 @@ local class UdpSocket
   --- one as long as `timeout_ns` (this call's, or the socket's). Nil and a
   --- [`Failure`] where none comes: of kind "timeout" when the wait ends,
   --- "cancelled" in a task of [`Poll.run`] that is cancelled or for a
-  --- caught signal, else "other". Datagrams arrive in no promised order,
-  --- and one the network or a full buffer dropped never does. With
-  --- `into`, a packet an earlier call returned, that table and its
-  --- address are filled and returned, not new ones: a loop that reads
-  --- each datagram before the next makes no tables for each.
+  --- caught signal, else "other". A cancelled task's call fails so even
+  --- where a datagram is there to take, and leaves it to the next call.
+  --- Datagrams arrive in no promised order, and one the network or a full
+  --- buffer dropped never does. With `into`, a packet an earlier call
+  --- returned, that table and its address are filled and returned, not
+  --- new ones: a loop that reads each datagram before the next makes no
+  --- tables for each.
   function receive(self, wait_ns?: integer, into?: raw_socket.Packet): (raw_socket.Packet) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     wait_ns = wait_ns or self.limit
+    give_way()
     local fd = self.fd
     while true do
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
+      if not self.open then return nil, Failure.of_words("net: the socket is closed") end
       local packet, why, errno = raw.recvfrom(fd, DATAGRAM_MAX, into)
       if packet ~= nil then return packet end
       if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
       local ready, waiting = waited(fd, false, wait_ns)
       if not ready then return nil, Failure.of_words(waiting) end
-      if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     end
   end
 
@@ -478,14 +497,21 @@ local record Net
   --- while it was asked; a connect the file's bits refuse fails
   --- "Permission denied", and a file that is no socket file, a symlink
   --- included, which is never followed, "Not a socket" (ENOTSOCK).
-  --- Each file is left alone. One starter at a time: a listener bound
-  --- but not yet listening reads as stale, so two that replace one name
-  --- at once can take it from each other, and the one that lost fails
-  --- "Address in use" once it reads its file back. A process that may
-  --- write the directory can put a socket file of its own at the name
-  --- between the last check and the remove, and so lose it; it could
-  --- remove the file any time. On macOS a connect to a server whose
-  --- backlog is full is refused as well, so such a server reads as
+  --- Each file is left alone. Of two that replace one name at once, one
+  --- listens and the other finds it there: each holds a lock (`flock`) on
+  --- the directory from its look at the file until it listens, and waits
+  --- up to 5 seconds, as a sleep does, for whoever has it. Without the
+  --- lock two starters at once can take the name from each other, as a
+  --- listener bound but not yet listening reads as stale, and one that
+  --- finds its file gone fails "Address in use". The lock is not held where
+  --- the directory cannot be read or locked, where another keeps it past
+  --- the 5 seconds, and by a starter that does not replace. A cancel
+  --- ends the wait, and so does, outside a task, a signal the innermost
+  --- [`Signal.guard`] caught: the listen then fails.
+  --- A process that may write the directory can put a socket file of its
+  --- own at the name between the last check and the remove, and so lose it;
+  --- it could remove the file any time. On macOS a connect to a server
+  --- whose backlog is full is refused as well, so such a server reads as
   --- stale.
   enum Stale
     "refuse"
@@ -573,9 +599,10 @@ local record Net
     --- [`ConnectOptions.timeout_ns`], each wait of the TLS handshake and
     --- any one read or write; nil for no limit.
     timeout_ns?: integer
-    --- How long looking the host up and connecting wait together, in
-    --- place of `timeout_ns`, which still bounds each wait after: for a
-    --- caller with one deadline over more steps than the dial.
+    --- How long looking the host up, connecting and the TLS handshake
+    --- wait together, in place of `timeout_ns`, which still bounds the
+    --- handshake with one address, and each wait after: for a caller with
+    --- one deadline over more steps than the dial.
     connect_ns?: integer
     --- Connects over TLS as this client, once a connection is made, as
     --- [`ConnectOptions.tls`] does. Nil to connect in the clear.
@@ -596,6 +623,16 @@ local record Net
     --- 250 ms by default, from 10 ms to 2 seconds. An attempt that fails
     --- starts the next one at once.
     attempt_delay_ns?: integer
+    --- Whether to connect to public addresses alone, for a host that is
+    --- not trusted, such as one in a URL a user gave: each address, just
+    --- before it is dialed and whether looked up or given, is held to the
+    --- classes [`cosmic.relay.address`] refuses (loopback, private,
+    --- link-local, metadata, NAT64 and the like) and to this machine's
+    --- own addresses ([`Net.interfaces`]). One refused is passed over, and
+    --- the dial fails where none is left. No second lookup is made, so a
+    --- name cannot show one address to the check and another to the
+    --- connection. False by default.
+    public_only?: boolean
   end
 
   --- What [`Net.serve`] serves, and how. A value out of range (no
@@ -636,18 +673,17 @@ local record Net
     limits?: Limits
     --- Serves every connection of `listeners` over TLS, presenting
     --- these certificates: see [`cosmic.tls`]. Where they are not loaded
-    --- yet, the server loads them before it listens; with `clear`, once
-    --- every listener listens, `clear`'s serving meanwhile, and before it
-    --- accepts at `listeners` or calls `on_ready`, so a source may wait
-    --- on what `clear` serves, an ACME http-01 check ([`Acme.auto`]). A
-    --- source that fails fails [`Net.serve`], unless
+    --- yet, the server loads them once every listener listens, and before
+    --- it accepts at `listeners` or calls `on_ready`: a connection waits in
+    --- its listener's backlog meanwhile, and `clear`'s listeners serve, so
+    --- a source may wait on what `clear` serves, an ACME http-01 check
+    --- ([`Acme.auto`]). A source that fails fails [`Net.serve`], unless
     --- [`Tls.CertsOptions.again`] says to try again, as [`Acme.auto`]'s
     --- does where the CA did not answer: the why goes to `on_error`, and the
-    --- server listens, serving `clear` alone, and tries until it has
-    --- them; a connection to another listener waits in its backlog. A
-    --- stop or a signal meanwhile stops the server as at any other time.
-    --- It renews them in a task of its run as they come due, a failure
-    --- given to `on_error` and the old ones served meanwhile. A connection's handshake happens at its first read or
+    --- server tries until it has them. A stop or a signal meanwhile stops
+    --- the server as at any other time. It renews them in a task of its
+    --- run as they come due, a failure given to `on_error` and the old ones
+    --- served meanwhile. A connection's handshake happens at its first read or
     --- write, or at [`Net.Conn`]'s `handshake`, under its timeout like
     --- any read; one that fails fails that read, and every one after.
     --- With no `timeout_ns` it is done before `serve` is given the
@@ -675,25 +711,25 @@ local record Net
     handshake_ns?: integer
     --- On stopping, how long open connections have to finish, from 0,
     --- before they are closed and their tasks killed
-    --- ([`Poll.Task.kill`]); nil to wait for every one.
+    --- ([`Poll.Task.kill`]); nil to wait for every one. A load of `tls`
+    --- under way, which the stop cancels, has as long.
     grace_ns?: integer
     --- Called once every listener listens, in a task of the server's
     --- run, with where each listens -- a port the kernel chose for one
     --- at port 0 included -- in the order of `listeners` and then of
     --- `clear`, and the server, to stop it by: once `tls` has first
-    --- loaded too. It may spawn tasks of its own there, which
+    --- loaded too. A server stopped first never calls it. It may spawn
+    --- tasks of its own there, which
     --- [`Net.serve`] waits for too. What it raises, [`Net.serve`] raises,
     --- having closed every listener.
     on_ready?: function(addresses: {Address}, server: Server)
     --- Called once every listener listens, with what `on_ready` is
-    --- given. With `clear`, it runs before `tls` first loads, while a
-    --- source may wait on what `clear` serves: here a caller learns the
-    --- port the kernel chose for a `clear` listener at port 0, so that
-    --- what checks it (a test's own ACME server) can reach it. Without
-    --- `clear`, `tls` loads before any listener opens, and this runs
-    --- just before `on_ready`, unless that load failed and is tried
-    --- again. Not called where a listener cannot be opened. What it raises, [`Net.serve`] raises, having closed
-    --- every listener.
+    --- given. It runs before `tls` first loads, while a source may wait on
+    --- what `clear` serves: here a caller learns the port the kernel
+    --- chose for a `clear` listener at port 0, so that what checks it (a
+    --- test's own ACME server) can reach it. Not called where a listener
+    --- cannot be opened. What it raises, [`Net.serve`] raises, having
+    --- closed every listener.
     on_listen?: function(addresses: {Address}, server: Server)
     --- Called once, before anything else: in a task of the server's
     --- run, before its signal guard is held, `tls` first loads or any
@@ -755,7 +791,7 @@ local record Net
     --- closed at once, [`Net.ServeSpec.on_stop`] is called in a task of its
     --- own, and [`Net.serve`] returns once every task of its run has
     --- ended, the connections still open after `grace_ns` closed and
-    --- their tasks killed. Stopping a server that is stopping does
+    --- their tasks killed, as is a load of `tls` still under way. Stopping a server that is stopping does
     --- nothing.
     stop: function(Server)
   end
@@ -993,6 +1029,7 @@ end
 --- `record_type` outside 1 to 65535 raises, as do options
 --- [`Net.resolve`] refuses.
 function Net.lookup(name: string, record_type: integer, opts?: Net.LookupOptions): ({Dns.Record}) | (nil, Failure)
+  local dns = require("cosmic.dns")
   if math.type(record_type) ~= "integer" or record_type < 1 or record_type > 65535 then
     error("net: the record type must be an integer from 1 to 65535", 2)
   end
@@ -1002,11 +1039,11 @@ function Net.lookup(name: string, record_type: integer, opts?: Net.LookupOptions
   if not taken then return nil, Failure.of_words("Invalid argument") end
   local answer, why = Resolv.records(name, record_type, { timeout_ns = opts.timeout_ns, servers = servers })
   if answer == nil then return nil, Failure.of_words(why) end
-  local message = Dns.decode(answer)
+  local message = dns.decode(answer)
   if message == nil then return nil, Failure.of_words("name server failed") end
   local found: mut {Dns.Record} = {}
   for _, record in ipairs(message.answers) do
-    if record.class == Dns.IN and (record.type == record_type or record_type == Dns.ANY) then
+    if record.class == dns.IN and (record.type == record_type or record_type == dns.ANY) then
       found[#found + 1] = record
     end
   end
@@ -1101,6 +1138,51 @@ local function taken_hint(errno: integer, replace: boolean): string
   return " (a file is there: stale = \"replace\" takes the name of a socket file no server listens at)"
 end
 
+--- How long a listener that replaces a stale socket file waits for
+--- another that is at it in the same directory: far past what a bind and a
+--- listen take, and short enough that a program that keeps the lock for
+--- itself, as any that may read /tmp could, only delays a start.
+local REPLACE_WAIT_NS <const> = Clock.seconds(5)
+
+--- A directory's lock ([`sys.flock`]), let go as it closes.
+local class DirectoryLock
+  --- The directory, open; -1 where none is.
+  mut fd: integer
+
+  function __close(self)
+    if self.fd >= 0 then local _, _ = sys.close(self.fd) end
+  end
+
+  --- Holds the directory of the socket file at `path` against another that
+  --- would replace a file there, or not, where it cannot be locked or
+  --- another keeps its lock for [`REPLACE_WAIT_NS`]. Nil and why where the
+  --- wait for the lock is cancelled or, outside a task, a signal the
+  --- innermost [`Signal.guard`] caught ends it.
+  function hold(self, path: string): (true) | (nil, Failure)
+    -- With the "/.", what is no directory is refused, not opened.
+    local fd, _ = sys.open(Fs.dirname(path) .. "/.", sys.O_RDONLY)
+    if fd == nil then return true end
+    self.fd = fd
+    local deadline = Clock.monotonic_ns() + REPLACE_WAIT_NS
+    while true do
+      -- Asked again and again, not waited for: the wait would hold up the
+      -- other tasks of a run.
+      local held, _, errno = sys.flock(fd, "exclusive", 0)
+      if held then return true end
+      -- In a run the signal is for the task that reads the guard, as a
+      -- server's does.
+      if errno == raw.EINTR and not Poll.in_task() then
+        return nil, Failure.cancelled(Poll.INTERRUPTED)
+      end
+      if errno ~= raw.ETIMEDOUT and errno ~= raw.EINTR or Clock.monotonic_ns() >= deadline then
+        return true
+      end
+      local slept, why = Clock.sleep(Clock.ms(5))
+      if not slept then return nil, why end
+    end
+  end
+end
+
 --- What [`Net.listen`] opens, with its descriptor, or why not, with
 --- the errno of the system call that failed; it raises at `level` above
 --- its caller.
@@ -1115,6 +1197,12 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   if field ~= "" then error("net: " .. field .. " must be " .. wanted, level + 1) end
   local keepalive = keepalive_seconds(opts.keepalive_ns, "keepalive_ns", level + 1)
   local replace = opts.stale == "replace"
+  local lock <close>: DirectoryLock = { fd = -1 }
+  local path = address.path
+  if replace and path ~= nil then
+    local held, why = lock:hold(path)
+    if not held then return nil, Failure.within(why, path) end
+  end
   local socket, trouble, errno = raw.listen(address, backlog, opts.mode, replace)
   if socket == nil then
     local hint = if address.kind == "unix" then taken_hint(errno, replace) else "" end
@@ -1156,7 +1244,8 @@ end
 --- A unix path too long to bind whole is bound from its directory,
 --- and raises where the process cannot return to its working directory
 --- after. With `opts.stale` "replace", a socket file at which no server
---- listens is removed first (see [`Net.Stale`]); with `opts.mode`, the
+--- listens is removed first, which may wait for another starter (see
+--- [`Net.Stale`]); with `opts.mode`, the
 --- file's permission bits are set before it listens.
 --- A failure a system call returned keeps its errno, which
 --- [`sys.errno_name`] names: EADDRNOTAVAIL for an address no interface
@@ -1240,10 +1329,6 @@ function Net.interfaces(): ({Net.Interface}) | (nil, Failure)
   return value
 end
 
--- TODO: take a unix listener too, once a use needs one: its Net.Address
--- would come from raw.bound, but the adopted Socket would not own the
--- socket file, which removing is the binder's.
---
 -- Net.listener_from, its failure in words.
 local function listener_from_text(fd: integer, opts?: Net.ListenOptions): Net.Listener?, string
   if math.type(fd) ~= "integer" or fd < 0 then
@@ -1301,12 +1386,6 @@ end
 --- to close. The child sends both in one message before it runs its
 --- program, so a channel whose start has returned holds them already and
 --- this does not wait; a `timeout_ns` no wait can last raises.
--- TODO: receive the pair in the process that started the child, and hand
--- the relay's process the listeners as descriptors of their own, once
--- Child.start binds the listeners itself (cosmic.child can require
--- internal.cosmic.socket now that the raw tables are plain modules): until
--- then the relay's process receives them itself, so that Child only moves
--- the channel.
 --
 -- Net.receive_listeners, its failure in words.
 local function receive_listeners_text(channel: integer, opts?: Net.ListenOptions): {Net.Listener}?, string
@@ -1404,6 +1483,10 @@ local ATTEMPT_DELAY_NS <const> = Clock.ms(250)
 local ATTEMPT_DELAY_LEAST_NS <const> = Clock.ms(10)
 local ATTEMPT_DELAY_MOST_NS <const> = Clock.seconds(2)
 
+--- RFC 8305's Resolution Delay: how long IPv4 addresses wait for the
+--- IPv6 ones a lookup still asks for.
+local RESOLUTION_DELAY_NS <const> = Clock.ms(50)
+
 --- How many attempts one dial keeps waiting at once, so that a name with
 --- many addresses that do not answer holds no more descriptors: with that
 --- many waiting, the next starts once the oldest has had
@@ -1414,27 +1497,79 @@ local ATTEMPTS_MOST <const> = 8
 --- past the second after which a SYN that was lost is sent again.
 local ATTEMPT_LEAST_NS <const> = Clock.seconds(2)
 
---- `addresses` in the order RFC 8305 (section 4) dials them: the
---- families taken in turn, starting with the first address's, each
---- family's addresses in the order given, so that a family that does
---- not answer costs one attempt delay rather than a timeout.
-local function interleaved(addresses: {string}): {string}
-  if #addresses == 0 then return {} end
-  local first_six = addresses[1]:find(":", 1, true) ~= nil
-  local same, other: mut {string}, mut {string} = {}, {}
-  for _, address in ipairs(addresses) do
-    if (address:find(":", 1, true) ~= nil) == first_six then
-      same[#same + 1] = address
-    else
-      other[#other + 1] = address
+--- The addresses a dial has yet to try, taken in the order RFC 8305
+--- (section 4) dials them: the families in turn, each family's addresses
+--- in the order given, so that a family that does not answer costs one
+--- attempt delay rather than a timeout.
+local class Untried
+  four: mut {string}
+  six: mut {string}
+  --- Whether the next is to be an IPv6 one, where any is left.
+  mut six_next: boolean
+  --- How many were taken.
+  mut taken: integer
+  --- The lookup that may find more, nil once it has ended.
+  mut asking?: Resolv.Asking
+  --- When the IPv4 addresses go without the IPv6 ones, which are still
+  --- asked for: 0 for no wait.
+  mut four_at: integer
+  --- Why an address is not dialed, "" where it may be; nil where any may.
+  mut barred?: function(address: string): string
+
+  function __close(self)
+    local asking = self.asking
+    self.asking = nil
+    if asking ~= nil then asking:__close() end
+  end
+
+  --- How many are left.
+  function count(self): integer
+    return #self.four + #self.six
+  end
+
+  --- Adds what the lookup has found since, and is done with it once it
+  --- has ended.
+  function learn(self)
+    local asking = self.asking
+    if asking == nil then return end
+    for _, found in ipairs(asking:take()) do
+      local list = if found.family == "ipv6" then self.six else self.four end
+      list[#list + 1] = found.address
+    end
+    if asking:done() or #self.six > 0 or self.taken > 0 then
+      self.four_at = 0
+    elseif #self.four > 0 and self.four_at == 0 then
+      self.four_at = Clock.monotonic_ns() + RESOLUTION_DELAY_NS
+    end
+    if asking:done() then self.asking = nil end
+  end
+
+  --- Takes the next.
+  function take(self): string
+    local six = if self.six_next then #self.six > 0 else #self.four == 0 end
+    self.six_next = not six
+    self.taken = self.taken + 1
+    return (assert(table.remove(if six then self.six else self.four end, 1), "net: no address is left to try"))
+  end
+
+  --- Puts `addresses`, none of them known to fail, before the rest, the
+  --- first one's family next.
+  function restore(self, addresses: {string})
+    local first = addresses[1]
+    if first == nil then return end
+    self.six_next = first:find(":", 1, true) ~= nil
+    for i = #addresses, 1, -1 do
+      local address = Array.at(addresses, i)
+      table.insert(if address:find(":", 1, true) ~= nil then self.six else self.four end, 1, address)
     end
   end
-  local ordered: mut {string} = {}
-  for i = 1, math.max(#same, #other) do
-    if same[i] ~= nil then ordered[#ordered + 1] = same[i] end
-    if other[i] ~= nil then ordered[#ordered + 1] = other[i] end
-  end
-  return ordered
+end
+
+--- `addresses`, none of them tried, the first one's family first.
+local function untried(addresses: {string}): Untried
+  local all: Untried = { four = {}, six = {}, six_next = false, taken = 0, asking = nil, four_at = 0, barred = nil }
+  all:restore(addresses)
+  return all
 end
 
 --- The sockets a race is connecting, closed as it ends but for the one
@@ -1453,29 +1588,55 @@ local class Racing
   end
 end
 
---- What a race to connect made: the socket, or why there is none and
---- the kind of failure, "timeout", "cancelled" or "other".
+--- What a race to connect made: a socket, or nil where it made none.
 local record Raced
   socket?: raw_socket.Socket
-  trouble?: string
+  --- The address `socket` reached.
+  host?: string
+  --- Why there is no socket; with one, why the other addresses that
+  --- failed did, "" where none did, or none was left to try.
+  trouble: string
+  --- "timeout", "cancelled" or "other", where there is no socket.
   kind?: Failure.Kind
 end
 
---- Connects to `port` at each of `hosts` in turn, the next started once
+--- [`Poll.wait_any`] of `fds`, or, where there is none, a wait for
+--- `asking`, which has nothing to wait on between two of its tries.
+local function events_of(fds: {integer}, masks: {integer}, wait: integer?, asking: Resolv.Asking?): ({integer}) | (nil, Failure)
+  if #fds > 0 then return Poll.wait_any(fds, masks, wait) end
+  local paused, why = assert(asking):pause(assert(wait))
+  if not paused then return nil, why end
+  return {}
+end
+
+--- Connects to `port` at each address `left` gives, the next started once
 --- `delay_ns` passes with no attempt made or as one fails, at most
 --- [`ATTEMPTS_MOST`] of them waited on together until one is made -- RFC
 --- 8305's Happy Eyeballs -- or `deadline` (a monotonic time, nil for
---- none) passes. The others are closed. Where several are made in one
---- wait, the first started wins.
-local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns: integer): Raced
+--- none) passes. The addresses the lookup of `left` finds meanwhile are
+--- raced too. The others are closed, and those a win cut short put
+--- back in `left`. Where several are made in one wait, the first started
+--- wins.
+local function race(left: Untried, port: integer, deadline: integer?, delay_ns: integer): Raced
+  -- An answer that came while the caller secured a connection is read
+  -- before the lookup's timers run.
+  local before = left.asking
+  if before ~= nil and #before.fds > 0 then
+    local had, why = Poll.wait_any(before.fds, before.events, 0)
+    if had ~= nil then
+      before:step(before.fds, had)
+    elseif why.kind ~= "timeout" then
+      return { trouble = why.message, kind = why.kind }
+    end
+  end
   local racing <close>: Racing = { sockets = {}, hosts = {}, places = {}, began = {} }
   -- Why each attempt failed, by its place in the order tried.
   local failed: mut {integer: string} = {}
-  local upcoming = 1
+  local tried = 0
   local next_at = Clock.monotonic_ns()
   local function lost(): string
     local words: mut {string} = {}
-    for place = 1, upcoming - 1 do
+    for place = 1, tried do
       local why = failed[place]
       if why ~= nil then words[#words + 1] = why end
     end
@@ -1487,18 +1648,46 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
     if so_far ~= "" then text = text .. " (" .. so_far .. ")" end
     return { trouble = text, kind = "timeout" }
   end
+  -- What the last wait found of the lookup's descriptors.
+  local asked_fds, asked_events: {integer}?, {integer}?
   while true do
+    local asking = left.asking
+    if asking ~= nil then
+      asking:step(asked_fds, asked_events)
+      asked_fds, asked_events = nil, nil
+      left:learn()
+      if left.asking == nil and left.taken == 0 and left:count() == 0 then
+        return { trouble = asking.trouble, kind = Failure.of_words(asking.trouble).kind }
+      end
+    end
+    -- Where every address has failed that is the reason, however late, and
+    -- whether or not the lookup has ended.
+    if left.asking == nil and left:count() == 0 and #racing.sockets == 0 then
+      return { trouble = lost(), kind = "other" }
+    end
     local now = Clock.monotonic_ns()
-    if deadline ~= nil and now >= deadline then return timed_out() end
-    local due = next_at
+    if deadline ~= nil and now >= deadline then
+      if left.taken > 0 and left:count() == 0 and #racing.sockets == 0 then
+        return { trouble = lost(), kind = "other" }
+      end
+      return timed_out()
+    end
+    local due = math.max(next_at, left.four_at)
     if #racing.sockets >= ATTEMPTS_MOST then
       due = math.max(due, Array.at(racing.began, 1) + ATTEMPT_LEAST_NS)
     end
-    if upcoming <= #hosts and (now >= due or #racing.sockets == 0) then
-      local host = Array.at(hosts, upcoming)
-      local place = upcoming
-      upcoming = upcoming + 1
+    if left:count() > 0 and now >= left.four_at and (now >= due or #racing.sockets == 0) then
+      local host = left:take()
+      tried = tried + 1
+      local place = tried
       local address = Net.tcp(host, port)
+      local barred = left.barred
+      local bar = if barred ~= nil then barred(host) else "" end
+      if bar ~= "" then
+        -- Nothing is started, and the loop takes the next at once.
+        failed[place] = host .. " is " .. bar .. " (refused by public_only)"
+        continue
+      end
       local socket, trouble, errno = raw.start(address)
       if socket == nil then
         local why = host .. ": " .. said(trouble, errno, address)
@@ -1516,12 +1705,10 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
         end
         next_at = now + delay_ns
       end
-    elseif #racing.sockets == 0 then
-      return { trouble = lost(), kind = "other" }
     else
       local wait: integer? = nil
       if deadline ~= nil then wait = math.max(deadline - now, 0) end
-      if upcoming <= #hosts then
+      if left:count() > 0 then
         local until_next = math.max(due - now, 0)
         wait = if wait == nil then until_next else math.min(wait, until_next) end
       end
@@ -1529,7 +1716,14 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
       for _, socket in ipairs(racing.sockets) do
         fds[#fds + 1], masks[#masks + 1] = socket:fd(), sys.POLLOUT
       end
-      local had, why = Poll.wait_any(fds, masks, wait)
+      local ongoing = left.asking
+      if ongoing ~= nil then
+        wait = if wait == nil then ongoing.wait_ns else math.min(wait, ongoing.wait_ns) end
+        for i, fd in ipairs(ongoing.fds) do
+          fds[#fds + 1], masks[#masks + 1] = fd, Array.at(ongoing.events, i)
+        end
+      end
+      local had, why = events_of(fds, masks, wait, ongoing)
       if had == nil then
         -- A wait that ran out with time left was the attempt delay's;
         -- the loop starts the next attempt or finds the deadline passed.
@@ -1538,7 +1732,14 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
         -- The first started that was made wins; every one that failed is
         -- settled, last first, so a removal leaves the places before it.
         local won = 0
-        for place = #had, 1, -1 do
+        if ongoing ~= nil then
+          local events: mut {integer} = {}
+          for i = 1, #ongoing.fds do
+            events[#events + 1] = Array.at(had, #racing.sockets + i)
+          end
+          asked_fds, asked_events = ongoing.fds, events
+        end
+        for place = #racing.sockets, 1, -1 do
           if Array.at(had, place) ~= 0 then
             local socket = Array.at(racing.sockets, place)
             local made, refused, number = raw.connected(socket:fd())
@@ -1560,9 +1761,9 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
         end
         if won > 0 then
           local socket = assert(table.remove(racing.sockets, won))
-          table.remove(racing.hosts, won)
-          table.remove(racing.places, won)
-          return { socket = socket }
+          local host = assert(table.remove(racing.hosts, won))
+          left:restore(racing.hosts)
+          return { socket = socket, host = host, trouble = lost() }
         end
       end
     end
@@ -1583,6 +1784,10 @@ local function dial_trouble(host: string, port: integer, opts: Net.DialOptions):
       delay > ATTEMPT_DELAY_MOST_NS) then
     return "opts.attempt_delay_ns must be nil or an integer from Clock.ms(10) to Clock.seconds(2)"
   end
+  -- One of another type would leave the check out, unseen.
+  if opts.public_only ~= nil and type(opts.public_only) ~= "boolean" then
+    return "opts.public_only must be a boolean"
+  end
   local addresses = opts.addresses
   if addresses ~= nil then
     if #addresses == 0 then return "opts.addresses must be nil or a list of one address or more" end
@@ -1595,6 +1800,72 @@ local function dial_trouble(host: string, port: integer, opts: Net.DialOptions):
   return ""
 end
 
+--- The addresses [`Net.dial`] races for `host`: those `opts` gives, or
+--- those a lookup of `budget` nanoseconds at most finds, and goes on to
+--- find. Nil and why where `opts` asks for a complete lookup, which is
+--- waited for, and it fails.
+local function targets(host: string, opts: Net.DialOptions, budget: integer?): (Untried) | (nil, Failure)
+  local given = opts.addresses
+  if given ~= nil then return untried(given) end
+  local asked = opts.resolve or {}
+  local lookup_ns = budget
+  local own = asked.timeout_ns
+  Poll.checked_ns(own, "net", "opts.resolve.timeout_ns", 3)
+  if own ~= nil and (lookup_ns == nil or own < lookup_ns) then lookup_ns = own end
+  local servers, taken = servers_text(asked.servers, 3)
+  if not taken then return nil, Failure.new("Invalid argument") end
+  if asked.complete == true then
+    local found, why = Net.resolve(host, {
+      timeout_ns = lookup_ns, servers = asked.servers, hosts_file = asked.hosts_file, complete = true })
+    if found == nil then return nil, why end
+    local listed: mut {string} = {}
+    for _, resolved in ipairs(found) do
+      listed[#listed + 1] = resolved.address
+    end
+    local all = untried(listed)
+    all.six_next = true
+    return all
+  end
+  return {
+    four = {}, six = {}, six_next = true, taken = 0, four_at = 0, barred = nil,
+    asking = Resolv.ask(host, { timeout_ns = lookup_ns, servers = servers, hosts = asked.hosts_file }),
+  }
+end
+
+--- A connection in its handshake, closed however that ends but by
+--- [`Securing.done`].
+local class Securing
+  mut conn?: Net.Conn
+
+  --- The handshake ended well: the connection is the caller's.
+  function done(self) self.conn = nil end
+
+  function __close(self)
+    local conn = self.conn
+    if conn ~= nil then local _, _ = conn:close() end
+  end
+end
+
+--- Says why an address is no public one, "" for one that is: by the
+--- classes the sandbox's relay refuses, and this machine's addresses.
+local function public_alone(): (function(address: string): string) | (nil, Failure)
+  local found, why = Net.interfaces()
+  if found == nil then
+    return nil, Failure.within(why, "public_only cannot tell this machine's own addresses")
+  end
+  local addresses: mut {string} = {}
+  for _, interface in ipairs(found) do
+    for _, resolved in ipairs(interface.addresses) do
+      -- A loopback address has a class, which says more.
+      if not Ip.loopback(resolved.address) then addresses[#addresses + 1] = resolved.address end
+    end
+  end
+  -- Loaded here, so that no other dial loads it.
+  local Address = require("cosmic.relay.address")
+  local own = Address.own_addresses(addresses)
+  return function(address: string): string return Address.refused(address, own) end
+end
+
 --- [`Net.dial`], its failure.
 local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net.Conn) | (nil, Failure)
   local timeout_ns = opts.timeout_ns
@@ -1602,48 +1873,68 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
   local deadline = if budget ~= nil then Clock.monotonic_ns() + budget else nil end
   local shown = if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end
   local where = shown .. ":" .. tostring(port)
-  local hosts: {string}
-  local given = opts.addresses
-  if given ~= nil then
-    hosts = interleaved(given)
-  else
-    local asked = opts.resolve or {}
-    local lookup_ns = budget
-    local own = asked.timeout_ns
-    if own ~= nil and (lookup_ns == nil or own < lookup_ns) then lookup_ns = own end
-    local found, why = Net.resolve(host, {
-      timeout_ns = lookup_ns, servers = asked.servers, hosts_file = asked.hosts_file, complete = asked.complete })
-    if found == nil then return nil, Failure.within(why, where) end
-    local listed: mut {string} = {}
-    for _, resolved in ipairs(found) do
-      listed[#listed + 1] = resolved.address
-    end
-    hosts = interleaved(listed)
-    if #hosts == 0 then return nil, Failure.new(where .. ": the name has no address") end
+  local found, unfound = targets(host, opts, budget)
+  if found == nil then return nil, Failure.within(unfound, where) end
+  local left <close> = found
+  if opts.public_only == true then
+    local barred, unlisted = public_alone()
+    if barred == nil then return nil, Failure.within(unlisted, where) end
+    left.barred = barred
   end
-  local raced = race(hosts, port, deadline, opts.attempt_delay_ns or ATTEMPT_DELAY_NS)
-  local socket = raced.socket
-  if socket == nil then
-    local text = where .. ": " .. assert(raced.trouble)
-    if raced.kind == "timeout" then return nil, Failure.timeout(text) end
-    if raced.kind == "cancelled" then return nil, Failure.cancelled(text) end
-    return nil, Failure.new(text)
-  end
-  local conn = Connection.new(socket, timeout_ns, true)
   local client = opts.tls
-  if client == nil then return conn end
-  local secured, why = conn:start_tls(client, opts.server_name or host)
-  if not secured then
-    local _, _ = conn:close()
-    return nil, Failure.within(Failure.of_words(why), where)
+  -- Why the addresses tried failed.
+  local lost: mut {string} = {}
+  -- The failure of the last handshake, the dial's where no address is
+  -- left after it.
+  local unsecured: Failure? = nil
+  while true do
+    local raced = race(left, port, deadline, opts.attempt_delay_ns or ATTEMPT_DELAY_NS)
+    local socket = raced.socket
+    if socket == nil then
+      if raced.trouble == "" and unsecured ~= nil then return nil, unsecured end
+      lost[#lost + 1] = raced.trouble
+      local text = where .. ": " .. table.concat(lost, "; ")
+      if raced.kind == "timeout" then return nil, Failure.timeout(text) end
+      if raced.kind == "cancelled" then return nil, Failure.cancelled(text) end
+      return nil, Failure.new(text)
+    end
+    local conn = Connection.new(socket, timeout_ns, true)
+    if client == nil then return conn end
+    local securing <close>: Securing = { conn = conn }
+    if opts.connect_ns ~= nil then
+      local limit = Clock.left(deadline)
+      if limit ~= nil and (timeout_ns == nil or limit < timeout_ns) then conn:set_timeout(limit) end
+    end
+    local secured, why = conn:start_tls(client, opts.server_name or host)
+    if secured then
+      conn:set_timeout(timeout_ns)
+      securing:done()
+      return conn
+    end
+    local unanswered = conn.unanswered
+    local failure = Failure.of_words(why)
+    if raced.trouble ~= "" then lost[#lost + 1] = raced.trouble end
+    local reached = assert(raced.host)
+    local context = where
+    if left.taken > 1 or left:count() > 0 then
+      local before = if #lost > 0 then table.concat(lost, "; ") .. "; " else "" end
+      context = where .. ": " .. before .. reached
+    end
+    unsecured = Failure.within(failure, context)
+    -- What a peer said of itself, a certificate that does not verify
+    -- above all, is the host's answer, and no other address is asked for a
+    -- better one.
+    if not unanswered or left:count() == 0 and left.asking == nil or Clock.left(deadline) == 0 then
+      return nil, unsecured
+    end
+    lost[#lost + 1] = reached .. ": " .. why
   end
-  return conn
 end
 
 --- Connects to TCP `port` at `host`, a name or a numeric address, as
 --- RFC 8305's Happy Eyeballs does: the name is looked up
---- ([`Net.resolve`]), its addresses ordered IPv6 and IPv4 in turn from
---- the resolver's first, and each started 250 ms
+--- ([`Net.resolve`]), its addresses ordered IPv6 and IPv4 in turn (those
+--- of `opts.addresses` from the first one's family), and each started 250 ms
 --- ([`DialOptions.attempt_delay_ns`]) after the last or as soon as the
 --- last fails, those left waiting raced until one is made and the rest
 --- closed. So a host whose IPv6 is broken, or a first address that does
@@ -1651,14 +1942,20 @@ end
 --- wait at once: past that, the next address waits until the oldest has
 --- had 2 seconds, and takes its place.
 --- With `opts.tls` the connection that won is secured, as
---- [`Net.connect`]'s is, against `opts.server_name` or `host`; a
---- handshake that fails ends the dial, as Go's does, and the other
---- addresses are not tried. The lookup is waited for whole (no
---- Resolution Delay), and the families are ordered from the resolver's
---- first address, which the resolver sorts as RFC 6724 has it.
+--- [`Net.connect`]'s is, against `opts.server_name` or `host`. Where the
+--- server closes or resets it in the handshake, or `opts.timeout_ns`
+--- ends the handshake, and the time to connect (`opts.connect_ns`, or
+--- else `opts.timeout_ns`) is not over, the addresses not yet known to
+--- fail are raced in turn; a handshake that fails in any
+--- other way, a certificate that does not verify above all, ends the
+--- dial. The race starts before the lookup ends:
+--- with the first IPv6 address, or 50 ms after the IPv4 ones where the
+--- IPv6 lookup is not done (RFC 8305's Resolution Delay), and what it
+--- finds after joins in. A name asked under search domains first, and a
+--- lookup [`ResolveOptions.complete`], are waited for whole.
 ---
 --- It fails with a [`Failure`] whose message starts with `host:port`:
---- of kind "timeout" once `opts.timeout_ns` passes, "cancelled" in a
+--- of kind "timeout" once `opts.timeout_ns` or `opts.connect_ns` passes, "cancelled" in a
 --- cancelled task or, outside a task, once the innermost
 --- [`Signal.guard`] catches a signal ("interrupted"), and otherwise
 --- naming why each address failed, in the order they were tried. A
@@ -1775,13 +2072,16 @@ local class Serving
   mut stopper?: Poll.Task
   --- Waits out the grace while the server drains.
   mut grace?: Poll.Task
-  --- Renews the certificates of `spec.tls`, while there are any.
+  --- Loads the certificates of `spec.tls` where none are, then renews
+  --- them.
   mut renewer?: Poll.Task
   --- Set once a signal has ended the grace.
   mut hurried: boolean
   --- Set while `spec.tls` is loaded for the first time: only `clear`'s
   --- listeners accept meanwhile.
   mut loading: boolean
+  --- Woken as `loading` ends, and at a stop.
+  loaded: Poll.Notifier
   --- Why the first load of `spec.tls` failed, which stopped the server.
   mut unloaded?: string
   --- Why every listener is closed for good, which stopped the server.
@@ -1921,6 +2221,7 @@ local function stop(s: Serving)
   end
   local renewer = s.renewer
   if renewer ~= nil then renewer:cancel() end
+  s.loaded:notify_all()
   assert(s.waiter):cancel()
 end
 
@@ -2020,12 +2321,25 @@ resume_accepting = function(s: Serving)
   end
 end
 
---- Waits for every connection open to finish. The tasks of those left
---- once `grace_ns` has passed, or a signal has ended the grace, are
---- killed where they wait, their connections closed first.
+--- Kills `task` where it waits; what a `<close>` handler of it raises is
+--- reported, without its stack: the handler raised as its coroutine
+--- closed, past any handler that could have traced it.
+local function kill(s: Serving, task: Poll.Task)
+  local killed, trouble: boolean, any = pcall(task.kill, task) -- checked: interface_method_value
+  if not killed then report(s, tostring(trouble)) end
+end
+
+--- Waits for every connection open to finish, and then for the renewer,
+--- which `stop` cancelled. The tasks of those left once `grace_ns` has
+--- passed, or a signal has ended the grace, are killed where they wait,
+--- their connections closed first. The renewer ends here, before the
+--- server's signal guard does: a guard its source holds in the same task,
+--- as a child it runs does, closed after that one would deliver the signal
+--- again.
 local function drain(s: Serving)
   local stopper = s.stopper
   if stopper ~= nil then local _, _ = stopper:join() end
+  local renewer = s.renewer
   if not s.hurried then
     local grace = s.spec.grace_ns
     local deadline = if grace ~= nil then Clock.monotonic_ns() + grace else nil end
@@ -2033,10 +2347,11 @@ local function drain(s: Serving)
     local grace_task = Poll.spawn(function()
       while true do
         local task = next(s.conns)
-        if task == nil then return end
+        if task == nil then break end
         local ended, _ = task:join(Clock.left(deadline))
         if not ended then return end
       end
+      if renewer ~= nil then local _, _ = renewer:join(Clock.left(deadline)) end
     end)
     s.grace = grace_task
     local _, _ = grace_task:join()
@@ -2053,13 +2368,11 @@ local function drain(s: Serving)
     -- `left` was listed from `s.conns` above; only a task's own exit or this loop removes its entry.
     local conn = assert(s.conns[task], "serve_conn: a listed task lost its connection")
     local _, _ = conn:close()
-    local killed, trouble: boolean, any = pcall(task.kill, task) -- checked: interface_method_value
+    kill(s, task)
     s.conns[task] = nil
     s.open = s.open - 1
-    -- Without its stack: the handler raised as its coroutine closed,
-    -- past any handler that could have traced it.
-    if not killed then report(s, tostring(trouble)) end
   end
+  if renewer ~= nil then kill(s, renewer) end
 end
 
 --- Stops `s` at the first signal its guard takes, and ends its grace at
@@ -2093,24 +2406,13 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
     spec = spec, most = limits and limits.connections or math.maxinteger,
     open = 0, stopping = false, accepts = {}, conns = {}, hurried = false,
     signalled = false, loading = false, shut = nil, waiter = nil, guard = nil, watcher = nil, stopper = nil,
-    grace = nil, renewer = nil, unloaded = nil,
+    grace = nil, renewer = nil, unloaded = nil, loaded = Poll.notifier(),
   }
   local guard, guard_trouble = Signal.guard()
   if guard == nil then return nil, Failure.within(guard_trouble, "net: signal guard") end
   s.guard = guard
   local certs = spec.tls
   local clear = spec.clear or {}
-  -- Set where the first load failed and a later one may succeed: the
-  -- renewer tries again, the server listening meanwhile.
-  local failed = false
-  if certs ~= nil and #clear == 0 and certs:config() == nil then
-    local loaded, why = certs:load()
-    if not loaded then
-      if not certs:tries_again() then return nil, Failure.new(why) end
-      failed = true
-      report(s, UNCERTIFIED .. why)
-    end
-  end
   local addresses: mut {Net.Address} = {}
   for i = 1, #spec.listeners + #clear do
     local in_clear = i > #spec.listeners
@@ -2153,26 +2455,25 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   local on_listen = spec.on_listen
   if on_listen ~= nil then on_listen(addresses, server) end
   if certs ~= nil then
-    -- The first load waits in this task, which `stop` cancels: `clear`
+    -- The first load waits in a task of its own, which `stop` cancels: `clear`
     -- serves meanwhile, so an ACME check reaches it, and a signal ends
     -- the wait.
     s.loading = certs:config() == nil
     s.renewer = Poll.spawn(function()
       if s.loading then
-        local loaded, why = certs:begin(failed, function(trouble: string)
+        local loaded, why = certs:begin(function(trouble: string)
           report(s, UNCERTIFIED .. trouble)
         end, function(): boolean return s.stopping end)
+        -- A stop or a signal during the load cut it short: no failure.
+        if s.stopping then return end
         if not loaded then
-          -- A stop or a signal during the load cut it short: no failure.
-          if not s.stopping then
-            s.unloaded = why
-            stop(s)
-          end
+          s.unloaded = tostring(why)
+          stop(s)
           return
         end
         s.loading = false
+        s.loaded:notify_all()
         resume_accepting(s)
-        if on_ready ~= nil then on_ready(addresses, server) end
       end
       certs:keep(function(trouble: string) report(s, trouble) end, function(): boolean
         return s.stopping
@@ -2180,7 +2481,10 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
     end)
   end
   resume_accepting(s)
-  if on_ready ~= nil and not s.loading then on_ready(addresses, server) end
+  -- This does not join the load's task: a source that takes no notice of
+  -- its cancel would hold back the drain, and its grace.
+  while s.loading and not s.stopping do local _, _ = s.loaded:wait() end
+  if on_ready ~= nil and not s.loading and not s.stopping then on_ready(addresses, server) end
   local _, _ = waiter:join()
   drain(s)
   watcher:cancel()
@@ -2222,8 +2526,9 @@ end
 --- called nothing but [`Net.ServeSpec.on_start`], where that returns
 --- one, or a listener cannot listen (with the Failure [`Net.listen`]
 --- gives, its errno kept) or its signal guard cannot be opened, or
---- where the first load of `spec.tls` fails for good (`clear` having
---- served meanwhile), or, having served, where every listener is closed
+--- where the first load of `spec.tls` fails for good
+--- ([`Net.ServeSpec.on_listen`] called, and `clear` having served,
+--- meanwhile), or, having served, where every listener is closed
 --- for good (an accept fails [`Failure.closed`], as a
 --- [`cosmic.net.passage`] listener's does once its starter closed it:
 --- each is reported once, and the server stops as `stop` stops it), or
@@ -2247,8 +2552,8 @@ end
 --- SIGHUP, SIGINT and SIGTERM stop the server as [`Server.stop`] does: it holds
 --- a [`Signal.guard`] for its run, and the first signal of either kind
 --- stops it. One more while it drains ends `grace_ns` at once, the
---- connections still open killed and closed. Where a signal stopped
---- it, the guard is released, not closed, so Net.serve returns true
+--- connections still open and a load of certificates killed. Where a
+--- signal stopped it, the guard is released, not closed, so Net.serve returns true
 --- without the signal delivered again; a caller that would know of it,
 --- or die of it, holds a [`Signal.guard`] of its own around the call,
 --- which sees it too. A signal the server did not stop on, one in a

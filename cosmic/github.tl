@@ -50,7 +50,7 @@ local Url = require("cosmic.url")
 
 local record Github
   --- What sends a request: [`Http.request`] is one.
-  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
   --- What downloads a file: [`Http.download`] is one.
   type Download = function(url: string, path: string, opts: Http.DownloadOptions): (true) | (nil, Failure)
 
@@ -330,7 +330,7 @@ end
 
 --- What GitHub said of a request it refused: its `message` and each of
 --- its `errors`.
-local function said(response: Http.Body): string
+local function said(response: Http.Reply): string
   local object = Json.decode_object(response.body)
   if object == nil then return "status " .. tostring(response.status) end
   local parts: mut {string} = { tostring(Json.string_of(object["message"]) or "no message") }
@@ -358,12 +358,12 @@ end
 
 --- A refusal of `label` (`GET /repos/o/n`) for `response`'s status,
 --- its code that status, so a caller can tell a 404 from a 403.
-local function refusal(label: string, response: Http.Body): Failure
+local function refusal(label: string, response: Http.Reply): Failure
   return Failure.coded("github: " .. label .. ": " .. said(response), response.status)
 end
 
 --- [`refusal`] as a call's answer.
-local function refused(label: string, response: Http.Body): (nil, Failure)
+local function refused(label: string, response: Http.Reply): (nil, Failure)
   return nil, refusal(label, response)
 end
 
@@ -381,7 +381,7 @@ local API_MOST <const> = 8 * 1024 * 1024
 --- so the token goes to `url`'s origin alone. `label` names it in an
 --- error.
 local function send_bytes(method: string, url: string, label: string, token: string, text: string?,
-                          content_type: string, opts: Github.Options, want?: {integer}): (Http.Body) | (nil, Failure)
+                          content_type: string, opts: Github.Options, want?: {integer}): (Http.Reply) | (nil, Failure)
   return JsonApi.send({
     module = "github", method = method, url = url, label = label, token = token,
     accept = "application/vnd.github+json", headers = { ["X-GitHub-Api-Version"] = VERSION },
@@ -393,7 +393,7 @@ end
 --- How GitHub answered `method` on `path` under the API's root, with
 --- `body` as JSON, as [`send_bytes`] does.
 local function send(method: string, path: string, token: string, body: Json.Value?, opts: Github.Options,
-                    want?: {integer}): (Http.Body) | (nil, Failure)
+                    want?: {integer}): (Http.Reply) | (nil, Failure)
   local text: string? = nil
   if body ~= nil then
     local encoded, etrouble = Json.encode(body)
@@ -421,7 +421,7 @@ local function call(method: string, path: string, token: string, body: Json.Valu
 end
 
 --- Whether `path` has a `.` or `..` segment before its query, which
---- curl takes out, so that it would reach another path than it names.
+--- [`cosmic.http`] takes out, so that it would reach another path than it names.
 local function dotted(path: string): boolean
   local before_query = path:match("^[^?#]*") or ""
   for segment in (before_query .. "/"):gmatch("([^/]*)/") do
@@ -684,7 +684,8 @@ end
 --- public repository's). It is asked for at its API URL, made from its
 --- id, with the token; GitHub's redirect to its blob store is followed
 --- once, to https only, without the token. The file appears whole at
---- `path` or not at all ([`Http.download`]), its SHA-256 checked against
+--- `path` or not at all ([`Http.download`]), no longer than the
+--- `asset.size` GitHub gave, its SHA-256 checked against
 --- `sha256` (hex) where it is given: a mismatch fails, of kind
 --- "mismatch". A status but 2xx fails, its `code` the status.
 function Github.download_asset(token: string, repo: Github.Repository, asset: Github.Asset, path: string,
@@ -696,7 +697,7 @@ function Github.download_asset(token: string, repo: Github.Repository, asset: Gi
   local how = asking_bytes(token, opts)
   local download_opts: Http.DownloadOptions = { headers = how.headers, timeout_ns = how.timeout_ns, follow = how.follow,
     max_redirects = how.max_redirects, redirect_protocols = how.redirect_protocols, classical = how.classical,
-    digests = if sha256 ~= nil then { ["sha256"] = sha256 } else nil end }
+    max_bytes = if asset.size > 0 then asset.size else nil end, digests = if sha256 ~= nil then { ["sha256"] = sha256 } else nil end }
   local download: Github.Download = opts.download or Http.download
   local url = asset_url(repo, asset, opts)
   local done, trouble = download(url, path, download_opts)

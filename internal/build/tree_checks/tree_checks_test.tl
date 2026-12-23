@@ -21,11 +21,13 @@ local tree_ci = require("internal.build.tree_checks.ci")
 local tree_common = require("internal.build.tree_checks.common")
 local tree_declares = require("internal.build.tree_checks.declares")
 local tree_docs = require("internal.build.tree_checks.docs")
+local tree_failures = require("internal.build.tree_checks.failures")
 local tree_readers = require("internal.build.tree_checks.readers")
 local tree_tests = require("internal.build.tree_checks.tests")
 local writer = require("internal.build.writer")
 local support = require("internal.build.test_support_fixture")
 local build_schema = require("internal.build.schema")
+local AnchorFixture = require("internal.build.tree_checks.anchor_fixture")
 
 Test.policy{
   grants = {
@@ -34,6 +36,17 @@ Test.policy{
     { path = "lang/prelude.d.tl", letters = "r" },
   },
 }
+
+--- What `check` says of each file of the tree under `dir`, of its path and its text.
+local function each_file(dir: string, check: function(file: string, text: string): {string}): {string}
+  local out: mut {string} = {}
+  for _, entry in ipairs((assert(tree_common.sources_of(dir)))) do
+    for _, line in ipairs(check(support.nth(entry, 1), support.nth(entry, 2))) do
+      out[#out + 1] = line
+    end
+  end
+  return out
+end
 
 --- Lines as one source file's text.
 local function source(...: string): string
@@ -186,17 +199,7 @@ local function test_an_internal_module_is_absent_from_the_public_docs(dir: strin
   assert(not symbols.is_library_module("internal.cosmic.shared"))
 end
 
---- An anchor module of one documented string field, `field`.
-local function anchor(name: string, field: string): string
-  return source(
-    "--- Doc anchors.",
-    "local record " .. name,
-    "  --- what " .. field .. " means here",
-    "  " .. field .. ": string",
-    "end",
-    "local value: " .. name .. " = { " .. field .. " = \"" .. field .. "\" }",
-    "return value")
-end
+local anchor = AnchorFixture.source
 
 --- Two anchors sharing a name are refused, and an anchor expected that
 --- is no longer one; anchors of names of their own pass.
@@ -264,6 +267,46 @@ local function test_a_build_directory_spelled_by_hand_is_refused(dir: string)
   assert(#tree_readers.build_directory(db, { ["internal/build/spells.tl"] = "kept" }) == 0)
   found = tree_readers.build_directory(db, { ["internal/build/spells.tl"] = "kept", ["internal/build/says.tl"] = "gone" })
   assert(#found == 1 and found[1]:find("^internal/build/says%.tl: excused") ~= nil, table.concat(found, "\n"))
+end
+
+--- A shared cache that `cosmic cache` does not know is refused, whether its name is given to the call or to a function
+--- that passes it on, and so are a name that is no literal and the function under another name. A comment, a string, a
+--- declaration, another function and a test are not.
+local function test_a_shared_cache_cosmic_cache_does_not_know_is_refused()
+  local passers: {string: {string}} = { ["internal/build/passes.tl"] = { "located" } }
+  local function found(file: string, ...: string): string
+    local lines = tree_readers.cache_names(file, source(...), { "listed" }, passers)
+    return (table.concat(lines, "\n"):gsub("[^\n]*:(%d+): ([^\n]*)", function(line: string, why: string): string
+      return line .. (why:match("^makes the shared cache (%S+),") or why:match("^(%l+)") or "?")
+    end))
+  end
+  local plain = found("internal/build/keeps.tl",
+    "local a, _ = Fs.cache_dir(\"listed\") -- Fs.cache_dir(said)",
+    "local b, _ = Fs.cache_dir(\"new\", { make = false })",
+    "local cache_dir = Fs.cache_dir",
+    "local c, _ = cache_dir ('newer')",
+    "local function at(): string? local d, _ = Fs.cache_dir(\"inner\") return d end",
+    "local e = Fs.program_cache_dir(\"program\") .. \"Fs.cache_dir(said)\"",
+    "local f, _ = Fs.cache_dir(tool)",
+    "local make = Fs.cache_dir",
+    "local ok = pcall(Fs.cache_dir, \"new\")",
+    "local g, _ = Fs.cache_dir(\"listed\" .. tool)",
+    "local h = shared_sqlite.location(variable, \"base\", \"file.db\")",
+    "local i = shared_sqlite.location(variable, tool, \"file.db\")",
+    "local j = shared_sqlite.location(pick(a, \"listed\"), \"nested\", \"file.db\")",
+    "local k = pcall(cache_dir, \"new\")")
+  assert(plain == "2new\n4newer\n5inner\n7asks\n8takes\n9takes\n10asks\n11base\n12asks\n13nested\n14takes", plain)
+  local passing = found("internal/build/passes.tl",
+    "local function located(variable: string, tool: string): string?",
+    "  local made, _ = Fs.cache_dir(tool)",
+    "  return made",
+    "end",
+    "return { a = located(\"V\", \"listed\"), b = located(\"V\", \"newest\") }")
+  assert(passing == "5newest", passing)
+  local declared = found("cosmic/fs.tl", "function Fs.cache_dir(tool: string): string",
+    "  return tool", "end", "local function cache_dir(): string return \"\" end", "local a = cache_dir()")
+  assert(declared == "", declared)
+  assert(found("internal/build/keeps_test.tl", "local a, _ = Fs.cache_dir(\"new\")") == "")
 end
 
 --- A function whose doc comment names the command it stands in for is
@@ -340,6 +383,73 @@ local function test_a_quieted_method_no_record_declares_is_refused(dir: string)
   assert(#found == 2, table.concat(found, "\n"))
   assert(support.nth(found, 1):find("^cosmic%.log Logger%.shout is quieted") ~= nil, found[1])
   assert(support.nth(found, 2):find("^cosmic%.gone Gone is quieted") ~= nil, found[2])
+end
+
+--- A public function that answers words where it fails is refused by its place, whether its module declares it or its
+--- record's field does; one that answers a `Failure`, or takes such a function, passes, and so does one listed until it
+--- answers a Failure too.
+local function test_a_public_failure_in_words_is_refused(dir: string)
+  local db = fixture.database(dir, {
+    ["cosmic/thing.tl"] = source(
+      "local Failure = require(\"cosmic.failure\")",
+      "local record Thing",
+      "  record Part",
+      "    --- Its bytes.",
+      "    bytes: function(self: Part): string?, string",
+      "  end",
+      "end",
+      "--- Reads.",
+      "function Thing.read(_path: string): (string) | (nil, string) return nil, \"no\" end",
+      "--- Opens.",
+      "function Thing.open(_path: string): (string) | (nil, Failure) return nil, Failure.new(\"no\") end",
+      "--- Calls.",
+      "function Thing.call(_fn: function(string): boolean, string): integer return 1 end",
+      "--- Splits.",
+      "function Thing.split(line: string): string, string return line, line end",
+      "local function own(): boolean, string return false, \"no\" end",
+      "own()",
+      "return Thing"),
+    ["internal/build/inner.tl"] = source(
+      "local record inner",
+      "end",
+      "function inner.read(): string?, string return nil, \"no\" end",
+      "return inner"),
+  })
+  local found = tree_failures.worded(db, {})
+  assert(#found == 2, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("^cosmic/thing%.tl:5: cosmic%.thing Part%.bytes answers a failure") ~= nil, found[1])
+  assert(support.nth(found, 2):find("^cosmic/thing%.tl:9: cosmic%.thing read answers a failure") ~= nil, found[2])
+  found = tree_failures.worded(db, { "cosmic.thing Part.bytes", "cosmic.thing read", "cosmic.thing open" })
+  assert(#found == 1 and found[1]:find("^cosmic%.thing open is listed") ~= nil, table.concat(found, "\n"))
+end
+
+--- What a signature answers a failure as: words beside nil, a value that may be nil, or a boolean.
+local function test_which_signatures_answer_words()
+  for _, signature in ipairs({
+      "function T.f(a: string): string?, string",
+      "function T:f(): boolean, string",
+      "function T.f<T>(a: {string: integer}, b?: function(string): (T) | (nil, string)): (T, integer) | (nil, string)",
+      "f: function(self: T): {string: T}?, string",
+      "f?: function(): (true) | (nil, string)",
+      "mut f: function(self: T): boolean, string",
+      "type F = function(a: string): string?, string",
+      "function T.f(): (true) | (false, string)",
+      "function T.f(): (true) | (nil, string?)",
+  }) do
+    assert(tree_failures.words(signature), signature)
+  end
+  for _, signature in ipairs({
+      "function T.f(a: string)",
+      "function T.f(a: string): string, string",
+      "function T.f(a: string): (string) | (nil, Failure)",
+      "function T.f(a: string): string?, string, integer",
+      "function T.f(a: string): (string, Failure?)",
+      "function T.f(a: function(): boolean, string): {string}",
+      "record T",
+      "f: string?",
+  }) do
+    assert(not tree_failures.words(signature), signature)
+  end
 end
 
 --- A member kept to a few files passes in them and is refused anywhere
@@ -420,68 +530,48 @@ local function test_a_module_requiring_the_loader_outside_the_entry_and_the_work
   assert(all:find("\ninternal%.build%.plugin: requires") ~= nil and all:find("\ninternal%.build%.probing: requires") ~= nil, all)
 end
 
---- A module that reads the store's text (its sources, or a table of text-derived rows, however it spells the table)
---- without requiring one of the `internal.build.reads.*` modules by value is refused, naming it; requiring one by value passes,
---- and requiring one by type alone does not, since a test's closure leaves that edge out. Prose, a commented query and
---- a read of rows no pure store withholds are none.
-local function test_a_module_reading_store_text_without_declaring_it_is_refused(dir: string)
-  local function reads(name: string, body: string, requires?: string): {string}
-    return { name, source(
-      'local Store = require("cosmic.store")',
-      requires or "",
-      "local record reader",
-      "end",
-      body,
-      "return reader") }
+--- A module that words a failure and has no row in the error catalog is refused at the failure's line, whatever shape
+--- hides it from the analyzer; one with a row, one whose failures only pass words on, and a test are not. An excuse that
+--- is needed holds, and one that is not is named.
+local function test_a_module_whose_failures_the_catalog_lacks_is_refused(dir: string)
+  local function words(body: string): string
+    return source('local Failure = require("cosmic.failure")', "local record M", "end", body, "return M")
   end
-  local files: mut {string:string} = {
-    ["internal/build/reads/all.tl"] = source("--- @public", "local record all", "end", "return all"),
-    ["internal/build/reads/pipeline.tl"] = source("--- @public", "local record pipeline", "end", "return pipeline"),
-  }
-  local cases = {
-    reads("internal/build/undeclared.tl", "function reader.run(): string? local s, _ = Store.source(\"x\") return s end"),
-    reads("internal/build/declared.tl", "function reader.run(): string? local s, _ = Store.source(\"x\") return s end",
-      'local _ = require("internal.build.reads.all")'),
-    reads("internal/build/typed.tl", "function reader.run(): string? local s, _ = Store.source(\"x\") return s end",
-      'local type _ = require("internal.build.reads.all")'),
-    reads("internal/build/withheld.tl", "function reader.run(): string? local w, _ = Store.withheld(\"x\") return w end"),
-    reads("internal/build/queries.tl",
-      'function reader.run(): string local _ = Store.databases() return "SELECT symbol FROM docs" end'),
-    reads("internal/build/counts.tl", "function reader.run(): integer return #Store.databases() end"),
-    -- A table named with a schema, as its full-text table, in a list, in pieces, or after a `--` inside a literal.
-    reads("internal/build/schema_named.tl", 'function reader.run(): string return "SELECT text FROM main.catalog WHERE 1" end'),
-    reads("internal/build/full_text.tl", 'function reader.run(): string return "SELECT 1 FROM examples_fts JOIN examples e ON 1" end'),
-    reads("internal/build/listed.tl", 'function reader.run(): string return "SELECT 1 FROM modules m, docs d" end'),
-    reads("internal/build/pieces.tl", 'function reader.run(): string return "SELECT 1 " .. "FROM " .. "places p" end'),
-    reads("internal/build/dashed.tl", 'function reader.run(): string return "SELECT \'--\' FROM links" end'),
-    -- Prose that says "from links", a commented query and a table of rows no pure store withholds are no read.
-    reads("internal/build/prose.tl", 'function reader.run(): string return "Read from links, then stop" end'),
-    reads("internal/build/commented.tl", 'function reader.run(): integer return 1 end -- "SELECT 1 FROM docs"'),
-    reads("internal/build/kept.tl", 'function reader.run(): string return "SELECT path FROM modules" end'),
-    -- A part of a module (internal/build/undeclared/part.tl beside build.undeclared), and a module further down.
-    reads("internal/build/undeclared/part.tl", "function reader.run(): string? local s, _ = Store.source(\"part\") return s end"),
-    reads("internal/build/undeclared/part/deep.tl",
-      "function reader.run(): string? local s, _ = Store.source(\"deep\") return s end"),
-  }
-  for _, case in ipairs(cases) do
-    local path, text = case[1], case[2]
-    if path ~= nil and text ~= nil then files[path] = text end
-  end
-  local db = fixture.database(dir, files)
-  local found = tree_readers.text_readers(db)
-  local joined = table.concat(found, "\n")
-  for _, name in ipairs({ "internal.build.undeclared", "internal.build.typed", "internal.build.withheld", "internal.build.queries", "internal.build.schema_named",
-      "internal.build.full_text", "internal.build.listed", "internal.build.pieces", "internal.build.dashed" }) do
-    assert(joined:find(name .. " reads text", 1, true) ~= nil, name .. " is refused: " .. joined)
-  end
-  for _, name in ipairs({ "internal.build.declared", "internal.build.counts", "internal.build.prose", "internal.build.commented", "internal.build.kept" }) do
-    assert(joined:find(name .. " reads", 1, true) == nil, name .. " is not: " .. joined)
-  end
-  -- An excused module excuses its parts, one level down, and no module further down.
-  local excused = table.concat(tree_readers.text_readers(db, { ["internal.build.undeclared"] = "a reason" }), "\n")
-  assert(excused:find("internal.build.undeclared reads", 1, true) == nil, excused)
-  assert(excused:find("internal.build.undeclared.part reads", 1, true) == nil, excused)
-  assert(excused:find("internal.build.undeclared.part.deep reads", 1, true) ~= nil, excused)
+  local db = fixture.database(dir, {
+    ["internal/build/seen.tl"] = words('function M.f(): nil, Failure return nil, Failure.new("the seen words") end'),
+    ["internal/build/hidden.tl"] = words("function M.f(): nil, Failure\n" ..
+        '  local why = Failure.new("the hidden words")\n  return nil, why\nend'),
+    ["internal/build/refused.tl"] = words("local refuse = Failure.refuser(\"m\")\nfunction M.f(): nil, Failure\n" ..
+        '  local none, why = refuse(("%d hidden words"):format(1))\n  return none, why\nend'),
+    ["internal/build/passed.tl"] = words("function M.f(why: string): nil, Failure\n" ..
+        '  local made = Failure.new("m: " .. why)\n  return nil, made\nend'),
+    ["internal/build/prefixed.tl"] = words('local refuse = Failure.refuser("archive")\nfunction M.f(why: string): nil, Failure\n' ..
+        '  return refuse(why)\nend'),
+    ["internal/build/pathed.tl"] = words("function M.f(why: string): nil, Failure\n" ..
+        '  return nil, Failure.system(2, "/etc/hostname", why)\nend'),
+    ["internal/build/keyed.tl"] = words('function M.f(a: {string: string}): nil, Failure\n' ..
+        '  local made = Failure.new(if a["message"] == "timeout" then "late" else a["message"] or "" end)\n' ..
+        '  return nil, made\nend'),
+    ["internal/build/renamed.tl"] = source('--- local Other = require("cosmic.failure")', 'local Fail <const> = require("cosmic.failure")', "local record M", "end",
+      'function M.f(): nil, Fail return nil, Fail.within(M.why({ 1, 2 }), "the renamed words") end', "return M"),
+    -- It requires the module and uses nothing of it.
+    ["internal/build/unused.tl"] = source('local _ = require("cosmic.failure")', "local record M", "end",
+      "local function refuse(why: string): nil, string return nil, why end",
+      'function M.f(): nil, string return refuse("the hidden words") end', "return M"),
+    ["internal/build/hidden_test.tl"] = words('local why = Failure.new("the hidden words")'),
+  })
+  local found = tree_docs.uncataloged(db, {})
+  assert(#found == 3, table.concat(found, "\n"))
+  assert(support.nth(found, 3):find("^internal/build/renamed%.tl:5: words a failure") ~= nil, found[3])
+  assert(support.nth(found, 1):find("^internal/build/hidden%.tl:5: words a failure") ~= nil, found[1])
+  assert(support.nth(found, 2):find("^internal/build/refused%.tl:6: words a failure") ~= nil, found[2])
+  local excused = { ["internal.build.hidden"] = "a reason", ["internal.build.refused"] = "a reason",
+    ["internal.build.renamed"] = "a reason" }
+  assert(#tree_docs.uncataloged(db, excused) == 0)
+  excused = { ["internal.build.hidden"] = "a reason", ["internal.build.refused"] = "a reason",
+    ["internal.build.renamed"] = "a reason", ["internal.build.seen"] = "none" }
+  found = tree_docs.uncataloged(db, excused)
+  assert(#found == 1 and support.nth(found, 1):find("^internal%.build%.seen is named in") ~= nil, table.concat(found, "\n"))
 end
 
 --- A module outside the list that reads `package` is refused, whether it indexes it, reads a field or holds it under
@@ -503,7 +593,9 @@ local function test_a_module_reading_package_outside_the_list_is_refused(dir: st
   put("internal/build/fine.tl", "local t = { package = 1 }\n-- package.searchers\nlocal s = \"package.loaded\"\nreturn t.package, s\n")
   put("internal/build/record.tl", "local record R\n  package: string\nend\nreturn R\n")
   put("internal/build/probe_test.tl", "local s = package.searchers\nreturn s\n")
-  local found = tree_readers.package_readers(dir, { ["internal/build/allowed.tl"] = "needs it" })
+  local found = each_file(dir, function(file: string, text: string): {string}
+    return tree_readers.package_readers(file, text, { ["internal/build/allowed.tl"] = "needs it" })
+  end)
   local files: mut {string} = {}
   for _, line in ipairs(found) do
     files[#files + 1] = line:match("^([^:]+):%d+: reads `package`") or line
@@ -534,7 +626,9 @@ local function test_a_module_building_a_chunk_from_text_outside_the_list_is_refu
       "local record R\n  load: function(): integer\nend\nfunction R.load(): integer return 1 end\n" ..
       "return t.load, s, R.load()\n")
   put("internal/build/probe_test.tl", "local f = load(\"return 1\")\nreturn f\n")
-  local found = tree_readers.text_loaders(dir, { ["internal/build/allowed.tl"] = "builds a chunk" })
+  local found = each_file(dir, function(file: string, text: string): {string}
+    return tree_readers.text_loaders(file, text, { ["internal/build/allowed.tl"] = "builds a chunk" })
+  end)
   local files: mut {string} = {}
   for _, line in ipairs(found) do
     files[#files + 1] = line:match("^([^:]+):%d+: uses ") or line
@@ -559,7 +653,9 @@ local function test_a_module_sending_descriptors_outside_the_list_is_refused(dir
   put("internal/build/indexed.tl", "local send = raw[\"sendfds\"]\nreturn send\n")
   put("internal/build/fine.tl", "-- raw.sendfds(1, { 2 })\nlocal sendfds = \"sendfds\"\nreturn sendfds\n")
   put("internal/build/probe_test.tl", "local ok = raw.sendfds(1, { 2 })\nreturn ok\n")
-  local found = tree_readers.descriptor_senders(dir, { ["internal/build/allowed.tl"] = "holds it" })
+  local found = each_file(dir, function(file: string, text: string): {string}
+    return tree_readers.descriptor_senders(file, text, { ["internal/build/allowed.tl"] = "holds it" })
+  end)
   local files: mut {string} = {}
   for _, line in ipairs(found) do
     files[#files + 1] = line:match("^([^:]+):%d+: uses `sendfds`") or line
@@ -582,7 +678,7 @@ local function test_a_test_returning_early_is_refused(dir: string)
       "  if nothing() then\n    Test.skip(\"no\")\n    return\n  end\n  assert(true)\nend\n")
   put("internal/build/arm_test.tl", "local function test_arm()\n  if nothing() then\n    assert(true)\n    return\n  end\n  assert(false)\nend\n")
   put("internal/build/helper.tl", "local function test_not_a_test_file()\n  if nothing() then return end\nend\n")
-  local found = tree_tests.test_returns(dir)
+  local found = each_file(dir, tree_tests.test_returns)
   assert(#found == 2, table.concat(found, "\n"))
   assert(found[1]:find("^internal/build/bare_test.tl:3: test_bare returns early %(`return`%)"), found[1])
   assert(found[2]:find("^internal/build/guard_test.tl:3: test_guarded returns early %(`if ... then return end`%)"), found[2])
@@ -600,7 +696,7 @@ local function test_undeclared_programs_are_found(dir: string)
   put("internal/build/c_test.tl", "local requires = { \"program:curl\" }\nlocal p = Proc.find(\"curl\")\n")
   put("cosmic/d_test.tl", "local p = Proc.find(\"git\")\n")
   put("internal/build/e.tl", "local p = Proc.find(\"git\")\n")
-  local found = tree_tests.undeclared_programs(dir)
+  local found = each_file(dir, tree_tests.undeclared_programs)
   assert(#found == 2, table.concat(found, "\n"))
   assert(found[1]:find("^cosmic/d_test.tl:1: looks for `git`"), found[1])
   assert(found[2]:find("^internal/build/a_test.tl:1: looks for `curl`"), found[2])
@@ -614,18 +710,18 @@ local function test_early_returns_read_the_parse_fix_made_of_the_same_text(dir: 
   assert(Fs.write(dir .. "/internal/build/early_test.tl", early))
   local chunk = assert(SyntaxNode.parse(early, "internal/build/early_test.tl"))
   tree_common.knows_parse(early, "internal/build/early_test.tl", chunk)
-  local found = tree_tests.test_returns(dir)
+  local found = each_file(dir, tree_tests.test_returns)
   assert(#found == 1, table.concat(found, "\n"))
   assert(found[1]:find("^internal/build/early_test.tl:3: test_early returns early"), found[1])
   -- The file changes after the parse: the check reads the new text.
   local fine = "local function test_early()\n  assert(true)\nend\n"
   assert(Fs.write(dir .. "/internal/build/early_test.tl", fine))
-  found = tree_tests.test_returns(dir)
+  found = each_file(dir, tree_tests.test_returns)
   assert(#found == 0, table.concat(found, "\n"))
   -- A parse of the fine text that saw no early return is read for it: the same findings, from the same text.
   local fine_chunk = assert(SyntaxNode.parse(fine, "internal/build/early_test.tl"))
   tree_common.knows_parse(fine, "internal/build/early_test.tl", fine_chunk)
-  found = tree_tests.test_returns(dir)
+  found = each_file(dir, tree_tests.test_returns)
   assert(#found == 0, table.concat(found, "\n"))
 end
 
@@ -667,12 +763,12 @@ local function test_a_helper_copied_between_test_files_is_refused(dir: string)
   put("internal/build/twice_test.tl", twice .. "\n" .. swap(twice, "twice", "again"))
   put("internal/build/tests_test.tl", helper("test_join", ","))
   put("internal/build/tests_other_test.tl", helper("test_join", ","))
-  local found = tree_tests.test_clones(dir, 20)
+  local found = tree_tests.test_clones((assert(tree_common.sources_of(dir))), 20)
   assert(#found == 1, table.concat(found, "\n"))
   assert(found[1]:find("^internal/build/a_test.tl:3: join is copied token for token in internal/build/b_fixture.tl:2 %(join%): " ..
       "move it into a shared fixture"), found[1])
   assert(found[1]:find("internal/build/test_support_fixture.tl", 1, true) ~= nil, found[1])
-  found = tree_tests.test_clones(dir, 80)
+  found = tree_tests.test_clones((assert(tree_common.sources_of(dir))), 80)
   assert(#found == 0, table.concat(found, "\n"))
 end
 
@@ -688,7 +784,7 @@ local function test_a_copy_between_fixtures_is_refused(dir: string)
   assert(Fs.mkdirs(dir .. "/internal/build"))
   assert(Fs.write(dir .. "/internal/build/one_fixture.tl", body))
   assert(Fs.write(dir .. "/internal/build/two_fixture.tl", body))
-  local found = tree_tests.test_clones(dir, 20)
+  local found = tree_tests.test_clones((assert(tree_common.sources_of(dir))), 20)
   assert(#found == 1, table.concat(found, "\n"))
   assert(found[1]:find("^internal/build/one_fixture.tl:1: join is copied token for token in internal/build/two_fixture.tl:1"), found[1])
 end
@@ -717,7 +813,7 @@ local function test_a_snippet_in_a_string_is_no_helper(dir: string)
   assert(Fs.mkdirs(dir .. "/internal/build"))
   put("internal/build/first_test.tl", (text:gsub("writes", "first")))
   put("internal/build/second_test.tl", (text:gsub("\"x\"", "\"y\"")))
-  local found = tree_tests.test_clones(dir, 5)
+  local found = tree_tests.test_clones((assert(tree_common.sources_of(dir))), 5)
   assert(#found == 0, table.concat(found, "\n"))
 end
 
@@ -740,7 +836,7 @@ local function test_a_helper_holding_a_string_of_source_or_on_one_line_is_found(
   assert(Fs.mkdirs(dir .. "/internal/build"))
   put("internal/build/a_test.tl", body)
   put("internal/build/b_test.tl", body)
-  local found = tree_tests.test_clones(dir, 5)
+  local found = tree_tests.test_clones((assert(tree_common.sources_of(dir))), 5)
   assert(#found == 2, table.concat(found, "\n"))
   assert(found[1]:find("^internal/build/a_test.tl:1: writes is copied token for token in internal/build/b_test.tl:1 %(writes%)"), found[1])
   assert(found[2]:find("^internal/build/a_test.tl:9: one is copied token for token in internal/build/b_test.tl:9 %(one%)"), found[2])
@@ -788,6 +884,17 @@ local function test_the_standard_library_is_the_public_cosmic_tree()
   assert(not tree_build.standard("internal/cosmic/buffer.tl"))
   assert(not tree_build.standard("internal/build/fix/init.tl"))
   assert(not tree_build.standard("ci/cosmic/thing.tl"))
+end
+
+--- A module that requires `root` is one root-tests.sh names whole, or it would run nowhere.
+local function test_a_module_that_requires_root_is_one_the_root_run_names()
+  local script = "test cosmic/a_test.tl ci/c_test.tl:test_x \\\n"
+  local found = tree_build.unrun_as_root({ ["cosmic.a_test"] = { "nest", "root" }, ["b_test"] = { "nest" } }, script)
+  assert(#found == 0, table.concat(found, "\n"))
+  found = tree_build.unrun_as_root({ ["cosmic.b_test"] = { "root" }, ["ci.c_test"] = { "root" } }, script)
+  assert(#found == 2, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("ci.c_test requires root, and", 1, true) == 1, found[1])
+  assert(support.nth(found, 2):find("does not name cosmic/b_test.tl", 1, true) ~= nil, found[2])
 end
 
 --- A requirement a test module declares that no CI leg promises is
@@ -943,15 +1050,14 @@ local function test_a_run_names_each_check(dir: string)
     ["internal/build/thing.tl"] = source("local record thing", "end", "return thing"),
     ["cosmic/bare.tl"] = source("--- Bare.", "local record Bare", "end",
       "function Bare.go()", "end", "return Bare"),
-    ["internal/build/undeclared_reader.tl"] = source('local Store = require("cosmic.store")', "local record reader", "end",
-      'function reader.run(): string? local s, _ = Store.source("x") return s end', "return reader"),
   })
   local seen: mut {string: boolean} = {}
   for _, line in ipairs(tree_checks.run(db)) do
     seen[line:match("^([^:]+): ") or line] = true
   end
   for _, name in ipairs({ "doc anchors", "compiler readers", "image_hash readers", "stand-ins",
-      "docs queries", "quieted", "rendered docs", "doc references", "text readers" }) do
+      "docs queries", "quieted", "worded failures", "rendered docs", "doc references", "docs searches",
+      "error catalog" }) do
     assert(seen[name] == true, name .. " reported nothing on a projection that has none of the tree")
   end
 end

@@ -1,8 +1,11 @@
 #include "surface.h"
 
 #include <errno.h>
+#include <limits.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -144,6 +147,64 @@ static int surface_where (lua_State *L) {
   return 1;
 }
 
+static bool starts_with (const char *text, const char *prefix) {
+  return strncmp(text, prefix, strlen(prefix)) == 0;
+}
+
+/* The name of the chunk whose frame `ar` holds the source of: a name given
+ * with '@' or '=' whole, since `short_src` cuts it. */
+static const char *chunk_name (const lua_Debug *ar) {
+  return ar->source[0] == '@' || ar->source[0] == '=' ? ar->source + 1 : ar->short_src;
+}
+
+bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size) {
+  lua_Debug ar;
+  int first = -1, outside = -1;
+  bool programs = false;
+  /* Each lookup counts from the top, so the search is bounded. A stack this
+   * deep of the tool's names alone is a program's recursion. */
+  int last = level + 1000;
+  for (; !programs && lua_getstack(L, level, &ar); level++) {
+    if (level == last) {
+      programs = outside >= 0;
+      break;
+    }
+    lua_getinfo(L, "Sl", &ar);
+    if (ar.currentline <= 0) {
+      continue;
+    }
+    if (first < 0) first = level;
+    const char *chunk = chunk_name(&ar);
+    if (starts_with(chunk, "cosmic.") || starts_with(chunk, "internal.cosmic.")) {
+      continue;
+    }
+    if (outside < 0) outside = level;
+    /* The tool's modules stand outermost around a program it runs. A program
+     * may have modules of the same names, but a frame of another name is
+     * then outside them. */
+    programs = !starts_with(chunk, "internal.build.") && !starts_with(chunk, "cmd.cosmic.");
+  }
+  int at = programs ? outside : first;
+  if (at < 0 || !lua_getstack(L, at, &ar)) {
+    return false;
+  }
+  lua_getinfo(L, "Sl", &ar);
+  snprintf(out, size, "%s:%d", chunk_name(&ar), ar.currentline);
+  return true;
+}
+
+/* [`cosmic_surface_raised`] for a message handler written in Teal, which
+ * calls this: the frame that raised is above the handler's, at 2. */
+static int surface_raised (lua_State *L) {
+  char place[COSMIC_RAISED_CAPACITY];
+  if (cosmic_surface_raised(L, 2, place, sizeof place)) {
+    lua_pushstring(L, place);
+  } else {
+    lua_pushnil(L);
+  }
+  return 1;
+}
+
 /* `table`: returns the table of the program's globals, which `load`
  * takes as the environment of a chunk that needs all of them. */
 static int globals_table (lua_State *L) {
@@ -159,7 +220,9 @@ static int open_globals (lua_State *L) {
 }
 
 static int open_errors (lua_State *L) {
-  lua_createtable(L, 0, 3);
+  lua_createtable(L, 0, 4);
+  lua_pushcfunction(L, surface_raised);
+  lua_setfield(L, -2, "raised");
   lua_pushcfunction(L, surface_where);
   lua_setfield(L, -2, "where");
   lua_pushcfunction(L, surface_trace);
@@ -341,6 +404,7 @@ static void clear_field (lua_State *L, const char *table, const char *field) {
  * replaced it -- is only ever handed out for as much as it holds.
  */
 #define CACHE_SIZES 24         /* 40, 48, 56, 64, 80, ... 2048 KiB */
+#define CACHE_ABOVE (32 << 10) /* no block Lua asked for as this or less is kept */
 #define CACHE_BUDGET (8 << 20) /* bytes kept in all */
 /* Blocks kept per size: as many as the budget holds of the smallest, 204. */
 #define CACHE_DEPTH (CACHE_BUDGET / (5 << 13))
@@ -360,7 +424,7 @@ static size_t cache_size (int i) {
 /* The smallest entry that holds `n` bytes, or -1 when `n` is not a size
  * the cache keeps. */
 static int cache_fit (size_t n) {
-  if (n <= ((size_t)32 << 10) || n > cache_size(CACHE_SIZES - 1)) return -1;
+  if (n <= CACHE_ABOVE || n > cache_size(CACHE_SIZES - 1)) return -1;
   int i = 0;
   while (cache_size(i) < n) i++;
   return i;
@@ -375,8 +439,16 @@ static int cache_floor (size_t usable) {
   return i;
 }
 
-static void cache_release (void *block) {
-  if (block == NULL) return;
+/* Frees `block`, which Lua asked for as `osize` bytes, or keeps it.
+ * Nearly every block Lua frees is small, and asking the C library what
+ * each one holds is a tenth of the instructions of a loop that makes
+ * closures, so a small one is freed unasked. That frees the block of a
+ * buffer that shrank to a small size in place, too. */
+static void cache_release (void *block, size_t osize) {
+  if (osize <= CACHE_ABOVE) {
+    free(block);
+    return;
+  }
   size_t usable = COSMIC_USABLE_SIZE(block);
   int i = cache_floor(usable);
   if (i >= 0 && cache.count[i] < CACHE_DEPTH &&
@@ -401,13 +473,13 @@ static void *cache_take (int i) {
  * kind of object, not a size) to `nsize` bytes, nsize not 0. */
 static void *cached_resize (void *block, size_t osize, size_t nsize) {
   int fit = cache_fit(nsize);
+  if (block == NULL) return fit < 0 ? malloc(nsize) : cache_take(fit);
   if (fit < 0) return realloc(block, nsize);
-  if (block == NULL) return cache_take(fit);
   if (cache_floor(COSMIC_USABLE_SIZE(block)) == fit) return block;
   void *moved = cache_take(fit);
   if (moved == NULL) return realloc(block, nsize);
   memcpy(moved, block, osize < nsize ? osize : nsize);
-  cache_release(block);
+  cache_release(block, osize);
   return moved;
 }
 
@@ -427,7 +499,7 @@ static void *cached_alloc (void *unused, void *block, size_t osize,
                            size_t nsize) {
   (void)unused;
   if (nsize == 0) {
-    cache_release(block);
+    cache_release(block, osize);
     if (block != NULL) allocated -= (int64_t)osize;
     return NULL;
   }
@@ -642,8 +714,21 @@ static int compiled_load_binary (lua_State *L) {
   return 1;
 }
 
+/* The function at 1 called with the arguments after it, and the first value
+ * it returns. The call is made from C, so an `error(e, 2)` in the function
+ * finds no line to name, rather than one of the tool's. */
+static int compiled_call (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TFUNCTION);
+  lua_call(L, lua_gettop(L) - 1, 1);
+  return 1;
+}
+
 static int open_compiled (lua_State *L) {
-  lua_createtable(L, 0, 2);
+  lua_createtable(L, 0, 4);
+  lua_pushcfunction(L, compiled_call);
+  lua_setfield(L, -2, "call");
+  lua_pushcfunction(L, cosmic_store_give_words);
+  lua_setfield(L, -2, "give_words");
   lua_pushcfunction(L, compiled_load);
   lua_setfield(L, -2, "load");
   lua_pushcfunction(L, compiled_load_binary);
@@ -655,6 +740,32 @@ static int open_compiled (lua_State *L) {
  * (core/store.c's `raw_values`), which a program reaches only through the
  * public modules that wrap them. */
 static const char internal_prefix[] = "internal.cosmic";
+
+/* The tool's modules that run a name, a text, a file or a store their
+ * caller chose as chunks of the tree, which are served the raw tables:
+ * one would hand them to a chunk that asks it. The checker refuses a
+ * project the same (internal/build/project_refusals.tl's `loaders`,
+ * which core/load_env_test.tl holds this list to). */
+static const char *const tree_loaders[] = {
+  "internal.build.load_module", "internal.build.standalone",
+  "internal.build.test_worker", "cmd.cosmic.agent_worker",
+  "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.invoke",
+  "cmd.cosmic.main", NULL,
+};
+
+/* Whether `name` is a module served only to the tree's own code: one
+ * under `internal.cosmic`, one of `tree_loaders`, or `package` (its
+ * `loaded`, `preload` and `searchers` hold every raw table) and `_G`
+ * (which holds `package`), modules too by the names luaL_requiref gave
+ * them. */
+static bool tree_only (const char *name) {
+  size_t prefix = sizeof internal_prefix - 1;
+  if (strncmp(name, internal_prefix, prefix) == 0 &&
+      (name[prefix] == '\0' || name[prefix] == '.')) return true;
+  for (const char *const *loader = tree_loaders; *loader != NULL; loader++)
+    if (strcmp(name, *loader) == 0) return true;
+  return strcmp(name, LUA_LOADLIBNAME) == 0 || strcmp(name, LUA_GNAME) == 0;
+}
 
 /* Whether the tree's own code asked for the module that the running
  * surface_require is to load: a chunk named with '@', as the store and
@@ -669,11 +780,7 @@ static const char internal_prefix[] = "internal.cosmic";
  * drops the names of upvalues, `_ENV` among them (internal/build/lua_tail.tl),
  * so its globals are each a "field" to lua_getinfo. With no Lua function
  * below, the caller is the core's own C on the main thread, or a coroutine
- * whose body is `require` itself, which any chunk can make.
- *
- * TODO: refuse the tool's loaders of a name or a text its caller chose
- * (internal.build.load_module, internal.build.standalone) to a chunk that
- * `load` built: each runs it as a tree chunk, which this serves. */
+ * whose body is `require` itself, which any chunk can make. */
 static bool asked_by_tree (lua_State *L) {
   lua_Debug ar;
   int level = 1;
@@ -693,33 +800,25 @@ static bool asked_by_tree (lua_State *L) {
           strcmp(ar.namewhat, "field") == 0);
 }
 
-/* Lua's `require` (upvalue 1), except that a module under
- * `internal.cosmic` is served only where a tree chunk calls it
- * (asked_by_tree). The checker refuses such a `require` in a project's
- * code (internal/build/project_refusals.tl), but no checker read the text
- * a program hands to `load`, which may name any module through a
- * `require` its environment holds. A public module that requires its raw
- * table on such a chunk's behalf is its own caller, and is served. What
- * counts is the source a chunk carries, which a stripped dump drops ("=?",
- * refused) and bytecode attached unchecked may name as it likes; such
- * bytecode is trusted whole already. */
+/* Lua's `require` (upvalue 1), except that a module kept to the tree
+ * (tree_only) is served only where a tree chunk calls it (asked_by_tree).
+ * The checker refuses a `require` of one in a project's code
+ * (internal/build/project_refusals.tl), but no checker read the text a
+ * program hands to `load`, which may name any module through a `require`
+ * its environment holds. A public module that requires its raw table on
+ * such a chunk's behalf is its own caller, and is served. What counts is
+ * the source a chunk carries, which a stripped dump drops ("=?", refused)
+ * and bytecode attached unchecked may name as it likes; such bytecode is
+ * trusted whole already. */
 static int surface_require (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
-  size_t prefix = sizeof internal_prefix - 1;
-  bool internal = strncmp(name, internal_prefix, prefix) == 0 &&
-                  (name[prefix] == '\0' || name[prefix] == '.');
-  /* `package` (its `loaded`, `preload` and `searchers` hold every raw
-   * table) and `_G` (which holds `package`) are modules too, by the
-   * names luaL_requiref gave them. */
-  if (internal || strcmp(name, LUA_LOADLIBNAME) == 0 ||
-      strcmp(name, LUA_GNAME) == 0) {
-    if (!asked_by_tree(L))
-      return luaL_error(L, "require(\"%s\"): internal.cosmic, `package` and "
-                           "`_G` are the tool's own, served to its own code "
-                           "where that calls `require` directly, not to a "
-                           "chunk that load built nor through pcall: require "
-                           "the public module that wraps what it needs", name);
-  }
+  if (tree_only(name) && !asked_by_tree(L))
+    return luaL_error(L, "require(\"%s\"): internal.cosmic, `package`, `_G` "
+                         "and the tool's loaders are the tool's own, served "
+                         "to its own code where that calls `require` "
+                         "directly, not to a chunk that load built nor "
+                         "through pcall: require the public module that "
+                         "wraps what it needs", name);
   lua_pushvalue(L, lua_upvalueindex(1));
   lua_insert(L, 1);
   lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
@@ -831,6 +930,128 @@ static bool mark_inert (lua_State *L) {
   return !full;
 }
 
+/* Returns `x` rounded by `round` as an integer, or raises: Lua's own
+ * `math.floor` and `math.ceil` return a float where no integer equals the
+ * result (1e300, an infinity, NaN), and their declared type is an integer. */
+static int whole (lua_State *L, lua_Number (*round)(lua_Number)) {
+  if (lua_isinteger(L, 1)) {
+    lua_settop(L, 1);
+    return 1;
+  }
+  lua_Number x = round(luaL_checknumber(L, 1));
+  /* False of a NaN too. */
+  if (!(x >= -0x1p63 && x < 0x1p63)) {
+    return luaL_argerror(L, 1, "number has no integer representation");
+  }
+  lua_pushinteger(L, (lua_Integer)x);
+  return 1;
+}
+
+static int surface_floor (lua_State *L) {
+  return whole(L, floor);
+}
+
+static int surface_ceil (lua_State *L) {
+  return whole(L, ceil);
+}
+
+/* The longest list [`surface_sort`] sorts on the stack. */
+#define STACK_SORT 16
+
+/* Whether the value at `a` goes before the one at `b`: by the comparator at
+ * 2, or by `<` where that is nil. Leaves the stack as it was. */
+static int goes_before (lua_State *L, int a, int b) {
+  if (lua_isnil(L, 2)) {
+    return lua_compare(L, a, b, LUA_OPLT);
+  }
+  lua_pushvalue(L, 2);
+  lua_pushvalue(L, a);
+  lua_pushvalue(L, b);
+  lua_call(L, 2, 1);
+  int before = lua_toboolean(L, -1);
+  lua_pop(L, 1);
+  return before;
+}
+
+/* Sorts the values from `first` to the top of the stack by the comparator
+ * at 2, or by `<` where that is nil: each goes in where a binary search of
+ * those before it says. An order that contradicts itself ends all the same. */
+static void sort_on_stack (lua_State *L, int first) {
+  int last = lua_gettop(L);
+  luaL_checkstack(L, 3, NULL);
+  for (int i = first + 1; i <= last; i++) {
+    int low = first, high = i;
+    while (low < high) {
+      /* The first look is at the last value, where a sorted list ends it. */
+      int middle = high == i ? i - 1 : (low + high) / 2;
+      if (goes_before(L, i, middle)) {
+        high = middle;
+      } else {
+        low = middle + 1;
+      }
+    }
+    if (low < i) {
+      lua_pushvalue(L, i);
+      lua_insert(L, low);
+      lua_remove(L, i + 1);
+    }
+  }
+}
+
+/* `table.sort(list, comp?)` over a copy of the list, which it writes back
+ * sorted. Lua's own sort, the upvalue, takes the length once and sorts in
+ * place, so a comparator (or an `__lt`) that shortens the list would be
+ * given nil, which its declared parameters say it never is. No comparator
+ * reaches the copy. A short one is on the stack, and costs no table. */
+static int surface_sort (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  lua_settop(L, 2);
+  lua_Integer n = luaL_len(L, 1);
+  if (n < 2) {
+    return 0;
+  }
+  luaL_argcheck(L, n < INT_MAX, 1, "array too big");
+  int runs_code = !lua_isnil(L, 2);
+  if (runs_code) {
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+  } else {
+    int first = lua_geti(L, 1, 1);
+    runs_code = first == LUA_TTABLE || first == LUA_TUSERDATA;
+    lua_pop(L, 1);
+  }
+  if (runs_code && n <= STACK_SORT) {
+    luaL_checkstack(L, STACK_SORT, NULL);
+    for (lua_Integer i = 1; i <= n; i++) {
+      lua_geti(L, 1, i);
+    }
+    sort_on_stack(L, 3);
+    for (lua_Integer i = n; i >= 1; i--) {
+      lua_seti(L, 1, i);
+    }
+    return 0;
+  }
+  if (runs_code) {
+    lua_createtable(L, (int)n, 0);
+    for (lua_Integer i = 1; i <= n; i++) {
+      lua_geti(L, 1, i);
+      lua_rawseti(L, 3, i);
+    }
+  } else {
+    lua_pushvalue(L, 1);
+  }
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_pushvalue(L, 3);
+  lua_pushvalue(L, 2);
+  lua_call(L, 2, 0);
+  if (runs_code) {
+    for (lua_Integer i = 1; i <= n; i++) {
+      lua_rawgeti(L, 3, i);
+      lua_seti(L, 1, i);
+    }
+  }
+  return 0;
+}
+
 lua_State *cosmic_surface_open (const char *logical_executable) {
   lua_State *L = luaL_newstate();
   if (L == NULL) {
@@ -852,8 +1073,19 @@ lua_State *cosmic_surface_open (const char *logical_executable) {
   open_library(L, LUA_LOADLIBNAME, luaopen_package, 1);
   open_library(L, LUA_COLIBNAME, luaopen_coroutine, 1);
   open_library(L, LUA_TABLIBNAME, luaopen_table, 1);
+  lua_getglobal(L, LUA_TABLIBNAME);
+  lua_getfield(L, -1, "sort");
+  lua_pushcclosure(L, surface_sort, 1);
+  lua_setfield(L, -2, "sort");
+  lua_pop(L, 1);
   open_library(L, LUA_STRLIBNAME, luaopen_string, 1);
   open_library(L, LUA_MATHLIBNAME, luaopen_math, 1);
+  lua_getglobal(L, LUA_MATHLIBNAME);
+  lua_pushcfunction(L, surface_floor);
+  lua_setfield(L, -2, "floor");
+  lua_pushcfunction(L, surface_ceil);
+  lua_setfield(L, -2, "ceil");
+  lua_pop(L, 1);
   open_library(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);
   lua_pushcfunction(L, cosmic_must);
   lua_setglobal(L, "must");

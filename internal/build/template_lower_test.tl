@@ -10,6 +10,7 @@ local standalone = require("internal.build.standalone")
 -- The modules the snippets below require: the store carries their stubs for a test that names them.
 local type Bench = require("cosmic.bench")
 local type _ = require("cosmic.html")
+local type _ = require("cosmic.shape")
 local Markup = require("cosmic.template.html")
 local type _ = require("cosmic.template")
 local type _ = require("cosmic.template.html")
@@ -43,6 +44,13 @@ local function test_a_template_literal_reads_the_fields_of_the_value_it_is_given
   assert(got == "2 kinds: a=3 b=5 (big)", tostring(got))
 end
 
+--- Literal text and slots are joined 16 slots at a time, so a template takes any number of them.
+local function test_a_template_of_many_slots_gives_each_in_its_order()
+  local got = run(checked(HEAD .. "return Template.text([[" .. ("{{.a}}{{.b}},"):rep(20) .. "\n" ..
+      ("{{.b}}{{.a}}"):rep(150) .. "]], { a = \"x\", b = 7 })\n"))
+  assert(got == ("x7,"):rep(20) .. "\n" .. ("7x"):rep(150), tostring(got))
+end
+
 local function test_a_field_the_value_has_not_got_is_a_type_error_at_the_literal()
   local made = checked(HEAD .. 'local items = { { name = "a" } }\n' ..
       'return Template.text("{{range .items}}{{.nme}}{{end}}", { items = items }) .. tostring(1)\n')
@@ -56,6 +64,33 @@ local function test_a_place_after_a_template_on_its_line_keeps_its_column()
   local made = checked(HEAD .. 'local s = Template.text("{{.a}}", { a = "x" }) local n: integer = "no"\nreturn s .. n\n')
   local told = table.concat(made.lines, "\n")
   assert(told:find("t.tl:2:67: ", 1, true) ~= nil, told)
+end
+
+--- A line with a template and a call of [`Shape.record_of`] is changed twice before the checker reads it: a place after both
+--- is the file's, an error's, one its words name and one a project's refusal names.
+local function test_a_place_after_a_template_and_a_completed_call_keeps_its_column()
+  local line = 'local s = Template.text("{{.a}}", { a = "x" }) local I = Shape.record_of("Item") ' ..
+    'local n: integer = "no" local n = 2 local p = package'
+  local function column(piece: string): string
+    return tostring((assert(line:find(piece, 1, true))))
+  end
+  local made = checked(HEAD .. 'local Shape = require("cosmic.shape")\nlocal record Item\n  name: string\nend\n' .. line ..
+      "\nreturn s, I, n, p\n")
+  local told = table.concat(made.lines, "\n")
+  for _, wanted in ipairs({ "t.tl:6:" .. column('"no"') .. ": ",
+      "t.tl:6:" .. column("n = 2") .. ": variable `n` shadows the variable `n` declared at 6:" .. column("n: integer") .. " ",
+      "t.tl:6:" .. column("package") .. ": `package` holds" }) do
+    assert(told:find(wanted, 1, true) ~= nil, wanted .. "\n" .. told)
+  end
+end
+
+local function test_a_call_refused_after_a_template_is_told_at_its_column()
+  local line = 'local s = Template.text("{{.a}}", { a = "x" }) local I = Shape.record_of("Missing")'
+  local made = checked(HEAD .. 'local Shape = require("cosmic.shape")\n' .. line .. "\nreturn s, I\n")
+  local wanted = "t.tl:3:" .. tostring((assert(line:find("Shape.record_of", 1, true)))) .. ": Shape.record_of(\"Missing\"): "
+  local told = table.concat(made.lines, "\n")
+  assert(made.code == nil and told:find(wanted, 1, true) ~= nil and told:find("(call_not_completed): name a record", 1, true) ~= nil,
+    wanted .. "\n" .. told)
 end
 
 local function test_a_literal_alone_is_its_text_and_a_slot_in_it_is_refused()
@@ -222,8 +257,8 @@ end
 
 local function test_a_template_names_nothing_that_shadows_a_local_where_it_stands()
   local made = checked(HTML_HEAD .. 'local function f(parts: {string}, d: string, v: integer, html: string): string\n' ..
-      '  local p = Template.html(\'<b title="{{.d}}" hx-get="/x/{{.v}}">{{range .parts}}{{.}}{{end}}{{if .html}}!{{end}}</b>\', ' ..
-      '{ d = d, v = v, parts = parts, html = html })\n  return Html.raw(p)\nend\nreturn f({ "a", "<" }, "t", 2, "h")\n')
+      '  local s1 = v\n  local p = Template.html(\'<b title="{{.d}}" hx-get="/x/{{.v}}">{{range .parts}}{{.}}{{end}}{{if .html}}!{{end}}</b>\', ' ..
+      '{ d = d, v = s1, parts = parts, html = html })\n  return Html.raw(p)\nend\nreturn f({ "a", "<" }, "t", 2, "h")\n')
   local got = run(made)
   assert(got == '<b title="t" hx-get="/x/2">a&lt;!</b>', tostring(got))
 end

@@ -76,8 +76,8 @@ local function test_a_declaration_beside_its_source_stops_a_file_run(tmp: string
   assert(result.code == 0 and result.stdout == "42\n", (result.stdout or "") .. (result.stderr or ""))
 end
 
---- An error a file raises at level 2 of its top level names no line, as one of a module under `require` does: the
---- caller is no file of the project, so none of cosmic's own is blamed.
+--- An error a file raises at level 2 of its top level, or of the function it returns, names no line, as one of a module
+--- under `require` does: the caller is no file of the project, so none of cosmic's own is blamed.
 local function test_a_level_two_error_at_the_top_level_blames_no_file(tmp: string)
   local root = tmp .. "/raises"
   assert(Fs.mkdirs(root))
@@ -86,6 +86,34 @@ local function test_a_level_two_error_at_the_top_level_blames_no_file(tmp: strin
   assert(Fs.write(root .. "/main.tl", 'local named = require("named")\nerror("boom " .. named.word, 2)\n'))
   local result = run_in(root, "main.tl")
   assert(result.code == 1 and (result.stderr or ""):match("^cosmic: boom w\n") ~= nil, result.stderr)
+  assert(Fs.write(root .. "/main.tl", 'local named = require("named")\nreturn function(_argv: {string}): integer\n' ..
+      '  error("boom " .. named.word, 2)\nend\n'))
+  local returned = run_in(root, "main.tl")
+  assert(returned.code == 1 and (returned.stderr or ""):match("^cosmic: boom w\n") ~= nil, returned.stderr)
+end
+
+--- A module of the project is where its error was raised, though the tool has modules under the same name.
+local function test_an_error_of_a_module_named_as_the_tools_is_placed_there(tmp: string)
+  local root = tmp .. "/own"
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/internal/build/parse_words.tl", 'local record Parse\nend\nfunction Parse.go()\n' ..
+      '  error("bad input", 0)\nend\nreturn Parse\n'))
+  assert(Fs.write(root .. "/main.tl", 'local Parse = require("internal.build.parse_words")\nParse.go()\n'))
+  local result = run_in(root, "main.tl")
+  assert(result.code == 1 and (result.stderr or ""):find('cosmic: at internal/build/parse_words.tl:4: error("bad input", 0)\n',
+    1, true) ~= nil, result.stderr)
+end
+
+--- A recursion without an end, all in one module named as the tool's are, is told at once and placed in it.
+local function test_a_deep_stack_under_the_tools_names_is_placed(tmp: string)
+  local root = tmp .. "/deep"
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/internal/build/deep.tl", "local function f(n: integer): integer\n  return 1 + f(n + 1)\nend\n" ..
+      "print(f(1))\n"))
+  local result = run_in(root, "internal/build/deep.tl")
+  local said = result.stderr or ""
+  assert(result.code == 1 and said:find("stack overflow", 1, true) ~= nil and
+      said:find("internal/build/deep.tl:2: return 1 + f(n + 1)\n", 1, true) ~= nil, said:sub(1, 2000))
 end
 
 --- A tree of `files`, by name, under `tmp`.
@@ -244,16 +272,22 @@ local function test_a_lua_file_is_refused_and_not_run(tmp: string)
   assert(Fs.write(root .. "/notes.txt", "words\n"))
   for _, named in ipairs({ "hello.lua", "./hello.lua", root .. "/hello.lua" }) do
     local result = run_in(root, named)
-    assert(result.code == 1 and result.stdout == "", named .. ": " .. tostring(result.stdout) ..
+    assert(result.code == 5 and result.stdout == "", named .. ": " .. tostring(result.stdout) ..
         tostring(result.stderr))
     local said = result.stderr or ""
     assert(said:find("is Lua, and cosmic runs Teal, checked", 1, true) ~= nil and
         said:find("rename it to hello.tl", 1, true) ~= nil and said:find("cosmic fix", 1, true) ~= nil, said)
   end
   local other = run_in(root, "./notes.txt")
-  assert(other.code == 1 and other.stdout == "" and
+  assert(other.code == 5 and other.stdout == "" and
       (other.stderr or ""):find("is not a Teal source: cosmic runs files that end in .tl", 1, true) ~= nil,
     tostring(other.stderr))
+  -- A directory that holds a program is refused with the file that runs it.
+  assert(Fs.mkdirs(root .. "/cmd/hi"))
+  assert(Fs.write(root .. "/cmd/hi/main.tl", "return function(): integer return 0 end\n"))
+  local program = run_in(root, "cmd/hi")
+  assert(program.code == 5 and (program.stderr or ""):find("; did you mean cmd/hi/main.tl?", 1, true) ~= nil,
+    tostring(program.stderr))
 end
 
 --- A `.lua` file beside a Teal module is no module of the program: the build stages Teal, so a `require` of it is
@@ -346,7 +380,7 @@ local function test_a_file_run_from_the_root_directory_is_refused(tmp: string)
   local root = tree_of(tmp, "lone", { ["x.tl"] = 'print("ran")\n' })
   local result = run_in("/", root .. "/x.tl")
   local said = tostring(result.stderr)
-  assert(result.code == 1 and result.stdout == "", said)
+  assert(result.code == 5 and result.stdout == "", said)
   assert(said:find("x.tl: this run would build the tree of `/`, the working directory, which holds the file, and " ..
       "cosmic does not build `/`; run the file from its project's root\n", 1, true) ~= nil, said)
 end
@@ -358,26 +392,22 @@ local function test_the_tree_hint_is_left_off_a_refusal_of_another_code(tmp: str
     tostring(result.stderr))
 end
 
---- A file run that starts itself again by [`Proc.relaunch`] runs the file, given `script` after `argv`: `argv` alone
---- starts cosmic, whose dispatcher would take the program's own word for a verb.
+--- A file run that starts itself again by [`Proc.relaunch_command`] runs the same file with the words it gives: the
+--- relaunch's `argv` alone starts cosmic, whose dispatcher would take the program's own word for a verb.
 local function test_a_file_run_relaunched_with_its_script_runs_the_file_again(tmp: string)
   local root = tree_of(tmp, "relaunched", { ["r.tl"] = [[
 local Child = require("cosmic.child")
-local Env = require("cosmic.env")
 local Proc = require("cosmic.proc")
 return function(argv: {string}): integer
   if argv[1] == "shard" then
     print("shard of " .. tostring(arg[0]))
     return 0
   end
-  local relaunch = assert(Proc.relaunch())
-  local env = Env.all()
-  for name, value in pairs(relaunch.env) do env[name] = value end
-  local again: mut {string} = { table.unpack(relaunch.argv) }
-  again[#again + 1] = assert(relaunch.script, "a file run's relaunch names its script")
-  again[#again + 1] = "shard"
-  local result = assert(Child.run(again, { timeout_ns = Child.FOREVER, env = env, fds = relaunch.fds, stdout = "capture", stderr = "capture" }))
-  print(relaunch.script)
+  local again, env, fds, cwd = Proc.relaunch_command({ "shard" })
+  if again == nil then error(tostring(env)) end
+  local result = assert(Child.run(again, { timeout_ns = Child.FOREVER, env = env, fds = fds, cwd = cwd,
+    stdout = "capture", stderr = "capture" }))
+  print(assert(Proc.relaunch()).script)
   print(result.code, result.stdout, result.stderr)
   return 0
 end
@@ -391,13 +421,13 @@ end
 end
 
 --- A file below its project's root, relaunched from another working directory, reaches the project's modules when the
---- child starts in `relaunch.cwd`: started where the parent now is, it would build another tree.
+--- child starts in the directory [`Proc.relaunch_command`] answers: started where the parent now is, it would build
+--- another tree.
 local function test_a_relaunched_file_run_started_in_its_cwd_builds_the_same_tree(tmp: string)
   local root = tree_of(tmp, "below", {
     ["lib/w.tl"] = "local record W\n  word: string\nend\nlocal w: W = { word = \"from lib\" }\nreturn w\n",
     ["tools/r.tl"] = [[
 local Child = require("cosmic.child")
-local Env = require("cosmic.env")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local w = require("lib.w")
@@ -407,13 +437,9 @@ return function(argv: {string}): integer
     return 0
   end
   assert(sys.chdir("tools"))
-  local relaunch = assert(Proc.relaunch())
-  local env = Env.all()
-  for name, value in pairs(relaunch.env) do env[name] = value end
-  local again: mut {string} = { table.unpack(relaunch.argv) }
-  again[#again + 1] = assert(relaunch.script)
-  again[#again + 1] = "shard"
-  local result = assert(Child.run(again, { timeout_ns = Child.FOREVER, env = env, fds = relaunch.fds, cwd = relaunch.cwd,
+  local again, env, fds, cwd = Proc.relaunch_command({ "shard" })
+  if again == nil then error(tostring(env)) end
+  local result = assert(Child.run(again, { timeout_ns = Child.FOREVER, env = env, fds = fds, cwd = cwd,
     stdout = "capture", stderr = "capture" }))
   print(result.code, result.stdout, result.stderr)
   return 0
@@ -516,6 +542,111 @@ local function test_a_left_out_sibling_is_told_on_every_run(tmp: string)
     assert(result.code == 0 and result.stdout == "ok\n", said)
     assert((result.stderr or ""):find("warning: bad.tl is left out of this run", 1, true) ~= nil, said)
   end
+end
+
+--- What a run left out keeps its last good documentation, for as long as its file is in the tree: a broken module, what
+--- requires it, the uses each makes of the others and the links other files make to it. The next whole build leaves
+--- nothing of it behind.
+local function test_a_left_out_module_keeps_its_last_good_documentation(tmp: string)
+  local function lib(name: string, before: string, value: string): string
+    return "--- The module " .. name .. ".\n" .. before .. "local record M\nend\n--- Answers of " .. name ..
+      ".\nfunction M." .. name .. "(): integer return " .. value .. " end\nreturn M\n"
+  end
+  local bad <const> = 'local Good = require("good")\n'
+  local root = tree_of(tmp, "kept", { ["good.tl"] = lib("one", "", "1"), ["bad.tl"] = lib("two", bad, "Good.one()"),
+    ["leans.tl"] = lib("three", 'local Bad = require("bad")\n', "Bad.two()"),
+    ["kit/leans.tl"] = lib("five", 'local Bad = require("bad")\n', "Bad.two()"),
+    ["linker.tl"] = lib("four", "-- See [`bad.two`] and [`good.one`].\n", "4"):gsub("return M\n$",
+      "--- Tried by a test alone.\nfunction M.tried(): integer return 4 end\nreturn M\n"),
+    ["late.tl"] = lib("six", "-- See [`bad.two`].\n", "6"),
+    ["leans_test.tl"] = 'local Bad = require("bad")\nlocal Linker = require("linker")\n' ..
+      'local function test_both()\n  assert(Bad.two() < Linker.tried())\nend\ntest_both()\n',
+    ["main.tl"] = 'print(require("good").one() - require("linker").four() + 4)\n' })
+  local readme <const> = "# Notes\n\n[`kit.leans`] uses [`bad.two`].\nSee [it](bad.two), [it](good.one).\n"
+  assert(Fs.write(root .. "/README.md", readme))
+  local function said(words: {string}): string
+    local env = Test.environment()
+    -- `cosmic test` cannot hold workers of its own inside this one's sandbox.
+    env["COSMIC_TEST_SANDBOX"] = "0"
+    local started = Test.cosmic(words, { cwd = root, env = env, stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(60) })
+    local result = assert(Child.run(started.argv, started.options))
+    return tostring(result.stdout) .. tostring(result.stderr)
+  end
+  local left = require("internal.build.paths").resolve(root, Test.environment()).left
+  local function expect(words: {string}, wanted: string, held: boolean)
+    local got = said(words)
+    assert((got:find(wanted, 1, true) ~= nil) == held, table.concat(words, " ") .. " said " .. got)
+  end
+  assert(run_in(root, "main.tl").code == 0)
+  assert(not assert(Fs.status(left)).exists, "a whole build kept rows of a module left out")
+  assert(Fs.write(root .. "/bad.tl", lib("two", bad, 'Good.one() + "x"')))
+  -- The second run replaces a projection that holds the broken module's rows no more.
+  for _, value in ipairs({ "1", "4" }) do
+    assert(Fs.write(root .. "/good.tl", lib("one", "", value)))
+    local ran = run_in(root, "main.tl")
+    assert(ran.code == 0 and ran.stdout == value .. "\n", tostring(ran.stdout) .. tostring(ran.stderr))
+    expect({ "docs", "bad.two" }, "Answers of two.", true)
+    expect({ "docs", "leans.three" }, "Answers of three.", true)
+    expect({ "uses", "good.one" }, "bad.tl:", true)
+    expect({ "uses", "bad.two" }, "leans.tl:", true)
+    expect({ "uses", "kit.leans" }, "README.md:3: link kit.leans\n", true)
+    expect({ "uses", "bad.two" }, "README.md:3: link bad two\n", true)
+    expect({ "uses", "bad.two" }, "\nlinker.tl:2: link bad two\n", true)
+    expect({ "docs", "bad.two" }, "linked from 4; ", true)
+    -- The modules left out alone use it.
+    expect({ "uses", "--unused" }, "good.tl:", false)
+    expect({ "uses", "--unused" }, "leans.tl:", true)
+    expect({ "uses", "--unused" }, "M.tried (used by tests)", true)
+  end
+  -- A module that breaks after one it links to keeps that link.
+  assert(Fs.write(root .. "/late.tl", lib("six", "-- See [`bad.two`].\n", '6 + "x"')))
+  assert(Fs.write(root .. "/good.tl", lib("one", "", "7")))
+  assert(run_in(root, "main.tl").code == 0)
+  expect({ "docs", "late.six" }, "Answers of six.", true)
+  expect({ "uses", "bad.two" }, "\nlate.tl:2: link bad two\n", true)
+  -- A link follows its line, goes with it, and names what its target does now.
+  assert(Fs.write(root .. "/README.md", "\n" .. readme:gsub("%[`kit.leans`%]", "It", 1):gsub("%[`bad.two`%]", "[`good.one`]", 1) ..
+      "[`bad.two`]\n"))
+  assert(Fs.write(root .. "/good.tl", lib("one", "", "6")))
+  assert(run_in(root, "main.tl").code == 0)
+  expect({ "uses", "bad.two" }, "README.md:4:", false)
+  expect({ "uses", "bad.two" }, "README.md:6: link bad two\n", true)
+  expect({ "uses", "bad.two" }, "README.md:5: link bad two\n", true)
+  expect({ "uses", "kit.leans" }, "README.md:", false)
+  -- `cosmic test` refuses the broken module where a file run leaves it out.
+  assert(Fs.write(root .. "/good.tl", lib("one", "", "5")))
+  expect({ "test" }, "bad.tl:", true)
+  expect({ "docs", "bad.two" }, "Answers of two.", true)
+  expect({ "docs", "leans.three" }, "Answers of three.", true)
+  -- Its file gone, a module is none of the tree's, though nothing the projection holds has moved.
+  assert(run_in(root, "main.tl").code == 0)
+  assert(Fs.remove(root .. "/leans.tl"))
+  assert(Fs.remove(root .. "/kit/leans.tl"))
+  assert(Fs.remove(root .. "/leans_test.tl"))
+  assert(run_in(root, "main.tl").code == 0)
+  expect({ "docs", "leans.three" }, "Answers of three.", false)
+  expect({ "docs", "bad.two" }, "Answers of two.", true)
+  -- One that breaks as the module it links to is whole again keeps the link too.
+  assert(Fs.write(root .. "/late.tl", lib("six", "-- See [`bad.two`].\n", "6")))
+  assert(run_in(root, "main.tl").code == 0)
+  assert(Fs.write(root .. "/bad.tl", lib("two", bad, "Good.one()")))
+  assert(Fs.write(root .. "/late.tl", lib("six", "-- See [`bad.two`].\n", '6 + "x"')))
+  assert(run_in(root, "main.tl").code == 0)
+  expect({ "uses", "bad.two" }, "\nlate.tl:2: link bad two\n", true)
+  assert(Fs.write(root .. "/late.tl", lib("six", "-- See [`bad.two`].\n", "6")))
+  assert(run_in(root, "main.tl").code == 0)
+  assert(not assert(Fs.status(left)).exists, "a whole build left the kept rows behind")
+  -- The tree a lookup last answered from whole is there again once the module added since, and broken, is deleted.
+  assert(Fs.remove(root .. "/bad.tl"))
+  expect({ "docs", "good.one" }, "Answers of one.", true)
+  assert(Fs.write(root .. "/bad.tl", lib("two", bad, "Good.one()")))
+  assert(run_in(root, "main.tl").code == 0)
+  assert(Fs.write(root .. "/bad.tl", lib("two", bad, 'Good.one() + "x"')))
+  assert(run_in(root, "main.tl").code == 0)
+  expect({ "docs", "bad.two" }, "Answers of two.", true)
+  assert(Fs.remove(root .. "/bad.tl"))
+  expect({ "docs", "bad.two" }, "Answers of two.", false)
 end
 
 --- A tree whose projection is gone since its last good run builds it again.

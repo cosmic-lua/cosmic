@@ -6,9 +6,13 @@
 --- `<out-dir>` must not exist yet: the home is `<out-dir>/home`, `tidy` is laid at `<out-dir>/home/src/tidy` as one git
 --- commit, and step N writes `<out-dir>/rN.out` and `rN.err`, with a line in `<out-dir>/log` of its exit status and
 --- time. Before the steps it records the guide's `cosmic agent policy` (`policy.out`) and an ask with no key
---- (`nokey.out`, `nokey.err`). It spends about eight Haiku runs and needs `ANTHROPIC_API_KEY`.
+--- (`nokey.out`, `nokey.err`), and after them `cosmic agent sessions` (`sessions.out`), the guide's list of the
+--- sessions the steps made. It spends seven Haiku runs and needs `ANTHROPIC_API_KEY`, or the
+--- token file eval/credential.tl reads. It exits 1 where a command failed, but for the ask with no
+--- key and a budgeted step.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Credential = require("eval.credential")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
@@ -16,6 +20,16 @@ local sys = require("cosmic.sys")
 local record Guide
   --- The words after `cosmic agent ask` of each step, in the order the guide's session runs them.
   steps: {{string}}
+
+  --- One command [`Guide.main`] records.
+  record Run
+    --- What its files in the out-dir are named by.
+    name: string
+    --- The words after the binary.
+    words: {string}
+    --- Whether it calls the API, so is given the credential.
+    signed: boolean
+  end
 end
 
 Guide.steps = {
@@ -42,8 +56,8 @@ local PASSED <const>: {string} = {
 }
 
 --- The environment a step runs in: a home of its own under `home`, what [`PASSED`] names of this process's, and the
---- API key where `key` is one.
-local function environment(home: string, key?: string): {string: string}
+--- variables that sign the ask ([`Credential.signed`]) where it is `signed`.
+local function environment(home: string, signed?: {string: string}): {string: string}
   local host = sys.environ()
   local env: mut {string: string} = {
     HOME = home, XDG_DATA_HOME = home .. "/.local/share", XDG_CACHE_HOME = home .. "/.cache",
@@ -53,7 +67,9 @@ local function environment(home: string, key?: string): {string: string}
     local value = host[name]
     if value ~= nil then env[name] = value end
   end
-  if key ~= nil then env["ANTHROPIC_API_KEY"] = key end
+  for name, value in pairs(signed or {}) do
+    env[name] = value
+  end
   return env
 end
 
@@ -88,6 +104,24 @@ function Guide.lay(fixture: string, home: string): string?, string
   return tidy, ""
 end
 
+--- The commands to record, in order: the policy, an ask with no key, each of [`Guide.steps`] with `--model haiku`, and
+--- last the list of the sessions those steps made.
+function Guide.runs(): {Guide.Run}
+  local runs: mut {Guide.Run} = {
+    { name = "policy", words = { "agent", "policy" }, signed = false },
+    { name = "nokey", words = { "agent", "ask", "hi" }, signed = false },
+  }
+  for n, step in ipairs(Guide.steps) do
+    local words: mut {string} = { "agent", "ask", "--model", "haiku" }
+    for _, word in ipairs(step) do
+      words[#words + 1] = word
+    end
+    runs[#runs + 1] = { name = "r" .. tostring(n), words = words, signed = true }
+  end
+  runs[#runs + 1] = { name = "sessions", words = { "agent", "sessions" }, signed = false }
+  return runs
+end
+
 local function complain(message: string)
   local _, _ = Fs.put(Fs.stderr, "guide: " .. message .. "\n")
 end
@@ -118,9 +152,11 @@ local function run(argv: {string}, program: string): integer
     local _, _ = Fs.put(Fs.stderr, "usage: bin/cosmic eval/guide.tl <cosmic-binary> <out-dir>\n")
     return 2
   end
-  local key = sys.environ()["ANTHROPIC_API_KEY"]
-  if key == nil or key == "" then
-    complain("no ANTHROPIC_API_KEY: each step calls the Claude API")
+  local host = sys.environ()
+  local key = host["ANTHROPIC_API_KEY"] or ""
+  local first, unsigned = Credential.signed(host, key)
+  if first == nil then
+    complain(unsigned .. ": each step calls the Claude API")
     return 2
   end
   -- Each step runs in `tidy`: a relative path would be read from there.
@@ -156,27 +192,30 @@ local function run(argv: {string}, program: string): integer
     complain(trouble)
     return 2
   end
-  local runs: mut {{string}} = { { "agent", "policy" }, { "agent", "ask", "hi" } }
-  local names: mut {string} = { "policy", "nokey" }
-  for n, words in ipairs(Guide.steps) do
-    local asked: mut {string} = { "agent", "ask", "--model", "haiku" }
-    for _, word in ipairs(words) do
-      asked[#asked + 1] = word
-    end
-    runs[#runs + 1] = asked
-    names[#names + 1] = "r" .. tostring(n)
-  end
   local log: mut {string} = {}
   local status = 0
-  for index, words in ipairs(runs) do
-    local name = names[index] or ""
-    local env = if name == "nokey" then environment(home) else environment(home, key) end
+  for _, each in ipairs(Guide.runs()) do
+    local name, words = each.name, each.words
+    local signed: {string: string}? = nil
+    if each.signed then
+      local now, refused = Credential.signed(host, key)
+      if now == nil then
+        complain(refused)
+        status = 1
+        break
+      end
+      signed = now
+    end
+    local env = environment(home, signed)
     local line, why = record(binary, words, tidy, env, out, name)
     if line == nil then
       complain(why)
       status = 1
       break
     end
+    -- A step with a budget may end so by it.
+    local budgeted = table.concat(words, " "):find(" --budget ", 1, true) ~= nil
+    if name ~= "nokey" and not budgeted and line:sub(1, 7) ~= "exit 0 " then status = 1 end
     log[#log + 1] = line
     local _, _ = Fs.put(Fs.stdout, line .. "\n")
   end

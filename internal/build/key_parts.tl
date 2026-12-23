@@ -130,7 +130,7 @@ local compiler_readers <const>: {string} = {
 --- added to the map is one more entry and not a rule of its own.
 --- [`internal.build.tree_checks`] refuses the tree when a module of it reads a
 --- row of a group (a [`Store.meta`] of its name, or of a name that is
---- not spelled out) and is named in neither of the group's lists.
+--- not spelled out, or its name quoted beside a use of [`Store.databases`]) and is named in neither of the group's lists.
 ---
 --- - `compiler`: held by the tool's own value in the key (`compiler`).
 --- - `image_hash`: the digest of the core's inputs and the compiler's
@@ -150,17 +150,19 @@ local compiler_readers <const>: {string} = {
 ---   hand on what they find (the marker, in a store that withholds it),
 ---   and so are carriers. So are the tests that swap [`Store.meta`] for a
 ---   stand-in and put it back, for either group: they read no row of the
----   store.
+---   store. So is [`internal.build.writer`], for either group: it names the
+---   rows in SQL over the working database and the projection it writes, not
+---   over a handle of the store.
 local meta_readers <const>: {string:key_parts.MetaReaders} = {
   compiler = {
     keys = { "compiler", "compiled_by" }, readers = compiler_readers, carriers = {
-      "internal.build.importer_boot_test", "internal.build.shared_parses_test", "cosmic.web.assets_test",
+      "internal.build.importer_boot_test", "internal.build.shared_parses_test", "cosmic.web.assets_test", "internal.build.writer",
     },
   },
   image_hash = {
     keys = { "image_hash" }, readers = { "internal.build.fresh_tool", "internal.build.identity", "internal.build.reboot", "internal.build.run_stamp" },
     carriers = { "internal.build.importer_boot_test", "internal.build.shared_parses_test", "internal.build.test_key",
-      "cosmic.store", "cosmic.web.assets_test" },
+      "cosmic.store", "cosmic.web.assets_test", "internal.build.writer" },
   },
 }
 

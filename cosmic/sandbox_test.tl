@@ -4,16 +4,11 @@ local Sandbox = require("cosmic.sandbox")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local PolicyMerge = require("internal.build.policy_merge_fixture")
+local FailureFixture = require("internal.build.failure_fixture")
 
---- What a call answered, as a value a test compares: a failure fails the test.
-local function text_of(call: function(): (string) | (nil, Failure)): string
-  local value, why = call()
-  assert(value ~= nil, tostring(why))
-  return value
-end
+local text_of = FailureFixture.text_of
 
 local function test_check_holds_letters_to_the_canonical_order_only_when_exact()
   local grant: Sandbox.Policy = { grants = { { path = "a", letters = "xr" } } }
@@ -519,6 +514,14 @@ local function test_loaders_follow_env_to_the_program_it_finds(tmp: string)
     local stops = assert(Sandbox.loaders(tmp .. "/script", nil, { PATH = tmp .. "/nowhere" }))
     assert(#stops == 2, line .. ": " .. table.concat(stops, " "))
   end
+  -- An interpreter that is no env takes the word as it likes: it names no
+  -- program to find on the PATH.
+  assert(Fs.rename(tmp .. "/bin/env", tmp .. "/bin/other"))
+  assert(Fs.write(tmp .. "/script", "#!" .. tmp .. "/bin/other tool\n", 493))
+  for _, dir in ipairs({ "/sbin", "/nowhere" }) do
+    local other = assert(Sandbox.loaders(tmp .. "/script", nil, { PATH = tmp .. dir }))
+    assert(#other == 2 and other[2] == sys.realpath(tmp .. "/bin/other"), table.concat(other, " "))
+  end
 end
 
 --- An ELF header of `class` (1 or 2) and `data` (1 little, 2 big endian)
@@ -892,59 +895,9 @@ local function test_allows_reads_a_grant_as_landlock_does()
   assert(not ok and why == "sandbox: no grant gives r on /etc/passwd", why)
 end
 
---- A process never restricted is held to what its start named, and to nothing where none named anything: this
---- test's worker is started under its policy, which names it.
-local function test_held_is_what_the_start_named_in_a_process_never_restricted()
-  local named = sys.getenv("COSMIC_SANDBOX_HELD")
-  local held = Sandbox.held()
-  if named == nil then
-    assert(held == nil)
-    return
-  end
-  assert(held ~= nil, named)
-  assert(#Sandbox.paths(held) > 0, named)
-  for _, grant in ipairs(Sandbox.paths(held)) do
-    assert(grant.path:sub(1, 1) == "/", grant.path)
-  end
-end
-
---- What a start names its program held to: paths and caps made absolute, by the names the program sees (not
---- `from`), its calls and its limits, one a line.
-local function test_held_text_names_paths_caps_calls_and_limits_absolute()
-  local text = Sandbox.held_text({ grants = { { path = "data", letters = "rw" }, { path = ".", letters = "r" },
-    { path = "/in", from = "/host", letters = "r" }, { at_most = "data/.git", letters = "r" },
-    { calls = "fork" }, { connect = "example.com:443" }, { env = "HOME" } },
-    isolate = { "file" }, limits = { cpu_seconds = 5, file_bytes = 10 } }, "/srv")
-  local lines: mut {string: boolean} = {}
-  for line in text:gmatch("[^\n]+") do
-    lines[line] = true
-  end
-  assert(lines["path rw /srv/data"] == true, text)
-  assert(lines["path r /srv"] == true, text)
-  assert(lines["path r /in"] == true, text)
-  assert(lines["cap r /srv/data/.git"] == true, text)
-  assert(lines["calls fork"] == true, text)
-  assert(lines["limit cpu_seconds 5"] == true and lines["limit file_bytes 10"] == true, text)
-  assert(not text:find("example.com", 1, true) and not text:find("HOME", 1, true) and
-      not text:find("/host", 1, true), text)
-  -- Nothing is told against a directory that is not absolute, nor of a path that holds a newline.
-  assert(Sandbox.held_text({ grants = { { path = "data", letters = "r" } } }, "srv") == "")
-  assert(Sandbox.held_text({ grants = { { path = "a\nb", letters = "r" } } }, "/srv") == "")
-  -- Under an outer hold the text is what both hold: a path the hold names, a `from` grant as the policy gives it,
-  -- and the hold's caps beneath the policy's own paths alone.
-  local outer: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "r" }, { path = "/host", letters = "r" },
-    { at_most = "/srv/data/x", letters = "r" }, { at_most = "/elsewhere/y", letters = "r" }, { calls = "fork" } } }
-  local both = Sandbox.held_text({ grants = { { path = "/srv", letters = "rw" }, { path = "/in", from = "/host",
-    letters = "r" }, { path = "/other", letters = "r" }, { calls = "fork" }, { calls = "jit" } },
-    isolate = { "file" } }, "/srv", outer)
-  local kept: mut {string: boolean} = {}
-  for line in both:gmatch("[^\n]+") do
-    kept[line] = true
-  end
-  assert(kept["path r /srv/data"] == true and kept["path r /in"] == true, both)
-  assert(kept["cap r /srv/data/x"] == true and kept["calls fork"] == true, both)
-  assert(not both:find("/other", 1, true) and not both:find("/elsewhere", 1, true) and
-      not both:find("jit", 1, true), both)
+--- A process never restricted holds itself to nothing, whatever its start holds it to.
+local function test_held_is_nothing_in_a_process_never_restricted()
+  assert(Sandbox.held() == nil)
 end
 
 local function test_intersect_meets_targets_as_the_relay_reads_them()
@@ -1103,6 +1056,9 @@ local function test_dir_acts_where_the_check_met(tmp: string)
   assert(unmade == nil and tostring(unmade_why):find("renames it over the name", 1, true) ~= nil, unmade_why)
   local removed, removed_why = Sandbox.dir(policy, base .. "/in/moved/note.txt", "remove")
   assert(removed == nil and tostring(removed_why):find("no act of a directory held", 1, true) ~= nil, removed_why)
+  -- A name a grant covers, in a directory that is not there.
+  local absent, absent_why = Sandbox.dir(policy, base .. "/in/none/note.txt", "create")
+  assert(absent == nil and tostring(absent_why):find("^sandbox: .*/in/none") ~= nil, tostring(absent_why))
   -- A link on the path when the directory opens fails the open, as one
   -- swapped in after the check would.
   local linked, link_why = Fs.dir(granted)
@@ -1154,4 +1110,10 @@ local function test_permits_refuses_from_grants_and_proc(tmp: string)
   end
   local _, none = Sandbox.permits({ grants = { { profile = "nosuch" } } }, base, "read")
   assert(tostring(none):find("nosuch", 1, true) ~= nil, none)
+end
+
+local function test_nests_is_whether_a_grant_promises_nest()
+  assert(Sandbox.nests({ grants = { { path = "/a", letters = "r" }, { calls = "nest" } } }))
+  assert(not Sandbox.nests({ grants = { { path = "/a", letters = "r" }, { calls = "fork" } } }))
+  assert(not Sandbox.nests({}))
 end

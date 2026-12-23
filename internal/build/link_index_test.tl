@@ -12,6 +12,7 @@ local link_files = require("internal.build.link_files")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
 local support = require("internal.build.test_support_fixture")
+local StringListFixture = require("internal.build.string_list_fixture")
 
 --- The docs fixture and the projects here build with the tree's own code.
 Test.policy{ grants = { { path = "core", letters = "r" }, { path = "lang/prelude.d.tl", letters = "r" },
@@ -31,10 +32,7 @@ local function rows(db: Sqlite.Handle, sql: string): {string}
   return out
 end
 
-local function same(got: {string}, want: {string})
-  local a, b = table.concat(got, "\n"), table.concat(want, "\n")
-  assert(a == b, "got:\n" .. a .. "\nwant:\n" .. b)
-end
+local same = StringListFixture.check_same
 
 --- Modules whose comments link to another's symbols, to their own, to
 --- a file and to a heading of one, beside links that name
@@ -74,6 +72,7 @@ local function linking_tree(dir: string): Sqlite.Handle
     ["cosmic/raw.d.tl"] = source(
       "--- Raw calls, which [`cosmic.fs.read`] wraps.",
       "--- @kind binding",
+      "local type Fs = require(\"cosmic.fs\")",
       "local record raw",
       "  --- Opens.",
       "  open: function(path: string): integer",
@@ -128,9 +127,11 @@ local function test_uses_lists_links_to_a_symbol_and_a_file(dir: string)
     "cosmic/fs.tl:6 link cosmic.fs write #",
     "internal/build/boot.tl:8 link cosmic.fs write #",
   })
-  same(listed("cosmic.fs"), { "internal/build/boot.tl:3 link cosmic.fs  #" })
+  -- A module's own: each `require` of it, and each link.
+  local module = { "cosmic/raw.d.tl:3 cosmic.fs  #", "internal/build/boot.tl:1 cosmic.fs  #", "internal/build/boot.tl:3 link cosmic.fs  #" }
+  same(listed("cosmic.fs"), module)
   -- A module's last name, as `cosmic docs` reads a bare name.
-  same(listed("fs"), { "internal/build/boot.tl:3 link cosmic.fs  #" })
+  same(listed("fs"), module)
   same(listed("doc/meta.md#every-example-runs"), {
     "cosmic/fs.tl:7 link   doc/meta.md#every-example-runs",
   })
@@ -160,7 +161,7 @@ local function test_a_page_counts_the_links_to_its_symbol(dir: string)
   local module = page("cosmic.fs")
   assert(module:find("(1 use, 2 links)", 1, true) ~= nil, module)
   assert(module:find("(2 links)", 1, true) ~= nil, module)
-  assert(module:find("\n  linked from 1 place; cosmic uses cosmic.fs", 1, true) ~= nil, module)
+  assert(module:find("\n  used in 2 places and linked from 1; cosmic uses cosmic.fs", 1, true) ~= nil, module)
   assert(db:close())
 end
 
@@ -554,6 +555,15 @@ local function test_a_file_that_comes_where_nothing_was_is_seen(tmp: string)
       assert(again.memo.kinds[path] == kind, what .. ": the recalled memo lacks " .. path)
     end
   end
+  -- The root's listing is kept, since it holds none of the names; a directory that is not there has none to keep.
+  local listings = assert(handle.db:one("SELECT group_concat(path, ' ') FROM link_answers WHERE kind = 'a listing'"))
+  assert(listings:text(1) == root, listings:text(1))
+  -- While it stands, the names are not compared with it: one that is there, put among them, is not asked for.
+  assert(handle.db:exec("UPDATE link_answers SET value = value || char(10) || 'greet.tl' WHERE kind = 'absent' AND path = '" ..
+      root .. "'"))
+  assert(assert(link_index.pending(handle.db, root, link_index.none, "one")).remembered, "a standing listing was not taken")
+  assert(handle.db:exec("UPDATE link_answers SET value = substr(value, 1, length(value) - 9) WHERE kind = 'absent' " ..
+      "AND path = '" .. root .. "'"))
   recalls("an unmoved tree")
   assert(Fs.write(root .. "/unasked.bin", ""))
   recalls("a file no link asked for")
@@ -565,6 +575,24 @@ local function test_a_file_that_comes_where_nothing_was_is_seen(tmp: string)
   assert(Fs.write(root .. "/sub/late.md", "# Late\n"))
   assert(link_index.digest(handle.db, root, link_index.none) ~= first.digest, "a file that came was not seen")
   assert(not assert(link_index.pending(handle.db, root, link_index.none, "two")).remembered)
+  assert(work.close(handle))
+end
+
+--- A directory that holds an absent name in another case keeps no listing: a disk may find the one by the other, so
+--- each name is asked for again.
+local function test_a_listing_with_a_name_in_another_case_is_not_kept(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/project"
+  write_project(root, "greet.hello", "bye")
+  assert(Fs.write(root .. "/doc.md", source("# Doc\n\nSee [a](GREET.tl).")))
+  if assert(Fs.status(root .. "/GREET.tl")).exists then
+    Test.skip("the disk folds case, so the name is not absent")
+  end
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = false }))
+  assert(importer.compile(handle, "link-index-test"))
+  assert(link_index.pending(handle.db, root, link_index.none, "one"))
+  local kept = assert(handle.db:one("SELECT count(*) FROM link_answers WHERE kind = 'a listing'"))
+  assert(kept:integer(1) == 0)
   assert(work.close(handle))
 end
 
@@ -759,7 +787,8 @@ local function test_a_nested_tree_is_not_indexed(tmp: string)
   local link = source("See [`greet.hello`].")
   for _, path in ipairs({ ".claude/skills/greet/SKILL.md", ".claude/worktrees/x/o/n.md",
       ".claude/worktrees/x/vendor/lib/README.md", ".claude/notes.md", "sub/o/n.md",
-      "sub/vendor/lib/README.md", "sub/patch/p.md", "nested/README.md", "kept/README.md" }) do
+      "sub/vendor/lib/README.md", "sub/patch/p.md", "nested/README.md", "nested/deep/er/README.md",
+      "static/deep/a.md", "kept/README.md" }) do
     assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
     assert(Fs.write(root .. "/" .. path, link))
   end
@@ -963,6 +992,47 @@ local function test_the_librarys_docs_sign_a_projects_projection(tmp: string)
       writer.signature(handle, plain, "a writer", one))
   assert(writer.write_result(handle, out, plain, nil, refusing))
   assert(work.close(handle))
+end
+
+--- A tool names its library by what a link reads of its docs: a comment reworded or a line moved leaves the digest as
+--- it was, and a changed signature, a new symbol or a new module moves it.
+local function test_the_library_digest_moves_with_what_a_link_reads(tmp: string)
+  local function digest_of(files: {string:string}): string
+    local db = fixture.database(tmp, files)
+    local digest = assert(link_index.library_digest(db))
+    assert(db:close())
+    return digest
+  end
+  local function files_of(comment: string, signature: string, extra?: string): {string}
+    return { comment, "local record Fs", "end", "", "--- Reads.", signature, "  return path", "end", "",
+      extra or "", "return Fs" }
+  end
+  local takes = "function Fs.read(path: string): string"
+  local function fs(lines: {string}): string return source(table.unpack(lines)) end
+  local first = digest_of({ ["cosmic/fs.tl"] = fs(files_of("--- Files.", takes)) })
+  assert(digest_of({ ["cosmic/fs.tl"] = fs(files_of("--- Files, reworded\n--- over two lines.", takes)) }) == first,
+    "a comment moved it")
+  local moved: {{string:string}} = {
+    { ["cosmic/fs.tl"] = fs(files_of("--- Files.", "function Fs.read(path: string, limit?: integer): string")) },
+    { ["cosmic/fs.tl"] = fs(files_of("--- Files.", takes, "--- Writes.\nfunction Fs.write() end\n")) },
+    { ["cosmic/fs.tl"] = fs(files_of("--- Files.", takes)), ["cosmic/io.tl"] = source("--- Io.", "return {}") },
+  }
+  for i, files in ipairs(moved) do
+    assert(digest_of(files) ~= first, "change " .. tostring(i) .. " did not move it")
+  end
+  -- A row of each table a link is resolved from, and a module's being public.
+  for i, change in ipairs({ "INSERT INTO bound VALUES ('cosmic.fs', 'Io', 'cosmic.io')", "INSERT INTO public_modules VALUES ('cosmic.other')",
+      "UPDATE docs SET exported = 1 - exported", "UPDATE docs SET file = 'cosmic/other.tl'" }) do
+    local whole = fixture.database(tmp, { ["cosmic/fs.tl"] = fs(files_of("--- Files.", takes)) })
+    local path = tmp .. "/changed-" .. tostring(i) .. ".db"
+    assert(whole:run("VACUUM INTO ?1", { { text = path } }))
+    assert(whole:close())
+    local db = assert(Sqlite.open(path, { writable = true }))
+    assert(link_index.library_digest(db) == first)
+    assert(db:exec(change))
+    assert(link_index.library_digest(db) ~= first, change .. " did not move it")
+    assert(db:close())
+  end
 end
 
 --- cosmic's own tree documents its standard library itself: its links

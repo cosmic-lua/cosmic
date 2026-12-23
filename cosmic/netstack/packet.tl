@@ -13,6 +13,7 @@
 --- An address is held as its bytes, 4 for IPv4 and 16 for IPv6, which
 --- [`Packet.address`] reads from text and [`Packet.text`] writes back.
 
+local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
 local raw = require("internal.cosmic.hash")
 
@@ -94,6 +95,23 @@ function Packet.pseudo(source: string, destination: string, protocol: integer, l
   return raw.ones_sum(destination, sum)
 end
 
+--- The Internet checksum of a transport `protocol`'s `head`, its checksum
+--- field zero, and then bytes `first` to `last` of `data`, sent from
+--- `source` to `destination` (each an address's bytes): what goes in that
+--- field. `head` is of an even length. ICMP's takes no pseudo-header (RFC
+--- 792); UDP's is 0xffff where the sum gives 0, which would say none
+--- (RFC 768). Raises for a range not within `data`, as [`Packet.sum`].
+function Packet.transport(source: string, destination: string, protocol: integer, head: string, data: string,
+                          first: integer, last: integer): integer
+  local sum = 0
+  if protocol ~= Packet.ICMP then
+    sum = Packet.pseudo(source, destination, protocol, #head + last - first + 1)
+  end
+  local check = (~raw.ones_sum(data, raw.ones_sum(head, sum), first, last)) & 0xffff
+  if check == 0 and protocol == Packet.UDP then return 0xffff end
+  return check
+end
+
 --- The bytes of the numeric address `text`, 4 for IPv4 and 16 for IPv6,
 --- or nil where it is no address ([`Net.tcp`] takes the same text).
 function Packet.address(text: string): string?
@@ -117,15 +135,19 @@ end
 --- a header length or total length that does not fit, a bad header
 --- checksum, a fragment (one with more to come or an offset), which
 --- nothing here reassembles, a malformed option, or a source route.
-local function parse4(packet: string): (Packet.Header) | (nil, string)
+local function parse4(packet: string): (Packet.Header) | (nil, Failure)
   local n = #packet
-  if n < 20 then return nil, "shorter than an IPv4 header" end
+  if n < 20 then return nil, Failure.new("shorter than an IPv4 header") end
   local first, total, flags, ttl, protocol = string.unpack(">BxI2xxI2BB", packet)
   local ihl = (first & 0x0f) * 4
-  if ihl < 20 or ihl > n then return nil, "an IPv4 header length that does not fit" end
-  if total < ihl or total > n then return nil, "an IPv4 total length that does not fit" end
-  if raw.ones_sum(packet, 0, 1, ihl) ~= 0xffff then return nil, "a bad IPv4 header checksum" end
-  if flags & 0x3fff ~= 0 then return nil, "an IPv4 fragment" end
+  if ihl < 20 or ihl > n then return nil, Failure.new("an IPv4 header length that does not fit") end
+  if total < ihl or total > n then
+    return nil, Failure.new("an IPv4 total length that does not fit")
+  end
+  if raw.ones_sum(packet, 0, 1, ihl) ~= 0xffff then
+    return nil, Failure.new("a bad IPv4 header checksum")
+  end
+  if flags & 0x3fff ~= 0 then return nil, Failure.new("an IPv4 fragment") end
   -- A source route (LSRR 131, SSRR 137) names hops past this end, which
   -- routes nothing: it is dropped, as Linux drops one by default.
   local at = 21
@@ -135,13 +157,13 @@ local function parse4(packet: string): (Packet.Header) | (nil, string)
     if kind == 1 then
       at = at + 1
     else
-      if kind == 131 or kind == 137 then return nil, "an IPv4 source route" end
+      if kind == 131 or kind == 137 then return nil, Failure.new("an IPv4 source route") end
       -- An option that runs past the header hides what follows it, a
       -- source route too: it is dropped, as Linux's ip_options_compile
       -- drops one.
-      if at + 1 > ihl then return nil, "a malformed IPv4 option" end
+      if at + 1 > ihl then return nil, Failure.new("a malformed IPv4 option") end
       local len = string.byte(packet, at + 1)!
-      if len < 2 or at + len - 1 > ihl then return nil, "a malformed IPv4 option" end
+      if len < 2 or at + len - 1 > ihl then return nil, Failure.new("a malformed IPv4 option") end
       at = at + len
     end
   end
@@ -155,33 +177,33 @@ end
 --- and why where it is none: too short, a payload length past the
 --- packet, an extension header that runs past it, a hop-by-hop header
 --- not first, a routing header with segments left, or a fragment.
-local function parse6(packet: string): (Packet.Header) | (nil, string)
+local function parse6(packet: string): (Packet.Header) | (nil, Failure)
   local n = #packet
-  if n < 40 then return nil, "shorter than an IPv6 header" end
+  if n < 40 then return nil, Failure.new("shorter than an IPv6 header") end
   local length, next_header, hops = string.unpack(">I2BB", packet, 5)
   local stop = 40 + length
-  if stop > n then return nil, "an IPv6 payload length past the packet" end
+  if stop > n then return nil, Failure.new("an IPv6 payload length past the packet") end
   local at = 41
   while SKIPPED[next_header] == true do
-    if at + 1 > stop then return nil, "an IPv6 extension header past the packet" end
+    if at + 1 > stop then return nil, Failure.new("an IPv6 extension header past the packet") end
     local following, size = string.unpack("BB", packet, at)
     -- Hop-by-hop options come first or not at all (RFC 8200 4.1).
     if next_header == HOP_BY_HOP and at ~= 41 then
-      return nil, "an IPv6 hop-by-hop header not first"
+      return nil, Failure.new("an IPv6 hop-by-hop header not first")
     end
     if next_header == ROUTING then
       -- Segments left: this end is not the last of the route, and
       -- routes nothing (RFC 8200 4.4).
-      if at + 3 > stop then return nil, "an IPv6 extension header past the packet" end
+      if at + 3 > stop then return nil, Failure.new("an IPv6 extension header past the packet") end
       if string.byte(packet, at + 3)! ~= 0 then
-        return nil, "an IPv6 routing header with segments left"
+        return nil, Failure.new("an IPv6 routing header with segments left")
       end
     end
     next_header = following
     at = at + (size + 1) * 8
-    if at > stop + 1 then return nil, "an IPv6 extension header past the packet" end
+    if at > stop + 1 then return nil, Failure.new("an IPv6 extension header past the packet") end
   end
-  if next_header == FRAGMENT then return nil, "an IPv6 fragment" end
+  if next_header == FRAGMENT then return nil, Failure.new("an IPv6 fragment") end
   return {
     version = 6, source = packet:sub(9, 24), destination = packet:sub(25, 40), protocol = next_header,
     hops = hops, packet = packet, first = at, last = stop,
@@ -210,12 +232,12 @@ end
 --- cut short, with lengths that disagree, an IPv4 header whose checksum
 --- is wrong, a fragment, or a source route. A transport's own checksum is the
 --- transport's to check.
-function Packet.parse(packet: string): (Packet.Header) | (nil, string)
-  if #packet < 1 then return nil, "an empty packet" end
+function Packet.parse(packet: string): (Packet.Header) | (nil, Failure)
+  if #packet < 1 then return nil, Failure.new("an empty packet") end
   local version = string.byte(packet, 1)! >> 4
   if version == 4 then return parse4(packet) end
   if version == 6 then return parse6(packet) end
-  return nil, "IP version " .. tostring(version)
+  return nil, Failure.new("IP version " .. tostring(version))
 end
 
 --- The transport's bytes of `header`, copied out of its packet.

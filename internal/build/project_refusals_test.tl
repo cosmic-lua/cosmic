@@ -1,6 +1,9 @@
 --- Tests of [`internal.build.project_refusals`]: what a project's program may not say, each case with the near miss that is let through.
 --- A `require` by a computed name or with a string for its argument does not parse, so the check meets only the literal call.
+local type Driver = require("internal.build.driver")
+local ErrorRender = require("internal.build.error_render")
 local Pipeline = require("internal.build.pipeline")
+local type Positions = require("internal.build.positions")
 local ProjectRefusals = require("internal.build.project_refusals")
 local Node = require("internal.build.syntax_node")
 local Scopes = require("lang.scopes")
@@ -11,11 +14,20 @@ local type _store = require("cosmic.store")
 
 Test.policy{}
 
+--- `found` as the build prints it.
+local function lines(found: {Driver.Problem}): {string}
+  local out: mut {string} = {}
+  for _, problem in ipairs(found) do
+    out[#out + 1] = ErrorRender.line("p.tl", problem)
+  end
+  return out
+end
+
 --- What `source` is told, as the lines of the check, with no declared globals: a use of one is a global all the same.
 local function told(source: string): {string}
   local chunk, why = Node.parse(source, "p.tl")
   assert(chunk ~= nil, why)
-  return ProjectRefusals.check("p.tl", chunk, Scopes.build(chunk, "p.tl", {}))
+  return lines(ProjectRefusals.places(chunk, Scopes.build(chunk, "p.tl", {})))
 end
 
 --- That `source` is told exactly once, on `line`, and the line says `words`.
@@ -37,12 +49,18 @@ local function test_a_require_of_a_module_under_cosmic_internal_is_refused()
   refused("local ok, g = pcall(require, \"internal.cosmic.globals\")\nreturn ok, g\n", 1, "internal.cosmic.globals")
   refused("\nlocal g = require(\"internal/cosmic/globals\")\nreturn g\n", 2, "internal/cosmic/globals")
   refused("local g = require(\"internal.cosmic\")\nreturn g\n", 1, "internal.cosmic")
+  -- Each runs a name or a text it is handed as a chunk of the tree, which reaches them.
+  for _, name in ipairs(ProjectRefusals.loaders) do
+    refused("local l = require(\"" .. name .. "\")\nreturn l\n", 1, name)
+  end
+  refused("local ok, s = pcall(require, \"internal/build/standalone\")\nreturn ok, s\n", 1, "internal/build/standalone")
 end
 
 local function test_a_require_of_a_public_module_or_one_that_only_looks_like_the_internal_ones_is_accepted()
   accepted("local Fs = require(\"cosmic.fs\")\nreturn Fs\n")
   accepted("local ok, Fs = pcall(require, \"cosmic.fs\")\nreturn ok, Fs\n")
   accepted("local x = require(\"internal.cosmics\")\nreturn x\n")
+  accepted("local x = require(\"internal.build.loader\")\nreturn x\n")
   accepted("local x = require(\"mine.internal.cosmic.thing\")\nreturn x\n")
   accepted("local type T = require(\"cosmic.row\")\nreturn 1\n")
   -- a local of that name is the program's own, and a field is no global
@@ -199,20 +217,22 @@ end
 --- A file checked alone is told of a `require` of a module the standard library keeps, in the words it is given, a type
 --- import included; with nothing given, or of a module that is not kept, it is told nothing.
 local function test_a_require_of_a_kept_library_module_is_told_what_it_is_given()
-  local function kept(name: string): string?
-    if name == "cosmic.web.router" then return "cosmic.web.router is kept" end
+  local function kept(name: string): Positions.Kept?
+    if name == "cosmic.web.router" then
+      return { msg = "cosmic.web.router is kept", fix = "leave it" }
+    end
     return nil
   end
   local function given(source: string): {string}
     local chunk, why = Node.parse(source, "p.tl")
     assert(chunk ~= nil, why)
-    return ProjectRefusals.check("p.tl", chunk, Scopes.build(chunk, "p.tl", {}), kept)
+    return lines(ProjectRefusals.places(chunk, Scopes.build(chunk, "p.tl", {}), kept))
   end
   for _, source in ipairs({ "local r = require(\"cosmic.web.router\")\nreturn r\n",
       "local type R = require(\"cosmic.web.router\")\nlocal r: R? = nil\nreturn r\n",
       "local ok, r = pcall(require, \"cosmic.web.router\")\nreturn ok, r\n" }) do
     local found = given(source)
-    assert(#found == 1 and assert(found[1]):find("^p%.tl:1:%d+: cosmic%.web%.router is kept$") ~= nil,
+    assert(#found == 1 and assert(found[1]):find("^p%.tl:1:%d+: cosmic%.web%.router is kept %(project_refusal%): leave it$") ~= nil,
       source .. "\n" .. table.concat(found, "\n"))
   end
   assert(#given("local w = require(\"cosmic.web\")\nreturn w\n") == 0)

@@ -3,8 +3,7 @@
 --- returns. [`Server.range`] and [`Server.none_match`] read a request's
 --- Range and If-None-Match for it, [`Server.encoding`] its Accept-Encoding,
 --- and [`ServeSpec.compress`] has the server compress replies. It is apart from [`cosmic.http`], the
---- client, so a program that only fetches does not carry the networking
---- stack a server needs.
+--- client, so a program that only fetches does not carry a server.
 ---
 ---     local Net = require("cosmic.net")
 ---     local Server = require("cosmic.http.server")
@@ -30,8 +29,8 @@ local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
 local type Tls = require("cosmic.tls")
 local errors = require("internal.cosmic.errors")
-local H2 = require("cosmic.http.h2")
-local h2_server = require("cosmic.http.h2_server")
+-- Only the type: HTTP/2 loads where a connection speaks it.
+local type h2_server = require("cosmic.http.h2_server")
 local wire = require("cosmic.http.wire")
 
 local record Server
@@ -266,7 +265,8 @@ local record Server
     limits?: Limits
     --- The most bytes of the body of `req`, in place of
     --- `limits.body_bytes`, which nil keeps: so an upload route takes
-    --- more than the rest, or a form route less. Called in the
+    --- more than the rest, or a form route less. Called for a request
+    --- that has a body (a Content-Length of 0 says it has none), in the
     --- connection's task once the head is read, before the body, with
     --- the request the handler then gets: its method, path, headers,
     --- peer and `tls`, so a request the app refuses anyway (a host it
@@ -408,6 +408,9 @@ local KIB <const> = 1024
 --- connection resets, and the reset can reach the client first.
 local LINGER_NS <const> = Clock.seconds(1)
 local LINGER_BYTES <const> = 256 * KIB
+--- How long a connection that sent `LINGER_BYTES` is held before its close, which may be a reset: a client that
+--- reads as it sends, and is near, has the time to read the reply.
+local LINGER_LAST_NS <const> = Clock.ms(10)
 
 local SPEC_FIELDS <const>: {string:boolean} = {
   listeners = true, listening = true, listen = true, handle = true, limits = true, tls = true, clear = true, compress = true, timeout_ns = true, grace_ns = true,
@@ -425,19 +428,25 @@ local REPLY_FIELDS <const>: {string:boolean} = {
   upgrade = true,
 }
 
---- Raises for the spec's `field`, at the caller of [`Server.serve`].
+--- Raises for the spec's `field`, at the caller of [`Server.serve`] or
+--- [`Server.serving`].
 local function spec_error(field: string, wanted: string): never
   error("http: spec." .. field .. " must be " .. wanted, 4)
 end
 
 --- Raises, naming the field, where `spec` is no [`Server.ServeSpec`]; an
---- address [`Net.serve`] checks itself.
-local function checked_spec(spec: any)
-  if not spec is {any: any} then error("http: serve takes a spec table", 3) end -- declared: key_type
+--- address [`Net.serve`] checks itself. Raises in a task too, where no
+--- server can run. `serving` where it is
+--- [`Server.serving`]'s, which sets the fields of an [`Ends`] itself.
+local function checked_spec(spec: any, serving: boolean)
+  if not spec is {any: any} then error("http: " .. (if serving then "serving" else "serve" end) .. " takes a spec table", 3) end -- declared: key_type
   local listening = false
   for key, value in pairs(spec) do -- checked: any_use
     if not (key is string and SPEC_FIELDS[key] == true) then
       error("http: spec has no field " .. tostring(key), 3)
+    end
+    if serving and (key == "listeners" or key == "on_ready" or key == "on_error") then
+      error("http: serving sets spec." .. key .. " itself: leave it out, or call Server.serve", 3)
     end
     if key == "listening" then
       if not value is {any} then spec_error("listening", "nil or a list of listeners") end
@@ -465,7 +474,7 @@ local function checked_spec(spec: any)
     end
   end
   local listeners = spec.listeners -- checked: any_use
-  if not (listeners == nil and listening) and (not listeners is {any} or (#listeners == 0 and not listening)) then
+  if not (listeners == nil and (listening or serving)) and (not listeners is {any} or (#listeners == 0 and not listening)) then
     spec_error("listeners", "a list of one address or more, where `listening` gives none")
   end
   if type(spec.handle) ~= "function" then spec_error("handle", "a function of a request") end -- checked: any_use
@@ -486,6 +495,13 @@ local function checked_spec(spec: any)
   end
   for _, field in ipairs({ "timeout_ns", "grace_ns", "idle_ns", "head_ns", "body_ns" }) do
     Poll.checked_ns(spec[field], "http", "spec." .. field, 3) -- checked: any_use
+  end
+  if Poll.in_task() then
+    local fix = if serving then "call serving outside any Poll.run and make them in the function it is given" else
+      "call serve outside any Poll.run and make them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with " ..
+        "`server:stop()`" end
+    error("http: " .. (if serving then "serving" else "serve" end) .. " runs a Poll.run of its own, and cannot be called " ..
+        "in a task of another: to send it requests from the same program, " .. fix, 3)
   end
 end
 
@@ -515,9 +531,19 @@ local class Timed is Stream.Reader
   end
 end
 
+--- Where a server listens and whom it tells: the fields of a
+--- [`Server.ServeSpec`] that [`Server.serving`] sets itself.
+local record Ends
+  listeners?: {Net.Address}
+  on_ready?: function(addresses: {Net.Address}, server: Net.Server)
+  on_error?: function(trouble: string)
+end
+
 --- A server's state for the length of its run.
 local record Serving
+  --- What is served, but for `ends`' fields, which are read there.
   spec: Server.ServeSpec
+  ends: Ends
   limits: wire.Limits
   --- What a head is read under: `limits`, but with [`body_limit`] no
   --- Content-Length is refused before the route's own limit is known.
@@ -569,7 +595,7 @@ end
 
 --- Gives `trouble` to the spec's [`Server.ServeSpec.on_error`], or stderr.
 local function report(s: Serving, trouble: string)
-  local on_error = s.spec.on_error
+  local on_error = s.ends.on_error
   if on_error ~= nil then
     on_error(trouble)
     return
@@ -597,7 +623,8 @@ end
 
 --- Ends what `conn` sends and reads what it still sends, dropping it,
 --- for at most `LINGER_NS` and `LINGER_BYTES`, so the reply just written
---- reaches the client before the close.
+--- reaches the client before the close, and holds one that sent all of
+--- `LINGER_BYTES` for `LINGER_LAST_NS` more.
 local function linger(conn: Net.Conn)
   local _, _ = conn:shutdown("write")
   local deadline = Clock.monotonic_ns() + LINGER_NS
@@ -610,6 +637,7 @@ local function linger(conn: Net.Conn)
     if piece == nil or piece == false then return end
     dropped = dropped + #piece
   end
+  local _, _ = Clock.sleep(LINGER_LAST_NS)
 end
 
 --- True, or nil and a Failure saying why `reply`, what a handler returned,
@@ -683,20 +711,9 @@ local function drop_body(reply: Server.Reply?)
   end
 end
 
---- Why the server cannot send `reply`, what a handler returned for a request
---- of `method` (GET when nil), or "": the checks it makes before it
---- writes one, and for which it sends 500 instead -- a field the
---- [`Server.Reply`] lacks, a header that cannot be written, a body or a
---- Content-Length that disagree. A test that calls a handler without a
---- server asks it what the server would.
----
----     assert(Server.check({ status = 200, body = "hi" }))
----     local ok, why = Server.check({ status = 200, body = "hi", length = 5 })
----     assert(not ok and tostring(why):find("Content-Length", 1, true))
---- @param reply Server.Reply The handler's result
---- @param method string | nil The request's method
---- @return true | false True, or nil and a Failure saying why it cannot be sent
-function Server.check(reply: Server.Reply, method?: string): (true) | (nil, Failure)
+--- `reply`, what a handler returned for a request of `method`, as [`wire.send`] takes it; or nil and why the server
+--- cannot send it.
+local function checked_reply(reply: Server.Reply, method: string?): (wire.Reply) | (nil, Failure)
   local fine, trouble = reply_trouble(reply)
   if not fine then return nil, trouble end
   if reply.upgrade ~= nil or reply.status == 101 then
@@ -714,9 +731,31 @@ function Server.check(reply: Server.Reply, method?: string): (true) | (nil, Fail
       return nil, Failure.new("a 101 names the protocol it switches to in an Upgrade header")
     end
   end
-  -- `check` reads no date: the one sent is made as the reply goes out.
-  return wire.check({ status = reply.status, headers = reply.headers, body = reply.body,
-    length = reply.length, method = method, date = "" })
+  -- Whether it closes, the version and the date are set as the reply goes out.
+  local out: wire.Reply = { status = reply.status, headers = reply.headers, body = reply.body, length = reply.length,
+    method = method, close = nil, version = nil, date = "", fields = nil, given = nil }
+  local sendable, unsendable = wire.check(out)
+  if not sendable then return nil, unsendable end
+  return out
+end
+
+--- Why the server cannot send `reply`, what a handler returned for a request
+--- of `method` (GET when nil), or "": the checks it makes before it
+--- writes one, and for which it sends 500 instead -- a field the
+--- [`Server.Reply`] lacks, a header that cannot be written, a body or a
+--- Content-Length that disagree. A test that calls a handler without a
+--- server asks it what the server would.
+---
+---     assert(Server.check({ status = 200, body = "hi" }))
+---     local ok, why = Server.check({ status = 200, body = "hi", length = 5 })
+---     assert(not ok and tostring(why):find("Content-Length", 1, true))
+--- @param reply Server.Reply The handler's result
+--- @param method string | nil The request's method
+--- @return true | false True, or nil and a Failure saying why it cannot be sent
+function Server.check(reply: Server.Reply, method?: string): (true) | (nil, Failure)
+  local checked, trouble = checked_reply(reply, method)
+  if checked == nil then return nil, trouble end
+  return true
 end
 
 --- The reason phrase of `status` as the server writes it ("Not Found"),
@@ -731,6 +770,9 @@ end
 -- server compresses a reply for it, as RFC 9110 section 12.5.3 says.
 
 local ows <const> = Fields.ows
+
+--- What a reply with no Reader body holds in place of the drop of one.
+local NOTHING_TO_DROP <const> = Defer.new(function() end)
 
 --- The codings the server writes, best first.
 local CODINGS <const>: {string} = { "zstd", "gzip" }
@@ -938,10 +980,6 @@ local class Unread is Stream.Reader
   end
 end
 
---- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
---- gives `request`, its body not yet given it: true where the request
---- may go on; false where the server answered it (413, or 500 for a
---- limit it could not take) and the connection closes.
 --- The most bytes of the body of `request` (its body not yet given it):
 --- what [`Server.ServeSpec.body_limit`] gives, or the server's own where
 --- it gives nil; or nil and why it gave no limit, which is reported.
@@ -961,6 +999,10 @@ local function chosen_limit(s: Serving, request: Server.Request): (integer) | (n
   return if chosen is integer then chosen else s.limits.body_bytes end
 end
 
+--- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
+--- gives `request`, its body not yet given it: true where the request
+--- may go on; false where the server answered it (413, or 500 for a
+--- limit it could not take) and the connection closes.
 local function limited(s: Serving, conn: Net.Conn, head: wire.Head, request: Server.Request): boolean
   local bytes = chosen_limit(s, request)
   if bytes == nil then
@@ -1034,6 +1076,8 @@ end
 --- gave, which `until_gone` closes once the client goes.
 local record Settled
   reply: Server.Reply
+  --- `reply` as [`wire.send`] takes it.
+  out: wire.Reply
   handed?: string | Stream.Reader
 end
 
@@ -1043,14 +1087,15 @@ end
 --- reply's Reader closed, and the server answers 500 in its place.
 local function settled(s: Serving, where: string, reply: Server.Reply?, method: string, accepts: string?): Settled?
   -- A handler is a Reply only by its declaration: it may return nothing.
-  local fine: true?
+  local out: wire.Reply?
   local trouble: Failure?
   if reply == nil then
-    fine, trouble = reply_trouble(reply)
+    local _, none = reply_trouble(reply)
+    trouble = none
   else
-    fine, trouble = Server.check(reply, method)
+    out, trouble = checked_reply(reply, method)
   end
-  if not fine or reply == nil then
+  if out == nil or reply == nil then
     drop_body(reply)
     report(s, "http: " .. where .. ": " .. tostring(trouble))
     return nil
@@ -1068,9 +1113,13 @@ local function settled(s: Serving, where: string, reply: Server.Reply?, method: 
       report(s, "http: " .. where .. ": compressing the reply: " .. tostring(result))
       return nil
     end
-    given = result
+    if result ~= given then
+      given = result
+      out = { status = given.status, headers = given.headers, body = given.body, length = given.length, method = method,
+        close = nil, version = nil, date = "", fields = nil, given = nil }
+    end
   end
-  return { reply = given, handed = handed }
+  return { reply = given, out = out, handed = handed }
 end
 
 --- [`Server.Request.peer_user`] of a request `conn` brought from `peer`.
@@ -1103,6 +1152,17 @@ local function send_reply(link: Link, reply: wire.Reply): wire.Sent
   return wire.send(link.conn, reply, link.span)
 end
 
+--- What the server answers in the handler's place where the request's
+--- body stands at `state` for `failure`; nil where its connection or
+--- stream is gone, and nothing is sent.
+local function body_refusal(state: wire.BodyState, failure: Failure): wire.Refusal?
+  if failure.kind == "timeout" then
+    return { status = 408, why = "the body came slower than body_ns or timeout_ns" }
+  end
+  if state == "failed" then return nil end
+  return { status = if state == "over" then 413 else 400 end, why = (tostring(failure):gsub("^http: ", "")) }
+end
+
 --- Serves the request `head` read from the connection's input: calls the
 --- handler and writes its reply, or the server's own. True where the
 --- connection stays open for the next request.
@@ -1132,7 +1192,7 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
     end
   end
   local body = wire.body(input, head, begun)
-  local limits_body = s.spec.body_limit ~= nil
+  local limits_body = s.spec.body_limit ~= nil and body.state == "open"
   local first_body: Stream.Reader = body
   if limits_body then
     local unread: Unread = { skip = nil }
@@ -1150,14 +1210,12 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   local ok, reply = xpcall(s.spec.handle, traced, request)
   -- A body that failed sets the reply, whatever the handler made of
   -- it: its raise, or its reply, followed from the failed read.
-  local state = body.state
-  if state == "over" or state == "bad" or state == "failed" then
+  local failure = body.failure
+  if failure ~= nil then
     if ok then drop_body(reply) end
-    if state ~= "failed" then
-      answer(s, conn, head, if state == "over" then 413 else 400 end, (body.failure:gsub("^http: ", "")))
-      linger(conn)
-    elseif body.failure == Poll.TIMEOUT then
-      answer(s, conn, head, 408, "the body came slower than body_ns or timeout_ns")
+    local refusal = body_refusal(body.state, failure)
+    if refusal ~= nil then
+      answer(s, conn, head, refusal.status, refusal.why)
       linger(conn)
     end
     return false
@@ -1226,17 +1284,16 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   -- A task killed while it sends (a slow client when the server stops
   -- past its grace) runs only its `<close>` locals: the Reader body is
   -- closed there, so what its close releases (an upload's files) goes.
-  local dropping: Defer? = nil
+  local dropping = NOTHING_TO_DROP
   if given.body ~= nil and not given.body is string then
     dropping = Defer.new(function()
       if not ended then drop_body(given) end
     end)
   end
   local _dropping <close> = dropping
-  local sending, sent = xpcall(send_reply, traced, link, {
-    status = given.status, headers = given.headers, body = given.body, length = given.length,
-    close = close, method = head.method, version = head.version, date = "",
-  })
+  local out = done.out
+  out.close, out.version = close, head.version
+  local sending, sent = xpcall(send_reply, traced, link, out)
   ended = true
   -- A watcher that is closing the Reader runs on to its end: its close
   -- (an SSE stream's on_close) may wait.
@@ -1284,10 +1341,20 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   return true
 end
 
+--- [`body_refusal`] of an HTTP/2 request's `body`, as a reply.
+local function h2_refused(body: h2_server.Body): h2_server.Reply?
+  local h2 = require("cosmic.http.h2_server")
+  local failure = body.failure
+  local refusal = if failure ~= nil then body_refusal(body.state, failure) else nil end
+  if refusal == nil then return nil end
+  return h2.own(refusal.status, refusal.why)
+end
+
 --- The reply to the HTTP/2 request `call` on `conn`: the handler's, or
 --- the server's own as an HTTP/1 request's would be; nil where the
 --- stream is gone and nothing is sent.
 local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2_server.Call): h2_server.Reply?
+  local h2 = require("cosmic.http.h2_server")
   local head = call.head
   local where = head.method .. " " .. head.target
   local unread: Unread = { skip = nil }
@@ -1299,36 +1366,30 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
   }
   local body = call.body
   local bytes = s.limits.body_bytes
-  if s.spec.body_limit ~= nil then
+  if s.spec.body_limit ~= nil and head.length ~= 0 then
     local chosen = chosen_limit(s, request)
-    if chosen == nil then return h2_server.own(500, "") end
+    if chosen == nil then return h2.own(500, "") end
     bytes = chosen
   end
-  if not body:limit(bytes) then return h2_server.own(413, (body.failure:gsub("^http: ", ""))) end
+  if not body:limit(bytes) then return h2_refused(body) end
   request.body = body
   local ok, reply = xpcall(s.spec.handle, traced, request)
-  local state = body.state
-  if state == "over" or state == "bad" or state == "failed" then
+  if body.failure ~= nil then
     if ok then drop_body(reply) end
-    if state ~= "failed" then
-      return h2_server.own(if state == "over" then 413 else 400 end, (body.failure:gsub("^http: ", "")))
-    elseif body.failure == Poll.TIMEOUT then
-      return h2_server.own(408, "the body came slower than body_ns or timeout_ns")
-    end
-    return nil
+    return h2_refused(body)
   end
   if not ok then
     report(s, "http: " .. where .. ": " .. tostring(reply))
-    return h2_server.own(500, "")
+    return h2.own(500, "")
   end
   local done = settled(s, where, reply, head.method, head.headers["accept-encoding"])
-  if done == nil then return h2_server.own(500, "") end
+  if done == nil then return h2.own(500, "") end
   local given = done.reply
   if given.upgrade ~= nil then
     -- HTTP/2 has no Upgrade (RFC 9113 section 8.6), and the server
     -- offers no extended CONNECT (RFC 8441) for a WebSocket.
     report(s, "http: " .. where .. ": an HTTP/2 request cannot be upgraded")
-    return h2_server.own(500, "")
+    return h2.own(500, "")
   end
   local handed = done.handed
   local watched: Stream.Reader? = nil
@@ -1339,8 +1400,9 @@ end
 
 --- Serves HTTP/2 on `conn`, `first` the bytes of it read already.
 local function serve_h2(s: Serving, conn: Net.Conn, first: string, peer: Net.Address?)
+  local h2 = require("cosmic.http.h2_server")
   conn:set_timeout(s.timeout_ns)
-  h2_server.serve(conn, conn, first, {
+  h2.serve(conn, conn, first, {
     handle = function(call: h2_server.Call): h2_server.Reply?
       return h2_reply(s, conn, peer, call)
     end,
@@ -1374,7 +1436,7 @@ end
 --- all of it, false once it holds a byte that differs, nil where the
 --- connection ended or failed first. Reads until it can say.
 local function prior_knowledge(input: wire.Input): boolean?
-  local preface = H2.PREFACE
+  local preface = wire.H2_PREFACE
   while true do
     local held = input.buf:sub(input.at)
     local n = math.min(#held, #preface)
@@ -1452,15 +1514,14 @@ local function serve_conn(s: Serving, conn: Net.Conn)
       end
     end
     timed.deadline = Clock.monotonic_ns() + s.head_ns
-    local read = wire.read_head(input, s.head_limits)
+    local head, refusal = wire.read_head(input, s.head_limits)
     timed.deadline = nil
-    local head = read.head
     if head == nil then
-      if read.status ~= 0 then
-        answer(s, conn, nil, read.status, read.why)
-        linger(conn)
-      elseif read.why == Poll.TIMEOUT then
+      if refusal.status == 408 then
         answer(s, conn, nil, 408, "the head took longer than head_ns")
+      elseif refusal.status ~= 0 then
+        answer(s, conn, nil, refusal.status, refusal.why)
+        linger(conn)
       end
       return
     end
@@ -1468,6 +1529,135 @@ local function serve_conn(s: Serving, conn: Net.Conn)
     timed.deadline = nil
     if not kept then return end
   end
+end
+
+--- Serves `spec`, checked, with `ends` in place of its own fields of those
+--- names, as [`Server.serve`] says.
+local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Failure)
+  local listeners = ends.listeners or {}
+  local limits = spec.limits or {}
+  local compress = spec.compress
+  local compress_from: integer? = nil
+  if compress is boolean then
+    if compress then compress_from = 1024 end
+  elseif compress ~= nil then
+    compress_from = compress.min_bytes or 1024
+  end
+  local held: wire.Limits = { head_bytes = limits.head_bytes or 64 * KIB, body_bytes = limits.body_bytes or 1024 * KIB,
+    line_bytes = limits.line_bytes or 8 * KIB, max_headers = limits.max_headers or 100 }
+  local s: Serving = {
+    spec = spec,
+    ends = ends,
+    limits = held,
+    head_limits = if spec.body_limit == nil then held else {
+      head_bytes = held.head_bytes, body_bytes = math.maxinteger, line_bytes = held.line_bytes,
+      max_headers = held.max_headers,
+    } end,
+    timeout_ns = spec.timeout_ns or Clock.seconds(30),
+    idle_ns = spec.idle_ns or Clock.seconds(5),
+    head_ns = spec.head_ns or Clock.seconds(30),
+    body_ns = spec.body_ns or Clock.seconds(30),
+    stopping = false,
+    compress_from = compress_from,
+    idle = {},
+    upgraded = {},
+    upgrades = 0,
+    max_upgrades = limits.upgrades or math.max((limits.connections or 256) // 2, 1),
+    wanted = false,
+    stops = {},
+    max_streams = limits.streams or 100,
+  }
+  -- What a request makes is garbage once it is answered, beside a program
+  -- that stays: the collector's generational mode frees the one without
+  -- walking the other. The program's own mode comes back as the server ends.
+  local mode = collectgarbage("generational")
+  local _collector <close> = Defer.new(function()
+    if mode == "incremental" then
+      collectgarbage("incremental")
+    else
+      collectgarbage("generational")
+    end
+  end)
+  local served, why = Net.serve{
+    listeners = listeners,
+    listening = spec.listening,
+    listen = spec.listen,
+    serve = function(conn: Net.Conn) serve_conn(s, conn) end,
+    limits = { connections = limits.connections or 256 },
+    tls = spec.tls,
+    clear = spec.clear,
+    timeout_ns = s.timeout_ns,
+    grace_ns = spec.grace_ns,
+    on_start = spec.on_start,
+    on_end = spec.on_end,
+    on_ready = ends.on_ready,
+    on_listen = spec.on_listen,
+    on_stop = function(server: Net.Server)
+      s.stopping = true
+      -- An HTTP/2 connection says GOAWAY, and ends once its streams do.
+      local stops: mut {function()} = {}
+      for _, stop in pairs(s.stops) do
+        stops[#stops + 1] = stop
+      end
+      for _, stop in ipairs(stops) do
+        stop()
+      end
+      local idle: mut {Net.Conn} = {}
+      for conn in pairs(s.idle) do
+        if s.stops[conn] == nil then idle[#idle + 1] = conn end
+      end
+      for _, conn in ipairs(idle) do
+        local _, _ = conn:close()
+      end
+      -- Each upgraded connection's protocol tells its peer it goes, in a
+      -- task of its own, so that one that waits holds back no other.
+      for _, handed in pairs(s.upgraded) do
+        handed.stopped = true
+        local going = handed.on_stop
+        if going ~= nil then
+          Poll.spawn(function()
+            local ok, raised = xpcall(going, traced)
+            if not ok then
+              report(s, "http: an upgraded connection's on_stop raised: " .. tostring(raised))
+            end
+          end)
+        end
+      end
+      local on_stop = spec.on_stop
+      if on_stop ~= nil then on_stop(server) end
+    end,
+    -- Full, with a client waiting: a connection idle between requests
+    -- makes room for it. A client reopens one closed while idle, and
+    -- sends again a request it had just sent there (RFC 9112 9.3.1).
+    on_full = function()
+      -- The one idle longest is the least likely to be sending a request.
+      local oldest: Net.Conn? = nil
+      local oldest_since = math.maxinteger
+      for conn, since in pairs(s.idle) do
+        if since < oldest_since then oldest, oldest_since = conn, since end
+      end
+      if oldest == nil then
+        s.wanted = true
+        -- An HTTP/2 connection busy with requests makes room once they
+        -- end: it is told GOAWAY now.
+        for _, stop in pairs(s.stops) do
+          stop()
+          break
+        end
+        return
+      end
+      s.idle[oldest] = nil
+      local stop = s.stops[oldest]
+      if stop ~= nil then
+        stop()
+      else
+        local _, _ = oldest:close()
+      end
+    end,
+    on_error = ends.on_error,
+  }
+  if not served then return nil, why end
+  return true
 end
 
 --- Serves HTTP/1.1 at each of `spec.listeners`, calling `spec.handle`
@@ -1582,140 +1772,14 @@ end
 --- [`cosmic.sqlite`] query, a long computation -- stalls every
 --- connection until it returns.
 function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
-  checked_spec(spec)
-  if Poll.in_task() then
-    error("http: serve runs a Poll.run of its own, and cannot be called in a task of another: to send it requests " ..
-        "from the same program, call serve outside any Poll.run and make them in a task that `spec.on_ready` spawns " ..
-        "(`Poll.spawn`), ending with `server:stop()`", 2)
-  end
-  local listeners = spec.listeners or {}
-  local limits = spec.limits or {}
-  local compress = spec.compress
-  local compress_from: integer? = nil
-  if compress is boolean then
-    if compress then compress_from = 1024 end
-  elseif compress ~= nil then
-    compress_from = compress.min_bytes or 1024
-  end
-  local held: wire.Limits = { head_bytes = limits.head_bytes or 64 * KIB, body_bytes = limits.body_bytes or 1024 * KIB,
-    line_bytes = limits.line_bytes or 8 * KIB, max_headers = limits.max_headers or 100 }
-  local s: Serving = {
-    spec = spec,
-    limits = held,
-    head_limits = if spec.body_limit == nil then held else {
-      head_bytes = held.head_bytes, body_bytes = math.maxinteger, line_bytes = held.line_bytes,
-      max_headers = held.max_headers,
-    } end,
-    timeout_ns = spec.timeout_ns or Clock.seconds(30),
-    idle_ns = spec.idle_ns or Clock.seconds(5),
-    head_ns = spec.head_ns or Clock.seconds(30),
-    body_ns = spec.body_ns or Clock.seconds(30),
-    stopping = false,
-    compress_from = compress_from,
-    idle = {},
-    upgraded = {},
-    upgrades = 0,
-    max_upgrades = limits.upgrades or math.max((limits.connections or 256) // 2, 1),
-    wanted = false,
-    stops = {},
-    max_streams = limits.streams or 100,
-  }
-  -- What a request makes is garbage once it is answered, beside a program
-  -- that stays: the collector's generational mode frees the one without
-  -- walking the other. The program's own mode comes back as the server ends.
-  local mode = collectgarbage("generational")
-  local _collector <close> = Defer.new(function()
-    if mode == "incremental" then
-      collectgarbage("incremental")
-    else
-      collectgarbage("generational")
-    end
-  end)
-  local served, why = Net.serve{
-    listeners = listeners,
-    listening = spec.listening,
-    listen = spec.listen,
-    serve = function(conn: Net.Conn) serve_conn(s, conn) end,
-    limits = { connections = limits.connections or 256 },
-    tls = spec.tls,
-    clear = spec.clear,
-    timeout_ns = s.timeout_ns,
-    grace_ns = spec.grace_ns,
-    on_start = spec.on_start,
-    on_end = spec.on_end,
-    on_ready = spec.on_ready,
-    on_listen = spec.on_listen,
-    on_stop = function(server: Net.Server)
-      s.stopping = true
-      -- An HTTP/2 connection says GOAWAY, and ends once its streams do.
-      local stops: mut {function()} = {}
-      for _, stop in pairs(s.stops) do
-        stops[#stops + 1] = stop
-      end
-      for _, stop in ipairs(stops) do
-        stop()
-      end
-      local idle: mut {Net.Conn} = {}
-      for conn in pairs(s.idle) do
-        if s.stops[conn] == nil then idle[#idle + 1] = conn end
-      end
-      for _, conn in ipairs(idle) do
-        local _, _ = conn:close()
-      end
-      -- Each upgraded connection's protocol tells its peer it goes, in a
-      -- task of its own, so that one that waits holds back no other.
-      for _, handed in pairs(s.upgraded) do
-        handed.stopped = true
-        local going = handed.on_stop
-        if going ~= nil then
-          Poll.spawn(function()
-            local ok, raised = xpcall(going, traced)
-            if not ok then
-              report(s, "http: an upgraded connection's on_stop raised: " .. tostring(raised))
-            end
-          end)
-        end
-      end
-      local on_stop = spec.on_stop
-      if on_stop ~= nil then on_stop(server) end
-    end,
-    -- Full, with a client waiting: a connection idle between requests
-    -- makes room for it. A client reopens one closed while idle, and
-    -- sends again a request it had just sent there (RFC 9112 9.3.1).
-    on_full = function()
-      -- The one idle longest is the least likely to be sending a request.
-      local oldest: Net.Conn? = nil
-      local oldest_since = math.maxinteger
-      for conn, since in pairs(s.idle) do
-        if since < oldest_since then oldest, oldest_since = conn, since end
-      end
-      if oldest == nil then
-        s.wanted = true
-        -- An HTTP/2 connection busy with requests makes room once they
-        -- end: it is told GOAWAY now.
-        for _, stop in pairs(s.stops) do
-          stop()
-          break
-        end
-        return
-      end
-      s.idle[oldest] = nil
-      local stop = s.stops[oldest]
-      if stop ~= nil then
-        stop()
-      else
-        local _, _ = oldest:close()
-      end
-    end,
-    on_error = spec.on_error,
-  }
-  if not served then return nil, why end
-  return true
+  checked_spec(spec, false)
+  return serve_with(spec, { listeners = spec.listeners, on_ready = spec.on_ready, on_error = spec.on_error })
 end
 
 --- Serves `spec` on the loopback, at a port the kernel chooses, while `fn` runs with the address it listens on, and
 --- stops when `fn` returns: for a test, or a program that answers requests of its own making. `spec`'s `listeners`,
---- [`on_ready`] and `on_error` are this call's own: ones `spec` gives are left out. What `fn` raises ends the
+--- [`on_ready`] and `on_error` are this call's own: a `spec` that gives one raises,
+--- as does a call in a task of a [`Poll.run`]. What `fn` raises ends the
 --- server at once, as a raise in [`on_ready`] does, and is raised again; a string raised has what had gone to
 --- `on_error` added, which is often its cause.
 ---
@@ -1726,18 +1790,13 @@ end
 ---       assert(got.body == "hi")
 ---     end))
 ---     assert(#said == 0)
---- @param spec the server, as [`Server.serve`] takes it
+--- @param spec the server, as [`Server.serve`] takes it but for those three fields
 --- @param fn what runs, in a task of the server's run, once it listens
 --- @return what the server passed to `on_error`, in order; nil and a failure where it could not serve
 function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Address)): ({string}) | (nil, Failure)
+  checked_spec(spec, true)
   local troubles: mut {string} = {}
-  -- TODO: copy `spec` whole, changing these three fields alone, once a record can be copied with a field changed: a
-  -- field ServeSpec gains is left out of this copy until it is added here.
-  local served, trouble = Server.serve({
-    handle = spec.handle, limits = spec.limits, body_limit = spec.body_limit, tls = spec.tls, clear = spec.clear,
-    timeout_ns = spec.timeout_ns, grace_ns = spec.grace_ns, idle_ns = spec.idle_ns, head_ns = spec.head_ns,
-    body_ns = spec.body_ns, compress = spec.compress, on_listen = spec.on_listen, on_start = spec.on_start,
-    on_end = spec.on_end, on_stop = spec.on_stop, listening = spec.listening,
+  local served, trouble = serve_with(spec, {
     listeners = { Net.tcp("127.0.0.1", 0) },
     on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)

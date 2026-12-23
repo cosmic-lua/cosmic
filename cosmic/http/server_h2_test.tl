@@ -5,9 +5,9 @@
 --- of ours sends.
 
 local Array = require("cosmic.array")
+local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
 local Hpack = require("cosmic.http.hpack")
 local Net = require("cosmic.net")
@@ -16,6 +16,7 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -114,6 +115,19 @@ local function test_a_body_past_the_limit_gets_413()
   assert(#said == 0, table.concat(said, "\n"))
 end
 
+--- A request with no body has nothing to limit, and `body_limit` is not asked for one.
+local function test_body_limit_is_asked_of_a_request_with_a_body_alone()
+  local said = with_client({ body_limit = function(_: Server.Request): integer?
+    error("no limit here")
+  end, handle = function(_: Server.Request): Server.Reply return { status = 200 } end }, function(client: H2.Client)
+    local bare <close> = get(client, "/")
+    assert(bare.status == 200, tostring(bare.status))
+    local bodied <close> = assert(client:request({ method = "POST", path = "/", authority = "a", body = "x" }))
+    assert(bodied.status == 500, tostring(bodied.status))
+  end)
+  assert(#said == 1 and said[1]:find("no limit here", 1, true) ~= nil, table.concat(said, "\n"))
+end
+
 local function test_a_handler_that_raises_gets_500_and_is_reported()
   local said = with_client({ handle = function(_: Server.Request): Server.Reply
     error("broken")
@@ -201,13 +215,8 @@ local function test_a_stream_that_lasts_as_long_as_its_client_ends_when_it_reset
   assert(#said == 0, table.concat(said, "\n"))
 end
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
 local function test_a_client_that_chooses_h2_by_alpn_is_served_http2_over_tls()
-  local pair: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local pair: Tls.Pair = TlsFixture.pair("a")
   local versions: mut {string} = {}
   local said = assert(Server.serving({
     tls = Tls.certs(Tls.static({ pair }), { alpn = { "h2", "http/1.1" } }),
@@ -217,14 +226,14 @@ local function test_a_client_that_chooses_h2_by_alpn_is_served_http2_over_tls()
       return { status = 200, body = "secure" }
     end,
   }, function(address: Net.Address)
-    local tls = assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), alpn = { "h2" } }))
+    local tls = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), alpn = { "h2" } }))
     local conn = assert(Net.connect(address, { tls = tls, server_name = "localhost", timeout_ns = TIMEOUT }))
     local client <close> = H2.client(conn, conn)
     local response <close> = get(client, "/")
     assert(response.status == 200)
     assert(body_of(response) == "secure")
     -- A client that offers HTTP/1.1 alone is served it.
-    local old = assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), alpn = { "http/1.1" } }))
+    local old = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), alpn = { "http/1.1" } }))
     local plain <close> = assert(Net.connect(address, { tls = old, server_name = "localhost", timeout_ns = TIMEOUT }))
     assert(plain:write("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))
     local text = assert(Stream.read_all(plain))
@@ -498,6 +507,34 @@ local function test_a_client_waiting_for_100_continue_is_told_to_send_once_the_b
   assert(#said == 0, table.concat(said, "\n"))
 end
 
+--- A body that stops coming, past one read's timeout_ns or the whole body's body_ns, gets 408 in place of the
+--- handler's reply, as over HTTP/1.1, and the handler's read fails as a timeout.
+local function test_a_body_that_stalls_gets_408()
+  local _time <close> = HeldClock.hold()
+  for _, bound in ipairs({ "body_ns", "timeout_ns" }) do
+    local why: Failure? = nil
+    local said = assert(Server.serving({
+      body_ns = if bound == "body_ns" then Clock.ms(200) else nil end,
+      timeout_ns = if bound == "timeout_ns" then Clock.ms(200) else nil end,
+      handle = function(req: Server.Request): Server.Reply
+        local _, trouble = Stream.read_all(req.body)
+        why = trouble
+        return { status = 200 }
+      end,
+    }, function(address: Net.Address)
+      local r = raw(address)
+      send(r, H2.HEADERS, H2.END_HEADERS, 1, request_block(r, "/"))
+      send(r, H2.DATA, 0, 1, "part")
+      local head = assert(until_frame(r, H2.HEADERS, 1), bound)
+      local status = assert(Hpack.decoder():decode(head.payload))[1]!
+      assert(status.name == ":status" and status.value == "408", bound .. ": " .. status.value)
+      local _, _ = r.conn:close()
+    end))
+    assert(#said == 0, table.concat(said, "\n"))
+    assert(assert(why, bound).kind == "timeout", bound .. ": " .. tostring(why))
+  end
+end
+
 local function test_an_idle_connection_gets_goaway_after_idle_ns()
   local said = assert(Server.serving({ idle_ns = Clock.ms(100), handle = function(_: Server.Request): Server.Reply
     return { status = 200 }
@@ -514,13 +551,13 @@ local function test_an_idle_connection_gets_goaway_after_idle_ns()
 end
 
 local function test_a_preface_sent_slowly_is_closed_after_idle_ns()
-  local pair: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local pair: Tls.Pair = TlsFixture.pair("a")
   local said = assert(Server.serving({
     idle_ns = Clock.ms(200), timeout_ns = Clock.ms(50),
     tls = Tls.certs(Tls.static({ pair }), { alpn = { "h2", "http/1.1" } }),
     handle = function(_: Server.Request): Server.Reply return { status = 200 } end,
   }, function(address: Net.Address)
-    local tls = assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), alpn = { "h2" } }))
+    local tls = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), alpn = { "h2" } }))
     local conn <close> = assert(Net.connect(address, { tls = tls, server_name = "localhost", timeout_ns = TIMEOUT }))
     local started = Clock.monotonic_ns()
     -- A byte of the preface at a time, each within the server's timeout_ns.
@@ -545,6 +582,7 @@ local function test_a_preface_sent_slowly_is_closed_after_idle_ns()
 end
 
 local function test_a_reply_the_client_gives_no_window_is_reset_after_timeout_ns_despite_traffic()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ timeout_ns = Clock.ms(300), handle = function(_: Server.Request): Server.Reply
     return { status = 200, body = ("x"):rep(1000) }
   end }, function(address: Net.Address)
@@ -585,6 +623,7 @@ end
 --- longer than one that takes none of it: the reply is reset, and the
 --- connection, which opens no more streams, ends.
 local function test_a_reply_the_client_takes_a_byte_at_a_time_is_reset_and_the_connection_ends()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ timeout_ns = Clock.ms(300), idle_ns = Clock.seconds(60),
     handle = function(_: Server.Request): Server.Reply
       return { status = 200, body = ("x"):rep(1000) }
@@ -609,6 +648,7 @@ end
 --- A slow client is no stalled one: a reply that takes longer than
 --- `timeout_ns` in all arrives whole where 64 KiB of it at a time do not.
 local function test_a_reply_taken_slowly_but_steadily_outlasts_timeout_ns()
+  local _time <close> = HeldClock.hold()
   local piece, pieces = 64 * 1024, 4
   local said = assert(Server.serving({ timeout_ns = Clock.ms(1500), handle = function(_: Server.Request): Server.Reply
     return { status = 200, body = ("x"):rep(piece * pieces) }
@@ -654,6 +694,7 @@ end
 --- the one bound: a byte of window for the piece at hand does not begin it
 --- again.
 local function test_a_reader_whose_pieces_are_taken_a_byte_at_a_time_is_reset()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ timeout_ns = Clock.ms(300), idle_ns = Clock.seconds(60),
     handle = function(_: Server.Request): Server.Reply
       return { status = 200, body = Stream.from_string(("x"):rep(1000), 1) }
@@ -673,6 +714,7 @@ end
 --- A reply that waits its turn behind another, the client taking its
 --- 64 KiB in each `timeout_ns`, is not held to a pace of its own.
 local function test_a_reply_waits_behind_another_longer_than_timeout_ns()
+  local _time <close> = HeldClock.hold()
   local size, credit = 256 * 1024, 64 * 1024
   local said = assert(Server.serving({ timeout_ns = Clock.ms(1500), handle = function(_: Server.Request): Server.Reply
     return { status = 200, body = ("x"):rep(size) }
@@ -701,6 +743,7 @@ end
 --- promptly: not after the stalled one was reset, nor as it is, nor once the
 --- client gave it up.
 local function test_a_stalled_reply_costs_a_prompt_one_nothing()
+  local _time <close> = HeldClock.hold()
   local frame = 16384
   for _, case in ipairs({
       { late = Clock.ms(1300), credit = Clock.ms(0), cancelled = false },
@@ -758,6 +801,7 @@ end
 --- A reply that waited for most of the bound, and was given a byte before
 --- its end, is reset with the rest though its body is being read then.
 local function test_a_byte_before_the_bound_saves_no_reply()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ timeout_ns = Clock.seconds(1), idle_ns = Clock.seconds(60),
     handle = function(_: Server.Request): Server.Reply
       local body: Pausing = { reads = 0, skip = nil }
@@ -781,6 +825,7 @@ end
 --- A reply that waits for others to go out, and then finds the window they
 --- took closed, is bounded as one that waited for it from the first.
 local function test_a_window_that_closes_as_a_reply_waits_its_turn_bounds_the_reply()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ timeout_ns = Clock.ms(300), idle_ns = Clock.ms(300),
     handle = function(_: Server.Request): Server.Reply
       return { status = 200, body = ("x"):rep(8 * 1024 * 1024) }

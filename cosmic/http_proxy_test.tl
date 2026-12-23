@@ -12,6 +12,7 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Tls = require("cosmic.tls")
 local Test = require("cosmic.test")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" }, { path = "testdata/tls", letters = "r" } } }
 
@@ -78,11 +79,10 @@ end
 --- A program that is no task uploads through an https proxy to an https
 --- origin that is slow to read: it waits, and the body goes whole. An
 --- answer that comes with the body unread is heard at once. The program
---- is a client of the default ([`cosmic.http`] through curl, or in Teal).
+--- is a client of the default.
 local function test_a_large_upload_outside_a_task_goes_through_an_https_proxy(tmp: string)
-  local fixtures = "testdata/tls/"
   local script = tmp .. "/post.tl"
-  assert(Fs.write(tmp .. "/ca.pem", (assert(Fs.read(fixtures .. "ca.pem")))))
+  assert(Fs.write(tmp .. "/ca.pem", TlsFixture.read("ca.pem")))
   assert(Fs.write(script, [[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -97,7 +97,7 @@ return function(argv: {string}): integer
   return 0
 end
 ]]))
-  local certs = Tls.certs(Tls.static({ { cert = assert(Fs.read(fixtures .. "a.pem")), key = assert(Fs.read(fixtures .. "a.key")) } }))
+  local certs = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
   local got_bytes, said, origin = 0, "", 0
   assert(Net.serve({
     listeners = { Net.tcp("127.0.0.1", 0) },
@@ -115,18 +115,18 @@ end
         local back = Poll.spawn(function()
           local _, _ = Stream.copy(far, conn)
         end)
-        local _, _ = Stream.copy(conn, far)
-        back:cancel()
+        local ended = Stream.copy(conn, far)
+        -- An origin that takes no more may have answered: what it said
+        -- goes on to its end.
+        if ended ~= nil then back:cancel() end
         local _, _ = back:join()
         return
       end
       if head:find("^POST /refused") ~= nil then
         assert(conn:write("HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n"))
         -- The body stays unread; the first of these connections is open
-        -- while the client hears the answer, and the second closes at once.
-        if head:find("^POST /refused%-open") ~= nil then
-          local _, _ = Clock.sleep(Clock.seconds(1))
-        end
+        -- while the client hears the answer, and the second closes soon.
+        local _, _ = Clock.sleep(if head:find("^POST /refused%-open") ~= nil then Clock.seconds(1) else Clock.ms(400) end)
         return
       end
       local _, _ = Clock.sleep(Clock.ms(500))

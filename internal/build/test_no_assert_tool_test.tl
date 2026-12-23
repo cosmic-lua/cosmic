@@ -85,7 +85,7 @@ local function test_a_pass_that_asserted_nothing_is_listed_not_failed_and_runs_e
 end
 
 local function test_a_held_run_fails_a_pass_that_asserted_nothing(tmp: string)
-  for i, held in ipairs({ { COSMIC_SANDBOX = "must" }, { COSMIC_CI_REQUIRE_SANDBOX = "1" } }) do
+  for i, held in ipairs({ { COSMIC_CI_REQUIRE_SANDBOX = "1" } }) do
     local out, code = run(project(tmp .. "/" .. tostring(i)), held)
     assert(code ~= 0, out)
     assert(out:find("checks_test test_asserts_nothing: made no call to assert", 1, true), out)

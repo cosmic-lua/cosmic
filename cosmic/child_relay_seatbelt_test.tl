@@ -29,6 +29,7 @@ local fixture = require("internal.build.child_policy_database_fixture")
 local type raw_process = require("internal.cosmic.process")
 local type Stream = require("cosmic.stream")
 local type TsStatus = require("cosmic.tailscale.node")
+local SyscallsFixture = require("internal.build.syscalls_fixture")
 
 --- [`Store.seal`] reads the rows of every module it carries through
 --- [`Store.databases()`] (the grant of o/cosmic.db), as the start's own
@@ -371,11 +372,7 @@ local function waiting(tmp: string): Child.Handle
   return handle
 end
 
---- Whether the process `pid` is gone: reaped, or never there.
-local function gone(pid: integer): boolean
-  local alive, _, errno = sys.kill(pid, 0)
-  return not alive and errno == sys.ESRCH
-end
+local gone = SyscallsFixture.gone
 
 --- The relay lives as long as its program: it is ended and reaped once the
 --- program is waited for, and one that dies ends the program at its next wait.
@@ -743,9 +740,9 @@ end
 --- not: else it would outlive its relay and reach a port another process
 --- may take.
 local function test_a_relayed_program_ends_with_its_killed_starter(tmp: string)
-  SeatbeltFixture.macos_only()
   local script, pid_file = tmp .. "/keep.tl", tmp .. "/pid"
   assert(Fs.write(script, KEEPER))
+  SeatbeltFixture.macos_only_script(script)
   local started = Test.cosmic({ "--standalone", script, sealed_client(tmp), pid_file },
     { env = Test.environment(), stdout = "null", stderr = "null", timeout_ns = Child.FOREVER })
   local starter = assert(Child.start(started.argv, started.options))
