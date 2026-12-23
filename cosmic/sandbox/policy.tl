@@ -1617,9 +1617,9 @@ end
 --- This process's mounts, but for those another hides, which show nothing:
 --- one is hidden by a mount made on it at its own point, and by one made
 --- at a directory above its point on the mount it lies on; and so is each
---- that lies on a hidden one, but for the mount that hides it. A mount
---- hides nothing that lies on another, wherever that is. Nil where /proc
---- cannot tell.
+--- that lies on a hidden one, but for the mount that hides it. Of
+--- the mounts that lie on another, wherever that is, it hides none. Nil
+--- where /proc cannot tell.
 local function mounts_of(): {Mount}?
   local text, _ = Fs.read("/proc/self/mountinfo")
   if text == nil then return nil end
@@ -1657,6 +1657,10 @@ local function mounts_of(): {Mount}?
     end
     return false
   end
+  local is_covered: mut {string:boolean} = {}
+  for _, mount in ipairs(all) do
+    is_covered[mount.id] = covered(mount)
+  end
   local out: mut {Mount} = {}
   for _, mount in ipairs(all) do
     local lying = on[mount.id]
@@ -1665,7 +1669,7 @@ local function mounts_of(): {Mount}?
     local at: Mount? = mount
     while at ~= nil and seen[at.id] == nil do
       seen[at.id] = true
-      if covered(at) then hidden = true end
+      if is_covered[at.id] == true then hidden = true end
       at = by_id[at.parent]
     end
     if not hidden then out[#out + 1] = mount end
