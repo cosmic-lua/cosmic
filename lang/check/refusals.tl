@@ -184,6 +184,31 @@ local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
     "read into a wrong value"
 end
 
+local function is_call(node: Ast.Node): boolean
+  return node.kind == "Call" or node.kind == "MethodCall"
+end
+
+--- The fix for the call `e` of `table.unpack` whose range may reach past the array ([`Calls.unpacked`]): the call with
+--- the range held inside. The array must be a place, and the range must run no code of the program.
+local function range_fix(ctx: Ctx, e: Ast.Call): string
+  local xs, from, to = e.args[1], e.args[2], e.args[3]
+  local why = "a key outside the array reads nil, so hold the range inside it: "
+  if xs == nil or from == nil then
+    return why .. "`table.unpack(xs)` gives every element"
+  end
+  local at = peel(xs)
+  local named = at.kind == "Name" or at.kind == "Field"
+  local list = if named then text_of(ctx, xs) else "xs" end
+  local first = peel(from)
+  local start = if first.kind == "Integer" and first.value >= 1 then text_of(ctx, from) else
+    "math.max(" .. text_of(ctx, from) .. ", 1)" end
+  local stop = if to ~= nil then ", math.min(" .. text_of(ctx, to) .. ", #" .. list .. ")" else "" end
+  local calls = Ast.any(from, is_call) or (to ~= nil and Ast.any(to, is_call))
+  return why .. "`table.unpack(" .. list .. ", " .. start .. stop .. ")`" ..
+    (if named then "" else ", with the array in a local `xs`" end) ..
+    (if calls then ", with what a function of the program answers taken to a local first" else "" end)
+end
+
 --- The fix for a value of type `t` that may be nil: test it, or take it with `!`, which raises at nil alone (a `false`
 --- passes).
 function Refusals.nil_fix(ctx: Ctx, node: Ast.Node, t: Type): string
@@ -191,11 +216,8 @@ function Refusals.nil_fix(ctx: Ctx, node: Ast.Node, t: Type): string
   if (e.kind == "Nil") then
     return "`nil` is always nil, so no test helps: write the value meant in its place"
   end
-  if e.kind == "Call" and ctx.ranged[e.id] == true and e.args[1] ~= nil then
-    local xs = text_of(ctx, e.args[1])
-    local last = if e.args[3] ~= nil then "math.min(" .. text_of(ctx, e.args[3]) .. ", #" .. xs .. ")" else "#" .. xs end
-    return "a key outside `" .. xs .. "` gives nil: start the range at a literal of 1 or more, or the index of a loop that " ..
-      "counts up from one, and end it inside the array, as `table.unpack(" .. xs .. ", 1, " .. last .. ")` does"
+  if e.kind == "Call" and ctx.ranged[e.id] == true then
+    return range_fix(ctx, e)
   end
   if (e.kind == "Call") or (e.kind == "MethodCall") then
     local call = subject(ctx, e)

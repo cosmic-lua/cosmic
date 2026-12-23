@@ -2205,6 +2205,10 @@ local function test_table_unpack_gives_the_element_type_only_where_its_range_is_
   gives("local function f(): {integer}, integer, integer\n  return xs, 0, 9\nend\ntakes(table.unpack(f()))\n", "nil_not_allowed")
   gives("local function f(): {integer}\n  return xs\nend\ntakes(table.unpack(f()))\n", "")
   gives("local function f(...: integer)\n  takes(table.unpack(xs, ...))\nend\nf(0)\n", "nil_not_allowed")
+  -- the fix is the call with the range held inside
+  Programs.says(head .. "takes(table.unpack(xs, k, k + 1))\n", "nil_not_allowed", "may be nil",
+    "`table.unpack(xs, math.max(k, 1), math.min(k + 1, #xs))`")
+  gives("takes(table.unpack(xs, math.max(k, 1), math.min(k + 1, #xs)))\n", "")
 end
 
 local function test_a_read_of_an_array_is_an_element_where_a_length_test_shows_it_is_there()
