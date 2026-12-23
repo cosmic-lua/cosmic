@@ -38,6 +38,16 @@
  * takes some two hundred bytes however short its markup. */
 #define ALLOWED_EVENTS ((uint64_t)1 << 16)
 
+/* How many declared attributes expat may walk: any number up to
+ * ALLOWED_STEPS, and past it AMPLIFICATION for each byte of text read. It
+ * walks all that a DTD declares for an element at each start tag of it, also
+ * those with no default value, which put nothing in an event. A step takes a
+ * few nanoseconds. */
+#define ALLOWED_STEPS ((uint64_t)64 << 20)
+
+/* How many counts of declared attributes a parser keeps, a power of two. */
+#define DECLARED_COUNTS 512
+
 /* What an attribute counts for beside its name and value: near what its
  * place in the event's table takes. */
 #define ATTRIBUTE_BYTES 32
@@ -96,9 +106,13 @@ struct parser {
   uint64_t line, column;
   bool too_long;
   /* What the names and attributes so far come to, in bytes, how many
-   * events came in all, and whether either passed its limit: see ALLOWED
-   * and ALLOWED_EVENTS. */
-  uint64_t named, events;
+   * events came in all, how many declared attributes expat walked, and
+   * whether any passed its limit: see ALLOWED, ALLOWED_EVENTS and
+   * ALLOWED_STEPS. */
+  uint64_t named, events, steps;
+  /* How many attributes the DTD declares, by a hash of their element's
+   * local name: elements that share a count are each taken for both. */
+  uint32_t declared[DECLARED_COUNTS];
   bool too_much;
   bool out_of_memory;
   /* `__close` came while a call was under way: the call releases the
@@ -186,13 +200,17 @@ static bool stopped (const struct parser *p) {
  * read allows. */
 static void count_repeats (struct parser *p, uint64_t bytes) {
   p->named += bytes;
-  if (p->named <= ALLOWED && p->events <= ALLOWED_EVENTS) return;
+  if (p->named <= ALLOWED && p->events <= ALLOWED_EVENTS &&
+      p->steps <= ALLOWED_STEPS) {
+    return;
+  }
   /* The text up to the end of the markup this event is of: a long tag's
    * own bytes count. */
   uint64_t read = (uint64_t)XML_GetCurrentByteIndex64(p->parser) +
                   XML_GetCurrentByteCount64(p->parser);
   if ((p->named > ALLOWED && p->named / AMPLIFICATION > read) ||
-      (p->events > ALLOWED_EVENTS && p->events > read)) {
+      (p->events > ALLOWED_EVENTS && p->events > read) ||
+      (p->steps > ALLOWED_STEPS && p->steps / AMPLIFICATION > read)) {
     p->too_much = true;
     XML_StopParser(p->parser, XML_FALSE);
   }
@@ -239,21 +257,47 @@ static void flush_text (struct parser *p) {
   p->len = 0;
 }
 
+/* The count of the attributes declared for the element `name`, spelled as
+ * a DTD does (`prefix:local`) or as an event is (`namespace}local`). */
+static uint32_t *declared_for (struct parser *p, const XML_Char *name) {
+  const XML_Char *brace = strrchr(name, '}');
+  if (brace != NULL) name = brace + 1;
+  const XML_Char *colon = strrchr(name, ':');
+  if (colon != NULL) name = colon + 1;
+  uint32_t hash = 2166136261u;
+  for (; *name != '\0'; name++) hash = (hash ^ (unsigned char)*name) * 16777619u;
+  return &p->declared[hash % DECLARED_COUNTS];
+}
+
+static void on_attribute_declared (void *data, const XML_Char *element,
+                                   const XML_Char *name, const XML_Char *type,
+                                   const XML_Char *value, int required) {
+  struct parser *p = data;
+  (void)name;
+  (void)type;
+  (void)value;
+  (void)required;
+  uint32_t *declared = declared_for(p, element);
+  if (*declared < UINT32_MAX) ++*declared;
+}
+
 static void on_start (void *data, const XML_Char *name,
                       const XML_Char **attributes) {
   struct parser *p = data;
   flush_text(p);
+  p->steps += *declared_for(p, name);
   struct event ev = {START, name, attributes, NULL, 0};
   deliver(p, &ev);
 }
 
-/* Expat copies a namespace's name for each element that declares it, also
- * where a DTD's default attribute does and no event tells of it. */
+/* Expat binds a namespace, and copies its name, for each element that
+ * declares it, also where a DTD's default attribute does and no event tells
+ * of it. */
 static void on_namespace (void *data, const XML_Char *prefix,
                           const XML_Char *uri) {
   struct parser *p = data;
   (void)prefix;
-  if (!stopped(p) && uri != NULL) count_repeats(p, strlen(uri));
+  if (!stopped(p) && uri != NULL) count_repeats(p, strlen(uri) + ATTRIBUTE_BYTES);
 }
 
 static void on_end (void *data, const XML_Char *name) {
@@ -340,6 +384,7 @@ static int xml_parser (lua_State *L) {
   if (eager) XML_SetReparseDeferralEnabled(p->parser, XML_FALSE);
   XML_SetElementHandler(p->parser, on_start, on_end);
   XML_SetStartNamespaceDeclHandler(p->parser, on_namespace);
+  XML_SetAttlistDeclHandler(p->parser, on_attribute_declared);
   XML_SetCharacterDataHandler(p->parser, on_text);
   XML_SetCommentHandler(p->parser, on_comment);
   XML_SetProcessingInstructionHandler(p->parser, on_instruction);
@@ -412,7 +457,7 @@ static int answer (lua_State *L, struct parser *p, bool parsed) {
       lua_pushliteral(L, "xml: out of memory");
     } else if (too_much) {
       lua_pushfstring(L, "xml: line %I, column %I: what entities, namespace "
-                      "names or default attributes repeat comes to too much "
+                      "names or declared attributes repeat comes to too much "
                       "for the text read", (lua_Integer)line,
                       (lua_Integer)column + 1);
     } else {
