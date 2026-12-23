@@ -181,7 +181,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   for _, warning in ipairs(report.warnings) do
     complain(warning)
   end
-  local output: string
+  local code: integer
   if parsed.set["--json"] == true then
     Json.array(report.files)
     Json.array(report.warnings)
@@ -190,7 +190,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       Json.array(file.unstamped_tables)
       Json.array(file.removed_set_aside)
     end
-    output = assert(Json.encode(report)) .. "\n" -- checked: not_assignable
+    code = bare.print_json(to.out, complain, report)
   else
     local lines: mut {string} = {}
     for _, file in ipairs(report.files) do
@@ -211,9 +211,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     if digest ~= nil then lines[#lines + 1] = "digest " .. digest end
     local fresh = report.fresh
     if fresh ~= nil then lines[#lines + 1] = "fresh " .. tostring(fresh) end
-    output = table.concat(lines, "\n") .. "\n"
+    code = bare.written(complain, to.out(table.concat(lines, "\n") .. "\n"))
   end
-  if not bare.delivered(complain, to.out(output)) then return bare.undone end
+  if code ~= bare.ok then return code end
   return if complete then bare.ok else bare.undone end
 end
 
