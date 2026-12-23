@@ -533,16 +533,24 @@ end
 
 --- A provider given in the options has https endpoints, as a discovered one has.
 local function test_a_given_provider_is_checked()
-  local function made(token: string, ending?: string): string
+  -- Made with `plain` over http, and every other endpoint over https.
+  local function made(plain: string, no_logout?: boolean): string
+    local function at(name: string): string
+      return (if name == plain then "http" else "https" end) .. "://id.example.com/" .. name
+    end
+    local ending: string? = at("end_session_endpoint")
+    if no_logout == true then ending = nil end
     local ok, why = pcall(Web.oidc, { issuer = ISSUER, client_id = CLIENT, redirect_uri = REDIRECT, provider = {
-      issuer = ISSUER, authorization_endpoint = ISSUER .. "/a", token_endpoint = token, jwks_uri = ISSUER .. "/k",
-      end_session_endpoint = ending } })
+      issuer = ISSUER, authorization_endpoint = at("authorization_endpoint"), token_endpoint = at("token_endpoint"),
+      jwks_uri = at("jwks_uri"), end_session_endpoint = ending } })
     return if ok then "" else tostring(why) end
   end
-  assert(made(ISSUER .. "/t") == "" and made(ISSUER .. "/t", ISSUER .. "/out") == "")
-  local why = made("http://id.example.com/t")
-  assert(why:find("token_endpoint and jwks_uri must be https", 1, true) ~= nil, why)
-  why = made(ISSUER .. "/t", "http://id.example.com/out")
+  assert(made("") == "" and made("", true) == "")
+  for _, name in ipairs({ "authorization_endpoint", "token_endpoint", "jwks_uri" }) do
+    local why = made(name)
+    assert(why:find("token_endpoint and jwks_uri must be https", 1, true) ~= nil, name .. ": " .. why)
+  end
+  local why = made("end_session_endpoint")
   assert(why:find("end_session_endpoint must be an https", 1, true) ~= nil, why)
 end
 
