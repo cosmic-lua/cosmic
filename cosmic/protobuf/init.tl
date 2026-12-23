@@ -292,6 +292,10 @@ function Protobuf.encode(fields: {Protobuf.Field}): (string) | (nil, Failure)
       writer:fixed64(number, value)
     elseif wire == FIXED32 then
       writer:fixed32(number, value)
+      -- A value past 32 bits is the one refusal the writer makes here: it ends the encode, so that no later field
+      -- decides why.
+      local past = writer:trouble()
+      if past ~= "" then return nil, Failure.new(past) end
     elseif wire == LEN then
       return nil, Failure.new(("protobuf: field %d: a length-delimited field holds bytes, not an integer"):format(number))
     else
