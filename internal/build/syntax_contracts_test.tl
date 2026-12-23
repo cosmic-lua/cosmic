@@ -365,6 +365,17 @@ local function test_an_exported_tuple_is_flagged_and_a_single_result_or_failure_
     "local record M end\nfunction M.all(): string...\n  return 'a', 'b'\nend\nreturn M",
     "local record M end\nfunction M.twice<T>(x: T): T, T\n  return x, x\nend\nreturn M",
   })
+  -- A value and an optional reason want the reason declared `string`, which is told once, and no record.
+  local reason = "a failure's reason is exactly a string"
+  for _, program in ipairs({
+      "local record M end\nfunction M.half(n: integer): (integer?, string?)\n  if n > 1 then return n, nil end\n  return nil, 'odd'\nend\nreturn M",
+      "local class M\n  function half(self): (integer?, string?)\n    return nil, 'odd'\n  end\nend\nreturn M",
+      "local record M\n  half: function(integer): (integer?, string?)\nend\nreturn M",
+  }) do
+    local said = problems_of(program)
+    assert(#said == 1 and tostring(said[1]):find(reason, 1, true) ~= nil, table.concat(said, "\n"))
+  end
+  breaches("M.f: " .. tuple, { "local record M end\nfunction M.f(): (integer?, integer?)\n  return nil, 1\nend\nreturn M" })
   breaches("M.R.pair: " .. tuple, {
     "local record M\n  record R\n    n: integer\n    pair: function(R): integer, integer\n  end\nend\nreturn M",
   })

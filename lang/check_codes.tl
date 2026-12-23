@@ -512,7 +512,8 @@ Codes.catalog = {
       "argument of `assert` is held to the same for an optional that may hold a boolean (`boolean?`, an optional union " ..
       "with `boolean` in it, an optional of a type parameter): `assert` raises for " ..
       "false as for nil, so one meant to say the value is there raises where it is there and false",
-    fix = "write the test: `s ~= \"\"` for a string, `n ~= 0` for a number, `x ~= nil` or `x == true` for the rest; " ..
+    fix = "write the test: `s ~= \"\"` for a string, `x ~= nil` or `x == true` for an optional; a number is always true, 0 " ..
+      "too, so remove the condition, or declare the number `number?` where it may be nil and write `n ~= nil`; " ..
       "in an `assert`, `assert(x ~= nil)` says the value is there and `assert(x == true)` that it is true, and either " ..
       "leaves `x` not nil after it; `must(x)` takes the value of an optional of a type parameter, raising at nil alone",
   },

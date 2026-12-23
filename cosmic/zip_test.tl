@@ -903,6 +903,23 @@ local function test_a_dos_date_no_calendar_has_is_clamped()
   assert(mtime_of(2107, 12, 31, 23, 59, 58) == 4354819198)
 end
 
+--- Entries of one archive, the days going back and forth, each keep their own.
+local function test_mtimes_of_several_days_do_not_mix()
+  local day = 1709164800 -- 2024-02-29 00:00:00
+  local times = { day, day + 86398, day + 86400, day - 2, day + 3600 * 13 + 60 * 14 + 16, day + 366 * 86400, 0, day }
+  local out = Stream.collect()
+  local w = Zip.writer(out)
+  for i, mtime in ipairs(times) do
+    assert(w:add_file(tostring(i), "x", { mtime = mtime }))
+  end
+  assert(w:close())
+  local held = entries_of(assert(Zip.open_string(out:result())))
+  for i, mtime in ipairs(times) do
+    local got = by_path(held, tostring(i)).mtime
+    assert(got == math.max(mtime, 315532800), tostring(i) .. ": " .. tostring(got))
+  end
+end
+
 local function test_an_mtime_survives_the_dos_round_trip_to_two_seconds()
   local c = Stream.collect()
   local w = Zip.writer(c)

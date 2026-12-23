@@ -408,8 +408,10 @@ end
 --- What `git.add` or `git.commit` did, for a snippet of `context`, in the agent's own process: the snippet's policy
 --- holds the repository to read alone (cosmic.agent.policy), so that no hook or filter is written there, and the
 --- agent writes for it what cosmic.git writes, running no git program. Refused where the policy does not let the
---- snippet write the working directory (--sandbox read).
-local function served_git(context: Tools.Context, name: string, given: {string: Json.Value}): (Json.Value) | (nil, Failure)
+--- snippet write the working directory (--sandbox read). An add ends with the snippet's time, `budget`, with nothing
+--- staged: what it reads of the worktree (attributes, the files) is the snippet's to choose.
+local function served_git(context: Tools.Context, name: string, given: {string: Json.Value}, budget: Worker.Budget):
+    (Json.Value) | (nil, Failure)
   local read_only = read_alone(context, name)
   if read_only ~= nil then return nil, read_only end
   local repo, open_why = Git.open(context.cwd)
@@ -422,7 +424,7 @@ local function served_git(context: Tools.Context, name: string, given: {string: 
       if not (path is string) then return nil, Failure.new("git.add: a path is no string") end
       paths[#paths + 1] = path
     end
-    local added, why = repo:add(paths)
+    local added, why = repo:add(paths, { timeout_ns = budget.left() })
     if added == nil then return nil, why end
     return true
   end
@@ -489,7 +491,9 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
       return rows
     end
     if name == "cosmic" then return ran_cosmic(context, given, budget) end
-    if name == "git.add" or name == "git.commit" then return served_git(context, name, given) end
+    if name == "git.add" or name == "git.commit" then
+      return served_git(context, name, given, budget)
+    end
     if name == "git.push" or name == "github.pr" then return served_github(context, name, given) end
     if name ~= "mcp.servers" and name ~= "mcp.tools" and name ~= "mcp.call" then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..

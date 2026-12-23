@@ -1623,11 +1623,11 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
   local fresh = hashes()
   -- As a tool names the code by what it carries ([`internal.build.work`]'s `links_finder`), so a boot's rows stand for it.
   local carried = assert(CodeHash.identity({ names = { "internal.build.c_tokens", "internal.build.link_files" },
-    source = function(name: string): string?, string
+    hash = CodeHash.of(function(name: string): string?, string
       local path = name:gsub("%.", "/")
       local source = assert(Fs.read(root .. "/" .. path .. ".tl"))
       return source, ""
-    end }))
+    end) }))
   assert(fresh[3] == carried, "a boot names the code that finds links otherwise than a tool that carries it")
   -- Staged and not parsed, as a boot finds links: an edit to link_files names the whole tree, so an edit to what it
   -- requires before any parse moves the name again.

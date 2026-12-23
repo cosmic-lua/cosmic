@@ -1468,6 +1468,16 @@ local function asserted_boolean(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, t: Ty
   report(ctx, "condition_type", first, subject(ctx, first) .. " is " .. tq(ctx, t) .. why, fix, { show(ctx, t) }, nil, rewrite)
 end
 
+--- The view `t`, an array or a map, as the `mut` collection of the same type; `t` itself where it is `mut` or no collection.
+local function made_mut(store: Types.Store, t: Type): Type
+  if t.tag == "array" and not t.mut then
+    return store:array(t.element, true)
+  elseif t.tag == "map" and not t.mut then
+    return store:map(t.key, t.value, true)
+  end
+  return t
+end
+
 local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: {Type}, args: {Ast.Exp}, recv: Type?,
                                expected: Type?, key?: string): {Alt}
   local off = if recv ~= nil then 1 else 0 end
@@ -1496,6 +1506,8 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
   -- Set when two candidates each reach `bound_unmet` with a different message: the order of the overloads does not say
   -- which the call meant, so none is named.
   local ambiguous = false
+  -- The argument that alone keeps a candidate from being taken because it is a view where a `mut` collection is wanted.
+  local view: integer? = nil
   for _, declared in ipairs(offered) do
     if (declared.tag == "fn") then
       -- The number of arguments does not depend on the type parameters, so a candidate that takes another is not solved.
@@ -1642,6 +1654,18 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
         end
         return c.rets
       end
+      for i = 1, count do
+        local t, want = known[i], parameter_at(declared, off, i)
+        if view == nil and wrong_count == nil and t ~= nil and want ~= nil and (want.tag == "array" or want.tag == "map") and want.mut then
+          local writable = made_mut(ctx.store, t)
+          if writable ~= t then
+            known[i] = writable
+            local again = evaluate()
+            known[i] = t
+            if again == "" then view = i end
+          end
+        end
+      end
       reasons[#reasons + 1] = overload_line(ctx, declared, failure)
       counted[#counted + 1] = wrong_count == nil
     end
@@ -1700,10 +1724,16 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
     report(ctx, "bound_unmet", node, unmet.message, unmet.fix, unmet.shown)
     return unknown_lists(ctx)
   end
+  local fix = (Calls.fixes[callee] or "pass arguments one overload accepts, in its order") .. ": " ..
+    Calls.nearest_reasons(reasons, counted, callee)
+  local held = if view ~= nil then known[view] else nil end
+  local given = if view ~= nil then args[view] else nil end
+  if view ~= nil and held ~= nil and given ~= nil then
+    fix = Naming.declare_mut(ctx, given, show(ctx, made_mut(ctx.store, held))) .. ", or pass a collection made `mut`: argument " ..
+      tostring(view) .. " is a view, which " .. quoted(callee) .. " may change"
+  end
   report(ctx, "overload_none", node, "no overload of " .. quoted(callee) .. " takes the arguments (" ..
-      table.concat(shown, ", ") .. ")",
-    (Calls.fixes[callee] or "pass arguments one overload accepts, in its order") .. ": " ..
-      Calls.nearest_reasons(reasons, counted, callee),
+      table.concat(shown, ", ") .. ")", fix,
     { first or "" })
   return unknown_lists(ctx)
 end

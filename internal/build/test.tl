@@ -624,13 +624,14 @@ local function in_sandbox(effective: test_inputs.Effective, path: string): boole
   return false
 end
 
---- What the failure `message` of a sandboxed test gains for a file of the
+--- What the failure `message` of a sandboxed test gains for a refusal its module's
+--- policy may lift ([`test_report.refusal_hint`]), and for a file of the
 --- tree it says was not found: where the file is in the tree and the
 --- sandbox lacks it, because the module did not declare it, the grant to
 --- declare (one line each, led by a newline). A run that is not sandboxed
 --- finds the file, and a path that is not in the tree is the test's own to
 --- report.
-local function tree_note(rec: Recording, job: Job, message: string): string
+local function grant_note(rec: Recording, job: Job, message: string): string
   local effective = rec.effective[job.m.path]
   if not rec.sandbox or effective == nil then return "" end
   local lines: mut {string} = {}
@@ -662,6 +663,8 @@ local function tree_note(rec: Recording, job: Job, message: string): string
       lines[#lines + 1] = "\n  " .. test_report.run_hint(path, in_sandbox(effective, path))
     end
   end
+  local refused = test_report.refusal_hint(message, next(effective.network) ~= nil, effective.setid == true)
+  if refused ~= "" then lines[#lines + 1] = "\n  " .. refused end
   return table.concat(lines)
 end
 
@@ -892,7 +895,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   test_key.keep(rec, job, judged, elapsed)
   job.passed = passed
   if not passed then
-    message = message .. tree_note(rec, job, message)
+    message = message .. grant_note(rec, job, message)
     local scratch = job.scratch
     if scratch ~= nil then
       message = message .. "\n  its directory is kept: " .. scratch .. "/real"

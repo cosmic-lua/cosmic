@@ -2,7 +2,6 @@
 --- and counts; no job, verdict, database or cache is handed to this module.
 --- The runner decides outcomes and exit codes independently of these strings.
 
-local Errors = require("cosmic.errors")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
@@ -377,8 +376,7 @@ local function unloaded(failures: {test_report.Failure}): {test_report.Failure}
   return out
 end
 
---- Each failure with the hint its message earns ([`Errors.hint`]), its
---- rerun selector and the tail of what it printed.
+--- Each failure with its rerun selector and the tail of what it printed.
 --- A failure's line is `test: FAIL  <module> <name>: <message>`, the shape CI reads, or `<module>: <message>` for a
 --- module that failed to load (CI reads the `test: FAIL` alone).
 function test_report.failures(given: {test_report.Failure}, prefix: string): {string}
@@ -391,20 +389,7 @@ function test_report.failures(given: {test_report.Failure}, prefix: string): {st
   end)
   local lines: mut {string} = {}
   for _, failure in ipairs(failures) do
-    -- The hint goes straight under the failure's own line, ahead of
-    -- what the runner appended to the message (where its directory is
-    -- kept).
-    local newline = failure.message:find("\n", 1, true)
-    local head = if newline == nil then failure.message else failure.message:sub(1, newline - 1) end
-    local rest = if newline == nil then "" else failure.message:sub(newline + 1) end
-    lines[#lines + 1] = "test: FAIL  " .. head
-    local hint = Errors.hint(failure.message)
-    if hint ~= nil then
-      lines[#lines + 1] = "  hint: " .. hint
-    end
-    if rest ~= "" then
-      lines[#lines + 1] = rest
-    end
+    lines[#lines + 1] = "test: FAIL  " .. failure.message
     local rerun = failure.rerun
     if rerun ~= nil then
       lines[#lines + 1] = "  rerun: " .. prefix .. "cosmic test " ..
@@ -494,6 +479,24 @@ function test_report.unstarted_relative_paths(message: string): {string}
     end
   end
   return found
+end
+
+--- What a failure of a sandboxed test says where its `message` tells of a refusal (EPERM): what the filter of its worker
+--- refuses for want of a declaration, a socket where the module declares no `loopback` address and a setuid or setgid bit
+--- where it declares no `setid`. "" where it declares both, or the message tells of no refusal. The message does not say
+--- what was refused, so each is told with what needs it.
+function test_report.refusal_hint(message: string, loopback: boolean, setid: boolean): string
+  if message:find(sys.errno_message(sys.EPERM), 1, true) == nil then return "" end
+  local needs: mut {string} = {}
+  if not loopback then
+    needs[#needs + 1] = "an inet socket, or a unix socket at a path, loopback = { \"127.0.0.1\" }"
+  end
+  if not setid then
+    needs[#needs + 1] = "a file's setuid or setgid bit, grants = { { calls = \"setid\" } }"
+  end
+  if #needs == 0 then return "" end
+  return "this test's sandbox refuses what its module's Test.policy does not declare: for " ..
+    table.concat(needs, "; for ") .. " (see cosmic docs cosmic.test)"
 end
 
 --- What a failure says of `path`, a file of the tree a test started that its sandbox does not let it run: the
