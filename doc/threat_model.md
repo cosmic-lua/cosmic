@@ -108,9 +108,11 @@ parts of a policy that a running process can take on. `cosmic run` and
   before 2026-12-23, cannot start a sandbox there.
 - **a handed pipe gives both its ends.** a program that runs as the user
   who made a pipe can open the pipe's other end through
-  `/proc/self/fd/N`, and so read what others write to it or write to its
-  readers. Landlock governs no pipe without a name. hand a program a
-  pipe that no other process shares.
+  `/proc/self/fd/N`: Landlock governs no pipe without a name. `cosmic
+  sandbox` and [`HeldRun.run`] give the program pipes of its own for its
+  standard streams, and copy between them and the caller's. a caller of
+  [`Child.start`], and one that names a pipe in `fds` or `--fd`, hands
+  over a pipe that no other process shares.
 - **abstract socket names are shared.** a program with no network
   namespace may bind a free one before a host service does.
 - **an older kernel holds less.** below Landlock ABI 10 the seccomp
@@ -267,6 +269,7 @@ stand. a change to the sandbox asks for a macOS run before it lands
 [`doc/contributing.md`]: contributing.md
 [`doc/crypto.md`]: crypto.md
 [`doc/design.md`]: design.md
+[`HeldRun.run`]: ../cosmic/sandbox/held_run.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
 [`internal/cosmic/relay_server.tl`]: ../internal/cosmic/relay_server.tl

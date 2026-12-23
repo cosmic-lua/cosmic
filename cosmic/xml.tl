@@ -53,6 +53,7 @@
 --- call (out of memory), or closing it: `feed` and `finish` raise on a
 --- finished parser, and on one in a call already (from a finalizer
 --- that runs during it).
+--- @computes
 
 -- The raw module behind the parser lives under the reserved
 -- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
@@ -62,7 +63,7 @@ local type raw_xml = require("internal.cosmic.xml")
 local raw = require("internal.cosmic.xml")
 local Failure = require("cosmic.failure")
 
-local Stream = require("cosmic.stream")
+local type Stream = require("cosmic.stream")
 
 local record Xml
   --- What an event is:
@@ -624,6 +625,24 @@ function Xml.writer(target: Stream.Writer): Xml.DocumentWriter
   return made
 end
 
+--- What [`Xml.write`] writes to: the pieces, held in memory.
+local class Collected is Stream.Writer
+  parts: mut {string}
+
+  function write(self, data: string): (true) | (nil, Failure)
+    self.parts[#self.parts + 1] = data
+    return true
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
 --- `events`, such as a parser's `feed` returns, written as an XML document
 --- in UTF-8, which a parser reads back to the same events: an element with
 --- nothing in it as `<name/>`, its attributes sorted by name. A name in
@@ -643,13 +662,13 @@ end
 --- `?>`; or a string that is not UTF-8 or holds a character XML cannot
 --- carry, even as a reference.
 function Xml.write(events: {Xml.Event}): (string) | (nil, Failure)
-  local collected = Stream.collect()
+  local collected: Collected = { parts = {} }
   local w = Xml.writer(collected)
   local ok, why = w:write(events)
   if not ok then return nil, why end
   local closed, close_why = w:close()
   if not closed then return nil, close_why end
-  return collected:result()
+  return table.concat(collected.parts)
 end
 
 return Xml
