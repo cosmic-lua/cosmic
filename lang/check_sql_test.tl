@@ -43,6 +43,7 @@ local record Sqlite
   memory: function(?MemoryOptions): Handle
   hold: function(Handle, Schema): Handle
 end
+Sqlite.schema, Sqlite.open, Sqlite.memory, Sqlite.hold = error()
 return Sqlite
 ]]
 

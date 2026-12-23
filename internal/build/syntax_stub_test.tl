@@ -87,6 +87,8 @@ local function test_a_module_returning_its_record_keeps_only_what_its_type_names
     "  return Json.encode(h) and helper() or 0",
     "end",
     "M.g = 1",
+    "M.h, M.i = function(): never error(LIMIT) end, LIMIT",
+    "LIMITS.j = 1",
     "return M")))
   local want = {
     "",
@@ -103,6 +105,9 @@ local function test_a_module_returning_its_record_keeps_only_what_its_type_names
     "function M.f(h: Helper): integer",
     "",
     "end",
+    -- that a field is given is kept, and not what it is given
+    "M.g = error()",
+    "M.h, M.i = error()",
     "",
     "return M",
   }
