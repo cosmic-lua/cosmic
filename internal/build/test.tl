@@ -3362,7 +3362,7 @@ local function say_timings(ctx: Run): string
     end
   end
   if #lines > 0 then
-    local _, _ = Fs.put(Fs.stdout, table.concat(lines, "\n") .. "\n")
+    local _, _ = logger.out(table.concat(lines, "\n") .. "\n")
   end
   local handle = ctx.handle
   -- A child `--against` times keeps no round: the compare keeps its own.
@@ -3484,7 +3484,7 @@ end
 
 --- Prints the tests [`select_tests`] chose on stdout, each as the selector that runs it, and returns the exit code: 0,
 --- [`exit_status.uncompiled`] where a file the run is judged by ([`Run.judged_by`]) did not compile, whose tests the
---- list lacks, or 5 where stdout cannot be written.
+--- list lacks.
 local function list_tests(ctx: Run): integer
   local _, _ = work.close(assert(ctx.handle))
   local modules, selected_tests = assert(ctx.selected_modules), assert(ctx.selected_tests)
@@ -3494,11 +3494,7 @@ local function list_tests(ctx: Run): integer
       lines[#lines + 1] = m.file .. ":" .. name .. "\n"
     end
   end
-  local wrote, why = Fs.put(Fs.stdout, table.concat(lines))
-  if not wrote then
-    log:complain("test: --list: " .. tostring(why))
-    return 5
-  end
+  local _, _ = logger.out(table.concat(lines))
   local refused = TestSelection.refusals_of(assert(ctx.result).refused, assert(ctx.judged_by))
   for _, line in ipairs(refused) do
     log:complain(line)

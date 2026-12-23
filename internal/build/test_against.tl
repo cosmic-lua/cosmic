@@ -330,7 +330,7 @@ local function report(ask: test_against.Ask, copy: Copy, old: Side, new: Side, r
   for _, name in ipairs(names) do
     width = math.max(width, #shown(copy, name))
   end
-  if not ask.json then print(Bench.compared_header(rounds, width)) end
+  if not ask.json then local _, _ = logger.out(Bench.compared_header(rounds, width) .. "\n") end
   for _, name in ipairs(names) do
     local old_samples, new_samples = old.samples[name], new.samples[name]
     local want = #assert(new_samples)
@@ -342,8 +342,8 @@ local function report(ask: test_against.Ask, copy: Copy, old: Side, new: Side, r
     local compared = Bench.compare(
       Bench.timing(label, old.sizes[name] or 1, old_samples, old.bytes[name]),
       Bench.timing(label, new.sizes[name] or 1, assert(new_samples), new.bytes[name]))
-    print(if ask.json then Bench.compared_record(compared, old.binary, new.binary)
-      else Bench.compared_line(compared, width) end)
+    local _, _ = logger.out((if ask.json then Bench.compared_record(compared, old.binary, new.binary)
+      else Bench.compared_line(compared, width) end) .. "\n")
   end
 end
 
