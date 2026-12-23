@@ -40,6 +40,11 @@ drop_tokens() {
   done
 }
 
+refuse() {
+  echo "agent-eval.sh: $1" >&2
+  exit 2
+}
+
 # The most one run may spend, in dollars.
 RUN_USD=0.25
 
@@ -128,13 +133,18 @@ gather)
 tree-prepare)
   allow_namespaces
   # Refused here, and not after an hour of building.
-  awk "BEGIN { exit !($(printf %s "$EVAL_USD" | grep -xE '[0-9]+(\.[0-9]+)?') >= $RUN_USD) }"
-  printf %s "$EVAL_REPS" | grep -qxE '[1-9][0-9]*'
+  case $EVAL_USD in
+  *[!0-9.]* | "" | .* | *. | *.*.*) refuse "usd is dollars, such as 0.5" ;;
+  esac
+  awk "BEGIN { exit !($EVAL_USD >= $RUN_USD) }" || refuse "usd is less than the $RUN_USD that one run may spend"
+  case $EVAL_REPS in
+  *[!0-9]* | "" | 0*) refuse "reps is a whole number above 0" ;;
+  esac
   for commit in "$EVAL_OLD" "$EVAL_NEW"; do
     # A model is asked in what these commits hold, so they are main's.
-    git merge-base --is-ancestor "$commit" HEAD
+    git merge-base --is-ancestor "$commit" HEAD || refuse "not a commit of main: $commit"
     # Before #6287 an agent counted a long prompt at a fifth of its price, and passed its limit.
-    git merge-base --is-ancestor d4ae3077 "$commit"
+    git merge-base --is-ancestor d4ae3077 "$commit" || refuse "older than #6287, which holds a run to its limit: $commit"
   done
   # 1 is a task that is unfit, which no arm runs, and a crash's too: the round prepares what is missing.
   tree --prepare || [ $? -eq 1 ]
