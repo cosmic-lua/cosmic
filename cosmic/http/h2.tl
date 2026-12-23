@@ -602,7 +602,9 @@ local class ResponseReader is Stream.Reader
   skip?: function(ResponseReader, n: integer): (true) | (nil, Failure)
 
   --- The next chunk of the body, as [`Stream.Reader`] reads it,
-  --- waiting for the server to send it; `false` at the body's end. A
+  --- waiting for the server to send it; `false` at the body's end, of a
+  --- 2xx once the request's body has gone too, or the server has asked
+  --- for no more of it. A
   --- cancelled wait leaves the response usable; one that fails by
   --- [`Request.low_speed_bytes`] ends it.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
@@ -627,7 +629,12 @@ local class ResponseReader is Stream.Reader
       end
       local failure = x.failure
       if failure ~= nil then return nil, failure end
-      if x.ended then return false end
+      if x.ended and (x.released or x.status // 100 ~= 2) then
+        local lost = self.client.failed
+        -- What the server took to answer 2xx is not known.
+        if lost ~= nil and x.status // 100 == 2 and not x.sent_end then return nil, lost end
+        return false
+      end
       local ok, why = Steps.await(self.client, x)
       if not ok then return nil, why end
     end
@@ -1309,7 +1316,10 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       x.meter:given()
       if chunk == nil then
         x.sender = nil
-        Steps.reset(c, x, H2.CANCEL, Failure.within(why, "h2: the request's body"))
+        -- A failure of the request after the whole response too.
+        local failure = Failure.within(why, "h2: the request's body")
+        if x.failure == nil then x.failure = failure end
+        Steps.reset(c, x, H2.CANCEL, failure)
         stop()
         return
       end

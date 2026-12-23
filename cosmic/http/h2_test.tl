@@ -353,6 +353,76 @@ local function test_a_body_waits_for_the_servers_window()
   end)
 end
 
+--- A Reader that waits until `opened`, then gives "late" and ends, or fails with `fails`.
+local class Gated is Stream.Reader
+  opened: function(): boolean
+  fails?: string
+  mut given: boolean
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    if self.given then return false end
+    while not self.opened() do
+      local slept, why = Clock.sleep(Clock.ms(5))
+      if not slept then return nil, why end
+    end
+    self.given = true
+    local fails = self.fails
+    if fails ~= nil then return nil, Failure.new(fails) end
+    return "late"
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A response's end waits for the request's body where it is a 2xx, which says the server took the body; where the body
+--- fails after it, or the connection ends, so does the read. A server that asks for no more ends the wait, and any other
+--- status needs no more of it.
+local function test_the_end_of_a_2xx_waits_for_the_requests_body()
+  local record Case
+    status: string
+    --- What the server does once it has sent the whole response.
+    after: string
+    fails?: string
+    said: string
+  end
+  local cases: {Case} = {
+    { status = "200", after = "reads", said = "false" },
+    { status = "200", after = "resets", said = "false" },
+    { status = "200", after = "closes", said = "h2: " },
+    { status = "200", after = "nothing", fails = "the disk went away", said = "the disk went away" },
+    { status = "404", after = "nothing", said = "false" },
+  }
+  for i, case in ipairs(cases) do
+    local open = false
+    exchange(function(conn: Net.Conn)
+      local p = handshake(conn)
+      local _, f = read_request(p)
+      respond(p, f.stream, { { ":status", case.status } }, true)
+      if case.after == "reads" then
+        open = true
+        assert(read_body(p, f.stream, function(_: integer) end) == "late")
+      elseif case.after == "resets" then
+        send(p, H2.RST_STREAM, 0, f.stream, string.pack(">I4", H2.NO_ERROR))
+      elseif case.after == "closes" then
+        return
+      end
+      open = open or case.fails ~= nil
+      -- The client takes back what it will not send.
+      if case.after == "nothing" then next_of(p, H2.RST_STREAM) end
+      next_of(p, H2.GOAWAY)
+    end, function(client: H2.Client)
+      local body: Gated = { opened = function(): boolean return open end, fails = case.fails, given = false, skip = nil }
+      local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
+      local got, why = response:read()
+      local said = if got == nil then tostring(why) else tostring(got) end
+      assert(said:find(case.said, 1, true) ~= nil, tostring(i) .. ": " .. said)
+      assert(body.given == (case.after == "reads" or case.fails ~= nil), tostring(i))
+    end)
+  end
+end
+
 --- A megabyte each way, in frames of the largest size the server allows.
 local function test_large_bodies_each_way()
   local up = ("u"):rep(1024 * 1024 + 7)

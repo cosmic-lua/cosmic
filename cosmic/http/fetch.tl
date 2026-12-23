@@ -25,6 +25,7 @@ local Proxy = require("cosmic.http.proxy")
 local Scripts = require("cosmic.http.script")
 local Stream = require("cosmic.stream")
 local Tls = require("cosmic.tls")
+local Upload = require("cosmic.http.upload")
 local Url = require("cosmic.url")
 local Waits = require("internal.cosmic.waits")
 local type wire = require("cosmic.http.wire")
@@ -105,7 +106,7 @@ end
 --- Any other is refused, so one added to [`Http.Options`] is refused
 --- until it is named here.
 local TAKEN <const>: {string: boolean} = {
-  ["body"] = true, ["ca"] = true, ["classical"] = true, ["connect_timeout_ns"] = true, ["decompress"] = true,
+  ["body"] = true, ["body_length"] = true, ["ca"] = true, ["classical"] = true, ["connect_timeout_ns"] = true, ["decompress"] = true,
   ["digests"] = true, ["fail_status"] = true, ["follow"] = true, ["headers"] = true, ["identity"] = true,
   ["low_speed_bytes"] = true, ["low_speed_ns"] = true, ["max_bytes"] = true, ["max_redirects"] = true, ["method"] = true, ["pin"] = true,
   ["redirect_protocols"] = true, ["roots"] = true, ["timeout_ns"] = true, ["version"] = true,
@@ -176,6 +177,7 @@ local MOST_SKIPPED <const> = 64 * 1024
 local class Body is Stream.Reader
   response: H2.Response
   client: H2.Client
+  upload?: Upload.Body
   mut timer?: Poll.Task
   mut timed_out: boolean
   mut closed: boolean
@@ -188,7 +190,8 @@ local class Body is Stream.Reader
       if self.timed_out then
         return nil, Failure.timeout("http: the request took longer than opts.timeout_ns")
       end
-      return nil, why
+      local upload = self.upload
+      return nil, upload and upload.trouble or why
     end
     -- At the end the connection and the timer go, so a caller that does
     -- not close holds no task of the run open.
@@ -681,10 +684,9 @@ end
 --- Sends `hop` over HTTP/2, on a connection of its own.
 local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failure)
   local parts, deadline = hop.parts, hop.deadline
-  local body = hop.sent.body
-  if body ~= nil and not (body is string) then
-    return nil, Failure.new("http: opts.version \"2\" does not take opts.body as a Stream.Reader yet")
-  end
+  local body, length = hop.sent.body, hop.sent.length
+  local upload = if body ~= nil and not (body is string) then Upload.body(body, length) else nil end
+  if length ~= nil then hop.fields["content-length"] = tostring(length) end
   local proxy, unread = proxy_of(hop, opts)
   if unread ~= "" then return nil, Failure.new(unread) end
   local conn, why = reached(hop, opts, proxy, "h2")
@@ -702,14 +704,14 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failu
   local client = require("cosmic.http.h2").client(conn, conn)
   local response, refused = client:request({
     method = hop.method, path = path_of(parts), authority = hop.authority, scheme = parts.scheme,
-    headers = hop.fields, body = body, timeout_ns = Clock.left(deadline),
+    headers = hop.fields, body = upload or body, timeout_ns = Clock.left(deadline),
     low_speed_bytes = opts.low_speed_bytes or LOW_SPEED_BYTES, low_speed_ns = opts.low_speed_ns or LOW_SPEED_NS,
   })
   if response == nil then
     client:close()
-    return nil, refused
+    return nil, upload and upload.trouble or refused
   end
-  local reader: Body = { response = response, client = client, timer = nil, timed_out = false, closed = false, skip = nil }
+  local reader: Body = { response = response, client = client, upload = upload, timer = nil, timed_out = false, closed = false, skip = nil }
   if deadline ~= nil then
     local left = Clock.left(deadline) or 0
     reader.timer = Poll.spawn(function()
@@ -720,7 +722,8 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failu
       end
     end)
   end
-  return { status = response.status, headers = response.headers, location = response.headers["location"], body = reader }
+  return { status = response.status, headers = response.headers, location = response.headers["location"], body = reader,
+    unsent = if upload ~= nil then function(): Failure? return upload.trouble end else nil end }
 end
 
 --- Has `fields` send the user info of `parts`, if any, as Basic
@@ -883,7 +886,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   for name in pairs(opts.headers or {}) do
     names[name:lower()] = name
   end
-  if h1 and (names["content-length"] ~= nil or names["transfer-encoding"] ~= nil) then
+  if names["content-length"] ~= nil or names["transfer-encoding"] ~= nil then
     return nil, Failure.new("http: the request writes Content-Length and Transfer-Encoding itself; " ..
         "opts.body_length says how long a Stream.Reader opts.body is")
   end
