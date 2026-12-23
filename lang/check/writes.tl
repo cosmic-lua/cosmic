@@ -398,19 +398,27 @@ function Writes.length_limit(to: Ast.Exp, var: integer, pending?: mut {Ast.Node}
   return found, inner
 end
 
+--- Whether the numeric loop `s` counts up from a literal of 1 or more, by a literal of 1 or more or by nothing: its
+--- index is then an integer of 1 or more, whatever the limit is.
+function Writes.counts_up(s: Ast.ForNum): boolean
+  local from = peel(s.from)
+  local step = s.step
+  if not (from.kind == "Integer" and from.value >= 1) then
+    return false
+  elseif step == nil then
+    return true
+  end
+  local given = peel(step)
+  return given.kind == "Integer" and given.value >= 1
+end
+
 --- The local `t` whose keys the numeric loop `s` counts by its form, whatever its body does: from a literal of 1 or more,
 --- with no step or a literal step of 1 or more, to a limit of at most `#t` ([`Writes.length_limit`]); nil for another form.
 --- The hint of a read the loop could not prove names what in the body stopped it ([`Writes.length_breaker`]).
 function Writes.counted_array(s: Ast.ForNum): Ast.Exp?
-  local from = peel(s.from)
   local step = s.step
-  if not ((from.kind == "Integer") and from.value >= 1) then
+  if not Writes.counts_up(s) then
     return nil
-  elseif step ~= nil then
-    local given = peel(step)
-    if not ((given.kind == "Integer") and given.value >= 1) then
-      return nil
-    end
   end
   local object, slack = Writes.length_limit(s.to, s.var.id, nil)
   if object == nil or not (object.kind == "Name") or object.binding == nil then
@@ -613,7 +621,12 @@ end
 --- call runs names the array ([`Writes.unreachable`] shows it only for a local made `{}`): such a body keeps the read `T?`
 --- now.
 function Writes.counted_read(ctx: Ctx, node: Ast.Index): boolean
-  local key = peel(node.key)
+  return Writes.counted_key(ctx, node.object, node.key)
+end
+
+--- Whether the key `at` is one that the array `object` has, by one of the proofs of [`Writes.counted_read`].
+function Writes.counted_key(ctx: Ctx, object: Ast.Exp, at: Ast.Exp): boolean
+  local key = peel(at)
   local name = key
   local offset = 0
   if (key.kind == "Binary") and (key.op == "+" or key.op == "-") then
@@ -631,7 +644,7 @@ function Writes.counted_read(ctx: Ctx, node: Ast.Index): boolean
     local span = loop.span
     -- `from + offset` wraps to a negative where the sum is past the largest integer, which refuses the read.
     if span ~= nil and name.binding == span.var and span.from + offset >= 1 and offset <= span.slack and
-        Writes.same_place(span.object, node.object) then
+        Writes.same_place(span.object, object) then
       return true
     end
   end
@@ -639,7 +652,7 @@ function Writes.counted_read(ctx: Ctx, node: Ast.Index): boolean
     return false
   end
   for _, range in ipairs(ctx.ranges) do
-    if name.binding == range.var and Writes.same_place(range.object, node.object) then
+    if name.binding == range.var and Writes.same_place(range.object, object) then
       return true
     end
   end

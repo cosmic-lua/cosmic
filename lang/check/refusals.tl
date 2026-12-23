@@ -191,6 +191,12 @@ function Refusals.nil_fix(ctx: Ctx, node: Ast.Node, t: Type): string
   if (e.kind == "Nil") then
     return "`nil` is always nil, so no test helps: write the value meant in its place"
   end
+  if e.kind == "Call" and ctx.ranged[e.id] == true and e.args[1] ~= nil then
+    local xs = text_of(ctx, e.args[1])
+    local last = if e.args[3] ~= nil then "math.min(" .. text_of(ctx, e.args[3]) .. ", #" .. xs .. ")" else "#" .. xs end
+    return "a key outside `" .. xs .. "` gives nil: start the range at a literal of 1 or more, or the index of a loop that " ..
+      "counts up from one, and end it inside the array, as `table.unpack(" .. xs .. ", 1, " .. last .. ")` does"
+  end
   if (e.kind == "Call") or (e.kind == "MethodCall") then
     local call = subject(ctx, e)
     return "take the value with `local v = " .. text_of(ctx, e) .. "!`, or test it first (`if v == nil then " ..

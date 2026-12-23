@@ -209,7 +209,7 @@ local function test_a_function_that_answers_nil_where_lua_does_is_declared_so()
   same("StandardLibrary", "rawget", "function<T is Key, U>({T: U}, T): U?", "function(any, any): any")
   -- the array of the values `table.pack` packs, and `table.unpack` of an array
   same("table", "pack", "function<T>(...: T): table.PackTable<T>", "function(...: any): table.PackTable<any>")
-  same("table", "unpack", "function<T>({T}, p2?: integer, p3?: integer): T...")
+  same("table", "unpack", "function<T>({T}, p2?: integer, p3?: integer): T?...")
   -- unchanged: the values past the first of a `select` and the captures of a match are tails, read `T?` as one value
   same("StandardLibrary", "select", "function<T>(integer, ...: T): T...", "function(integer, ...: any): any...",
     "function(string, ...: any): integer")

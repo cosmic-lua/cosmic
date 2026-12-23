@@ -392,6 +392,11 @@ local record Ctx
   --- The range tests of the arms of `if` being walked that their condition or block stopped from proving the keys of
   --- the array they test ([`Writes.range_tests`]), innermost last: what the hint of a read at the index tested names.
   mut lost_ranges: mut {Lost}
+  --- The indexes, by id of the binding, of the numeric loops that count up from a literal of 1 or more: each is an integer
+  --- of 1 or more for as long as it lives, since nothing assigns it.
+  positive: mut {integer: boolean}
+  --- The calls of `table.unpack`, by the id of the node, whose range may reach past the array ([`Calls.unpacked`]).
+  ranged: mut {integer: boolean}
   --- The key of each local's place, by id.
   keys: mut {integer: string}
   --- The edges of the `and`s and `or`s evaluated, by the id of the node.

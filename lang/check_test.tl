@@ -2165,6 +2165,48 @@ local function reads_after(between: string, want: string)
   reads("if #zs > 0 then\n" .. between .. "  n = zs[1]\nend\n", want)
 end
 
+--- `table.unpack` gives nil for a key outside the array, so its values are `T` only where the range is shown to be inside.
+local function test_table_unpack_gives_the_element_type_only_where_its_range_is_inside_the_array()
+  local head = "local function takes(...: integer)\nend\nlocal xs: {integer} = { 7, 8, 9 }\nlocal k = 2\n"
+  local function gives(body: string, want: string)
+    expect_codes(head .. body, want)
+  end
+  local inside = {
+    "xs", "xs, 1", "xs, 2", "xs, 1, #xs", "xs, 2, #xs - 1", "xs, math.max(k, 1)", "xs, 1, math.min(k, #xs)",
+    "xs, 2, math.min(9, #xs - 1, k)", "{ 7, 8 }, 2",
+  }
+  for _, args in ipairs(inside) do
+    gives("takes(table.unpack(" .. args .. "))\n", "")
+    gives("local up = table.unpack\ntakes(5, up(" .. args .. "))\n", "")
+  end
+  local outside = {
+    "xs, 0", "xs, -1", "xs, k", "xs, k + 1", "xs, 0, 3", "xs, 1, 3", "xs, 1, k", "xs, 1, #xs + 1", "xs, 1, #xs - k",
+    "xs, 1, math.max(k, #xs)", "xs, math.min(k, 1)", "xs, 1, -#xs", "{ 7, 8, 9 }, 0, 3", "{ 7, 8 }, 1, #xs",
+  }
+  for _, args in ipairs(outside) do
+    gives("takes(table.unpack(" .. args .. "))\n", "nil_not_allowed")
+    gives("local up = table.unpack\ntakes(5, up(" .. args .. "))\n", "nil_not_allowed")
+  end
+  -- the index of a loop that counts up from 1 or more, and one that does not
+  gives("for i = 1, 9 do\n  takes(table.unpack(xs, i))\n  takes(table.unpack(xs, i + 1))\nend\n", "")
+  gives("for i = 1, #xs, 2 do\n  takes(table.unpack(xs, i, math.min(i + 1, #xs)))\nend\n", "")
+  gives("for i = 0, 9 do\n  takes(table.unpack(xs, i))\nend\n", "nil_not_allowed")
+  gives("for i = 3, 0, -1 do\n  takes(table.unpack(xs, i))\nend\n", "nil_not_allowed")
+  gives("for i = 1, 9 do\n  takes(table.unpack(xs, i - 1))\nend\n", "nil_not_allowed")
+  -- a key that a test shows the array to have
+  gives("if #xs >= 3 then\n  takes(table.unpack(xs, 1, 3))\nend\n", "")
+  gives("if #xs >= 2 then\n  takes(table.unpack(xs, 1, 3))\nend\n", "nil_not_allowed")
+  gives("if k >= 1 and k <= #xs then\n  print(math.max(1, table.unpack(xs, k, k)))\nend\n", "")
+  gives("local ys: {integer} = { 1 }\nif k >= 1 and k <= #xs then\n  print(math.max(1, table.unpack(ys, k, k)))\nend\n", "bound_unmet")
+  -- a function that runs after the array is read, which may assign it or shorten it
+  gives("local function f(): integer\n  xs = { 1, 2, 3, 4 }\n  return 1\nend\n" ..
+      "takes(table.unpack(xs, math.max(1, f()), #xs))\n", "nil_not_allowed")
+  -- a range that a call or the varargs give
+  gives("local function f(): {integer}, integer, integer\n  return xs, 0, 9\nend\ntakes(table.unpack(f()))\n", "nil_not_allowed")
+  gives("local function f(): {integer}\n  return xs\nend\ntakes(table.unpack(f()))\n", "")
+  gives("local function f(...: integer)\n  takes(table.unpack(xs, ...))\nend\nf(0)\n", "nil_not_allowed")
+end
+
 local function test_a_read_of_an_array_is_an_element_where_a_length_test_shows_it_is_there()
   -- every way to say the array has the first element, and the later ones, for a view and for a `mut` array
   reads("if #xs > 0 then\n  n = xs[1]\nend\n", "")
