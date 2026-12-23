@@ -72,7 +72,7 @@ local function test_it_names_every_path_the_branch_changed(tmp: string)
   assert(printed == "the format check lays out the 3 paths changed since " .. RECORDED_BASE .. "\n", printed)
   -- Past its limit, it names none.
   local over, over_said, over_printed = named(tmp, "edited", RECORDED_BASE, "2")
-  assert(over == nil and over_said == "product=run\n", tostring(over) .. over_said)
+  assert(over == nil and over_said == "", tostring(over) .. over_said)
   assert(over_printed == "the format check covers the whole tree: 3 paths changed, more than 2\n", over_printed)
 end
 
@@ -85,52 +85,31 @@ end
 
 --- Where it cannot name every path -- no base, a base it cannot fetch, a
 --- diff that fails, a path holding a line break -- it names none, says
---- why, the check covers the whole tree and a pull request runs the
---- product's parts; the step still succeeds.
+--- why, and the check covers the whole tree; the step still succeeds.
 local function test_what_it_cannot_name_whole_it_names_none(tmp: string)
   local whole <const> = "the format check covers the whole tree: "
   for _, from in ipairs({ "", "not a commit", RECORDED_BASE:upper(), RECORDED_BASE:sub(1, 39) }) do
     local listed, said, printed, code = named(tmp, "linebreak", from)
-    assert(code == 0 and listed == nil and said == "product=run\n", from .. ": " .. tostring(listed) .. said)
+    assert(code == 0 and listed == nil and said == "", from .. ": " .. tostring(listed) .. said)
     assert(printed == whole .. "no base on main\n", printed)
   end
   local missing = string.rep("0", 40)
   local listed, said, printed, code = named(tmp, "linebreak", missing)
-  assert(code == 0 and listed == nil and said == "product=run\n", tostring(listed) .. said)
+  assert(code == 0 and listed == nil and said == "", tostring(listed) .. said)
   assert(printed == whole .. "could not fetch " .. missing .. "\n", printed)
   listed, said, printed, code = named(tmp, "linebreak", RECORDED_BASE)
-  assert(code == 0 and listed == nil and said == "product=run\n", tostring(listed) .. said)
+  assert(code == 0 and listed == nil and said == "", tostring(listed) .. said)
   assert(printed == whole .. "a path changed holds a line break\n", printed)
   local failed, failed_said, failed_printed, failed_code = named(tmp, "missing", RECORDED_BASE)
-  assert(failed_code == 0 and failed == nil and failed_said == "product=run\n", tostring(failed) .. failed_said)
+  assert(failed_code == 0 and failed == nil and failed_said == "", tostring(failed) .. failed_said)
   assert(failed_printed == whole .. "could not list what changed since " .. RECORDED_BASE .. "\n", failed_printed)
   -- Where it cannot write the list, it names none.
   local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
   local code2 = ChangedPaths.changed_paths({ BASE = RECORDED_BASE, OUT = tmp .. "/no/such/dir/changed" },
     fake.host, recorded("edited", { lines = {} }))
-  assert(code2 == 0 and GithubFake.text(fake.outputs) == "product=run\n" and
+  assert(code2 == 0 and GithubFake.text(fake.outputs) == "" and
       GithubFake.text(fake.printed) == whole .. "could not write " .. tmp .. "/no/such/dir/changed\n",
     GithubFake.text(fake.printed))
-end
-
---- A pull request runs assemble and the regressions where a path it changed
---- is one they run on, or lies under a directory of theirs; a path that only starts
---- like one does not reach it.
-local function test_the_product_runs_where_a_path_changed_reaches_it(tmp: string)
-  for _, path in ipairs({ "ci/cosmic-driver.pin", "ci/fixtures/format_test.tl", "test/portable/tool.tl", "build.zig",
-      "internal/build/vendor_libs.zig" }) do
-    assert(ChangedPaths.reaching_product("doc/a.md\0" .. path .. "\0") == path)
-  end
-  for _, listed in ipairs({ "", "ci/fixtures\0", "ci/fixture.tl.md\0", "core/text.c\0" }) do
-    assert(ChangedPaths.reaching_product(listed) == nil, listed)
-  end
-  local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
-  local code = ChangedPaths.changed_paths({ BASE = RECORDED_BASE, OUT = tmp .. "/changed", LIMIT = "400" }, fake.host,
-    function(argv: {string}, _seconds: integer): ChangedPaths.Ran
-      return { ok = true, output = if argv[1] == "diff" then "ci/cosmic-driver.pin\0" else "" end }
-    end)
-  assert(code == 0 and GithubFake.text(fake.outputs) == "paths=" .. tmp .. "/changed\nproduct=run\n",
-    GithubFake.text(fake.outputs))
 end
 
 --- A step with no OUT, or a limit or a wait that is no whole number, is
