@@ -683,6 +683,35 @@ local function test_a_login_takes_the_place_of_a_provider_s_and_a_registration_d
   assert(client:get("/oidc"):text() == "nobody" and client:get("/"):text() == "handle-ada verified")
 end
 
+--- A passkey added to a provider's login leaves that login, so a sign-out of either user ends the session.
+local function test_a_session_with_a_passkey_added_ends_by_either_user()
+  local handle = Codec.base64url("handle-ada")
+  for _, user in ipairs({ "user-1", handle }) do
+    local sessions = assert(SessionSqlite.store((assert(Sqlite.memory()))))
+    local rig = rig_of({ sessions = sessions })
+    local client = browser(rig.app)
+    assert(client:post("/oidc").status == 204)
+    assert(register(client, key_new(), "ada").status == 201)
+    assert(client:get("/staff"):text() == "in" and client:get("/keyed"):text() == "in")
+    assert(assert(SessionSqlite.destroy_subject(sessions, user)) == 1, user)
+    assert(client:get("/members").status ~= 200)
+    assert(client:get("/oidc"):text() == "nobody" and client:get("/"):text() == "nobody")
+  end
+end
+
+--- A login with a passkey ends the provider's, so the provider's user no longer names the session.
+local function test_a_login_with_a_passkey_is_not_the_provider_s_user_s()
+  local sessions = assert(SessionSqlite.store((assert(Sqlite.memory()))))
+  local rig = rig_of({ sessions = sessions })
+  local key, client = key_new(), browser(rig.app)
+  assert(client:post("/oidc").status == 204)
+  assert(register(client, key, "ada").status == 201)
+  assert(log_in(client, key, "handle-ada").status == 200)
+  assert(assert(SessionSqlite.destroy_subject(sessions, "user-1")) == 0)
+  assert(assert(SessionSqlite.destroy_subject(sessions, Codec.base64url("handle-ada"))) == 1)
+  assert(client:get("/"):text() == "nobody")
+end
+
 local function test_logout_ends_the_session()
   local rig = rig_of()
   local key = key_new()

@@ -6,6 +6,7 @@
 --- database carries are read in cosmic/http_store_test.tl.
 
 local Child = require("cosmic.child")
+local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local sys = require("cosmic.sys")
@@ -124,6 +125,32 @@ local function test_a_caught_signal_ends_a_read_that_waits(tmp: string)
   assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\npart"))
 end)
   assert(said == "nil interrupted " .. tostring(sys.SIGINT), said)
+end
+
+--- The same of a body that is decoded, whose next read goes on: it waits
+--- until its task is cancelled.
+local function test_a_caught_signal_ends_only_the_read_of_a_decoded_body(tmp: string)
+  local packed = assert(Compress.encode("gzip", "part"))
+  local said = interrupted(tmp, [[
+  local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true }))
+  assert(Fs.write(marker, ""))
+  local data, why = response:read()
+  local _ = guard:take()
+  local Poll = require("cosmic.poll")
+  local next_why = ""
+  Poll.run(function()
+    local task = Poll.spawn(function()
+      local _, later = response:read()
+      next_why = tostring(later)
+    end)
+    local _, _ = Clock.sleep(Clock.ms(1))
+    task:cancel()
+  end)
+  local _, _ = Fs.put(Fs.stdout, tostring(data) .. " " .. tostring(why) .. ", " .. next_why)
+]], function(conn: Net.Conn, _head: string)
+  assert(conn:write(("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n%s"):format(#packed, packed:sub(1, 4))))
+end)
+  assert(said:find("nil interrupted, cancelled ", 1, true) == 1, said)
 end
 
 --- A download that waits on a server that sent part of the body and

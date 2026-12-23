@@ -297,6 +297,10 @@ local record Driver
   --- ([`Driver.Outcome.text`]), as [`SourceParse.placed`] tells one.
   placed: function(result: Outcome, offset: integer, length: integer): SourceParse.Placed
 
+  --- The byte of the text `result`'s tree was read from that the byte `offset` of the file is: nil for a byte of what the
+  --- build wrote over.
+  read_byte: function(result: Outcome, offset: integer): integer?
+
   --- `problem`, whose place is one of the text `result`'s tree was read from, at the place it is in the file.
   filed: function(result: Outcome, problem: Problem): Problem
 
@@ -442,6 +446,18 @@ end
 
 function Driver.placed(result: Driver.Outcome, offset: integer, length: integer): SourceParse.Placed
   return stepped(result.source, SourceParse.placed(result.splices, result.source.text, offset, length))
+end
+
+function Driver.read_byte(result: Driver.Outcome, offset: integer): integer?
+  local at: integer? = offset
+  -- The last step is the one made in the file's own text.
+  local steps = result.source.steps
+  for i = #steps, 1, -1 do
+    if at == nil then return nil end
+    at = SourceParse.lowered_byte(steps[i]!.splices, at)
+  end
+  if at == nil then return nil end
+  return SourceParse.lowered_byte(result.splices, at)
 end
 
 function Driver.filed(result: Driver.Outcome, problem: Driver.Problem): Driver.Problem

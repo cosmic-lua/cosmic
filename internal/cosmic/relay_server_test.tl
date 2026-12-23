@@ -7,6 +7,7 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Relay = require("internal.cosmic.relay_server")
+local type Route = require("internal.cosmic.relay_route")
 local Test = require("cosmic.test")
 local silent_fixture = require("internal.build.silent_fixture")
 local await = require("internal.build.await_fixture").await
@@ -141,6 +142,7 @@ local record Options
   mixed?: boolean
   routed?: {string}
   route?: Relay.Route
+  ask?: Relay.Ask
 end
 
 --- A running relay and what a test needs of it.
@@ -179,6 +181,7 @@ local function start(tmp: string, opts: Options): Rig
     http = http, socks = socks, mixed = if mixed ~= nil then { mixed } else nil end, grants = opts.grants, upstream = opts.upstream,
     timeouts = opts.timeouts, limits = opts.limits, tls_ports = opts.tls_ports,
     resolve = resolve, own_addresses = opts.own_addresses, token = opts.token, routed = opts.routed, route = opts.route,
+    ask = opts.ask,
     log = function(line: string)
       rig.log[#rig.log + 1] = line
     end,
@@ -781,14 +784,51 @@ local function test_a_malformed_hello_is_refused(tmp: string)
       drain(conn, seen)
     end)
     local port = server.port
+    local grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) }
+    local function refuses(rig: Rig, bytes: string)
+      local conn = connect_to(rig, "svc.test:" .. tostring(port))
+      assert(conn:write(bytes))
+      assert(read_all(conn) == "\21\3\3\0\2\2\40")
+      local _, _ = conn:close()
+      assert(#lines_with(rig, "refused a malformed TLS ClientHello") == 1, table.concat(rig.log, "\n"))
+      assert(server.received == "")
+    end
+    local strict = start(tmp, { grants = grants, tls_ports = { port } })
+    -- A record longer than TLS allows.
+    refuses(strict, "\22\3\1\64\1\1")
+    finish(strict)
+    -- Off a TLS port too where some server reads it: a record of a version no TLS has.
+    local open = start(tmp, { grants = grants })
+    refuses(open, Fixture.records(Fixture.hello({ name = "evil.test" }), nil, 0x0901))
+    finish(open, server)
+  end)
+end
+
+--- A message of a protocol that is not TLS whose first bytes look like a
+--- hello's record passes on a port that is not TLS's, and a hello behind it
+--- is refused as behind any other bytes.
+local function test_a_message_that_begins_like_a_hello_passes(tmp: string)
+  Poll.run(function()
+    local server = origin(function(conn: Net.Conn, seen: Origin)
+      drain(conn, seen)
+    end)
+    local port = server.port
     local rig = start(tmp, { grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) } })
     local conn = connect_to(rig, "svc.test:" .. tostring(port))
-    -- A record longer than TLS allows.
-    assert(conn:write("\22\3\1\64\1\1"))
-    assert(read_all(conn) == "\21\3\3\0\2\2\40")
+    local message = Fixture.mongodb(278, 65800)
+    assert(conn:write(message))
+    await("the server to receive the message", function(): boolean
+      return #server.received == #message
+    end)
+    assert(server.received == message)
+    assert(#lines_with(rig, "refused") == 0, table.concat(rig.log, "\n"))
     local _, _ = conn:close()
-    assert(#lines_with(rig, "refused a malformed TLS ClientHello") == 1, table.concat(rig.log, "\n"))
-    assert(server.received == "")
+    -- A whole record that begins like a hello, and then a hello.
+    local hidden = connect_to(rig, "svc.test:" .. tostring(port))
+    assert(hidden:write("\22\3\1\0\40\1\0\0\0" .. ("x"):rep(36) .. Fixture.records(Fixture.hello({ name = "evil.test" }))))
+    assert(read_all(hidden) == "\21\3\3\0\2\2\40")
+    assert(server.received == message)
+    local _, _ = hidden:close()
     finish(rig, server)
   end)
 end
@@ -2160,5 +2200,137 @@ local function test_routed_needs_a_route()
         end })
     end, "spec.routed needs spec.route")
     local _, _ = listener:close()
+  end)
+end
+
+--- A target no grant matches is asked about: "once" opens one connection
+--- and the next asks again, "run" opens that host and port and no other
+--- from then on, and a no is refused naming the grant.
+local function test_an_ungranted_target_is_asked_about(tmp: string)
+  Poll.run(function()
+    local server = origin(echo)
+    local asked: mut {string} = {}
+    local answers: {integer: Route.Approval} = { [2] = "once", [3] = "once", [4] = "run" }
+    local rig = start(tmp, {
+      grants = { "svc.test:1" }, redirect = { ["93.184.216.34"] = server.port },
+      ask = function(host: string, port: integer): Route.Approval?, string
+        local seen = host .. ":" .. tostring(port)
+        asked[#asked + 1] = seen
+        local answer = answers[#asked]
+        if answer == nil then return nil, "refused" end
+        return answer, ""
+      end,
+    })
+    local function status(target: string): string
+      local conn, head = connect_to(rig, target)
+      local _, _ = conn:close()
+      return status_line(head)
+    end
+    local no = status("multi.test:443")
+    assert(no:find("403 not granted: --connect multi.test:443 (asked: refused)", 1, true) ~= nil, no)
+    local open <const> = "HTTP/1.1 200 Connection established"
+    assert(status("multi.test:443") == open and status("multi.test:443") == open)
+    assert(#lines_with(rig, "(approved once)") == 2, table.concat(rig.log, "\n"))
+    -- "run", and then no question.
+    assert(status("multi.test:443") == open and status("multi.test:443") == open and status("MULTI.test:443") == open)
+    assert(#lines_with(rig, "(approved for this run)") == 3, table.concat(rig.log, "\n"))
+    assert(#asked == 4, table.concat(asked, ","))
+    assert(status("multi.test:80"):find("403 not granted", 1, true) ~= nil)
+    assert(asked[5] == "multi.test:80" and #asked == 5, table.concat(asked, ","))
+    finish(rig, server)
+  end)
+end
+
+--- A yes is no literal grant: a name whose addresses are private or
+--- loopback is refused after it, and an address the checks refuse, or a
+--- loopback name, is refused with no question. A public address is asked
+--- about.
+local function test_the_address_checks_hold_after_a_yes(tmp: string)
+  Poll.run(function()
+    local server = origin(echo)
+    local asked: mut {string} = {}
+    local rig = start(tmp, {
+      grants = { "granted.test:1" }, redirect = { ["93.184.216.34"] = server.port }, own_addresses = { "93.184.216.40" },
+      ask = function(host: string, port: integer): Route.Approval?, string
+        local seen = host .. ":" .. tostring(port)
+        asked[#asked + 1] = seen
+        return "run", ""
+      end,
+    })
+    local _, loopback = connect_to(rig, "svc.test:80")
+    assert(status_line(loopback):find("403 svc.test:80: no address of the name is allowed", 1, true) ~= nil, loopback)
+    local _, again = connect_to(rig, "svc.test:80")
+    assert(status_line(again):find(" 403 ", 1, true) ~= nil, again)
+    for _, target in ipairs({ "127.0.0.1:80", "10.1.2.3:80", "169.254.169.254:80", "[::1]:80", "93.184.216.40:80",
+        "localhost:80", "a.localhost:80" }) do
+      local _, head = connect_to(rig, target)
+      assert(status_line(head):find("403 not granted: --connect " .. target, 1, true) ~= nil, head)
+    end
+    assert(#rig.asked == 0, "connect was asked for " .. table.concat(rig.asked, ","))
+    local conn, public = connect_to(rig, "93.184.216.34:80")
+    assert(status_line(public) == "HTTP/1.1 200 Connection established", public)
+    local _, _ = conn:close()
+    assert(table.concat(asked, ",") == "svc.test:80,93.184.216.34:80", table.concat(asked, ","))
+    finish(rig, server)
+  end)
+end
+
+--- A question ends when the program closes the connection it is about, and
+--- an answer for the run settles the others that wait on that target.
+local function test_a_question_ends_with_its_connection_or_another_answer(tmp: string)
+  Poll.run(function()
+    local server = origin(echo)
+    local answer = Poll.notifier()
+    local began, over = 0, 0
+    local rig = start(tmp, {
+      grants = { "svc.test:1" }, redirect = { ["93.184.216.34"] = server.port },
+      ask = function(_: string, _: integer): Route.Approval?, string
+        began = began + 1
+        local mine = began
+        local _, why = answer:wait()
+        over = over + 1
+        if why ~= nil then return nil, tostring(why) end
+        return if mine == 2 then "run" else nil end, "refused"
+      end,
+    })
+    local function asks(count: integer): Net.Conn
+      local conn = dial(rig.http)
+      assert(conn:write(Fixture.connect("multi.test:443")))
+      await("the question", function(): boolean return began == count end)
+      return conn
+    end
+    assert(asks(1):close())
+    await("the question to end", function(): boolean return over == 1 end)
+    await("the connection to end", function(): boolean return rig.server:stats().open == 0 end)
+    assert(#rig.asked == 0, "connect was asked for " .. table.concat(rig.asked, ","))
+    local first, second = asks(2), asks(3)
+    answer:notify_one()
+    for _, conn in ipairs({ first, second }) do
+      assert(status_line(read_head(conn)) == "HTTP/1.1 200 Connection established")
+      assert(conn:close())
+    end
+    assert(over == 3, tostring(over))
+    finish(rig, server)
+  end)
+end
+
+--- A stop ends a question nobody has answered, and nothing is connected.
+local function test_a_stop_ends_a_question(tmp: string)
+  Poll.run(function()
+    local waiting = false
+    local rig = start(tmp, {
+      grants = { "svc.test:1" },
+      ask = function(_: string, _: integer): Route.Approval?, string
+        waiting = true
+        local _, why = Poll.notifier():wait()
+        return "once", tostring(why)
+      end,
+    })
+    local conn = dial(rig.http)
+    assert(conn:write(Fixture.connect("multi.test:443")))
+    await("the question", function(): boolean return waiting end)
+    finish(rig)
+    assert(#rig.asked == 0, "connect was asked for " .. table.concat(rig.asked, ","))
+    local _, _ = conn:close()
   end)
 end

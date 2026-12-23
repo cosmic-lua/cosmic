@@ -386,6 +386,123 @@ local function test_input_nested_past_the_limit_is_refused_not_overflowed()
   assert(#ok.errors == 0, "150 levels are fine")
 end
 
+--- A fix that is a respelling moves no token: the text with each written in parses, and is as long as the source. Where a fix
+--- would move one, the error carries none.
+local function test_an_error_whose_fix_moves_no_token_carries_it()
+  local cases: {{string}} = {
+    { "local x: T | nil = 1", "local x: T?      = 1" },
+    { "local x: T? | nil", "local x: T?      " },
+    { "local x: {string: A.B|nil}", "local x: {string: A.B?   }" },
+    { "local x: {A<B | nil>}", "local x: {A<B?     >}" },
+    { "local x: T??", "local x: T? " },
+    { "local t = { 1; 2, 3; }", "local t = { 1, 2, 3, }" },
+    { "local f = function(a: integer,) end", "local f = function(a: integer ) end" },
+    { "global x = 1", "local  x = 1" },
+    { "local x = a != b and c!= d", "local x = a ~= b and c~= d" },
+    { "local x: functional | nil", "local x: functional?     " },
+    { "local x: nil | T" },
+    { "local x: A | B | nil" },
+    { "local x: T\n  | nil" },
+    { "local x: (function(): T) | nil", "local x: (function(): T)?     " },
+    { "local x = a ! = b" },
+    { "local v = f<integer>(2, function(k: string) end)", "local v = f         (2, function(k: string) end)" },
+    { "local v = 1 + f<{string}>(2).x", "local v = 1 + f          (2).x" },
+    { "local v = f<\ninteger>(2)" },
+    { "local class C\n  function m(self: C, a: A) end\nend", "local class C\n  function m(self   , a: A) end\nend" },
+    { "local class C\n  function m(a: A) end\nend" },
+    { "local type X = record\n  a: A\nend", "local record X       \n  a: A\nend" },
+    { "local type X<T> = interface\n  a: T\nend", "local interface X<T>       \n  a: T\nend" },
+    { "local type X = enum\n  'a'\nend", "local enum X       \n  'a'\nend" },
+    { "local type X =\n  record\nend" },
+    { "local a: A, b: B = f()" },
+    -- values compared, whose text is no type
+    { "local ok = id < n > (2)" },
+    { "local ok = limit < count + 1 > (top)" },
+    { "local ok = id < m.n > (2)" },
+    { "local ok = id < LIMIT > (2)" },
+    { "local ok = id < m.Max > (2)" },
+  }
+  for _, case in ipairs(cases) do
+    local source, want = assert(case[1]), case[2]
+    local errors = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", "tl").errors
+    assert(#errors > 0, source .. " parses")
+    local text = source
+    local whole = true
+    for _, e in ipairs(errors) do
+      local repair = e.repair
+      if repair == nil then
+        whole = false
+      else
+        text = text:sub(1, repair.offset - 1) .. repair.text .. text:sub(repair.offset + #repair.text)
+      end
+    end
+    assert(whole == (want ~= nil), source .. ": " .. text)
+    if want ~= nil then
+      assert(text == want, source .. ": " .. text)
+      assert(#Parser.parse(Lexer.lex(text, "t.tl"), "t.tl", "tl").errors == 0, text .. " does not parse")
+    end
+  end
+end
+
+--- The form to write for a union with `nil` is one the grammar takes, whatever `?` its type has already.
+local function test_a_nil_union_of_an_optional_type_is_told_to_write_one_mark()
+  local errors = Parser.parse(Lexer.lex("local x: T?? | nil", "t.tl"), "t.tl", "tl").errors
+  assert(#errors == 2 and assert(errors[2]).code == "nil_union" and assert(errors[2]).fix == "write `T?`", assert(errors[2]).fix)
+end
+
+--- Each name of a `local` typed where it stands is one error, which writes the types after the names, and the values are read.
+local function test_a_local_that_types_each_name_is_one_error_with_the_form_to_write()
+  local cases: {{string}} = {
+    { "local a: string?, b: string? = (\"x\"):match(\"(.)(.)\")", "local a, b: string?, string?" },
+    { "local a: A, b: {string: B}, c: C = f(function() end)", "local a, b, c: A, {string: B}, C" },
+    { "local a, b: A, B, c: C", "local a, b, c: A, B, C" },
+    { "local a <const>: A, b: B = 1, 2", "local a <const>, b: A, B" },
+  }
+  for _, source in ipairs({ "local c: integer, d: string, e = 1", "local n: integer, o: = 1", "local r: integer | nil, s: string = 1",
+      "local h: function(integer): string, i: integer = tostring, 1" }) do
+    local errors = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", "tl").errors
+    local general = false
+    for _, e in ipairs(errors) do
+      general = general or e.fix == "write a type for each name, after the last name: `local a, b: A, B`"
+    end
+    assert(general, source)
+  end
+  for _, case in ipairs(cases) do
+    local source, want = assert(case[1]), assert(case[2])
+    local errors = Parser.parse(Lexer.lex(source .. "\nprint(a)", "t.tl"), "t.tl", "tl").errors
+    local first = assert(errors[1], source)
+    assert(#errors == 1 and first.code == "unexpected_token", source .. ": " .. tostring(#errors))
+    assert(first.fix == "write `" .. want .. "`", first.fix)
+    assert(#Parser.parse(Lexer.lex(want, "t.tl"), "t.tl", "tl").errors == 0, want .. " does not parse")
+  end
+end
+
+--- A function in a class with no `self` may be a constructor, whose place is after the class.
+local function test_a_function_of_a_class_with_no_receiver_is_told_where_a_constructor_stands()
+  local function fix(source: string): string
+    local errors = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", "tl").errors
+    assert(#errors == 1, source)
+    return assert(errors[1]).fix
+  end
+  local made = fix("local class C\n  function new(name: string): C\n    return C{ name = name }\n  end\nend")
+  assert(made == "write `function new(self, ...)`; a function with no receiver, such as one that makes a `C`, is declared " ..
+      "after the class: `function C.new(...)`", made)
+  local typed = fix("local class C\n  function name(self: C): string\n    return self.n\n  end\nend")
+  assert(typed == "write `function name(self, ...)`", typed)
+  -- a function of a nested class has no such statement
+  local nested = fix("local record M\n  class C\n    function new(name: string): C\n    end\n  end\nend")
+  assert(nested == "write `function new(self, ...)`", nested)
+end
+
+--- `!=` is one error, however it is spaced, and what follows it is read.
+local function test_a_not_equal_of_c_is_one_error()
+  for _, source in ipairs({ "if a != b then f() end", "return x == 1 or y ! = 2", "local z = -a != b + 1", "f() != 3",
+      "do f() != 3 end" }) do
+    local errors = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", "tl").errors
+    assert(#errors == 1 and assert(errors[1]).code == "stray_byte", source .. ": " .. tostring(#errors))
+  end
+end
+
 local function test_a_declaration_file_holds_only_what_the_draft_lists()
   local good: {string} = {
     "local x = require(\"m\")\nlocal type t = require(\"n\")\nlocal record R\nend\nreturn R",

@@ -90,7 +90,6 @@ local Fs = require("cosmic.fs")
 local plural = require("internal.build.plural")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
-local Json = require("cosmic.json")
 local Stream = require("cosmic.stream")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local String = require("cosmic.string")
@@ -435,17 +434,12 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       names[#names + 1] = name
     end
     table.sort(names)
-    local text: string
+    done(response)
+    local code: integer
     if as_json then
-      local encoded, encode_trouble = Json.encode({
+      code = bare.print_json(out, complain, {
         status = response.status, url = bare.redact_url(response.url), headers = response.headers,
-      }, { layout = "expanded" })
-      if encoded == nil then
-        complain(tostring(encode_trouble))
-        done(response)
-        return bare.undone
-      end
-      text = encoded .. "\n"
+      }, "expanded")
     else
       -- The reason phrase is not kept, so the status line is `HTTP <code>`.
       local lines: mut {string} = { "HTTP " .. tostring(response.status) }
@@ -455,10 +449,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
           lines[#lines + 1] = escaped(name .. ": " .. value)
         end
       end
-      text = table.concat(lines, "\n") .. "\n"
+      code = written(out(table.concat(lines, "\n") .. "\n"))
     end
-    done(response)
-    local code = written(out(text))
     if code == bare.ok and not ok2 then return failed_status(response.status) end
     return code
   end
@@ -527,7 +519,6 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  takes = "a URL",
   exits = "`fetch` prints the body and nothing after, and exits 0 when it was delivered, 1 when the server answered outside 2xx or a digest did not match, 2 for a command line or URL it refused, 5 when the fetch could not be done (no connection, a body cut off, a write that failed).",
   passthrough = "its output is the body for a pipe, so its exit status is the verdict (cmd/cosmic/fetch_test.tl)",
 }

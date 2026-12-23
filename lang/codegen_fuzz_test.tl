@@ -5,6 +5,7 @@
 --- the Lua. The properties that run a program compare it with plain Lua. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs
 --- (cosmic/fuzz.tl).
 local Array = require("cosmic.array")
+local Checks = require("lang.check_programs")
 local Codegen = require("lang.codegen")
 local Fuzz = require("cosmic.fuzz")
 local Lexer = require("lang.lexer")
@@ -12,7 +13,6 @@ local Parser = require("lang.parser")
 local Programs = require("lang.scopes_programs")
 local Scopes = require("lang.scopes")
 local Test = require("cosmic.test")
-local Truthy = require("lang.truthy")
 
 Test.policy{}
 
@@ -370,7 +370,7 @@ local function writes_lua(input: string): boolean, string
     Fuzz.label("unparsed")
     return true, ""
   end
-  local ours = Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, "p.tl", {}), Truthy.never_false)
+  local ours = Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, "p.tl", {}))
   if #ours.errors > 0 then
     return false, "the generator refused: " .. ours.errors[1].msg .. "\n" .. input
   end
@@ -431,7 +431,8 @@ local function generated_run(source: string): {any}?, string
   if #parsed.errors > 0 then
     return nil, "the program does not parse: " .. parsed.errors[1].msg .. "\n" .. source
   end
-  local ours = Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, "r.tl", {}))
+  local checked = Checks.run(source)
+  local ours = Codegen.generate(checked.chunk, checked.scoped, { types = checked.lowered.types })
   if #ours.errors > 0 then
     return nil, "the generator refused: " .. ours.errors[1].msg
   end

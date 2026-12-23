@@ -98,14 +98,6 @@ local function test_a_route_carries_what_the_starter_dials_and_refuses_the_rest(
   end)
 end
 
---- The errno `name` is on this system.
-local function errno_of(name: string): integer
-  for errno = 1, 200 do
-    if sys.errno_name(errno) == name then return errno end
-  end
-  error("no errno is " .. name)
-end
-
 --- The relay is told which of a few ways a dial failed, never the
 --- starter's own words, which may name its node and peers: the words
 --- the relay answers the sandboxed program with.
@@ -113,16 +105,17 @@ local function test_a_failed_dial_is_told_in_fixed_words()
   local named <const> = "node box, peer db"
   local failures: {string: Failure} = {
     late = Failure.timeout(named),
-    late_errno = Failure.system(errno_of("ETIMEDOUT"), nil, named),
-    refused = Failure.system(errno_of("ECONNREFUSED"), nil, named),
-    refused_by_node = Failure.new("connection refused"),
-    unreachable = Failure.system(errno_of("ENETUNREACH"), nil, named),
+    late_errno = Failure.system(sys.ETIMEDOUT, nil, named),
+    refused = Failure.system(sys.ECONNREFUSED, nil, named),
+    refused_by_name = Failure.new(named .. ": connection refused"),
+    unreachable = Failure.system(sys.ENETUNREACH, nil, named),
+    no_host = Failure.system(sys.EHOSTUNREACH, nil, named),
     unreachable_name = Failure.new(named .. " has no db.unreachable"),
-    other = Failure.system(errno_of("EACCES"), "/home/box", named),
+    other = Failure.system(sys.EACCES, "/home/box", named),
   }
   local told: mut {string: string} = {
-    late = "timed out", late_errno = "timed out", refused = "connection refused", refused_by_node = "connection refused",
-    unreachable = "the target is unreachable", unreachable_name = "the starter made no connection", other = "the starter made no connection", raises = "route: the dial failed",
+    late = "timed out", late_errno = "timed out", refused = "connection refused", refused_by_name = "the starter made no connection",
+    unreachable = "the target is unreachable", no_host = "the target is unreachable", unreachable_name = "the starter made no connection", other = "the starter made no connection", raises = "route: the dial failed",
   }
   local kept: mut {string: string} = {}
   Poll.run(function()
@@ -169,7 +162,7 @@ local function test_a_failure_being_told_holds_no_request()
     local freed = false
     local serving = Poll.spawn(function()
       Route.serve(starter:fd(), function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
-        return nil, Failure.new("connection refused")
+        return nil, Failure.system(sys.ECONNREFUSED)
       end, nil, function(_: string, _: integer, _: Failure)
         calls = calls + 1
         while not freed do
@@ -447,4 +440,134 @@ local function test_a_one_way_transfer_outlives_the_idle_time()
     assert(starter:close())
     assert(listener:close())
   end)
+end
+
+--- A question reaches the starter as one exact host and port, and its
+--- answer the relay; what raises, what is no host and port, and a starter
+--- that answers none are a no.
+local function test_a_question_is_answered_by_the_starter()
+  Poll.run(function()
+    local pair = assert(raw.pair())
+    local starter, relay = assert(pair[1]), assert(pair[2])
+    local asked: mut {string} = {}
+    local function no_dial(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+      return nil, Failure.new("dialled")
+    end
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), no_dial, nil, nil, function(host: string, port: integer): Route.Approval?
+        local seen = host .. " " .. tostring(port)
+        asked[#asked + 1] = seen
+        if host == "raises.test" then error("a word of the starter's") end
+        return if host == "run.test" then "run" elseif host == "no.test" then nil else "once" end
+      end)
+    end)
+    local function says(host: string, port: integer): string
+      local approval, why = Route.approval(relay:fd(), host, port, Clock.seconds(5))
+      return (approval or "no") .. " " .. why
+    end
+    assert(says("once.test", 443) == "once " and says("run.test", 443) == "run " and says("::1", 80) == "once ")
+    assert(says("no.test", 443) == "no refused", says("no.test", 443))
+    assert(says("raises.test", 443) == "no the question failed", says("raises.test", 443))
+    local before = #asked
+    for _, host in ipairs({ "*", "a\27[2J.test", "UPPER.test", "[::1]", "a:b" }) do
+      assert(says(host, 443):find("^no "), host)
+    end
+    assert(says("a.test", 0):find("^no "))
+    assert(#asked == before, table.concat(asked, ","))
+    -- A dial is still a dial, of a host named as the question's first word too.
+    local none, why = Route.ask(relay:fd(), "ask", 80, Clock.seconds(5))
+    assert(none == nil and why == "the starter made no connection", why)
+    assert(relay:close())
+    assert(serving:join(Clock.seconds(30)))
+    assert(starter:close())
+    local other = assert(raw.pair())
+    local silent, asks = assert(other[1]), assert(other[2])
+    local mute = Poll.spawn(function() Route.serve(silent:fd(), no_dial) end)
+    local approval, refused = Route.approval(asks:fd(), "a.test", 443, Clock.seconds(5))
+    assert(approval == nil and refused == "route: nothing is asked here", refused)
+    assert(asks:close())
+    assert(mute:join(Clock.seconds(30)))
+    assert(silent:close())
+  end)
+end
+
+--- A question nobody answers is cancelled when its time is over and when
+--- the relay takes it back, with the channel still open.
+local function test_a_question_is_cancelled()
+  local _time <close> = Testing.hold()
+  Poll.run(function()
+    local pair = assert(raw.pair())
+    local starter, relay = assert(pair[1]), assert(pair[2])
+    local began, cancelled = 0, 0
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+        return nil, Failure.new("dialled")
+      end, nil, nil, function(_: string, _: integer): Route.Approval?
+        began = began + 1
+        local _, why = Poll.notifier():wait()
+        if why ~= nil and why.kind == "cancelled" then cancelled = cancelled + 1 end
+        return "run"
+      end)
+    end)
+    local approval, why = Route.approval(relay:fd(), "a.test", 443, Clock.seconds(5))
+    assert(approval == nil and why == Poll.TIMEOUT, why)
+    assert(began == 1)
+    local left = Poll.spawn(function()
+      local _, _ = Route.approval(relay:fd(), "a.test", 443)
+    end)
+    while began < 2 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    left:cancel()
+    assert(left:join())
+    while cancelled < 2 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    -- And when the relay ends with one open, which holds the run no longer.
+    local last = Poll.spawn(function()
+      local _, _ = Route.approval(relay:fd(), "a.test", 443)
+    end)
+    while began < 3 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(raw.shutdown(relay:fd(), "both"))
+    assert(serving:join())
+    while cancelled < 3 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(last:join())
+    assert(relay:close())
+    assert(starter:close())
+  end)
+end
+
+--- A serving cancelled at any turn of a question ends without a raise that
+--- would end the starter's run.
+local function test_a_serving_that_ends_as_a_question_begins_raises_nothing()
+  for turns = 0, 12 do
+    Poll.run(function()
+      local pair = assert(raw.pair())
+      local starter, relay = assert(pair[1]), assert(pair[2])
+      local serving = Poll.spawn(function()
+        Route.serve(starter:fd(), function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+          return nil, Failure.new("dialled")
+        end, nil, nil, function(_: string, _: integer): Route.Approval?
+          local _, _ = Poll.notifier():wait()
+          return nil
+        end)
+      end)
+      local asking = Poll.spawn(function()
+        local _, _ = Route.approval(relay:fd(), "a.test", 443, Clock.seconds(5))
+      end)
+      for _ = 1, turns do
+        assert(Clock.sleep(0))
+      end
+      serving:cancel()
+      assert(serving:join())
+      asking:cancel()
+      assert(asking:join())
+      assert(starter:close())
+      assert(relay:close())
+    end)
+  end
 end

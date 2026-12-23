@@ -7,8 +7,8 @@ local ShapeKey = require("internal.build.shape_key")
 
 --- What gives the digest of each module of a tree of `texts`, by module; one named in `whole` is read whole, as a
 --- declaration is.
-local function digests(texts: {string: string}, whole?: string): function(slot: string, name: string): string?, string
-  return CompileReads.over(function(_: string, module: string): CompileReads.Source?, string
+local function digests(texts: {string: string}, whole?: string): function(name: string): string?, string
+  return CompileReads.over(function(module: string): CompileReads.Source?, string
     local text = texts[module]
     if text == nil then return nil, "" end
     local requires: mut {string} = {}
@@ -22,7 +22,7 @@ end
 
 --- The digest of the module `name` alone ([`digests`]).
 local function digest(texts: {string: string}, name: string, whole?: string): string
-  return (assert(digests(texts, whole)(name, name)))
+  return (assert(digests(texts, whole)(name)))
 end
 
 --- A library of parts that name one another, and none that another does not.
@@ -216,17 +216,19 @@ end
 local function test_what_takes_a_template_reads_only_the_types_its_code_names_of_the_safe_values()
   local safe = "local record Html\n  type SafeHtml = string\n  type SafeAttr = string\n  type SafeUrl = string\n  type SafeUrlPart = string\n" ..
     "  type SafeJson = string\n  type SafeSelector = string\n  type SafeTrigger = string\n  type SafeResourceUrl = string\nend\n" ..
-    "function Html.filled(v: string): boolean return v ~= \"\" end\nfunction Html.join(v: string): string return v end\nreturn Html\n"
-  local joined, filled = safe:gsub("join%(v: string", "join(v: integer"), safe:gsub("filled%(v: string%)", "filled(v: any)")
+    "function Html.join(v: string): string return v end\nreturn Html\n"
+  local joined = safe:gsub("join%(v: string", "join(v: integer")
+  local slots = "local record Slots\nend\nfunction Slots.filled(v: string): boolean return v ~= \"\" end\nreturn Slots\n"
   for _, module in ipairs({ "cosmic.template", "cosmic.template.html" }) do
     local texts: {string: string} = {
       ["cosmic.html"] = safe,
+      ["cosmic.template.slots"] = slots,
       [module] = "local record Markup\nend\nfunction Markup.fill(n: integer): string return \"\" end\n" ..
         "function Markup.html(src: string): string return src end\nreturn Markup\n",
       user = "local Markup = require(\"" .. module .. "\")\nreturn Markup.html(\"<p>x</p>\")\n",
     }
     assert(not changes(texts, "cosmic.html", joined), module)
-    assert(changes(texts, "cosmic.html", filled) == (module == "cosmic.template"), module)
+    assert(changes(texts, "cosmic.template.slots", (slots:gsub("v: string", "v: any"))), module)
     assert(changes(texts, "cosmic.html", (safe:gsub("SafeAttr = string", "SafeAttr = integer"))) == (module ~= "cosmic.template"), module)
   end
 end
@@ -386,6 +388,6 @@ local function test_circles_of_parts_and_of_modules_have_one_digest_from_whereve
   end
   -- One walk that keeps what it made for the first says the same of the second as a walk begun there.
   local digest_of = digests(first)
-  assert((assert(digest_of("one", "one"))) == digest(first, "one"))
-  assert((assert(digest_of("three", "three"))) == digest(first, "three"))
+  assert((assert(digest_of("one"))) == digest(first, "one"))
+  assert((assert(digest_of("three"))) == digest(first, "three"))
 end

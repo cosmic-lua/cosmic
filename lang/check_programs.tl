@@ -574,9 +574,13 @@ local MUST <const> = "local must = function(...) local v, why = ... if select('#
   "error(why == nil and 'the value before `!` is nil' or why, 2) end return ... end "
 
 local function generated(run: Programs.Run, wraps: {integer: string}, kind_only: boolean?): string
-  local classes: mut {integer: string} = {}
-  for id, decl in pairs(run.result.literals) do
-    classes[id] = decl.name
+  local inputs = Codegen.inputs_of(run.result, run.lowered)
+  if kind_only == true then
+    local types: mut {integer: Types.Type} = {}
+    for id, t in pairs(run.lowered.types) do
+      types[id] = if (t.tag == "named") and t.decl.kind == "enum" then run.program.store.string else t end
+    end
+    inputs.types = types
   end
   -- A method call of a record's function: a record of the program, reached by its name; one of a module, by a `require` of it.
   local receivers: mut {integer: string} = {}
@@ -584,8 +588,8 @@ local function generated(run: Programs.Run, wraps: {integer: string}, kind_only:
     receivers[id] = if decl.module == run.lowered.module then table.concat(decl.names, ".") else
       "require(" .. string.format("%q", decl.module) .. ")" end
   end
-  return Codegen.generate(run.chunk, run.scoped, nil, classes, if kind_only == true then {} else Check.enums(run.lowered) end, wraps, nil, nil,
-    nil, run.result.spreads, run.result.tags, run.result.lists, nil, nil, receivers).text
+  inputs.wraps, inputs.receivers = wraps, receivers
+  return Codegen.generate(run.chunk, run.scoped, inputs).text
 end
 
 function Programs.lua(run: Programs.Run): string

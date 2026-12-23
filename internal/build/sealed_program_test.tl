@@ -1,9 +1,7 @@
 --- [`test_key.program_database`]: the database a run seals its workers'
 --- databases from is read by its range of the program's file.
 
-local declared_key = require("internal.build.declared_key")
 local Fs = require("cosmic.fs")
-local sys = require("cosmic.sys")
 local test_key = require("internal.build.test_key")
 
 --- A program whose head is `head_bytes` long ahead of `database`, as a
@@ -46,18 +44,4 @@ local function test_a_file_that_is_no_artifact_is_refused(tmp: string)
   assert(other == nil and other_trouble:find("no artifact trailer", 1, true) ~= nil, other_trouble)
   local absent, absent_trouble = test_key.program_database(tmp .. "/absent")
   assert(absent == nil and absent_trouble ~= "", absent_trouble)
-end
-
---- The file read is named by what `fstat` said of it, not of its path: a link to it names the file it leads to, so
---- a seed of the program's digest is held to the file whose database was read.
-local function test_the_file_read_is_said_as_fstat_says_it_through_a_link(tmp: string)
-  local file = tmp .. "/program"
-  assert(Fs.write(file, program_of(8192, "SQLite format 3\0rows")))
-  assert(Fs.symlink(file, tmp .. "/link"))
-  local said = ""
-  assert(test_key.program_database(tmp .. "/link", nil, function(st: sys.Stat)
-    said = declared_key.said(st)
-  end))
-  assert(said == declared_key.said(assert(sys.stat(file))), said)
-  assert(said ~= declared_key.said(assert(sys.lstat(tmp .. "/link"))), "the link's own line was said")
 end

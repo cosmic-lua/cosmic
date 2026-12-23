@@ -23,12 +23,6 @@ Test.policy{ env = { "TMPDIR" }, requires = { "sandbox" } }
 
 local DENIED <const> = "Permission denied"
 
---- Whether `why`, a start's failure, is the host giving no Landlock or seccomp.
-local function unsandboxable(why: string): boolean
-  return why:find("Landlock", 1, true) ~= nil or why:find("seccomp", 1, true) ~= nil or
-    why:find("not implemented", 1, true) ~= nil
-end
-
 --- What a case left and how its program ended.
 local record Outcome
   code: integer
@@ -49,8 +43,8 @@ local function under(program: string, policy: Sandbox.Policy, args: {string}, op
   end
   local result, why = Child.run(argv, options)
   if result == nil then
-    assert(unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    assert(ChildPolicyFixture.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
+    Test.skip(tostring(why), ChildPolicyFixture.need(tostring(why)))
   end
   local held = assert(result, "Test.skip ends the test where the start is refused")
   return { code = held.code or -1, signal = held.signal or -1, said = held.stdout or "",
@@ -98,8 +92,8 @@ local function test_a_start_reports_a_grant_whose_name_leads_elsewhere(tmp: stri
   local handle, why = Child.start({ probe, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = policy,
     stdout = "capture" })
   if handle == nil then
-    assert(unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    assert(ChildPolicyFixture.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
+    Test.skip(tostring(why), ChildPolicyFixture.need(tostring(why)))
     return
   end
   local resolved = handle.resolved
@@ -128,8 +122,8 @@ local function test_a_grant_of_a_path_that_is_not_there_fails_naming_it(tmp: str
   local policy: Sandbox.Policy = { grants = itself(probe, { { path = tmp .. "/absent", letters = "r" } }) }
   local result, why = Child.run({ probe, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = policy })
   assert(result == nil)
-  if unsandboxable(tostring(why)) then
-    Test.skip(tostring(why))
+  if ChildPolicyFixture.unsandboxable(tostring(why)) then
+    Test.skip(tostring(why), ChildPolicyFixture.need(tostring(why)))
     return
   end
   assert(why.message:find("absent", 1, true), why)
@@ -149,8 +143,8 @@ local function test_an_interpreter_that_is_granted_too_runs_the_script(tmp: stri
     { path = probe, letters = "rx" } } }
   local ran, trouble = Child.run({ tmp .. "/scripts/run" }, { timeout_ns = Child.FOREVER, policy = policy, stdout = "capture" })
   if ran == nil then
-    assert(unsandboxable(tostring(trouble)), trouble)
-    Test.skip(tostring(trouble))
+    assert(ChildPolicyFixture.unsandboxable(tostring(trouble)), trouble)
+    Test.skip(tostring(trouble), ChildPolicyFixture.need(tostring(trouble)))
     return
   end
   assert(ran.stdout == "scripted\n", ran.stdout)
@@ -164,8 +158,8 @@ local function test_a_program_named_through_a_link_is_granted_by_what_it_leads_t
   local result, trouble = Child.run({ tmp .. "/bin/tool", "print", "hi" },
     { timeout_ns = Child.FOREVER, policy = { grants = itself(probe) }, stdout = "capture" })
   if result == nil then
-    assert(unsandboxable(tostring(trouble)), trouble)
-    Test.skip(tostring(trouble))
+    assert(ChildPolicyFixture.unsandboxable(tostring(trouble)), trouble)
+    Test.skip(tostring(trouble), ChildPolicyFixture.need(tostring(trouble)))
     return
   end
   assert(result.stdout == "hi\n", result.stdout)
@@ -237,8 +231,8 @@ local function test_tmp_is_removed_after_a_child_ended_for_its_timeout(tmp: stri
   local handle, why = Child.start({ probe, "write-tmp-and-wait" },
     { timeout_ns = Child.FOREVER, policy = policy, stdout = "null", stderr = "null" })
   if handle == nil then
-    assert(unsandboxable(tostring(why)), why)
-    Test.skip(tostring(why))
+    assert(ChildPolicyFixture.unsandboxable(tostring(why)), why)
+    Test.skip(tostring(why), ChildPolicyFixture.need(tostring(why)))
     return
   end
   assert(#sandbox_directories() == 1, "expected the child's one directory")
@@ -252,8 +246,8 @@ local function test_a_start_that_fails_leaves_no_tmp_behind(tmp: string)
   local policy: Sandbox.Policy = { grants = itself(probe, { { path = tmp .. "/absent", letters = "r" } }), setup = { tmp = true } }
   local none, why = Child.start({ probe, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = policy })
   assert(none == nil)
-  if unsandboxable(tostring(why)) then
-    Test.skip(tostring(why))
+  if ChildPolicyFixture.unsandboxable(tostring(why)) then
+    Test.skip(tostring(why), ChildPolicyFixture.need(tostring(why)))
     return
   end
   assert(#sandbox_directories() == 0, "a failed start left its directory behind")
@@ -295,8 +289,8 @@ local function test_a_limit_above_this_processs_hard_limit_fails_the_start(tmp: 
     assert(result.ok, "the start succeeded, and the child failed")
     return
   end
-  if unsandboxable(tostring(why)) then
-    Test.skip(tostring(why))
+  if ChildPolicyFixture.unsandboxable(tostring(why)) then
+    Test.skip(tostring(why), ChildPolicyFixture.need(tostring(why)))
     return
   end
   assert(why.message:find("^child: start: ") and why.message:find("not permitted", 1, true), why)

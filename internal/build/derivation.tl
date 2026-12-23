@@ -50,10 +50,10 @@ local record derivation
     source_hash: string
     file: string
     message: string
-    --- The source with the fix of every one of its errors written in, where each error is a `global` in a program, whose
-    --- fix is the word `local` in its place: a text of the same length that parses, each token where it was. The checker
-    --- reads it to tell, in the same run, what it would say once the fix is made. nil for any other source: after any
-    --- other error the parser's tree is no whole program. `message` then holds every error, a line each.
+    --- The source with the fix of every one of its errors written in, where each fix moves no token
+    --- ([`lang.parser`]'s `Repair`): a text of the same length that parses, each other token where it was. The checker
+    --- reads it to tell, in the same run, what it would say once the fixes are made. nil for any other source: after any
+    --- other error the parser's tree is no whole program.
     repaired?: string
   end
 end
@@ -115,7 +115,7 @@ end
 --- A template's import path, the convention a `.tl` file gets with its
 --- extension swapped: `pages/home.tmpl` is `pages.home`, and a
 --- directory's own `init.tmpl` is the directory, `pages`.
-local function import_path_of_template(file: string): string
+function derivation.template_module(file: string): string
   local stem = file:gsub("%.tmpl$", "")
   if stem:sub(-5) == "/init" then
     stem = stem:sub(1, -6)
@@ -145,7 +145,7 @@ local function derive_templates(db: Database, refusal: derivation.Refusal): bool
       return false, tostring(compile_trouble)
     end
     local ok, insert_trouble = db:run(insert_derived,
-      { text(file), text(import_path_of_template(file)), text("module"),
+      { text(file), text(derivation.template_module(file)), text("module"),
         text("template"), text(from_hash), text(source) })
     if not ok then
       return false, file .. ": " .. tostring(insert_trouble)

@@ -344,7 +344,7 @@ local function request_of(argv: {string}): Request?, string
     words[#words + 1] = argv[slot]
   end
   local parsed, trouble = Flags.parse(words, 1, spec)
-  if parsed == nil then return nil, trouble end
+  if parsed == nil then return nil, tostring(trouble) end
   local policy, why = table_of(parsed)
   if policy == nil then return nil, why end
   local request: Request = {
@@ -703,7 +703,7 @@ end
 
 --- [`HeldRun.run`], its failure in words, as [`verb.Io`]'s `run` gives it, without its own prefix.
 local function held_run(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
-  local result, why = HeldRun.run(argv, opts, guard)
+  local result, why = HeldRun.run(argv, opts, nil, guard)
   if result == nil then return nil, (tostring(why):gsub("^held run: start: ", "", 1)) end
   return result, ""
 end
@@ -1024,7 +1024,6 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   program_slot = verb.program_slot,
-  takes = "options, then a program and its arguments",
   exits = "`sandbox` prints nothing of its own when the program starts (`--tailnet-node` says what its node does; a program that loads libraries and exits 127 without `--system` gets a hint at it; `--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it or the wait for the node's sign-in, or 124 when `--timeout` did or passed with its output still waiting for a reader; it exits 2 when it refuses its command line, 5 when the file of an output did not take all that the program wrote, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
   passthrough = "its output and exit status are the program's (cmd/cosmic/sandbox_test.tl)",
 }

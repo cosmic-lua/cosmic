@@ -543,7 +543,9 @@ end
 --- Rows to stdout; complaints and the summary to stderr.
 local standard: sql.Output = {
   out = function(line: string): boolean, string
-    return log:say(line)
+    local why = log:say(line)
+    if why ~= nil then return false, tostring(why) end
+    return true, ""
   end,
   err = function(line: string)
     local _, _ = Fs.put(Fs.stderr, line .. "\n")
@@ -1119,7 +1121,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   local refuse = Flags.refuser(Verb, "cosmic sql", complain)
   local parsed, parse_trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then
-    return refuse(parse_trouble)
+    return refuse(tostring(parse_trouble))
   end
   local statement, files, words_trouble = split_words(parsed.words)
   if statement == nil then
@@ -1224,7 +1226,6 @@ sql.spec = {
   bare = false,
   reads = true,
   recheck_on_refusal = false,
-  takes = "one statement and any number of files",
 }
 
 return sql

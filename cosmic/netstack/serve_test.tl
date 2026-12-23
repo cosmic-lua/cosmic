@@ -8,30 +8,16 @@ local Dev = require("cosmic.web.dev")
 local Failure = require("cosmic.failure")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
-local Netstack = require("cosmic.netstack")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Tailscale = require("cosmic.tailscale")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Web = require("cosmic.web")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local WebSinkFixture = require("internal.build.web_sink_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" } }
-
---- Two stacks, each sending to the other.
-local function pair(): Netstack.Stack, Netstack.Stack
-  local a, b: Netstack.Stack?, Netstack.Stack? = nil, nil
-  local made_a = assert(Netstack.new({
-    addresses = { "100.64.0.1", "fd7a:115c:a1e0::1" },
-    output = function(packet: string) assert(b):input(packet) end,
-  }))
-  local made_b = assert(Netstack.new({
-    addresses = { "100.64.0.2", "fd7a:115c:a1e0::2" },
-    output = function(packet: string) assert(a):input(packet) end,
-  }))
-  a, b = made_a, made_b
-  return made_a, made_b
-end
 
 --- The response to `request` sent over `conn`, read whole.
 local function exchange(conn: Net.Conn, request: Message.RequestParts): Message.Response
@@ -47,7 +33,8 @@ local function exchange(conn: Net.Conn, request: Message.RequestParts): Message.
 end
 
 local function test_the_http_server_serves_over_a_stack_listener()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local listener = assert(b:listen(80))
   local seen: mut {string} = {}
   local said: mut {string} = {}
@@ -89,7 +76,8 @@ local function test_the_http_server_serves_over_a_stack_listener()
 end
 
 local function test_a_read_waits_in_its_task_while_others_run()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local order: mut {string} = {}
   Poll.run(function()
     Poll.spawn(function() a:run() end)
@@ -117,17 +105,19 @@ local function test_a_read_waits_in_its_task_while_others_run()
 end
 
 local function test_a_dial_with_no_listener_is_refused()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   Poll.run(function()
     local conn, why = a:dial("100.64.0.2", 9, { timeout_ns = Clock.seconds(5) })
-    assert(conn == nil and why.message == "connection refused", tostring(why))
+    assert(conn == nil and why.message == "connection refused" and why.errno == sys.ECONNREFUSED, tostring(why))
     a:close()
     b:close()
   end)
 end
 
 local function test_outside_a_task_a_wait_fails_at_once()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local listener = assert(b:listen(7))
   local _, timed = listener:accept(0)
   assert(timed ~= nil and timed.kind == "timeout")
@@ -138,7 +128,8 @@ local function test_outside_a_task_a_wait_fails_at_once()
 end
 
 local function test_datagrams_go_both_ways()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local sa = assert(a:datagram(0))
   local sb = assert(b:datagram(5353))
   assert(sa:send("question", Net.udp("100.64.0.2", 5353)))
@@ -161,7 +152,8 @@ local function test_datagrams_go_both_ways()
 end
 
 local function test_a_web_app_serves_over_a_stack_listener()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local listener = assert(b:listen(8080))
   local app = Web.app({ routes = {
     Web.get("/who", function(req: Web.Request): Web.Response
@@ -189,7 +181,8 @@ local function test_a_web_app_serves_over_a_stack_listener()
 end
 
 local function test_net_serve_takes_a_stack_listener_alone()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local listener = assert(b:listen(9))
   local heard = ""
   assert(Net.serve({
@@ -222,7 +215,7 @@ local function test_net_serve_takes_a_stack_listener_alone()
 end
 
 local function test_a_development_app_refuses_a_stack_listener()
-  local _, b = pair()
+  local b = NetstackFixture.pair().b
   local listener = assert(b:listen(8080))
   local quiet_recorded = WebSinkFixture.recording()
   local app = Dev.app({ routes = {}, sink = quiet_recorded.sink }, { enabled = true })
@@ -232,7 +225,8 @@ local function test_a_development_app_refuses_a_stack_listener()
 end
 
 local function test_a_debug_app_on_a_stack_listener_is_warned_of()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local listener = assert(b:listen(8080))
   local recorded = WebSinkFixture.recording()
   local app = Web.app{ routes = {}, debug = true, sink = recorded.sink }
@@ -246,7 +240,8 @@ local function test_a_debug_app_on_a_stack_listener_is_warned_of()
 end
 
 local function test_server_serving_keeps_listening()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local listener = assert(b:listen(80))
   local heard = ""
   local said = assert(Server.serving({
@@ -276,7 +271,8 @@ local function test_a_listening_entry_that_is_no_listener_raises()
 end
 
 local function test_net_serve_takes_an_idle_accept_timeout_quietly()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local listener = assert(b:listen(9, { timeout_ns = Clock.ms(5) }))
   local said: mut {string} = {}
   assert(Net.serve({
@@ -303,7 +299,8 @@ local function test_net_serve_takes_an_idle_accept_timeout_quietly()
 end
 
 local function test_a_stack_conn_checks_its_arguments_at_the_caller()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   assert(b:listen(80))
   local conn = assert(a:open("100.64.0.2", 80))
   -- Each raise names this file: the caller's mistake, not the carrier's.
@@ -337,7 +334,8 @@ end
 --- name whoever holds the same address on its own tailnet. A whois that
 --- names someone for every address names nobody here.
 local function test_a_stack_listener_without_node_has_no_identity()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local listener = assert(b:listen(8081))
   local asked = 0
   local anyone: Tailscale.WhoIs = {
@@ -386,7 +384,8 @@ local function test_a_stack_listener_without_node_has_no_identity()
   local refused = serve_once(true, false)
   assert(refused.status == 403, tostring(refused.status))
   for _, wrapped in ipairs({ false, true }) do
-    a, b = pair()
+    local next_stacks = NetstackFixture.pair()
+    a, b = next_stacks.a, next_stacks.b
     listener = assert(b:listen(8081))
     local open = serve_once(false, wrapped)
     assert(open.status == 200 and open.body == "nobody", open.body)

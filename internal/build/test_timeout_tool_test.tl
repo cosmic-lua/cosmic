@@ -9,6 +9,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local confine = require("internal.build.confine")
 local nested_test_fixture = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start. A test that runs `cosmic test`
@@ -113,6 +114,35 @@ end
   assert(not text:find("FAIL  suite.starts_test", 1, true), text)
 end
 
+--- A fuzz property that runs out of time under FUZZ_ITERS is told what lengthens its deadline; a test is not.
+local function test_a_fuzz_property_that_runs_out_is_told_what_lengthens_it(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.write(root .. "/suite/slow_test.tl", [[
+local Fuzz = require("cosmic.fuzz")
+
+local function test_sleeps()
+  local _, _ = require("cosmic.clock").sleep(2000000000)
+  assert(true)
+end
+
+local function fuzz_sleeps(): Fuzz.Target
+  return Fuzz.target({ name = "sleeps", gen = function(_src: Fuzz.Source): string return "" end,
+    check = function(_input: string): boolean, string
+      local _, _ = require("cosmic.clock").sleep(2000000000)
+      return true, ""
+    end })
+end
+]]))
+  local said = nested_test_fixture.run({ "--timeout", "1" }, { cwd = root, output = tmp .. "/slow.out",
+    unset = { "COSMIC_TEST_ALL", "COSMIC_TEST_TIMEOUT", "FUZZ_SECONDS" },
+    set = { COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_SLOWDOWN = "1", TMPDIR = tmp, FUZZ_ITERS = "500" },
+    timeout_ns = Clock.seconds(150) }).text
+  assert(said:find("2 of 2 tests failed", 1, true), said)
+  local _, hints = said:gsub("FUZZ_ITERS=500 lengthens no deadline: give a longer %-%-timeout SECONDS; with neither that nor COSMIC_TEST_TIMEOUT named, FUZZ_SECONDS=N", "")
+  assert(hints == 1, said)
+end
+
 --- A test that runs out of time says where its processes waited: one that opens a FIFO no process writes waits in the
 --- kernel at wait_for_partner, which the line says, with what it means. Only Linux has a /proc to read it from.
 local function test_a_test_that_runs_out_says_where_it_waited(tmp: string)
@@ -144,14 +174,15 @@ local function written_below(dir: string, name: string): string?
 end
 
 --- Runs a module of two tests under a limit of four seconds, and stops the runner for five once the second has begun,
---- which then prints more than a pipe or a socket holds: what the run said. `sandbox` is its COSMIC_TEST_SANDBOX.
-local function stopped_runner(tmp: string, sandbox: string): string
+--- which then prints more than a pipe or a socket holds: what the run said. `sandbox` is its COSMIC_TEST_SANDBOX. With
+--- `prints`, the second prints without a pause until then, so the stop meets the runner as it reads.
+local function stopped_runner(tmp: string, sandbox: string, prints: boolean): string
   local root, temp, output = tmp .. "/project", tmp .. "/temp", tmp .. "/run.out"
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.mkdirs(temp))
   assert(Fs.mkdirs(root .. "/data"))
   assert(Fs.write(root .. "/data/file", ""))
-  assert(Fs.write(root .. "/suite/prints_test.tl", [[
+  assert(Fs.write(root .. "/suite/prints_test.tl", ([[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
@@ -164,10 +195,14 @@ local function test_a_first()
 end
 local function test_b_prints(tmp: string)
   assert(Fs.write(tmp .. "/begun", ""))
-  while not assert(Fs.status(tmp .. "/stopped")).exists do assert(Clock.sleep(Clock.ms(5))) end
+  while not assert(Fs.status(tmp .. "/stopped")).exists do
+    if PRINTS then print((("y"):rep(1023) .. "\n"):rep(1024)) else assert(Clock.sleep(Clock.ms(5))) end
+  end
+  -- The runner reads all there is and judges the deadline while this test still runs.
+  assert(Clock.sleep(Clock.ms(300)))
   print((("x"):rep(1023) .. "\n"):rep(2048))
 end
-]]))
+]]):gsub("PRINTS", tostring(prints)) .. ""))
   local env: mut {string:string} = Test.environment()
   env["COSMIC_TEST_ALL"], env["COSMIC_TEST_TIMEOUT"] = nil, nil
   env["COSMIC_VERDICT_CACHE"], env["COSMIC_TEST_SLOWDOWN"] = "0", "1"
@@ -197,22 +232,32 @@ end
 --- The time in which the runner reads nothing is not a test's: one that has more to say than its pipe holds waits for
 --- the runner. Unsandboxed, each test has a worker of its own.
 local function test_the_time_the_runner_is_away_is_not_the_tests(tmp: string)
-  local text = stopped_runner(tmp, "0")
+  local text = stopped_runner(tmp, "0", false)
+  assert(text:find("2 tests passed", 1, true), text)
+end
+
+--- Asserts that `text`, what the run of [`stopped_runner`] said, has both tests pass in copies of one worker; skips the
+--- test where the host forks none.
+local function not_a_copys(text: string)
+  if text:find("; sandboxed", 1, true) == nil then
+    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
+  end
+  local abi, _ = confine.landlock_abi()
+  if abi == nil or abi < 6 then
+    Test.skip("a worker forks where Landlock scopes signals, from ABI 6", "landlock:6")
+  end
+  assert(text:find("2 tests ran in copies of 1 worker", 1, true), text)
   assert(text:find("2 tests passed", 1, true), text)
 end
 
 --- Nor is it that of a test run in a copy of a worker its module's tests share, whose runner reads a socket.
 local function test_the_time_the_runner_is_away_is_not_a_copys(tmp: string)
-  local text = stopped_runner(tmp, "")
-  if text:find("; sandboxed", 1, true) == nil then
-    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
-  end
-  local refused = text:match("since none could fork %(([^\n]*)")
-  if refused ~= nil and refused:find("Landlock", 1, true) ~= nil then
-    Test.skip("its run's workers could not fork here: " .. refused)
-  end
-  assert(text:find("2 tests ran in copies of 1 worker", 1, true), text)
-  assert(text:find("2 tests passed", 1, true), text)
+  not_a_copys(stopped_runner(tmp, "", false))
+end
+
+--- Nor where the runner is stopped as it reads what the copy prints: that time is not the reading's.
+local function test_the_time_the_runner_is_stopped_as_it_reads_is_not_a_copys(tmp: string)
+  not_a_copys(stopped_runner(tmp, "", true))
 end
 
 --- A slowdown that is no whole number from 1 to 20 is refused before any test runs, and the run says why.

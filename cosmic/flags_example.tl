@@ -14,7 +14,7 @@ function Example.parse()
   assert(got.set["--check"] == true and got.values["--jobs"] == "2" and got.words[1] == "a.tl")
   local _, why = Flags.parse({ "fix", "--chek" }, 2, { ["--check"] = false })
   print(why)
-  assert(why == "no such option: --chek; did you mean --check?")
+  assert(tostring(why) == "no such option: --chek; did you mean --check?")
 end
 
 --- An option the line must give: `required` in its [`Flags.Option`]. A line
@@ -24,12 +24,12 @@ function Example.required()
   local out: Flags.Option = { value = "path", about = "where to write", required = true }
   local _, why = Flags.parse({ "put", "a.txt" }, 2, { ["--out"] = out })
   print(why)
-  assert(why == "--out is required")
+  assert(tostring(why) == "--out is required")
   local put: Flags.Command = { usage = "[options] <file>", spec = { ["--out"] = out } }
   local commands: {string:Flags.Command} = { put = put }
   local ran, refusal = Flags.dispatch({ "put", "a.txt" }, 1, commands, "prog")
   print(refusal)
-  assert(ran == nil and refusal == "put: --out is required; usage: prog put [options] <file>")
+  assert(ran == nil and tostring(refusal) == "put: --out is required; usage: prog put [options] <file>")
   print(Flags.help(put, "prog put"))
 end
 
@@ -49,7 +49,7 @@ function Example.dispatch()
   assert(ran ~= nil and ran.code == 0 and ran.help == "", why)
   ran, why = Flags.dispatch({ "biuld" }, 1, commands, "prog")
   print(why)
-  assert(ran == nil and why == "no such command: biuld; did you mean build?")
+  assert(ran == nil and tostring(why) == "no such command: biuld; did you mean build?")
 end
 
 --- A program whose first word is a command -- `ledger report may.csv
@@ -90,8 +90,9 @@ function Example.subcommands()
   local function main(argv: {string}): integer
     local ran, why = Flags.dispatch(argv, 1, commands, "ledger")
     if ran == nil then
-      -- A program writes this to standard error: Log.new("ledger"):complain(why).
-      asked[#asked + 1] = why
+      -- A program writes this to standard error: Log.new("ledger"):complain(tostring(why)).
+      local said = tostring(why)
+      asked[#asked + 1] = said
       return 2
     end
     if ran.help ~= "" then print(ran.help) end

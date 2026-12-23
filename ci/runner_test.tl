@@ -1,48 +1,46 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 local Descriptor = require("ci.descriptor")
 local Runner = require("ci.runner")
 local Seams = require("ci.seams")
-local Sqlite = require("cosmic.sqlite")
-local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 --- The tests start /bin/sh and the programs it runs.
 Test.policy{ profiles = { "system" } }
 
---- A number a stand-in or a callback sets.
-local record Count
-  mut value: integer
+--- What `work` puts on stderr through the driver's seam, one entry a call.
+local function said_by(work: function()): {string}
+  local messages: mut {string} = {}
+  local seams = Seams.calls()
+  local put = seams.fs_put
+  seams.fs_put = function(fd: integer, bytes: string): boolean, string
+    if fd ~= Fs.stderr then return put(fd, bytes) end
+    messages[#messages + 1] = bytes
+    return true, ""
+  end
+  local ok, raised = pcall(work)
+  seams.fs_put = put
+  assert(ok, tostring(raised))
+  return messages
 end
 
-local function test_runner_records_without_aliasing_subject(tmp: string)
-  local candidate, state = tmp .. "/candidate", tmp .. "/state"
-  assert(Fs.mkdirs(candidate))
-  assert(Fs.mkdirs(state))
-  local c: Runner.Context = { database = state .. "/operations.db",
-    worker = "worker", run = "run", attempt = "1", candidate = candidate }
+--- An operation's outcome, which a failure also names on stderr.
+local function test_an_operation_names_its_failure(tmp: string)
   local function execute(phase: string, argv: {string}, timeout?: integer): Runner.Outcome
-    return Runner.operation(c, phase, { argv = argv, cwd = candidate,
-      timeout_ns = timeout })
+    return Runner.operation(phase, { argv = argv, cwd = tmp, timeout_ns = timeout })
   end
-  assert(execute("success", { "/bin/sh", "-c", "exit 0" }).code == 0)
-  assert(execute("exit", { "/bin/sh", "-c", "exit 23" }).code == 23)
-  assert(execute("start", { "/missing/command" }).status == "start-error")
-  assert(execute("success", { "/bin/sh", "-c", "exit 0" }).code == 0)
-  local timed = execute("timeout", { "/bin/sh", "-c", "sleep 30" }, Clock.ms(20))
-  assert(timed.code == 124 and timed.elapsed_ns >= Clock.ms(10) and
-      timed.elapsed_ns < Clock.seconds(5), "timeout did not preserve its nanosecond duration")
-  assert(Fs.write(candidate .. "/o.db", "candidate state"))
-  local database_exists = assert(Fs.status(c.database)).exists
-  assert(database_exists and assert(Fs.read(candidate .. "/o.db")) == "candidate state")
-  local bad_candidate: Runner.Context = { database = candidate .. "/bad.db",
-    worker = c.worker, run = c.run, attempt = c.attempt, candidate = candidate }
-  local bad_request: Runner.Request = { argv = { "/bin/sh", "-c", "exit 0" }, cwd = candidate }
-  local accepted, _ = pcall(Runner.operation, bad_candidate, "bad", bad_request)
-  assert(not accepted,
-    "candidate database was accepted")
+  local said = said_by(function()
+    assert(execute("success", { "/bin/sh", "-c", "exit 0" }).code == 0)
+    assert(execute("exit", { "/bin/sh", "-c", "exit 23" }).code == 23)
+    assert(execute("start", { "/missing/command" }).status == "start-error")
+    local timed = execute("timeout", { "/bin/sh", "-c", "sleep 30" }, Clock.ms(20))
+    assert(timed.code == 124 and timed.elapsed_ns >= Clock.ms(10) and
+        timed.elapsed_ns < Clock.seconds(5), "timeout did not preserve its nanosecond duration")
+  end)
+  assert(#said == 3 and said[1] == "exit: exit (status 23)\n", said[1])
+  assert(assert(said[2]):find("^start: start%-error %(status 1%): .") ~= nil, said[2])
+  assert(said[3] == "timeout: timeout (status 124)\n", said[3])
 end
 
 local function test_runner_owns_input_and_retained_output(tmp: string)
@@ -63,66 +61,32 @@ local function test_runner_owns_input_and_retained_output(tmp: string)
   assert(not opened, "retained output open failure was hidden")
 end
 
-local function test_operation_records_retained_open_failure_as_error(tmp: string)
-  local candidate, state = tmp .. "/candidate", tmp .. "/state"
-  assert(Fs.mkdirs(candidate))
-  assert(Fs.mkdirs(state))
-  local database = state .. "/operations.db"
-  local context: Runner.Context = { database = database, worker = "worker",
-    run = "run", attempt = "1", candidate = candidate }
-  local outcome = Runner.operation(context, "retained-open", {
-    argv = { "/bin/sh", "-c", "exit 0" }, cwd = candidate,
-    output = tmp .. "/missing/out",
-  })
-  assert(outcome.status == "error" and outcome.code == 1 and outcome.trouble ~= nil,
+local function test_an_operation_whose_output_cannot_be_opened_is_an_error(tmp: string)
+  local outcome: Runner.Outcome? = nil
+  local said = said_by(function()
+    outcome = Runner.operation("retained-open", { argv = { "/bin/sh", "-c", "exit 0" }, cwd = tmp,
+      output = tmp .. "/missing/out" })
+  end)
+  local got = assert(outcome)
+  assert(got.status == "error" and got.code == 1 and got.trouble ~= nil,
     "retained open failure did not return an error outcome")
-  local db = assert(Sqlite.open(database))
-  local rows = assert(db:rows([[
-    SELECT c.status, c.detail
-      FROM operation_events s JOIN operation_events c ON c.start_id = s.id
-     WHERE s.phase = 'retained-open' AND c.event = 'complete'
-  ]]))
-  assert(db:close())
-  assert(#rows == 1 and assert(rows[1]):text(1) == "error" and assert(rows[1]):text(2) ~= "",
-    "retained open failure was left incomplete")
+  assert(#said == 1 and assert(said[1]):find("retained-open: error (status 1): ", 1, true) == 1, said[1])
 end
 
-local function test_step_records_work_done_in_process(tmp: string)
-  local candidate, state = tmp .. "/candidate", tmp .. "/state"
-  assert(Fs.mkdirs(candidate))
-  assert(Fs.mkdirs(state))
-  local database = state .. "/operations.db"
-  local context: Runner.Context = { database = database, worker = "worker",
-    run = "run", attempt = "1", candidate = candidate }
-  local done = Runner.step(context, "done", function(): boolean, string
-    return true, ""
-  end)
-  assert(done.status == "success" and done.code == 0)
-  local refused = Runner.step(context, "refused", function(): boolean, string
-    return false, "no such thing"
-  end)
-  assert(refused.status == "error" and refused.code == 1 and
-      refused.trouble == "no such thing")
+local function test_a_step_is_work_done_in_process()
   local long_error = string.rep("step error; ", 100)
-  local raised = Runner.step(context, "raised", function(): boolean, string
-    error(long_error, 0)
+  local said = said_by(function()
+    local done = Runner.step("done", function(): boolean, string return true, "" end)
+    assert(done.status == "success" and done.code == 0)
+    local refused = Runner.step("refused", function(): boolean, string
+      return false, "no such thing"
+    end)
+    assert(refused.status == "error" and refused.code == 1 and refused.trouble == "no such thing")
+    local raised = Runner.step("raised", function(): boolean, string error(long_error, 0) end)
+    assert(raised.status == "error" and raised.code == 1 and raised.trouble == long_error:sub(1, 1000))
   end)
-  assert(raised.status == "error" and raised.code == 1 and
-      raised.trouble == long_error:sub(1, 1000))
-  local db = assert(Sqlite.open(database))
-  local rows = assert(db:rows([[
-    SELECT s.phase, c.status, coalesce(c.detail, ''), c.exit_code IS NULL
-      FROM operation_events s JOIN operation_events c ON c.start_id = s.id
-     WHERE c.event = 'complete' ORDER BY s.id
-  ]]))
-  assert(db:close())
-  assert(#rows == 3 and assert(rows[1]):text(1) == "done" and assert(rows[1]):text(2) == "success" and
-      assert(rows[2]):text(2) == "error" and assert(rows[2]):text(3) == "no such thing" and
-      assert(rows[3]):text(1) == "raised" and assert(rows[3]):text(3) == long_error:sub(1, 1000),
-    "a step was not recorded with its outcome")
-  for _, row in ipairs(rows) do
-    assert(row:integer(4) == 1, "a boolean step acquired an exit code")
-  end
+  assert(#said == 2 and said[1] == "refused: error (status 1): no such thing\n" and
+      said[2] == "raised: error (status 1): " .. long_error:sub(1, 1000) .. "\n", table.concat(said))
 end
 
 --- What Runner.execute returns while the child's run returns `result`.
@@ -165,240 +129,18 @@ local function test_execute_passes_more_descriptors(tmp: string)
     "the child did not read the descriptor it was given")
 end
 
-local function test_phase_keeps_exit_codes_full_errors_and_callback_times(tmp: string)
-  local candidate, state = tmp .. "/candidate", tmp .. "/state"
-  assert(Fs.mkdirs(candidate))
-  assert(Fs.mkdirs(state))
-  local context: Runner.Context = { database = state .. "/operations.db", worker = "worker",
-    run = "run", attempt = "1", candidate = candidate }
+local function test_a_phase_keeps_its_status_and_says_a_whole_error()
   local detail = string.rep("full phase failure; ", 100)
-  local messages: mut {string} = {}
-  local seams = Seams.calls()
-  local put = seams.fs_put
-  seams.fs_put = function(fd: integer, bytes: string): boolean, string
-    if fd ~= Fs.stderr then return put(fd, bytes) end
-    messages[#messages + 1] = bytes
-    return true, ""
-  end
-  local entered: Count = { value = 0 }
-  local leaving: Count = { value = 0 }
-  local returned: Count = { value = 0 }
-  local called, failure = pcall(function(): boolean
-    assert(Runner.phase(context, "done", function(): integer
-      entered.value = Clock.monotonic_ns()
-      assert(Clock.sleep(Clock.ms(1)))
-      leaving.value = Clock.monotonic_ns()
-      return 0
-    end) == 0)
-    returned.value = Clock.monotonic_ns()
-    assert(Runner.phase(context, "refused", function(): integer return 23 end) == 23)
-    assert(#messages == 0, "a returned status logged another diagnostic")
-    assert(Runner.phase(context, "raised", function(): integer error(detail, 0) end) == 1)
-    return true
+  local said = said_by(function()
+    assert(Runner.phase(function(): integer return 0 end) == 0)
+    assert(Runner.phase(function(): integer return 23 end) == 23)
+    assert(Runner.phase(function(): integer error(detail, 0) end) == 1)
   end)
-  seams.fs_put = put
-  assert(called, tostring(failure))
-  assert(#messages == 1 and messages[1] == detail .. "\n", "phase error logging changed")
-  local db = assert(Sqlite.open(context.database))
-  local rows = assert(db:rows([[
-    SELECT s.phase, c.status, c.exit_code, coalesce(c.detail, ''),
-           s.monotonic_ns, c.monotonic_ns, c.elapsed_ns, c.signal IS NULL, c.timed_out
-      FROM operation_events s JOIN operation_events c ON c.start_id = s.id
-     WHERE c.event = 'complete' ORDER BY s.id
-  ]]))
-  assert(db:close())
-  assert(#rows == 3 and assert(rows[1]):text(1) == "done" and assert(rows[1]):text(2) == "success" and assert(rows[1]):integer(3) == 0)
-  assert(assert(rows[2]):text(1) == "refused" and assert(rows[2]):text(2) == "exit" and assert(rows[2]):integer(3) == 23)
-  assert(assert(rows[3]):text(1) == "raised" and assert(rows[3]):text(2) == "error" and assert(rows[3]):integer(3) == 1 and
-      assert(rows[3]):text(4) == detail, "the phase's full error or durable exit code was lost")
-  local started = assert(rows[1]):integer(5)
-  local finished = assert(rows[1]):integer(6)
-  assert(started <= entered.value and finished >= leaving.value and finished <= returned.value and
-      assert(rows[1]):integer(7) == finished - started, "phase timestamps do not enclose its callback")
-  for _, row in ipairs(rows) do
-    assert(row:integer(8) == 1 and row:integer(9) == 0, "a phase acquired a child's signal or timeout")
-  end
-end
-
-local function test_phase_keeps_a_nested_child_timeout_separate(tmp: string)
-  local candidate, state = tmp .. "/candidate", tmp .. "/state"
-  assert(Fs.mkdirs(candidate))
-  assert(Fs.mkdirs(state))
-  local context: Runner.Context = { database = state .. "/operations.db", worker = "worker",
-    run = "run", attempt = "1", candidate = candidate }
-  assert(Runner.phase(context, "outer", function(): integer
-    return Runner.operation(context, "child", { argv = { "/bin/sh", "-c", "sleep 30" },
-      cwd = candidate, timeout_ns = Clock.ms(20) }).code
-  end) == 124)
-  local db = assert(Sqlite.open(context.database))
-  local rows = assert(db:rows([[
-    SELECT s.phase, c.status, coalesce(c.exit_code, -1), c.timed_out, s.id, c.id
-      FROM operation_events s JOIN operation_events c ON c.start_id = s.id
-     WHERE c.event = 'complete' ORDER BY s.id
-  ]]))
-  assert(db:close())
-  assert(#rows == 2 and assert(rows[1]):text(1) == "outer" and assert(rows[1]):text(2) == "exit" and
-      assert(rows[1]):integer(3) == 124 and assert(rows[1]):integer(4) == 0, "parent phase lost its returned exit status")
-  assert(assert(rows[2]):text(1) == "child" and assert(rows[2]):text(2) == "timeout" and assert(rows[2]):integer(4) == 1,
-    "the child timeout lost its own operation row")
-  assert(assert(rows[1]):integer(5) < assert(rows[2]):integer(5) and
-      assert(rows[2]):integer(6) < assert(rows[1]):integer(6), "nested operation events are out of order")
-end
-
---- A flag a callback sets.
-local record Flag
-  mut value: boolean
-end
-
-local function test_phase_rejects_a_candidate_database_before_its_action(tmp: string)
-  local candidate = tmp .. "/candidate"
-  assert(Fs.mkdirs(candidate))
-  local context: Runner.Context = { database = candidate .. "/operations.db", worker = "worker",
-    run = "run", attempt = "1", candidate = candidate }
-  local ran: Flag = { value = false }
-  local called, failure = pcall(Runner.phase, context, "refused", function(): integer
-    ran.value = true
-    return 0
-  end)
-  assert(not called and tostring(failure):find("outside candidate checkout", 1, true) ~= nil)
-  assert(not ran.value and not assert(Fs.status(context.database)).exists, "a refused phase did work")
-end
-
-local function spawn_context(tmp: string): Runner.Context
-  local candidate, state = tmp .. "/candidate", tmp .. "/state"
-  assert(Fs.mkdirs(candidate))
-  assert(Fs.mkdirs(state))
-  return { database = state .. "/operations.db", worker = "worker",
-    run = "run", attempt = "1", candidate = candidate }
-end
-
-local function completes(database: string): Sqlite.Rows
-  local db = assert(Sqlite.open(database))
-  local rows = assert(db:rows([[
-    SELECT s.phase, c.status, coalesce(c.exit_code, -1), c.timed_out
-      FROM operation_events s JOIN operation_events c ON c.start_id = s.id
-     WHERE c.event = 'complete' ORDER BY c.id
-  ]]))
-  assert(db:close())
-  return rows
-end
-
---- A shell command that ends only once the test releases it: it opens the named pipe `path` to read and write,
---- reads one line from it, then runs `after`. An order of ends then needs no sleep. The command holds the pipe open
---- itself, so the line [`release`] writes waits in it: a reader whose open blocked until a writer came can miss a
---- writer that opened and closed at once (macOS), and then wait for good.
-local function held(path: string, after: string): {string}
-  assert(sys.mkfifo(path, 384))
-  return { "/bin/sh", "-c", "exec 3<>\"$0\"; read -r _ <&3; exec 3<&-; " .. after, path }
-end
-
---- Lets the command `held` made for `path` go on, by a line written to its pipe: the open fails until the command
---- has opened the pipe, so it is tried again until then.
-local function release(path: string)
-  local writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
-  while writer == nil do
-    assert(Clock.sleep(Clock.ms(2)))
-    writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
-  end
-  assert(sys.write(writer, "go\n") == 3, "the line that releases the held command was not written whole")
-  local _, _ = sys.close(writer)
-end
-
-local function test_spawned_commands_run_at_once_and_are_reaped_in_the_order_they_end(tmp: string)
-  local c = spawn_context(tmp)
-  local slow = Runner.spawn(c, "slow", { argv = held(tmp .. "/slow.go", "exit 5"),
-    cwd = c.candidate, output = tmp .. "/slow.out" })
-  local quick = Runner.spawn(c, "quick", { argv = { "/bin/sh", "-c", "printf quick" },
-    cwd = c.candidate, output = tmp .. "/quick.out" })
-  local pending = { slow, quick }
-  local first = Runner.wait_any(pending)
-  assert(first == quick, "the command that ended first was not returned first")
-  local outcome = Runner.reap(first)
-  assert(outcome.code == 0 and outcome.status == "success")
-  assert(assert(Fs.read(tmp .. "/quick.out")) == "quick")
-  -- A command is reaped once: a second reap returns the same outcome.
-  assert(Runner.reap(first) == outcome)
-  release(tmp .. "/slow.go")
-  local second = Runner.wait_any({ slow })
-  assert(second == slow)
-  local late = Runner.reap(slow)
-  assert(late.code == 5 and late.status == "exit")
-  local rows = completes(c.database)
-  assert(#rows == 2 and assert(rows[1]):text(1) == "quick" and assert(rows[1]):text(2) == "success" and
-      assert(rows[2]):text(1) == "slow" and assert(rows[2]):text(2) == "exit" and assert(rows[2]):integer(3) == 5,
-    "spawned commands were not recorded once each, as they ended")
-  local reopened = assert(Descriptor.open_write(tmp .. "/quick.out"))
-  local closed, _ = Fs.close(reopened)
-  assert(closed, "a spawned command's descriptor stayed open")
-end
-
-local function test_a_spawned_command_keeps_its_own_timeout(tmp: string)
-  local c = spawn_context(tmp)
-  local hung = Runner.spawn(c, "hung", { argv = { "/bin/sh", "-c", "sleep 30" },
-    cwd = c.candidate, timeout_ns = Clock.ms(50) })
-  local fine = Runner.spawn(c, "fine", { argv = held(tmp .. "/fine.go", "exit 0"),
-    cwd = c.candidate })
-  local started = Clock.monotonic_ns()
-  local done = Runner.wait_any({ hung, fine })
-  assert(done == hung, "the command past its timeout was not the first to end")
-  local outcome = Runner.reap(hung)
-  assert(outcome.status == "timeout" and outcome.code == 124 and
-      Clock.monotonic_ns() - started < Clock.seconds(5), "a hang did not meet its own timeout")
-  -- The other keeps running, to its own end rather than the hang's.
-  assert(fine.handle ~= nil and not fine.reaped)
-  release(tmp .. "/fine.go")
-  assert(Runner.reap(fine).code == 0)
-end
-
-local function test_stopping_a_command_ends_its_process_group_and_records_it(tmp: string)
-  local c = spawn_context(tmp)
-  local running = Runner.spawn(c, "stuck", { argv = { "/bin/sh", "-c",
-    "echo $$ > " .. tmp .. "/pid; (sleep 30; echo late > " .. tmp .. "/late) & wait" },
-    cwd = c.candidate })
-  assert(Fixture.appears(tmp .. "/pid", assert(running.handle)), "the command never started")
-  local started = Clock.monotonic_ns()
-  local outcome = Runner.stop(running)
-  assert(outcome.status == "cancelled" and outcome.code == 130 and
-      Clock.monotonic_ns() - started < Clock.seconds(5), "a stop did not end the command")
-  assert(running.handle == nil and running.reaped, "a stopped command was left unreaped")
-  assert(Runner.stop(running) == outcome, "a command was stopped twice")
-  local rows = completes(c.database)
-  assert(#rows == 1 and assert(rows[1]):text(1) == "stuck" and assert(rows[1]):text(2) == "cancelled",
-    "a stopped command was not recorded")
-  -- The group's end has no descriptor to wait on here (a pipe poll hung on macOS), so this waits out the time
-  -- the late write would take; it only has to outlast the kill.
-  assert(Clock.sleep(Clock.ms(200)))
-  assert(not assert(Fs.status(tmp .. "/late")).exists, "a stop left the command's group running")
-end
-
-local function test_stopping_a_command_that_has_ended_keeps_its_outcome(tmp: string)
-  local c = spawn_context(tmp)
-  local running = Runner.spawn(c, "done", { argv = { "/bin/sh", "-c", "exit 9" },
-    cwd = c.candidate })
-  assert(Runner.wait_any({ running }) == running)
-  local outcome = Runner.stop(running)
-  assert(outcome.status == "exit" and outcome.code == 9,
-    "a stop made a command that had ended look cancelled")
-end
-
-local function test_a_command_that_cannot_start_is_returned_ended_and_recorded(tmp: string)
-  local c = spawn_context(tmp)
-  local missing = Runner.spawn(c, "missing", { argv = { "/missing/command" }, cwd = c.candidate })
-  local unwritable = Runner.spawn(c, "unwritable", { argv = { "/bin/sh", "-c", "exit 0" },
-    cwd = c.candidate, output = tmp .. "/absent/out" })
-  assert(missing.outcome and unwritable.outcome)
-  assert(Runner.wait_any({ missing, unwritable }) == missing)
-  assert(Runner.reap(missing).status == "start-error")
-  assert(Runner.reap(unwritable).status == "error")
-  local rows = completes(c.database)
-  assert(#rows == 2 and assert(rows[1]):text(2) == "start-error" and assert(rows[2]):text(2) == "error",
-    "commands that could not start were not recorded")
+  assert(#said == 1 and said[1] == detail .. "\n", "a returned status logged a diagnostic, or an error was cut")
 end
 
 local function test_a_start_failure_keeps_the_reason_it_was_given(tmp: string)
-  local c = spawn_context(tmp)
-  local missing = Runner.spawn(c, "missing", { argv = { "/missing/command" }, cwd = c.candidate })
-  local outcome = Runner.reap(missing)
+  local outcome = Runner.execute({ argv = { "/missing/command" }, cwd = tmp })
   assert(outcome.status == "start-error" and outcome.trouble ~= nil and outcome.trouble ~= "child operation failed" and
       outcome.trouble ~= "child start failed", tostring(outcome.trouble))
 end

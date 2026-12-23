@@ -1,5 +1,5 @@
 --- The raw calls a sandbox's own setup makes (internal.cosmic.testing's
---- mount, umount2, unshare, setns and chroot), which every core carries:
+--- mount, umount2, pivot_root, unshare, setns and chroot), which every core carries:
 --- each in its shape, true, or false, the message and the errno, never a
 --- raise. What they do inside a sandbox is
 --- cosmic/child_policy_nest_calls_test.tl's. Beside them, the listen
@@ -27,6 +27,9 @@ local function test_the_sandbox_calls_answer_true_or_an_errno(tmp: string)
   ok, why, errno = testing.umount2(missing, 0)
   assert(not ok, "an unmount of nothing")
   shaped("umount2", ok, why, errno)
+  ok, why, errno = testing.pivot_root(missing, missing)
+  assert(not ok, "a pivot into nothing")
+  shaped("pivot_root", ok, why, errno)
   ok, why, errno = testing.setns(-1, 0)
   assert(not ok, "setns on no descriptor")
   shaped("setns", ok, why, errno)
@@ -34,6 +37,17 @@ local function test_the_sandbox_calls_answer_true_or_an_errno(tmp: string)
   assert(not ok, "a chroot into nothing")
   shaped("chroot", ok, why, errno)
   Test.raises(function() local _, _ = testing.mount(nil, missing, nil, -1) end) -- negative mount flags raise
+end
+
+--- A watch and an attribute read by path answer true or an errno: this
+--- worker's filter may refuse either, and off Linux both are ENOSYS.
+local function test_the_calls_that_look_by_path_answer_true_or_an_errno(tmp: string)
+  local missing = tmp .. "/missing"
+  local refused = { [sys.ENOENT] = true, [sys.ENOSYS] = true, [sys.EOPNOTSUPP] = true }
+  local ok, why, errno = testing.path_attribute(missing, "user.none")
+  assert(not ok and refused[errno] == true, "path_attribute: " .. tostring(why))
+  local watched, watch_why, watch_errno = testing.path_watch(missing)
+  assert(not watched and refused[watch_errno] == true, "path_watch: " .. tostring(watch_why))
 end
 
 --- A listen at an abstract name gives a descriptor that a connect then
@@ -91,5 +105,17 @@ local function test_a_handed_socket_reaches_or_answers_an_errno()
     assert(not reached and why:find("refused", 1, true) ~= nil, "nothing listens at 9: " .. tostring(why))
   end
   Test.raises(function() local _, _, _ = testing.unbound_socket("sctp") end)
+  -- A System V object is made and removed, or refused where the filter holds.
+  for _, kind in ipairs({ "shm", "sem", "msg" }) do
+    local id, id_why, id_errno = testing.sysv_make(kind)
+    if id == nil then
+      assert(id_errno == sys.ENOSYS or id_errno == sys.EPERM, "sysv_make: " .. tostring(id_why))
+    else
+      assert(testing.sysv_remove(kind, id))
+    end
+    local again, again_why, again_errno = testing.sysv_remove(kind, id or 0x7ffffff0)
+    assert(not again and math.type(again_errno) == "integer" and again_errno > 0, tostring(again_why))
+  end
+  Test.raises(function() local _, _, _ = testing.sysv_make("pipe") end)
   Test.raises(function() local _, _, _ = testing.loopback_reach(0, 0) end)
 end

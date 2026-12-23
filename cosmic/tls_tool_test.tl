@@ -8,6 +8,7 @@
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -130,7 +131,9 @@ end
 local function test_a_source_that_fails_fails_the_serve()
   local ok, why = Server.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
-    tls = Tls.certs(function(_?: integer): {Tls.Pair}?, string return nil, "no certificate yet" end),
+    tls = Tls.certs(function(_?: integer): ({Tls.Pair}) | (nil, Failure)
+      return nil, Failure.new("no certificate yet")
+    end),
     handle = settled,
     on_ready = function(_: {Net.Address}, server: Net.Server) server:stop() end,
   }
@@ -153,10 +156,10 @@ local function test_a_first_load_that_may_pass_later_is_tried_again(tmp: string)
       listeners = if given then none else { Net.tcp("127.0.0.1", 0) } end,
       listening = if given then { assert(Net.listen(Net.tcp("127.0.0.1", 0))) } else nil end,
       clear = clear,
-      tls = Tls.certs(function(_?: integer): {Tls.Pair}?, string
+      tls = Tls.certs(function(_?: integer): ({Tls.Pair}) | (nil, Failure)
         calls = calls + 1
-        if calls <= 2 then return nil, "the CA timed out" end
-        return { A }, ""
+        if calls <= 2 then return nil, Failure.new("the CA timed out") end
+        return { A }
       end, { retry_ns = Clock.ms(1), again = function(): boolean return true end }),
       handle = settled,
       on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
@@ -184,7 +187,9 @@ local function test_a_stop_or_a_failure_for_good_ends_the_tries()
   local began = Clock.monotonic_ns()
   assert(Server.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
-    tls = Tls.certs(function(_?: integer): {Tls.Pair}?, string return nil, "not yet" end,
+    tls = Tls.certs(function(_?: integer): ({Tls.Pair}) | (nil, Failure)
+      return nil, Failure.new("not yet")
+    end,
       { again = function(): boolean return true end }),
     handle = settled, on_error = function(_: string) end, on_ready = on_ready,
     on_listen = function(_: {Net.Address}, server: Net.Server)
@@ -198,9 +203,9 @@ local function test_a_stop_or_a_failure_for_good_ends_the_tries()
   local calls = 0
   local ok, why = Server.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
-    tls = Tls.certs(function(_?: integer): {Tls.Pair}?, string
+    tls = Tls.certs(function(_?: integer): ({Tls.Pair}) | (nil, Failure)
       calls = calls + 1
-      return nil, "try " .. tostring(calls)
+      return nil, Failure.new("try " .. tostring(calls))
     end, { retry_ns = Clock.ms(1), again = function(): boolean return calls == 1 end }),
     handle = settled, on_error = function(_: string) end, on_ready = on_ready,
   }

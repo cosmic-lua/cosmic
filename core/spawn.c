@@ -2324,8 +2324,9 @@ COSMIC_SYSCALL(spawn, 1) {
    * checks that (`build_root` (core/sandbox_root.c)'s `unix_guard`), as for a ruleset below ABI 9.
    * It may build roots and mount, and none reaches a socket the host has:
    * - Its mount namespace holds what this start bound, each a file that is
-   *   no socket, and its own tmpfs and procfs. The host's root was detached
-   *   by pivot_root (core/sandbox_root.c's `build_root`), and no descriptor leads to it
+   *   no socket, and its own tmpfs and procfs. The root it was built from is
+   *   detached, or beneath this one where a `nest` program started it
+   *   (core/sandbox_root.c's `enter_root`), and no descriptor leads to it
    *   (core/sandbox_rules.c's `root_shows_no_socket`). Mounts it makes, in a mount namespace or a
    *   user namespace of its own, copy that and add what the kernel lets a
    *   user namespace's root mount (tmpfs, procfs, overlay of what it sees,
@@ -2400,9 +2401,12 @@ COSMIC_SYSCALL(spawn, 1) {
    * a user namespace, whose capabilities the kernel does not take for the
    * initial one's, so it cannot raise a hard limit, nor for those of the
    * owner of a network namespace it did not make, so it cannot change
-   * one; and for an unveiled child a pid namespace of its own. */
+   * one; and for an unveiled child a pid namespace of its own, and, but
+   * where only its /proc is its own, a root that shows what it was given
+   * alone. */
   if (o.unveiling || o.offline) held |= COSMIC_HELD_LIMITS | COSMIC_HELD_NETWORK;
   if (o.unveiling) held |= COSMIC_HELD_PIDS;
+  if (o.unveiling && !o.proc_only) held |= COSMIC_HELD_NAMES;
   /* A promising child with no `jit` runs core/exec_mdwe.c's program first,
    * so PR_SET_MDWE holds its program's address space: a mapping it wrote
    * to never turns executable, which the filter cannot see on aarch64,

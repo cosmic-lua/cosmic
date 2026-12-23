@@ -435,6 +435,9 @@ local function test_which_signatures_answer_words()
       "type F = function(a: string): string?, string",
       "function T.f(): (true) | (false, string)",
       "function T.f(): (true) | (nil, string?)",
+      "f: (function(): boolean, string)?",
+      "mut f?: (function(a: string): string?, string)?",
+      "type F = (function(): boolean, string)?",
   }) do
     assert(tree_failures.words(signature), signature)
   end
@@ -445,6 +448,8 @@ local function test_which_signatures_answer_words()
       "function T.f(a: string): string?, string, integer",
       "function T.f(a: string): (string, Failure?)",
       "function T.f(a: function(): boolean, string): {string}",
+      "f: (function(): (true) | (nil, Failure))?",
+      "f: (string)?",
       "record T",
       "f: string?",
   }) do
@@ -970,7 +975,7 @@ local function test_the_declared_requirements_are_read_by_module()
   assert(db:exec("CREATE TABLE inputs (path TEXT, source_hash TEXT)"))
   assert(db:exec("CREATE TABLE test_inputs (source_hash TEXT, ordinal INTEGER, field TEXT, value TEXT)"))
   assert(db:exec("INSERT INTO inputs VALUES ('m.a_test', 'h1'), ('m.b_test', 'h2')"))
-  assert(db:exec("INSERT INTO test_inputs VALUES ('h1', 1, 'line', '3'), ('h1', 2, 'requires', 'nest'), " ..
+  assert(db:exec("INSERT INTO test_inputs VALUES ('h1', 1, 'place', '3 1 40 12'), ('h1', 2, 'requires', 'nest'), " ..
       "('h1', 3, 'requires', 'proc'), ('h2', 1, 'host', '/proc')"))
   assert(db:exec("INSERT INTO inputs VALUES ('ci.fixtures.f_test', 'h3')"))
   assert(db:exec("INSERT INTO test_inputs VALUES ('h3', 1, 'requires', 'env:COSMIC_FIXTURE_ROOT')"))

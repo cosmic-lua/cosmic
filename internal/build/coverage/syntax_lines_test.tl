@@ -90,7 +90,7 @@ local function test_a_type_declaration_counts_where_the_generator_writes_it()
     local first = if found[1] == true then "1" else "" end
     assert(first == wanted, source .. "counts its first line: " .. first)
     local chunk = assert(Node.parse(source, "m.tl"))
-    local lua = Codegen.generate(chunk, Node.scope(chunk, "m.tl"), nil, nil, nil, nil, nil, true).text
+    local lua = Codegen.generate(chunk, Node.scope(chunk, "m.tl"), { served = true }).text
     local written = if (lua:match("^[^\n]*") or ""):find("%S") ~= nil then "1" else "" end
     assert(written == wanted, source .. "is written as: " .. lua)
   end

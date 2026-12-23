@@ -15,7 +15,7 @@
 ---
 ---     local record Server
 ---       host: string
----       port: integer | nil
+---       port: integer?
 ---     end
 ---     local SERVER <const> = Shape.record_of("Server")
 ---     local server, err = SERVER:into(decoded)
@@ -320,7 +320,7 @@ local record Shape
   ---
   ---     local record Server
   ---       host: string
-  ---       port: integer | nil
+  ---       port: integer?
   ---     end
   ---     local SERVER <const> = Shape.record_of("Server")
   ---     local server, err = SERVER:into(decoded)

@@ -3,6 +3,7 @@
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local SourceParse = require("internal.build.source_parse")
 local identity = require("internal.build.identity")
 local tree_common = require("internal.build.tree_checks.common")
 local Pipeline = require("internal.build.pipeline")
@@ -76,9 +77,10 @@ function tree_ci.ci_testdata(root: string, files?: {Testdata}): {string}
       for _, line in ipairs(made.told) do
         local problem = line.problem
         if problem == nil then
-          -- The checker's own count of a code is told again, by the markers, below.
-          if line.count == nil then
-            local text = line.text
+          -- The checker's own count of a code is told again, by the markers, below, where the findings are in order of
+          -- place and no heading parts them.
+          local text = line.text
+          if line.count == nil and text ~= SourceParse.repaired_heading(name) then
             out[#out + 1] = if text:sub(1, #name + 1) == name .. ":" then file .. text:sub(#name + 1) else text end
           end
         elseif not (testy and problem.kind == "unused") then

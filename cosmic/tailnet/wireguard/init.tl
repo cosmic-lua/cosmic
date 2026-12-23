@@ -34,7 +34,7 @@
 ---     assert(device:set_peer(peer_public, { allowed_ips = { "100.64.0.2/32" }, endpoint = "192.0.2.7:41641" }))
 ---     Poll.run(function()
 ---       Poll.spawn(function() device:run() end) -- its timers
----       ...
+---       -- ... what reads datagrams, and calls device:receive ...
 ---     end)
 ---
 --- Callbacks run once the device's own work on a call is done, so `send`

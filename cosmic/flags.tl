@@ -476,7 +476,7 @@ end
 --- name beside the spec's when a mistyped option is near one, and `listed`
 --- is what the refusal of an option that none is near ends with.
 local function read(argv: {string}, from: integer, spec: {string:boolean | Flags.Option},
-                    also: {string}, listed?: string): Flags.Parsed?, string
+                    also: {string}, listed?: string): (Flags.Parsed) | (nil, Failure)
   local function nameable(name: string): boolean
     return name:sub(1, 1) == "-" and name ~= "-" and name ~= "--" and name:find("=", 2, true) == nil
   end
@@ -598,28 +598,28 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
       options = false
     elseif word:sub(2, 2) == "-" or named[word] ~= nil or whole(word) then
       if word:sub(1, 3) == "--=" then
-        return nil, "no such option: " .. word .. "; an option's name goes before the \"=\""
+        return nil, Failure.new("no such option: " .. word .. "; an option's name goes before the \"=\"")
       end
       local typed, value = word:match("^(%-%-?[^=]+)=(.*)$")
       if typed == nil then typed = word end
       local name = named[typed] or typed
       local entry = spec[name]
       if entry == nil then
-        return nil, unknown(name, name)
+        return nil, Failure.new(unknown(name, name))
       elseif entry is Flags.Option and entry.moved ~= nil then
-        return nil, "no such option: " .. typed .. "; " .. entry.moved
+        return nil, Failure.new("no such option: " .. typed .. "; " .. entry.moved)
       elseif takes_value(entry) then
         local trouble = valued(name, value, if #typed > 2 then "=" else "" end, typed)
         if trouble ~= "" then
-          return nil, trouble
+          return nil, Failure.new(trouble)
         end
       elseif value ~= nil then
-        return nil, typed .. " takes no value"
+        return nil, Failure.new(typed .. " takes no value")
       else
         flag(name)
       end
     elseif named[word:sub(1, 2)] == nil then
-      return nil, unknown(word, word)
+      return nil, Failure.new(unknown(word, word))
     else
       local at = 2
       while at <= #word do
@@ -628,18 +628,18 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
         local name = named[typed] or typed
         local entry = spec[name]
         if letter == "=" then
-          return nil, "-" .. word:sub(at - 1, at - 1) .. " takes no value"
+          return nil, Failure.new("-" .. word:sub(at - 1, at - 1) .. " takes no value")
         elseif not letter:match("^%w$") then
-          return nil, unknown(word, word)
+          return nil, Failure.new(unknown(word, word))
         elseif entry == nil then
-          return nil, unknown(word, typed .. " in " .. word)
+          return nil, Failure.new(unknown(word, typed .. " in " .. word))
         elseif entry is Flags.Option and entry.moved ~= nil then
-          return nil, "no such option: " .. typed .. "; " .. entry.moved
+          return nil, Failure.new("no such option: " .. typed .. "; " .. entry.moved)
         elseif takes_value(entry) then
           local rest = word:sub(at + 1)
           local trouble = valued(name, if rest ~= "" then rest else nil end, "", typed)
           if trouble ~= "" then
-            return nil, trouble
+            return nil, Failure.new(trouble)
           end
           break
         end
@@ -658,7 +658,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
   table.sort(missing)
   local first = missing[1]
   if first ~= nil then
-    return nil, first .. " is required"
+    return nil, Failure.new(first .. " is required")
   end
   for name, entry in pairs(spec) do
     if entry is Flags.Option and entry.default ~= nil and parsed.values[name] == nil then
@@ -668,7 +668,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
       if number ~= nil then parsed.integers[name] = number end
     end
   end
-  return parsed, ""
+  return parsed
 end
 
 --- Parses command line options. Reads `argv` from slot `from` on: 1
@@ -718,9 +718,9 @@ end
 --- @param from integer The first slot to read
 --- @param spec {string:boolean|Option} Each option, and whether it takes a value
 --- @return Parsed | nil What the line held
---- @return string Why it was refused, or "" when it was not
+--- @return Failure | nil Why it was refused: `tostring` gives the words
 function Flags.parse(argv: {string}, from: integer,
-                     spec: {string:boolean | Flags.Option}): Flags.Parsed?, string
+                     spec: {string:boolean | Flags.Option}): (Flags.Parsed) | (nil, Failure)
   return read(argv, from, spec, {})
 end
 
@@ -1518,31 +1518,31 @@ end
 --- What `prog docs <words...>` shows: the page [`cosmic.doc`] writes of the words from the program's own
 --- documentation, or nil and why when they name and find nothing. It takes no option but `--help`.
 local function docs_answer(argv: {string}, from: integer, program: string, commands: {string:Flags.Command},
-                           documented: Flags.Documented): Flags.Dispatched?, string
+                           documented: Flags.Documented): (Flags.Dispatched) | (nil, Failure)
   if Flags.asks_help(argv, from, {}) then
-    return { code = 0, help = docs_help(program) }, ""
+    return { code = 0, help = docs_help(program) }
   end
   local parsed, why = read(argv, from, {}, { "--help" })
   if parsed == nil then
-    return nil, "docs: " .. why .. "; usage: " .. program .. " docs [words...]"
+    return nil, Failure.new("docs: " .. why.message .. "; usage: " .. program .. " docs [words...]")
   end
   local view, trouble = documentation(program, commands, documented)
   if view == nil then
-    return nil, "docs: " .. trouble
+    return nil, Failure.new("docs: " .. trouble)
   end
   local answer, answer_trouble = require("cosmic.doc").answer(view, parsed.words)
   if answer == nil then
-    return nil, "docs: " .. tostring(answer_trouble)
+    return nil, Failure.new("docs: " .. tostring(answer_trouble))
   end
   if not answer.found then
-    return nil, "docs: " .. answer.said
+    return nil, Failure.new("docs: " .. answer.said)
   end
   local lines: mut {string} = {}
   for _, line in ipairs(answer.lines) do
     lines[#lines + 1] = line
   end
   while lines[#lines] == "" do lines[#lines] = nil end
-  return { code = 0, help = table.concat(lines, "\n") }, ""
+  return { code = 0, help = table.concat(lines, "\n") }
 end
 
 -- Whether Flags.dispatch runs one of `commands`, or help, for `word`: a refusal from there ends with
@@ -1639,7 +1639,7 @@ end
 --- documentation, so it declares `Test.policy { store_text = true }`.
 ---
 ---     local ran, why = Flags.dispatch(argv, 1, commands, "prog")
----     if ran == nil then local _, _ = Fs.put(Fs.stderr, "prog: " .. why .. "\n") return 2 end
+---     if ran == nil then local _, _ = Fs.put(Fs.stderr, "prog: " .. tostring(why) .. "\n") return 2 end
 ---     if ran.help ~= "" then print(ran.help) end
 ---     return ran.code
 --- @param argv {string} The command line
@@ -1651,10 +1651,10 @@ end
 --- @param documented Documented | nil Where the program's documentation is and how its help is ordered; nil for a
 ---   program whose help comes from its commands' records alone
 --- @return Dispatched | nil What the command returned, or the help
---- @return string Why nothing ran, or "" when a command or help did
+--- @return Failure | nil Why nothing ran: `tostring` gives the words
 function Flags.dispatch(argv: {string}, from: integer,
                         commands: {string:Flags.Command}, program: string,
-                        documented?: Flags.Documented): Flags.Dispatched?, string
+                        documented?: Flags.Documented): (Flags.Dispatched) | (nil, Failure)
   -- What a word that names a command that is gone is refused with; every other use is of the commands there are.
   local gone: mut {string:string} = {}
   for held, command in pairs(commands) do
@@ -1730,7 +1730,7 @@ function Flags.dispatch(argv: {string}, from: integer,
       asked = nil
     end
     if asked == nil then
-      return { code = 0, help = Flags.program_help(program, commands, documented) }, ""
+      return { code = 0, help = Flags.program_help(program, commands, documented) }
     end
     -- A command is asked about by the word that runs it, or by its name: the command no word runs has no other.
     for _, held in ipairs(sorted(keys(commands))) do
@@ -1747,30 +1747,30 @@ function Flags.dispatch(argv: {string}, from: integer,
       end
       local answered, why = Flags.dispatch(line, 1, asked_subcommands, called(program, asked, asked_command))
       if answered == nil then
-        return nil, asked .. ": " .. why
+        return nil, Failure.within(why, asked)
       end
-      return answered, ""
+      return answered
     end
     if argv[from + 2] ~= nil then
-      return nil, if next(topics) ~= nil then "help: one command or topic at a time" else "help: one command at a time" end
+      return nil, Failure.new(if next(topics) ~= nil then "help: one command or topic at a time" else "help: one command at a time" end)
     end
     if asked_command == nil and asked == "help" then
-      return { code = 0, help = help_help(program, next(topics) ~= nil) }, ""
+      return { code = 0, help = help_help(program, next(topics) ~= nil) }
     end
     if asked_command == nil and asked == "docs" and documented ~= nil then
-      return { code = 0, help = docs_help(program) }, ""
+      return { code = 0, help = docs_help(program) }
     end
     local asked_topic = topics[asked]
     if asked_command == nil and asked_topic ~= nil and documented ~= nil then
       local page, page_trouble = topic_page(program, asked, asked_topic, commands, documented)
       if page == nil then
-        return nil, "help: " .. page_trouble
+        return nil, Failure.new("help: " .. page_trouble)
       end
-      return { code = 0, help = page }, ""
+      return { code = 0, help = page }
     end
     local asked_gone = gone[asked]
     if asked_command == nil and asked_gone ~= nil then
-      return nil, "no such command: " .. asked .. "; " .. asked_gone
+      return nil, Failure.new("no such command: " .. asked .. "; " .. asked_gone)
     end
     if asked_command == nil then
       local held: mut {string} = { "help" }
@@ -1785,13 +1785,13 @@ function Flags.dispatch(argv: {string}, from: integer,
         held[#held + 1] = other
       end
       local what = if next(topics) ~= nil then "no such command or topic: " else "no such command: " end
-      return nil, what .. asked .. Flags.meant(asked, held)
+      return nil, Failure.new(what .. asked .. Flags.meant(asked, held))
     end
     local asked_help, asked_trouble = command_help(program, asked, commands, documented)
     if asked_help == nil then
-      return nil, "help: " .. asked_trouble
+      return nil, Failure.new("help: " .. asked_trouble)
     end
-    return { code = 0, help = asked_help }, ""
+    return { code = 0, help = asked_help }
   end
   if name == "docs" and documented ~= nil and commands["docs"] == nil then
     return docs_answer(argv, from + 1, program, commands, documented)
@@ -1809,14 +1809,14 @@ function Flags.dispatch(argv: {string}, from: integer,
     end
     if not defaulted then
       table.sort(names)
-      return nil, "needs a command: " .. table.concat(names, ", ")
+      return nil, Failure.new("needs a command: " .. table.concat(names, ", "))
     end
   end
   -- A line that names no command runs the one typed by no word, as a first word that names none does.
   name = name or ""
   local went = gone[name]
   if went ~= nil then
-    return nil, "no such command: " .. name .. "; " .. went
+    return nil, Failure.new("no such command: " .. name .. "; " .. went)
   end
   local command = commands[name]
   -- The slot of the command's first word: after its name, or the word itself where no command is named.
@@ -1841,7 +1841,7 @@ function Flags.dispatch(argv: {string}, from: integer,
     end
   end
   if command == nil and name == "" then
-    return nil, "no such command: an empty word names none"
+    return nil, Failure.new("no such command: an empty word names none")
   end
   if command == nil then
     local known: mut {string} = { "help" }
@@ -1850,7 +1850,7 @@ function Flags.dispatch(argv: {string}, from: integer,
       local typed = other.typed or held
       if typed ~= "" and other.hidden ~= true then known[#known + 1] = typed end
     end
-    return nil, "no such command: " .. name .. Flags.meant(name, known)
+    return nil, Failure.new("no such command: " .. name .. Flags.meant(name, known))
   end
   -- The words the command keeps are not its spec's to read.
   local own = argv
@@ -1876,17 +1876,17 @@ function Flags.dispatch(argv: {string}, from: integer,
       -- A line that names none of its subcommands gets the command's own usage, naming them; a
       -- refusal by one of them, or by help, ends with its own.
       local usage = if reaches(subcommands, argv[first]) then "" else "; " .. Flags.usage(command, called(program, name, command)) end
-      return nil, name .. ": " .. why .. usage
+      return nil, Failure.new(name .. ": " .. why.message .. usage)
     end
-    return answered, ""
+    return answered
   end
   local spec = command.spec or {}
   if Flags.asks_help(own, first, spec) then
     local help, help_trouble = command_help(program, name, commands, documented)
     if help == nil then
-      return nil, name .. ": " .. help_trouble
+      return nil, Failure.new(name .. ": " .. help_trouble)
     end
-    return { code = 0, help = help }, ""
+    return { code = 0, help = help }
   end
   local usage_line = Flags.usage(command, called(program, name, command))
   -- A program's own `help` command says what it likes of a command typed by no word.
@@ -1899,14 +1899,14 @@ function Flags.dispatch(argv: {string}, from: integer,
   if parsed == nil then
     -- A command typed by no word is not named in its refusal: the line never said it.
     local label = if command.typed == "" then "" else name .. ": " end
-    return nil, label .. why .. "; " .. usage_line
+    return nil, Failure.new(label .. why.message .. "; " .. usage_line)
   end
   local run = command.run
   if run == nil then
-    return nil, name .. ": the command has no run"
+    return nil, Failure.new(name .. ": the command has no run")
   end
   if keeps ~= nil then parsed.rest = kept end
-  return { code = run(parsed), help = "" }, ""
+  return { code = run(parsed), help = "" }
 end
 
 --- Runs the command line `argv`, the words after the program's name, as a
@@ -1942,7 +1942,7 @@ function Flags.main(argv: {string}, commands: {string:Flags.Command}, program: s
   end
   local ran, why = Flags.dispatch(argv, 1, commands, program, documented)
   if ran == nil then
-    streams.err(why)
+    streams.err(tostring(why))
     local listed = if documented ~= nil and documented.topics ~= nil and next(documented.topics) ~= nil
       then "commands and topics" else "commands" end
     streams.err("`" .. program .. " help` lists the " .. listed .. ".")
@@ -2090,8 +2090,9 @@ end
 ---
 ---     local bytes, why = Flags.read("-")
 ---     if bytes == nil then return refused(why) end
----     local spool <close>, trouble = Flags.spool(bytes, "db")
+---     local spool, trouble = Flags.spool(bytes, "db")
 ---     if spool == nil then return undone(trouble) end
+---     local _ <close> = spool
 ---     open(spool.path)
 --- @param bytes string What the file holds
 --- @param name string The file's name, which a message that names the file shows

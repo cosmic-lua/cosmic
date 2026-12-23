@@ -13,7 +13,7 @@
 ---           return Web.json({ hello = "world" })
 ---         end, { name = "home" }),
 ---         Web.get("/items/:id", function(req: Web.Request): Web.Response
----           return Web.json({ id = req.params.id })
+---           return Web.json({ id = req.params["id"]! })
 ---         end, { name = "item" }),
 ---       },
 ---       middleware = { Web.access_log() },

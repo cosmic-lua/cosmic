@@ -182,17 +182,21 @@ end
 --- looks at no compile; a run after a file is added builds again.
 local function test_a_run_nothing_moved_for_takes_the_last_build(tmp: string)
   local _, said, root = seeded(tmp)
+  -- A test whose key holds its module's graph key, which the last build gives too.
+  assert(Fs.write(root .. "/suite/program_test.tl", "local Test = require(\"cosmic.test\")\n\nTest.policy { profiles = " ..
+      "{ \"cosmic\" } }\n\nlocal function test_program()\n  assert(#\"a\" == 1)\nend\n"))
+  said("1 ran, 3 stood")
   -- With no compile kept, here or in the cache every checkout shares, a build would compile every module again.
   local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db", { writable = true }))
   assert(db:exec("DELETE FROM compiled"))
   assert(db:close())
-  local again = said("0 ran, 3 stood")
+  local again = said("0 ran, 4 stood")
   assert(again:find("(0 compiled, ", 1, true) ~= nil and again:find("another checkout; ", 1, true) == nil, again)
   local one = said("0 ran, 1 stood", { "suite/plain_test.tl" })
   assert(one:find("(0 compiled, ", 1, true) ~= nil, one)
   assert(Fs.write(root .. "/suite/more_test.tl", "local function test_more()\n  assert(#\"a\" == 1)\nend\n"))
-  local _ = said("1 ran, 3 stood")
-  local _ = said("0 ran, 4 stood")
+  local _ = said("1 ran, 4 stood")
+  local _ = said("0 ran, 5 stood")
 end
 
 --- A run of one file that writes no closure store leaves every one there; one that writes a store, its file edited,
@@ -1478,31 +1482,48 @@ local function test_a_run_that_writes_no_store_checks_one(tmp: string)
       checked:find("%.db has %x+") ~= nil and checked:find("test: %d+ of %d+ tests? failed") ~= nil, checked)
 end
 
---- What the one sealed database that a run in `root` kept for the test module `name` holds: the paths of its modules,
---- and how many rows each of its tables of data has.
-local function sealed_of(root: string, env: {string:string}, name: string): {string:boolean}, {string:integer}
-  local directory = assert(build_paths.under(build_paths.required(root, env)).sealed)
-  local modules: mut {string:boolean} = {}
-  local rows: mut {string:integer} = {}
-  local found = 0
-  for _, entry in ipairs(assert(Fs.list(directory))) do
-    local db = assert(Sqlite.open(directory .. "/" .. entry))
-    if #assert(db:rows("SELECT 1 FROM modules WHERE path = ?1", { { text = name } })) > 0 then
-      found = found + 1
-      for _, row in ipairs(assert(db:rows("SELECT path FROM modules"))) do
-        modules[row:text(1)] = true
-      end
-      for _, tbl in ipairs({ "ca_roots", "ca_revoked", "zoneinfo", "web_assets" }) do
-        for _, row in ipairs(assert(db:rows("SELECT count(*) FROM " .. tbl))) do
-          rows[tbl] = row:integer(1)
-        end
-      end
-    end
-    assert(db:close())
-  end
-  assert(found == 1, string.format("%d sealed databases hold %s", found, name))
-  return modules, rows
+--- A module of a project whose functions say what the database a worker runs on holds: whether it has a module, and how
+--- many rows a table of data has. It reads that file itself, since a closure that requires [`cosmic.store`] is given the
+--- whole library; and through the descriptor the worker's core has it open on, since a sandbox may give no such path.
+local held_module = [[
+local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
+local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
+
+local record held
 end
+
+local function count(sql: string, value: string): integer
+  local relaunch = assert(Proc.relaunch())
+  assert(relaunch.database ~= nil, "this worker runs on no sealed database")
+  local _, fd = next(relaunch.fds)
+  local parts: mut {string} = {}
+  local offset = 0
+  while true do
+    local part = assert(sys.pread(assert(fd), 1 << 20, offset))
+    if part == "" then break end
+    parts[#parts + 1] = part
+    offset = offset + #part
+  end
+  local copy = assert(Fs.mkdtemp("held-")) .. "/held.db"
+  assert(Fs.write(copy, table.concat(parts)))
+  local db = assert(Sqlite.open(copy))
+  local row = assert(db:one(sql, { { text = value } }))
+  assert(db:close())
+  return row:integer(1)
+end
+
+function held.module(name: string): boolean
+  return count("SELECT count(*) FROM modules WHERE path = ?1", name) == 1
+end
+
+function held.rows(name: string): integer
+  return count("SELECT count(*) FROM " .. name .. " WHERE ?1 <> ''", name)
+end
+
+return held
+]]
 
 --- In a project's tree a sandboxed worker is given only the modules of the standard library that its closure requires,
 --- directly or not, and those the library reaches by name alone. One that may reach any of them is given them all: one
@@ -1515,34 +1536,44 @@ local function test_a_projects_worker_is_given_the_library_its_closure_requires(
   end
   local root = tmp .. "/root"
   assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.write(root .. "/suite/held.tl", held_module))
   assert(Fs.write(root .. "/suite/lib.tl",
     "local Json = require(\"cosmic.json\")\nlocal record Lib\n  one: string\nend\n" ..
       "local lib: Lib = { one = assert(Json.encode({ 1 })) }\nreturn lib\n"))
   assert(Fs.write(root .. "/suite/narrow_test.tl", [[
 local Child = require("cosmic.child")
+local held = require("suite.held")
 local lib = require("suite.lib")
 
 local function test_what_the_closure_requires_is_given()
   assert(lib.one == "[1]" and Child.FOREVER ~= 0, lib.one)
+  for _, name in ipairs({ "cosmic.json", "cosmic.child", "internal.cosmic.relay_main", "cosmic.errors", "cosmic.removed" }) do
+    assert(held.module(name), name .. " is not given")
+  end
+  assert(not held.module("cosmic.zip"), "a module nothing requires is given")
 end
 ]]))
   -- The program's CA roots go with what verifies by them, with no module of HTTP there.
   assert(Fs.write(root .. "/suite/tls_test.tl", [[
 local Tls = require("cosmic.tls")
+local held = require("suite.held")
 
 local function test_a_client_has_the_roots()
   local _ = assert(Tls.client())
+  assert(not held.module("cosmic.http"), "the closure of cosmic.tls is another than this test is of")
+  assert(held.rows("ca_roots") > 100 and held.rows("ca_revoked") > 0, "the roots given to a client are not all")
 end
 ]]))
   assert(Fs.write(root .. "/suite/zones.tl",
     "local Store = require(\"cosmic.store\")\nlocal record zones\nend\n" ..
       "function zones.tokyo(): boolean\n  return Store.zoneinfo(\"Asia/Tokyo\") ~= nil\nend\nreturn zones\n"))
-  local plain = "\nlocal function test_nothing()\n  assert(true)\nend\n"
+  local plain = "local held = require(\"suite.held\")\n\nlocal function test_the_library_is_given()\n" ..
+    "  assert(held.module(\"cosmic.zip\") and held.rows(\"zoneinfo\") > 0 and held.rows(\"web_assets\") > 0)\nend\n"
   local policy = "local Test = require(\"cosmic.test\")\n\nTest.policy { %s }\n"
   local whole: {string:string} = {
     lua = policy:format("profiles = { \"cosmic\" }") .. plain,
     nests = policy:format("grants = { { calls = \"nest\" } }") .. plain,
-    store = "local zones = require(\"suite.zones\")\n\nlocal function test_a_zone_is_read_by_name()\n" ..
+    store = "local zones = require(\"suite.zones\")\n" .. plain .. "\nlocal function test_a_zone_is_read_by_name()\n" ..
       "  assert(zones.tokyo())\nend\n",
   }
   for name, source in pairs(whole) do
@@ -1551,28 +1582,11 @@ end
   local env = environment(tmp .. "/cache/verdicts.db")
   local text = run(root, tmp .. "/first.out", env, nil, true)
   skip_if_unsandboxed(text)
-  assert(text:find("5 ran, 0 stood", 1, true) and text:find("5 tests passed", 1, true), text)
-  local narrow = sealed_of(root, env, "suite.narrow_test")
-  for _, name in ipairs({ "cosmic.json", "cosmic.child", "internal.cosmic.relay_main", "cosmic.errors",
-      "cosmic.removed" }) do
-    assert(narrow[name] == true, name .. " is not given")
-  end
-  assert(not (narrow["cosmic.zip"] == true), "a module nothing requires is given")
-  local tls, tls_rows = sealed_of(root, env, "suite.tls_test")
-  assert(tls["cosmic.tls"] == true and tls["cosmic.http"] == nil,
-    "the closure of cosmic.tls is another than this test is of")
-  for name in pairs(whole) do
-    local given, rows = sealed_of(root, env, "suite." .. name .. "_test")
-    assert(given["cosmic.zip"] == true, "a module of the library is not given to " .. name)
-    assert(rows["zoneinfo"]! > 0 and rows["web_assets"]! > 0, "a table of data is not given to " .. name)
-    assert(tls_rows["ca_roots"] == rows["ca_roots"] and tls_rows["ca_revoked"] == rows["ca_revoked"],
-      "the roots given to a client are not all")
-  end
+  assert(text:find("6 ran, 0 stood", 1, true) and text:find("6 tests passed", 1, true), text)
   env["COSMIC_TEST_SANDBOX"] = "0"
-  assert(Fs.remove_tree(assert(build_paths.under(build_paths.required(root, env)).sealed)))
-  run(root, tmp .. "/unsandboxed.out", env)
-  local unsandboxed = sealed_of(root, env, "suite.narrow_test")
-  assert(unsandboxed["cosmic.zip"] == true, "a module of the library is not given to a worker that is not sandboxed")
+  assert(Fs.write(root .. "/suite/narrow_test.tl", plain))
+  local unsandboxed = run(root, tmp .. "/unsandboxed.out", env, { "suite/narrow_test.tl" })
+  assert(unsandboxed:find("1 test passed", 1, true), unsandboxed)
 end
 
 --- A worker's start refused for memory is no test's failure: its tests are put back and each runs once, a module's

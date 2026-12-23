@@ -1,5 +1,6 @@
 --- Source-tree database waits stop at a guard signal and release their locks.
 local Child = require("cosmic.child")
+local type Failure = require("cosmic.failure")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
@@ -97,10 +98,10 @@ local function test_work_open_does_not_retry_a_cancelled_first_or_second_begin(t
     else
       assert(sys.kill(sys.getpid(), sys.SIGTERM))
     end
-    log.complain = function(_: Log.Logger, _: string): boolean, string
+    log.complain = function(_: Log.Logger, _: string): Failure?
       notices.value = notices.value + 1
       if sender ~= nil then signal(sender) end
-      return true, ""
+      return nil
     end
     local ran, opened, reason = pcall(work.open, tmp)
     log.complain = complain

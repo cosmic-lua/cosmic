@@ -721,12 +721,10 @@ local function asked_of(root: string, sql: string): {{string}}
   return out
 end
 
---- The keys a run makes are kept for the next run that has the same inputs
---- (`keys_memo`), and an input that changes is never given them: an
---- edit to a module moves its own key and its dependents', and what a
---- module that requires nothing of it holds stands.
-local function test_the_keys_of_unchanged_inputs_are_kept_and_an_edit_moves_them()
-  local root = assert(write_fixture("keys-memo", {
+--- An edit to a module moves its own key and its dependents', and what a
+--- module that requires nothing of it holds stands; undoing it finds the keys there were.
+local function test_an_edit_moves_the_keys_of_its_module_and_its_dependents()
+  local root = assert(write_fixture("keys", {
     ["x.tl"] = valued(1),
     ["main.tl"] = requiring("x"),
     ["other.tl"] = valued(2),
@@ -739,15 +737,12 @@ local function test_the_keys_of_unchanged_inputs_are_kept_and_an_edit_moves_them
     return out
   end
   local first = keys_of((assert(importer_fixture.compile_fixture(root))))
-  assert(#asked_of(root, "SELECT fp FROM keys_memo") == 1, "the first run kept no keys")
   local again = keys_of((assert(importer_fixture.compile_fixture(root))))
-  assert(#asked_of(root, "SELECT fp FROM keys_memo") == 1, "an unchanged tree kept its keys twice")
   for path, key in pairs(first) do
-    assert(again[path] == key, path .. ": the kept keys are not the ones made")
+    assert(again[path] == key, path .. ": the key of an unchanged tree moved")
   end
   assert(Fs.write(root .. "/x.tl", valued(3)))
   local edited = keys_of((assert(importer_fixture.compile_fixture(root))))
-  assert(#asked_of(root, "SELECT fp FROM keys_memo") == 2, "an edit was answered with the keys before it")
   assert(edited["x"] ~= first["x"], "x: an edit kept its key")
   assert(edited["main"] ~= first["main"], "main: an edit to what it requires kept its key")
   assert(edited["other"] == first["other"], "other: an edit to another module moved its key")
@@ -1628,11 +1623,11 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
   local fresh = hashes()
   -- As a tool names the code by what it carries ([`internal.build.work`]'s `links_finder`), so a boot's rows stand for it.
   local carried = assert(CodeHash.identity({ names = { "internal.build.c_tokens", "internal.build.link_files" },
-    source = function(name: string): string?, string
+    hash = CodeHash.of(function(name: string): string?, string
       local path = name:gsub("%.", "/")
       local source = assert(Fs.read(root .. "/" .. path .. ".tl"))
       return source, ""
-    end }))
+    end) }))
   assert(fresh[3] == carried, "a boot names the code that finds links otherwise than a tool that carries it")
   -- Staged and not parsed, as a boot finds links: an edit to link_files names the whole tree, so an edit to what it
   -- requires before any parse moves the name again.
@@ -2031,10 +2026,31 @@ local function test_a_file_refused_for_a_global_is_told_what_the_checker_says_on
   assert(#result.refused == 1 and #result.modules == 1 and kept == 1, refused)
   local first = refused:find("t.tl:1:1: `global` declares a global", 1, true)
   local second = refused:find("\nt.tl:2:1: `global` declares a global", 1, true)
-  local heading = refused:find("\nt.tl: with `local` written for `global`, as the fix says, the checker refuses this too\n", 1, true)
+  local heading = refused:find("\nt.tl: with each fix above written in, the checker refuses this too\n", 1, true)
   local found = refused:find("\nt.tl:7:10: `nosuch` is not declared (unknown_variable)", 1, true)
   assert(first == 1 and second ~= nil and heading ~= nil and found ~= nil and second < heading and heading < found, refused)
   assert(refused:find("the compiler refused it", 1, true) == nil, refused)
+end
+
+--- So is a file whose every syntax error has a fix that moves no token, at the lines and columns of the file as written; one
+--- with an error that has none is told each of its syntax errors, and nothing the checker would say.
+local function test_a_file_of_respellings_is_told_what_the_checker_says_once_they_are_fixed()
+  local respelt = "local record T\n  name: string | nil\nend\nfunction T.f(a: integer): integer\n  local t = { a; 2 }\n" ..
+    "  if a != 1 then return #t end return nosuch\nend\nreturn T\n"
+  local result, _ = refusals_of_project("repaired-respellings", { ["t.tl"] = respelt })
+  local refused = table.concat(result.refused, "\n")
+  local at = 1
+  for _, line in ipairs({ "t.tl:2:18: ", "\nt.tl:5:16: ", "\nt.tl:6:8: ", "\nt.tl: with each fix above written in, the checker refuses this too\n",
+      "t.tl:6:39: `nosuch` is not declared (unknown_variable)" }) do
+    local from, to = refused:find(line, at, true)
+    assert(from ~= nil and to ~= nil, line .. " is not told in its place: " .. refused)
+    at = to + 1
+  end
+  assert(#result.refused == 1, refused)
+  local broken, _ = refusals_of_project("unrepaired-respellings", { ["t.tl"] = respelt .. "local x = = 1\nlocal y = = 2\n" })
+  local said = table.concat(broken.refused, "\n")
+  assert(#broken.refused == 1 and said:find("t.tl:2:18: ", 1, true) == 1 and said:find("\nt.tl:9:", 1, true) ~= nil and
+      said:find("\nt.tl:10:", 1, true) ~= nil and said:find("nosuch", 1, true) == nil, said)
 end
 
 --- A run that names a file stops at the first that does not parse, and says so too: where each module it requires
@@ -2051,7 +2067,7 @@ local function test_a_run_that_names_a_file_with_a_global_is_told_what_the_check
     return trouble
   end
   local main = "local T = require(\"t\")\nlocal n: integer = T.next()\nreturn n\n"
-  local heading = "\nt.tl: with `local` written for `global`, as the fix says, the checker refuses this too\n"
+  local heading = "\nt.tl: with each fix above written in, the checker refuses this too\n"
   local finding = heading .. "t.tl:7:10: `nosuch` is not declared (unknown_variable)"
   local sound = "local record A\nend\nfunction A.f(n: integer): integer\n  return n\nend\nreturn A\n"
   -- Required twice, and checked once.
@@ -2072,7 +2088,7 @@ local function test_a_run_that_names_a_file_with_a_global_is_told_what_the_check
       all[file] = source
     end
     local said = refused(all)
-    assert(said:find("t.tl:", 1, true) == 1 and said:find("with `local` written", 1, true) == nil, what .. ": " .. said)
+    assert(said:find("t.tl:", 1, true) == 1 and said:find("with each fix above", 1, true) == nil, what .. ": " .. said)
   end
 end
 
@@ -2092,7 +2108,7 @@ local function test_a_file_with_a_global_is_not_checked_where_that_is_not_sound(
     local result, _ = refusals_of_project("unrepaired-global", files)
     local refused = table.concat(result.refused, "\n")
     assert(refused:find("t.tl:%d:1: `global` declares a global") ~= nil, what .. ": " .. refused)
-    assert(refused:find("with `local` written", 1, true) == nil and refused:find("nosuch", 1, true) == nil,
+    assert(refused:find("with each fix above", 1, true) == nil and refused:find("nosuch", 1, true) == nil,
       what .. ": " .. refused)
   end
 end
@@ -2505,7 +2521,6 @@ local function test_the_writer_modules_are_closed_under_require()
     ["internal.build.library_record"] = "reads what the binary records of the library for the importer's check of positions, " ..
       "which refuses a build and fills no row",
     ["internal.build.code_identity"] = "names the code that reads, which only the compile's key holds",
-    ["internal.build.build_codes"] = "words the build's own refusals, held by the compile's key and the analyzer's through the code that reads",
     ["internal.build.error_catalog"] = "writes the catalog of the checker's codes, held by the compile's key through the code that reads",
     ["internal.build.reads.analyzer"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.receivers"] = "a declaration of what text a module reads, which a test's store follows; no code",
@@ -2778,8 +2793,9 @@ local function test_only_a_test_module_declares_its_inputs()
   }))
   local requires, trouble = requires_of_fixture(root, "lib.helper_test")
   assert(requires == nil, "a module no test's declared its inputs")
-  assert(trouble:find("lib/helper.tl:2: test.policy: only a test or example module", 1, true),
+  assert(trouble:find("lib/helper.tl:2:1: test.policy: only a test or example module", 1, true),
     trouble)
+  assert(trouble:find("(policy_unread): move the call", 1, true), trouble)
   assert(Fs.write(root .. "/lib/helper.tl", HELPER_BODY))
   local again = assert(requires_of_fixture(root, "lib.helper_test"))
   assert(again[1] == "lib.helper")

@@ -1,9 +1,7 @@
---- [`plans.dependency_keys`] after an edit makes the keys of only the
---- modules that reach what it changed, and they are the keys a build that
---- kept nothing makes ([`plans.full_keys`]), whatever the edit:
---- a body or a comment, what a module requires (in a cycle too), a
---- module that becomes a declaration or a source, the file a module is in, a
---- module added, removed or renamed, the compiler.
+--- What moves the keys [`plans.dependency_keys`] gives a module. The graph key moves with, and only with, the kind, the
+--- source or the presence of a module it reaches, whatever the edit: a body or a comment, what a module requires (in a
+--- cycle too), a module that becomes a declaration or a source, a module added, removed or renamed. The compile key moves
+--- with what the module reads of those, its own file and place, and the compiler.
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local plans = require("internal.build.plans")
@@ -49,24 +47,62 @@ local function source_of(index: integer, edges: integer, salt: integer, declared
     "\nreturn " .. returned .. "\n"
 end
 
---- The keys of the tree at `root` as `dependency_keys` makes them, and as
---- a build that kept nothing does, which say the same of every module or the
---- names of those they differ for.
-local function differing(root: string, tool: string): string
+--- What the walk has seen: each graph key by the content it was made for, and each content by its key.
+local record Seen
+  keys: mut {string:string}
+  contents: mut {string:string}
+end
+
+--- The keys of the tree at `root`, and what the module `name` reaches, as the kind and the hash of each source by its name:
+--- found by walking the rows apart from the code under test.
+local function keys_and_contents(root: string, tool: string): {string:plans.Keys}, function(name: string): string
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
   assert(importer.derive(handle))
-  local modules = assert(plans.collect(handle.db))
-  local kept = assert(plans.dependency_keys(handle.db, modules, tool))
-  local full = assert(plans.full_keys(handle.db, modules, tool))
+  local keys = assert(plans.dependency_keys(handle.db, assert(plans.collect(handle.db)), tool))
+  local lines: mut {string:string} = {}
+  local requires: mut {string:mut {string}} = {}
+  for _, row in ipairs(assert(handle.db:rows("SELECT i.path, i.kind, i.source_hash, coalesce(r.name, '') FROM inputs i " ..
+        "LEFT JOIN requires r ON r.source_hash = i.source_hash WHERE i.kind <> 'vendor'"))) do
+    local name = row:text(1)
+    lines[name] = name .. " " .. row:text(2) .. " " .. row:text(3)
+    local list = requires[name] or {}
+    requires[name] = list
+    local required = row:text(4)
+    list[#list + 1] = required
+  end
   work.close(handle)
-  local trouble = ""
-  if #modules == 0 then trouble = "no module " end
-  for _, m in ipairs(modules) do
-    local a, b = kept[m.path], full[m.path]
-    if a == nil or b == nil or a.key ~= b.key or a.graph ~= b.graph then
-      trouble = trouble .. m.path .. " "
+  return keys, function(name: string): string
+    local reached: mut {string:boolean} = {}
+    local out: mut {string} = {}
+    local pending: mut {string} = { name }
+    while #pending > 0 do
+      local one = assert(table.remove(pending))
+      if reached[one] ~= true then
+        reached[one] = true
+        local line = lines[one]
+        -- A module of the standard library stands for itself: no edit of the walk changes one.
+        if line ~= nil or one == "cosmic.fs" then out[#out + 1] = line or one end
+        for _, required in ipairs(requires[one] or {}) do
+          pending[#pending + 1] = required
+        end
+      end
     end
+    table.sort(out)
+    return table.concat(out, "\n")
+  end
+end
+
+--- The modules of the tree at `root` whose graph key says other than what they reach: one content has one key and one key
+--- one content, over every tree `seen` holds.
+local function differing(root: string, tool: string, seen: Seen): string
+  local keys, content_of = keys_and_contents(root, tool)
+  local trouble = if next(keys) == nil then "no module " else "" end
+  for name, one in pairs(keys) do
+    local content = content_of(name)
+    local key, held = seen.keys[content] or one.graph, seen.contents[one.graph] or content
+    if key ~= one.graph or held ~= content then trouble = trouble .. name .. " " end
+    seen.keys[content], seen.contents[one.graph] = one.graph, content
   end
   return trouble
 end
@@ -104,8 +140,8 @@ end
 --- A tree of modules requiring some of the others, in cycles too, each
 --- required by one that every module requires, edited in turn: a body or a
 --- comment, an edge (a cycle's included), a declaration, the file a module is
---- in, a module added, removed or renamed, and the compiler. The keys the
---- memo makes agree with those made of nothing at each step.
+--- in, a module added, removed or renamed, and the compiler. The graph keys
+--- say what each module reaches at each step ([`differing`]).
 local function walk(seed: integer, steps: integer)
   local root = assert(Fs.mkdtemp("cosmic-dependency-keys-"))
   local chooser: Chooser = { state = seed }
@@ -141,7 +177,8 @@ local function walk(seed: integer, steps: integer)
   for index = 1, count do
     if node_at(index).present then write(index) end
   end
-  assert(differing(root, "tool-one") == "", "the first keys differ")
+  local seen: Seen = { keys = {}, contents = {} }
+  assert(differing(root, "tool-one", seen) == "", "the first keys differ")
 
   for step = 1, steps do
     local index = choose(chooser, count)
@@ -207,39 +244,36 @@ local function walk(seed: integer, steps: integer)
     end
     local tool = "tool-one"
     if edit == 9 then tool = "tool-" .. tostring(step) end
-    local trouble = differing(root, tool)
+    local trouble = differing(root, tool, seen)
     assert(trouble == "", "seed " .. tostring(seed) .. " step " .. tostring(step) .. ", " .. what ..
         ": the keys of " .. trouble .. "differ")
   end
 end
 
-local function test_the_keys_made_from_what_changed_are_the_keys_made_of_everything()
+local function test_a_graph_key_moves_with_what_the_module_reaches_and_nothing_else()
   walk(11, 60)
 end
 
-local function test_the_keys_made_from_what_changed_are_those_made_of_everything_in_another_walk()
+local function test_a_graph_key_moves_with_what_the_module_reaches_in_another_walk()
   walk(2024, 60)
 end
 
---- A module named with a byte below a newline after its first sorts its lines
---- ahead of those of one whose name it begins, which the order of the nodes
---- does not hold to: the keys are made of everything then, and are the same
---- over the edits that follow.
-local function test_a_name_with_a_byte_below_a_newline_is_keyed_as_a_whole()
+--- A name may hold any byte a file's name may, one that ends a line of a node's text included.
+local function test_a_name_with_a_byte_below_a_newline_is_keyed()
   local root = assert(Fs.mkdtemp("cosmic-dependency-keys-bytes-"))
-  -- One that requires both, which reaches both nodes: "a" sorts before "a\tb", and "a\n" after "a\tb\n".
+  local seen: Seen = { keys = {}, contents = {} }
   assert(Fs.write(root .. "/c.tl", "local a = require(\"a\")\nlocal b = require(\"a\tb\")\nreturn {}\n"))
   assert(Fs.write(root .. "/a.tl", "return {}\n"))
   assert(Fs.write(root .. "/a\tb.tl", "return {}\n"))
-  assert(differing(root, "tool-one") == "", "the first keys differ")
+  assert(differing(root, "tool-one", seen) == "", "the first keys differ")
   assert(Fs.write(root .. "/a\tb.tl", "return { value = 1 }\n"))
-  assert(differing(root, "tool-one") == "", "the keys after an edit differ")
+  assert(differing(root, "tool-one", seen) == "", "the keys after an edit differ")
   assert(Fs.write(root .. "/a.tl", "return { value = 2 }\n"))
-  assert(differing(root, "tool-one") == "", "the keys after another edit differ")
+  assert(differing(root, "tool-one", seen) == "", "the keys after another edit differ")
 end
 
---- Keys kept for one compiler are not another's.
-local function test_the_keys_kept_for_one_compiler_are_not_served_for_another()
+--- A compile key is of one compiler.
+local function test_a_compile_key_moves_with_the_compiler()
   local root = assert(Fs.mkdtemp("cosmic-dependency-keys-tool-"))
   assert(Fs.write(root .. "/m1.tl", source_of(1, 0, 1, false)))
   assert(Fs.write(root .. "/m2.tl", source_of(2, 1, 1, false)))
@@ -276,7 +310,6 @@ local function test_an_entry_of_a_directory_moves_the_compile_key_of_its_modules
   local before = keys_now()
   assert(Fs.remove(root .. "/foo/init.tl"))
   local after = keys_now()
-  assert(differing(root, "entry-test") == "", "the kept keys are not the keys made of everything")
   assert(assert(after["foo.bar"]).key ~= assert(before["foo.bar"]).key, "the key of a module beside it did not move")
   assert(assert(after["foo.bar"]).graph == assert(before["foo.bar"]).graph, "a graph key moved")
   for _, name in ipairs({ "foo.deep.bar", "bar", "other.bar" }) do
@@ -300,9 +333,7 @@ local function test_a_body_edit_moves_the_compile_key_of_its_module_alone()
     assert(importer.derive(handle))
     local modules = assert(plans.collect(handle.db))
     local keys = assert(plans.dependency_keys(handle.db, modules, "shape-test"))
-    local full = assert(plans.full_keys(handle.db, modules, "shape-test"))
     work.close(handle)
-    assert(assert(keys["m2"]).key == assert(full["m2"]).key, "the kept keys are not the keys made of everything")
     return assert(keys["m1"]), assert(keys["m2"])
   end
   local first1, first2 = keys_with(m1("1", "integer"))
@@ -316,8 +347,7 @@ local function test_a_body_edit_moves_the_compile_key_of_its_module_alone()
   assert(typed2.key ~= first2.key, "a signature edit left the compile key of a module that requires it")
 end
 
---- What moves the keys of the module at `file` of a tree of `texts` when `edit` changes the tree, by name; the keys made from what
---- changed are those made of everything on both sides.
+--- What moves the keys of the module at `file` of a tree of `texts` when `edit` changes the tree, by name.
 local function moved(name: string, texts: {string: string}, edit: function(root: string)): boolean, boolean
   local root = assert(Fs.mkdtemp("cosmic-dependency-keys-moved-"))
   for path, text in pairs(texts) do
@@ -330,9 +360,7 @@ local function moved(name: string, texts: {string: string}, edit: function(root:
     assert(importer.derive(handle))
     local modules = assert(plans.collect(handle.db))
     local keys = assert(assert(plans.dependency_keys(handle.db, modules, "moved-test"))[name])
-    local full = assert(assert(plans.full_keys(handle.db, modules, "moved-test"))[name])
     work.close(handle)
-    assert(keys.key == full.key and keys.graph == full.graph, "the kept keys are not the keys made of everything")
     return keys
   end
   local before = keys_now()
@@ -353,11 +381,51 @@ local function test_a_stage_of_a_template_moves_the_compile_key_with_the_module_
   assert(moved("u", { ["m.tl"] = m, ["u.tl"] = user }, writes((m:gsub("s: string", "s: integer")))), "the function's type")
   assert(not moved("u", { ["m.tl"] = m, ["u.tl"] = user }, writes((m:gsub("return s\n", "return s .. s\n")))), "its body")
   assert(moved("u", { ["u.tl"] = user }, writes(m)), "the module added")
-  -- A literal that is no template, whose words name a module the source does not require: `moved` holds the keys kept to
-  -- those made of everything.
+  -- A literal that is no template, whose words name a module the source does not require.
   local plain = "local function f(s: string): string\n  return s\nend\nreturn f(\"{{.b | m.f}}\")\n"
   assert(not moved("u", { ["m.tl"] = m, ["u.tl"] = plain }, writes((m:gsub("s: string", "s: integer")))), "no template")
   assert(moved("u", { ["m.tl"] = m, ["u.tl"] = user }, function(root: string)
     assert(Fs.remove(root .. "/m.tl"))
   end), "the module gone")
+end
+
+--- A module with a declaration beside its source: the keys of one that requires it hold both, and what each requires. A
+--- build refuses the pair, so the declaration's row is written here.
+local function test_the_keys_of_a_module_hold_the_declaration_beside_its_source()
+  local root = assert(Fs.mkdtemp("cosmic-dependency-keys-pair-"))
+  -- m2 requires m1, whose source requires m5; the declaration m4 requires m3.
+  assert(Fs.write(root .. "/m1.tl", source_of(1, 1 << 4, 1, false)))
+  assert(Fs.write(root .. "/m2.tl", source_of(2, 1, 1, false)))
+  assert(Fs.write(root .. "/m3.tl", source_of(3, 0, 1, false)))
+  assert(Fs.write(root .. "/m4.d.tl", source_of(4, 1 << 2, 1, true)))
+  assert(Fs.write(root .. "/m5.tl", source_of(5, 0, 1, false)))
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = false }))
+  assert(importer.derive(handle))
+  local seen: mut {plans.Keys} = {}
+  -- The keys of m2 now, each other than any before.
+  local function fresh(what: string)
+    local modules = assert(plans.collect(handle.db))
+    local now = assert(assert(plans.dependency_keys(handle.db, modules, "pair-test"))["m2"])
+    for _, before in ipairs(seen) do
+      assert(now.key ~= before.key, what .. " moved no compile key")
+      assert(now.graph ~= before.graph, what .. " moved no graph key")
+    end
+    seen[#seen + 1] = now
+  end
+  fresh("nothing")
+  -- m4's declaration is m1's too.
+  assert(handle.db:run("INSERT INTO derived (path, file, kind, origin, from_hash, source, source_hash) " ..
+      "SELECT 'm1', 'm1.d.tl', kind, origin, from_hash, source, source_hash FROM inputs WHERE path = 'm4'"))
+  fresh("the declaration")
+  assert(handle.db:run("DELETE FROM requires WHERE source_hash = (SELECT source_hash FROM inputs WHERE path = 'm4')"))
+  fresh("what the declaration requires")
+  assert(handle.db:run("DELETE FROM requires WHERE source_hash = (SELECT source_hash FROM inputs WHERE file = 'm1.tl')"))
+  fresh("what the source requires")
+  -- Neither requires a module now, so the line of each is all that moves.
+  assert(handle.db:run("UPDATE derived SET source_hash = 'other' WHERE file = 'm1.d.tl'"))
+  fresh("the declaration's own text")
+  assert(handle.db:run("UPDATE files SET sha256 = 'other' WHERE path = 'm1.tl'"))
+  fresh("the source's own text")
+  work.close(handle)
 end

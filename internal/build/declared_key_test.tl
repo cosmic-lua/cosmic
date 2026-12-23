@@ -194,7 +194,7 @@ local function test_a_chunk_module_is_keyed_with_what_dash_e_loads(tmp: string)
   end
   assert(by_path["internal.build.standalone"]).requires = needed
   local function key_declaring(standalone: boolean): string
-    local declared: PolicyRules.Declared = { line = 1, reads = {}, host = {}, env = {},
+    local declared: PolicyRules.Declared = { reads = {}, host = {}, env = {},
       network = {}, tool = false, lua = true, nests = false, noexec = false,
       store = false, system = false, caches = {}, requires = {} }
     local m: positions.Module = { path = "suite.t_test", file = "suite/t_test.tl",
@@ -1579,7 +1579,7 @@ local function test_an_ordinary_key_is_unchanged_by_the_checked_fields(tmp: stri
   local plain = key_of(tmp, stored(nil, nil))
   assert(plain == key_of(tmp, stored(nil, "cosmic.db")), "naming the tree's own projection moved the key")
   assert(plain ~= key_of(tmp, stored("format", nil)), "the checks part moved nothing")
-  assert(plain == "d8b28381875fb036d8a849a1370a0606c623c1fedb1a156fbe2446f63fdc0485", "the ordinary key moved: " .. plain)
+  assert(plain == "7b4f53acabe2b86334a1f0438366134c368f30a6b0adfa15df0d62f6bbe9ed59", "the ordinary key moved: " .. plain)
 end
 
 --- `key_part` hex-encodes both the path and `answer`; these literals

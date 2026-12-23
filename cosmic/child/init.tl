@@ -66,7 +66,8 @@
 --- waits through the run all the same ([`Poll.shielded`]) until it is
 --- done: its grace ([`Options.grace_ns`], 250 ms by default) and a second or
 --- so for each child that ignores SIGTERM, most of it waiting for its group
---- to empty; a close in a finalizer holds the thread as long.
+--- to empty, and up to 10 s more for one that a system call holds in the
+--- kernel past its SIGKILL; a close in a finalizer holds the thread as long.
 --- [`Child.end_strays`] does not fail in a cancelled task: it goes on, and
 --- returns its count.
 ---
@@ -254,6 +255,11 @@ end
 --- refused or was unreachable: a dial that is to say more logs it.
 local type Dial = RelayRouteServe.Dial
 
+--- What a yes of a start's [`Options.ask_connect`] opens: "once" the one
+--- connection asked about, "run" every connection to that host and port
+--- while the program runs.
+local type Approval = RelayRouteServe.Approval
+
 local record Options
   --- The child's whole environment, by name: it replaces this process's
   --- rather than adding to it. Nil inherits this process's.
@@ -370,7 +376,10 @@ local record Options
   ---   the start fails beside a grant of a directory, or of a socket not
   ---   granted `u`. Under `file` /dev holds only what is granted (the
   ---   "system" profile grants /dev/null, zero, urandom and random), besides
-  ---   the /dev/fd links.
+  ---   the /dev/fd links. Only here may the child make an inotify watch, or
+  ---   read a file's extended attributes by path: Landlock holds neither,
+  ---   so elsewhere the filter refuses both (ENOSYS, EOPNOTSUPP), and a
+  ---   program reads the attributes of a file it may open to read or write.
   --- - `isolate` "proc" (which "file" implies) is a pid namespace and a /proc
   ---   of the sandbox's own, read-only, showing its processes alone: the
   ---   child is pid 2 beneath an init, and with "proc" alone it has the
@@ -397,7 +406,9 @@ local record Options
   ---     remount nothing wider: the mounts it copies into a user namespace
   ---     of its own are locked (read-only, noexec, nosuid and nodev stay),
   ---     and in the sandbox's own user namespace it has no capability to
-  ---     mount at all.
+  ---     mount at all. It may not call umount2 or pivot_root, which
+  ---     bubblewrap and a cosmic released before 2026-12-23 build a
+  ---     root with: a sandbox of theirs fails to start there.
   ---   - What Landlock told apart and a bind cannot is refused at the
   ---     start, naming the letters to add: `w` without `c` on a directory
   ---     (a writable bind lets it make and remove files, too), `c` without
@@ -651,10 +662,10 @@ local record Options
   --- it would hold the child to nothing; so is a list whose layers name
   --- different setup (`set_env`, `user`, `group`, `database`, `mark`).
   ---
-  ---     local base = { grants = { { path = "/srv", letters = "rwc" }, { calls = "fork" } } }
-  ---     local tool = { grants = { { path = "/srv/data", letters = "r" } } }
+  ---     local base: Sandbox.Policy = { grants = { { path = "/srv", letters = "rwc" }, { calls = "fork" } } }
+  ---     local tool: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "r" } } }
   ---     -- The child reads /srv/data and nothing else, and does not fork.
-  ---     Child.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = base, layers = { tool } })
+  ---     assert(Child.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = base, layers = { tool } }))
   layers?: {Rules.Policy}
   --- Whether the policy's `database` is a file made for this start alone,
   --- in a directory of its own that no other user may search. Where a root
@@ -743,6 +754,26 @@ local record Options
   --- what is kept of these is for the caller to bound. One with neither
   --- `tailnet` nor `routes` raises.
   route_failed?: function(host: string, port: integer, failure: Failure)
+  --- Asked whether the program may connect to `host` at `port`, a target no
+  --- `connect` grant of the policy matches, which is refused without this:
+  --- so that a person can be asked, shown the exact host and port. `host`
+  --- is a name in lower case, or a numeric address with no brackets. The
+  --- answer is "once" or "run" ([`Approval`]), or nil for no. It opens that
+  --- host and port alone, and is no literal grant: a name the relay resolves
+  --- to a loopback, private or metadata address is still refused, and such
+  --- an address, or a name such as `localhost`, is refused with no question.
+  --- Behind an `https_proxy` the proxy resolves the name, as it does a
+  --- granted one, and the relay cannot check its address.
+  ---
+  --- It runs in a task of the run while the program waits, one for each
+  --- connection, so several may be asked at once, of one target too: a "run"
+  --- settles them all. A question is cancelled after five minutes, when the
+  --- program closes or half-closes its connection, and when it ends; that,
+  --- and what it raises, is a no. The relay keeps a "run" and no other answer: the next
+  --- connection asks again. A start with it runs in a task of [`Poll.run`],
+  --- whose task serves the relay until the relay ends, and needs a policy.
+  --- One that grants no `connect` has a relay for the questions alone.
+  ask_connect?: function(host: string, port: integer): Approval?
 end
 
 --- What [`Handle.try_wait`] returns.
@@ -825,7 +856,13 @@ local POLL_NS <const> = Clock.ms(10)
 local REAP_NS <const> = Clock.seconds(1)
 --- The default of [`Options.grace_ns`].
 local TERM_GRACE_NS <const> = Clock.ms(250)
-local KILL_REAP_NS <const> = Clock.seconds(1)
+--- How long what is left of a child after SIGKILL, its group or the orphans
+--- it left, is waited for.
+local STRAYS_NS <const> = Clock.seconds(1)
+--- How long a child sent SIGKILL is waited for. It ends as it leaves the
+--- kernel, and a sync to a busy disk holds it there for seconds; the bound
+--- is for a call that never returns, as one on a lost mount.
+local KILLED_NS <const> = Clock.seconds(10)
 --- How long a network relay is given to end once its standard input has
 --- closed, before it is ended.
 local RELAY_STOP_NS <const> = Clock.seconds(1)
@@ -852,6 +889,8 @@ end
 --- Why a start with routes and no relay fails: nothing would ask for them.
 local UNRELAYED_ROUTES <const> = "routes are given, but the policy grants no connect, so no relay asks for them: " ..
   "grant each routed target"
+--- The same of a start with [`ask_connect`].
+local UNRELAYED_ASK <const> = "ask_connect is given, but the policy grants no connect, so no relay asks: grant a target"
 
 local function unfit(why: string): nil, Failure
   return nil, Failure.new("sandbox: policy: " .. why)
@@ -1434,7 +1473,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
         -- Only a child that ignored TERM gets here; the group's
         -- stragglers, if the leader honored it, are ended below.
         local _, _ = sys.kill(target(self), sys.SIGKILL)
-        killed, deadline = true, now() + KILL_REAP_NS
+        killed, deadline = true, now() + KILLED_NS
       end
     end
   end
@@ -1448,7 +1487,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
     end
     if not cleared then
       local _, _ = sys.kill(-self.pid, sys.SIGKILL)
-      cleared = group_gone(self, now() + KILL_REAP_NS)
+      cleared = group_gone(self, now() + STRAYS_NS)
     end
   end
   -- The program's way out is of no use once its group is gone.
@@ -2157,6 +2196,7 @@ local record Child
   type Result = Result
   type Options = Options
   type Dial = Dial
+  type Approval = Approval
   type Credentials = Credentials
   type RelayLog = RelayLog
   type TryWait = TryWait
@@ -2238,6 +2278,9 @@ local function validate(argv: {string}, opts: Options)
   end
   if opts.route_failed ~= nil and opts.tailnet == nil and routes == nil then
     error("child: route_failed is told of the connections of tailnet and routes: give one of them", 3)
+  end
+  if opts.ask_connect ~= nil and opts.policy == nil and opts.layers == nil then
+    error("child: ask_connect needs a policy, whose connect it adds to", 3)
   end
   local suffix = opts.tailnet_suffix
   if suffix ~= nil then
@@ -3312,10 +3355,11 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local resolved, unresolved = tailnet_merged(joined, opts)
   if resolved == nil then return nil, unresolved end
   local merged = resolved.merged
-  local relayed = #require("cosmic.sandbox").connects(merged) > 0
+  local relayed = #require("cosmic.sandbox").connects(merged) > 0 or opts.ask_connect ~= nil
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
+  if not relayed and opts.ask_connect ~= nil then return unfit(UNRELAYED_ASK) end
   local file = isolates(merged, "file")
   local proc = isolates(merged, "proc")
   local nest = require("cosmic.sandbox").nests(merged)
@@ -3575,10 +3619,11 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local merged = resolved.merged
   -- The profile holds the addresses the tailnet targets resolved to.
   policy = require("cosmic.sandbox.tailnet").applied(policy, merged)
-  local relayed = #require("cosmic.sandbox").connects(merged) > 0
+  local relayed = #require("cosmic.sandbox").connects(merged) > 0 or opts.ask_connect ~= nil
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
+  if not relayed and opts.ask_connect ~= nil then return unfit(UNRELAYED_ASK) end
   -- The child leads a session of its own, so that it has no controlling
   -- terminal (the caller's would let it push input into the caller's
   -- session): a session is a group of its own too, so a start that wants
@@ -3755,7 +3800,7 @@ local record RelayPrep
   port?: integer
   --- The channel the relay asks this process for routed connections
   --- over, where the start routes a target ([`Options.routes`], or a
-  --- tailnet node's).
+  --- tailnet node's) or is asked about others ([`Options.ask_connect`]).
   route?: RelayRoute
 end
 
@@ -3776,6 +3821,8 @@ local record RelayRoute
   failed?: RelayRouteServe.Failed
   --- What makes each connection, refusing a target not routed.
   dial: RelayRouteServe.Dial
+  --- What is asked about a target no grant matches ([`Options.ask_connect`]).
+  decide?: RelayRouteServe.Decide
   --- Whether `mine` is served, and so closed by the task serving it.
   mut serving: boolean
 end
@@ -3837,17 +3884,22 @@ end
 --- The route the merged policy's `connect` needs, as
 --- [`internal.cosmic.route_plan`] plans it from the start's options and
 --- `status`, its node's as the start read it, bound into `handover` (its
---- descriptor at [`ROUTE_FD`], its config's `routed` and `route_fd`, and
---- its `close`, which closes both ends where the route is not yet
---- served): nil and "" where nothing is routed, or nil and why.
+--- descriptor at [`ROUTE_FD`], its config's `routed`, `asks` and
+--- `route_fd`, and its `close`, which closes both ends where the route is
+--- not yet served): nil and "" where nothing is routed or asked, or nil and
+--- why.
 local function relay_route(connect: {string}, opts: Options, status: TsStatus.Status?,
                            handover: RelayConfig.Handover): RelayRoute?, string
   local plan, plan_trouble = require("internal.cosmic.route_plan").of(connect, { routes = opts.routes, node = opts.tailnet,
     status = status, suffix = opts.tailnet_suffix })
   if plan == nil then return nil, plan_trouble end
   local routed = plan.routed
-  if #routed == 0 then return nil, "" end
+  local decide = opts.ask_connect
+  if #routed == 0 and decide == nil then return nil, "" end
   if not Poll.in_task() then
+    if decide ~= nil then
+      return nil, "ask_connect is answered by this process, which serves the relay in a task of Poll.run: start the child in one"
+    end
     local how = if plan.own == 0 then "goes through the tailnet node, which this process serves" else
       "is routed by this process, which serves" end
     return nil, "connect \"" .. routed[1]! .. "\" " .. how .. " the relay in a task of Poll.run: start the child in one"
@@ -3855,9 +3907,12 @@ local function relay_route(connect: {string}, opts: Options, status: TsStatus.St
   local pair, pair_trouble = require("internal.cosmic.socket").pair()
   if pair == nil then return nil, "the relay's route: " .. pair_trouble end
   local mine, theirs = assert(pair[1]), assert(pair[2])
-  local route: RelayRoute = { mine = mine, theirs = theirs, serving = false, dial = plan.dial, failed = opts.route_failed }
+  local route: RelayRoute = { mine = mine, theirs = theirs, serving = false, dial = plan.dial, failed = opts.route_failed,
+    decide = decide }
   handover.fds[ROUTE_FD] = theirs:fd()
-  handover.config.routed, handover.config.route_fd = routed, ROUTE_FD
+  handover.config.route_fd = ROUTE_FD
+  if #routed > 0 then handover.config.routed = routed end
+  if decide ~= nil then handover.config.asks = true end
   local closing = handover.close
   handover.close = function()
     closing()
@@ -3940,9 +3995,9 @@ local function serve_route(prep: RelayPrep)
   if route == nil then return end
   route.serving = true
   local _, _ = route.theirs:close()
-  local mine, dial, failed = route.mine, route.dial, route.failed
+  local mine, dial, failed, decide = route.mine, route.dial, route.failed, route.decide
   Poll.spawn(function()
-    require("internal.cosmic.relay_route").serve(mine:fd(), dial, nil, failed)
+    require("internal.cosmic.relay_route").serve(mine:fd(), dial, nil, failed, decide)
     local _, _ = mine:close()
   end)
 end
@@ -4833,7 +4888,7 @@ function Child.end_strays(spared?: {integer}): integer
   end
   local ended = 0
   local seen: mut {integer:boolean} = {}
-  local deadline = now() + KILL_REAP_NS
+  local deadline = now() + STRAYS_NS
   while true do
     collect()
     local found = strays()

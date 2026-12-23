@@ -18,6 +18,7 @@ local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
+local testing = require("internal.cosmic.testing")
 -- The main of the fake a case starts, in this test's closure.
 local _ = require("internal.build.seatbelt_fake")
 
@@ -207,6 +208,64 @@ local function test_a_cap_holds_its_path_read_only_beneath_a_grant_that_gives_mo
   end
 end
 
+--- What a policy grants `c` on is not the program's to take away: a
+--- program makes and removes what is in a granted directory, and neither
+--- that directory, nor the policy's own `tmp`, nor a file granted
+--- alone is removed, moved or replaced. Were one, the program could leave a link at
+--- its name, which the next start of the policy would resolve, and grant
+--- what the link names. Every script that was let is reported.
+local function test_what_is_granted_is_not_removed_moved_or_replaced(tmp: string)
+  SeatbeltFixture.macos_only()
+  local real = assert(sys.realpath(tmp))
+  -- $1 is what is granted, $2 another granted directory, $3 one that is not.
+  local scripts: {string:{string}} = {
+    dir = {
+      'rmdir "$1"',
+      'mv "$1" "$2/moved"',
+      'mv "$1" "$1.aside"',
+      'rmdir "$1"; ln -s "$3" "$1"; test -L "$1"',
+      'mv "$1" "$2/moved"; ln -s "$3" "$1"; test -L "$1"',
+      'mkdir "$2/new" "$2/new/in"; rmdir "$1"; mv "$2/new" "$1"; test -d "$1/in"',
+    },
+    file = {
+      'rm -f "$1"',
+      'mv "$1" "$2/moved"',
+      'rm -f "$1"; ln -s "$3" "$1"; test -L "$1"',
+      'echo new > "$2/new"; mv -f "$2/new" "$1"',
+      'ln -s "$3" "$2/link"; mv -f "$2/link" "$1"; test -L "$1"',
+    },
+  }
+  -- What each grant is for, so that a refusal after it is of the name itself.
+  local uses: {string:string} = {
+    dir = 'mkdir -p "$1" && mkdir "$1/d" && mv "$1/d" "$2/d" && mv "$2/d" "$1/d" && rmdir "$1/d" && ' ..
+      'ln -s x "$1/l" && rm "$1/l"',
+    file = 'echo written > "$1" && cat "$1" > "$2/copy"',
+  }
+  local let: mut {string} = {}
+  for _, what in ipairs({ "dir", "nested", "tmp", "file" }) do
+    local kind = if what == "file" then "file" else "dir" end
+    for i, script in ipairs(scripts[kind]!) do
+      local place = real .. "/" .. what .. "-" .. tostring(i)
+      local work, secret = place .. "/work", real .. "/secret"
+      -- Beneath another grant of `c`, "$1.aside" is granted as well.
+      local second = if what == "nested" then place else place .. "/second" end
+      assert(Fs.mkdirs(second))
+      assert(Fs.mkdirs(secret))
+      if kind == "file" then assert(Fs.write(work, "kept\n")) else assert(Fs.mkdirs(work)) end
+      local result = run({ SH, "-c", (if what == "tmp" then 'set -- "$TMPDIR" "$2" "$3"; ' else "" end) ..
+          "cd /; " .. uses[kind]! .. " || exit 9; echo ready; " .. script, "sh", work, second, secret },
+        { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
+          { path = work, letters = "rwc" }, { path = second, letters = "rwc" } }, setup = { tmp = what == "tmp" } })
+      expect(result.stdout == "ready\n" and result.signal == nil, result)
+      local left = sys.lstat(work)
+      if result.ok or left == nil or left.kind ~= kind then
+        let[#let + 1] = what .. ": " .. script .. " (" .. (if left == nil then "gone" else left.kind end) .. ")"
+      end
+    end
+  end
+  assert(#let == 0, "a program was let:\n" .. table.concat(let, "\n"))
+end
+
 --- What `policy` is refused for, in [`Child.start`]'s words.
 local function refusal(policy: Sandbox.Policy): string
   local child, why = Child.start({ CAT }, { timeout_ns = Child.FOREVER, policy = policy })
@@ -249,19 +308,6 @@ local function test_a_grant_from_another_path_is_refused(tmp: string)
   local why = refusal({
     grants = { { profile = "system" }, { path = granted, letters = "r", from = "/granted" } } })
   assert(why:find("^child: start: sandbox: ") and why:find("from", 1, true), why)
-end
-
-local function test_more_paths_than_a_start_takes_are_refused(tmp: string)
-  SeatbeltFixture.macos_only()
-  local grants: mut {Sandbox.Grant} = {}
-  for i = 1, require("internal.cosmic.process").SEATBELT_PARAMETER_MAX + 1 do
-    local path = tmp .. "/many-" .. tostring(i)
-    assert(Fs.write(path, "x"))
-    grants[i] = { path = path, letters = "r" }
-  end
-  table.insert(grants, 1, { profile = "system" })
-  local why = refusal({ grants = grants })
-  assert(why:find("^child: start: sandbox: seatbelt: grants: ") and why:find("past the most", 1, true), why)
 end
 
 --- A start takes thousands of grants, more than argv once held (512), in
@@ -619,6 +665,36 @@ local function test_a_held_program_starts_no_setuid_program_and_no_job(tmp: stri
     timeout_ns = Clock.seconds(5) }))
   removed()
   expect(plain.ok, plain)
+end
+
+--- What the fake's "sysv" case said it made, removed: how many of the three
+--- kinds of System V object there were.
+local function removed_sysv(said: string): integer
+  local count = 0
+  for kind, id in said:gmatch("(%a+)=made (%d+)") do
+    assert(testing.sysv_remove(kind, assert(math.tointeger(tonumber(id)))))
+    count = count + 1
+  end
+  return count
+end
+
+--- A held program makes no System V shared memory, semaphore or message
+--- queue: nothing removes one when the program ends, and the host has few to
+--- give (32 segments of shared memory), so it could leave none for others.
+local function test_a_held_program_makes_no_system_v_object(tmp: string)
+  SeatbeltFixture.macos_only()
+  local program = assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake"))))
+  local held = run({ program, "sysv" }, { grants = { { profile = "system" }, { profile = "programs" },
+    { path = program, letters = "rx" } } })
+  local said = held.stdout or ""
+  expect(removed_sysv(said) == 0, held)
+  for _, kind in ipairs({ "shm", "sem", "msg" }) do
+    expect(held.ok and said:find(kind .. "=fail errno=" .. tostring(sys.EPERM) .. " ", 1, true) ~= nil, held)
+  end
+  -- A program held to nothing makes each.
+  local plain = assert(Child.run({ program, "sysv" }, { stdout = "capture", stderr = "capture", stdin = "null",
+    timeout_ns = Clock.seconds(5) }))
+  expect(removed_sysv(plain.stdout or "") == 3, plain)
 end
 
 --- Elsewhere a mark is made, and ending what it finds is refused: a run's

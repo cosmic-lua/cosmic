@@ -429,15 +429,35 @@ end
 --- directories. A directory that also holds what another extraction put
 --- there stays, with that; an empty one goes, though another may count on
 --- it. Returns whether all else went.
+---
+--- `written` has the archive's spellings. Where the disk takes two for one directory (`a/x` and `A/y`), `moved` has the
+--- stage's alone, so the others are known by the directory they lead to.
 local function take_out(dest: string, moved: {string: boolean}, written: {string}): boolean
   local ours: mut {string: boolean} = {}
+  -- What each path leads to, "" for no directory.
+  local led: mut {string: string} = {}
+  local function directory(path: string): string
+    local known = led[path]
+    if known ~= nil then return known end
+    local st, _ = sys.lstat(dest .. "/" .. path)
+    local id = if st ~= nil and st.kind == "dir" then ("%d:%d"):format(st.dev, st.ino) else "" end
+    led[path] = id
+    return id
+  end
+  local places: mut {string: boolean} = {}
+  for path in pairs(moved) do
+    -- A file moved into a directory the destination holds has no moved directory to be known by.
+    ours[path] = true
+    local id = directory(path)
+    if id ~= "" then places[id] = true end
+  end
   for _, name in ipairs(written) do
     -- `name` and the directories above it, up to the path that was moved.
     local above: mut {string} = {}
     local at: string? = name
     while at ~= nil do
       above[#above + 1] = at
-      if moved[at] == true then
+      if moved[at] == true or places[directory(at)] == true then
         for _, path in ipairs(above) do
           ours[path] = true
         end
@@ -476,6 +496,8 @@ end
 local function apply_steps(tree: string, dest: string, aside: string, steps: mut {Step}, written: {string},
                            plan: function(string, mut {Step}): Outcome?, why_of: function(string): string): Moved
   local done = 0
+  -- The directories something was moved in or out of, by path in `dest`: their times have changed.
+  local touched: mut {string: boolean} = {}
   local trouble: Outcome?
   -- False once a file put aside could not be put back: the caller then keeps the stage, which holds it.
   local whole = true
@@ -486,6 +508,7 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
     if step.keep then
       local _, _ = Fs.set_mtime(target, step.mtime)
     else
+      local inside = step.rel:match("^(.*)/") or ""
       if step.replace then
         local _, _ = sys.mkdir(aside)
         step.backup = aside .. "/" .. tostring(slot)
@@ -495,8 +518,10 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
           trouble = fail(bare.undone, why_of(tostring(why)))
           break
         end
+        touched[inside] = true
       end
       local moved, why = Fs.rename(from, target)
+      if moved then touched[inside] = true end
       if not moved and not step.replace and (why.errno == sys.ENOTEMPTY or why.errno == sys.EEXIST) then
         local anew: mut {Step} = {}
         local refused = plan(step.rel, anew)
@@ -535,10 +560,12 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
       whole = whole and restored == true
     end
   end
-  -- Last, since each path put back or taken out changes its directory's time.
-  for slot = 1, done do
-    local step = assert(steps[slot], "a step was made for each slot done")
-    if step.keep then local _, _ = Fs.set_mtime(dest .. "/" .. step.rel, step.before) end
+  -- Last, since each path put back or taken out changes its directory's time. A directory whose own step was not reached
+  -- may hold some that were.
+  for slot, step in ipairs(steps) do
+    if step.keep and (slot <= done or touched[step.rel] == true) then
+      local _, _ = Fs.set_mtime(dest .. "/" .. step.rel, step.before)
+    end
   end
   return { outcome = trouble, whole = whole }
 end
@@ -1084,7 +1111,6 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  takes = "a subcommand and its paths",
   exits = "`archive` prints its listing or the paths it wrote, and exits 0 when done, 1 for a member that is not there or files it would overwrite, 2 for a command line it refused, 5 for a file it could not read, pack or write, a name JSON cannot hold, or an archive it refused to unpack.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/archive_test.tl)",
 }

@@ -579,6 +579,37 @@ local function test_home_from_recent_rounds()
   end)
 end
 
+--- A region the map gives other servers, or that was gone from it for a
+--- while, is picked by what its new servers answer: neither the old ones'
+--- latency nor their frames count for them.
+local function test_redefined_region_starts_afresh()
+  Poll.run(function()
+    local ms = Clock.ms(1)
+    local function mapped(regions: {string: Json.Value}): DerpMap.Map
+      return assert(DerpMap.decode(Json.encode({ Regions = regions })!))
+    end
+    local first = { ["900"] = derp_fixture.region(900, 9, 9), ["901"] = derp_fixture.region(901, 9, 9) }
+    local other = { ["900"] = derp_fixture.region(900, 9, 9), ["901"] = derp_fixture.region(901, 10, 9) }
+    local without = { ["900"] = derp_fixture.region(900, 9, 9) }
+    for _, maps in ipairs({ { first }, { other }, { without, other }, { without, first } }) do
+      local sock = idle_socket({ 900, 901 })
+      sock:pick_home({ [900] = 40 * ms, [901] = 5 * ms }, now, now)
+      assert(sock:home_derp() == 901)
+      sock.derp_heard[901] = now
+      sock:set_home(900)
+      for _, regions in ipairs(maps) do
+        sock:set_derp_map(mapped(regions))
+      end
+      -- The old 5 ms alone would move home: 25 ms is not a third faster.
+      sock:pick_home({ [900] = 30 * ms, [901] = 25 * ms }, now, now)
+      local kept = maps[1] == first
+      assert(sock:home_derp() == (if kept then 901 else 900 end))
+      assert((sock.derp_heard[901] ~= nil) == kept)
+      sock:close()
+    end
+  end)
+end
+
 --- A peer sending to the home region reaches the socket only once it
 --- is connected there; with no region that can be home, there is no
 --- DERP to wait for.
@@ -857,6 +888,110 @@ local function test_call_me_maybe_caps_endpoints()
     sock:tick()
     -- The tick timed out the first 64 pings, then sent 64 more.
     assert(new.last_ping == now and size(peer.sent) == 64, tostring(size(peer.sent)))
+    sock:close()
+  end)
+end
+
+--- A netmap entry gives at most its first 64 endpoints as paths, so a
+--- send to the peer sends at most 64 pings however many it lists, and
+--- leaves room for a path of the peer's own ping.
+local function test_netmap_endpoints_are_capped()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local from = "127.0.0.1:" .. tostring(raw.address.port)
+    local endpoints: mut {string} = {}
+    for i = 1, 5000 do
+      endpoints[i] = "127.0.0.1:" .. tostring(10000 + i)
+    end
+    local function set(list: {string})
+      sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, endpoints = list, home_derp = 0 } })
+    end
+    set(endpoints)
+    local peer = sock.peers[b_pub]!
+    assert(size(peer.paths) == 64 and peer.count == 64, tostring(size(peer.paths)))
+    assert(peer.paths[endpoints[64]!] ~= nil and peer.paths[endpoints[65]!] == nil)
+    local _ = sock:send("\4\0\0\0", b_pub)
+    assert(size(peer.sent) == 64, tostring(size(peer.sent)))
+    -- Another list takes the place of the first.
+    local others: mut {string} = {}
+    for i = 1, 1000 do
+      others[i] = "127.0.0.1:" .. tostring(20000 + i)
+    end
+    set(others)
+    assert(size(peer.paths) == 64 and peer.count == 64 and peer.paths[others[1]!] ~= nil)
+
+    -- None that can be no path, as in a call-me-maybe.
+    set({ "0.0.0.0:1", "224.0.0.1:1", "255.255.255.255:1", "[fe80::1]:1", "[ff02::1]:1", "[::]:1", others[1]! })
+    assert(peer.count == 1 and peer.paths[others[1]!] ~= nil)
+    set(others)
+
+    sock:on_disco(sealed(bob, sock, { kind = "ping", tx_id = string.rep("\5", 12), node_key = b_pub }), from)
+    assert(peer.paths[from] ~= nil and peer.count == 65)
+    assert(opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data).kind == "pong")
+    sock:close()
+  end)
+end
+
+--- A socket not bound on loopback takes no loopback endpoint from the
+--- netmap: a peer that lists one names this machine, not its own.
+local function test_a_netmap_loopback_endpoint_is_passed_over()
+  Poll.run(function()
+    local sock = assert(Magicsock.new{
+      node = Key.generate("x25519"), disco = Key.generate("x25519"), clock = clock,
+      interfaces = function(): {Net.Interface} return {} end,
+      receive = function(_: string, _: string, _?: string) end,
+    })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, home_derp = 0,
+      endpoints = { "127.0.0.1:1", "[::1]:1", "192.0.2.1:1" } } })
+    local peer = sock.peers[b_pub]!
+    assert(peer.count == 1 and peer.paths["192.0.2.1:1"] ~= nil, tostring(peer.count))
+    sock:close()
+  end)
+end
+
+--- Where two peers have one disco key, a ping sealed with it is answered
+--- though the first of them has no room for its source: the other does.
+--- Where none has, it is not.
+local function test_a_ping_is_answered_past_a_full_peer_of_the_same_disco_key()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub, full_pub = bob.node.public.bytes, string.rep("\0", 32)
+    local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local from = "127.0.0.1:" .. tostring(raw.address.port)
+    local listed: mut {string} = {}
+    local called: mut {string} = {}
+    for i = 1, 64 do
+      listed[i] = "127.0.0.1:" .. tostring(10000 + i)
+      called[i] = "127.0.0.1:" .. tostring(20000 + i)
+    end
+    local disco = bob.disco.public.bytes
+    local crowded: Magicsock.Peer = { public = full_pub, disco = disco, endpoints = listed, home_derp = 0 }
+    sock:set_peers({ crowded })
+    sock:on_disco(sealed(bob, sock, { kind = "call_me_maybe", endpoints = called }), nil, 900, full_pub)
+    assert(sock.peers[full_pub]!.count == 128)
+    local function ping(n: integer): string
+      return sealed(bob, sock, { kind = "ping", tx_id = string.rep(string.char(n), 12), node_key = b_pub })
+    end
+    sock:on_disco(ping(1), from)
+    assert(raw:receive(Clock.ms(200)) == nil, "no peer took the path")
+
+    sock:set_peers({ crowded, { public = b_pub, disco = disco, endpoints = {}, home_derp = 0 } })
+    assert(sock.by_disco[disco]![1] == sock.peers[full_pub], "the full one is asked first")
+    local second = ping(2)
+    sock:on_disco(second, from)
+    local pong = opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data)
+    assert(pong.kind == "pong" and pong.tx_id == string.rep("\2", 12) and pong.source == from)
+    assert(opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data).kind == "ping", "the new address is pinged")
+    assert(sock.peers[b_pub]!.paths[from] ~= nil and sock.peers[full_pub]!.paths[from] == nil)
+    -- A repeat still gets nothing.
+    sock:on_disco(second, from)
+    assert(raw:receive(Clock.ms(200)) == nil, "the repeated ping got a pong")
     sock:close()
   end)
 end

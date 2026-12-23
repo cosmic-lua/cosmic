@@ -24,6 +24,13 @@ local record link_resolve
     --- the context does not say.
     kind?: string
     source?: string
+    --- Whether its module keeps it to itself: a `local` declaration it
+    --- never hands out, or what is declared under one.
+    private?: boolean
+    --- For a member named through an alias or an inheriting record, the
+    --- file that declares that, whose own the name is; `file` is the
+    --- member's.
+    alias_file?: string
   end
 
   --- What resolution reads beyond the file, so a test can hand it a
@@ -76,6 +83,9 @@ local record link_resolve
     --- A digest of what `symbols` and `member` read, so that each answers a query as it did while the digest is the
     --- same; nil where the context cannot say, and asked of it again for each query.
     mut symbols_said?: function(): string?
+    --- Whether the caller reads only what a link names, not why it names nothing, so no question is asked for a hint
+    --- in that reason alone.
+    mut unexplained?: boolean
   end
 
   --- Resolves links, remembering what it looked up.
@@ -449,7 +459,7 @@ end
 --- does not hide the project's one. The link is left as written: only its writer knows whether that symbol is meant.
 local function moved(resolver: link_resolve.Resolver, dotted: string): string
   local last = dotted:match("%.([^.]+)$")
-  if last == nil then return "" end
+  if last == nil or resolver.context.unexplained == true then return "" end
   local every: mut {link_resolve.Symbol} = {}
   local own: mut {link_resolve.Symbol} = {}
   for _, symbol in ipairs(symbols_named(resolver, last)) do
@@ -644,6 +654,35 @@ local function alike(resolver: link_resolve.Resolver, written: string, candidate
     table.concat(each, "; ", 1, math.min(#each, 5)) .. (if #each > 5 then "; ..." else "" end)
 end
 
+--- Of `named`, the symbols the name `dotted` matches, those a link in
+--- the file `from`, a path from the root, may mean: the ones it names in
+--- full, by their module, that the module hands out, and the file's own;
+--- else the ones it names by their last names that their modules hand
+--- out; else the private ones it names in full. With them, the private
+--- ones it does not reach. So a `local` declaration new in one file
+--- changes no link of another, even where the module's name and its own
+--- spell what the link meant.
+local function reachable(named: {link_resolve.Symbol}, dotted: string,
+                         from: string): {link_resolve.Symbol}, {link_resolve.Symbol}
+  local first: mut {link_resolve.Symbol} = {}
+  local open: mut {link_resolve.Symbol} = {}
+  local spelled: mut {link_resolve.Symbol} = {}
+  local private: mut {link_resolve.Symbol} = {}
+  for _, symbol in ipairs(named) do
+    local full = symbol.module == dotted or dotted:sub(1, #symbol.module + 1) == symbol.module .. "."
+    if (symbol.alias_file or symbol.file) == from or full and symbol.private ~= true then
+      first[#first + 1] = symbol
+    elseif full then
+      spelled[#spelled + 1] = symbol
+    elseif symbol.private == true then
+      private[#private + 1] = symbol
+    else
+      open[#open + 1] = symbol
+    end
+  end
+  return if #first > 0 then first elseif #open > 0 then open else spelled end, private
+end
+
 --- What `target`, linked from the file at the absolute path `from`,
 --- resolves to; nil and why when it resolves to nothing or to more
 --- than one thing. `declared` gives what that file declares where the
@@ -693,7 +732,8 @@ function link_resolve.resolve(resolver: link_resolve.Resolver, from: string, tar
   end
   local found: mut {string} = {}
   local symbols: mut {string: link_resolve.Symbol} = {}
-  local candidates: mut {link_resolve.Symbol} = {}
+  local candidates: {link_resolve.Symbol} = {}
+  local private: {link_resolve.Symbol} = {}
   local name = link_text.name_of(target)
   local bare = name ~= nil and name:find("[.:]") == nil
   if name ~= nil then
@@ -756,16 +796,25 @@ function link_resolve.resolve(resolver: link_resolve.Resolver, from: string, tar
           "write another module's symbol in full (`module.member`)"
       end
     else
-      for _, symbol in ipairs(symbols_named(resolver, name)) do
+      candidates, private = reachable(symbols_named(resolver, name), dotted, shown(resolver, from))
+      for _, symbol in ipairs(candidates) do
         local full = link_resolve.spelled(symbol)
         found[#found + 1] = full
         symbols[full] = symbol
-        candidates[#candidates + 1] = symbol
       end
     end
   end
   if file ~= nil then
     found[#found + 1] = "the file " .. shown(resolver, file)
+  end
+  if #found == 0 and #private > 0 then
+    local each: mut {string} = {}
+    for i, symbol in ipairs(private) do
+      each[i] = link_resolve.spelled(symbol)
+    end
+    table.sort(each)
+    return nil, "only a declaration that its module keeps to itself has that name; write it in full: " ..
+      table.concat(each, " or ", 1, math.min(#each, 5)) .. (if #each > 5 then " or ..." else "" end)
   end
   -- A module the build refused is said so whether or not the symbols are complete.
   if #found == 0 and name ~= nil and not bare then
@@ -927,7 +976,7 @@ local function said_of(found: {link_resolve.Symbol}): string
   local parts: mut {string} = {}
   for _, symbol in ipairs(found) do
     parts[#parts + 1] = table.concat({ symbol.module, symbol.symbol, symbol.file or "", symbol.kind or "",
-      symbol.source or "" }, "\1")
+      symbol.source or "", if symbol.private == true then "private" else "" end, symbol.alias_file or "" }, "\1")
   end
   return table.concat(parts, "\2")
 end

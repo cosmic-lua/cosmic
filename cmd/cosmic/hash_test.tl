@@ -424,7 +424,7 @@ local function pattern(total: integer, chunk: string): Stream.Reader, function()
       left.value = left.value - size
       return chunk:sub(1, size)
     end,
-    close = function(): boolean, string return true, "" end,
+    close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
   }
   return reader, function(): integer return peak.value end
 end

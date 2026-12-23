@@ -189,6 +189,142 @@ local function test_a_rename_of_a_method_reads_no_template_as_teal(tmp: string)
   assert(read(project .. "/cook.tl"):find("return p:lift().lid", 1, true) ~= nil, said)
 end
 
+--- A function that is a field of its record and is defined after is renamed at both places and at its call.
+local function test_a_function_declared_as_a_field_is_renamed_at_both_places(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/lids.tl",
+    "--- Lids.\nlocal record Lids\n  --- Opens one.\n  open: function(lid: string): string\nend\n\n" ..
+      "function Lids.open(lid: string): string\n  return lid\nend\n\nreturn Lids\n"))
+  assert(Fs.write(project .. "/cook.tl",
+    "local Lids = require(\"lids\")\n\n--- Cooks.\nlocal function cook(): string\n  return Lids.open(\"a\")\nend\n\n" ..
+      "return cook\n"))
+  local result = cosmic(project, { "fix", "--rename", "Lids.open=lift" })
+  local said = result.stdout .. result.stderr
+  assert(result.code == 0, said)
+  local lids = read(project .. "/lids.tl")
+  assert(lids:find("  lift: function(lid: string): string\n", 1, true), lids)
+  assert(lids:find("function Lids.lift(lid: string)", 1, true), lids)
+  assert(read(project .. "/cook.tl"):find("Lids.lift(\"a\")", 1, true) ~= nil, said)
+end
+
+--- A field of an interface is renamed in each type that lists it: a record that repeats it, one that leaves it out, one
+--- below through another interface, and the method of a class. The field of the name of another record stays.
+local function test_a_field_of_an_interface_is_renamed_in_the_types_that_list_it(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/shapes.tl",
+    "--- Shapes.\nlocal record Shapes\n  --- Named.\n  interface Named\n    name: string\n  end\n\n" ..
+      "  --- Sized.\n  interface Sized is Named\n    size: integer\n  end\n\n" ..
+      "  --- A dot.\n  record Dot is Named\n    name: string\n  end\n\n" ..
+      "  --- A box.\n  record Box is Sized\n    name: string\n    size: integer\n  end\n\n" ..
+      "  --- A line.\n  record Line is Named\n    width: integer\n  end\n\n" ..
+      "  --- No shape.\n  record Other\n    name: string\n  end\nend\n\nreturn Shapes\n"))
+  assert(Fs.write(project .. "/draw.tl",
+    "local Shapes = require(\"shapes\")\n\n--- Draws.\n" ..
+      "local function draw(n: Shapes.Named, d: Shapes.Dot, b: Shapes.Box, l: Shapes.Line, o: Shapes.Other): string\n" ..
+      "  local dot: Shapes.Dot = { name = n.name }\n" ..
+      "  local line: Shapes.Line = { name = d.name, width = 1 }\n" ..
+      "  return dot.name .. line.name .. b.name .. l.name .. o.name\nend\n\nreturn draw\n"))
+  local result = cosmic(project, { "fix", "--rename", "Shapes.Named.name=label" })
+  local said = result.stdout .. result.stderr
+  assert(result.code == 0, said)
+  local shapes = read(project .. "/shapes.tl")
+  local _, renamed = shapes:gsub("label: string", "")
+  assert(renamed == 3, shapes)
+  assert(shapes:find("record Other\n    name: string", 1, true), shapes)
+  local draw = read(project .. "/draw.tl")
+  assert(draw:find("{ label = n.label }", 1, true), draw)
+  assert(draw:find("{ label = d.label, width = 1 }", 1, true), draw)
+  assert(draw:find("return dot.label .. line.label .. b.label .. l.label .. o.name", 1, true), draw)
+end
+
+--- A class writes the method an interface declares: both are renamed, and the calls on either. Where a type has the
+--- name from another interface as well, the rename is refused and nothing is written.
+local function test_a_method_an_interface_declares_is_renamed_in_its_classes(tmp: string)
+  local project = project_in(tmp)
+  local pots = "--- What opens.\nlocal interface Opens\n  open: function(o: Opens): boolean\nend\n\n" ..
+    "--- What shuts.\nlocal interface Shuts\n  open: function(o: Shuts): boolean\nend\n\n" ..
+    "--- A pot.\nlocal class Pot is Opens\n  lid: boolean\n\n  --- Opens it.\n  function open(self): boolean\n" ..
+    "    return self.lid\n  end\nend\n\n--- Pots.\nlocal record Pots\n  type Opens = Opens\n  type Shuts = Shuts\n" ..
+    "  type Pot = Pot\nend\n\n--- Opens both.\nfunction Pots.both(o: Opens, p: Pot, s: Shuts): boolean\n" ..
+    "  return o:open() and p:open() and s:open()\nend\n\nreturn Pots\n"
+  assert(Fs.write(project .. "/pots.tl", pots))
+  local result = cosmic(project, { "fix", "--rename", "Opens.open=lift" })
+  local said = result.stdout .. result.stderr
+  local after = read(project .. "/pots.tl")
+  assert(result.code == 0, said .. after)
+  assert(after:find("  function lift(self): boolean", 1, true), after)
+  assert(after:find("o:lift() and p:lift() and s:open()", 1, true), after)
+  assert(Fs.write(project .. "/pots.tl", (pots:gsub("%-%-%- A pot.\nlocal class Pot is Opens",
+    "--- Both.\nlocal interface Both is Opens, Shuts\nend\n\n--- A pot.\nlocal class Pot is Both"))))
+  local kept = cosmic(project, { "fix", "--rename", "Opens.open=lift" })
+  assert(kept.code ~= 0 and (kept.stdout .. kept.stderr):find("has open from Shuts too", 1, true) ~= nil,
+    kept.stdout .. kept.stderr)
+  assert(read(project .. "/pots.tl"):find("local interface Opens\n  open:", 1, true) ~= nil)
+end
+
+--- A type below an interface that has the new name already, its own or from another interface, refuses the rename
+--- before anything is written.
+local function test_a_rename_of_an_interface_field_is_refused_where_a_type_below_has_the_name(tmp: string)
+  local project = project_in(tmp)
+  local text = "--- Shapes.\nlocal record Shapes\n  --- Named.\n  interface Named\n    mut name: string\n  end\nend\n\n" ..
+    "return Shapes\n"
+  assert(Fs.write(project .. "/shapes.tl", text))
+  assert(Fs.write(project .. "/dot.tl",
+    "local Shapes = require(\"shapes\")\n\n--- A dot.\nlocal record Dot is Shapes.Named\n  mut label: string\nend\n\nreturn Dot\n"))
+  local result = cosmic(project, { "fix", "--rename", "Shapes.Named.name=label" })
+  local said = result.stdout .. result.stderr
+  assert(result.code ~= 0 and said:find("Dot has a member label already", 1, true) ~= nil, said)
+  assert(read(project .. "/shapes.tl") == text)
+  -- The file of the type below names neither field.
+  assert(Fs.write(project .. "/marks.tl",
+    "--- Marks.\nlocal record Marks\n  --- Labelled.\n  interface Labelled\n    label: string\n  end\nend\n\nreturn Marks\n"))
+  assert(Fs.write(project .. "/dot.tl",
+    "local Marks = require(\"marks\")\nlocal Shapes = require(\"shapes\")\n\n--- Dots.\nlocal record Dots\n" ..
+      "  --- A dot.\n  interface Dot is Shapes.Named, Marks.Labelled\n  end\nend\n\nreturn Dots\n"))
+  local inherited = cosmic(project, { "fix", "--rename", "Shapes.Named.name=label" })
+  assert(inherited.code ~= 0 and inherited.stderr:find("Dot has a member label already", 1, true) ~= nil,
+    inherited.stdout .. inherited.stderr)
+  assert(read(project .. "/shapes.tl") == text)
+end
+
+--- Two functions each declare a record of one name: the one that lists the interface is renamed, with the function
+--- defined in it, and the other stays.
+local function test_a_rename_of_an_interface_field_leaves_another_type_of_the_name(tmp: string)
+  local project = project_in(tmp)
+  local function maker(name: string, lists: string): string
+    return "--- Opens.\nfunction Kit." .. name .. "(): string\n  local record Loc" .. lists ..
+      "\n    open: function(s: string): string\n  end\n  function Loc.open(s: string): string\n    return s\n  end\n" ..
+      "  return Loc.open(\"a\")\nend\n\n"
+  end
+  assert(Fs.write(project .. "/kit.tl",
+    "--- Kit.\nlocal record Kit\n  --- Opens.\n  interface Opens\n    open: function(s: string): string\n  end\nend\n\n" ..
+      maker("one", " is Kit.Opens") .. maker("two", "") .. "return Kit\n"))
+  local result = cosmic(project, { "fix", "--rename", "Kit.Opens.open=lift" })
+  local said = result.stdout .. result.stderr
+  local kit = read(project .. "/kit.tl")
+  assert(result.code == 0, said .. kit)
+  local one, two = kit:match("(function Kit.one.*)(function Kit.two.*)$")
+  assert(one ~= nil and two ~= nil and one:find("open", 1, true) == nil, kit)
+  assert(two:find("lift", 1, true) == nil, kit)
+end
+
+--- A line of a Teal code block of a Markdown file that has the old name is told and not changed; a line of another block
+--- or of prose is not told, nor is a file that names neither the module nor its record.
+local function test_a_rename_tells_the_lines_of_code_blocks(tmp: string)
+  local project = project_in(tmp)
+  local readme = "# Shop\n\nCall x.format here.\n\n```teal\nlocal Money = require(\"money\")\n" ..
+    "print(Money.format(1))\nprint(Money.formats)\n```\n\n```sh\necho a.format\n```\n"
+  assert(Fs.write(project .. "/README.md", readme))
+  assert(Fs.write(project .. "/other.md", "# Other\n\n```teal\nprint(string.format(\"a\"))\n```\n"))
+  local result = cosmic(project, { "fix", "--rename", "Money.format=render" })
+  local said = result.stdout .. result.stderr
+  assert(result.code == 0, said)
+  assert(said:find("README.md:7: a code block names .format", 1, true), said)
+  local _, told = said:gsub("a code block names", "")
+  assert(told == 1, said)
+  assert(read(project .. "/README.md") == readme)
+end
+
 --- A rename that names no member, no new name, a keyword or a name its record has already, is refused before anything
 --- is written; `check` takes no rename.
 local function test_a_rename_is_refused_where_it_names_nothing(tmp: string)

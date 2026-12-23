@@ -16,7 +16,7 @@
 ---       end)
 ---       local listener <close> = assert(stack:listen(80))
 ---       local conn <close> = assert(listener:accept())
----       ...
+---       -- ... what talks over conn ...
 ---     end)
 ---
 --- A connection is a [`Net.Conn`], so what serves or speaks over a
@@ -227,7 +227,8 @@ local record Counts
 end
 
 --- A TCP connection of a stack, which carries the [`Net.Conn`] the
---- stack hands out ([`Connection.over`]).
+--- stack hands out ([`Connection.over`]). Its caller is that
+--- connection, which has checked the arguments.
 local class Conn is Connection.Carrier
   --- Internal: the stack.
   stack: Stack
@@ -250,7 +251,6 @@ local class Conn is Connection.Carrier
   --- nil for no limit. A peer that sends segments with nothing to read
   --- in them does not hold a read past it.
   function set_timeout(self, wait_ns: integer?)
-    Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
     self.limit = wait_ns
   end
 
@@ -260,9 +260,6 @@ local class Conn is Connection.Carrier
   --- later read may succeed; a cancelled task's fails so even where
   --- something has arrived. A reset is every read's after.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    if max_bytes ~= nil and max_bytes <= 0 then
-      error("netstack: read's max_bytes must be positive", 2)
-    end
     local tcb = self.tcb
     local limit = self.limit
     local deadline: integer? = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
@@ -276,7 +273,7 @@ local class Conn is Connection.Carrier
       stack:settle()
       if ok and chunk is string then return chunk end
       if tcb.read_shut or tcb.fin_received then return false end
-      if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
+      if tcb.failure ~= "" then return nil, tcb:failed() end
       if tcb.state == "CLOSED" then return false end
       local waited, why = tcb.waiters:wait(Clock.left(deadline))
       if waited == nil then return nil, why end
@@ -294,7 +291,7 @@ local class Conn is Connection.Carrier
     local at = 1
     while true do
       if self.closed then return nil, Failure.new("netstack: the connection is closed") end
-      if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
+      if tcb.failure ~= "" then return nil, tcb:failed() end
       if tcb.fin_queued or tcb.state == "CLOSED" then
         return nil, Failure.new("netstack: the connection is shut for writing")
       end
@@ -309,7 +306,7 @@ local class Conn is Connection.Carrier
           local ok, err = pcall(tcb.push, tcb, piece, stack.clock())
           if not ok then stack:broke(tcb, err) end
           stack:settle()
-          if not ok then return nil, Failure.of_words(tcb.failure) end
+          if not ok then return nil, tcb:failed() end
         end
       end
       -- The peer's ACKs may have come within the push (a peer that
@@ -348,7 +345,6 @@ local class Conn is Connection.Carrier
 
   --- Waits until [`gone`], at most `timeout_ns`.
   function wait_gone(self, timeout_ns?: integer): (true) | (nil, Failure)
-    Poll.checked_ns(timeout_ns, "netstack", "timeout_ns", 2)
     while not self:gone() do
       local ok, why = self.tcb.waiters:wait(timeout_ns)
       if ok == nil then return nil, why end
@@ -1338,7 +1334,7 @@ local class Stack
         return nil, waiting
       end
     end
-    if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
+    if tcb.failure ~= "" then return nil, tcb:failed() end
     if tcb.state == "CLOSED" then
       return nil, Failure.new("netstack: the connection closed as it opened")
     end
