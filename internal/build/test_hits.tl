@@ -116,6 +116,19 @@ local function number_of(digits: string): integer
   return number
 end
 
+--- `runs` ([`line_runs`]' text, ascending) cut before its first instruction's ordinal: the lines at or under
+--- [`lua_tail.ordinal_base`], then the ordinals past it, each "" where there are none.
+local function split_runs(runs: string): string, string
+  local at = 1
+  for first, ends in runs:gmatch("(%d+)%+?%d*()") do
+    if number_of(first) > lua_tail.ordinal_base then
+      return runs:sub(1, math.max(at - 2, 0)), runs:sub(at)
+    end
+    at = math.tointeger(ends)! + 1
+  end
+  return runs, ""
+end
+
 --- The first line of a row whose modules' lines are written as distances, each from the one before it, as the
 --- shared verdicts keep them ([`internal.build.shared_verdicts`]): a row this checkout took from there is kept as it
 --- came, under this line, and is never written out in full. No module's line is read as it, since it holds no tab.
@@ -453,7 +466,11 @@ local function fold(run: State.Taking, path: string, lines: worker.Lines,
       end
     end
     if code ~= nil then
-      row = runs_line(code, path, lines.runs)
+      -- The same module run from its text reports source lines beside the store's ordinals: they are numbered in
+      -- that text, so their line of the row names it, and only the ordinals the bytecode.
+      local plain, ordinals = split_runs(lines.runs)
+      row = if plain == "" then runs_line(code, path, ordinals)
+        else runs_line(named, path, plain) .. runs_line(code, path, ordinals) end
     else
       local placed: mut {integer:boolean} = {}
       local _ = raw_text.add_runs(placed, lines.runs, base, at)
