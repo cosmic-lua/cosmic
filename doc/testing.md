@@ -251,6 +251,8 @@ stands on another checkout's pass.
 
   One run tells every finding it soundly can. A module that requires a
   refused one is checked all the same, and its own findings are told.
+  A stale tool that cannot be rebuilt from cosmic's own tree leaves such
+  modules unchecked and lists them; `cosmic check` checks them.
   That holds where the refused module parsed and its errors are in its
   bodies and in no `return`. Its declarations are then what the other
   module reads. Such a finding holds of those declarations as they are

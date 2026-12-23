@@ -454,6 +454,10 @@ local record FailedRebuild
   line: string
   auto_boot: string
   boots: boolean
+  --- The line run, `docs` of a module by default.
+  words?: {string}
+  --- What the boot is handed to rewrite, "" by default.
+  mends?: string
 end
 
 -- A rebuild the stale tool cannot finish boots only where the compiler
@@ -483,18 +487,21 @@ local function run_failed_rebuild_case(tmp: string, case: FailedRebuild)
 
   local ran = case_root .. "/ran"
   local stand_in = case_root .. "/stand-in"
-  Fixture.write(stand_in, "#!/bin/sh\necho \"$*\" >> '" .. ran .. "'\nexit 1\n")
+  Fixture.write(stand_in, "#!/bin/sh\necho \"$* mends=$COSMIC_BOOT_MENDS.\" >> '" .. ran .. "'\nexit 1\n")
   assert(sys.chmod(stand_in, 0x1ed))
   local seed = seeded_compiles(case_root)
   local since = Clock.now_ns()
-  local outcome = Fixture.call_with_environment("failed-rebuild-" .. case.name,
-    { program, "docs", "cosmic.child" }, tree, diagnostics, Fixture.environment({
-      COSMIC_PORTABLE_CACHE = case_root .. "/cache",
-      COSMIC_BUILD_CACHE = seed.path,
-      COSMIC_AUTO_BOOT = case.auto_boot,
-      COSMIC_BOOTSTRAP = stand_in,
-      COSMIC_BOOTSTRAP_VERIFY = "",
-    }), rebuild_timeout_ns)
+  local line: mut {string} = { program }
+  for _, word in ipairs(case.words or { "docs", "cosmic.child" }) do
+    line[#line + 1] = word
+  end
+  local outcome = Fixture.call_with_environment("failed-rebuild-" .. case.name, line, tree, diagnostics, Fixture.environment({
+    COSMIC_PORTABLE_CACHE = case_root .. "/cache",
+    COSMIC_BUILD_CACHE = seed.path,
+    COSMIC_AUTO_BOOT = case.auto_boot,
+    COSMIC_BOOTSTRAP = stand_in,
+    COSMIC_BOOTSTRAP_VERIFY = "",
+  }), rebuild_timeout_ns)
   local err = Fixture.read(outcome.err)
   assert(outcome.result.code == 3, case.name .. ": exit status was " .. tostring(outcome.result.code) ..
       ", want 3; it said:\n" .. err)
@@ -507,6 +514,8 @@ local function run_failed_rebuild_case(tmp: string, case: FailedRebuild)
     Fixture.contains(outcome.err, "its compiler or checker has moved; booting it instead of rebuilding")
     assert(booted:find("internal/build/zig.tl build boot", 1, true) ~= nil,
       case.name .. ": no boot was started; bin/zig ran: " .. booted .. "; it said:\n" .. err)
+    assert(booted:find("mends=" .. (case.mends or "") .. ".", 1, true) ~= nil,
+      case.name .. ": the boot was handed other files to rewrite; bin/zig ran: " .. booted)
   else
     assert(booted == "", case.name .. ": a boot was started: " .. booted)
     assert((err:find("run bin/zig build boot", 1, true) ~= nil) == (case.auto_boot == "0"),
@@ -523,7 +532,8 @@ local refused_line <const> = "local refusal_fixture: integer = \"no\""
 -- for it.
 local function test_a_rebuild_that_fails_once_the_compiler_moved_boots(tmp: string)
   run_failed_rebuild_case(tmp, { name = "compiler", path = "internal/build/plans.tl", said = "internal/build/plans.tl:",
-    last = "return plans", line = refused_line, auto_boot = "1", boots = true })
+    last = "return plans", line = refused_line, auto_boot = "1", boots = true,
+    words = { "fix", "./internal/build/plans.tl" }, mends = "internal/build/plans.tl" })
 end
 
 -- internal/build/positions.tl is in the checker's identity and not in the
@@ -892,6 +902,7 @@ local function test_self_rebuild_fix_verb(tmp: string)
       "check: naming " .. named .. ": the note that the run goes on without the refused files is wrong:\n" .. said)
   end
 
+  -- A project's run, which names files of its own, writes none of the checkout's.
   -- A refused module the tool carries: no tool is written, and `check` writes nothing. `fix` writes the checker's rewrite,
   -- and goes on or, run again, passes.
   local path = tree .. "/cmd/cosmic/docs.tl"
@@ -901,6 +912,12 @@ local function test_self_rebuild_fix_verb(tmp: string)
   local checked = Fixture.call_with_environment("check-refused-module",
     { program, "check", "cmd/cosmic/docs.tl" }, tree, diagnostics, values, rebuild_timeout_ns)
   assert(checked.result.code == 3 and Fixture.read(path) == broken, "check: rewrote a refused module, or took it")
+  local project = case_root .. "/project"
+  Fixture.mkdir(project .. "/cmd")
+  Fixture.write(project .. "/cmd/a.tl", "print(1)\n")
+  local elsewhere = Fixture.call_with_environment("fix-elsewhere", { program, "fix", "cmd" }, project, diagnostics, values,
+    rebuild_timeout_ns)
+  assert(Fixture.read(path) == broken, "fix: a project's run rewrote the checkout; it said:\n" .. Fixture.read(elsewhere.err))
   local mended = Fixture.call_with_environment("fix-refused-module",
     { program, "fix", "cmd/cosmic/docs.tl" }, tree, diagnostics, values, rebuild_timeout_ns)
   Fixture.contains(mended.err, "rewrote cmd/cosmic/docs.tl:")

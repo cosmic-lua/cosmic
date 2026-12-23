@@ -425,7 +425,7 @@ end
 --- The first of `files`, refused for what they hold, that is part of the code that compiles and checks the tree (what
 --- [`reboot.compiler_moved`] and [`reads_moved`] hash) and is not as HEAD has it: nil where there is none, or no git
 --- checkout to tell by. That code is what a boot would check the tree with, so a refusal of it is taken for a fault of the
---- edit, which a boot of a minute or more would only say again.
+--- change, which a boot of a minute or more would only say again. A merge not committed yet counts as a change too.
 --- @param files paths from the root of the tree `handle` holds, staged and parsed
 function reboot.edited_reader(handle: work.Handle, files: {string}): string?
   local CodeWalk = require("internal.build.code_walk")
@@ -546,8 +546,8 @@ end
 --- running `argv` again. Returns only when it cannot, saying why, and
 --- whether the failure was a compile that failed while the tree's
 --- compiler, or the code that reads and checks ([`reads_moved`]), differs from this tool's, which
---- only a boot can mend ([`reboot.rebuild_failed`]). A `settle` is never
---- that: a boot it would start is refused by the `marker` it runs under,
+--- only a boot can mend ([`reboot.rebuild_failed`]); not so where the refused file is an edited one of that code
+--- ([`reboot.edited_reader`]). A `settle` is never that: a boot it would start is refused by the `marker` it runs under,
 --- and the rebuild it follows made the compiler this tool's. It takes `handle`, open and staged, and closes
 --- it on every path: before it publishes the rebuilt tool, or on the way
 --- out of a failure. `settle` rebuilds a fresh but `unsettled` tool,
@@ -660,18 +660,23 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     local lost = require("internal.build.ceilings_base").lost_markers(handle.root, breaches)
     if #lost > 0 then told = told .. "\n" .. table.concat(lost, "\n") end
     if edited ~= nil then
-      told = told .. "\n" .. edited .. " is part of the checker and you edited it, so this is taken for a fault of the edit; " ..
-        "if the checker as you changed it takes what this tool refuses, run bin/zig build boot"
+      told = told .. "\n" .. edited .. " is part of the checker and differs from HEAD, so this is taken for a fault of that change; " ..
+        "if the checker as it now stands takes what this tool refuses, run bin/zig build boot"
       moved = false
     end
     local root = handle.root
     told = not_built(handle, told, "the tree did not build, so no tool is written from it")
-    -- Where a boot goes on from here, it makes the rewrites, by the tree's own rules.
+    -- Where a boot goes on from here, it makes the rewrites, by the tree's own rules; where the checker itself is what
+    -- was refused, this tool's rules may be older than those it is to be held to.
     local FixMend = require("internal.build.fix.mend")
-    local words = if moved then nil else FixMend.words(argv) end
+    local words = if moved or edited ~= nil then nil else FixMend.words(root, argv) end
     if words ~= nil then
-      for _, line in ipairs(FixMend.write(root, words, result.own_refused or {})) do
+      local made = FixMend.write(root, words, result.own_refused or {})
+      for _, line in ipairs(FixMend.said(made)) do
         told = told .. "\n" .. line
+      end
+      if #made.written > 0 then
+        told = told .. "\nrun cosmic fix again, which builds the tree as rewritten"
       end
     end
     return told, moved
@@ -1096,10 +1101,8 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   for name, value in pairs(if rebuild_lock.holds(root) then rebuild_lock.hand(run_in, root) else run_in end) do
     boot_environment[name] = value
   end
-  local mended = require("internal.build.fix.mend").words(argv)
-  if mended ~= nil then
-    boot_environment["COSMIC_BOOT_MENDS"] = "\n" .. table.concat(mended, "\n")
-  end
+  local FixMend = require("internal.build.fix.mend")
+  boot_environment[FixMend.handed] = FixMend.text(FixMend.words(root, argv))
   -- The mark an earlier boot's stage left would say that this one's refused the tree where it never ran.
   local mark = build_paths.resolve(root).refused
   local _, _ = Fs.remove(mark)
@@ -1164,7 +1167,8 @@ end
 --- so no rebuild by it can finish and a boot is what mends it: the path
 --- a core change takes, unless `COSMIC_AUTO_BOOT=0` says to refuse
 --- ([`reboot.auto_boot`]). Only a failure boots, not every edit to a
---- compiler module, most of which change nothing a compile stores.
+--- compiler module, most of which change nothing a compile stores, and none
+--- where the refused file is an edited one of the checker's own ([`reboot.edited_reader`]).
 --- The caller has closed its working database ([`reboot.boot_into`]).
 --- `environment` is what the boot runs in, this process's by default.
 --- A boot that starts re-enters `argv` and does not return here.
