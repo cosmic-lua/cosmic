@@ -2666,7 +2666,7 @@ local function test_check_leaves_the_legs_saves_to_the_suite()
   end
 end
 
---- A manual run of a branch runs each checked phase in four shares at once, each a job named
+--- A manual run of a branch runs the checked suite in six shares at once and the narrowing suite in four, each a job named
 --- for its share, which saves no verdicts, and a train the shares ci/train_suites.tl names; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
 --- run checks the C functions, which a share cannot (internal/build/test.tl), and `linux-x86_64-checked-narrowing`.
 --- Whole, the checked suite took 1738-1749 s of its 1860 s deadline and missed it on slower runners (45557741219);
@@ -2686,8 +2686,9 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
     return table.concat(out, " ")
   end
   local dealt: {string: string} = {
-    checked = "linux-x86_64-checked-1=1/4=linux-x86_64-checked linux-x86_64-checked-2=2/4=linux-x86_64-checked " ..
-      "linux-x86_64-checked-3=3/4=linux-x86_64-checked linux-x86_64-checked-4=4/4=linux-x86_64-checked",
+    checked = "linux-x86_64-checked-1=1/6=linux-x86_64-checked linux-x86_64-checked-2=2/6=linux-x86_64-checked " ..
+      "linux-x86_64-checked-3=3/6=linux-x86_64-checked linux-x86_64-checked-4=4/6=linux-x86_64-checked " ..
+      "linux-x86_64-checked-5=5/6=linux-x86_64-checked linux-x86_64-checked-6=6/6=linux-x86_64-checked",
     narrowing = "linux-x86_64-checked-narrowing-1=1/4=linux-x86_64-checked-narrowing " ..
       "linux-x86_64-checked-narrowing-2=2/4=linux-x86_64-checked-narrowing " ..
       "linux-x86_64-checked-narrowing-3=3/4=linux-x86_64-checked-narrowing " ..
@@ -2728,7 +2729,7 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
     local chosen, trouble = Json.decode(TrainSuites.matrix(2, whole_suite))
     assert(chosen ~= nil, trouble)
     local entries = entries_of(chosen)
-    assert(#entries == (if whole_suite then 5 else 2 end), "a train's checked jobs: " .. tostring(#entries))
+    assert(#entries == (if whole_suite then 7 else 2 end), "a train's checked jobs: " .. tostring(#entries))
     for _, entry in ipairs(entries) do
       local phase = assert(entry["phase"])
       local like = manual[assert(entry["name"])] or assert(manual["linux-x86_64-checked-" .. (if phase == "narrowing" then "narrowing-" else "" end) .. "1"])
