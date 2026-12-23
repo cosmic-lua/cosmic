@@ -1,11 +1,11 @@
 /*
- * The process table: the calls [`cosmic.child`] starts, feeds and reaps a
- * child with, and [`cosmic.proc`] looks up accounts and relaunches with.
+ * The process table: the calls that start, feed and reap a child, hold a
+ * process to a sandbox, watch signals, look up accounts and relaunch.
  * Registered as the raw [`internal.cosmic.process`] module, which only
- * cosmic's own tree is handed (doc/design.md lists the modules that
- * require it): none of it is public. A public `waitpid(-1)` would reap a
- * child a `Child` handle owns in an adopting process, and a public spawn
- * would start one no handle owns.
+ * cosmic's own tree is handed (doc/design.md says who requires it): none
+ * of it is public. A public `waitpid(-1)` would reap a child a `Child`
+ * handle owns in an adopting process, and a public spawn would start one
+ * no handle owns.
  *
  * The grammar and the two shapes are core/syscalls.h's: each entry is a
  * LuaCATS annotation block followed by COSMIC_SYSCALL naming it, which

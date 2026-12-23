@@ -10,7 +10,7 @@
  * cannot exist without its type, and the C surface cannot grow without
  * a diff in this file -- or in core/process.h, which declares, in the
  * same grammar, the raw [`internal.cosmic.process`], which only cosmic's
- * own tree is handed (doc/design.md lists the modules that require it).
+ * own tree is handed (doc/design.md says who requires it).
  *
  * Two shapes, and no third. An argument-shape error -- a degenerate
  * input no correct program passes -- raises. A failure a correct caller

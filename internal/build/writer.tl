@@ -271,7 +271,7 @@ local insert_examples =
   "WHERE x.module IS NOT NULL " ..
   "ORDER BY x.module, x.file, e.line"
 
---- The stub (build.stub) of each planned `cosmic.*` module, in
+--- The stub ([`internal.build.syntax_stub`]) of each planned `cosmic.*` module, in
 --- cosmic's own tree, where the planned modules are its standard library;
 --- a project's `cosmic.*` module, were it to have one, is no binary's.
 --- [`internal.build.pipeline`]'s `generate` has held each to its source's type.
@@ -1074,7 +1074,7 @@ local function project(handle: work.Handle,
   -- pin's, a tool file, so `boot_hash`, which the signature covers,
   -- moves when one does. It also carries its standard
   -- library's stubs (`insert_stubs`): a stub is a function of its
-  -- module's source, which the module's key holds, and of build.stub,
+  -- module's source, which the module's key holds, and of internal.build.syntax_stub,
   -- which the compiler's identity in `meta` holds. The places of those
   -- sources (`insert_places`, `insert_members`) are a function of the source and of
   -- internal.build.syntax_places and internal.build.syntax_members, the code of the tool, which `boot_hash` holds.
