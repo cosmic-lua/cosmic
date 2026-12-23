@@ -117,7 +117,7 @@ local Failures = require("ci.failures")
 local Find = require("ci.find")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
-local PrereleaseSweep = require("ci.prerelease_sweep")
+local FailedJobs = require("ci.failed_jobs")
 local Proc = require("cosmic.proc")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
@@ -729,7 +729,7 @@ local function run_url(c: Train.Context, run: RunItem): string
 end
 
 --- What the failed jobs of a run said failed, sorted.
-local function lines_of(failed: PrereleaseSweep.Failed): {string}
+local function lines_of(failed: FailedJobs.Run): {string}
   local lines: mut {string} = {}
   for message in pairs(failed.messages) do
     lines[#lines + 1] = message
@@ -741,7 +741,7 @@ end
 --- What the failed jobs of `run` say failed, for a comment.
 local function failures(c: Train.Context, run: RunItem?): string
   if run == nil then return "its push started no run of ci" end
-  local lines = lines_of(PrereleaseSweep.failed_messages(c.client, c.repository, run.id))
+  local lines = lines_of(FailedJobs.of(c.client, c.repository, run.id))
   return run_url(c, run) ..
     (if #lines == 0 then "\n\nNo job said which test failed, so the runner may be at fault." else quoted(table.concat(lines, "\n")) end)
 end
@@ -1120,7 +1120,7 @@ end
 
 --- `share`, wide where the train that ran it `failed` in what only a wide
 --- one is sure to run: the change that broke it may not reach the core itself.
-local function widened(share: TrainSuites.Share, failed: PrereleaseSweep.Failed): TrainSuites.Share
+local function widened(share: TrainSuites.Share, failed: FailedJobs.Run): TrainSuites.Share
   local wide, gate_alone = share.wide, true
   for _, job in ipairs(failed.jobs) do
     wide = wide or WIDE_JOBS[job.name] == true
@@ -1139,19 +1139,19 @@ local function test_named(line: string): string
 end
 
 --- What `job` said failed of its tests, without what the runner said of itself.
-local function tests_of(job: PrereleaseSweep.FailedJob): {string}
+local function tests_of(job: FailedJobs.Job): {string}
   return Failures.pick(table.concat(job.said, "\n"))
 end
 
 --- Whether `job` said any.
-local function answered(job: PrereleaseSweep.FailedJob): boolean
+local function answered(job: FailedJobs.Job): boolean
   return #tests_of(job) > 0
 end
 
 --- Whether the jobs `failed` would most likely fail again: each but the gate failed in tests alone, all of which
 --- another, on a machine of its own, failed too. Whatever one job alone says, or a job that says nothing, may be a
 --- flake or a lost runner, which would hide that main fails the rest as well ([`fault_of`]).
-local function fails_again(failed: PrereleaseSweep.Failed): boolean
+local function fails_again(failed: FailedJobs.Run): boolean
   local jobs_of: mut {string:integer} = {}
   local found: mut {{string:boolean}} = {}
   for _, job in ipairs(failed.jobs) do
@@ -1186,7 +1186,7 @@ end
 
 --- Whose fault it is that a train failed in the jobs `failed`, where main
 --- alone ended as `mains`: main's where it fails all of it too.
-local function fault_of(failed: PrereleaseSweep.Failed, mains: PrereleaseSweep.Failed): Fault
+local function fault_of(failed: FailedJobs.Run, mains: FailedJobs.Run): Fault
   local too: mut {string:boolean} = {}
   for message in pairs(mains.messages) do
     too[test_named(message)] = true
@@ -1196,7 +1196,7 @@ local function fault_of(failed: PrereleaseSweep.Failed, mains: PrereleaseSweep.F
     -- The gate fails with any other.
     if job.name ~= GATE or #failed.jobs == 1 then
       if mains.passed[job.name] == true then return "change" end
-      local same: PrereleaseSweep.FailedJob? = nil
+      local same: FailedJobs.Job? = nil
       for _, each in ipairs(mains.jobs) do
         if each.name == job.name then same = each end
       end
@@ -1245,7 +1245,7 @@ end
 --- all that main alone, tested with the same share, fails too. `base` is the
 --- commit of main the train stands on, which main may have moved past, and
 --- `new` names the branch of main alone it makes. `broken` where main is known to fail some of it.
-local function as_main_fails(c: Train.Context, name: string, base: string, new: string, members: {Member}, failed: PrereleaseSweep.Failed,
+local function as_main_fails(c: Train.Context, name: string, base: string, new: string, members: {Member}, failed: FailedJobs.Run,
                              pulls: {PullItem}, share: TrainSuites.Share, broken: boolean): Blame
   local none: Blame = { waiting = "", held = false, note = "" }
   -- No share to test main with, as in a train pushed before trains named one,
@@ -1293,7 +1293,7 @@ local function as_main_fails(c: Train.Context, name: string, base: string, new: 
     return { waiting = name .. " failed: main alone is in its run " .. tostring(mains.id) .. ": " .. mains.status, held = false, note = "" }
   end
   if mains.conclusion == "success" then return none end
-  local said_by_main = PrereleaseSweep.failed_messages(c.client, c.repository, mains.id)
+  local said_by_main = FailedJobs.of(c.client, c.repository, mains.id)
   local fault = fault_of(failed, said_by_main)
   if fault == "change" then return none end
   -- One that said nothing may have lost its runner.
@@ -1583,7 +1583,7 @@ end
 --- Looks for the change of the train `name` at `sha` whose run `failed`: asks for a run of find.yml, waits for it,
 --- then reads it. Where `early`, as its run goes on, only a test that two jobs failed, or a tree that one was refused, is worth asking about.
 --- `before` is what an earlier search of the train asked, for one more that asks only what that did not.
-local function searched(c: Train.Context, name: string, sha: string, members: {Member}, failed: PrereleaseSweep.Failed,
+local function searched(c: Train.Context, name: string, sha: string, members: {Member}, failed: FailedJobs.Run,
                         early: boolean, before?: Find.Asked): Search
   local none: Search = { waiting = "" }
   local made = find_of(name, before ~= nil)
@@ -1613,12 +1613,12 @@ local function searched(c: Train.Context, name: string, sha: string, members: {M
     return { waiting = name .. " failed: its changes are tested in the run " .. tostring(run.id) .. ": " .. run.status }
   end
   if asked == nil then return none end
-  return { waiting = "", asked = asked, found = Find.read(asked, PrereleaseSweep.failed_messages(c.client, c.repository, run.id)), run = run }
+  return { waiting = "", asked = asked, found = Find.read(asked, FailedJobs.of(c.client, c.repository, run.id)), run = run }
 end
 
 --- Puts off each change of the train `name` that `found` names in `run`.
 --- One pushed to since is only told.
-local function left_out(c: Train.Context, name: string, members: {Member}, pulls: {PullItem}, failed: PrereleaseSweep.Failed,
+local function left_out(c: Train.Context, name: string, members: {Member}, pulls: {PullItem}, failed: FailedJobs.Run,
                         found: Find.Found, run: RunItem): string
   local guilty: mut {string:boolean} = {}
   for _, culprit in ipairs(found.culprits) do
@@ -1716,7 +1716,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   if run.status ~= "completed" then
     -- What two jobs failed will not pass in the others, so they need not end first.
     if run.run_attempt == 1 and #members > 1 and held == "" then
-      local so_far = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
+      local so_far = FailedJobs.of(c.client, c.repository, run.id)
       local search: Search = if next(so_far.messages) ~= nil then searched(c, name, sha, members, so_far, true) else { waiting = "" } end
       if search.waiting ~= "" or search.found ~= nil then
         cancelled(c, name, sha)
@@ -1740,7 +1740,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     end
     return { over = true, said = name .. (if why == "" then " landed: " .. sha else " passed, and is built again: " .. why end) }
   end
-  local failed = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
+  local failed = FailedJobs.of(c.client, c.repository, run.id)
   -- Every job stopped before its tests, so none of them asks for a wide share.
   if failed.unbuilt then
     if #members > 1 and held ~= "suspect" then
@@ -1857,7 +1857,7 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
     local failed = run ~= nil and run.conclusion ~= "success" and (run.status == "completed" or run.run_attempt > 1)
     -- A job that named a test most often fails again; one that named none may have lost its runner.
     if not failed and run ~= nil and run.conclusion ~= "success" then
-      for _, job in ipairs(PrereleaseSweep.failed_messages(c.client, c.repository, run.id).jobs) do
+      for _, job in ipairs(FailedJobs.of(c.client, c.repository, run.id).jobs) do
         failed = failed or answered(job)
       end
     end
