@@ -19,7 +19,8 @@ Test.policy{
 
 --- The program moves its file, then the directory it was in, and puts
 --- another file where its own was: its own and the directory go, and the
---- other stays, in a directory that then does.
+--- other stays, in a directory that then does. Of a file it only links to
+--- another name, the directory and the first name go.
 local function test_a_moved_program_and_its_directory_are_removed(tmp: string)
   SeatbeltFixture.macos_only("a program")
   assert(Fs.write(tmp .. "/run.tl", [[
@@ -29,26 +30,29 @@ return function(args: {string}): integer
   local top = args[1]!
   for _, found in ipairs(assert(Fs.list(top))) do
     if found:find("^sandbox%-") ~= nil then
-      assert(sys.rename(top .. "/" .. found .. "/program.db", top .. "/moved"))
+      local keep = if args[2] == "link" then sys.link else sys.rename end
+      assert(keep(top .. "/" .. found .. "/program.db", top .. "/moved"))
       if args[2] == "stand-in" then assert(Fs.write(top .. "/" .. found .. "/program.db", "kept")) end
-      assert(sys.rename(top .. "/" .. found, top .. "/away"))
+      if args[2] ~= "link" then assert(sys.rename(top .. "/" .. found, top .. "/away")) end
     end
   end
   print("moved")
   return 0
 end
 ]]))
-  for _, case in ipairs({ "plain", "stand-in" }) do
+  for _, case in ipairs({ "plain", "link", "stand-in" }) do
     local top = assert(sys.realpath(tmp)) .. "/" .. case
     assert(Fs.mkdirs(top))
     local ran = fixture.sealing(tmp, { "sandbox", "--promise=fattr", "--cwd", tmp, "--grant", tmp .. ":r",
       "--grant", top .. ":rwc", "--closure", "--", (assert(Proc.executable())), "run.tl", top, case }, top)
     assert(ran.code == 0 and ran.out == "moved\n", tostring(ran.code) .. ran.out .. ran.err)
     local left = table.concat(assert(Fs.list(top)), " ")
-    if case == "plain" then
+    if case == "stand-in" then
+      assert(left == "away" and Fs.read(top .. "/away/program.db") == "kept", left)
+    elseif case == "plain" then
       assert(left == "", left)
     else
-      assert(left == "away" and Fs.read(top .. "/away/program.db") == "kept", left)
+      assert(left == "moved", left)
     end
   end
 end

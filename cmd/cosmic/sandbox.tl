@@ -460,24 +460,17 @@ local record Scratch
   mut file?: integer
 end
 
---- Removes the file, or the empty directory, that `fd` holds by the name it has now, `path` being the one it was made by.
---- It is removed as a name in the directory above, held by a descriptor too, and only while that name is this file: what
---- a program or another process puts on the way, or in its place, is not removed. One moved where this run finds no
---- name of it (out of the mount TMPDIR is on, beneath a directory this run may not search) stays.
-local function remove_held(fd: integer, path: string)
-  local at, _ = sys.descriptor_path(fd)
-  if at == nil then
-    local real, _ = sys.realpath(path)
-    at = real
-  end
-  local own, _ = sys.fstat(fd)
-  if at == nil or own == nil then return end
+--- Removes the name `at`, a real path, where it is of the file or empty directory `own` was read of: a name in the
+--- directory above, held by a descriptor, so that what a program or another process puts on the way, or in its place, is
+--- not removed. Returns whether the name was its own.
+local function remove_named(at: string, own: sys.Stat): boolean
   -- A real path, so a link met on it was put there since: `open_dir` refuses one.
   local above, _ = sys.open_dir(Fs.dirname(at))
-  if above == nil then return end
+  if above == nil then return false end
   local name = Fs.basename(at)
   local found, _ = sys.fstatat(above, name)
-  if found ~= nil and found.ino == own.ino and found.dev == own.dev then
+  local is_own = found ~= nil and found.ino == own.ino and found.dev == own.dev
+  if is_own then
     if own.kind == "dir" then
       local _, _ = sys.rmdirat(above, name)
     else
@@ -485,6 +478,21 @@ local function remove_held(fd: integer, path: string)
     end
   end
   local _, _ = sys.close(above)
+  return is_own
+end
+
+--- Removes the file, or the empty directory, that `fd` holds, by `path`, which it was made by, or else by the name it has now.
+--- It is removed as a name in the directory above, held by a descriptor too, and only while that name is this file: what
+--- a program or another process puts on the way, or in its place, is not removed. One moved where this run finds no
+--- name of it (out of the mount TMPDIR is on, beneath a directory this run may not search) stays.
+local function remove_held(fd: integer, path: string)
+  local own, _ = sys.fstat(fd)
+  if own == nil then return end
+  -- First by `path`: of a file the program linked, the system may give the other name.
+  local real, _ = sys.realpath(path)
+  if real ~= nil and remove_named(real, own) then return end
+  local now, _ = sys.descriptor_path(fd)
+  if now ~= nil then local _ = remove_named(now, own) end
 end
 
 --- Removes the program's file and its directory ([`remove_held`]). The directory goes only where it is then empty: what
