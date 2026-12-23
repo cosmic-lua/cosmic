@@ -322,7 +322,7 @@ function Sessions.last_reply(db: Sqlite.Handle, id: integer): string?
   local rows, _ = db:rows([[SELECT reply ->> '$.id' AS reply_id FROM requests
     WHERE session = ?1 AND status = 200 AND max_tokens > 0 AND json_valid(reply) ORDER BY id DESC LIMIT 1]], { { integer = id } })
   local row = (rows or {})[1]
-  if row == nil or row:is_null(1) then return nil end
+  if row == nil or row:null(1) then return nil end
   return row:text(1)
 end
 
@@ -333,7 +333,7 @@ function Sessions.last_read(db: Sqlite.Handle, id: integer): {tokens: integer, s
     WHERE session = ?1 AND status = 200 AND summary = 0 AND seq IS NOT NULL AND context > 0
     ORDER BY id DESC LIMIT 1]], { { integer = id } })
   local row = (rows or {})[1]
-  if row == nil or row:is_null(1) then return nil end
+  if row == nil or row:null(1) then return nil end
   return { tokens = row:integer(1), seq = row:integer(2) }
 end
 
@@ -652,7 +652,7 @@ function Sessions.read(db: Sqlite.Handle, id: integer): Sessions.History?, strin
     function(r: Sqlite.Row): Sessions.Usage
       local usage: Sessions.Usage = { seq = r:integer(1), model = r:text(2), ms = r:integer(3), input_tokens = r:integer(4),
         output_tokens = r:integer(5), cache_read = r:integer(6), cache_write = r:integer(7) }
-      if not r:is_null(8) then usage.cost = r:number(8) end
+      if not r:null(8) then usage.cost = r:number(8) end
       return usage
     end)
   if usages == nil then return nil, tostring(usage_why) end
