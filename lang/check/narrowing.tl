@@ -369,46 +369,27 @@ function Narrowing.compare_edges(ctx: Ctx, f: Flow.State, node: Ast.Binary): Flo
     if p ~= nil then
       local cur = current(f, p)
       yes, no = Narrowing.when_true(f, p, Tests.nil_of(ctx, cur)), Narrowing.narrowed_flow(f, p, Tests.not_nil_of(ctx, cur))
-      -- `v == nil` of the first local of a tie told by `nil` selects the lists of the others.
-      local tied_present, tied_nil = Narrowing.tie_edges(ctx, f, if r.kind == "Nil" then l else r end, no, yes, true)
-      if tied_present ~= nil and tied_nil ~= nil then
-        yes, no = tied_nil, tied_present
-      end
+      yes, no = Narrowing.tie_edges(ctx, f, if r.kind == "Nil" then l else r end, "nil", yes, no)
     else
       no = Tests.has_element(ctx, f, if r.kind == "Nil" then l else r end)
     end
   elseif (r.kind == "Boolean") or (l.kind == "Boolean") then
     -- What equals `true` or `false` is not nil, which is all the test shows: what differs from one may be the other or
-    -- nil. It is the test `condition_type` sends an optional boolean to, in a condition and in an `assert`. The first
-    -- local of a tie (`ok == true`) holds only `true` or `false`, so there the test selects the tie's lists.
+    -- nil. It is the test `condition_type` sends an optional boolean to, in a condition and in an `assert`.
     local operand = if r.kind == "Boolean" then l else r end
-    local tied_yes, tied_no = Narrowing.tie_edges(ctx, f, operand, nil, nil, false)
-    if tied_yes ~= nil and tied_no ~= nil then
-      local value = true
-      if r.kind == "Boolean" then
-        value = r.value
-      elseif l.kind == "Boolean" then
-        value = l.value
+    local literal = if r.kind == "Boolean" then r.value elseif l.kind == "Boolean" then l.value else true end
+    local p = place_of(ctx, f, operand)
+    if p ~= nil then
+      local cur = current(f, p)
+      yes = Narrowing.when_true(f, p, Tests.not_nil_of(ctx, cur))
+      -- What differs from `false` is no `false`: `T | false` is `T` there, as `boolean` is `true`.
+      local rest = Tests.drop_is(ctx, cur, ctx.store:atom(if literal then "true" else "false" end))
+      if rest ~= cur then
+        no = Narrowing.narrowed_flow(f, p, rest)
       end
-      if value then
-        yes, no = tied_yes, tied_no
-      else
-        yes, no = tied_no, tied_yes
-      end
+      yes, no = Narrowing.tie_edges(ctx, f, operand, if literal then "true" else "false" end, yes, no)
     else
-      local p = place_of(ctx, f, operand)
-      if p ~= nil then
-        local cur = current(f, p)
-        yes = Narrowing.when_true(f, p, Tests.not_nil_of(ctx, cur))
-        -- What differs from `false` is no `false`: `T | false` is `T` there, as `boolean` is `true`.
-        local literal = if (r.kind == "Boolean") then r.value elseif (l.kind == "Boolean") then l.value else true end
-        local rest = Tests.drop_is(ctx, cur, ctx.store:atom(if literal then "true" else "false" end))
-        if rest ~= cur then
-          no = Narrowing.narrowed_flow(f, p, rest)
-        end
-      else
-        yes = Tests.has_element(ctx, f, operand)
-      end
+      yes = Tests.has_element(ctx, f, operand)
     end
   elseif (r.kind == "String") and (l.kind == "Call") then
     yes, no = Narrowing.type_edges(ctx, f, l, r.value)
@@ -441,47 +422,102 @@ function Narrowing.tie_key(ctx: Ctx, id: integer): string
 end
 local tie_key = Narrowing.tie_key
 
---- The edges of a test of the first local of a tie (`if ok`, `ok == true`): where it is `true`, the others are the types
---- of the lists that begin with `true` (and where `false`, of those that begin with `false`), as far as that narrows what
---- they hold. Nil where `e` is no such local, or where one of the locals has been assigned since the statement.
---- `yes` and `no` are the states to narrow the others in, which the test of the first gave; `by_nil` says which kind of
---- tie the test can tell, nil for either.
-function Narrowing.tie_edges(ctx: Ctx, f: Flow.State, e: Ast.Node, yes_base?: Flow.State, no_base?: Flow.State,
-                             by_nil?: boolean): Flow.State?, Flow.State?
+--- The key of the fact that a test showed the call of `tie` did not return its list `n`: rooted in the first local, as its tie
+--- is.
+local function left_out(ctx: Ctx, tie: Context.Tie, n: integer): string
+  return tie_key(ctx, (assert(tie.ids[1], "a tie has locals"))) .. "." .. tostring(n)
+end
+
+--- What a test asks of a local of a tie: whether it is true (`if v`), nil (`v == nil`), or the `true` or `false` it is
+--- compared with.
+local enum Asked
+  "truth"
+  "nil"
+  "true"
+  "false"
+end
+
+--- Whether a value of type `t` may pass the test `asked`, and whether it may fail it.
+local function answers(ctx: Ctx, t: Type, asked: Asked): boolean, boolean
+  local tag = t.tag
+  if asked == "truth" then
+    return tag ~= "nil" and tag ~= "false", Types.may_be_false(t) or not Operands.present(ctx, t)
+  elseif asked == "nil" then
+    return not Operands.present(ctx, t), tag ~= "nil"
+  elseif asked == "true" then
+    return tag ~= "nil" and tag ~= "false", tag ~= "true"
+  end
+  return Types.may_be_false(t), tag ~= "false"
+end
+
+--- `f` where the call of `tie` returned one of the lists numbered in `kept`, of those numbered in `open` that it might have:
+--- the locals other than the tested `at` are what those lists give them, and the lists left out are noted, for the test of
+--- another local after this one. A test no list can pass says nothing here.
+local function kept_lists(ctx: Ctx, f: Flow.State, tie: Context.Tie, at: integer, open: {integer}, kept: {integer}): Flow.State
+  if #kept == 0 or #kept == #open then
+    return f
+  end
+  local lists: mut {Types.Alt} = {}
+  local stays: mut {integer: boolean} = {}
+  for _, n in ipairs(kept) do
+    lists[#lists + 1] = assert(tie.lists[n], "a list of the tie")
+    stays[n] = true
+  end
+  local out = f
+  for i, id in ipairs(tie.ids) do
+    local declared = ctx.vars[id]
+    if id ~= at and declared ~= nil then
+      local place: Place = { key = id_key(ctx, id), declared = declared }
+      local t = Writes.column(ctx, lists, i)
+      if accepts(ctx, t, current(out, place)) then
+        out = Narrowing.narrowed_flow(out, place, t)
+      end
+    end
+  end
+  for _, n in ipairs(open) do
+    if stays[n] ~= true then
+      out = Flow.narrow(out, left_out(ctx, tie, n), ctx.store.boolean, ctx.store.integer)
+    end
+  end
+  return out
+end
+
+--- The states `yes` and `no` a test of `e` leaves, with what the test says of the locals `e` is tied to: on each edge,
+--- the call returned one of the lists whose value for `e` may take that edge. They stay as they are where `e` is no local
+--- of a tie, or where one of the locals has been assigned since the statement. `f` is the state the test is made in.
+function Narrowing.tie_edges(ctx: Ctx, f: Flow.State, e: Ast.Node, asked: Asked, yes: Flow.State,
+                             no: Flow.State): Flow.State, Flow.State
   local at = peel(e)
-  if at.kind ~= "Name" then
-    return nil, nil
-  end
-  local id = at.binding
+  local id = if at.kind == "Name" then at.binding else nil end
   local tie = if id ~= nil then ctx.ties[id] else nil end
-  if tie == nil or place_of(ctx, f, at) == nil or Flow.fact(f, tie_key(ctx, tie.first)) == nil or
-      (by_nil == nil and not tie.truth) or (by_nil ~= nil and tie.by_nil ~= by_nil) then
-    return nil, nil
+  if id == nil or tie == nil or place_of(ctx, f, at) == nil then
+    return yes, no
   end
-  for _, slot in ipairs(tie.rest) do
-    if Flow.fact(f, tie_key(ctx, slot.id)) == nil or ctx.unfixed_now[slot.id] == true then
-      return nil, nil
+  local position = 0
+  for i, other in ipairs(tie.ids) do
+    if Flow.fact(f, tie_key(ctx, other)) == nil or ctx.unfixed_now[other] == true then
+      return yes, no
+    end
+    if other == id then
+      position = i
     end
   end
-  local yes, no = yes_base or f, no_base or f
-  for _, slot in ipairs(tie.rest) do
-    local declared = ctx.vars[slot.id]
-    if declared ~= nil then
-      local key = id_key(ctx, slot.id)
-      local cur = declared
-      local fact = Flow.fact(f, key)
-      if fact ~= nil then
-        cur = fact.type
+  local open: mut {integer} = {}
+  local passed: mut {integer} = {}
+  local failed: mut {integer} = {}
+  for n, list in ipairs(tie.lists) do
+    if Flow.fact(f, left_out(ctx, tie, n)) == nil then
+      open[#open + 1] = n
+      local passes, fails = answers(ctx, Writes.column(ctx, { list }, position), asked)
+      if passes then
+        passed[#passed + 1] = n
       end
-      if accepts(ctx, slot.yes, cur) then
-        yes = Narrowing.narrowed_flow(yes, { key = key, declared = declared }, slot.yes)
-      end
-      if accepts(ctx, slot.no, cur) then
-        no = Narrowing.narrowed_flow(no, { key = key, declared = declared }, slot.no)
+      if fails then
+        failed[#failed + 1] = n
       end
     end
   end
-  return yes, no
+  return kept_lists(ctx, yes, tie, id, open, passed), kept_lists(ctx, no, tie, id, open, failed)
 end
 
 --- The edges of a name or a field used as a condition: an optional is not nil when true, and nil when false unless
@@ -504,12 +540,7 @@ function Narrowing.truthy_edges(ctx: Ctx, f: Flow.State, e: Ast.Node): Flow.Stat
     end
     yes, no = Narrowing.narrowed_flow(f, p, kept), Narrowing.narrowed_flow(f, p, falsy)
   end
-  -- The first local of a tie selects the lists of the others too.
-  local tied_yes, tied_no = Narrowing.tie_edges(ctx, f, e, yes, no)
-  if tied_yes ~= nil and tied_no ~= nil then
-    return tied_yes, tied_no
-  end
-  return yes, no
+  return Narrowing.tie_edges(ctx, f, e, "truth", yes, no)
 end
 
 --- The edges of a test that the place `p` is a `tested`. `is table` tests that it is a table of any shape, the standard

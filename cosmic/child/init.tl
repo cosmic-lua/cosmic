@@ -4355,7 +4355,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
     -- The errno stays the cause a caller tests; the words say the step
     -- and why it may have come.
-    local reason, code = trouble!, errno or 0
+    local reason, code = trouble, errno
     local said = "child: start: " .. reason .. spawn_hint(reason, code, held, argv, opts, path, slots)
     if code == 0 then return nil, Failure.new(said) end
     return nil, Failure.system(code, nil, said)

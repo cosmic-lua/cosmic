@@ -140,10 +140,9 @@ function Naming.report(ctx: Ctx, code: Code, node: Ast.Node, msg: string, fix: s
   })
 end
 
---- Names that bind the values of a call returning `alts`, as a fix spells them: two at least, as many as the longest
---- list has; `ok` for a first value of `true` or `false`, `v` otherwise, then `why` for a second and `v3`, `v4`, ... for
---- the rest; `_` in place of each when `discard` is true.
-function Naming.bound(alts: {Alt}, discard?: boolean): string
+--- Names for the values of a call returning `alts`, as a fix spells them: two at least, as many as the longest list has;
+--- `ok` for a first value of `true` or `false`, `v` otherwise, then `why` for a second and `v3`, `v4`, ... for the rest.
+function Naming.names_of(alts: {Alt}): {string}
   local width, tagged = 2, false
   for _, alt in ipairs(alts) do
     width = math.max(width, #alt.items)
@@ -158,9 +157,15 @@ function Naming.bound(alts: {Alt}, discard?: boolean): string
     elseif i == 2 then
       name = "why"
     end
-    out[i] = if discard == true then "_" else name end
+    out[i] = name
   end
-  return table.concat(out, ", ")
+  return out
+end
+
+--- [`Naming.names_of`] as a `local` statement lists them, or `_` in place of each when `discard` is true.
+function Naming.bound(alts: {Alt}, discard?: boolean): string
+  local names = Naming.names_of(alts)
+  return if discard == true then ("_, "):rep(#names - 1) .. "_" else table.concat(names, ", ") end
 end
 
 --- The call `node` as a fix spells it: its text, or its callee and `(...)` where the text is too long to show whole.
