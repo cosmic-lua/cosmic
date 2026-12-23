@@ -179,11 +179,12 @@ end
 
 local function test_list_shows_a_symlink_and_escapes_a_name(tmp: string)
   local path = make_tar(tmp .. "/l.tar", { file_member("t.txt", "x"), link_member("ln", "t.txt"),
-    file_member("odd\tname\n", "y") })
+    file_member("odd\tname\n", "y"), file_member("a\u{202E}b\u{E9}", "z") })
   local ran = run({ "list", path })
   assert(ran.code == 0, ran.err)
   assert(ran.out:find("ln -> t.txt\t0\t", 1, true), ran.out)
   assert(ran.out:find("odd\\tname\\n\t1\t", 1, true), ran.out)
+  assert(ran.out:find("a\\xE2\\x80\\xAEb\u{E9}\t1\t", 1, true), ran.out)
   local json = rows_of(run({ "list", "--json", path }).out)
   assert(support.nth(json, 2).linkpath == "t.txt" and support.nth(json, 2).type == "symlink")
   assert(support.nth(json, 3).path == "odd\tname\n")

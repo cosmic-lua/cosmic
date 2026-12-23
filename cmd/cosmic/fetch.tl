@@ -223,9 +223,10 @@ end
 --- newline passes because it is harmless here: header lines are split
 --- at it, and `fetch head` splits a joined Set-Cookie value at it and
 --- prefixes each piece with the header name, so a newline never starts a
---- line the server chose.
+--- line the server chose. A byte that is no UTF-8 and a character that hides
+--- or reorders text are written so too.
 local function escaped(text: string): string
-  return bare.escape(text, { keep_tab_newline = true })
+  return bare.escape(text, { keep_tab_newline = true, strict_utf8 = true })
 end
 
 local standard: verb.Io = { out = bare.out, err = bare.err }
