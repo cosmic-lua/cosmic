@@ -18,8 +18,8 @@
 --- would work out, provided the code working it out here is the code
 --- that database carries. `fill` writes stamps only then ([`same_code`]): a boot
 --- runs the tree's own code, and a tool writes the database of a tree
---- whose stamping code is its own. [`fill_own`] is for a tool known to carry
---- the tree's code, which compares nothing. A stale tool whose stamping code the
+--- whose stamping code is its own. [`fill_own`] compares nothing: it is for
+--- a tool known to carry the tree's code. A stale tool whose stamping code the
 --- tree has moved writes none, and the tool it wrote, which finds none,
 --- writes its database again itself ([`internal.build.reboot`]'s `unsettled`).
 
@@ -43,8 +43,8 @@ local record stamps
   fill: function(db: Sqlite.Handle, running?: Sqlite.Handle): boolean, string
 
   --- [`stamps.fill`] for a caller that knows this process runs the code `db` carries: a tool that writes its own tree's
-  --- database again ([`internal.build.reboot`]). The names of the stamping code that the two record may still
-  --- differ: a stale tool wrote the running one, and took the name by an older definition.
+  --- database again ([`internal.build.reboot`]). The `stamper` that each records may
+  --- still differ: a stale tool wrote the running binary, and took its `stamper` by an older definition.
   fill_own: function(db: Sqlite.Handle): boolean, string
 end
 

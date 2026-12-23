@@ -133,7 +133,7 @@ local function test_the_staged_code_is_the_code_the_binary_carries(tmp: string)
   assert(binary:close())
   work.close(handle)
 
-  -- A declaration says what C the core's image holds, and is no code a walk reaches: an edit to it moves no identity.
+  -- A declaration says what C the core's image holds, and is no code a walk reaches.
   assert(Fs.write(root .. "/internal/build/raw.d.tl",
     "--- @kind binding\nlocal record raw\n  n: integer\n  m: integer\nend\nreturn raw\n"))
   handle = assert(work.open(root))

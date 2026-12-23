@@ -36,12 +36,13 @@ local record identity
   end
 
   --- What a compile and a verdict are functions of, beyond their own
-  --- inputs. All three are computed over the tree being built and carried
+  --- inputs. All are computed over the tree being built and carried
   --- by its portable projection, so a tool always names what it actually
   --- is.
   ---
-  --- All but `runtime_basis` hold the modules a walk over `require` reaches, as the binary records them
-  --- ([`CodeHash.staged`]), and no module's declaration (`.d.tl`): one only types the C that the core image's hash holds.
+  --- All but `runtime_basis` hold only modules a walk over `require` reaches, as the binary records them
+  --- ([`CodeHash.staged`]). None is a declaration of a C module (`.d.tl`), which is no code: what it decides of the Lua
+  --- that a module compiles to is in that module's compile key.
   ---
   --- `compiler` is what turns source into bytecode: the build's own
   --- modules a compile or a parse runs to decide what it stores
@@ -74,7 +75,7 @@ local record identity
   --- `stamper` is the code that works out the stamps a tool's database
   --- carries ([`internal.build.stamps`]): that module and everything it requires
   --- ([`identity.modules`]), each by its code text, and the core
-  --- image. A stale tool writes stamps into the database of a tree only where the
+  --- image. A stale tool that rebuilds a tree writes stamps into its database only where the
   --- tree's stamping code is its own by this identity, so an edit to a
   --- comment in it has no rebuilt tool write its database again.
   record Identities
