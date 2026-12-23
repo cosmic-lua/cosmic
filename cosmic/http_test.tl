@@ -5,6 +5,7 @@
 --- reply and records what was sent.
 
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
@@ -1272,12 +1273,118 @@ local function test_a_close_variable_closes_a_decoded_response()
   assert(not ok and tostring(err):find("http: the response is closed", 1, true) ~= nil, tostring(err))
 end
 
-local function test_decompress_decodes_stacked_codings_last_first()
-  local plain = "twice compressed"
-  local body = encoded("zstd", encoded("gzip", plain))
-  local _, got = fetch({ reply("200 OK", "Content-Encoding: gzip, identity,zstd\r\n", body) },
-    { timeout_ns = Clock.seconds(60), decompress = true })
-  assert(got == plain, got)
+local function test_decompress_refuses_one_coding_over_another()
+  local body = encoded("zstd", encoded("gzip", "twice compressed"))
+  local response, trouble = Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
+    script = { reply("200 OK", "Content-Encoding: gzip, identity,zstd\r\n", body) } })
+  assert(response == nil and tostring(trouble) == "http: the response's Content-Encoding names more than one coding, gzip and zstd; " ..
+      "without opts.decompress the body comes as sent", tostring(trouble))
+end
+
+--- An open response whose body, all here already, is `packed` in zstd.
+local function here(packed: string, timeout_ns: integer): Http.Response
+  return assert(Http.open(url, { timeout_ns = timeout_ns, decompress = true,
+    script = { reply("200 OK", "Content-Encoding: zstd\r\n", packed) } }))
+end
+
+--- No read of the connection meets the time limit: the decoding does.
+local function test_decompress_holds_to_the_requests_time_limit()
+  local time <close> = Testing.hold()
+  local response <close> = here(encoded("zstd", ("\0"):rep(4 << 20)), Clock.seconds(2))
+  assert(#Test.chunk(response) > 0)
+  assert(Clock.sleep(Clock.seconds(3)))
+  for _ = 1, 2 do
+    local late, why = response:read(4096)
+    assert(late == nil and why.kind == "timeout", tostring(why))
+  end
+  assert(time:passed() == Clock.seconds(3))
+end
+
+local function test_a_decoded_body_read_to_its_end_stays_ended_past_the_time_limit()
+  local _time <close> = Testing.hold()
+  local response <close> = here(encoded("zstd", "x"), Clock.seconds(2))
+  assert(Test.chunk(response) == "x")
+  assert(response:read() == false)
+  assert(Clock.sleep(Clock.seconds(3)))
+  assert(response:read() == false)
+end
+
+--- Reads `body`, all here already, to its end, and returns how often
+--- another task of the run had a turn meanwhile.
+local function turns_beside(body: string): integer
+  local turns = 0
+  Poll.run(function()
+    local over = false
+    local beside = Poll.spawn(function()
+      while not over do
+        turns = turns + 1
+        local _, _ = Clock.sleep(Clock.ms(1))
+      end
+    end)
+    local response <close> = here(body, Clock.seconds(60))
+    turns = 0
+    while true do
+      local chunk, why = response:read(65536)
+      assert(chunk ~= nil, tostring(why))
+      if chunk == false then break end
+    end
+    over = true
+    assert(beside:join())
+  end)
+  return turns
+end
+
+--- The first body comes in many chunks, which all decode to nothing, and
+--- the second in one, which is decoded without a read of the connection.
+local function test_decoding_lets_the_other_tasks_of_the_run_go_on()
+  local empty = encoded("zstd", "")
+  for _, body in ipairs({ empty:rep((4 << 20) // #empty), encoded("zstd", ("\0"):rep(64 << 20)) }) do
+    local turns = turns_beside(body)
+    assert(turns > 1, tostring(#body) .. ": " .. tostring(turns))
+  end
+end
+
+--- The failure is of the bytes that follow, not of the body's end, which
+--- never comes.
+local function test_bytes_after_the_compressed_data_fail_before_the_end()
+  local packed = encoded("zstd", "x")
+  local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
+    script = { "HTTP/1.1 200 OK\r\nContent-Encoding: zstd\r\nContent-Length: 100000\r\n\r\n" .. packed .. "more" } }))
+  assert(Test.chunk(response) == "x")
+  local more, why = response:read()
+  assert(more == nil and tostring(why) == "http: cannot decode the zstd body: bytes follow the compressed data", tostring(why))
+end
+
+local function test_a_cancel_ends_a_read_of_a_body_being_decoded()
+  Poll.run(function()
+    local response <close> = here(encoded("zstd", ("\0"):rep(4 << 20)), Clock.seconds(60))
+    local task = Poll.spawn(function()
+      while true do
+        local chunk, why = response:read(4096)
+        if chunk == nil then
+          assert(why.kind == "cancelled", tostring(why))
+          return
+        end
+        assert(chunk ~= false, "the cancel ended no read")
+        local _, _ = Clock.sleep(0)
+      end
+    end)
+    assert(Clock.sleep(Clock.ms(1)))
+    task:cancel()
+    assert(task:join())
+  end)
+end
+
+local function test_a_caught_signal_ends_a_read_of_a_body_being_decoded()
+  local response <close> = here(encoded("zstd", ("\0"):rep(4 << 20)), Clock.seconds(60))
+  assert(#Test.chunk(response) > 0)
+  local guard = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  local cut, why = response:read(4096)
+  local _ = assert(guard:release())
+  assert(cut == nil and why.kind == "cancelled", tostring(why))
+  local more, still = response:read(4096)
+  assert(more ~= nil and more ~= false, tostring(still))
 end
 
 local function test_without_decompress_the_body_comes_as_sent()
@@ -1597,20 +1704,6 @@ local function test_a_redirect_to_another_origin_fails_with_a_pin()
   local within = assert(Http.get(url, { timeout_ns = Clock.seconds(60), pin = pin,
     script = { reply("302 Found", "Location: /next\r\n"), reply("200 OK", "", "done") } }))
   assert(within.body == "done")
-end
-
---- Each coding is a decoder with a window of its own, so a response
---- names no more of them than the client takes.
-local function test_a_body_of_more_than_five_codings_is_refused()
-  local function answer(codings: integer): (Http.Reply) | (nil, Failure)
-    local named = string.rep("gzip, ", codings - 1) .. "gzip"
-    return Http.get(url, { timeout_ns = Clock.seconds(60), decompress = true,
-      script = { reply("200 OK", "Content-Encoding: " .. named .. "\r\n") } })
-  end
-  local refused, why = answer(6)
-  assert(refused == nil and tostring(why):find("more codings than the most, 5", 1, true) ~= nil, tostring(why))
-  local _, empty = answer(5)
-  assert(tostring(empty):find("more codings", 1, true) == nil, tostring(empty))
 end
 
 --- A failure goes to a log: it holds no password, and nothing of the

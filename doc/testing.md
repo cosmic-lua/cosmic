@@ -1188,7 +1188,8 @@ the full contract.
   a test's deadline is ten times it (10 s at least) unless `--timeout` or
   `COSMIC_TEST_TIMEOUT` names one, and a deadline named no longer than
   it is refused: a property must have time to shrink and report what
-  failed.
+  failed. Shrinking stops after 3 s, or when these seconds are over if
+  that is later.
 - A failure is shrunk and kept in the test's directory.
 - `FUZZ_CASE=<property>:<case>` checks the one input a report names;
   a run that passes with no property of that name fails, and says

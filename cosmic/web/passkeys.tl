@@ -60,8 +60,10 @@
 --- passkey: removing one ([`Store.remove`]) logs out every session it
 --- logged in, at its next request, though the session and what else it
 --- holds stay. A login takes the place of one with [`Web.oidc`]; a
---- registration, whose user the app named, leaves it. The session is bound
---- ([`Handle:bind_subject`]) to the user handle in base64url.
+--- registration, whose user the app named, leaves it. While the session
+--- holds the login, [`cosmic.web.session.sqlite`] finds it by the user handle
+--- in base64url ([`SessionSqlite.destroy_subject`]), and by the provider's
+--- `sub` too where that login was left.
 ---
 --- [`Web.require_login`] takes a login of this one; with no [`Web.oidc`]
 --- beside it, a page that needs one gets 401, not a redirect, since the
@@ -369,11 +371,9 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
   --- [`Web.oidc`] stays: a caller whose user may be another forgets it.
   local function log_in(session: Session.Handle, credential: Webauthn.Credential, verified: boolean)
     session:regenerate()
-    local handle = Codec.base64url(credential.user_handle)
     session:set(KEPT, {
-      user = handle, credential = Codec.base64url(credential.id), verified = verified, at = now(),
+      user = Codec.base64url(credential.user_handle), credential = Codec.base64url(credential.id), verified = verified, at = now(),
     })
-    session:bind_subject(handle)
   end
 
   local function register_begin(req: Types.Request): Types.Response

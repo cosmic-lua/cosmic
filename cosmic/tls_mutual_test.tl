@@ -117,6 +117,24 @@ local function test_an_optional_certificate_serves_clients_with_and_without()
   assert(#failures == 0, table.concat(failures, "; "))
 end
 
+--- explicit.pem holds a fault that no server lets pass, checked once its
+--- chain is known. Where the CA issued it, the check runs. Where it did
+--- not, the missing root ends the verification before it, so a stranger's
+--- chain costs no check after the first that refuses it.
+local function test_an_optional_certificate_is_checked_no_further_than_its_first_refusal()
+  local failures: mut {string} = {}
+  served(asking({ ca = TlsFixture.read("explicit-ca.pem"), required = false }), failures, function(port: integer)
+    local said = answer(port, presenting(TlsFixture.pair("explicit")))
+    assert(said:find("^failed: ") ~= nil, said)
+  end)
+  assert(#failures == 1 and Array.at(failures, 1):find("explicit ECC parameters", 1, true) ~= nil, table.concat(failures, "; "))
+  served(asking({ ca = TlsFixture.read("ca.pem"), required = false }), failures, function(port: integer)
+    local said = answer(port, presenting(TlsFixture.pair("explicit")))
+    assert(said == "CN=cosmic test explicit client - - false\n", said)
+  end)
+  assert(#failures == 1, table.concat(failures, "; "))
+end
+
 local function test_a_certificate_not_for_client_authentication_is_refused()
   local failures: mut {string} = {}
   -- a.pem is for serverAuth alone, and signed by ca.pem.
