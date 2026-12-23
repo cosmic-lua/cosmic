@@ -806,6 +806,10 @@ local record DialOptions
   --- The TLS client for a `wss://` URL ([`Tls.client`]'s defaults when
   --- nil).
   tls?: Tls.Client
+  --- Whether to connect to a public address alone, for a URL that is not
+  --- trusted, as [`Net.DialOptions.public_only`] says. A redirect is
+  --- never followed, so the one connection is all there is to check.
+  public_only?: boolean
 end
 
 --- Which end of a connection a [`Socket`] is: a client masks what it
@@ -1209,6 +1213,7 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   end
   local default_port = DEFAULT_PORTS[parts.scheme]
   local port: integer = parts.port or default_port or 0
+  if port == 0 then return nil, Failure.new("websocket: port 0: there is no such port") end
   local name = if parts.host:find(":", 1, true) ~= nil then "[" .. parts.host .. "]" else parts.host end
   local host = if port == default_port then name else name .. ":" .. tostring(port) end
   local query = parts.query
@@ -1224,21 +1229,12 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
     end
   end
   local timeout_ns = opts.timeout_ns or Clock.seconds(30)
-  local found, resolve_why = Net.resolve(parts.host, { timeout_ns = timeout_ns })
-  if found == nil then
-    return nil, Failure.within(resolve_why, "websocket: looking up " .. parts.host)
-  end
-  local last: Failure = Failure.new("websocket: " .. parts.host .. " has no address")
-  for _, resolved in ipairs(found) do
-    -- A DNS answer for *.localhost must not lead off the machine.
-    if not local_only or Ip.loopback(resolved.address) then
-      local conn, connect_why = Net.connect(Net.tcp(resolved.address, port),
-        { timeout_ns = timeout_ns, tls = client, server_name = if client ~= nil then parts.host else nil end })
-      if conn ~= nil then return WebSocket.client(conn, host, target, opts) end
-      last = Failure.within(connect_why, "websocket")
-    end
-  end
-  return nil, last
+  -- A DNS answer for *.localhost must not lead off the machine.
+  local addresses = if local_only and Ip.address(parts.host) == nil then { "127.0.0.1", "::1" } else nil end
+  local conn, connect_why = Net.dial(parts.host, port, { timeout_ns = timeout_ns, tls = client, addresses = addresses,
+    public_only = opts.public_only })
+  if conn == nil then return nil, Failure.within(connect_why, "websocket: cannot connect") end
+  return WebSocket.client(conn, host, target, opts)
 end
 
 return WebSocket
