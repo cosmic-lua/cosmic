@@ -462,7 +462,7 @@ local function test_an_invariant_position_requires_the_exact_type_and_a_function
   stands("local function show(a: Animal)\n  print(a.name)\nend\nlocal d: Dog = { name = \"d\" }\neach({ d }, show)\n", "d")
 end
 
--- The shape of [`cosmic.shape`]: a spec names the type of what it checks, so that no annotation chooses the type of a result
+-- A module like [`cosmic.shape`]: a spec names the type of what it checks, so that no annotation chooses the type of a result
 -- and a list whose elements may be missing cannot be an array.
 local SPEC <const> = [[
 local record Spec<T>
@@ -829,6 +829,45 @@ local function test_a_declaration_named_for_a_bound_takes_the_name_where_it_is_i
   assert(table.concat(r.before, " ") == "bound_not_interface", table.concat(r.before, " "))
 end
 
+--- A bound written with the name of a built-in one that a declaration took: the error names that declaration and its line.
+--- The parameter has no bound, so its values are not held to the built-in one.
+local function test_an_error_names_the_declaration_that_hides_a_built_in_bound()
+  local size = "local function size<K is Key, V>(m: {K: V}): integer\n  local n = 0\n" ..
+    "  for _ in pairs(m) do n = n + 1 end\n  return n\nend\nprint(size({ a = 1 }))\n"
+  local key = Programs.run("local Key = require(\"key\")\nlocal k: Key = { id = 1 }\nprint(k)\n" .. size,
+    { key = "local record Key\n  id: integer\nend\nreturn Key\n" })
+  assert(table.concat(key.before, " ") == "bound_not_interface key_type", table.concat(key.before, " "))
+  local e = Array.at(key.lowered.errors, 1)
+  assert(e.msg == "`K` is bounded by the `Key` declared on line 1, which is not an interface used with no type arguments " ..
+      "and hides the built-in bound `Key`", e.msg)
+  assert(e.fix == "rename that `Key` to bound `K` by the built-in bound, or bound `K` by an interface that takes no type " ..
+      "parameters, or write no bound", e.fix)
+  -- the map it keys is refused for that bound, and is not said to lack the one that is written
+  local m = Array.at(key.lowered.errors, 2)
+  assert(m.msg == "a map is not keyed by the type parameter `K`, whose bound is refused", m.msg)
+  assert(m.fix == "correct the bound of `K`: `Key` or an interface lets it key a map", m.fix)
+  for _, bound in ipairs({ "Ordered", "Numeric", "Key", "Some" }) do
+    local r = Programs.run("local record " .. bound .. "\n  id: integer\nend\nlocal function f<T is " .. bound ..
+        ">(t: T): T\n  return t\nend\nlocal v: " .. bound .. " = { id = 1 }\nprint(f(v).id)\n")
+    assert(table.concat(r.before, " ") == "bound_not_interface", bound .. ": " .. table.concat(r.before, " "))
+    assert(Array.at(r.lowered.errors, 1).msg:find("hides the built-in bound `" .. bound .. "`", 1, true) ~= nil, bound)
+    assert(#r.errors == 0, bound .. ": " .. Programs.codes(r))
+  end
+end
+
+--- The body of a method and of a function of a record has the bounds its signature gives.
+local function test_the_body_of_a_method_has_the_bounds_of_its_type_parameters()
+  local body = "<K is Key>(k: K): integer\n    local m: mut {K: integer} = {}\n    m[k] = 7\n    return m[k] or 0\n  end\n"
+  local method = "local class Box\n  function put<K is Key>(self, k: K): integer\n    local m: mut {K: integer} = {}\n" ..
+    "    m[k] = 7\n    return m[k] or 0\n  end\nend\nlocal b: Box = {}\nprint(b:put(\"a\"))\n"
+  local static = "local record Box\nend\nfunction Box.put" .. body .. "print(Box.put(\"a\"))\n"
+  for _, source in ipairs({ method, static }) do
+    stands(source, "7")
+    local r = Programs.run("local record Key\n  id: integer\nend\n" .. source)
+    assert(table.concat(r.before, " ") == "bound_not_interface key_type", table.concat(r.before, " "))
+  end
+end
+
 --- A bound is `Ordered` or `Numeric` only where written as the bound: an alias of one is a type, and refused, wherever
 --- the alias is declared.
 local function test_an_alias_of_a_builtin_bound_is_refused_even_when_declared_after_its_use()
@@ -882,6 +921,7 @@ local function test_an_unbounded_type_parameter_keys_no_map()
   local e = Array.at(r.lowered.errors, 1)
   assert(e.msg:find("the type parameter `K`, which `Key` does not bound", 1, true) ~= nil, e.msg)
   assert(e.fix:find("bound `K` by `Key` where it is declared (`<K is Key>`)", 1, true) ~= nil, e.fix)
+  assert(e.fix:find("A call that would infer `K` from this map is refused too (`cannot_infer`) until then", 1, true) ~= nil, e.fix)
   -- `Ordered` and `Numeric` hold `number`, a float key
   local ordered = Programs.run("local function f<T is Ordered>(m: {T: boolean}) print(m) end\n")
   assert(table.concat(ordered.before, " ") == "key_type", table.concat(ordered.before, " "))

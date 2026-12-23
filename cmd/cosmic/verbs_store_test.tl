@@ -181,27 +181,33 @@ local function test_help_refuses_its_line_ending_in_its_usage(tmp: string)
   end
 end
 
---- `help <verb> <word>` prints the help of a command the verb reads itself (`todos add`), and says of a verb with
+--- `help <verb> <word>` prints the help of a command, and says of a verb with
 --- none that its page is all there is.
 local function test_help_of_a_word_after_a_verb_with_no_subcommands(tmp: string)
   local add = verbs_fixture.run(tmp, { "help", "todos", "add" })
   assert(add.code == 0 and add.stdout:find("^usage: cosmic todos add ") ~= nil, add.stdout .. add.stderr)
   local list = verbs_fixture.run(tmp, { "help", "todos", "list" })
-  assert(list.code == 0 and list.stdout == verbs_fixture.run(tmp, { "help", "todos" }).stdout, list.stdout .. list.stderr)
+  assert(list.code == 0 and list.stdout:find("^usage: cosmic todos list ") ~= nil, list.stdout .. list.stderr)
+  local todos = verbs_fixture.run(tmp, { "help", "todos" })
+  for _, command in ipairs({ "list", "add", "pick", "done", "promote" }) do
+    assert(todos.stdout:find("\n  " .. command .. " ", 1, true) ~= nil, command .. " is not in " .. todos.stdout)
+  end
+  local call = verbs_fixture.run(tmp, { "help", "mcp", "call" })
+  assert(call.code == 0 and call.stdout:find("^usage: cosmic mcp call <tool> ") ~= nil, call.stdout .. call.stderr)
   local unknown = verbs_fixture.run(tmp, { "help", "todos", "ad" })
-  assert(unknown.code == 2 and unknown.stderr:find("no such command: ad", 1, true) ~= nil, unknown.stderr)
-  for word, page in pairs({ ["mcp"] = "mcp", ["run"] = "run", ["pack"] = "pack", ["exit"] = "exit", ["-e"] = "eval" }) do
+  assert(unknown.code == 2 and unknown.stderr:find("has no command ad; did you mean add?", 1, true) ~= nil, unknown.stderr)
+  for word, page in pairs({ ["json"] = "json", ["run"] = "run", ["pack"] = "pack", ["exit"] = "exit", ["-e"] = "eval" }) do
     local none = verbs_fixture.run(tmp, { "help", word, "tools" })
     assert(none.code == 2 and none.stderr:find(word .. " has no command with help of its own, so not tools; `cosmic help " ..
         page .. "` is all of its help; usage: ", 1, true) ~= nil, none.stderr)
   end
-  local empty = verbs_fixture.run(tmp, { "help", "mcp", "" })
-  assert(empty.code == 2 and empty.stderr:find("mcp has no command named by an empty word; usage: ", 1, true) ~= nil,
+  local empty = verbs_fixture.run(tmp, { "help", "json", "" })
+  assert(empty.code == 2 and empty.stderr:find("json has no command named by an empty word; usage: ", 1, true) ~= nil,
     empty.stderr)
   -- Words after the command are refused, not handed to it: it could run.
   local written = tmp .. "/written.db"
   local runs = verbs_fixture.run(tmp, { "help", "todos", "--", "index", written, "--" })
-  assert(runs.code == 2 and runs.stderr:find("todos index is asked about alone, not with ", 1, true) ~= nil,
+  assert(runs.code == 2 and runs.stderr:find("todos index has no commands of its own, so not ", 1, true) ~= nil,
     runs.stderr)
   assert(not assert(Fs.status(written)).exists, "help ran the command")
   local mistyped = verbs_fixture.run(tmp, { "help", "tset", "x" })
@@ -258,7 +264,7 @@ local function test_help_is_a_short_index_of_every_verb(tmp: string)
   assert(lines <= #Cli.order + alone + 34, tostring(lines) .. " lines:\n" .. all)
   -- A usage follows the word that names its verb, or what is typed
   -- where a verb has no word of its own.
-  for _, line in ipairs({ "\n  cosmic test [selector...]  ", "\n  cosmic <file.tl|-> [args]  ",
+  for _, line in ipairs({ "\n  cosmic test [options] [selector...]\n", "\n  cosmic <file.tl|-> [args]  ",
       "\n  cosmic --standalone <file.tl> [args]\n", "\n  cosmic -e '<chunk>' [args]  ",
       "\n  cosmic --version  ", "\n  cosmic bom [list | licenses | cyclonedx] [file|-]\n" }) do
     assert(all:find(line, 1, true), line .. ":\n" .. all)
@@ -370,11 +376,21 @@ local function test_build_takes_paths_to_narrow_it(tmp: string)
   end
   assert(not assert(Fs.status(support.build_dir(tree) .. "/bin/bye")).exists)
   local refused = verbs_fixture.expect(tree, "build", { "build", "--host", "cmd/hi", "lib" }, 1)
-  assert(refused.stderr:find("no cmd/<name>/main.tl under lib", 1, true) ~= nil, refused.stderr)
+  assert(refused.stderr:find("no cmd/<name>/main.tl under lib; the programs are in cmd/bye and cmd/hi\n", 1, true) ~= nil,
+    refused.stderr)
+  local named = verbs_fixture.expect(tree, "build", { "build", "--host", "hi" }, 1)
+  assert(named.stderr:find("no cmd/<name>/main.tl under hi; did you mean cmd/hi?\n", 1, true) ~= nil, named.stderr)
+  local bare = verbs_fixture.run(tree, { "bye" })
+  assert(bare.stderr:find("no such verb or file: bye; did you mean cmd/bye/main.tl?", 1, true) ~= nil, bare.stderr)
   local _ = verbs_fixture.expect(tree, "build", { "build", "--host", "cmd" }, 0)
   do
     assert(assert(Fs.status(support.build_dir(tree) .. "/bin/bye")).exists)
   end
+  -- A program named whole is the one meant, whatever it is near.
+  assert(Fs.mkdirs(tree .. "/cmd/hit"))
+  assert(Fs.write(tree .. "/cmd/hit/main.tl", "print(1)\n"))
+  local whole = verbs_fixture.expect(tree, "build", { "build", "--host", "hi" }, 1)
+  assert(whole.stderr:find("under hi; did you mean cmd/hi?\n", 1, true) ~= nil, whole.stderr)
 end
 
 local function test_uses_takes_paths_to_narrow_it(tmp: string)

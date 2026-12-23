@@ -127,8 +127,8 @@ end
 ---
 --- Also writes, for every test that ran, which of the lines it hit into
 --- `hits_by_test`, one row a test, tagged with the test's identity
---- ("path name", as `by_test` is keyed) and its hits as [`internal.build.test_hits`]'s `take_hits`
---- wrote them when it finished. A test whose verdict stood is not in
+--- ("path name", as `by_test` is keyed) and its hits as [`internal.build.test_hits`]'s `take`
+--- wrote them when it finished, in parts to join. A test whose verdict stood is not in
 --- `by_test`, since its row from the run that produced the verdict
 --- still stands for it.
 ---
@@ -141,7 +141,7 @@ end
 function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
                                      native_lines: Coverage.Hits,
                                      hits: Coverage.Hits,
-                                     by_test: {string: string},
+                                     by_test: {string: {string}},
                                      run_at_ns: integer): TestCoverage.Snapshot?, string
   local totals = { hit = 0, lines = 0 }
   local recorded, run_trouble = handle:run(
@@ -184,7 +184,7 @@ function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
   -- instead of splitting pages at random positions, which alone is
   -- most of the cost of writing them in hash order.
   table.sort(sorted_native, by_key)
-  local test_rows: mut {Keyed<string>} = {}
+  local test_rows: mut {Keyed<{string}>} = {}
   for test_name, test_hits in pairs(by_test) do
     test_rows[#test_rows + 1] = { key = test_name, value = test_hits }
   end
@@ -238,7 +238,7 @@ function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
     end
     for _, test_row in ipairs(test_rows) do
       local test_name = test_row.key
-      local ok, write_trouble = per_test:run({ run_at_ns, test_name, test_row.value })
+      local ok, write_trouble = per_test:run({ run_at_ns, test_name, table.concat(test_row.value) })
       if not ok then
         return false, tostring(write_trouble)
       end

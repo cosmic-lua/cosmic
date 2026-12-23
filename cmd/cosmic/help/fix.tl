@@ -51,7 +51,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "format source files and check the tree",
-  usage = "[path...]",
+  usage = "[options] [path...]",
   examples = {
     { line = "tally.tl", about = "lay out a file and check the tree" },
     { line = "", about = "lay out and check the whole tree" },

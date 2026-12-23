@@ -11,6 +11,7 @@ local Clock = require("cosmic.clock")
 local Stamp = require("internal.build.stamp")
 local artifact = require("internal.build.artifact")
 local schema = require("internal.build.schema")
+local link_index = require("internal.build.link_index")
 local stamps = require("internal.build.stamps")
 local test_child = require("internal.build.test_child")
 local test_key = require("internal.build.test_key")
@@ -57,6 +58,9 @@ test_child.register("stamped again", function(args: {string}): integer
   assert(Store.attach(dir .. "/decoy.db", { unchecked_bytecode = true }))
   local databases = Store.databases()
   local binary = assert(databases[#databases], "the program has a database")
+  local library = link_index.running()
+  assert(library.identity == "library " .. assert(link_index.library_digest(binary)),
+    "the program does not name its library by its docs: " .. library.identity)
   local carried = held(binary)
   for _, key in ipairs(stamp_keys) do
     assert(carried[key] ~= "", "the program's database holds no " .. key)

@@ -1349,11 +1349,6 @@ local function hasher_for(algorithm: Hash.Algorithm, key?: string): (Hash.Hasher
   return Hash.hmac_hasher(algorithm, key)
 end
 
--- TODO: once Hash.Hasher's `update` returns `(string) | (nil, Failure)`
--- and it has `pending` (or a thin adapter stands over it), make a Hasher
--- a Stream.Transform with `finish` as its
--- `digest`, so [`Stream.run`] and [`transform_writer`] drive it and this
--- Writer shrinks to that adapter.
 --- A Writer that digests what is written to it under `algorithm`,
 --- for checking a body against a published digest as it streams past
 --- -- `tee` it beside the Writer the body is really going to. Given a
