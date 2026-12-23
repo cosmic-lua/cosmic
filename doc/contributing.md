@@ -79,7 +79,7 @@ conflict with the parent's squash.
   is kept by the file's content, and the checkouts whose `cosmic fix`
   is the same bytecode on a core of the same declarations (on CI, the same core) share it
   ([`internal/build/check_memo.tl`]). it says which of its checks it is on.
-- a change under `.github/`: `bin/cosmic test internal/build/workflows_test.tl`.
+- a change under `.github/`: `bin/cosmic test internal/build/workflows_test.tl internal/build/workflow_expressions_test.tl`.
 - a change to the artifact format, the launcher or `cosmic build`:
   `bin/zig build boot -Dboot-cores=all` first, so that the tool carries
   every core and the tests that need one (`all_cores`) run rather than
