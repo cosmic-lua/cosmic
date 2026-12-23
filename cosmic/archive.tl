@@ -151,10 +151,12 @@ end
 --- `HEADERS_AMPLIFICATION` for each byte of the file read so far. An entry's
 --- header, long names and pax records all take time to read and memory to
 --- list, and pack to almost nothing, and no limit on what is written counts
---- them. A tree of 40,000 empty files comes to less than the first, and
---- one whose files hold something to less than the second.
-local HEADERS_ALLOWED <const> = 64 << 20
-local HEADERS_AMPLIFICATION <const> = 100
+--- them. The headers of an ordinary tree pack well too, some 500 to 1 when
+--- only the names differ, so the first is what 80,000 empty files with pax
+--- times come to. The second is passed only by a larger tree whose files
+--- pack to under 8 bytes each.
+local HEADERS_ALLOWED <const> = 128 << 20
+local HEADERS_AMPLIFICATION <const> = 200
 
 --- A compressed file as it is, with the bytes read of it counted.
 local class PackedReader is Stream.Reader
@@ -181,17 +183,23 @@ local class UnpackedReader is Stream.Reader
   mut count: integer
   --- What the bodies of the entries met so far take in the tar.
   mut bodies: integer
+  --- The refusal, which every read after it returns too.
+  mut failed?: Failure
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    local failed = self.failed
+    if failed ~= nil then return nil, failed end
     local chunk, trouble = self.source:read(max_bytes)
     if chunk == nil then return nil, trouble end
     if chunk == false then return false end
     self.count = self.count + #chunk
     local headers = self.count - self.bodies
     if headers > HEADERS_ALLOWED and headers // HEADERS_AMPLIFICATION > self.packed.count then
-      return nil, Failure.new("archive: the headers of the tar's entries unpack to more than " ..
+      local why = Failure.new("archive: the headers of the tar's entries unpack to more than " ..
           tostring(HEADERS_ALLOWED >> 20) .. " MiB and " .. tostring(HEADERS_AMPLIFICATION) ..
           " times the bytes read of the archive")
+      self.failed = why
+      return nil, why
     end
     return chunk
   end
@@ -212,11 +220,11 @@ local class UnpackingReader is Stream.ArchiveReader
     if e == nil then return nil, trouble end
     local unpacked = self.unpacked
     if e ~= false then
-      unpacked.bodies = unpacked.bodies + e.size
+      -- A body is filled up to whole blocks of 512 bytes.
+      unpacked.bodies = unpacked.bodies + (e.size + 511) // 512 * 512
       return e
     end
     if not self.finished then
-      self.finished = true
       while true do
         -- What follows the tar's end is no header, and is not kept.
         local chunk, dtrouble = unpacked.source:read()
@@ -225,6 +233,7 @@ local class UnpackingReader is Stream.ArchiveReader
           break
         end
       end
+      self.finished = true
     end
     return false
   end
@@ -241,7 +250,7 @@ end
 local function unpacking(source: Stream.Reader, codec: Compress.Stream): Archive.Reader
   local packed: PackedReader = { source = source, count = 0, skip = nil }
   local unpacked: UnpackedReader = {
-    source = Stream.transform(packed, codec), packed = packed, count = 0, bodies = 0, skip = nil,
+    source = Stream.transform(packed, codec), packed = packed, count = 0, bodies = 0, failed = nil, skip = nil,
   }
   local r: UnpackingReader = { tr = Tar.reader(unpacked), unpacked = unpacked, finished = false }
   return r
@@ -318,7 +327,7 @@ end
 --- seeking in it: write the stream to a file and open that. Closing the
 --- reader closes the stream, which is closed here as well when this
 --- fails. A compressed tar whose entries' headers alone unpack to more
---- than 64 MiB and 100 times the bytes read of it is refused, since a small
+--- than 128 MiB and 200 times the bytes read of it is refused, since a small
 --- file could ask for any amount of time and memory that way. A failure to
 --- open or read the source is returned as it is:
 --- a missing path's has the errno `ENOENT` and the path, a stream's

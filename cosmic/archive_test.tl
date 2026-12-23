@@ -1535,7 +1535,7 @@ end
 --- `first`, then `text` over and over for `mib` MiB, compressed.
 local function packed(first: string, text: string, mib: integer): string
   local out: mut {string} = {}
-  local codec = assert(Compress.encoder("gzip"))
+  local codec = assert(Compress.encoder("zstd"))
   local some = text:rep(math.max(1, (1 << 20) // #text))
   local opening = assert(codec:update(first))
   out[#out + 1] = opening
@@ -1552,18 +1552,22 @@ end
 --- all before one. The bodies are the caller's to limit, and take no part.
 local function test_the_headers_of_a_compressed_tar_are_bounded(tmp: string)
   local long = tar_header("n", "L", 1 << 20) .. ("n"):rep(1 << 20) .. tar_header("n", "2", 0)
-  for i, bytes in ipairs({ packed("", long, 72), packed("", tar_header("g", "g", 0), 72) }) do
-    local path = tmp .. "/headers" .. tostring(i) .. ".tar.gz"
+  for i, bytes in ipairs({ packed("", long, 136), packed("", tar_header("g", "g", 0), 136) }) do
+    local path = tmp .. "/headers" .. tostring(i) .. ".tar.zst"
     assert(Fs.write(path, bytes))
     local entries, why = Archive.list(path)
-    assert(entries == nil and why.message:find("headers of the tar's entries unpack to more than 64 MiB", 1, true) ~= nil, tostring(why))
+    assert(entries == nil and why.message:find("headers of the tar's entries unpack to more than 128 MiB", 1, true) ~= nil, tostring(why))
     local written, extract_why = Archive.extract(path, tmp .. "/out", { links = "skip" })
     assert(written == nil and extract_why.message == why.message, tostring(extract_why))
   end
-  -- 72 MiB of zeros as one body, and what is left of a tar after its end.
-  for i, first in ipairs({ tar_header("zeros", "0", 71 << 20), tar_header("empty", "0", 0) }) do
-    local path = tmp .. "/zeros" .. tostring(i) .. ".tar.gz"
-    assert(Fs.write(path, packed(first, "\0", 72)))
+  -- 136 MiB of zeros as one body, and what is left of a tar after its end.
+  for i, first in ipairs({ tar_header("zeros", "0", 135 << 20), tar_header("empty", "0", 0) }) do
+    local path = tmp .. "/zeros" .. tostring(i) .. ".tar.zst"
+    assert(Fs.write(path, packed(first, "\0", 136)))
     assert(#assert(Archive.list(path)) == 1)
   end
+  -- What fills up the block of a small body is no header.
+  local small = tmp .. "/small.tar.zst"
+  assert(Fs.write(small, packed("", tar_header("n", "0", 1) .. "x" .. ("\0"):rep(511), 136)))
+  assert(#assert(Archive.list(small)) == 136 << 10)
 end
