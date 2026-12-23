@@ -501,7 +501,7 @@ local function test_a_terminal_that_is_not_stdins_fails_the_start_at_the_termina
   end
 end
 
---- An xcrun shim of /usr/bin (git here) cannot run under a profile, so a
+--- An xcrun shim of /usr/bin (git here) needs more than a start grants, so a
 --- start runs the tool it would run in its place, argv as given: the
 --- host's git, of the developer directory xcode-select chose, runs under
 --- the "system" profile and a grant to read that directory. A DEVELOPER_DIR of the caller's own steers no
@@ -670,6 +670,33 @@ local function test_a_script_of_an_xcrun_shim_starts_the_tool_it_runs(tmp: strin
       { path = developer_root, letters = "rx" }, { path = scripts, letters = "rwc" } } } })
   assert(written == nil and tostring(why):find("direct.mk", 1, true) ~= nil,
     tostring(why) .. " " .. tostring(written and written.stdout))
+end
+
+--- A shim that a granted program runs in turn runs as itself, where the
+--- policy grants what [`Sandbox.xcrun_start`] says it needs: git, python3
+--- and make of a shell, and the cc that make runs.
+local function test_a_shell_runs_xcrun_shims_the_policy_grants(tmp: string)
+  if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
+  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
+  local developer = chosen or "/Library/Developer/CommandLineTools"
+  for _, name in ipairs({ "git", "python3", "make", "cc" }) do
+    if Sandbox.xcrun_start("/usr/bin/" .. name) == nil then
+      assert(chosen == nil, "the chosen developer directory " .. developer .. " gave no " .. name)
+      Test.skip("this host's developer directory holds no " .. name)
+    end
+  end
+  local work = tmp .. "/work"
+  assert(Fs.mkdirs(work))
+  assert(Fs.write(work .. "/a.c", "int main(void) { return 0; }\n"))
+  assert(Fs.write(work .. "/Makefile", "all:\n\t@cc -o a a.c && ./a && echo built\n"))
+  local grants: mut {Sandbox.Grant} = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
+    { path = developer:match("^(.*%.app)/") or developer, letters = "rx" }, { path = work, letters = "rwxc" } }
+  local agreed <const> = "/Library/Preferences/com.apple.dt.Xcode.plist"
+  if sys.stat(agreed) ~= nil then grants[#grants + 1] = { path = agreed, letters = "r" } end
+  local result = assert(Child.run({ SH, "-c", "git --version && python3 -c 'print(1)' && make" }, { cwd = work,
+    policy = { grants = grants, setup = { set_env = { PATH = "/usr/bin:/bin", HOME = work }, tmp = true } },
+    stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(25) }))
+  expect(result.ok and (result.stdout or ""):find("^git version [^\n]*\n1\nbuilt\n$") ~= nil, result)
 end
 
 --- A profile is macOS's: where Landlock and seccomp hold a child there is
