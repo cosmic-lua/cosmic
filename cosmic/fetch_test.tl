@@ -19,9 +19,9 @@ local function test_a_body_past_the_most_is_cut()
   assert(got.cut and #got.body == Fetch.MOST_BYTES)
 end
 
---- A status of 400 or more fails, naming the method, URL, status and the start of the body, unless any status is
---- asked for.
-local function test_an_error_status_fails_unless_any_status_is_asked_for()
+--- A status of 400 or more fails, naming the method, URL, status and the start of the body, unless the request
+--- says `fail_status = false`.
+local function test_an_error_status_fails_unless_fail_status_is_false()
   local gone = "HTTP/1.1 410 Gone\r\nContent-Length: 13\r\n\r\nserved\n once\n"
   local _, why = Fetch.request("http://example.com/log", { script = { gone } })
   assert(tostring(why):find("fetch: GET http://example.com/log: status 410: served once; give {fail_status = false}",
