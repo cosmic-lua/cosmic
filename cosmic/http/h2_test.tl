@@ -5,6 +5,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
 local Hpack = require("cosmic.http.hpack")
+local Http = require("cosmic.http")
 local h2_rules = require("cosmic.http.h2_rules")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -392,6 +393,9 @@ local function test_the_end_of_a_2xx_waits_for_the_requests_body()
     { status = "200", after = "resets", said = "false" },
     { status = "200", after = "closes", said = "h2: " },
     { status = "200", after = "nothing", fails = "the disk went away", said = "the disk went away" },
+    { status = "200", after = "breaks", said = "INTERNAL_ERROR" },
+    { status = "200", after = "leaves", said = "the stream was not processed" },
+    { status = "413", after = "breaks", said = "false" },
     { status = "404", after = "nothing", said = "false" },
     { status = "413", after = "resets", said = "false" },
   }
@@ -406,6 +410,11 @@ local function test_the_end_of_a_2xx_waits_for_the_requests_body()
         assert(read_body(p, f.stream, function(_: integer) end) == "late")
       elseif case.after == "resets" then
         send(p, H2.RST_STREAM, 0, f.stream, string.pack(">I4", H2.NO_ERROR))
+      elseif case.after == "breaks" then
+        send(p, H2.RST_STREAM, 0, f.stream, string.pack(">I4", H2.INTERNAL_ERROR))
+      elseif case.after == "leaves" then
+        send(p, H2.GOAWAY, 0, 0, string.pack(">I4I4", 0, H2.NO_ERROR))
+        return
       elseif case.after == "closes" then
         return
       end
@@ -417,7 +426,7 @@ local function test_the_end_of_a_2xx_waits_for_the_requests_body()
       local body: Gated = { opened = function(): boolean return open end, fails = case.fails, given = false, skip = nil }
       local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
       -- What the server did last has come, and has cancelled the body.
-      if case.after == "resets" then assert(Clock.sleep(Clock.ms(50))) end
+      if case.after == "resets" or case.after == "breaks" then assert(Clock.sleep(Clock.ms(50))) end
       local got, why = response:read()
       local said = if got == nil then tostring(why) else tostring(got) end
       assert(said:find(case.said, 1, true) ~= nil, tostring(i) .. ": " .. said)
@@ -467,6 +476,33 @@ local function test_the_end_of_a_2xx_waits_for_a_slow_write()
     local slow: Slow = { conn = conn, least_ns = 0, byte_ns = Clock.ms(200) // 40000 }
     return slow
   end)
+end
+
+--- A client that closed its connection as the read ended would cut what the server has not read: the answers to its
+--- frames would meet a closed socket.
+local function test_a_request_ends_once_the_server_has_read_its_body()
+  local size = 1 << 20
+  local got = 0
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      local p = handshake(conn, { { h2_rules.INITIAL_WINDOW_SIZE, 1 << 24 } })
+      send(p, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", 1 << 24))
+      local _, f = read_request(p)
+      respond(p, f.stream, { { ":status", "200" } }, true)
+      assert(Clock.sleep(Clock.ms(100)))
+      got = #read_body(p, f.stream, function(n: integer)
+        send(p, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", n))
+      end)
+      next_of(p, H2.GOAWAY)
+    end)
+    local url = "http://127.0.0.1:" .. tostring(listener.address.port) .. "/"
+    local response = assert(Http.request("PUT", url, { version = "2", timeout_ns = Clock.seconds(60), body = ("u"):rep(size) }))
+    assert(response.status == 200)
+    assert(server:join())
+  end)
+  assert(got == size, tostring(got))
 end
 
 --- A megabyte each way, in frames of the largest size the server allows.
