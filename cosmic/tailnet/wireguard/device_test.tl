@@ -407,7 +407,7 @@ local function test_a_configured_endpoint_takes_the_first_datagram()
   assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
   assert(w.flight[1]!.endpoint == "b:51820")
   local _, bad = w.a:set_peer(w.b_key.public.bytes, { keepalive_seconds = 65536 })
-  assert(bad ~= nil and bad.message == "wireguard: keepalive is from 0 to 65535 seconds")
+  assert(bad ~= nil and bad.message == "wireguard: keepalive_seconds is from 0 to 65535")
 end
 
 local function test_a_cookie_reply_under_load_lets_the_next_initiation_through()
