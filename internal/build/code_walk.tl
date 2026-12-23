@@ -1,11 +1,10 @@
 --- Which modules the identities of the code that reads and checks hash.
 ---
---- Four identities hold the code that decides what a compile or a parse stores: the checker's readers
---- ([`code_identity.coded`]), the analyzer ([`internal.build.importer`]'s `analyzer_identity`), the readers of the
---- record-field uses (`receivers_identity`) and the code that finds the links of the files ([`internal.build.work`]'s
+--- Three identities hold the code that decides what a compile or a parse stores: the checker's readers
+--- ([`code_identity.coded`]), the analyzer ([`internal.build.importer`]'s `analyzer_identity`) and the code that finds the links of the files ([`internal.build.work`]'s
 --- `links_finder`). Each is a walk from roots over `require`, defined here once, so that the identities and the writer
 --- of a test's pure store ([`internal.build.closure_store`]) reach the same modules: the pure store keeps the source of exactly the
---- walks a test's closure declares it reads (it requires [`internal.build.reads.pipeline`], `analyzer`, `receivers` or `links`).
+--- walks a test's closure declares it reads (it requires [`internal.build.reads.pipeline`], `analyzer` or `links`).
 --- Each identity hashes the modules of its walk one way, [`internal.build.code_hash`]'s `identity`: by name and code text, so
 --- that a comment or layout in any of them moves no key.
 
@@ -19,8 +18,6 @@ local record Walks
   pipeline: string
   --- The walk of the analyzer ([`internal.build.importer`]'s `analyzer_modules`).
   analyzer: string
-  --- The walk of the readers of the record-field uses.
-  receivers: string
   --- The walk of the code that finds the links of the files ([`internal.build.work`]'s `links_finder`).
   links: string
   --- Every walk, in a fixed order.
@@ -37,14 +34,11 @@ local record Walks
   analyzer_roots: {string}
 
   --- The modules a module declares what text it reads by requiring (a value `require`, which the closure of a test follows),
-  --- each with the word it declares ([`internal.build.reads.all`] and its siblings): `pipeline`, `analyzer`, `receivers` and `links` for the walks of this
+  --- each with the word it declares ([`internal.build.reads.all`] and its siblings): `pipeline`, `analyzer` and `links` for the walks of this
   --- module, whose sources a pure store keeps; `stubs` for the stubs of the standard-library modules a test names
   --- ([`internal.build.standard_text`]); `declarations` for a reader of the declarations alone, which every store keeps; and `all`
   --- for a reader of any text, which gives a test the full store.
   markers: {string:string}
-
-  --- The modules whose text the receivers' identity holds, in the order it holds them.
-  receivers_modules: {string}
 
   --- What [`internal.build.pipeline`] requires for a type alone (`local type`), which `requires` records though none of it runs
   --- there, and why the walk of the checker's readers leaves it out, by name. Only [`internal.build.pipeline`]'s own require is
@@ -53,9 +47,8 @@ local record Walks
   --- ([`analyzer_roots`]) and not by `coded`.
   type_only: {string:string}
 
-  --- The modules the walk `which` ([`pipeline`], [`analyzer`], [`receivers`] or [`links`]) reaches over `requires`,
-  --- sorted: a module of the walk of the checker's readers is one of `lang.` or `internal.build.` only, and the walk of the
-  --- receivers' readers is its two modules, followed no further. Nil and why where `requires` failed.
+  --- The modules the walk `which` ([`pipeline`], [`analyzer`] or [`links`]) reaches over `requires`,
+  --- sorted: a module of the walk of the checker's readers is one of `lang.` or `internal.build.` only. Nil and why where `requires` failed.
   reach: function(which: string, requires: Walks.Requires): ({string}) | (nil, Failure)
 
   --- Every module `require` reaches from `roots`, the roots included, sorted, as `requires` returns what a module
@@ -72,31 +65,27 @@ end
 
 local pipeline <const> = "pipeline"
 local analyzer <const> = "analyzer"
-local receivers <const> = "receivers"
 local links <const> = "links"
-local walks <const>: {string} = { pipeline, analyzer, receivers, links }
+local walks <const>: {string} = { pipeline, analyzer, links }
 
 local analyzer_roots <const>: {string} = {
   "internal.build.derivation", "internal.build.analysis_schema", "internal.build.bind",
   "internal.build.doctest", "internal.build.gen_syscalls", "internal.cosmic.link_text", "internal.build.parse_derive",
 }
 
-local receivers_modules <const>: {string} = { "internal.build.syntax_receivers", "internal.build.syntax_contracts" }
-
 local type_only <const>: {string:string} = {
   ["internal.build.plans"] = "the `Module` and `Generated` types of what a compile plans and keeps; internal.build.importer runs the plan",
 }
 
 local markers <const>: {string:string} = {
-  ["internal.build.reads.pipeline"] = pipeline, ["internal.build.reads.analyzer"] = analyzer, ["internal.build.reads.receivers"] = receivers, ["internal.build.reads.links"] = links,
+  ["internal.build.reads.pipeline"] = pipeline, ["internal.build.reads.analyzer"] = analyzer, ["internal.build.reads.links"] = links,
   ["internal.build.reads.all"] = "all",
 }
 
 local function roots_of(which: string): {string}
   if which == pipeline then return { "internal.build.pipeline" } end
   if which == analyzer then return analyzer_roots end
-  if which == links then return { "internal.build.link_files" } end
-  return receivers_modules
+  return { "internal.build.link_files" }
 end
 
 local function walk(roots: {string}, requires: Walks.Requires,
@@ -133,14 +122,6 @@ local function of_checker(name: string): boolean
 end
 
 local function reach(which: string, requires: Walks.Requires): ({string}) | (nil, Failure)
-  if which == receivers then
-    local names: mut {string} = {}
-    for _, name in ipairs(receivers_modules) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
-    return names
-  end
   if which ~= pipeline then return walk(roots_of(which), requires) end
   return walk(roots_of(which), requires, function(name: string, next_name: string): boolean
     return not of_checker(next_name) or (name == "internal.build.pipeline" and type_only[next_name] ~= nil)
@@ -148,8 +129,8 @@ local function reach(which: string, requires: Walks.Requires): ({string}) | (nil
 end
 
 local CodeWalk: Walks = {
-  pipeline = pipeline, analyzer = analyzer, receivers = receivers, links = links, walks = walks, analyzer_roots = analyzer_roots,
-  receivers_modules = receivers_modules, markers = markers, type_only = type_only, reach = reach, walk = walk, roots_of = roots_of,
+  pipeline = pipeline, analyzer = analyzer, links = links, walks = walks, analyzer_roots = analyzer_roots,
+  markers = markers, type_only = type_only, reach = reach, walk = walk, roots_of = roots_of,
 }
 
 return CodeWalk
