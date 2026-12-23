@@ -31,12 +31,6 @@ end
 
 Meter.TOO_LONG = "http: the request took longer than opts.timeout_ns"
 
---- The failure of a transfer slower than `limits` allow.
-function Meter.too_slow(limits: Meter.Limits): (nil, Failure)
-  return nil, Failure.timeout(("http: the transfer moved under opts.low_speed_bytes, %d a second, for %g s")
-      :format(limits.low_speed_bytes, limits.low_speed_ns / 1e9))
-end
-
 --- How much a transfer moved, against its [`Meter.Limits`]. Time counts
 --- only while the exchange waits for the peer: a caller that reads
 --- slowly, or a body that is slow to come from it, is no stall.
@@ -53,6 +47,10 @@ local class Measure
   mut slow_ns: integer
   --- When the last wait ended.
   mut left: integer
+  --- The caller's Reader is asked for more of the request's body, or has
+  --- given it since the last measure: what it gave may not have moved yet.
+  mut asking: boolean
+  mut gave: boolean
 
   --- A wait begins, at `now`.
   function enter(self, now: integer)
@@ -64,18 +62,27 @@ local class Measure
     self.left = Clock.monotonic_ns()
   end
 
-  --- Forgets the time so far, which was not the peer's.
-  function excuse(self, now: integer)
-    self.since, self.before, self.slow_ns = now, self.moved, 0
+  --- The caller's Reader is asked for more: the time until it has
+  --- [`given`] is not the peer's.
+  function ask(self)
+    self.asking = true
   end
 
-  --- The failure of a transfer past a limit at `now`, or nil.
-  function late(self, now: integer): Failure?
+  --- The caller's Reader answered.
+  function given(self)
+    self.asking, self.gave = false, true
+  end
+
+  --- Whether the transfer is within its limits at `now`; nil and why not.
+  function holds(self, now: integer): (true) | (nil, Failure)
+    if self.asking or self.gave then
+      self.since, self.before, self.slow_ns, self.gave = now, self.moved, 0, false
+    end
     local limits = self.limits
     local deadline = limits.deadline
-    if deadline ~= nil and now >= deadline then return Failure.timeout(Meter.TOO_LONG) end
+    if deadline ~= nil and now >= deadline then return nil, Failure.timeout(Meter.TOO_LONG) end
     local window = self.window
-    if window == nil or now - self.since < window then return nil end
+    if window == nil or now - self.since < window then return true end
     local seconds = (now - self.since) / 1e9
     if (self.moved - self.before) / seconds < limits.low_speed_bytes then
       self.slow_ns = self.slow_ns + (now - self.since)
@@ -83,12 +90,12 @@ local class Measure
       self.slow_ns = 0
     end
     self.since, self.before = now, self.moved
-    if self.slow_ns < limits.low_speed_ns then return nil end
-    local _, slow = Meter.too_slow(limits)
-    return slow
+    if self.slow_ns < limits.low_speed_ns then return true end
+    return nil, Failure.timeout(("http: the transfer moved under opts.low_speed_bytes, %d a second, for %g s")
+        :format(limits.low_speed_bytes, limits.low_speed_ns / 1e9))
   end
 
-  --- How long, from `now`, a wait may last before [`late`] has anything
+  --- How long, from `now`, a wait may last before [`holds`] has anything
   --- new to say; nil for ever.
   function patience(self, now: integer): integer?
     local rest: integer? = nil
@@ -105,7 +112,7 @@ end
 function Meter.new(limits: Meter.Limits, now: integer): Meter.Gauge
   local guarded = limits.low_speed_bytes > 0 and limits.low_speed_ns > 0
   local window: integer? = if guarded then math.min(WINDOW_NS, limits.low_speed_ns) else nil end
-  local meter: Measure = { limits = limits, window = window, moved = 0, since = now, before = 0, slow_ns = 0, left = now }
+  local meter: Measure = { limits = limits, window = window, moved = 0, since = now, before = 0, slow_ns = 0, left = now, asking = false, gave = false }
   return meter
 end
 

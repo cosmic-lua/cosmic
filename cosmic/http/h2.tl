@@ -114,7 +114,8 @@ local record H2
     --- other frames the server sends. Time the caller takes to read, or
     --- a Reader `body` to give a chunk, does not count, and nor does
     --- the wait for room to open a stream, which `timeout_ns` bounds. No
-    --- such limit where either is nil or 0.
+    --- such limit where either is nil or 0. A connection's streams
+    --- share it: a body that waits behind another's does not move.
     low_speed_bytes?: integer
     --- See `low_speed_bytes`, in nanoseconds.
     low_speed_ns?: integer
@@ -195,8 +196,6 @@ local record H2
     mut sender?: Poll.Task
     --- What the stream moved, against the request's `low_speed_bytes`.
     meter: Meter.Gauge
-    --- The sender waits for the caller's Reader, not for the server.
-    mut asking: boolean
   end
 
   --- The 24 bytes a client sends first.
@@ -330,8 +329,9 @@ local SMALL_CHUNK <const> = 4096
 --- How many bytes may wait to be written before a body's sender waits
 --- for them to go: the window alone could let a body queue a gigabyte.
 local QUEUED_MOST <const> = 256 * 1024
---- The most one write sends of a queue that holds some of a body, as an
---- HTTP/1.1 body's.
+--- The most one write sends of a queue that holds some of a body, and so
+--- what a connection must take within [`Request.low_speed_ns`] to count
+--- as moving, as for an HTTP/1.1 body.
 local PIECE <const> = 16 * 1024
 --- How many before the reader task stops reading until they go: what it
 --- answers (PING and SETTINGS ACKs, WINDOW_UPDATE, RST_STREAM) would
@@ -424,6 +424,18 @@ end
 --- The client's steps, defined after the classes whose methods call them.
 local record Steps end
 
+--- A piece of a body in the queue.
+local record Load
+  --- The meter of its stream.
+  meter: Meter.Gauge
+  --- How many of the queue's bytes go before it.
+  from: integer
+  --- Its size.
+  bytes: integer
+  --- How much of it `meter` was told went.
+  mut counted: integer
+end
+
 local class Connection
   --- Internal: what the server sends. No caller reads or writes this or
   --- any field below.
@@ -454,12 +466,12 @@ local class Connection
   mut receive_window: integer
   --- Internal: what arrived on the connection and was not yet given back.
   mut unacked: integer
-  --- Internal: frames to write, which the writer task joins in one write.
+  --- Internal: frames to write, which the writer task joins.
   mut queue: mut {string}
   --- Internal: the size of `queue`.
   mut queued: integer
-  --- Internal: the streams whose bodies have bytes in `queue`.
-  mut loaded: mut {integer: H2.Exchange}
+  --- Internal: the pieces of bodies in `queue`, in order.
+  mut loaded: mut {Load}
   --- Internal: wakes the writer task.
   wake_writer: Poll.Notifier
   --- Internal: woken when a window grows, the queue drains, a stream
@@ -712,9 +724,8 @@ function Steps.await(c: Connection, x: H2.Exchange, deadline?: integer): (true) 
   local meter = x.meter
   local now = Clock.monotonic_ns()
   meter:enter(now)
-  if x.asking then meter:excuse(now) end
-  local late = meter:late(now)
-  if late ~= nil then
+  local held, late = meter:holds(now)
+  if not held then
     Steps.reset(c, x, H2.CANCEL, late)
     return nil, late
   end
@@ -934,7 +945,7 @@ local function on_settings(c: Connection, f: H2.Frame): Fault?
     -- TODO: end the connection with SETTINGS_TIMEOUT when the server does
     -- not ACK the client's SETTINGS in time (RFC 9113 6.5.3); a server
     -- that never does is now found only by the PING a quiet read sends,
-    -- where the connection has a read limit, or by `low_speed_bytes`.
+    -- where the connection has a read limit.
     return nil
   end
   if #f.payload % 6 ~= 0 then
@@ -1171,7 +1182,23 @@ local function run_reader(c: Connection)
   end
 end
 
---- The writer task: writes what is queued, in one write each time it
+--- Counts, to the meters of `loaded` from the one numbered `first`, what
+--- the server took of a queue once its first `to` bytes are written;
+--- the first one not whole yet.
+local function credit(loaded: {Load}, first: integer, to: integer): integer
+  local i = first
+  while i <= #loaded do
+    local part = loaded[i]!
+    local gone = math.max(0, math.min(to - part.from, part.bytes))
+    part.meter.moved = part.meter.moved + gone - part.counted
+    part.counted = gone
+    if gone < part.bytes then break end
+    i = i + 1
+  end
+  return i
+end
+
+--- The writer task: writes what is queued, joined, each time it
 --- wakes, until the connection is finished and the queue empty; then
 --- closes the stream.
 local function run_writer(c: Connection)
@@ -1185,16 +1212,14 @@ local function run_writer(c: Connection)
       c.queue, c.queued, c.loaded = {}, 0, {}
       -- With a body in it, a piece at a time, so that one the server takes
       -- slowly is seen to move.
-      local most = if next(loaded) == nil then #data else PIECE end
+      local most = if #loaded == 0 then #data else PIECE end
       local ok, why: (true)?, Failure? = true, nil
-      local at = 1
+      local at, n = 1, 1
       while ok and at <= #data do
         local piece = if #data <= most then data else data:sub(at, at + most - 1) end
         ok, why = c.writer:write(piece)
         if ok then
-          for _, x in pairs(loaded) do
-            x.meter.moved = x.meter.moved + #piece
-          end
+          n = credit(loaded, n, at + #piece - 1)
         end
         at = at + #piece
       end
@@ -1271,9 +1296,9 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
   end
   while true do
     if at > #pending and source ~= nil and not drained then
-      x.asking = true
+      x.meter:ask()
       local chunk, why = source:read()
-      x.asking = false
+      x.meter:given()
       if chunk == nil then
         x.sender = nil
         Steps.reset(c, x, H2.CANCEL, Failure.within(why, "h2: the request's body"))
@@ -1317,9 +1342,9 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       at = at + n
       c.send_window = c.send_window - n
       x.send_window = x.send_window - n
-      c.loaded[x.id] = x
       local last = at > #pending and drained
       Steps.enqueue(c, frame_bytes(H2.DATA, if last then H2.END_STREAM else 0 end, x.id, piece))
+      c.loaded[#c.loaded + 1] = { meter = x.meter, from = c.queued - n, bytes = n, counted = 0 }
       if last then
         x.sent_end = true
         if x.ended then release(c, x) end
@@ -1369,7 +1394,7 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
     id = id, notifier = Poll.notifier(), send_window = c.peer_window, receive_window = c.window, unacked = 0,
     chunks = {}, first = 1, last = 0, small = {}, small_bytes = 0, status = 0, headers = {}, trailers = {}, got_headers = false, ended = false,
     sent_end = no_body, released = false, received = 0, informational = 0, method = request.method,
-    asking = false, meter = Meter.new({ low_speed_bytes = request.low_speed_bytes or 0, low_speed_ns = request.low_speed_ns or 0 },
+    meter = Meter.new({ low_speed_bytes = request.low_speed_bytes or 0, low_speed_ns = request.low_speed_ns or 0 },
       Clock.monotonic_ns()),
   }
   c.streams[id] = x

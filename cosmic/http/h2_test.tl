@@ -790,12 +790,15 @@ local class Stuck is Stream.Writer
   end
 end
 
---- A Writer to `conn` that takes 400 KB a second.
+--- A Writer to `conn` that takes 400 KB a second, and at least
+--- `least_ns` for each write.
 local class Slow is Stream.Writer
   conn: Net.Conn
+  least_ns: integer
 
   function write(self, data: string): (true) | (nil, Failure)
-    assert(Clock.sleep(#data * 2500))
+    local slept, why = Clock.sleep(math.max(#data * 2500, self.least_ns))
+    if not slept then return nil, why end
     return self.conn:write(data)
   end
 
@@ -825,7 +828,7 @@ local function test_a_slow_upload_that_moves_is_no_stall()
       low_speed_bytes = 1000, low_speed_ns = Clock.ms(300) }))
     assert(response.status == 200)
   end, nil, nil, function(conn: Net.Conn): Stream.Writer
-    local slow: Slow = { conn = conn }
+    local slow: Slow = { conn = conn, least_ns = 0 }
     return slow
   end)
 end
@@ -847,7 +850,35 @@ local class Late is Stream.Reader
   end
 end
 
---- The time the caller's Reader takes is no stall of the server's.
+--- A server that takes a body a byte at a time and sends PINGs without
+--- end is slow all the same: what answers them is none of the body.
+local function test_a_starved_upload_is_a_stall_whatever_else_is_written()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn, { { 0x4, 0 } })
+    local _, f = read_request(p)
+    local pings = H2.frame({ type = H2.PING, flags = 0, stream = 0, payload = ("p"):rep(8) }):rep(100)
+    local grown = H2.frame({ type = H2.WINDOW_UPDATE, flags = 0, stream = f.stream, payload = string.pack(">I4", 1) })
+    local drain = Poll.spawn(function()
+      while true do
+        local chunk = conn:read()
+        if chunk == nil or chunk == false then return end
+      end
+    end)
+    while conn:write(grown .. pings) do
+      assert(Clock.sleep(Clock.ms(20)))
+    end
+    drain:cancel()
+  end, function(client: H2.Client)
+    assert(client:ping(LIMIT))
+    local response, why = client:request({ method = "PUT", path = "/", authority = "a", body = ("u"):rep(1000),
+      low_speed_bytes = 1000, low_speed_ns = Clock.ms(300), timeout_ns = Clock.seconds(5) })
+    assert(response == nil and why.message:find("low_speed_bytes", 1, true) ~= nil, tostring(why))
+  end)
+end
+
+--- The time the caller's Reader takes is no stall of the server's, also
+--- where it gives a chunk just before the stream is measured: here the
+--- chunk's write is under way then.
 local function test_a_body_slow_to_come_from_the_caller_is_no_stall()
   exchange(function(conn: Net.Conn)
     local p = handshake(conn)
@@ -856,10 +887,13 @@ local function test_a_body_slow_to_come_from_the_caller_is_no_stall()
     respond(p, f.stream, { { ":status", "200" } }, true)
     next_of(p, H2.GOAWAY)
   end, function(client: H2.Client)
-    local late: Late = { wait_ns = Clock.ms(1500), given = false, skip = nil }
+    local late: Late = { wait_ns = Clock.ms(1400), given = false, skip = nil }
     local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = late,
       low_speed_bytes = 1, low_speed_ns = Clock.ms(500) }))
     assert(response.status == 200)
+  end, nil, nil, function(conn: Net.Conn): Stream.Writer
+    local slow: Slow = { conn = conn, least_ns = Clock.ms(200) }
+    return slow
   end)
 end
 

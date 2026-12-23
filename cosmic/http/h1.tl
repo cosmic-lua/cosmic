@@ -110,8 +110,6 @@ local record Sending
   mut ended: boolean
   --- The exchange is over: what the task meets now is no failure.
   mut over: boolean
-  --- The task waits for the caller's Reader, not for the peer.
-  mut asking: boolean
   --- Why the body failed.
   mut trouble?: Failure
 end
@@ -170,9 +168,8 @@ local class Exchange is Stream.Reader
     local now = Clock.monotonic_ns()
     meter:enter(now)
     while not sending.ended do
-      if sending.asking then meter:excuse(now) end
-      local late = meter:late(now)
-      if late ~= nil then return nil, late end
+      local held, late = meter:holds(now)
+      if not held then return nil, late end
       local text, task = sending.text, sending.task
       local waited, why: (true)?, Failure? = true, nil
       if text ~= nil then
@@ -229,10 +226,8 @@ local class Exchange is Stream.Reader
     local now = Clock.monotonic_ns()
     meter:enter(now)
     while true do
-      local sending = self.sending
-      if sending ~= nil and sending.asking then meter:excuse(now) end
-      local late = meter:late(now)
-      if late ~= nil then return nil, late end
+      local held, late = meter:holds(now)
+      if not held then return nil, late end
       local chunk, why = self:next_bytes(meter:patience(now))
       if chunk ~= nil then
         if chunk ~= false then meter.moved = meter.moved + #chunk end
@@ -422,16 +417,16 @@ local function send_body(conn: Net.Conn, meter: Meter.Gauge, body: string | Stre
     sending.ended = true
     return
   end
-  sending.asking = true
+  meter:ask()
   local whole, trouble = Upload.pour(body, length, function(chunk: string): boolean
     if chunk == "" then return true end
     if length == nil then chunk = ("%x\r\n"):format(#chunk) .. chunk .. "\r\n" end
-    sending.asking = false
+    meter:given()
     local wrote = push(conn, meter, chunk)
-    sending.asking = true
+    meter:ask()
     return wrote
   end)
-  sending.asking = false
+  meter:given()
   if whole == true and length == nil then whole = push(conn, meter, "0\r\n\r\n") end
   if whole ~= nil then
     sending.whole = whole
@@ -582,17 +577,18 @@ function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1
     -- The server may have answered before it closed; that answer says
     -- more than the write's failure. A write cut by a limit does not.
     if unsent.kind == "timeout" then
-      unsent = meter:late(Clock.monotonic_ns()) or Failure.timeout(Meter.TOO_LONG)
+      local _, late = meter:holds(Clock.monotonic_ns())
+      unsent = late or Failure.timeout(Meter.TOO_LONG)
     end
     if unsent.kind == "timeout" or unsent.kind == "cancelled" then
       return nil, e:fail(unsent), false
     end
     if body ~= nil and body ~= "" then
-      e.sending = { text = nil, at = 1, whole = false, ended = true, over = false, asking = false }
+      e.sending = { text = nil, at = 1, whole = false, ended = true, over = false }
     end
   elseif body ~= nil and first == nil then
     local by_turns: string? = if body is string and not tasked then body else nil end
-    local sending: Sending = { text = by_turns, at = 1, whole = false, ended = false, over = false, asking = false }
+    local sending: Sending = { text = by_turns, at = 1, whole = false, ended = false, over = false }
     e.sending = sending
     if request.body_first then
       send_body(conn, meter, body, request.length, sending)
