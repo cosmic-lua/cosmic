@@ -727,6 +727,14 @@ local function test_a_failed_summary_is_asked_for_again_where_the_next_request_d
   assert(#sent == 4 and has(messages_sent(sent, 3), "replaced by your summary"))
 end
 
+local function test_a_reply_takes_no_more_than_what_the_provider_counted_leaves()
+  local s, sent = session_on({ streamed_text("first answer", 61000), streamed_text("cut", 900, "length"),
+    streamed_text("second answer", 61100) }, 64000)
+  assert(s:prompt("first question") and s:prompt("second question"))
+  local most = Json.integer_of(sent[3]!["max_tokens"])!
+  assert(#sent == 3 and most > 2900 and most < 3000, tostring(most))
+end
+
 local function test_a_request_that_fails_after_a_summary_spent_the_budget_ends_the_turn()
   local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900), "400 {}" },
     64000)

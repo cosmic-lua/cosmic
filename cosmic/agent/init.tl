@@ -952,6 +952,8 @@ end
 --- The least a reply may be: with less room by the count here, which is more than most text is, the provider says
 --- whether the request fits.
 local LEAST_TOKENS <const> = 4000
+--- The least a reply may be where the provider counted the last request, so most of what the next one reads is known.
+local LEAST_COUNTED <const> = 1000
 --- The least a summary may be.
 local LEAST_SUMMARY <const> = 1000
 
@@ -961,7 +963,8 @@ local LEAST_SUMMARY <const> = 1000
 local function reply_tokens(s: Agent.Session, most: integer, reads: integer): integer
   local context = s.context
   if context == nil then return most end
-  local least = if most == SUMMARY_TOKENS then LEAST_SUMMARY else LEAST_TOKENS end
+  local least = if most == SUMMARY_TOKENS then LEAST_SUMMARY elseif s.read ~= nil then LEAST_COUNTED
+    else LEAST_TOKENS end
   return math.min(most, context // 4, math.max(context - reads, least))
 end
 
