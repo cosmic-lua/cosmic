@@ -112,6 +112,7 @@ end
 function Naming.report(ctx: Ctx, code: Code, node: Ast.Node, msg: string, fix: string, shown?: {string},
                        other?: Scopes.Place, rewrite?: Codes.Rewrite)
   if ctx.quiet > 0 then
+    ctx.muted = ctx.muted + 1
     return
   end
   local b = base_of(node)

@@ -28,12 +28,12 @@
 ---   what it fails still says who is at fault; where it passes, its pull
 ---   requests are suspects no more;
 --- - one whose run is going is left to it, but where two of its jobs failed the
----   same test: then the change at fault is looked for at once, as below, and
+---   same test, or the compiler refused a file in one: then the change at fault is looked for at once, as below, and
 ---   the run is cancelled. A step sees that when it next runs, which any
 ---   run of ci that ends starts, as a pull request's;
 --- - one whose run failed for the first time has its failed jobs run again,
----   but for one that most likely fails again. A file the compiler refused has the train
----   taken apart at once, since the same tree is refused again, and main, which
+---   but for one that most likely fails again. A file the compiler refused has the change at fault
+---   looked for at once, since the same tree is refused again, and main, which
 ---   passed, holds none. A break that keeps the boot's own code from loading says
 ---   no such thing, and is run again. Where tests alone failed, and
 ---   each of them in two jobs, the first failure counts as the second;
@@ -41,12 +41,12 @@
 ---   moved), unless one of its pull requests was closed or made a draft since, or its
 ---   branch no longer holds the tested commit: then the train is dropped, and built again.
 ---   A push on top of that commit stops nothing: what was tested lands;
---- - one of several that failed twice in a native suite's tests has the change at
----   fault looked for: main and each of its commits run those tests, all at once
+--- - one of several that failed twice in a native suite's tests, or does not build, has the change at
+---   fault looked for: main and each of its commits run those tests, or only build, all at once
 ---   (ci/find.tl). A change they fail with, and passed before, is put off, with
 ---   a comment that says what failed, and the others board the next train.
 ---   Where that names none, a first failure has its jobs run again;
---- - one that this did not settle, that does not build, or whose push started no
+--- - one that this did not settle, or whose push started no
 ---   run, is taken apart. Its pull requests become suspects, and the next trains hold a half
 ---   of the suspects each, until the one that fails is alone in a train. That one
 ---   is put off, with a comment that says what failed. Where one was pushed to
@@ -578,6 +578,9 @@ local function close_landed(c: Train.Context, pulls: {PullItem}): {PullItem}
     if commit == nil and #all > 0 and repo ~= nil and repo.full_name == c.repository and pull.locked ~= true then
       -- Where git cannot tell, the next step does.
       boards = c.git({ "fetch", "--no-tags", "origin", pull.head.sha }).ok
+      if not boards then
+        print("::warning::train: the branch of #" .. tostring(pull.number) .. " was not fetched")
+      end
       for _, member in ipairs(all) do
         if boards and older == nil and c.git({ "merge-base", "--is-ancestor", member.head, pull.head.sha }).ok then
           older = member
@@ -1492,7 +1495,7 @@ local record Search
 end
 
 --- Looks for the change of the train `name` at `sha` whose run `failed`: asks for a run of find.yml, waits for it,
---- then reads it. Where `early`, as its run goes on, only a test that two jobs failed is worth asking about.
+--- then reads it. Where `early`, as its run goes on, only a test that two jobs failed, or a tree that one was refused, is worth asking about.
 local function searched(c: Train.Context, name: string, sha: string, members: {Member}, failed: PrereleaseSweep.Failed,
                         early: boolean): Search
   local none: Search = { waiting = "" }
@@ -1536,6 +1539,7 @@ local function left_out(c: Train.Context, name: string, members: {Member}, pulls
   local who = table.concat(found.culprits, ", ")
   local lines: mut {string} = {}
   for _, line in ipairs(lines_of(failed)) do
+    if #found.tests == 0 then lines[#lines + 1] = line end
     for _, test in ipairs(found.tests) do
       if line:find("  " .. test .. ":", 1, true) ~= nil then lines[#lines + 1] = line end
     end
@@ -1549,14 +1553,16 @@ local function left_out(c: Train.Context, name: string, members: {Member}, pulls
         elseif pull.head.sha ~= member.head then
           tell_each(c, { pull.number }, "Off " .. linked(c, name) .. ", which failed with an older push of this change.")
         elseif standing(c, pull.number, pull.head.sha).state ~= "off" then
-          put_off(c, pull, "This change failed the train " .. linked(c, name) .. ": these tests pass on the commit " ..
-              "before it, and one or more fail with it: " .. run_url(c, run) .. quoted(table.concat(lines, "\n")))
+          put_off(c, pull, "This change failed the train " .. linked(c, name) .. (if #found.tests == 0
+            then ": the commit before it builds, and with it the tree does not: "
+            else ": these tests pass on the commit before it, and one or more fail with it: " end) .. run_url(c, run) ..
+              (if #found.tests == 0 then ". The train's jobs said:" else "" end) .. quoted(table.concat(lines, "\n")))
         end
       end
     end
   end
   tell_each(c, others, "Off " .. linked(c, name) .. ", which failed on " .. who .. ". The next train is built without it.")
-  return "put off, since the tests fail from it on: " .. who
+  return (if #found.tests == 0 then "put off, since the tree does not build from it on: " else "put off, since the tests fail from it on: " end) .. who
 end
 
 --- What a step made of a train.
@@ -1640,6 +1646,15 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   local failed = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
   -- Every job stopped before its tests, so none of them asks for a wide share.
   if failed.unbuilt then
+    if #members > 1 and held ~= "suspect" then
+      local search = searched(c, name, sha, members, failed, false)
+      if search.waiting ~= "" then return { over = false, said = search.waiting } end
+      local found, by = search.found, search.run
+      if found ~= nil and by ~= nil and #found.culprits > 0 then
+        return { over = true, said = name .. " does not build: " .. left_out(c, name, members, pulls, failed, found, by) }
+      end
+      if past and held == "" then return rebuilt() end
+    end
     return { over = true, said = name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, "", aboard) }
   end
   -- One cancelled for its search waits for that first.

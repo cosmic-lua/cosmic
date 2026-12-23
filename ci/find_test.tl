@@ -8,17 +8,22 @@ local PrereleaseSweep = require("ci.prerelease_sweep")
 local C <const> = "test: FAIL  a.b_test test_c: a.b_test:3: no"
 local D <const> = "test: FAIL  a.d_test test_e: no"
 
+--- What a job says that the compiler refused.
+local REFUSED <const> = "error: the compiler refuses the tree, so this job ends before its tests"
+
 --- A run whose failed jobs say `said`, by name, and whose jobs `passed` passed.
 local function run_of(said: {string:{string}}, passed: {string}): PrereleaseSweep.Failed
   local jobs: mut {PrereleaseSweep.FailedJob} = {}
+  local unbuilt = false
   for name, lines in pairs(said) do
-    jobs[#jobs + 1] = { name = name, said = lines }
+    jobs[#jobs + 1] = { name = name, said = lines, unbuilt = lines[1] == REFUSED }
+    unbuilt = unbuilt or lines[1] == REFUSED
   end
   local ok: mut {string:boolean} = {}
   for _, name in ipairs(passed) do
     ok[name] = true
   end
-  return { messages = {}, bare = false, unbuilt = false, jobs = jobs, passed = ok }
+  return { messages = {}, bare = false, unbuilt = unbuilt, jobs = jobs, passed = ok }
 end
 
 --- Main and the changes #1 to #3.
@@ -67,6 +72,32 @@ local function test_the_question_goes_by_the_commits_message()
   -- A test's name is a word of a command, so nothing else passes for one.
   for _, bad in ipairs({ "Fix\n", (message:gsub("a%.b_test", "$(x)"):gsub("a%.d_test", "a;d_test")), (message:gsub("At: [^\n]*\n", "")) }) do
     assert(choose(bad) == 1, bad)
+  end
+end
+
+--- A train the compiler refused in one job, whose others go on, asks at once which commit does not build, and runs no test.
+local function test_a_tree_that_does_not_build_is_asked_about()
+  local asked = assert(Find.asked(run_of({ ["linux-x86_64-checked-1of4"] = { REFUSED }, ["linux-x86_64"] = { C } }, {}), points(), true))
+  assert(asked.leg == "linux-x86_64" and #asked.tests == 0)
+  local message = Find.message("train/run-5-1", asked)
+  assert(#assert(Find.named(message)).points == 4, message)
+  assert(Find.named((message:gsub("Test: [^\n]*\n", ""))) == nil and Find.named((message:gsub("Test: ", "Test: a.b_test test_c\nTest: "))) == nil)
+  local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
+  assert(Find.choose(fake.host, function(_argv: {string}, _seconds: integer): ChangedPaths.Ran
+    return { ok = true, output = message }
+  end) == 0 and fake.outputs[2] == "tests=")
+  local no: {string} = { REFUSED }
+  local cases: {{said: {string:{string}}, passed: {string}, culprits: string, main?: boolean}} = {
+    { said = { ["2 #2"] = no, ["3 #3"] = no }, passed = { "0 main", "1 #1" }, culprits = "#2" },
+    -- A later change repaired it, or a job lost its runner, or failed otherwise: nobody can tell.
+    { said = { ["2 #2"] = no }, passed = { "0 main", "1 #1", "3 #3" }, culprits = "" },
+    { said = { ["1 #1"] = {}, ["2 #2"] = no, ["3 #3"] = no }, passed = { "0 main" }, culprits = "" },
+    { said = { ["2 #2"] = { C }, ["3 #3"] = { C } }, passed = { "0 main", "1 #1" }, culprits = "" },
+    { said = { ["0 main"] = no, ["1 #1"] = no, ["2 #2"] = no, ["3 #3"] = no }, passed = {}, culprits = "", main = true },
+  }
+  for i, case in ipairs(cases) do
+    local found = Find.read(asked, run_of(case.said, case.passed))
+    assert(table.concat(found.culprits, " ") == case.culprits and #found.tests == 0 and found.main == (case.main == true), "case " .. tostring(i))
   end
 end
 

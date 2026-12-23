@@ -174,22 +174,20 @@ local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: strin
       inner = S .. ".build.optional(" .. own .. ", " .. inner .. ")"
       node = optional_node(node)
     end
-    local step = ("%s.build.step(sh_path, %q)"):format(S, field.name)
     checks[#checks + 1] = ("local sh_c%d = %s "):format(k, inner)
-    reads[#reads + 1] = ("local sh_v%d, sh_e%d = sh_c%d.check(%s.build.get(sh_t, %q), %s) %s"):format(
-      k, k, k, S, field.name, step,
-      if nilable or ((field.type.tag == "union") and field.type.nilable) then ("if sh_e%d ~= \"\" then return nil, sh_e%d end"):format(k, k) else
-        ("if sh_v%d == nil then return nil, %s.build.failed(sh_e%d, %s) end"):format(k, S, k, step) end)
+    reads[#reads + 1] = ("local sh_f%d, sh_v%d = sh_c%d.check(%s.build.get(sh_t, %q)) " ..
+      "if not sh_f%d then return false, %s.build.under(sh_v%d, %q) end"):format(
+        k, k, k, S, field.name, k, S, k, field.name)
     names[#names + 1] = ("%q"):format(field.name)
     built[#built + 1] = ("[%q] = sh_v%d"):format(field.name, k)
     nodes[#nodes + 1] = ("[%q] = %s"):format(field.name, node)
   end
   g.holding[decl] = nil
   g.mode = outer
-  local check = ("(function(%s: %s.Mode): %s.Spec<%s> %sreturn { check = function(sh_value: any, sh_path: string): %s?, string " ..
-    "local sh_t, sh_why = %s.build.object(sh_value, sh_path, { %s }, %s) if sh_t == nil then return nil, sh_why end %s " ..
-    "return { %s }, \"\" end } end)"):format(own, S, S, spelled, table.concat(checks), spelled, S,
-      table.concat(names, ", "), own, table.concat(reads, " "), table.concat(built, ", "))
+  local check = ("(function(%s: %s.Mode): %s.Spec<%s> %sreturn { check = function(sh_value: any): (true, %s) | (false, %s.Miss) " ..
+    "local sh_f, sh_t = %s.build.object(sh_value, { %s }, %s) if not sh_f then return false, sh_t end %s " ..
+    "local sh_r: %s = { %s } return true, sh_r end } end)"):format(own, S, S, spelled, table.concat(checks), spelled, S, S,
+      table.concat(names, ", "), own, table.concat(reads, " "), spelled, table.concat(built, ", "))
   return { spec = check, node = ('{ kind = "record", optional = false, fields = { %s } }'):format(table.concat(nodes, ", ")) }, ""
 end
 
@@ -247,11 +245,11 @@ gen_spec = function(g: Gen, t: Type, path: string): Written?, string
       local arms: mut {string} = {}
       local listed: mut {string} = {}
       for _, value in ipairs(values) do
-        arms[#arms + 1] = ('if sh_v == %q then return %q, "" end'):format(value, value)
+        arms[#arms + 1] = ('if sh_v == %q then return true, %q end'):format(value, value)
         listed[#listed + 1] = ("%q"):format(value)
       end
-      return { spec = ("(function(): %s.Spec<%s> return { check = function(sh_v: any, sh_p: string): %s?, string %s " ..
-        "return nil, %s.build.not_one_of(sh_p, sh_v, %s) end } end)()"):format(S, spelled, spelled, table.concat(arms, " "),
+      return { spec = ("(function(): %s.Spec<%s> return { check = function(sh_v: any): (true, %s) | (false, %s.Miss) %s " ..
+        "return false, %s.build.not_one_of(sh_v, %s) end } end)()"):format(S, spelled, spelled, S, table.concat(arms, " "),
           S, table.concat(listed, ", ")),
         node = ('{ kind = "one_of", optional = false, values = { %s } }'):format(table.concat(listed, ", ")) }, ""
     elseif decl.kind == "record" then
@@ -316,13 +314,15 @@ function Unions.gen(g: Gen, t: Types.Union, path: string): Written?, string
     local written, why = gen_spec(g, r, path)
     if written == nil then return nil, why end
     checks[#checks + 1] = ("local sh_c%d = %s "):format(k, written.spec)
-    arms[#arms + 1] = ("if sh_i == %d then return sh_c%d.check(sh_v, sh_p) end "):format(i, k)
+    -- The last arm needs no test: `arm` names one of them.
+    local told = if i < #records then ("if sh_i == %d then return sh_c%d.check(sh_v) end "):format(i, k) else ("return sh_c%d.check(sh_v) "):format(k) end
+    arms[#arms + 1] = told
     nodes[#nodes + 1] = written.node
     names[#names + 1] = ("%q"):format(by[i])
   end
-  local spec = ("(function(): %s.Spec<%s> %sreturn { check = function(sh_v: any, sh_p: string): ((%s)?, string) " ..
-    "local sh_i, sh_why = %s.build.arm(sh_v, sh_p, { %s }) %sreturn nil, sh_why end } end)()"):format(S, whole,
-      table.concat(checks), whole, S, table.concat(names, ", "), table.concat(arms))
+  local spec = ("(function(): %s.Spec<%s> %sreturn { check = function(sh_v: any): (true, %s) | (false, %s.Miss) " ..
+    "local sh_f, sh_i = %s.build.arm(sh_v, { %s }) if not sh_f then return false, sh_i end %send } end)()"):format(S, whole,
+      table.concat(checks), whole, S, S, table.concat(names, ", "), table.concat(arms))
   return { spec = spec, node = ('{ kind = "union", optional = false, arms = { %s }, by = { %s } }'):format(
     table.concat(nodes, ", "), table.concat(names, ", ")) }, ""
 end

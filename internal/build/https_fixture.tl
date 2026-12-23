@@ -16,12 +16,13 @@ end
 --- @param opts how the server takes a handshake, as [`Tls.certs`] does
 function https_fixture.serving(handle: function(Server.Request): Server.Reply, body: function(origin: string),
                                opts?: Tls.CertsOptions)
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     tls = Tls.certs(Tls.static({ TlsFixture.pair("b") }), opts),
     handle = handle,
   }, function(address: Net.Address)
     body("https://127.0.0.1:" .. tostring(assert(address.port)))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 return https_fixture

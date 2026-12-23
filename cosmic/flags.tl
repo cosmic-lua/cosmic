@@ -472,9 +472,10 @@ end
 
 --- [`Flags.parse`], for it and for [`Flags.dispatch`], whose commands take
 --- options no spec names ("--help"): `also` holds those, for a refusal to
---- name beside the spec's when a mistyped option is near one.
+--- name beside the spec's when a mistyped option is near one, and `listed`
+--- is what the refusal of an option that none is near ends with.
 local function read(argv: {string}, from: integer, spec: {string:boolean | Flags.Option},
-                    also: {string}): Flags.Parsed?, string
+                    also: {string}, listed?: string): Flags.Parsed?, string
   local function nameable(name: string): boolean
     return name:sub(1, 1) == "-" and name ~= "-" and name ~= "--" and name:find("=", 2, true) == nil
   end
@@ -529,6 +530,10 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
   end
   for _, name in ipairs(also) do
     known[#known + 1] = name
+  end
+  local function unknown(word: string, shown: string): string
+    local meant = Flags.meant(word, known)
+    return "no such option: " .. shown .. (if meant ~= "" then meant else listed or "" end)
   end
   -- Whether the spec names an option that begins with a digit ("-1"), which then is what such a word is.
   local digits = false
@@ -596,7 +601,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
       local name = named[typed] or typed
       local entry = spec[name]
       if entry == nil then
-        return nil, "no such option: " .. name .. Flags.meant(name, known)
+        return nil, unknown(name, name)
       elseif entry is Flags.Option and entry.moved ~= nil then
         return nil, "no such option: " .. typed .. "; " .. entry.moved
       elseif takes_value(entry) then
@@ -610,7 +615,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
         flag(name)
       end
     elseif named[word:sub(1, 2)] == nil then
-      return nil, "no such option: " .. word .. Flags.meant(word, known)
+      return nil, unknown(word, word)
     else
       local at = 2
       while at <= #word do
@@ -621,9 +626,9 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
         if letter == "=" then
           return nil, "-" .. word:sub(at - 1, at - 1) .. " takes no value"
         elseif not letter:match("^%w$") then
-          return nil, "no such option: " .. word .. Flags.meant(word, known)
+          return nil, unknown(word, word)
         elseif entry == nil then
-          return nil, "no such option: " .. typed .. " in " .. word .. Flags.meant(word, known)
+          return nil, unknown(word, typed .. " in " .. word)
         elseif entry is Flags.Option and entry.moved ~= nil then
           return nil, "no such option: " .. typed .. "; " .. entry.moved
         elseif takes_value(entry) then
@@ -1433,6 +1438,20 @@ local function documentation(program: string, commands: {string:Flags.Command},
   return view, ""
 end
 
+--- Whether the usage line `usage` leaves out an option of `spec`, one that is gone aside.
+local function unshown(spec: {string:boolean | Flags.Option}, usage: string): boolean
+  local named: mut {string:boolean} = {}
+  for word in usage:gmatch("%-[%w-]+") do
+    named[word] = true
+  end
+  for name, entry in pairs(spec) do
+    if named[name] ~= true and not (entry is Flags.Option and entry.moved ~= nil) then
+      return true
+    end
+  end
+  return false
+end
+
 --- The help of the command `name`: what [`Flags.help`] writes of it, then the doc comment of its field of the
 --- pages record, where `documented` names one and the field has a comment.
 local function command_help(program: string, name: string, commands: {string:Flags.Command},
@@ -1546,7 +1565,9 @@ end
 --- command's spec refuses, or a command with no `run`. For a line the
 --- spec refuses, `why` holds the command's name, the refusal and its usage
 --- line -- "build: --jobs is required; usage: prog build [options] <file>"
---- -- so a program that prints `why` shows how to type the line. Only the
+--- -- so a program that prints `why` shows how to type the line. An option
+--- it does not know and has none near, where the usage line says
+--- `[options]`, is refused with the help that lists them. Only the
 --- first line of a multi-line `usage` is shown. Empty
 --- `commands` raises, as does a command whose `see` names itself or no
 --- command of `commands` ("help" is one, held or not) or topic of
@@ -1863,9 +1884,15 @@ function Flags.dispatch(argv: {string}, from: integer,
     end
     return { code = 0, help = help }, ""
   end
-  local parsed, why = read(own, first, spec, { "--help" })
+  local usage_line = Flags.usage(command, called(program, name, command))
+  -- A program's own `help` command says what it likes of a command typed by no word.
+  local helped = command.typed ~= "" or commands["help"] == nil
+  -- `--help` after the program's name asks about the program, so a command typed by no word is asked about by name.
+  local asks = if command.typed == "" then program .. " help " .. name else called(program, name, command) .. " --help" end
+  local listed = if spec["--help"] == nil and helped and unshown(spec, usage_line) then
+    "; `" .. asks .. "` lists the options" else "" end
+  local parsed, why = read(own, first, spec, { "--help" }, listed)
   if parsed == nil then
-    local usage_line = Flags.usage(command, called(program, name, command))
     -- A command typed by no word is not named in its refusal: the line never said it.
     local label = if command.typed == "" then "" else name .. ": " end
     return nil, label .. why .. "; " .. usage_line
@@ -2045,7 +2072,7 @@ end
 --- "-". False and why, naming the file, when the bytes did not all go.
 --- @param path string The file, or "-"
 --- @param data string The bytes
---- @param mode integer | nil A new file's mode, as [`Fs.write_output`] takes it
+--- @param mode integer | nil The file's mode, as [`Fs.write_output`] takes it: nil keeps a replaced file's, less the umask
 --- @return boolean Whether they all went
 --- @return string Why not, or "" when they did
 function Flags.write(path: string, data: string, mode?: integer): boolean, string

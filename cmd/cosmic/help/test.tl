@@ -102,7 +102,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "build the tree and run its tests",
-  usage = "[selector...]",
+  usage = "[options] [selector...]",
   examples = {
     { line = "", about = "run every test of the tree" },
     { line = "tally_test.tl", about = "run one file's tests" },
@@ -158,9 +158,9 @@ local command: Flags.Command = {
     ["--census"] = { about = "say the digests every key of the run holds, and where none " ..
         "stood on the shared cache, how many rows it holds, even in a checkout " ..
         "that ran before" },
-    ["--check-types"] = { about = "compile the tree with a run-time check of each declared " ..
-        "parameter, return value and record field write against its type's kind, run every " ..
-        "test, and report the values that fail one; a parameter declared under cosmic/ also " ..
+    ["--check-types"] = { about = "compile the tree, or the modules the selected tests may load, with a run-time check of " ..
+        "each declared parameter, return value and record field write against its type's kind, run the " ..
+        "tests, and report the values that fail one; a parameter declared under cosmic/ also " ..
         "fails the test that passes it (COSMIC_TEST_CHECK_TYPES=1)" },
     ["--mutate"] = { value = "file", about = "for each refusal of this Teal file (an `if` or `elseif` whose body is one " ..
         "`return nil, ...`, `return false`, `error(...)` or return of a call named for a refusal), turn its " ..

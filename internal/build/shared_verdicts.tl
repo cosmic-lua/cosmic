@@ -66,10 +66,8 @@ local record shared_verdicts
   record Kept
     key: string
     test: string
-    hits: string
-    --- `hits` as [`settle`] keeps them ([`shared_verdicts.packed_line`] a line), in parts to join, where the runner
-    --- packed them as it spelled them, once a line a run; nil, and `settle` packs `hits` itself.
-    packed?: {string}
+    --- Its hits, each module's line as [`shared_verdicts.packed_line`] packs it, in parts to join.
+    packed: {string}
     elapsed_ns: integer
   end
 
@@ -215,30 +213,17 @@ end
 
 local schema <const> = cache_formats.verdicts
 
---- Hits as [`internal.build.test_hits`]'s `take_hits` writes them -- a line per module, its path and the text its lines are
+--- Hits as [`internal.build.test_hits`]'s `take` writes them -- a line per module, its path and the text its lines are
 --- numbered in, a tab, then the lines it hit, ascending and comma-separated, a run of adjacent lines as its first, a
 --- `+` and how many follow -- packed with each line or run's first as its distance from the last line before it, the
 --- runs kept: what [`internal.build.test_hits`]'s `fold_row` reads where lines are distances. Most hits are runs of lines, so the
 --- distances are small and few. What comes before the tab is carried as it is. Only a binary of this module's code
 --- reads a row it packs: every verdict's key holds that code ([`internal.build.test_key`]'s `key_code`), so one that spelled
 --- every line apart reaches none of these rows. This packs one line, a module's: the runner packs each as it spells
---- it ([`internal.build.test_hits`]'s `take_hits`), once a run, so it is the core's ([`internal.cosmic.text`]'s `packed`): the
+--- it ([`internal.build.test_hits`]'s `take`), once a run, so it is the core's ([`internal.cosmic.text`]'s `packed`): the
 --- runner is serial, and a pattern rewrite of every row was 4.9 s of a full run's runner (0.7 s in C).
 function shared_verdicts.packed_line(whole: string): string
   return packed_text(whole)
-end
-
---- `hits` packed a line at a time. `known` holds each line already packed, by the whole of its text, path and
---- all, and is added to: the tests of a run hit the same lines of most modules, so a line is packed once a run.
-local function packed(hits: string, known: mut {string:string}): string
-  return (hits:gsub("[^\n]*\n", function(whole: string): string
-    local done = known[whole]
-    if done == nil then
-      done = shared_verdicts.packed_line(whole)
-      known[whole] = done
-    end
-    return done
-  end))
 end
 
 --- Whether `db`'s table of this format has its `parts` column, which a
@@ -520,9 +505,8 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
         if not ok then return false, tostring(trouble) end
       end
     end
-    local known: mut {string:string} = {}
     for _, kept in ipairs(owed.kept) do
-      local deflated, deflate_trouble = deflate(if kept.packed ~= nil then table.concat(kept.packed) else packed(kept.hits, known) end)
+      local deflated, deflate_trouble = deflate(table.concat(kept.packed))
       if deflated == nil then return false, deflate_trouble end
       local ok, trouble = db:run(
         "INSERT OR REPLACE INTO " .. declared .. " (key, test, hits, elapsed_ns, used_ns, " ..

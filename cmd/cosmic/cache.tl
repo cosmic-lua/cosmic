@@ -113,7 +113,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     local known = if command == "list" then { "clean" } else cache_places.names() end
     for _, word in ipairs(words) do
       if command == "list" then
-        return refuser("no such command: " .. word .. (if #Flags.nearest(word, known) > 0 then "; did you mean clean?" else "" end))
+        return refuser("no such command: " .. word .. Flags.meant(word, known))
       end
       if word == "agent" then
         return refuse("`cosmic agent policy clear-home` empties the agent's home")
@@ -123,7 +123,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
         found = found or name == word
       end
       if not found then
-        return refuse("no such cache: " .. word .. "; it takes " .. table.concat(known, ", "))
+        return refuse("no such cache: " .. word .. Flags.meant(word, known) .. "; it takes " .. table.concat(known, ", "))
       end
     end
     local root, trouble = project(complain)

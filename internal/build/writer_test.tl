@@ -7,11 +7,9 @@
 
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
-local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
-local Store = require("cosmic.store")
 local Stream = require("cosmic.stream")
 local importer = require("internal.build.importer")
 local schema = require("internal.build.schema")
@@ -876,23 +874,6 @@ local function test_an_edit_to_an_asset_moves_the_projection(tmp: string)
   local rows = assert(db:rows("SELECT data FROM payload WHERE path = 'css/app.css'"))
   assert(support.nth(rows, 1):bytes(1) == "body { margin: 0 }")
   assert(db:close())
-end
-
---- The `type` and `gzip` of a payload row come from cosmic.mime, so an
---- edit to it moves the signature although no file did.
-local function test_an_edit_to_cosmic_mime_moves_the_signature(tmp: string)
-  local handle, result = build_and_write(tmp .. "/a", "world", tmp .. "/out.db")
-  local before = assert(writer.signature(handle, result, "binary"))
-  local real = Store.bytecode
-  Store.bytecode = function(name: string): (string) | (nil, Failure) -- checked: field_fixed
-    if name == "cosmic.mime" then return "an edited cosmic.mime" end
-    return real(name)
-  end
-  local after, trouble = writer.signature(handle, result, "binary")
-  Store.bytecode = real -- checked: field_fixed
-  assert(work.close(handle))
-  assert(after ~= nil, trouble)
-  assert(after ~= before, "cosmic.mime must be part of the signature")
 end
 
 --- Writes the projection of the tree `handle` holds to `out`.

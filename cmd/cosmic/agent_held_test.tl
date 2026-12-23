@@ -116,7 +116,7 @@ local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_
           "assert(Fs.mkdirs(\"build/x/.git/hooks\"))\nprint(\"made\")\n" } } }, stop_reason = "tool_use" },
     agent_fixture.text_reply("done") }
   local ran: Ran? = nil
-  local _served = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
     local body = assert(Stream.read_all(req.body))
     bodies[#bodies + 1] = body
     local planted = assert(Fs.status(work .. "/new/.git")).exists
@@ -129,6 +129,7 @@ local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_
     ran = agent(tmp, { "ask", "--uncap", "build", "hi" }, { ANTHROPIC_API_KEY = "k",
       ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
     Test.skip(result.err)
@@ -235,7 +236,7 @@ local function test_a_held_rpc_reads_long_lines_and_is_handed_its_key_by_a_descr
     long[#long + 1] = whole
   end
   local ran: Ran? = nil
-  local _served = assert(Server.serving({ limits = { body_bytes = 4 * 1024 * 1024 },
+  local troubles = assert(Server.serving({ limits = { body_bytes = 4 * 1024 * 1024 },
     handle = function(req: Server.Request): Server.Reply
       local body = assert(Stream.read_all(req.body))
       bodies[#bodies + 1] = body
@@ -247,6 +248,7 @@ local function test_a_held_rpc_reads_long_lines_and_is_handed_its_key_by_a_descr
           tostring(address.port) }, '{"type":"prompt","text":"' .. long[1]! .. '"}\n{"type":"prompt","text":"' ..
           long[2]! .. '"}')
     end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
     Test.skip(result.err)
@@ -261,7 +263,7 @@ end
 local function test_an_abort_behind_a_long_command_stops_the_turn(tmp: string)
   local bodies = 0
   local ran: Ran? = nil
-  local _served = assert(Server.serving({ limits = { body_bytes = 16 * 1024 * 1024 },
+  local troubles = assert(Server.serving({ limits = { body_bytes = 16 * 1024 * 1024 },
     handle = function(req: Server.Request): Server.Reply
       local body = assert(Stream.read_all(req.body))
       bodies = bodies + 1
@@ -275,6 +277,7 @@ local function test_an_abort_behind_a_long_command_stops_the_turn(tmp: string)
           tostring(address.port) }, '{"type":"prompt","text":"go"}\n{"type":"follow_up","text":"' ..
           ("x"):rep(12 * 1024 * 1024) .. '"}\n{"type":"abort"}\n')
     end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
     Test.skip(result.err)
@@ -323,7 +326,7 @@ end
 --- while `go` ran with its address.
 local function api_of(calls: integer, code: string, go: function(address: Net.Address)): integer
   local bodies = 0
-  local _served = assert(Server.serving({ limits = { body_bytes = 32 * 1024 * 1024 },
+  local troubles = assert(Server.serving({ limits = { body_bytes = 32 * 1024 * 1024 },
     handle = function(req: Server.Request): Server.Reply
       local _ = assert(Stream.read_all(req.body))
       bodies = bodies + 1
@@ -332,6 +335,7 @@ local function api_of(calls: integer, code: string, go: function(address: Net.Ad
       return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = agent_fixture.streamed(
         assert(Json.encode(if bodies <= calls then call else agent_fixture.text_reply("ok") end))) }
     end }, go))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   return bodies
 end
 
@@ -389,7 +393,7 @@ end
 local function asked(tmp: string, args: {string}, reply?: function(body: string): string): (Ran, {string})
   local bodies: mut {string} = {}
   local ran: Ran? = nil
-  local _served = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
     local body = assert(Stream.read_all(req.body))
     bodies[#bodies + 1] = body
     local said = if reply ~= nil then reply(body) else assert(Json.encode(agent_fixture.text_reply("done"))) end
@@ -398,6 +402,7 @@ local function asked(tmp: string, args: {string}, reply?: function(body: string)
     ran = agent(tmp, args, { ANTHROPIC_API_KEY = "k",
       ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
     Test.skip(result.err)

@@ -585,10 +585,19 @@ end
 function test_key.declaration_modules(db: Sqlite.Handle): {string:{string}}?, string
   local rows, trouble = db:rows("SELECT path, CAST(inflate(source) AS TEXT) FROM decls")
   if rows == nil then return nil, tostring(trouble) end
-  local requires: mut {string:{string}} = {}
+  local sources: mut {string:string} = {}
   for _, row in ipairs(rows) do
+    sources[row:text(1)] = row:text(2)
+  end
+  return test_key.modules_of_declarations(sources), ""
+end
+
+--- [`test_key.declaration_modules`], of the declarations whose text `sources` holds by import path.
+function test_key.modules_of_declarations(sources: {string:string}): {string:{string}}
+  local requires: mut {string:{string}} = {}
+  for name, source in pairs(sources) do
     -- A comment that spells a require names no module the declaration needs.
-    requires[row:text(1)] = closure_store.required_by((row:text(2):gsub("%-%-[^\n]*", "")))
+    requires[name] = closure_store.required_by((source:gsub("%-%-[^\n]*", "")))
   end
   local out: mut {string:{string}} = {}
   for name in pairs(requires) do
@@ -614,7 +623,7 @@ function test_key.declaration_modules(db: Sqlite.Handle): {string:{string}}?, st
       out[name] = modules
     end
   end
-  return out, ""
+  return out
 end
 
 --- What a closure follows of the projection beyond its modules' requires.
@@ -1450,6 +1459,15 @@ local function observed_lookup(rec: Recording, m: Module, id: string, may_stand:
   return out
 end
 
+--- Forgets what the tests of `rest_keys` read when each last passed, in this checkout's `records`.
+function test_key.forget_reads(records: Sqlite.Handle, rest_keys: {string}): boolean, string
+  for _, rest_key in ipairs(rest_keys) do
+    local ok, trouble = records:run("DELETE FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
+    if not ok then return false, tostring(trouble) end
+  end
+  return true, ""
+end
+
 --- Keeps what a test that ran the program read, under its `rest_key`, where it `passed` as a verdict is kept;
 --- and forgets what it read before where it read every module, failed, or told nothing.
 local function observed_keep(rec: Recording, rest_key: string, key: string?, passed: boolean, report: worker.Report?,
@@ -1467,7 +1485,7 @@ local function observed_keep(rec: Recording, rest_key: string, key: string?, pas
       observed.told = observed.told + 1
       observed.all[all] = (observed.all[all] or 0) + 1
     end
-    local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
+    local _, _ = test_key.forget_reads(rec.records, { rest_key })
     local unread = rec.owed.unread or {}
     unread[#unread + 1] = rest_key
     rec.owed.unread = unread
@@ -3542,7 +3560,7 @@ function test_key.lookup(rec: Recording, m: Module, id: string,
     local found, read = seen.elsewhere, seen.read
     if found ~= nil and read ~= nil then
       elsewhere, outcome = found, "share"
-      kept_as = { key = key, test = id, hits = "", packed = { found.kept }, elapsed_ns = found.elapsed_ns }
+      kept_as = { key = key, test = id, packed = { found.kept }, elapsed_ns = found.elapsed_ns }
       read_as = { rest_key = read.rest_key, names = read.names, digest = read.digest, verdict = key }
     end
   end
@@ -3721,9 +3739,9 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
   -- A pass another run shared under its key goes too where it failed.
   if key ~= nil and not passed then
     rec.owed.failed[#rec.owed.failed + 1] = key
-  elseif passed and checked and held and judged.report ~= nil then
-    rec.owed.kept[#rec.owed.kept + 1] = { key = key, test = id, hits = rec.by_test[id], -- checked: index_may_be_nil, nil_not_allowed
-      packed = rec.packed_by_test[id], elapsed_ns = elapsed }
+  elseif key ~= nil and passed and checked and held and judged.report ~= nil then
+    rec.owed.kept[#rec.owed.kept + 1] = { key = key, test = id,
+      packed = assert(rec.packed_by_test[id], "a reported test's hits are taken"), elapsed_ns = elapsed }
   end
   local rest_key = job.rest_key
   if rest_key ~= nil then

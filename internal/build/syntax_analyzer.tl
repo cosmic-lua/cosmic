@@ -29,7 +29,9 @@ local TodoScan = require("internal.build.todo_scan")
 local record Analyzer
   --- One catalog entry: a literal `return nil, ...`/`return false, ...` (or `return refuse(...)`, a module's own
   --- `nil, "module: ..."`) message under a top-level function, with the function it is in. The guidance a match
-  --- prints is that function's own documentation, found in `docs` by symbol.
+  --- prints is that function's own documentation, found in `docs` by symbol. A message that a method of the object a
+  --- function returns gives has the symbol of the method, where the module documents it ([`Srp.Client.prove`]), and else
+  --- the function's.
   record CatalogEntry
     symbol: string
     --- The literal text of the returned message, its dynamic parts left out. An entry exists only when at least six
@@ -165,9 +167,9 @@ end
 
 --- A `return nil, $MSG`-shaped statement's message expression, reduced to whatever of it is a literal: a plain string
 --- leaf reads as its own text, a `..` concatenation reads as both sides joined the same way, `a or b` as the first of
---- the two with any text, a [`cosmic.failure`]
---- constructor (`Failure.new($MSG)`, `Failure.at($MSG, ...)` and the like) reads as its message, `Failure.within(why,
---- $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` as its message, `refuse(...)` as its argument with the most text,
+--- the two with any text, a [`cosmic.failure`] constructor (`Failure.new($MSG)`, `Failure.at($MSG, ...)` and the like)
+--- reads as its message, `Failure.within(why, $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` and
+--- `Failure.of_errno(errno, $MSG)` as their message, `refuse(...)` as its argument with the most text,
 --- `($FORMAT):format(...)` as the format without its directives, and anything else (another call, a variable)
 --- contributes nothing. A message built entirely from such a case reduces to `""`, which nothing is
 --- cataloged for.
@@ -510,24 +512,160 @@ local function refuser_lead(chunk: Ast.Chunk): string
   return ""
 end
 
+--- A function that a function returns: alone, with `field` "", or as the field `field` of the table it returns.
+local record Handed
+  field: string
+  body: Ast.Block
+end
+
+--- The value `e` is, past parentheses, a cast and `setmetatable`.
+local function made_by(e: Ast.Exp): Ast.Exp
+  local at = e
+  while true do
+    local inner: Ast.Exp? = nil
+    if (at.kind == "Paren") then
+      inner = at.inner
+    elseif (at.kind == "Cast") then
+      inner = at.value
+    elseif (at.kind == "Call") then
+      local callee = at.callee
+      if (callee.kind == "Name") and callee.text == "setmetatable" and callee.binding == nil then
+        inner = at.args[1]
+      end
+    end
+    if inner == nil then
+      return at
+    end
+    at = inner
+  end
+end
+
+--- The functions that the function with `body` returns, as the first value of a `return` or in a table that is one. A name
+--- in either place is followed to the `local` that binds it, where nothing assigns it after.
+--
+-- TODO: see a function stored into the object after it is made (`client.send = function`, `function client.send()`), once
+-- a module of the tree returns an object made so.
+local function handed_by(scoped: Scopes.Scoped, body: Ast.Block): {Handed}
+  local out: mut {Handed} = {}
+  local given: mut {integer: Ast.Exp} = {}
+  local functions: mut {integer: Ast.Block} = {}
+  Ast.walk(body, function(node: Ast.Node): boolean
+    if (node.kind == "LocalFunction") then
+      functions[node.name.id] = node.fn.body
+    elseif (node.kind == "Local") then
+      for i, binding in ipairs(node.bindings) do
+        local value = node.values[i]
+        if value ~= nil then
+          given[binding.id] = made_by(value)
+        end
+      end
+    end
+    return not function_nodes(node)
+  end)
+  --- The table or function `e` is, or the body of the `local function` it names.
+  local function resolved(e: Ast.Exp): Ast.Exp, Ast.Block?
+    local value = made_by(e)
+    if (value.kind == "Name") then
+      local id = scoped.resolved[value.id] or 0
+      local var = scoped.vars[id]
+      if var ~= nil and not var.assigned then
+        return given[id] or value, functions[id]
+      end
+    end
+    return value, nil
+  end
+  -- Two returns of one name return one function.
+  local seen: mut {integer: boolean} = {}
+  local function add(field: string, e: Ast.Exp)
+    local value, named = resolved(e)
+    local held = if (value.kind == "FunctionLit") then value.fn.body else named end
+    if held ~= nil and seen[held.id] ~= true then
+      seen[held.id] = true
+      out[#out + 1] = { field = field, body = held }
+    end
+  end
+  for _, stat in ipairs(returns_of(body)) do
+    local first = stat.values[1]
+    if first ~= nil then
+      add("", first)
+      local made, _ = resolved(first)
+      if (made.kind == "Table") then
+        for _, item in ipairs(made.items) do
+          if (item.kind == "Named") then
+            add(item.name, item.value)
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+
+--- The names of the types that the return list `rets` declares as its first result, as the source spells them:
+--- [`Srp.Client`] of `(Srp.Client | false) | (nil, Failure)` or of `Srp.Client?`.
+local function returned_types(rets: Ast.Rets?): {string}
+  local out: mut {string} = {}
+  local function go(t: Ast.RType)
+    if (t.kind == "TypeName") then
+      out[#out + 1] = table.concat(t.path, ".")
+    elseif (t.kind == "TypeOptional") or (t.kind == "TypeMut") then
+      go(t.inner)
+    elseif (t.kind == "TypeUnion") then
+      for _, member in ipairs(t.members) do
+        go(member)
+      end
+    end
+  end
+  local lists: {{Ast.RType}} = if rets ~= nil then rets.lists else {} end
+  for _, list in ipairs(lists) do
+    local first = list[1]
+    if first ~= nil then
+      go(first)
+    end
+  end
+  return out
+end
+
 --- Every catalog entry a chunk's own top-level functions carry, each paired with the literal text of every
---- honest-return failure its own body returns. Top-level only: a function nested inside another statement is reached
---- through that statement's own entry, never here.
-local function catalog_of(chunk: Ast.Chunk): {Analyzer.CatalogEntry}
+--- honest-return failure its own body returns, and those of the functions it returns ([`handed_by`]), each under the
+--- field of the type it declares where `docs` holds that field. A function nested in one and not returned has no
+--- entry. A test or a fixture (`fake`) has none of the functions it returns: they stand in for another module's, in its
+--- words.
+local function catalog_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, docs: {Analyzer.DocEntry}, fake: boolean): {Analyzer.CatalogEntry}
   local out: mut {Analyzer.CatalogEntry} = {}
   local lead = refuser_lead(chunk)
+  local documented: mut {string: boolean} = {}
+  for _, entry in ipairs(docs) do
+    documented[entry.source_symbol] = true
+  end
   local function add(symbol: string, body: Ast.Block)
     for _, entry in ipairs(catalog_in_body(chunk, body, symbol, lead)) do
       out[#out + 1] = entry
     end
   end
+  local function add_with_handed(symbol: string, rets: Ast.Rets?, body: Ast.Block)
+    add(symbol, body)
+    if fake then
+      return
+    end
+    for _, handed in ipairs(handed_by(scoped, body)) do
+      local under = symbol
+      for _, declared in ipairs(returned_types(rets)) do
+        local method = declared .. "." .. handed.field
+        if handed.field ~= "" and under == symbol and documented[method] == true then
+          under = method
+        end
+      end
+      add(under, handed.body)
+    end
+  end
   for _, stat in ipairs(chunk.body.stats) do
     if (stat.kind == "LocalFunction") or (stat.kind == "Function") then
-      add(symbol_of(stat), stat.fn.body)
+      add_with_handed(symbol_of(stat), stat.fn.rets, stat.fn.body)
     elseif (stat.kind == "Class") then
       for _, member in ipairs(stat.members) do
         if (member.kind == "Method") then
-          add(stat.name.name .. ":" .. member.name.name, member.body)
+          add_with_handed(stat.name.name .. ":" .. member.name.name, member.rets, member.body)
         end
       end
     end
@@ -1676,7 +1814,7 @@ function Analyzer.analysis_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: s
   end
   return {
     tests = facts.tests, inputs = declared, has_top_level_return = facts.has_return, export = export,
-    catalog = catalog_of(chunk), docs = docs,
+    catalog = catalog_of(chunk, scoped, docs, name:match("_test%.tl$") ~= nil or name:match("_fixture%.tl$") ~= nil), docs = docs,
     examples = examples_of(chunk, scoped, lines), references = references, bound = bound_of(bindings),
   }, ""
 end

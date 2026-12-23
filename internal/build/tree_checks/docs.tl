@@ -527,12 +527,7 @@ end
 
 --- The modules whose failures carry literal text the catalog leaves out, each with why.
 local uncataloged <const>: {string: string} = {
-  ["cmd.cosmic.agent_worker"] = "a function it makes for the script it runs returns them",
-  ["cosmic.cipher"] = "a method of the channel it returns gives it",
-  ["cosmic.srp"] = "the methods of the client and the server it returns give them",
-  ["cosmic.tailnet.proxy"] = "the function it returns to dial with gives them",
   ["cosmic.web.input"] = "it keeps the failure on the request, and a parse words a refusal field by field, not as a Failure",
-  ["cosmic.web.session.cookie"] = "a method of the store it returns gives it",
 }
 
 --- The argument that holds the message of a function of [`cosmic.failure`]'s `Failure`, where it is not the first: 0 for
