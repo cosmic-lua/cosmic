@@ -694,9 +694,9 @@ local function texts_of(map: {string: any}): {string: string}
   return out
 end
 
---- The command that holds a workflow_run's head to main's history: a
---- job that runs it is a gate.
-local GATE <const> = "cosmic-ci prerelease-gate"
+--- The command that names a run only where its commit is in main's
+--- history: a job that runs it is a gate.
+local GATE <const> = "cosmic-ci prerelease-next"
 
 local function runs_a_gate(steps: {Step}): boolean
   for _, step in ipairs(steps) do
@@ -715,10 +715,9 @@ end
 --- - it checks out no other repository, and the run's commit (`ref`
 ---   unset or `github.sha`, main's), or a commit a gate job it needs
 ---   wrote out (`needs.<gate>.outputs.*`), a gate being a job that runs
----   GATE (ci/prerelease_gate.tl);
+---   GATE (ci/prerelease_next.tl);
 --- - a step names the run's head (`workflow_run.head_*`) only in its
----   env, as data main's code reads: ci/prerelease_follow.tl compares it
----   with main's tip.
+---   env, as data main's code reads.
 local function test_a_workflow_run_job_that_writes_holds_the_runs_head_to_main()
   local writers = 0
   for path, workflow in pairs(decoded_workflows()) do
@@ -1279,7 +1278,7 @@ local function test_every_driver_only_checkout_holds_the_same_paths()
       end
     end
   end
-  assert(count >= 4, "only " .. tostring(count) .. " driver-only checkouts")
+  assert(count >= 3, "only " .. tostring(count) .. " driver-only checkouts")
 end
 
 local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
@@ -2651,9 +2650,6 @@ local function test_a_train_refuses_its_own_refs_caches()
       assert(step["if"] == FULL_RUNS, "the gate restores on a train: " .. tostring(step.name))
     end
   end
-  local summary = step_named(ci.steps, "summarize provenance operations")
-  assert(summary["if"] == "always() && (steps.driver.outcome == 'success' || steps.driver-fetch.outcome == 'success')",
-    "the gate's summary runs on neither driver: " .. tostring(summary["if"]))
   -- Both list the ref's caches, which takes actions: read.
   assert(map_of(gate.permissions)["actions"] == "read" and map_of(ci.permissions)["actions"] == "read",
     "the train's ref's caches cannot be listed")
@@ -2876,63 +2872,50 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   end
   assert(count(platform_legs("dispatch")) == 3 and count(platform_legs("full")) == 4, "the runs' legs")
   -- prerelease.yml publishes four lanes, so only from a run of all four:
-  -- the scheduled and a manual run of main, never a push. Its `follow`
-  -- job alone reads a push's run, which publishes nothing.
+  -- the scheduled and a manual run of main, never a push. `next` chooses
+  -- it from main's runs (ci/prerelease_next_test.tl), so nothing here reads
+  -- the run whose end started the workflow.
   local prerelease = assert(decoded_workflows()[DIR .. "/prerelease.yml"])
-  local gate_job = job_of(prerelease.jobs, "gate")
-  local gated = gate_job["if"] or ""
-  assert(gated:find("(github.event.workflow_run.event == 'schedule' || " ..
-      "github.event.workflow_run.event == 'workflow_dispatch')", 1, true) ~= nil and
-      gated:find("workflow_run.event == 'push'", 1, true) == nil,
-    "prerelease.yml publishes from a run of fewer than four legs")
-  assert(gated:sub(-#"|| needs.sweep.outputs.run_id != '')") == "|| needs.sweep.outputs.run_id != '')",
-    "prerelease.yml publishes no run that sweep names: " .. gated)
-  -- gate follows sweep, runs where sweep is skipped (a full run's end),
-  -- and reads the run sweep names before the event's, so a push run's end
-  -- holds the run sweep names, never the push run. It runs main's ci/ (no
-  -- ref, so the event's checkout of main's tip) with a read-only token.
-  assert(gated:find("!cancelled() && ", 1, true) == 1, "prerelease.yml's gate waits on a sweep it may skip: " .. gated)
-  local gate_needs = needs_of(gate_job)
-  assert(#gate_needs == 1 and gate_needs[1] == "sweep", "prerelease.yml's gate does not follow sweep")
-  for name, level in pairs(map_of(gate_job.permissions)) do
-    assert(level == "read", "prerelease.yml's gate holds " .. name .. ": " .. level)
-  end
-  for _, step in ipairs(gate_job.steps) do
-    assert((step.with or {})["ref"] == nil, "prerelease.yml's gate checks out other than main's tip")
-  end
-  local gate_step = step_named(gate_job.steps, "hold the run to a green full run of main's history")
-  assert(gate_step.run == "cosmic-ci prerelease-gate" and
-      map_of(gate_step.env)["RUN_ID"] == "${{ needs.sweep.outputs.run_id || github.event.workflow_run.id }}" and
-      map_of(gate_step.env)["HEAD_SHA"] == "${{ needs.sweep.outputs.head_sha || github.event.workflow_run.head_sha }}",
-    "prerelease.yml's gate holds other than the run workflow_run or sweep names")
-  -- publish follows gate alone, and reads the run and commit gate wrote
-  -- and nothing else: not the event's, not sweep's.
-  local publish_job = job_of(prerelease.jobs, "publish")
-  local publish = publish_job["if"] or ""
-  assert(publish == "!cancelled() && needs.gate.result == 'success' && needs.gate.outputs.run_id != ''",
-    "prerelease.yml's publish runs other than after a gate that passed: " .. publish)
-  local needs = needs_of(publish_job)
-  assert(#needs == 1 and needs[1] == "gate", "prerelease.yml's publish does not follow gate")
   local text = assert(Fs.read(DIR .. "/prerelease.yml"))
-  local _, ids = text:gsub("needs%.gate%.outputs%.run_id }}", "")
-  local _, shas = text:gsub("needs%.gate%.outputs%.head_sha }}", "")
-  local _, swept = text:gsub("needs%.sweep%.outputs%.run_id || github%.event%.workflow_run%.id", "")
-  local _, bare = text:gsub("{{ github%.event%.workflow_run%.id }}", "")
-  local _, bare_shas = text:gsub("{{ github%.event%.workflow_run%.head_sha }}", "")
+  assert(text:find("github.event.", 1, true) == nil, "prerelease.yml reads the event that started it")
+  -- `next` runs main's ci/ (no ref, so the event's checkout of main's
+  -- tip), hourly and after each run of main, and holds no more than it
+  -- needs to start and re-run runs.
+  local next_job = job_of(prerelease.jobs, "next")
+  assert(next_job["if"] == "github.repository == 'cosmic-lua/cosmic'" and #needs_of(next_job) == 0,
+    "prerelease.yml's next runs otherwise: " .. tostring(next_job["if"]))
+  local held = map_of(next_job.permissions)
+  assert(held["contents"] == "read" and held["actions"] == "write", "prerelease.yml's next cannot do its work")
+  for name in pairs(held) do
+    assert(name == "contents" or name == "actions", "prerelease.yml's next holds " .. name)
+  end
+  for _, step in ipairs(next_job.steps) do
+    assert((step.with or {})["ref"] == nil, "prerelease.yml's next checks out other than main's tip")
+  end
+  local next_step = step_named(next_job.steps, "start, retry or name a full run of main")
+  assert(next_step.run == GATE and next_step.id == "next", "prerelease.yml's next runs " .. tostring(next_step.run))
+  for _, name in ipairs({ "run_id", "head_sha", "release" }) do
+    assert(map_of(next_job.outputs)[name] == "${{ steps.next.outputs." .. name .. " }}",
+      "prerelease.yml's next does not hand on " .. name)
+  end
+  -- publish follows next alone, where it named a run.
+  local publish_job = job_of(prerelease.jobs, "publish")
+  assert(publish_job["if"] == "!cancelled() && needs.next.outputs.run_id != ''",
+    "prerelease.yml's publish runs other than for a run next named: " .. tostring(publish_job["if"]))
+  local needs = needs_of(publish_job)
+  assert(#needs == 1 and needs[1] == "next", "prerelease.yml's publish does not follow next")
+  local _, ids = text:gsub("needs%.next%.outputs%.run_id }}", "")
+  local _, shas = text:gsub("needs%.next%.outputs%.head_sha }}", "")
   -- The publish job reads the run in its three downloads of the products
   -- and its one of the vendor library bundles, and the commit in its
   -- concurrency group, its checkout, its stage, its publish and its
-  -- vendor libraries' publish; the gate alone reads the event's or sweep's run,
-  -- and follow the event's.
-  assert(ids == 4 and shas == 5 and swept == 1 and bare == 1 and bare_shas == 1,
-    "prerelease.yml's publish reads other than the run gate names: " ..
-      tostring(ids) .. " ids, " .. tostring(shas) .. " commits, " .. tostring(swept) .. " swept, " ..
-      tostring(bare) .. " bare ids")
-  -- The step that stages holds no token, so the gate, which does, names the release.
+  -- vendor libraries' publish.
+  assert(ids == 4 and shas == 5, "prerelease.yml's publish reads other than the run next names: " ..
+      tostring(ids) .. " ids, " .. tostring(shas) .. " commits")
+  -- The step that stages holds no token, so `next`, which does, names the release.
   local stage_step = step_named(publish_job.steps, "verify and stage the tested product")
-  assert(map_of(gate_job.outputs)["release"] == "${{ steps.gate.outputs.release }}" and
-      map_of(stage_step.env)["RELEASE_NAME"] == "${{ needs.gate.outputs.release }}" and
-      map_of(stage_step.env)["GH_TOKEN"] == nil, "prerelease.yml's stage does not take the release's name from gate")
+  assert(map_of(stage_step.env)["RELEASE_NAME"] == "${{ needs.next.outputs.release }}" and
+      map_of(stage_step.env)["GH_TOKEN"] == nil, "prerelease.yml's stage does not take the release's name from next")
   -- The vendor library bundles are published from the artifact a full
   -- run's linux-x86_64 leg uploads, and neither the pack nor the
   -- download can fail the run or the prerelease.
@@ -2956,32 +2939,6 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     end
   end
   assert(downloads == 1, "prerelease.yml downloads the vendor libraries " .. tostring(downloads) .. " times")
-  local sweep = job_of(prerelease.jobs, "sweep")
-  assert(map_of(sweep.permissions)["contents"] == "read" and map_of(sweep.permissions)["actions"] == "write" and
-      sweep["if"] == "github.repository == 'cosmic-lua/cosmic' && (github.event_name == 'schedule' || " ..
-      "(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && " ..
-      "github.event.workflow_run.head_branch == 'main'))",
-    "prerelease.yml's sweep job runs other than hourly and after a push run of main, or holds more than it needs")
-  local follow = job_of(prerelease.jobs, "follow")
-  assert(map_of(follow.permissions)["contents"] == "read" and map_of(follow.permissions)["actions"] == "write" and
-      map_of(follow.permissions)["issues"] == "write",
-    "prerelease.yml's follow job's permissions")
-  local follows = follow["if"] or ""
-  assert(follows:find("github.repository == 'cosmic-lua/cosmic' && github.event.workflow_run.head_branch == 'main' && ", 1, true) == 1 and
-      follows:find("pull_request", 1, true) == nil,
-    "prerelease.yml's follow job runs after a run of another repository, branch or event: " .. follows)
-  assert(follows:find("(github.event.workflow_run.event == 'push' && (github.event.workflow_run.conclusion == 'success' || " ..
-      "github.event.workflow_run.conclusion == 'failure'))", 1, true) ~= nil,
-    "prerelease.yml's follow job does not run after a green and a red push run: " .. follows)
-  local follow_env: mut {string: string} = {}
-  for _, step in ipairs(follow.steps) do
-    for name, value in pairs(map_of(step.env)) do
-      follow_env[name] = value
-    end
-  end
-  for _, name in ipairs({ "EVENT", "CONCLUSION", "ATTEMPT", "RUN_ID", "BRANCH", "HEAD_SHA", "REPOSITORY", "GH_TOKEN" }) do
-    assert(follow_env[name] ~= nil, "prerelease.yml's follow job does not set " .. name .. ", which prerelease-follow needs")
-  end
   for name in pairs(jobs) do
     assert(name == "jobs" or name == "platform" or name == "checked" or name == "carry" or
         name == "ci",

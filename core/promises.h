@@ -101,18 +101,23 @@ unsigned cosmic_promise_named (const char *name);
  *   queueing among them, which reach nothing of the host's.
  * - `COSMIC_HELD_TRUNCATE`: the process is in a Landlock domain that
  *   handles LANDLOCK_ACCESS_FS_TRUNCATE (ABI 3). truncate is then allowed,
- *   and open and openat with O_TRUNC in any access mode. Without it
+ *   and open and openat with O_TRUNC beside O_RDONLY. Without it
  *   nothing holds a truncation by path but the right to write that an
  *   open's access mode asks: truncate is refused, and so is O_TRUNC
- *   beside O_RDONLY or the access mode 3, which ask no write right of
- *   Landlock. ftruncate, creat and O_TRUNC beside O_WRONLY or O_RDWR stay,
- *   since each truncates only a file opened to write. */
+ *   beside O_RDONLY, which asks no write right of Landlock. ftruncate, creat and O_TRUNC beside O_WRONLY or O_RDWR stay,
+ *   since each truncates only a file opened to write.
+ * - `COSMIC_HELD_NAMES`: the process is in a root of its own that shows
+ *   only what it was granted. inotify is then allowed, and so are the calls
+ *   that read a file's extended attributes by its path: each names only
+ *   what the root shows. Landlock governs neither, so without it a process
+ *   would read an attribute of, and watch, any path its user may. */
 #define COSMIC_HELD_SIGNALS 0x1u
 #define COSMIC_HELD_UNIX 0x2u
 #define COSMIC_HELD_LIMITS 0x4u
 #define COSMIC_HELD_PIDS 0x8u
 #define COSMIC_HELD_NETWORK 0x10u
 #define COSMIC_HELD_TRUNCATE 0x20u
+#define COSMIC_HELD_NAMES 0x40u
 
 /* Holds the calling process, for good, to `promises` and to making
  * sockets of the families `sockets` names: no_new_privs, and
