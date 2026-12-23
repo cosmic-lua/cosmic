@@ -650,7 +650,7 @@ local function checks_of(loading: Loading): Host.Checks
     local grammar = false
     for _, line in ipairs(made.told) do
       local problem = line.problem
-      if problem ~= nil and problem.stage == "syntax" then grammar = true end
+      if line.file == path and problem ~= nil and problem.stage == "syntax" then grammar = true end
     end
     if not grammar then return made.lines end
     local wanted: mut {string} = {}
