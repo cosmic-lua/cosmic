@@ -1350,6 +1350,12 @@ local function test_a_map_change_adds_and_removes_a_peer()
     end
     assert(a:lookup("c") == nil and a:whois("100.64.0.2") == false)
     assert(#sock.peers == 0)
+    -- A DERP map that does change reaches the socket.
+    changed(world, '{"DERPMap":{"Regions":{"2":{"RegionID":2}}}}')
+    while sock.derp ~= 2 and Clock.monotonic_ns() < deadline do
+      local _, _ = Clock.sleep(Clock.ms(10))
+    end
+    assert(sock.derp == 2 and sock.derp_maps == 2, tostring(sock.derp_maps))
     local gone, why = a:dial("100.64.0.2", 7, { timeout_ns = Clock.ms(300) })
     assert(gone == nil and why.kind == "timeout", tostring(why))
     a:close()

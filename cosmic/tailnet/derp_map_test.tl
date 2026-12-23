@@ -84,7 +84,20 @@ local function test_equal_compares_what_the_maps_hold()
   local first = map(MAP_JSON)
   assert(DerpMap.equal(first, map(MAP_JSON)) and DerpMap.equal(map("{}"), map("{}")))
   assert(not DerpMap.equal(first, map("{}")) and not DerpMap.equal(map("{}"), first))
-  assert(not DerpMap.equal(first, map((MAP_JSON:gsub("10%.0%.0%.6", "10.0.0.7")))))
+  local other = { [ [["STUNTestIP": "10.0.0.6"]] ] = [["STUNTestIP": "10.0.0.7"]], [ [["900": 2]] ] = [["900": 3]],
+    [ [["omitDefaultRegions": true]] ] = [["omitDefaultRegions": false]] }
+  for from, to in pairs(other) do
+    local at, stop = MAP_JSON:find(from, 1, true)
+    assert(at ~= nil and stop ~= nil, from)
+    assert(not DerpMap.equal(first, map(MAP_JSON:sub(1, at - 1) .. to .. MAP_JSON:sub(stop + 1))), from)
+  end
+  -- A merge that changes nothing is equal, and one that does is not.
+  for _, text in ipairs({ "{}", MAP_JSON, '{"HomeParams": {}}' }) do
+    assert(DerpMap.equal(first, DerpMap.merge(map(text), first)), text)
+  end
+  for _, text in ipairs({ '{"Regions": {}}', '{"HomeParams": {"RegionScore": {}}}' }) do
+    assert(not DerpMap.equal(first, DerpMap.merge(map(text), first)), text)
+  end
 end
 
 --- As Go merges: only what the new map gives replaces the last.

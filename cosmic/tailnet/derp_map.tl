@@ -167,10 +167,10 @@ end
 --- already decoded (the `DERPMap` of a map response that
 --- [`cosmic.json`] read). A region's id is its key in `Regions`,
 --- whatever its RegionID says: a tailnet's own map may leave that out,
---- and Go goes by the key. Fields the map does not give are their zero
+--- and Go files it by the key. Fields the map does not give are their zero
 --- values, as Go reads them, and a region sent as `null` is left out.
---- Nil and a [`Failure`] naming the field where one is of the wrong
---- type, or a key is no number.
+--- Nil and a [`Failure`] naming the field where one that is read is of
+--- the wrong type, or a key is no number.
 ---
 ---     local derp_map = assert(DerpMap.decode(text))
 ---     for id, region in pairs(derp_map.regions or {}) do print(id, region.region_code, #region.nodes) end
