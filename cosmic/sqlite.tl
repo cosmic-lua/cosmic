@@ -2163,7 +2163,8 @@ end
 
 --- A writable database held in memory: it is gone when the handle
 --- closes. With `schema` it starts with that schema's tables
---- ([`Sqlite.schema`]).
+--- ([`Sqlite.schema`]). Returns nil and a Failure when SQLite cannot open
+--- it or make the tables.
 function Sqlite.memory(opts?: Sqlite.MemoryOptions): (Sqlite.Handle) | (nil, Failure)
   return Sqlite.open(":memory:", { writable = true, schema = opts and opts.schema })
 end

@@ -307,3 +307,19 @@ local function test_check_asks_what_checks_asks()
   end },
     "ledger add has no page")
 end
+
+local function test_words_splits_a_line_at_spaces_but_not_in_a_quoted_word()
+  local function split(line: string, expected: {string})
+    local found = Testing.words(line)
+    assert(#found == #expected and table.concat(found, "|") == table.concat(expected, "|"),
+      line .. ": " .. table.concat(found, "|"))
+  end
+  split("", {})
+  split("  \t ", {})
+  split(" add  one\ttwo ", { "add", "one", "two" })
+  split("add 'two words' \"it's\" ''", { "add", "two words", "it's", "" })
+  -- A quote that does not hold a whole word is a character of it.
+  split("--name=\"x y\"", { "--name=\"x", "y\"" })
+  split("'x y'z", { "'x", "y'z" })
+  split("it's 'open", { "it's", "'open" })
+end

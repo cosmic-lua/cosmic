@@ -39,6 +39,9 @@ local text_reply = agent_fixture.text_reply
 -- directories under it: each test's own, made as it starts.
 local home = ""
 
+--- Whether [`cli`]'s writes to standard output fail, as on a full disk.
+local lost = false
+
 local KEYED <const>: {string: string} = { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "https://api.test" }
 
 --- How a run waits for each line typed: `wait` returns the next of `answers` at each call
@@ -81,7 +84,7 @@ local function cli(argv: {string}, env: {string: string}, replies: {Json.Value},
   if not named and runs[argv[1] or ""] == true then full[#full + 1] = "--sandbox=off" end
   local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
     return agent.run(full, {
-      out = io.out,
+      out = if lost then function(_: string): boolean, string return false, "No space left on device" end else io.out end,
       err = io.err,
       read_line = function(_: string): string?
         at = at + 1
@@ -169,6 +172,16 @@ local function test_budget_ends_a_turn()
   -- A prompt with a budget is kept as blocks, and the sessions list still shows its words.
   local listed = cli({ "sessions" }, KEYED, {})
   assert(listed.out:find("%$0%.000%s+go\n?$") ~= nil, listed.out)
+  local rows = cli({ "sessions", "--json" }, KEYED, {})
+  local _, sessions = listed.out:gsub("\n", "")
+  local _, objects = rows.out:gsub('{"context":%d+,"cost":[%d.]+,"first":"[^\n]*","id":%d+,[^\n]+}\n', "")
+  assert(rows.code == 0 and objects == sessions - 1, rows.out)
+  lost = true
+  for _, words in ipairs({ { "sessions" }, { "sessions", "--json" } }) do
+    local cut = cli(words, KEYED, {})
+    assert(cut.code == Flags.UNDONE and cut.err:find("standard output: No space", 1, true) ~= nil, cut.err)
+  end
+  lost = false
   for _, bad in ipairs({ "", "turns=0", "turns=1.5", "cost=-1", "cost=x", "time=10d", "time=0", "speed=1",
       "turns=1,turns=2", "turns" }) do
     r, a = cli({ "ask", "--budget", bad, "go" }, KEYED, {})
@@ -179,7 +192,7 @@ end
 local function test_ask_and_chat()
   home = scratch()
   local r = cli({ "ask", "hello" }, {}, {})
-  assert(r.code == Flags.REFUSED and r.err:find("ANTHROPIC_API_KEY") ~= nil, r.err)
+  assert(r.code == Flags.UNDONE and r.err:find("ANTHROPIC_API_KEY") ~= nil, r.err)
   local a: Api
   r, a = cli({ "ask", "--effort", "low", "hello", "there" }, KEYED, {
     { content = { run_call("t", "print(1)") }, stop_reason = "tool_use" },
@@ -207,7 +220,7 @@ local function test_ask_and_chat()
   r = cli({ "ask", "--effort", "lots", "x" }, KEYED, {})
   assert(r.code == Flags.REFUSED and r.err:find("--effort") ~= nil, r.err)
   r = cli({ "ask", "x" }, KEYED, { text_reply("no", "refusal") })
-  assert(r.code == Flags.FAILED and r.err:find("refused") ~= nil, r.err)
+  assert(r.code == Flags.UNDONE and r.err:find("refused") ~= nil, r.err)
   r = cli({ "ask", "x" }, KEYED, { { content = { run_call("t", "print(Fs.read(\"/no/such/file\")!)") },
     stop_reason = "tool_use" }, text_reply("gone") })
   assert(r.code == 0 and r.err:find("```error\n", 1, true) ~= nil, r.err)
@@ -225,7 +238,7 @@ local function test_ask_and_chat()
   assert(r.code == 0 and r.out == "one\nthree" and r.err:find("HTTP 500") ~= nil, r.out .. r.err)
   assert(#a.sent == 3)
   assert(cli({ "chat", "words" }, KEYED, {}).code == Flags.REFUSED)
-  assert(cli({ "chat" }, {}, {}).code == Flags.REFUSED)
+  assert(cli({ "chat" }, {}, {}).code == Flags.UNDONE)
 end
 
 local function test_json_rpc_and_resume_on_the_command_line()
@@ -244,7 +257,7 @@ local function test_json_rpc_and_resume_on_the_command_line()
   assert(r.err == "" and r.out:find('"type":"request"', 1, true) ~= nil, r.err)
   -- A run that fails leaves its turn to resume.
   r = cli({ "ask", "fails" }, KEYED, { "down" })
-  assert(r.code == Flags.FAILED)
+  assert(r.code == Flags.UNDONE)
   local a: Api
   r, a = cli({ "resume" }, KEYED, { text_reply("resumed") })
   assert(r.code == 0 and r.out == "resumed" and said(a, 1):find('"fails"', 1, true) ~= nil, r.out .. r.err)
@@ -252,7 +265,7 @@ local function test_json_rpc_and_resume_on_the_command_line()
   assert(r.code == 0 and r.err:find("no unfinished turn") ~= nil, r.err)
   assert(cli({ "resume", "x" }, KEYED, {}).code == Flags.REFUSED)
   -- ask --continue finishes the unfinished turn first.
-  assert(cli({ "ask", "fails again" }, KEYED, { "down" }).code == Flags.FAILED)
+  assert(cli({ "ask", "fails again" }, KEYED, { "down" }).code == Flags.UNDONE)
   r, a = cli({ "ask", "--continue", "next" }, KEYED, { text_reply("one"), text_reply("two") })
   assert(r.code == 0 and r.out == "one\ntwo" and #a.sent == 2, r.out .. r.err)
   -- rpc: commands on stdin, events on stdout.
@@ -308,7 +321,7 @@ end
 local function test_sessions_are_kept_and_go_on()
   home = scratch()
   local none = cli({ "ask", "--continue", "x" }, KEYED, {})
-  assert(none.code == Flags.REFUSED and none.err:find("no session in ", 1, true) ~= nil, none.err)
+  assert(none.code == Flags.UNDONE and none.err:find("no session in ", 1, true) ~= nil, none.err)
   local r, a = cli({ "ask", "--model", "sonnet", "first" }, KEYED, { text_reply("one") })
   assert(r.code == 0, r.err)
   assert(sent(a, 1)["model"] == "claude-sonnet-5-5" and sent(a, 1)["output_config"] ~= nil)
@@ -385,9 +398,9 @@ local function test_sessions_are_kept_and_go_on()
   assert(r.code == 0 and apart ~= nil and #apart == 1, r.err)
   assert(r.err == "", r.err)
   local busy = cli({ "ask", "--session", newest, "tenth" }, KEYED, {})
-  assert(busy.code == Flags.REFUSED and busy.err:find("is in use by another run", 1, true) ~= nil, busy.err)
+  assert(busy.code == Flags.UNDONE and busy.err:find("is in use by another run", 1, true) ~= nil, busy.err)
   local busy_fork = cli({ "ask", "--fork", "--session", newest, "tenth" }, KEYED, {})
-  assert(busy_fork.code == Flags.REFUSED and busy_fork.err:find("is in use by another run", 1, true) ~= nil,
+  assert(busy_fork.code == Flags.UNDONE and busy_fork.err:find("is in use by another run", 1, true) ~= nil,
     busy_fork.err)
   assert(sys.close(lock))
   -- Every tool's output is kept, and a later session finds it.
@@ -438,7 +451,7 @@ local function test_the_sandbox_on_the_command_line()
   -- An earlier run here may have left one Policy.of made with no hold (macOS).
   local had = assert(Fs.status(".git")).exists
   local unkept = cli({ "ask", "--sandbox", "write", "x" }, nowhere, {})
-  assert(unkept.code == Flags.REFUSED and unkept.err:find("keeps what it takes aside", 1, true) ~= nil, unkept.err)
+  assert(unkept.code == Flags.UNDONE and unkept.err:find("keeps what it takes aside", 1, true) ~= nil, unkept.err)
   assert(assert(Fs.status(".git")).exists == had, "a refused run leaves no .git it would never take away")
   assert(cli({ "policy" }, nowhere, {}).out:find("grants", 1, true) ~= nil)
   local before = cli({ "sessions" }, KEYED, {})
@@ -508,21 +521,21 @@ local function test_ask_sends_its_images_and_refuses_a_bad_one()
   local _, count = body:gsub('"type":"image"', "")
   assert(count == 2 and body:find('"media_type":"image/png"', 1, true) ~= nil, body)
   local bad = cli({ "ask", "--image", text, "x" }, KEYED, {})
-  assert(bad.code == Flags.REFUSED and bad.err:find("not an image", 1, true) ~= nil and
+  assert(bad.code == Flags.UNDONE and bad.err:find("not an image", 1, true) ~= nil and
       bad.err:find(text, 1, true) ~= nil, bad.err)
   local gone = cli({ "ask", "--image", dir .. "/none.png", "x" }, KEYED, {})
-  assert(gone.code == Flags.REFUSED and gone.err:find("none.png", 1, true) ~= nil, gone.err)
+  assert(gone.code == Flags.UNDONE and gone.err:find("none.png", 1, true) ~= nil, gone.err)
   -- Standard input holds one image at most, and not where it is the prompt.
   local twice = cli({ "ask", "--image", "-", "--image", "-", "x" }, KEYED, {})
-  assert(twice.code == Flags.REFUSED, twice.err)
+  assert(twice.code == Flags.UNDONE, twice.err)
   local stdin = cli({ "ask", "--image", "-", "x" }, KEYED, {})
-  assert(stdin.code == Flags.REFUSED and stdin.err:find("standard input: not an image", 1, true) ~= nil, stdin.err)
+  assert(stdin.code == Flags.UNDONE and stdin.err:find("standard input: not an image", 1, true) ~= nil, stdin.err)
   -- Five large images pass what a session keeps: refused before the session starts.
   local large = dir .. "/large.png"
   assert(Fs.write(large, "\137PNG\r\n\26\n" .. string.rep("x", 3800000)))
   local many = cli({ "ask", "--json", "--image", large, "--image", large, "--image", large, "--image", large,
     "--image", large, "x" }, KEYED, {})
-  assert(many.code == Flags.REFUSED and many.out == "" and many.err:find("send fewer", 1, true) ~= nil,
+  assert(many.code == Flags.UNDONE and many.out == "" and many.err:find("send fewer", 1, true) ~= nil,
     many.out .. many.err)
   -- Only ask takes it.
   assert(cli({ "chat", "--image", png }, KEYED, {}).code == Flags.REFUSED)
@@ -543,10 +556,10 @@ local function test_a_run_text_file_is_what_the_model_reads_of_run()
   for _, sub in ipairs({ "ask", "prompt" }) do
     local words = if sub == "ask" then { sub, "--run-text", file, "hi" } else { sub, "--run-text", file } end
     local empty = cli(words, KEYED, {})
-    assert(empty.code == Flags.REFUSED and empty.err:find("it is empty", 1, true) ~= nil, empty.err)
+    assert(empty.code == Flags.UNDONE and empty.err:find("it is empty", 1, true) ~= nil, empty.err)
   end
   local gone = cli({ "ask", "--run-text", file .. ".none", "hi" }, KEYED, {})
-  assert(gone.code == Flags.REFUSED and gone.err:find("--run-text", 1, true) ~= nil, gone.err)
+  assert(gone.code == Flags.UNDONE and gone.err:find("--run-text", 1, true) ~= nil, gone.err)
 end
 
 local function test_ask_refuses_audio_on_the_messages_api_and_a_bad_clip()
@@ -569,11 +582,11 @@ local function test_ask_refuses_audio_on_the_messages_api_and_a_bad_clip()
   assert(kept.code == Flags.REFUSED and kept.out == "" and kept.err:find("takes no audio", 1, true) ~= nil,
     kept.out .. kept.err)
   local bad = cli({ "ask", "--audio", text, "x" }, KEYED, {})
-  assert(bad.code == Flags.REFUSED and bad.err:find("not audio", 1, true) ~= nil and
+  assert(bad.code == Flags.UNDONE and bad.err:find("not audio", 1, true) ~= nil and
       bad.err:find(text, 1, true) ~= nil, bad.err)
   -- Standard input is shared with the images: one reader only.
   local both = cli({ "ask", "--image", "-", "--audio", "-", "x" }, KEYED, {})
-  assert(both.code == Flags.REFUSED, both.err)
+  assert(both.code == Flags.UNDONE, both.err)
   assert(cli({ "chat", "--audio", wav }, KEYED, {}).code == Flags.REFUSED)
 end
 
@@ -583,7 +596,7 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(none.code == Flags.REFUSED and none.err:find("name ask, chat", 1, true) ~= nil, none.err)
   assert(cli({ "nope" }, KEYED, {}).err:find("no such command: nope; usage: cosmic agent ask [prompt...] | <chat|", 1,
     true) ~= nil)
-  assert(cli({ "sessions", "--json" }, KEYED, {}).err:find("sessions: no such option: --json", 1, true) ~= nil)
+  assert(cli({ "sessions", "--jsn" }, KEYED, {}).err:find("sessions: no such option: --jsn", 1, true) ~= nil)
   assert(cli({ "chat", "--json" }, KEYED, {}).code == Flags.REFUSED)
   for _, given in ipairs({ "", "localhost", "0.0.0.0 " }) do
     local bound = cli({ "serve", "--bind", given }, KEYED, {})
@@ -612,9 +625,9 @@ local function test_the_command_line_is_refused_where_it_should_be()
   local whole = cli({ "prompt", "--mcp", mcp }, { GITHUB_TOKEN = "t" }, {})
   assert(whole.code == 0 and whole.out:find("Host.git_push", 1, true) ~= nil and
       whole.out:find("the docs", 1, true) ~= nil, whole.out .. whole.err)
-  assert(cli({ "prompt", "--mcp", mcp .. ".none" }, {}, {}).code == Flags.REFUSED)
+  assert(cli({ "prompt", "--mcp", mcp .. ".none" }, {}, {}).code == Flags.UNDONE)
   local both = cli({ "prompt" }, { GITHUB_TOKEN = "t", GITHUB_APP_CLIENT_ID = "c" }, {})
-  assert(both.code == Flags.REFUSED and both.err:find("prompt: ", 1, true) ~= nil, both.err)
+  assert(both.code == Flags.UNDONE and both.err:find("prompt: ", 1, true) ~= nil, both.err)
   local extra = cli({ "prompt", "x" }, {}, {})
   assert(extra.code == Flags.REFUSED and extra.err:find("prompt: takes no words; usage: cosmic agent prompt", 1, true) ~=
       nil, extra.err)

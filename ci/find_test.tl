@@ -2,7 +2,7 @@
 --- jobs' answers mean.
 local ChangedPaths = require("ci.changed_paths")
 local Find = require("ci.find")
-local GithubFake = require("ci.github_fake")
+local StepFake = require("ci.step_fake")
 local PrereleaseSweep = require("ci.prerelease_sweep")
 
 local C <const> = "test: FAIL  a.b_test test_c: a.b_test:3: no"
@@ -53,14 +53,22 @@ local function test_what_failed_is_asked_of_one_native_leg()
   assert(Find.asked(run_of({ ["linux-x86_64"] = { C }, ["linux-aarch64"] = { D }, ci = { C } }, {}), points(), true) == nil)
 end
 
+--- A second question leaves out what the first held, and goes to a leg that failed something else.
+local function test_what_was_asked_is_not_asked_again()
+  local before = assert(Find.asked(run_of({ ["linux-x86_64"] = { C } }, {}), points(), false))
+  local asked = assert(Find.asked(run_of({ ["linux-x86_64"] = { C }, ["linux-aarch64"] = { C, D } }, {}), points(), false, before))
+  assert(asked.leg == "linux-aarch64" and #asked.tests == 1 and asked.tests[1] ~= before.tests[1], table.concat(asked.tests, " "))
+  assert(Find.asked(run_of({ ["linux-x86_64"] = { C } }, {}), points(), false, before) == nil)
+end
+
 --- The commit's message carries the question whole, and the first job makes the matrix of it.
 local function test_the_question_goes_by_the_commits_message()
   local asked = assert(Find.asked(run_of({ ["linux-aarch64"] = { C, D, "test: FAIL  a.b_test test_f: no" } }, {}), points(), false))
   local message = Find.message("train/run-5-1", asked)
   assert(Find.message("train/run-5-1", assert(Find.named(message))) == message, message)
-  local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
+  local fake = StepFake.new()
   local function choose(text: string): integer
-    return Find.choose(fake.host, function(_argv: {string}, _seconds: integer): ChangedPaths.Ran
+    return Find.choose(fake.step, function(_argv: {string}, _seconds: integer): ChangedPaths.Ran
       return { ok = true, output = text }
     end)
   end
@@ -82,8 +90,8 @@ local function test_a_tree_that_does_not_build_is_asked_about()
   local message = Find.message("train/run-5-1", asked)
   assert(#assert(Find.named(message)).points == 4, message)
   assert(Find.named((message:gsub("Test: [^\n]*\n", ""))) == nil and Find.named((message:gsub("Test: ", "Test: a.b_test test_c\nTest: "))) == nil)
-  local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
-  assert(Find.choose(fake.host, function(_argv: {string}, _seconds: integer): ChangedPaths.Ran
+  local fake = StepFake.new()
+  assert(Find.choose(fake.step, function(_argv: {string}, _seconds: integer): ChangedPaths.Ran
     return { ok = true, output = message }
   end) == 0 and fake.outputs[2] == "tests=")
   local no: {string} = { REFUSED }

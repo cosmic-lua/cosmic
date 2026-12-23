@@ -751,10 +751,8 @@ local record Link
   waiting: mut {string: Waiter}
   --- A task reads now.
   mut reading: boolean
-  --- A task writes now: a line is written whole, one at a time.
-  mut writing: boolean
-  --- The tasks waiting for their turn to write.
-  writers: mut {Poll.Notifier}
+  --- The turn to write: a line is written whole, one at a time.
+  output: Poll.Lock
   --- Why the link failed, for each request after.
   mut broken?: Failure
 end
@@ -767,36 +765,14 @@ end
 --- Writes `text` as one line on `link`, whole, after any other task's line; it is shielded from a cancel once it
 --- begins, so a line is never cut.
 local function write_line(link: Link, text: string): (true) | (nil, Failure)
-  if link.writing then
-    local turn = Poll.notifier()
-    link.writers[#link.writers + 1] = turn
-    local why: Failure? = nil
-    while link.writing do
-      local ok, failed = turn:wait()
-      if not ok then
-        why = failed
-        break
-      end
-    end
-    for i, each in ipairs(link.writers) do
-      if each == turn then
-        table.remove(link.writers, i)
-        break
-      end
-    end
-    if why ~= nil then return nil, why end
-  end
-  link.writing = true
+  local ok, cut = link.output:acquire()
+  if not ok then return nil, cut end
   local trouble: Failure? = nil
   whole(function()
     local wrote, why = link.writer:write(text .. "\n")
     if not wrote then trouble = why end
   end)
-  link.writing = false
-  -- Each waiting writer looks again, so the turn is never lost to one whose task was cancelled meanwhile.
-  for _, turn in ipairs(link.writers) do
-    turn:notify_one()
-  end
+  link.output:release()
   -- A local of its own: `trouble` is written in a closure, which no test narrows.
   local failed = trouble
   if failed ~= nil then
@@ -982,7 +958,8 @@ end
 
 --- The [`Send`] of a stdio connection over `lines` and `writer`.
 local function stdio_send(lines: Stream.Lines, writer: Stream.Writer): Send
-  local link: Link = { lines = lines, writer = writer, waiting = {}, reading = false, writing = false, writers = {} }
+  local link: Link = { lines = lines, writer = writer, waiting = {}, reading = false,
+    output = Poll.lock("mcp: another line to the server is being written") }
   return function(req: Request): (wire.Message) | (nil, Failure)
     return link_send(link, req)
   end
@@ -1017,13 +994,7 @@ function McpClient.spawn(argv: {string}, opts: Child.Options, client_opts?: McpC
     error("mcp: spawn: opts.stderr of \"stdout\" would mix with the session's messages, and one of \"stream\" has no " ..
         "reader: use \"inherit\", \"null\", \"capture\" or a descriptor", 2)
   end
-  local given: Child.Options = {
-    env = opts.env, cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = opts.stderr, fds = opts.fds,
-    capture_limit = opts.capture_limit, process_group = opts.process_group, timeout_ns = opts.timeout_ns,
-    grace_ns = opts.grace_ns, ends_with_parent = opts.ends_with_parent, credentials = opts.credentials,
-    policy = opts.policy, layers = opts.layers, own_database = opts.own_database, relay_log = opts.relay_log,
-    tailscale = opts.tailscale, tailnet = opts.tailnet, tailnet_suffix = opts.tailnet_suffix, routes = opts.routes,
-  }
+  local given: Child.Options = { ...opts, stdin = "stream", stdout = "stream" }
   local handle, why = Child.start(argv, given)
   if handle == nil then
     return nil, Failure.within(why, "mcp: starting " .. (argv[1] or ""))

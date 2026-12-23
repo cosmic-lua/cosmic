@@ -583,7 +583,7 @@ local function words(list: {integer}): string
   return table.concat(each, " ")
 end
 
---- A client offers exactly the suites core/http.h names: AWS-LC drops a
+--- A client offers exactly the suites core/tls.c names: AWS-LC drops a
 --- name it does not know rather than fail, so a typo there would drop a
 --- suite unseen. Only 256-bit ciphers, and TLS 1.2's only where it is
 --- classical.

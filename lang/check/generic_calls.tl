@@ -36,8 +36,8 @@ function GenericCalls.union_method(ctx: Ctx, node: Ast.MethodCall, u: Union): Ty
     if not is_text(m) and (not ((m.tag == "named")) or member_types(ctx, m, node.name) == nil) then
       report(ctx, "field_unknown", node, quoted(node.name) .. " is not a field of " .. tq(ctx, m) .. ", a member of " ..
           tq(ctx, u),
-        "narrow the value to the member that has it (`x.kind == \"...\"` or `x is T`), or declare " .. quoted(node.name) ..
-          " in every member", { show(ctx, u) })
+        "narrow the value to the member that has it (`x.kind == \"...\"` or `x is T`)" ..
+          Naming.or_declare(ctx, u.members, node.name), { show(ctx, u) })
       return nil, nil
     end
     ctx.cands, ctx.cand_node = nil, nil
@@ -83,8 +83,9 @@ function GenericCalls.union_method(ctx: Ctx, node: Ast.MethodCall, u: Union): Ty
             "of " .. tq(ctx, u) .. ", and " .. tq(ctx, other ~= nil and other or m) .. " and " .. tq(ctx, m) .. -- checked: and_ternary
             " declare it differently: " .. quoted(show(ctx, first_declared)) .. " and " ..
             quoted(show(ctx, declared[1] or read)),
-          "narrow the value to one member first (`x.kind == \"...\"` or `x is T`), or declare " .. quoted(node.name) ..
-            " the same in every member", { show(ctx, first_declared), show(ctx, declared[1] or read) })
+          "narrow the value to one member first (`x.kind == \"...\"` or `x is T`)" ..
+            (if Naming.library_member(ctx, u.members) ~= nil then "" else
+              ", or declare " .. quoted(node.name) .. " the same in every member" end), { show(ctx, first_declared), show(ctx, declared[1] or read) })
         return nil, nil
       end
     end

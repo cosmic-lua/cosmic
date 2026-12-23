@@ -74,7 +74,7 @@ local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
   if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
     Test.skip(ran.err)
   end
-  assert(ran.code == 2 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.code == 5 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(not ran.err:find("unheld", 1, true) and not ran.err:find("the session's sandbox", 1, true), ran.err)
   assert(not assert(Fs.status(ran.work .. "/.git")).exists, "the run takes its empty .git away")
 end
@@ -94,7 +94,7 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
     Test.skip(ran.err)
   end
-  assert(ran.code == 1, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.code == 5, tostring(ran.code) .. ": " .. ran.err)
   local _, said = ran.err:gsub("work/AGENTS%.md is not read as instructions", "")
   assert(said == 1, ran.err)
   local db = assert(Sqlite.open(base .. "/home/.local/share/cosmic/agent/sessions.db"))
@@ -164,7 +164,7 @@ local function test_a_session_with_an_unsandboxed_server_runs_unheld(tmp: string
   local config = assert(Fs.absolute(searchable.open(tmp))) .. "/mcp.json"
   assert(Fs.write(config, '{"servers": {"mine": {"command": ["/bin/true"], "sandbox": "off"}}}'))
   local ran = agent(tmp, { "ask", "--mcp", config, "hi" })
-  assert(ran.code == 2 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.code == 5 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(ran.err:find("the session runs unheld: the MCP server mine runs unsandboxed", 1, true), ran.err)
 end
 
@@ -175,7 +175,9 @@ local function test_a_session_whose_policy_cannot_be_read_is_refused(tmp: string
   assert(Fs.write(config, "{"))
   for flag, value in pairs({ ["--grant"] = "/nowhere:q", ["--mcp"] = config }) do
     local ran = agent(tmp, { "ask", flag, value, "hi" })
-    assert(ran.code == 2 and ran.err:find("ask: " .. flag, 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
+    -- The grant is the line's own fault, the file's bytes are not.
+    local code = if flag == "--grant" then 2 else 5 end
+    assert(ran.code == code and ran.err:find("ask: " .. flag, 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
     assert(ran.err:find("no credential", 1, true) == nil, ran.err)
   end
 end
@@ -203,7 +205,7 @@ local function test_a_held_session_writes_to_a_file_open_for_writing_alone(tmp: 
   if said:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(said) then
     Test.skip(said)
   end
-  assert(result.code == 2 and said:find("no credential", 1, true) ~= nil, tostring(result.code) .. ": " .. said)
+  assert(result.code == 5 and said:find("no credential", 1, true) ~= nil, tostring(result.code) .. ": " .. said)
 end
 
 --- The process ids whose start memory names the variable `name`.

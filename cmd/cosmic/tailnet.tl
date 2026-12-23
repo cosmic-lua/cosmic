@@ -711,7 +711,7 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
       local route = route_of(word)
       if route == nil then
         return refuse(complain, "forward takes [port:]host:port, such as db:5432 or 15432:db:5432, not " ..
-            bare.escape(word), sub)
+            bare.shown(bare.escape(word)), sub)
       end
       routes[#routes + 1] = route
     end

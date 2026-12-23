@@ -257,7 +257,7 @@ function Members.taking_of(db: Sqlite.Handle, public: boolean, word: string): {T
 end
 
 --- The members named `name` of the types `owners` stand for, each as
---- the owner's own member (`Handle.close` of [`cosmic.sqlite`] for the
+--- the owner's own member ([`Handle.close`] of [`cosmic.sqlite`] for the
 --- `close` of the record its `Handle` aliases).
 function Members.aliased_members(view: View, owners: {Entry},
                                  name: string): {Entry}?, string
@@ -297,7 +297,7 @@ end
 --- `name` of the record the module's value is typed as (`Module.order`
 --- of cmd.cosmic.cli, whose value is `local module: Module`); else, as
 --- [`Doc.exact`] does, the member of a type an alias of the module
---- stands for (`Handle.close` of [`cosmic.sqlite`]). None when the view
+--- stands for ([`Handle.close`] of [`cosmic.sqlite`]). None when the view
 --- holds no such module. The database that owns the module is read.
 function Members.member_of(view: View, module: string, name: string): {Entry}?, string
   local owner = view.owners[module]

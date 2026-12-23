@@ -1,8 +1,5 @@
---- Internal: the requests of [`cosmic.http`] that go with no curl: those
---- where [`Http.Options.version`] is "2", those with
---- [`Http.Options.dial`] or [`Http.Options.via`], and every one where
---- internal/cosmic/http_client.tl says so. Each hop of a
---- request goes over a [`cosmic.net`] connection, TLS by [`cosmic.tls`]
+--- Internal: the requests of [`cosmic.http`]. Each hop of a request goes
+--- over a [`cosmic.net`] connection, TLS by [`cosmic.tls`]
 --- for https: HTTP/2, chosen by ALPN for https and from the first byte
 --- ("prior knowledge", h2c) for http, through the [`cosmic.http.h2`]
 --- client; or HTTP/1.1, through [`cosmic.http.h1`].
@@ -137,7 +134,7 @@ local CONNECT_NS <const> = Clock.seconds(30)
 local STALL_NS <const> = Clock.seconds(60)
 
 --- The header names a request may add itself, for which a blank value
---- sends none: core/http.c's `blank_removes`, which this list follows.
+--- sends none.
 local OWN <const>: {string: boolean} = {
   ["accept"] = true, ["accept-encoding"] = true, ["authorization"] = true, ["content-length"] = true,
   ["content-type"] = true, ["expect"] = true, ["proxy-authorization"] = true, ["proxy-connection"] = true,
@@ -145,8 +142,7 @@ local OWN <const>: {string: boolean} = {
 }
 
 --- The fields a hop to another origin keeps (`if-*` too), as
---- [`Http.Options`] says: core/http.c's `crosses_origin`, which this
---- list follows. Any other might be a credential.
+--- [`Http.Options`] says. Any other might be a credential.
 local CROSS_ORIGIN_KEPT <const>: {string: boolean} = {
   ["accept"] = true, ["accept-encoding"] = true, ["accept-language"] = true, ["cache-control"] = true,
   ["content-length"] = true, ["content-type"] = true, ["range"] = true, ["user-agent"] = true,
@@ -240,8 +236,7 @@ end
 
 --- The TLS client of a hop that offers `protocol` by ALPN. `first` says
 --- whether the hop goes to the request's first origin: only that origin
---- is shown `opts.identity`, a redirect back to it included, as curl's
---- `Curl_ssl_easy_config_complete` does; another origin a redirect leads
+--- is shown `opts.identity`, a redirect back to it included; another origin a redirect leads
 --- to does not see it. With `opts.pin` a redirect to another origin
 --- fails, so there is none.
 local function tls_client(opts: Fetch.Options, first: boolean, protocol: string): (Tls.Client) | (nil, Failure)
@@ -546,12 +541,12 @@ local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
 end
 
 --- A connection of the network's to `host`, the addresses of its name
---- raced.
-local function networked(host: string, port: integer, deadline: integer?): (Net.Conn) | (nil, Failure)
+--- raced, over TLS as `client` where there is one.
+local function networked(host: string, port: integer, client: Tls.Client?, deadline: integer?): (Net.Conn) | (nil, Failure)
   if port == 0 then return nil, Failure.new(host .. " port 0: there is no such port") end
   -- A name of this machine's leads nowhere else, whatever DNS says.
   local addresses = if Url.loopback(host, true) and Ip.address(host) == nil then { "127.0.0.1", "::1" } else nil end
-  return Net.dial(host, port, { connect_ns = Clock.left(deadline), addresses = addresses })
+  return Net.dial(host, port, { connect_ns = Clock.left(deadline), addresses = addresses, tls = client })
 end
 
 --- Secures `conn` as `client`, of the server `name`, by `deadline`.
@@ -568,24 +563,24 @@ end
 local function proxied(call: Dialing, proxy: Proxy.Chosen, host: string, port: integer, forwarded: boolean, opts: Fetch.Options,
                        deadline: integer?)
   local where = ("http: the proxy at %s port %d, which %s names"):format(proxy.host, proxy.port, proxy.variable)
-  local conn, why = networked(proxy.host, proxy.port, deadline)
+  local client: Tls.Client? = nil
+  if proxy.scheme == "https" then
+    -- Trusted as the origin is, and shown no identity.
+    local made, unmade = Tls.client({ alpn = { "http/1.1" }, roots = opts.roots, ca = opts.ca, classical = opts.classical })
+    if made == nil then
+      call.why = Failure.within(unmade, where)
+      return
+    end
+    client = made
+  end
+  local conn, why = networked(proxy.host, proxy.port, client, deadline)
   if conn == nil then
     call.why = Failure.within(why, where)
     return
   end
   call.conn = conn
   local failed: Failure? = nil
-  if proxy.scheme == "https" then
-    -- Trusted as the origin is, and shown no identity.
-    local client, unmade = Tls.client({ alpn = { "http/1.1" }, roots = opts.roots, ca = opts.ca, classical = opts.classical })
-    if client == nil then
-      failed = unmade
-    else
-      local done, unsecured = secured(conn, client, proxy.host, proxy.port, deadline)
-      if not done then failed = unsecured end
-    end
-  end
-  if failed == nil and not forwarded then
+  if not forwarded then
     local open, shut = Proxy.tunnel(conn, proxy, host, port, deadline)
     if not open then
       failed = shut
@@ -633,14 +628,14 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
   else
     -- Its failure names the host and the port.
     where = "http: cannot connect"
-    call.conn, call.why = networked(host, port, deadline)
+    call.conn, call.why = networked(host, port, client, deadline)
   end
   local conn = call.conn
   if conn == nil then
     local why = call.why or Failure.new("no connection")
     return nil, if where ~= "" then Failure.within(why, where) else why end
   end
-  if client ~= nil then
+  if client ~= nil and (proxy ~= nil or dial ~= nil or via ~= nil or script ~= nil) then
     if conn:tls() ~= nil then
       return nil, Failure.new(("http: opts.dial returned a connection to %s port %d already over TLS"):format(host, port))
     end

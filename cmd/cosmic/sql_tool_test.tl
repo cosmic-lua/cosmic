@@ -32,7 +32,7 @@ local function test_a_refused_line_and_a_bad_file_say_why_on_stderr(tmp: string)
   assert(unknown.code == 2 and unknown.out == "", unknown.out)
   assert(unknown.err:find("^cosmic: sql: ") ~= nil and not unknown.err:find("\nsql: "), unknown.err)
   local invalid = tool_fixture.cosmic(tmp, { "sql", "SELECT 1", "-", "--as", "json" }, "{")
-  assert(invalid.code == 1 and invalid.out == "", invalid.out)
+  assert(invalid.code == 5 and invalid.out == "", invalid.out)
   assert(invalid.err:find("^cosmic: sql: ") ~= nil and not invalid.err:find("\nsql: "), invalid.err)
   assert(invalid.err:find("standard input: json: invalid JSON", 1, true), invalid.err)
 end
@@ -64,6 +64,9 @@ local function test_to_writes_data_alone_on_stdout_through_the_binary(tmp: strin
   assert(ran.code == 0, ran.err)
   assert(ran.out == row .. "\n", ran.out)
   assert(ran.err:find("^sql: 1 row from standard input, ") ~= nil, ran.err)
+  local short = tool_fixture.cosmic(tmp, { "sql", "--json", "SELECT _json FROM stdin WHERE a > 1", "-", "--as", "ndjson" },
+    '{"a":1}\n' .. row .. "\n")
+  assert(short.code == 0 and short.out == ran.out, short.out .. short.err)
   ran = tool_fixture.cosmic(tmp, { "sql", "--to", "csv", "SELECT a, b FROM stdin", "-", "--as", "ndjson" },
     '{"a":1,"b":"x, y"}\n')
   assert(ran.code == 0 and ran.out == 'a,b\n1,"x, y"\n', ran.out .. ran.err)
@@ -73,7 +76,8 @@ end
 --- complained about on stderr: stdout stays empty.
 local function test_to_keeps_stdout_empty_for_a_usage_error(tmp: string)
   for _, words in ipairs({ { "sql", "--to", "csv", "--bogus", "SELECT 1" }, { "sql", "SELECT 1", "--to" },
-      { "sql", "--to", "csv", "--to", "ndjson", "SELECT 1" } }) do
+      { "sql", "--to", "csv", "--to", "ndjson", "SELECT 1" }, { "sql", "--to", "csv", "--json", "SELECT 1" },
+      { "sql", "--json", "a.csv" } }) do
     local ran = tool_fixture.cosmic(tmp, words)
     assert(ran.code == 2 and ran.out == "", table.concat(words, " ") .. ": " .. ran.out)
     assert(ran.err:find("^cosmic: sql: ") ~= nil, ran.err)

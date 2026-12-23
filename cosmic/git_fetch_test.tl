@@ -6,10 +6,13 @@
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local GitFixture = require("internal.build.git_fixture")
 local Hash = require("cosmic.hash")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Test = require("cosmic.test")
 local HttpReplyFixture = require("internal.build.http_reply_fixture")
@@ -511,7 +514,7 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   })
   assert(tostring(lacking):find("uncut " .. THIRD .. " but sent no parents", 1, true) ~= nil, tostring(lacking))
   assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
-  -- The pack it kept is taken out again.
+  -- Its pack was never kept.
   local empty_pack = root .. "/.git/objects/pack/pack-" .. Codec.hex(seal({}, 0):sub(-20))
   assert(not assert(Fs.status(empty_pack .. ".idx")).exists and not assert(Fs.status(empty_pack .. ".pack")).exists)
   -- Deeper: the request names the cut and asks again for what the store has.
@@ -541,6 +544,203 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
     timeout_ns = Clock.seconds(30), depth = 1, script = { advertised_with(refs, "ofs-delta symref=HEAD:refs/heads/main") },
   })
   assert(tostring(unable):find("cannot fetch a cut history", 1, true) ~= nil, tostring(unable))
+end
+
+--- A fetch that is refused touches no pack: another process that keeps
+--- the same one has put its `.pack` in place and is about to write the
+--- index, and what it fetched must still read after this fetch gives up.
+local function test_a_refused_fetch_leaves_the_pack_another_process_keeps(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local blob = ""
+  for _, e in ipairs(assert(source:tree(assert(source:commit_info(THIRD)).tree))) do
+    if e.mode == "100644" then blob = e.oid end
+  end
+  local pack = cut_pack(source, THIRD)
+  local cut = pkt("shallow " .. THIRD .. "\n")
+  local cases: {{ref: string, lines: string, locked: boolean, says: string}} = {
+    { ref = THIRD, lines = cut, locked = true, says = "another git process holds the lock" },
+    { ref = SECOND, lines = cut, locked = false, says = "sent a pack without " .. SECOND },
+    { ref = THIRD, lines = cut .. pkt("shallow " .. blob .. "\n"), locked = false, says = blob .. ", which is no commit" },
+    { ref = THIRD, lines = cut .. pkt("unshallow " .. FIRST .. "\n"), locked = false, says = "uncut " .. FIRST },
+    { ref = THIRD, lines = pkt("unshallow " .. THIRD .. "\n") .. cut, locked = false, says = "uncut " .. THIRD },
+  }
+  for i, case in ipairs(cases) do
+    -- The rival's files, as its own fetch of the same pack writes them.
+    local rival = tmp .. "/rival" .. tostring(i)
+    empty(rival)
+    local got, why = assert(Git.open(rival)):fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), depth = 1,
+      script = { advertised_with({ { "refs/heads/main", THIRD } }, CAPS), packed_after(cut .. "0000", pack) },
+    })
+    assert(got ~= nil, tostring(why))
+    local kept = "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20))
+    local root = tmp .. "/r" .. tostring(i)
+    empty(root)
+    assert(Fs.mkdirs(root .. "/.git/objects/pack"))
+    assert(Fs.write(root .. kept .. ".pack", assert(Fs.read(rival .. kept .. ".pack"))))
+    local lock = root .. "/.git/shallow.lock"
+    if case.locked then assert(Fs.write(lock, "")) end
+    local none, refused = assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), depth = 1,
+      script = { advertised_with({ { "refs/heads/main", case.ref } }, CAPS), packed_after(case.lines .. "0000", pack) },
+    })
+    assert(none == nil and tostring(refused):find(case.says, 1, true) ~= nil, tostring(refused))
+    assert(assert(Fs.status(lock)).exists == case.locked, "shallow.lock after: " .. case.says)
+    assert(not assert(Fs.status(root .. kept .. ".idx")).exists, "an index was left after: " .. case.says)
+    -- The rival goes on: its index, its cut, and a read of what it fetched.
+    assert(Fs.write(root .. kept .. ".idx", assert(Fs.read(rival .. kept .. ".idx"))))
+    assert(Fs.write(root .. "/.git/shallow", THIRD .. "\n"))
+    local read, lost = assert(Git.open(root)):commit_info(THIRD)
+    assert(read ~= nil, case.says .. ": " .. tostring(lost))
+  end
+end
+
+--- A pack that cannot be written leaves `shallow` as it was, unlocked: a
+--- cut that named a commit the store lacks would hide the history from
+--- each later fetch. Here a directory holds the pack's name.
+local function test_fetch_leaves_the_cuts_where_no_pack_can_be_written(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local pack = cut_pack(source, THIRD)
+  assert(Fs.mkdirs(root .. "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20)) .. ".pack"))
+  local none, why = assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), depth = 1,
+    script = { advertised_with({ { "refs/heads/main", THIRD } }, CAPS),
+      packed_after(pkt("shallow " .. THIRD .. "\n") .. "0000", pack) },
+  })
+  assert(none == nil, "a pack was kept in place of a directory")
+  assert(not assert(Fs.status(root .. "/.git/shallow")).exists, tostring(why))
+  assert(not assert(Fs.status(root .. "/.git/shallow.lock")).exists, tostring(why))
+end
+
+--- A pack and a cut another process made after this handle read the store
+--- count: a server that is told of a cut commit sends its parents without it.
+local function test_fetch_sees_a_pack_kept_since_the_last_read(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  -- The handle reads `shallow`, then lists the packs.
+  assert(repo:index_pack(seal({}, 0)) == 0)
+  assert(not repo:has(THIRD))
+  local refs = { { "refs/heads/main", THIRD } }
+  assert(assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), depth = 1,
+    script = { advertised_with(refs, CAPS),
+      packed_after(pkt("shallow " .. THIRD .. "\n") .. "0000", cut_pack(source, THIRD)) },
+  }))
+  local sent: mut {string} = {}
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), depth = 5, sent = sent,
+    script = { advertised_with(refs, CAPS),
+      packed_after(pkt("unshallow " .. THIRD .. "\n") .. "0000", (assert(source:pack({ SECOND }, {})))) },
+  })
+  assert(got ~= nil, tostring(why))
+  assert(sent[2]!:find(pkt("shallow " .. THIRD .. "\n"), 1, true) ~= nil, sent[2]!)
+  assert(#assert(repo:log({ from = THIRD })) == 3 and not repo:is_shallow())
+end
+
+--- Fetches main into the repository at `root` from a server on the
+--- loopback that sends `replies`, and runs `rival` once the fetch has asked
+--- for the pack and before it is sent: what another process does meanwhile.
+local function fetch_beside(root: string, replies: {string}, depth: integer?,
+                            rival: function()): (Git.Fetched) | (nil, Failure)
+  local got, why: Git.Fetched?, Failure?
+  local asked = 0
+  Poll.run(function()
+    Net.with_loopback(function(conn: Net.Conn)
+      local request = ""
+      while true do
+        local head, body = request:match("^(.-\r\n\r\n)(.*)$")
+        if head ~= nil and #body! >= math.tointeger(tonumber(head:lower():match("content%-length: (%d+)") or "0"))! then
+          break
+        end
+        local chunk, _ = conn:read(4096)
+        if chunk == nil or chunk == false then return end
+        request = request .. chunk
+      end
+      asked = asked + 1
+      if asked == 2 then rival() end
+      assert(conn:write(replies[asked]!))
+    end, function(port: integer)
+      got, why = assert(Git.open(root)):fetch("http://127.0.0.1:" .. tostring(port) .. "/r.git", { "refs/heads/main" },
+        { timeout_ns = Clock.seconds(30), depth = depth })
+    end)
+  end)
+  assert(asked == 2, "the fetch did not ask for the pack: " .. tostring(why))
+  local fetched = got
+  if fetched == nil then return nil, why! end
+  return fetched
+end
+
+--- Two fetches at once of a shallow remote's history both keep it: the
+--- commit the other one has just kept is a cut here too.
+local function test_two_fetches_from_a_shallow_remote_race(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local replies = { advertised_with({ { "refs/heads/main", THIRD } }, CAPS, pkt("shallow " .. THIRD .. "\n")),
+    packed(cut_pack(source, THIRD)) }
+  local got, why = fetch_beside(root, replies, nil, function()
+    assert(assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, { timeout_ns = Clock.seconds(30), script = replies }))
+  end)
+  assert(got ~= nil, tostring(why))
+  assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
+end
+
+--- A fetch does not cut again what another deepened while it ran: the
+--- parents that one fetched would hang on no history, for `git gc` to drop.
+local function test_a_fetch_keeps_what_another_deepened_meanwhile(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  -- With a new cut too, the old one is looked for under the lock.
+  for i, lines in ipairs({ "", pkt("shallow " .. FIRST .. "\n") }) do
+    local root = tmp .. "/r" .. tostring(i)
+    empty(root)
+    local refs = advertised_with({ { "refs/heads/main", THIRD } }, CAPS)
+    local function fetch(depth: integer, cuts: string, pack: string): (Git.Fetched) | (nil, Failure)
+      return assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
+        timeout_ns = Clock.seconds(30), depth = depth, script = { refs, packed_after(cuts .. "0000", pack) },
+      })
+    end
+    local cut = cut_pack(source, THIRD)
+    assert(fetch(1, pkt("shallow " .. THIRD .. "\n"), cut))
+    local none, why = fetch_beside(root, { refs, packed_after(lines .. "0000", cut) }, 1, function()
+      assert(fetch(5, pkt("unshallow " .. THIRD .. "\n"), (assert(source:pack({ SECOND }, {})))))
+    end)
+    assert(none == nil and tostring(why):find("the cut at " .. THIRD .. " went while the fetch ran", 1, true) ~= nil,
+      tostring(why))
+    local repo = assert(Git.open(root))
+    assert(not repo:is_shallow() and #assert(repo:log({ from = THIRD })) == 3)
+    assert(not assert(Fs.status(root .. "/.git/shallow.lock")).exists)
+  end
+end
+
+--- A held `shallow.lock` refuses the fetch that would change the cuts, and
+--- leaves no pack, which git would never clear without its index. A fetch
+--- that brings a cut commit again and changes no cut needs no lock.
+local function test_only_a_fetch_that_changes_a_cut_needs_its_lock(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local cut = cut_pack(source, THIRD)
+  local function fetch(lines: string): (Git.Fetched) | (nil, Failure)
+    return assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), depth = 1,
+      script = { advertised_with({ { "refs/heads/main", THIRD } }, CAPS), packed_after(lines .. "0000", cut) },
+    })
+  end
+  local lock = root .. "/.git/shallow.lock"
+  assert(Fs.write(lock, ""))
+  local none, why = fetch(pkt("shallow " .. THIRD .. "\n"))
+  assert(none == nil and tostring(why):find("another git process holds the lock", 1, true) ~= nil, tostring(why))
+  local left = assert(Fs.list(root .. "/.git/objects/pack"))
+  assert(#left == 0, table.concat(left, " "))
+  assert(Fs.remove(lock))
+  assert(fetch(pkt("shallow " .. THIRD .. "\n")))
+  assert(Fs.write(lock, ""))
+  local got, trouble = fetch("")
+  assert(got ~= nil, tostring(trouble))
 end
 
 --- A shallow remote's cut is the store's cut too: the fetch keeps a

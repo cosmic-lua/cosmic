@@ -10,6 +10,7 @@ local invoke = require("cmd.cosmic.invoke")
 local record Component
   name: string
 end
+local COMPONENT <const> = Shape.record_of("Component")
 local record Document
   components: {Component}
 end
@@ -44,6 +45,19 @@ local function test_the_verb_prints_the_binary_s_own_rows(tmp: string)
   assert(printed.code == 0 and printed.stdout == assert(Fs.read(path)), printed.stderr)
   local named = invoke.run({ "bom", "list" }, { cwd = tmp })
   assert(named.code == 0 and named.stdout == listed.stdout, named.stderr)
+  local json = invoke.run({ "bom", "--json" }, { cwd = tmp })
+  local _, lines = json.stdout:gsub("[^\n]+\n", "")
+  local _, components = listed.stdout:gsub("[^\n]+\n", "")
+  assert(json.code == 0 and lines == components and lines > 0, json.stderr)
+  for line in json.stdout:gmatch("[^\n]+") do
+    local component, line_why = COMPONENT:decode_into(line)
+    assert(component ~= nil and names[component.name] == true, tostring(line_why) .. ": " .. line)
+    if component.name == "lua" then
+      assert(line:find('"license":"MIT","modified":[],"name":"lua","patched":["patch/lua/', 1, true) ~= nil, line)
+    end
+  end
+  local late = invoke.run({ "bom", "--json", "licenses" }, { cwd = tmp })
+  assert(late.code == 2 and late.stderr:find("name the command first", 1, true) ~= nil, late.stderr)
   local notices = invoke.run({ "bom", "licenses" }, { cwd = tmp })
   assert(notices.code == 0, notices.stderr)
   assert(notices.stdout:find("Lua.org, PUC-Rio", 1, true), "lua's notice is printed")
@@ -53,7 +67,7 @@ end
 --- A failure is complained about, and gets no summary that repeats it.
 local function test_a_failure_says_why_and_no_summary(tmp: string)
   local failed = invoke.run({ "bom", "cyclonedx", "-o", tmp .. "/nowhere/bom.json" }, { cwd = tmp })
-  assert(failed.code == 1 and failed.stdout == "", failed.stdout)
+  assert(failed.code == 5 and failed.stdout == "", failed.stdout)
   assert(failed.stderr:find("^cosmic: bom: ") ~= nil and not failed.stderr:find("\nbom: "), failed.stderr)
 end
 
@@ -61,12 +75,12 @@ end
 --- subcommand names the subcommand.
 local function test_a_file_is_read_or_refused_by_name(tmp: string)
   local missing = invoke.run({ "bom", "licences" }, { cwd = tmp })
-  assert(missing.code == 1 and missing.stderr:find("licences: ", 1, true) ~= nil and
+  assert(missing.code == 5 and missing.stderr:find("licences: ", 1, true) ~= nil and
       missing.stderr:find("did you mean licenses?", 1, true) ~= nil, missing.stderr)
   assert(Fs.write(tmp .. "/plain", ("no artifact\n"):rep(20)))
   for _, words in ipairs({ { "bom", "plain" }, { "bom", "licenses", "plain" } }) do
     local plain = invoke.run(words, { cwd = tmp })
-    assert(plain.code == 1 and plain.stdout == "" and plain.stderr:find("bom: plain: ", 1, true) ~= nil, plain.stderr)
+    assert(plain.code == 5 and plain.stdout == "" and plain.stderr:find("bom: plain: ", 1, true) ~= nil, plain.stderr)
   end
   local two = invoke.run({ "bom", "list", "a", "b" }, { cwd = tmp })
   assert(two.code == 2 and two.stderr:find("takes one file, not b too", 1, true) ~= nil, two.stderr)

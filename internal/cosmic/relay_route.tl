@@ -21,7 +21,8 @@
 --- side's, or `no <why>\n`, and the end is closed. `<why>` is one of a
 --- few fixed texts, never a failure's own words: the relay passes it on to
 --- the sandboxed program, which must not read there what the starter knows
---- of its own network. The relay reads the answer a byte at a time, so no
+--- of its own network; the starter is told those in its own process
+--- ([`Route.Failed`]). The relay reads the answer a byte at a time, so no
 --- byte of what follows is lost.
 ---
 ---     -- the starter, in a task of its run:
@@ -56,6 +57,12 @@ local record Route
   --- relay learns only whether it timed out, was refused or was
   --- unreachable.
   type Dial = function(host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+
+  --- Told in the starter, in a task of its run, why a dial of `host` at
+  --- `port` made no connection, once the relay is answered. The relay
+  --- chose both, so `host` is any bytes but white space. What it raises is
+  --- dropped.
+  type Failed = function(host: string, port: integer, failure: Failure)
 end
 
 --- The most bytes of a request or an answer line.
@@ -262,10 +269,17 @@ local function told_of(failure: Failure): string
   return "the starter made no connection"
 end
 
+--- A dial that made no connection.
+local record Missed
+  host: string
+  port: integer
+  failure: Failure
+end
+
 --- Answers one request, on the end `conn` the relay sent: the target's
 --- connection once `ok` is written, or nil once a refusal is (both ends
---- then closed).
-local function answered(conn: Stream.Duplex, dial: Route.Dial): Stream.Duplex?
+--- then closed), `missed` told of a dial that failed or raised.
+local function answered(conn: Stream.Duplex, dial: Route.Dial, missed: function(Missed)): Stream.Duplex?
   local line, _ = line_of(conn, Clock.monotonic_ns() + MOST_WAIT_NS)
   if line == nil then
     local _, _ = conn:close()
@@ -279,10 +293,19 @@ local function answered(conn: Stream.Duplex, dial: Route.Dial): Stream.Duplex?
     local _, _ = conn:close()
     return nil
   end
-  local far, failure = dial(host, port, math.max(1, math.min(timeout_ns, MOST_WAIT_NS)))
-  if far == nil then
-    local _, _ = conn:write("no " .. told_of(failure) .. "\n")
+  local failure: Failure? = nil
+  local made, far = pcall(function(): Stream.Duplex?
+    local conn_made, why = dial(host, port, math.max(1, math.min(timeout_ns, MOST_WAIT_NS)))
+    if conn_made == nil then failure = why end
+    return conn_made
+  end)
+  if not made or far == nil then
+    local why = failure
+    -- A raise is answered too: the relay holds the end it sent until an
+    -- answer, so an unanswered close costs it its whole wait.
+    local _, _ = conn:write("no " .. (if made and why ~= nil then told_of(why) else "route: the dial failed" end) .. "\n")
     local _, _ = conn:close()
+    missed({ host = host, port = port, failure = why or Failure.new(tostring(far)) })
     return nil
   end
   local told, _ = conn:write("ok\n")
@@ -304,15 +327,21 @@ end
 --- its own program's file), or this task is cancelled; every connection
 --- it carries is closed then, and each before that once it has passed no
 --- byte either way for `idle_ns`. At most 64 requests are answered (read
---- and dialled) at once; the connections made are not counted. In a task
+--- and dialled) at once; the connections made are not counted. `failed`
+--- holds none of those requests back: while 64 calls of it wait, a further
+--- failure is not told, and none is once the channel has ended. In a task
 --- of [`Poll.run`].
 --- @param channel integer The starter's end of the channel
 --- @param dial Route.Dial What makes each connection
 --- @param idle_ns integer|nil How long a connection may pass no byte either way; nil for five minutes
-function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer)
+--- @param failed Route.Failed|nil Told why each dial that made no connection did not
+function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, failed?: Route.Failed)
   local busy = 0
   -- Told of each request answered.
   local freed = Poll.notifier()
+  -- The calls of `failed` that have not returned.
+  local telling = 0
+  local over = false
   local live: mut {Stream.Duplex: boolean} = {}
   local function take(socket: raw.Socket)
     local checked, _ = raw.unix_stream(socket:fd())
@@ -324,17 +353,20 @@ function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer)
     busy = busy + 1
     live[conn] = true
     Poll.spawn(function()
-      local made, far = pcall(answered, conn, dial)
+      local lost: Missed? = nil
+      local made, far = pcall(answered, conn, dial, function(missed: Missed) lost = missed end)
       busy = busy - 1
       freed:notify_all()
       if not made or far == nil then
-        -- A raising dial is answered too: the relay holds the end it sent
-        -- until an answer, so an unanswered close costs it its whole wait.
-        if not made then
-          local _, _ = conn:write("no route: the dial failed\n")
-        end
         local _, _ = conn:close()
         live[conn] = nil
+        -- A dial cut short by the end of the run is no failure to tell.
+        local miss = lost
+        if miss ~= nil and failed ~= nil and not over and telling < MOST_AT_ONCE then
+          telling = telling + 1
+          local _, _ = pcall(failed, miss.host, miss.port, miss.failure)
+          telling = telling - 1
+        end
         return
       end
       live[far] = true
@@ -371,6 +403,7 @@ function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer)
       end
     end
   end
+  over = true
   -- The relay is gone: nothing it carried may hold the run.
   for conn in pairs(live) do
     local _, _ = conn:close()

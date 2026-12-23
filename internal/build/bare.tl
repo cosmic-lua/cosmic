@@ -10,6 +10,7 @@
 
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local TerminalText = require("internal.build.terminal_text")
 local type Stream = require("cosmic.stream")
 
 --- The pieces of a bare verb.
@@ -31,30 +32,12 @@ local record bare
   type Stdin = function(): Stream.Reader?, string
 
   --- How `escape` writes what it finds.
-  record EscapeOptions
-    --- Write a backslash as `\\`, and tab, newline and return as `\t`,
-    --- `\n` and `\r`, so the escaped text can be read back; any other
-    --- control byte is `\xHH` either way. Overrides `keep_tab_newline`.
-    named?: boolean
-    --- Leave a tab and a newline as they are, escaping every other
-    --- control byte (a header line, whose lines the caller joins with
-    --- newlines, keeps its tabs). `fetch` uses it, so a carriage return
-    --- is what it escapes.
-    keep_tab_newline?: boolean
-    --- Escape too each byte that is not part of valid UTF-8, and the
-    --- bytes of each C1 control (U+0080 to U+009F, which a UTF-8
-    --- terminal obeys) and of each invisible format character that
-    --- reorders or hides text ([`bare.spoofing`]): text another party
-    --- chose, as a tailnet peer's name, then passes only as characters
-    --- a terminal prints in the order they are written.
-    strict_utf8?: boolean
-  end
+  type EscapeOptions = TerminalText.Options
 
   --- The exit code of a run that did what was asked.
   mut ok: integer
-  --- The exit code of a run that ran and found a fault in what it
-  --- looked for: a checksum that did not match, a path or a member that
-  --- is not there, a value that cannot be printed.
+  --- The exit code of a run whose answer is no: a checksum that did not
+  --- match, a path or a member that is not there.
   mut failed: integer
   --- The exit code of a command line refused as it was typed: an option, a value or a word that the
   --- line alone shows is wrong.
@@ -64,14 +47,16 @@ local record bare
   mut undone: integer
   --- What every bare verb says of an empty file argument.
   mut empty_file: string
+
+  --- [`TerminalText.spoofing`].
+  mut spoofing: function(c: integer): boolean
+  --- [`TerminalText.escape`].
+  mut escape: function(text: string, options?: TerminalText.Options): string
 end
 
 bare.ok = 0
 bare.failed = Flags.FAILED
 bare.refused = Flags.REFUSED
--- TODO: give acme, agent and mcp `undone` for a read or a request that failed, and release for a failed listing
--- of its releases; then the verbs that are not bare, whose `cosmic help exit` text still counts a failed read or
--- write as 1, and a file run's missing file.
 bare.undone = Flags.UNDONE
 bare.empty_file = "an empty file name"
 
@@ -91,13 +76,13 @@ end
 
 --- The function a run of the verb `name` complains through: `line` goes
 --- to `err` as `cosmic: <name>: <line>`, what a terminal would act on in it
---- escaped ([`bare.escape`]): a line often names a path, or repeats what a
+--- escaped ([`TerminalText.lines`]): a line often names a path, or repeats what a
 --- file or a server said.
 --- @param name the verb's name
 --- @param err where a complaint line goes, without its newline
 function bare.complainer(name: string, err: function(line: string)): function(line: string)
   return function(line: string)
-    err("cosmic: " .. name .. ": " .. bare.escape(line, { keep_tab_newline = true, strict_utf8 = true }))
+    err("cosmic: " .. name .. ": " .. TerminalText.lines(line))
   end
 end
 
@@ -106,6 +91,12 @@ end
 --- @param why what stopped the bytes
 function bare.lost(why: string): string
   return "standard output: " .. why
+end
+
+--- `word`, a word or an option's value a refusal repeats: `""` where it is empty, which would else end the refusal
+--- after its "not".
+function bare.shown(word: string): string
+  return if word == "" then "\"\"" else word end
 end
 
 --- Whether a write to standard output went: true, or false after a
@@ -132,7 +123,7 @@ end
 --- verb's "-" reaches it.
 function bare.stdin(): Stream.Reader?, string
   local reader, why = Flags.reader("-")
-  if reader == nil then return nil, why end
+  if reader == nil then return nil, tostring(why) end
   return reader, ""
 end
 
@@ -182,73 +173,8 @@ function bare.stdin_of(text?: string): bare.Stdin
   end
 end
 
---- Whether code point `c` is a C1 control or a format character that
---- reorders or hides the text around it: a zero-width space, joiner or
---- mark (U+200B to U+200F), a line or paragraph separator or a bidi
---- embedding or override (U+2028 to U+202E), a bidi isolate (U+2066 to
---- U+2069), the Arabic letter mark, U+061C, or the byte order mark, U+FEFF. A peer could otherwise show
---- a name that reads as another's.
-function bare.spoofing(c: integer): boolean
-  return (c >= 0x80 and c <= 0x9F) or (c >= 0x200B and c <= 0x200F) or (c >= 0x2028 and c <= 0x202E) or
-    (c >= 0x2066 and c <= 0x2069) or c == 0x061C or c == 0xFEFF
-end
-
---- `text` with each byte from 0x80 on as `\xHH`, unless it starts a
---- valid UTF-8 character that is not [`bare.spoofing`], which passes
---- whole. An escaped character comes out as one escape per byte.
-local function strict_utf8(text: string): string
-  local out: mut {string} = {}
-  local i = 1
-  while true do
-    local at = text:find("[\128-\255]", i)
-    if at == nil then
-      out[#out + 1] = text:sub(i)
-      return table.concat(out)
-    end
-    out[#out + 1] = text:sub(i, at - 1)
-    local lead = assert(text:byte(at), "find answers a byte's index")
-    -- The lead byte gives the length, never utf8.offset, which steps past
-    -- any continuation bytes that follow the character as well.
-    local width = if utf8.len(text, at, at) ~= 1 then 1 elseif lead < 0xE0 then 2 elseif lead < 0xF0 then 3 else 4 end
-    if width > 1 and not bare.spoofing((assert(utf8.codepoint(text, at), "a valid character has one"))) then
-      out[#out + 1] = text:sub(at, at + width - 1)
-    else
-      for k = at, at + width - 1 do
-        out[#out + 1] = string.format("\\x%02X", (assert(text:byte(k), "the character's bytes are there")))
-      end
-    end
-    i = at + width
-  end
-end
-
---- `text` with each byte a terminal would act on -- 0x00 through 0x1f
---- and 0x7f -- as `\xHH`, so a name, a cell or a header never moves the
---- terminal or starts a line of its own. Bytes from 0x80 on, valid UTF-8
---- or not, pass through as they are unless `options.strict_utf8`.
---- `options` chooses the spellings of backslash, tab, newline and return.
---- @param text the text to make safe to print
---- @param options `named`, `keep_tab_newline` and `strict_utf8`; all off when nil
-function bare.escape(text: string, options?: bare.EscapeOptions): string
-  local named = options ~= nil and options.named == true
-  local keep_tab_newline = options ~= nil and options.keep_tab_newline == true
-  local pattern = "[\0-\31\127]"
-  if named then
-    pattern = "[\0-\31\127\\]"
-  elseif keep_tab_newline then
-    pattern = "[\0-\8\11-\31\127]"
-  end
-  local safe = text:gsub(pattern, function(byte: string): string
-    if named then
-      if byte == "\\" then return "\\\\" end
-      if byte == "\t" then return "\\t" end
-      if byte == "\n" then return "\\n" end
-      if byte == "\r" then return "\\r" end
-    end
-    return string.format("\\x%02X", (assert(byte:byte(), "gsub hands over one byte")))
-  end)
-  if options == nil or options.strict_utf8 ~= true then return safe end
-  return strict_utf8(safe)
-end
+bare.spoofing = TerminalText.spoofing
+bare.escape = TerminalText.escape
 
 --- `url` with any userinfo replaced by `***`, for every place a verb
 --- prints one: a password in a URL must not reach a log.

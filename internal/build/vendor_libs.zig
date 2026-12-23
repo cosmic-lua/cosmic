@@ -104,9 +104,8 @@ pub const lua_checks = [_][]const u8{ "-DLUAI_ASSERT", "-DLUA_USE_APICHECK" };
 /// the project cache's `cosmic-vendor/`, in their `assert` strings and
 /// type names. Each directory is named by its contents, so those paths
 /// are the same from every checkout at one cache path, which CI's is
-/// (COSMIC_ZIG_CACHE_SEED); a checkout's own `zig-cache`, in its build
-/// directory, names that
-/// checkout, as run-local's does.
+/// (COSMIC_ZIG_CACHE_SEED), and run-local's from run to run; a checkout's
+/// own `zig-cache`, in its build directory, names that checkout.
 // TODO: compile musl's debug information with `.` for its directory,
 // or strip it alone, once zig's libc build takes our flags (zig 0.17
 // builds it in the global cache with none of ours, keyed without the

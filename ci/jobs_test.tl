@@ -1,14 +1,14 @@
 --- Which jobs each kind of run has, against a git that answers from a
 --- table and an output kept in a list; no test runs the host's git.
 local ChangedPaths = require("ci.changed_paths")
-local GithubFake = require("ci.github_fake")
+local StepFake = require("ci.step_fake")
 local Jobs = require("ci.jobs")
 
 --- What `jobs` says to $GITHUB_OUTPUT in `env`, by name, and its status. A
 --- train's HEAD names the share 2/4 and changed nothing.
 local function chosen(env: {string:string}): {string:string}, integer
-  local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
-  local code = Jobs.choose(env, fake.host, function(argv: {string}, _seconds: integer): ChangedPaths.Ran
+  local fake = StepFake.new()
+  local code = Jobs.choose(env, fake.step, function(argv: {string}, _seconds: integer): ChangedPaths.Ran
     return { ok = true, output = if argv[1] == "log" then "Fix\n\nChecked-share: 2/4\nLanded-from: #1 at aa1\n" else "" end }
   end)
   local out: mut {string:string} = {}

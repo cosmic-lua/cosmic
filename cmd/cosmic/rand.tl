@@ -260,7 +260,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       local high_word = assert(request.words[2], "int takes two bounds, which the arity check holds it to")
       local lo, hi = integer_of(low_word), integer_of(high_word)
       if lo == nil or hi == nil then
-        complain("the bounds are whole numbers, not " .. low_word .. " and " .. high_word)
+        complain("the bounds are whole numbers, not " .. bare.shown(low_word) .. " and " .. bare.shown(high_word))
         return bare.refused
       end
       if lo > hi then
