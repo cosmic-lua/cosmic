@@ -33,15 +33,16 @@ local function system_link(step: string, dir: string): boolean
 end
 
 --- Walks `at`, an absolute path, a part at a time, to the real path it
---- reaches or why it is refused. A link in a directory beneath one of
---- `roots` (each grant's real path) must not lead out of the outermost
---- grant that gives `w` or `c` above it, since a program a sandbox held
---- there may have planted it; beneath a grant that only reads, a link may
---- lead out of it only where it is the system's. A link beneath no grant
---- is the policy's own name, and followed. As Linux's
---- core/sandbox_rules.c's `cosmic_grant_open` walks a grant. What is granted
---- is to be the real path the walk reached, so a link swapped after it
---- names nothing granted.
+--- reaches or why it is refused. A link in a directory beneath any of
+--- `roots` (each grant's real path) must not lead out of that one, since a
+--- program a sandbox held there may have planted it; out of one that only
+--- reads, the system's links may lead. It is held to every root and not to
+--- the outermost: a root may itself be what a planted link names, a
+--- directory above the link, and would vouch for it. A link beneath no
+--- grant is the policy's own name, and followed. Linux's start holds a link
+--- so too (core/sandbox_rules.c's `cosmic_grant_open`). What is granted is to
+--- be the real path the walk reached, so a link swapped after it names
+--- nothing granted.
 function planted_link.walk(at: string, roots: {planted_link.Root}): planted_link.Walked
   local here = "/"
   for part in at:gmatch("[^/]+") do
@@ -64,23 +65,19 @@ function planted_link.walk(at: string, roots: {planted_link.Root}): planted_link
         -- The directory as the grants' real paths spell it (APFS folds case).
         local real_dir, _ = sys.realpath(here)
         local dir = real_dir or here
-        local writer, granted: string, string = "", ""
-        for _, root in ipairs(roots) do
-          if Fs.within(dir, root.real) then
-            if root.writes and (writer == "" or #root.real < #writer) then writer = root.real end
-            if granted == "" or #root.real < #granted then granted = root.real end
-          end
-        end
         local named = string.format("%q", step)
-        if writer ~= "" and not Fs.within(real, writer) then
-          return { refused = "reached through the link " .. named .. ", which leads out of a grant that gives w or c (" ..
-              string.format("%q", writer) .. "): a program a sandbox held there may have put it there; grant the " ..
-              "real path" }
-        end
-        if writer == "" and granted ~= "" and not Fs.within(real, granted) and not system_link(step, here) then
-          return { refused = "reached through the link " .. named .. ", which leads out of the grant " ..
-              string.format("%q", granted) .. " and is not the system's (root's, in a directory only root " ..
-              "writes): a program a sandbox held may have put it there; grant the real path" }
+        for _, root in ipairs(roots) do
+          local leaves = Fs.within(dir, root.real) and not Fs.within(real, root.real)
+          if leaves and root.writes then
+            return { refused = "reached through the link " .. named .. ", which leads out of a grant that gives w or c (" ..
+                string.format("%q", root.real) .. "): a program a sandbox held there may have put it there; grant the " ..
+                "real path" }
+          end
+          if leaves and not system_link(step, here) then
+            return { refused = "reached through the link " .. named .. ", which leads out of the grant " ..
+                string.format("%q", root.real) .. " and is not the system's (root's, in a directory only root " ..
+                "writes): a program a sandbox held may have put it there; grant the real path" }
+          end
         end
         here = real
       else

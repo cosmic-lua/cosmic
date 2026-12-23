@@ -1460,7 +1460,7 @@ end
 --- `argv` with each image and clip it names, for the session to read, and each --grant by its real name, and the names of
 --- the images and clips: the session's root need then hold no link that leads to one. `-` is standard input, and a file that is not there is told of by the
 --- session, which reads it: both stay as given.
-local function with_real_names(r: Run, argv: {string}, here: string): {string}, {string}
+local function with_real_names(r: Run, argv: {string}, here: string, tools: Sandbox.Policy): {string}, {string}
   local words: mut {string} = {}
   local files: mut {string} = {}
   local function real(file: string): string
@@ -1474,7 +1474,11 @@ local function with_real_names(r: Run, argv: {string}, here: string): {string}, 
     if flag ~= "--grant" then return real(value) end
     local grant = grant_of(r, value, here)
     local found, _ = Fs.absolute(grant.path)
-    return (found or grant.path) .. ":" .. grant.letters
+    -- Only as `tools` grants it: a link swapped since keeps its name, which the session walks and refuses itself.
+    for _, given in ipairs(Sandbox.paths(tools)) do
+      if given.path == found then return given.path .. ":" .. grant.letters end
+    end
+    return grant.path .. ":" .. grant.letters
   end
   local names_file: {string: boolean} = { ["--image"] = true, ["--audio"] = true, ["--grant"] = true }
   -- The option the next word is the value of, or "".
@@ -1615,7 +1619,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain(name .. ": " .. servers_why)
     return bare.undone
   end
-  local words, media = with_real_names(r, argv, here)
+  local words, media = with_real_names(r, argv, here, tools)
   local holding = session_policy(r, got, here, tools, servers, media)
   local held_to = holding.policy
   if held_to == nil then

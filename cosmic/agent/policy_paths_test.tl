@@ -295,6 +295,11 @@ local function test_a_grant_through_a_link_out_of_what_is_granted_is_refused()
     assert(Fs.symlink(away, at .. "/out"))
   end
   assert(Fs.symlink("in", open .. "/inner"))
+  assert(Fs.write(open .. "/in/f", "x"))
+  assert(Fs.write(away .. "/in/f", "x"))
+  for _, name in ipairs({ "up", "up2" }) do
+    assert(Fs.symlink(Fs.dirname(open), open .. "/" .. name))
+  end
   local function asked(mode: string, path: string, opened?: string): Sandbox.Policy?, string
     local grants: mut {Sandbox.Path} = { { path = path, letters = "rw" } }
     if opened ~= nil then grants[#grants + 1] = { path = open, letters = opened } end
@@ -310,6 +315,16 @@ local function test_a_grant_through_a_link_out_of_what_is_granted_is_refused()
       assert(p == nil and why:find("reached through the link", 1, true) ~= nil, opened .. ": " .. why)
       local inside = assert(asked(mode, open .. "/inner", opened))
       assert(allows(inside, open .. "/in/f", "rw"), opened)
+    end
+    -- A link to a directory above it names a root that holds the link too, and so do two of them, each the other's.
+    local grants: mut {Sandbox.Path} = { { path = open, letters = "rwc" }, { path = open .. "/up", letters = "rwc" } }
+    for _ = 1, 2 do
+      for _, outer in ipairs({ "rwc", "r" }) do
+        local first: Sandbox.Path = { path = open, letters = outer }
+        local p, why = Policy.of(dir, { mode = mode, network = false, home = home, grants = { first, table.unpack(grants, 2) } })
+        assert(p == nil and why:find("/up\", which leads out of", 1, true) ~= nil, outer .. ": " .. why)
+      end
+      grants[#grants + 1] = { path = open .. "/up2", letters = "rwc" }
     end
     -- Granted alone, the link is beneath no grant: a name of the person's own.
     local alone = assert(asked(mode, open .. "/out/in"))
