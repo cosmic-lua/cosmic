@@ -387,8 +387,23 @@ local function test_a_short_receive_leaves_a_send_its_time()
     -- The next read times out as this one did.
     stream.quiet = false
   end
-  assert(ws:send("hello"))
+  -- Too long to go in one write with the frame's head.
+  assert(ws:send(("x"):rep(9000)))
   assert(#stream.limits == 2 and stream.limits[1] == 1000 and stream.limits[2] == 1000)
+end
+
+--- A short payload goes in one write with its frame's head, and so does none.
+local function test_a_short_frame_is_one_write()
+  for size, writes in pairs({ [0] = 1, [5] = 1, [8192] = 1, [8193] = 2 }) do
+    local sides: {WebSocket.End} = { "client", "server" }
+    for _, side in ipairs(sides) do
+      local stream = peer("", { 0 })
+      assert(WebSocket.over(stream, side):send(("x"):rep(size)))
+      assert(#stream.limits == writes, side .. " " .. tostring(size))
+      local frames = frames_of(stream.wrote, side == "client")
+      assert(#frames == 1 and frames[1] == line("frame", 1, ("x"):rep(size)))
+    end
+  end
 end
 
 --- A ping read while another task's frame is being written is answered after it, by a later receive.
