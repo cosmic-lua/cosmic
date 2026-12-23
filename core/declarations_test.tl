@@ -27,6 +27,7 @@ local Parser = require("lang.parser")
 local socket_fixture = require("internal.build.socket_fixture")
 local TlsFixture = require("internal.build.tls_fixture")
 local testing = require("internal.cosmic.testing")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 -- Every module that opens a raw module, required so that it is of the closure
@@ -442,7 +443,12 @@ local makers: {string: function(raw: {string: any}): Made} = {
       end }
   end,
   process = function(raw: {string: any}): Made
-    return { instances = { Relaunch = assert(call(raw["relaunch"], 3, 4)) }, release = nothing }
+    local relaunch = assert(call(raw["relaunch"], 3, 4))
+    -- A new descriptor, where this process has a core file to open.
+    local core = math.tointeger(members(relaunch)["core_fd"])
+    return { instances = { Relaunch = relaunch }, release = function()
+        if core ~= nil then assert(sys.close(core)) end
+      end }
   end,
   regex = function(raw: {string: any}): Made
     return { instances = { Program = call(raw["compile"], "a") }, release = nothing }
