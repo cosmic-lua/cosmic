@@ -1,5 +1,4 @@
 --- Internal: a request body read from a [`Stream.Reader`], for the
---- transfers of [`cosmic.http`] that send one: curl's, and the
 --- HTTP/1.1 exchange of [`cosmic.http.h1`].
 
 local Failure = require("cosmic.failure")

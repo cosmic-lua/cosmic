@@ -1,8 +1,5 @@
---- Internal: the requests of [`cosmic.http`] that go with no curl: those
---- where [`Http.Options.version`] is "2", those with
---- [`Http.Options.dial`] or [`Http.Options.via`], and every one where
---- internal/cosmic/http_client.tl says so. Each hop of a
---- request goes over a [`cosmic.net`] connection, TLS by [`cosmic.tls`]
+--- Internal: the requests of [`cosmic.http`]. Each hop of a request goes
+--- over a [`cosmic.net`] connection, TLS by [`cosmic.tls`]
 --- for https: HTTP/2, chosen by ALPN for https and from the first byte
 --- ("prior knowledge", h2c) for http, through the [`cosmic.http.h2`]
 --- client; or HTTP/1.1, through [`cosmic.http.h1`].
@@ -137,7 +134,7 @@ local CONNECT_NS <const> = Clock.seconds(30)
 local STALL_NS <const> = Clock.seconds(60)
 
 --- The header names a request may add itself, for which a blank value
---- sends none: core/http.c's `blank_removes`, which this list follows.
+--- sends none.
 local OWN <const>: {string: boolean} = {
   ["accept"] = true, ["accept-encoding"] = true, ["authorization"] = true, ["content-length"] = true,
   ["content-type"] = true, ["expect"] = true, ["proxy-authorization"] = true, ["proxy-connection"] = true,
@@ -145,8 +142,7 @@ local OWN <const>: {string: boolean} = {
 }
 
 --- The fields a hop to another origin keeps (`if-*` too), as
---- [`Http.Options`] says: core/http.c's `crosses_origin`, which this
---- list follows. Any other might be a credential.
+--- [`Http.Options`] says. Any other might be a credential.
 local CROSS_ORIGIN_KEPT <const>: {string: boolean} = {
   ["accept"] = true, ["accept-encoding"] = true, ["accept-language"] = true, ["cache-control"] = true,
   ["content-length"] = true, ["content-type"] = true, ["range"] = true, ["user-agent"] = true,
@@ -240,8 +236,7 @@ end
 
 --- The TLS client of a hop that offers `protocol` by ALPN. `first` says
 --- whether the hop goes to the request's first origin: only that origin
---- is shown `opts.identity`, a redirect back to it included, as curl's
---- `Curl_ssl_easy_config_complete` does; another origin a redirect leads
+--- is shown `opts.identity`, a redirect back to it included; another origin a redirect leads
 --- to does not see it. With `opts.pin` a redirect to another origin
 --- fails, so there is none.
 local function tls_client(opts: Fetch.Options, first: boolean, protocol: string): (Tls.Client) | (nil, Failure)

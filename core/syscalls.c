@@ -337,7 +337,7 @@ static const struct {
   const char *module, *name;
 } waits[] = {
   {"cosmic.sys", "clock_gettime"}, {"cosmic.sys", "nanosleep"},           {"cosmic.sys", "poll"},
-  {"cosmic.sys", "epoll_wait"},    {"internal.cosmic.http", "pump_fds"}, {"internal.cosmic.http", "pump"},
+  {"cosmic.sys", "epoll_wait"},
 };
 #define WAITS ((int)(sizeof waits / sizeof *waits))
 
@@ -1238,7 +1238,8 @@ static void watch_bit (int fd, bool on) {
 
 /* The watched numbers closed since `epoll_closed` last read them, each
  * once until it is watched again, at most CLOSED_MOST: `closed_count`
- * past that says more were closed than are kept. */
+ * past that says more were closed than are kept. A run's own close of
+ * its instance (`epoll_end`) is left out. */
 #define CLOSED_MOST 4096
 static int closed_numbers[CLOSED_MOST];
 static int closed_count;
@@ -1254,22 +1255,50 @@ void cosmic_fd_closed (int fd) {
   if (closed_count <= CLOSED_MOST) closed_count++;
 }
 
-COSMIC_SYSCALL(epoll_closed, 0) {
-  if (closed_count > CLOSED_MOST) {
-    closed_count = 0;
-    lua_pushboolean(L, 0);
-    return 1;
-  }
+/* Whether no close of `fd` is noted; false where they were not all
+ * kept, as it cannot be told. */
+static bool still_open (int fd) {
+  if (closed_count > CLOSED_MOST) return false;
+  for (int i = 0; i < closed_count; i++)
+    if (closed_numbers[i] == fd) return false;
+  return true;
+}
+
+COSMIC_SYSCALL(epoll_closed, 1) {
+  /* Told in one value, as the list is emptied: a failure between the two
+   * would leave the caller to close what it cannot tell is another's. */
+  lua_Integer epfd = luaL_checkinteger(L, 1);
+  luaL_argcheck(L, epfd >= -1 && epfd <= INT_MAX, 1, "a descriptor, or -1 for none");
   if (closed_count == 0) {
     lua_pushboolean(L, 1);
     return 1;
   }
-  lua_createtable(L, closed_count, 0);
+  lua_createtable(L, closed_count <= CLOSED_MOST ? closed_count : 0, 0);
+  if (!still_open((int)epfd)) {
+    lua_pushboolean(L, 0);
+    closed_count = 0;
+    return 1;
+  }
   for (int i = 0; i < closed_count; i++) {
     lua_pushinteger(L, closed_numbers[i]);
     lua_rawseti(L, -2, i + 1);
   }
   closed_count = 0;
+  return 1;
+}
+
+COSMIC_SYSCALL(epoll_end, 1) {
+  int epfd = cosmic_checkfd(L, 1);
+  bool own = still_open(epfd);
+  if (own) {
+    /* Its own close is no news to the run: the next instance most often
+     * takes the number. */
+    int count = closed_count;
+    cosmic_fd_closed(epfd);
+    closed_count = count;
+    close(epfd);
+  }
+  lua_pushboolean(L, own);
   return 1;
 }
 

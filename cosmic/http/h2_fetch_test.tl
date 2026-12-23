@@ -364,7 +364,7 @@ local function test_a_long_inner_run_of_spaces_is_kept_and_the_ends_trimmed()
   assert(seen == inner)
 end
 
---- Options core/http.c checks for curl are checked on version 2 too.
+--- Options are checked on version 2 too.
 local function test_redirect_options_out_of_range_raise_at_the_caller()
   for _, most in ipairs({ -1, 40000 }) do
     local ok, why = pcall(function()
@@ -395,7 +395,7 @@ local function test_an_identity_is_presented_to_a_server_that_asks()
 end
 
 --- Only the first origin is shown the identity, a redirect back to it
---- included, as curl shows it: A redirects to B (one server listening
+--- included: A redirects to B (one server listening
 --- at two ports, so two origins), which redirects back to A.
 local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_to()
   local a = assert(Net.listen(Net.tcp("127.0.0.1", 0)))

@@ -1604,22 +1604,19 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
   local ended = false
   local read_trouble = ""
   -- One line is written at a time, whole: shielded, so a request cancelled mid-write does not tear its line.
-  local writing = false
-  local turn = Poll.notifier()
+  local output = Poll.lock("mcp: another line is being written")
   local function send(text: string)
-    while writing do
-      local ok, _ = turn:wait()
-      if not ok then return end
+    if not output:acquire() then return end
+    if failure ~= nil then
+      output:release()
+      return
     end
-    if failure ~= nil then return end
-    writing = true
     local trouble: Failure? = nil
     Poll.shielded(function()
       local wrote, why = writer:write(text .. "\n")
       if not wrote then trouble = why end
     end)
-    writing = false
-    turn:notify_one()
+    output:release()
     if trouble ~= nil then
       failure = Failure.new("mcp: " .. tostring(trouble))
       wake:notify_all()

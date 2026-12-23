@@ -28,7 +28,6 @@ local function test_only_the_checked_core_instruments()
     drop_capabilities = function() local _, _ = testing.drop_capabilities() end,
     c_heap = function() testing.c_heap() end,
     fail_at = function() testing.fail_at() end,
-    live_transfers = function() testing.live_transfers() end,
     executable_path = function() testing.executable_path(4096) end,
     mountinfo_local_flock = function() testing.mountinfo_local_flock("", "0:1") end,
   }

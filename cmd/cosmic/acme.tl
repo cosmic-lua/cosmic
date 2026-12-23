@@ -120,7 +120,7 @@ local standard: verb.Io = {
   err = bare.err,
   read = function(path: string): string?, string
     local text, why = Flags.read(path)
-    if text == nil then return nil, why end
+    if text == nil then return nil, tostring(why) end
     return text, ""
   end,
   write = function(path: string, data: string, mode: integer): boolean, string

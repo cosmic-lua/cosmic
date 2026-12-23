@@ -4,7 +4,7 @@
  * how a test reaches the paths a Lua call takes when an allocation
  * fails, and the counted C heap (core/memory.h) that draws from the
  * same count; a count of the statements left open on the store's
- * databases and of the HTTP transfers alive; and the fault points of
+ * databases; and the fault points of
  * core/fault.h. Every other core carries core/testing.c, which reports
  * its configuration's name and registers the same instruments as
  * stand-ins that raise, so the table internal/cosmic/testing.d.tl

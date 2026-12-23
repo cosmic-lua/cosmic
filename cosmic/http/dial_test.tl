@@ -1196,7 +1196,7 @@ local function test_a_connection_is_of_the_run_that_dialed_it()
   assert(asked == 2, tostring(asked))
 end
 
---- The redirect rules of the curl path hold here: an empty Location
+--- An empty Location
 --- before the real one does not hide it, and `opts.pin`, the key of the
 --- URL's origin, lets no redirect leave it.
 local function test_a_redirect_that_leaves_the_origin_drops_credentials_and_fails_with_a_pin()

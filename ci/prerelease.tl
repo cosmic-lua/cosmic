@@ -50,6 +50,9 @@ local record Prerelease
   --- The name `commit` is released under, `<YYYYMMDD>-<commit>`: the UTC
   --- day of its committer date, which the API answers, then the commit.
   release_name: function(client: GithubApi.Client, repository: string, commit: string): string
+  --- The commit the tag `tag` of `repository` names; raises where there is
+  --- no such tag, or it names no commit. `wait` is [`Publish`]'s.
+  tagged: function(client: GithubApi.Client, repository: string, tag: string, wait?: function(ns: integer)): string
   --- What `stage` reads from its environment: PRODUCTS, RELEASE,
   --- RELEASE_NAME, SOURCE_COMMIT and SOURCE_RUN_URL.
   record Stage
@@ -652,14 +655,14 @@ local function target(object: GitObject?, what: string): string, string
 end
 
 --- The ref or annotated tag at `path`, read from the API.
-local function git_ref(p: Prerelease.Publish, path: string): GitRef
-  local ref, why = GIT_REF:decode_into(api_object(p, path))
+local function git_ref(client: GithubApi.Client, path: string): GitRef
+  local ref, why = GIT_REF:decode_into((assert(GithubApi.object(client, "GET", path))))
   assert(ref ~= nil, "GET " .. path .. ": " .. tostring(why))
   return ref
 end
 
 --- How many times the tag's ref is read before its 404 fails the
---- publish; the waits between grow by 2 s, 20 s in all.
+--- publish or the promotion; the waits between grow by 2 s, 20 s in all.
 local TAG_READS <const> = 5
 
 --- The tag's ref, read from the API. GitHub may answer a read of a ref it
@@ -667,11 +670,10 @@ local TAG_READS <const> = 5
 --- after one that found it may 404 again: each read of the tag is tried
 --- again while it answers 404, up to TAG_READS times. Any status but 2xx and 404 raises,
 --- as does a 404 on every read.
-local function tag_ref(p: Prerelease.Publish): GitRef
-  local tag = tag_of(p)
-  local path = "repos/" .. p.repository .. "/git/ref/tags/" .. tag
+local function tag_ref(client: GithubApi.Client, repository: string, tag: string, wait?: function(ns: integer)): GitRef
+  local path = "repos/" .. repository .. "/git/ref/tags/" .. tag
   for try = 1, TAG_READS do
-    local reply, why = GithubApi.request(p.client, "GET", path)
+    local reply, why = GithubApi.request(client, "GET", path)
     assert(reply ~= nil, why)
     if reply.status ~= 404 then
       assert(reply.status >= 200 and reply.status <= 299,
@@ -682,7 +684,6 @@ local function tag_ref(p: Prerelease.Publish): GitRef
     end
     assert(try < TAG_READS, tag .. ": each read of " .. path .. " answered 404 (" ..
         tostring(TAG_READS) .. " reads)")
-    local wait = p.wait
     if wait ~= nil then
       wait(Clock.seconds(try * 2))
     else
@@ -692,22 +693,27 @@ local function tag_ref(p: Prerelease.Publish): GitRef
   error("unreachable")
 end
 
---- The tag names the commit being published. It is resolved as a tag,
---- through git/ref/tags/, and not by commits/<name>, which would also
---- take a branch of that name; an annotated tag is peeled to the commit
---- it tags.
-local function verify_tag(p: Prerelease.Publish)
-  local tag = tag_of(p)
-  local ref = tag_ref(p)
+--- The commit `tag` names. It is resolved as a tag, through
+--- git/ref/tags/, and not by commits/<name>, which would also take a
+--- branch of that name; an annotated tag is peeled to the commit it tags.
+function Prerelease.tagged(client: GithubApi.Client, repository: string, tag: string, wait?: function(ns: integer)): string
+  local ref = tag_ref(client, repository, tag, wait)
   assert(ref.ref == "refs/tags/" .. tag, tag .. ": the API answered another ref")
   local sha, kind = target(ref.object, tag)
   -- A tag may tag a tag; a chain longer than this is no release tag.
   for _ = 1, 8 do
     if kind ~= "tag" then break end
-    local annotated = git_ref(p, "repos/" .. p.repository .. "/git/tags/" .. sha)
+    local annotated = git_ref(client, "repos/" .. repository .. "/git/tags/" .. sha)
     sha, kind = target(annotated.object, tag)
   end
   assert(kind == "commit", tag .. " names no commit")
+  return sha
+end
+
+--- The tag names the commit being published.
+local function verify_tag(p: Prerelease.Publish)
+  local tag = tag_of(p)
+  local sha = Prerelease.tagged(p.client, p.repository, tag, p.wait)
   assert(sha == p.commit or p.any_commit == true, tag .. " names another commit")
 end
 

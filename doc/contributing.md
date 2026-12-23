@@ -405,7 +405,7 @@ the guide examples in `doc/guides/` are checked while the tool boots, with
 the seed's checker, so an example cannot show a checker rule or a language
 change until the pin moves to a release that has it.
 a change to what the generator in [`lang/codegen.tl`] writes also differs from
-the seed, which the bridge refuses unless the change adds `lang/SEED_DIFFERS`
+the seed, which the bridge refuses unless the change adds [`lang/SEED_DIFFERS`]
 naming, one a line, each seed source whose Lua differs ([`lang/codegen.tl`], ...):
 source paths, no comments. a difference in a file not listed still fails the
 boot, as does a listed file that does not differ; the pin move that takes a
@@ -453,4 +453,5 @@ the tool named can be older than the tree's generator.
 [`internal/build/vendor_libs.tl`]: ../internal/build/vendor_libs.tl
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`lang/codegen.tl`]: ../lang/codegen.tl
+[`lang/SEED_DIFFERS`]: ../lang/SEED_DIFFERS
 [`Proc.find`]: ../cosmic/proc.tl

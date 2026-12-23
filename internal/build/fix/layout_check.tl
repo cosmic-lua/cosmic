@@ -16,7 +16,7 @@ local Lexer = require("lang.lexer")
 local Nodes = require("internal.build.fix.nodes")
 local Parser = require("lang.parser")
 local Roles = require("internal.build.fix.roles")
-local Trivia = require("internal.build.fix.trivia")
+local trivia_fixture = require("internal.build.fix.trivia_fixture")
 
 local record Check
   --- The line structure of `source`: for each token and for each comment whether a break lies before it and
@@ -82,7 +82,7 @@ end
 
 --- Whether item `i` of `items` is a comma that a layout may add or drop: one on the line of the code before it, with
 --- a `}` after it.
-local function table_comma(items: {Trivia.Item}, i: integer): boolean
+local function table_comma(items: {trivia_fixture.Item}, i: integer): boolean
   local item = items[i]
   if item == nil or item.kind ~= "token" or item.text ~= "," or item.newlines > 0 then
     return false
@@ -98,7 +98,7 @@ end
 
 --- The items of `items` that a layout moves forward: a binary operator that begins a line moves behind the code
 --- before it unless a blank line is before it, or a comment ends its line and another lies between it and the code.
-local function moved_of(items: {Trivia.Item}, operators: {integer: boolean}): {integer: boolean}
+local function moved_of(items: {trivia_fixture.Item}, operators: {integer: boolean}): {integer: boolean}
   local moved: mut {integer: boolean} = {}
   -- The comments since the last token, and whether the last of them is a trailing one.
   local between = 0
@@ -125,7 +125,7 @@ end
 --- the layout writes it.
 local function tokens_of(source: string): string
   local parsed, lexed = parsed_of(source)
-  local items = Trivia.of(source, lexed.tokens).items
+  local items = trivia_fixture.of(source, lexed.tokens).items
   local moved = moved_of(items, Continuation.of(Nodes.of(parsed.chunk)).operators)
   local tokens: mut {string} = {}
   local comments: mut {string} = {}
@@ -166,7 +166,7 @@ end
 --- The flags of the tokens of `source` and of its comments, in order.
 local function flags_of(source: string): {Flag}, {Flag}
   local parsed, lexed = parsed_of(source)
-  local stream = Trivia.of(source, lexed.tokens)
+  local stream = trivia_fixture.of(source, lexed.tokens)
   local items = stream.items
   local moved = moved_of(items, Continuation.of(Nodes.of(parsed.chunk)).operators)
   local tokens: mut {Flag} = {}
@@ -324,7 +324,7 @@ function Check.respaced(source: string, seed: integer): string
   local roled = Roles.of(Nodes.of(parsed.chunk))
   local bare = Continuation.of(Nodes.of(parsed.chunk)).bare
   local lines = statement_lines(parsed.chunk, roled)
-  local stream = Trivia.of(source, lexed.tokens)
+  local stream = trivia_fixture.of(source, lexed.tokens)
   local out: mut {string} = {}
   local state = seed
   if stream.shebang ~= nil then
@@ -372,7 +372,7 @@ function Check.reindented(source: string, seed: integer): string
   local parsed, lexed = parsed_of(source)
   local roled = Roles.of(Nodes.of(parsed.chunk))
   local lines = statement_lines(parsed.chunk, roled)
-  local stream = Trivia.of(source, lexed.tokens)
+  local stream = trivia_fixture.of(source, lexed.tokens)
   local items = stream.items
   -- The margin of each item that begins a line, a comment's being that of the first token after it.
   local margins: mut {integer: string} = {}
@@ -447,10 +447,10 @@ end
 
 --- `source` with the gaps between its tokens that `chooses` toggled where the tree stays the same: a gap on a line
 --- becomes a break, a single break becomes a space (only that, where `joining` is set).
-local function toggled(source: string, chooses: function(item: Trivia.Item): boolean, joining: boolean): string
+local function toggled(source: string, chooses: function(item: trivia_fixture.Item): boolean, joining: boolean): string
   local want = shape_of(source)
   local lexed = Lexer.lex(source, "f.tl")
-  local stream = Trivia.of(source, lexed.tokens)
+  local stream = trivia_fixture.of(source, lexed.tokens)
   local items = stream.items
   local shebang = stream.shebang
   -- For each gap between two tokens, the gap as it stands and whether it may change. A comment keeps its line, and
@@ -500,7 +500,7 @@ end
 
 function Check.rebroken(source: string, seed: integer): string
   local state: mut {integer: integer} = { [1] = seed }
-  return toggled(source, function(_: Trivia.Item): boolean
+  return toggled(source, function(_: trivia_fixture.Item): boolean
     local drawn = next_state(state[1] or seed)
     state[1] = drawn
     return drawn // 65536 % 3 == 0
@@ -508,7 +508,7 @@ function Check.rebroken(source: string, seed: integer): string
 end
 
 function Check.joined(source: string): string
-  return toggled(source, function(_: Trivia.Item): boolean
+  return toggled(source, function(_: trivia_fixture.Item): boolean
     return true
   end, true)
 end

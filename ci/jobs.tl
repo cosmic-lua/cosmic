@@ -16,8 +16,8 @@
 --- [`Jobs.platform`]'s `pr`, which ci.yml spells
 --- (internal/build/workflows_test.tl compares them).
 local ChangedPaths = require("ci.changed_paths")
+local StepEnv = require("ci.step_env")
 local Env = require("cosmic.env")
-local Github = require("ci.github")
 local TrainSuites = require("ci.train_suites")
 
 local record Jobs
@@ -88,32 +88,32 @@ function Jobs.platform(kind: string): string
   return "[" .. table.concat(jobs, ", ") .. "]"
 end
 
---- The step, in `env`, with `git` and `host`'s outputs and lines: 0, or 1
+--- The step, in `env`, with `git` and `step`'s outputs and lines: 0, or 1
 --- where it cannot tell the run's jobs.
-function Jobs.choose(env: {string:string}, host: Github.Host, git: ChangedPaths.Git): integer
+function Jobs.choose(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local event = env["GITHUB_EVENT_NAME"] or ""
   local on_main = env["GITHUB_REF"] == "refs/heads/main"
   if event == "push" then
-    host.output("platform=" .. Jobs.platform(if on_main then "push" else "train" end))
-    return if on_main then 0 else TrainSuites.choose(env, host, git) end
+    step.output("platform=" .. Jobs.platform(if on_main then "push" else "train" end))
+    return if on_main then 0 else TrainSuites.choose(env, step, git) end
   end
   if event ~= "schedule" and event ~= "workflow_dispatch" then
-    host.print("jobs: no jobs for a run on " .. event)
+    step.print("jobs: no jobs for a run on " .. event)
     return 1
   end
   local whole = event == "schedule" or on_main
   local macos = whole or env["MACOS"] == "true"
-  host.output("platform=" .. Jobs.platform(if macos then "full" else "dispatch" end))
-  host.output("products=" .. (if macos then "4" else "3" end))
-  host.output("checked=" .. (if whole then TrainSuites.unshared() else TrainSuites.matrix(0, true) end))
-  if not whole then host.output("join=run") end
+  step.output("platform=" .. Jobs.platform(if macos then "full" else "dispatch" end))
+  step.output("products=" .. (if macos then "4" else "3" end))
+  step.output("checked=" .. (if whole then TrainSuites.unshared() else TrainSuites.matrix(0, true) end))
+  if not whole then step.output("join=run") end
   return 0
 end
 
 --- `driver.tl jobs`, in the process's environment.
 function Jobs.command(_argv: {string}): integer
   local env = Env.all()
-  return Jobs.choose(env, Github.live(env), ChangedPaths.live_git(env))
+  return Jobs.choose(env, StepEnv.live(env), ChangedPaths.live_git(env))
 end
 
 return Jobs
