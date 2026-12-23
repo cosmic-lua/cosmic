@@ -71,7 +71,7 @@
 --- suspects, and one of a half of the suspects or, where there are none, of others that
 --- became ready since, or that the first had no room for. The second is built on top of
 --- the first, so that both can land: it is left alone until the first landed,
---- and dropped where that one did not. Where there is no first, or its first
+--- and dropped where that one did not or will not. None is built on one of which a job failed. Where there is no first, or its first
 --- attempt failed, the suspects go on main, and so does their other half
 --- where there are only suspects.
 ---
@@ -1731,11 +1731,11 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   if run.status ~= "completed" then
     local fine = run.run_attempt == 1
     -- What two jobs failed will not pass in the others, so they need not end first.
-    if run.run_attempt == 1 and #members > 1 and held == "" then
+    if run.run_attempt == 1 and held == "" then
       local so_far = FailedJobs.of(c.client, c.repository, run.id)
       -- What one failed most often fails again.
       fine = next(so_far.messages) == nil
-      local search: Search = if next(so_far.messages) ~= nil then searched(c, name, sha, members, so_far, true) else { waiting = "" } end
+      local search: Search = if not fine and #members > 1 then searched(c, name, sha, members, so_far, true) else { waiting = "" } end
       if search.waiting ~= "" or search.found ~= nil then
         cancelled(c, name, sha)
         return { over = false, said = if search.waiting ~= "" then search.waiting else name .. " failed: its run is cancelled" end,

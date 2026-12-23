@@ -2284,12 +2284,14 @@ local function test_what_stands_on_a_failed_train_ends_with_it()
     assert((said:find("\ntrain/run-77-1 holds 2: #2, #3", 1, true) ~= nil) == ends and
         (at(w.ran, deletes("train/run-5-1-2", NEXT_SHA)) ~= nil) == ends and at(w.ran, deletes("train/run-5-1", TRAIN_SHA)) == nil, case .. ": " .. said)
   end
-  local w = world()
-  open(w, { 1, 2, 3 })
-  train(w, { 1, 2 }, "in_progress", "", 1)
-  failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
-  local said = step(w)
-  assert(said:find("waits for the train that goes: #3", 1, true) ~= nil and #w.pushes == 0, said)
+  for _, numbers in ipairs({ { 1 }, { 1, 2 } }) do
+    local w = world()
+    open(w, { 1, 2, 3 })
+    train(w, numbers, "in_progress", "", 1)
+    failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
+    local said = step(w)
+    assert(said:find("waits for the train that goes: #3", 1, true) ~= nil and #w.pushes == 0, said)
+  end
 end
 
 --- One that failed goes on where main moved, as another landed beside it: what it fails still names who is at fault.
