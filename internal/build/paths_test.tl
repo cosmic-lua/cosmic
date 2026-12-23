@@ -122,7 +122,7 @@ local function test_prepare_makes_a_private_directory(tmp: string)
   assert(made == paths.required(root, env))
   for _, path in ipairs({ home .. "/nested", made }) do
     local st = assert(sys.stat(path))
-    assert(st.kind == "dir" and st.mode & 0x1ff == 0x1c0, path)
+    assert(st.kind == "dir" and (st.mode & 0x1ff) == 0x1c0, path)
   end
   assert(paths.prepare(root, env) == made)
   assert(not assert(Fs.status(root .. "/o")).exists)

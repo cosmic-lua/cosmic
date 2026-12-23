@@ -284,7 +284,7 @@ end
 
 local function owned_root(path: string)
   local st, why, errno = sys.lstat(path)
-  assert(st == nil and errno == sys.ENOENT or st ~= nil and st.kind == "dir",
+  assert((st == nil and errno == sys.ENOENT) or (st ~= nil and st.kind == "dir"),
     path .. ": owned root must be a directory, never a symbolic link: " .. tostring(why))
 end
 
@@ -298,8 +298,8 @@ local function not_roots_alone(path: string): string
   while true do
     local st, why = sys.lstat(at)
     if st == nil then return at .. ": " .. tostring(why) end
-    local sticky = st.mode & 0x200 ~= 0 and at ~= path and at ~= Fs.dirname(path)
-    if st.uid ~= 0 or st.kind == "link" or st.mode & 0x12 ~= 0 and not sticky then
+    local sticky = (st.mode & 0x200) ~= 0 and at ~= path and at ~= Fs.dirname(path)
+    if st.uid ~= 0 or st.kind == "link" or ((st.mode & 0x12) ~= 0 and not sticky) then
       return at .. ": a link, or another user than root can change it"
     end
     if at == "/" then return "" end
@@ -316,7 +316,7 @@ local function private_base(path: string, uid: integer)
       tostring(why))
   assert(st.uid == uid, path .. ": the base belongs to uid " .. tostring(st.uid) .. ", not " .. tostring(uid) ..
       "; remove it or set COSMIC_CI_LOCAL")
-  assert(st.mode & 0x12 == 0, path .. ": the base is writable by its group or others; remove it or set " ..
+  assert((st.mode & 0x12) == 0, path .. ": the base is writable by its group or others; remove it or set " ..
       "COSMIC_CI_LOCAL")
 end
 

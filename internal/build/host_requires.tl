@@ -434,7 +434,7 @@ local function admin(host: host_requires.Host): boolean
   local effective = read.data:match("\nCapEff:%s*(%x+)")
   if effective == nil then error("host_requires: /proc/self/status has no CapEff", 0) end
   local bits = math.tointeger(tonumber(effective:sub(-8), 16)) or 0 -- the low 32 bits hold bit 21
-  return bits & (1 << CAP_SYS_ADMIN) ~= 0
+  return (bits & (1 << CAP_SYS_ADMIN)) ~= 0
 end
 
 --- Whether this process gets a user namespace: the kernel's settings allow

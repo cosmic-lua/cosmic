@@ -71,7 +71,7 @@ function Failures.pick(text: string): {string}
       if #plain > width then
         -- Cut before a continuation byte, so no UTF-8 character is cut in half.
         local cut = width
-        while cut > 0 and (plain:byte(cut + 1) or 0) & 0xC0 == 0x80 do cut = cut - 1 end
+        while cut > 0 and ((plain:byte(cut + 1) or 0) & 0xC0) == 0x80 do cut = cut - 1 end
         plain = plain:sub(1, cut) .. "..."
       end
       picked[#picked + 1] = plain

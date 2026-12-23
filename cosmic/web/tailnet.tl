@@ -294,7 +294,7 @@ local function room(cache: Cache, now: integer)
       held = held + 1
     end
   end
-  if held > CACHE_ENTRIES * 3 // 4 then live, held = {}, 0 end
+  if held > (CACHE_ENTRIES * 3) // 4 then live, held = {}, 0 end
   cache.entries, cache.held = live, held
 end
 

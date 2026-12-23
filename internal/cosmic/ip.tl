@@ -172,7 +172,7 @@ function Ip.ipv6_text(bytes: {integer}): string
     if high == nil or low == nil then
       error("ip: ipv6_text takes the sixteen bytes of an address, not " .. tostring(#bytes), 2)
     end
-    all[#all + 1] = high << 8 | low
+    all[#all + 1] = (high << 8) | low
   end
   local best_at, best_len, at = 0, 1, 1
   while at <= 8 do

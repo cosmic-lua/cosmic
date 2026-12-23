@@ -112,11 +112,11 @@ end
 --- put back what it found, and a closed descriptor fails with its errno.
 local function test_fd_status_shows_what_set_nonblocking_set(tmp: string)
   local fd = assert(sys.open(tmp .. "/mode", sys.O_CREAT | sys.O_RDWR, 420))
-  assert((assert(sys.fd_status(fd))) & sys.O_NONBLOCK == 0)
+  assert(((assert(sys.fd_status(fd))) & sys.O_NONBLOCK) == 0)
   assert(sys.set_nonblocking(fd, true))
-  assert((assert(sys.fd_status(fd))) & sys.O_NONBLOCK ~= 0)
+  assert(((assert(sys.fd_status(fd))) & sys.O_NONBLOCK) ~= 0)
   assert(sys.set_nonblocking(fd, false))
-  assert((assert(sys.fd_status(fd))) & sys.O_NONBLOCK == 0)
+  assert(((assert(sys.fd_status(fd))) & sys.O_NONBLOCK) == 0)
   assert(sys.close(fd))
   local flags, why, errno = sys.fd_status(fd)
   assert(flags == nil and why ~= "" and errno == sys.EBADF, tostring(why))
@@ -382,7 +382,7 @@ end
 
 local function test_mkdir_takes_a_mode(tmp: string)
   assert(sys.mkdir(tmp .. "/d", 448))
-  assert(assert(sys.stat(tmp .. "/d")).mode & 511 == 448)
+  assert((assert(sys.stat(tmp .. "/d")).mode & 511) == 448)
 end
 
 local function test_rmdir_refuses_a_directory_with_entries(tmp: string)
@@ -450,7 +450,7 @@ local function test_chmod(tmp: string)
   local _, _ = sys.close(create(tmp .. "/a"))
   local changed, trouble = sys.chmod(tmp .. "/a", 384)
   assert(changed == true, trouble)
-  assert(assert(sys.stat(tmp .. "/a")).mode & 511 == 384)
+  assert((assert(sys.stat(tmp .. "/a")).mode & 511) == 384)
   do
     local got, got_why, got_errno = sys.chmod(tmp .. "/missing", 384)
     failed_with(sys.ENOENT, got, got_why, got_errno)
@@ -764,7 +764,7 @@ local function test_a_failed_execve_keeps_sigpipe_ignored(tmp: string)
   local _, _ = sys.close(fd)
   local ignored = assert(status:match("SigIgn:%s*(%x+)"), status)
   local mask = math.tointeger(tonumber(ignored, 16)) or 0
-  assert(mask & (1 << (sys.SIGPIPE - 1)) ~= 0,
+  assert((mask & (1 << (sys.SIGPIPE - 1))) ~= 0,
     "SIGPIPE is ignored again: " .. ignored)
 end
 
@@ -803,7 +803,7 @@ end
 --- Whether `fd` is closed on exec, as the descriptor's own flags say.
 local function closed_on_exec(fd: integer): boolean
   local flags = assert(sys.fd_flags(fd))
-  return flags & sys.FD_CLOEXEC ~= 0
+  return (flags & sys.FD_CLOEXEC) ~= 0
 end
 
 --- `stream_pair` gives two connected sockets, each closed on exec, that carry bytes both ways.
@@ -1031,9 +1031,9 @@ local function test_a_child_starts_with_this_process_s_signal_mask(tmp: string)
   -- This process was started by one too, so a mask its start leaked
   -- would be its own as well: SIGTERM (15), which nothing that starts a
   -- test blocks, would be blocked in both.
-  assert(mask(own, "SigBlk") & (1 << 14) == 0, own)
+  assert((mask(own, "SigBlk") & (1 << 14)) == 0, own)
   assert(mask(child, "SigCgt") == 0, child)
-  assert(mask(child, "SigIgn") & ~mask(own, "SigIgn") == 0, child)
+  assert((mask(child, "SigIgn") & ~mask(own, "SigIgn")) == 0, child)
 end
 
 local function test_cpu_count_is_at_least_one()
@@ -1088,7 +1088,7 @@ local function test_memory_available_is_a_plausible_count_of_bytes()
     return
   end
   assert(bytes ~= nil, why)
-  assert(math.type(bytes) == "integer" and bytes >= 1 << 20 and bytes < 1 << 50, tostring(bytes))
+  assert(math.type(bytes) == "integer" and bytes >= (1 << 20) and bytes < (1 << 50), tostring(bytes))
   local meminfo, _ = Fs.read("/proc/meminfo")
   local kilobytes = math.tointeger(tonumber(("\n" .. (meminfo or "")):match("\nMemTotal:%s*(%d+) kB")))
   if kilobytes ~= nil then assert(bytes <= kilobytes * 1024, tostring(bytes) .. " past MemTotal") end
@@ -1125,9 +1125,9 @@ local function test_memory_census_counts_external_strings_the_lua_count_leaves_o
   parts = {}
   collectgarbage("collect")
   local after = assert(sys.memory_census())
-  assert(#text == 8 << 20)
-  assert(after.allocated - before.allocated >= 8 << 20, tostring(after.allocated - before.allocated))
-  assert(after.lua - before.lua < 1 << 20, tostring(after.lua - before.lua))
+  assert(#text == (8 << 20))
+  assert(after.allocated - before.allocated >= (8 << 20), tostring(after.allocated - before.allocated))
+  assert(after.lua - before.lua < (1 << 20), tostring(after.lua - before.lua))
   assert(after.lua <= after.allocated and after.allocated <= after.in_use, "the order holds with the string alive")
   text = ""
   collectgarbage("collect")
@@ -1174,7 +1174,7 @@ local function test_getifaddrs_lists_the_loopback_on_darwin_and_fails_enosys_els
     local bytes = Address.parse(entry.address)
     assert(bytes ~= nil and #bytes == (if entry.family == "ipv4" then 4 else 16 end), shown)
     assert(entry.prefix >= 0 and entry.prefix <= #bytes * 8, shown)
-    if #bytes == 16 and bytes[1] == 0xfe and bytes[2] & 0xc0 == 0x80 then
+    if #bytes == 16 and bytes[1] == 0xfe and (bytes[2] & 0xc0) == 0x80 then
       assert(bytes[3] == 0 and bytes[4] == 0, "a link-local address keeps its scope: " .. shown)
     end
     if entry.address == "127.0.0.1" then
@@ -1299,7 +1299,7 @@ local function test_every_path_call_refuses_an_embedded_nul(tmp: string)
   raises(process.spawn, { path = program, argv = { "program" }, cwd = tmp .. "\0x" })
   -- The file the truncated paths name is exactly as it was.
   local st = assert(sys.stat(file))
-  assert(st.kind == "file" and st.mode & 511 == 420)
+  assert(st.kind == "file" and (st.mode & 511) == 420)
   assert(sys.stat(tmp .. "/moved") == nil and sys.lstat(tmp .. "/link") == nil)
 end
 
@@ -1572,8 +1572,8 @@ local function test_may_map_ids_answers_as_the_status_says()
       local status = read_file("/proc/self/status")
       local effective = assert(status:match("\nUid:%s+%d+%s+(%d+)"), status)
       local caps = assert(math.tointeger(tonumber(assert(status:match("\nCapEff:%s+(%x+)")):sub(-8), 16)))
-      local root = effective == "0" and (caps >> 6) & 1 == 1 and (caps >> 7) & 1 == 1 and
-        (not namespace or (caps >> 31) & 1 == 1)
+      local root = effective == "0" and ((caps >> 6) & 1) == 1 and ((caps >> 7) & 1) == 1 and
+        (not namespace or ((caps >> 31) & 1) == 1)
       if root then
         assert(ok, why)
       else
@@ -1672,11 +1672,11 @@ local function test_poll_answers_every_entry_of_a_descriptor_given_twice()
   local said = table.concat(revents as {number}, " ") -- cast: an integer is a number -- checked: cast_refused
   assert(#revents == 6, said)
   assert(revents[1] == 0, "a writing end asked to read: " .. said)
-  assert(revents[2] & sys.POLLIN ~= 0 and revents[2] & sys.POLLOUT == 0, said)
-  assert(revents[3] & sys.POLLOUT ~= 0 and revents[3] & sys.POLLIN == 0, said)
+  assert((revents[2] & sys.POLLIN) ~= 0 and (revents[2] & sys.POLLOUT) == 0, said)
+  assert((revents[3] & sys.POLLOUT) ~= 0 and (revents[3] & sys.POLLIN) == 0, said)
   assert(revents[4] == 0, "an unwatched entry: " .. said)
   assert(revents[5] == 0, "a reading end asked to write: " .. said)
-  assert(revents[6] & sys.POLLOUT ~= 0 and revents[6] & sys.POLLIN == 0, said)
+  assert((revents[6] & sys.POLLOUT) ~= 0 and (revents[6] & sys.POLLIN) == 0, said)
 end
 
 --- A hangup and a descriptor not open are reported in every entry of a
@@ -1690,8 +1690,8 @@ local function test_poll_answers_a_hangup_and_a_closed_descriptor_in_every_entry
     { sys.POLLIN, sys.POLLOUT, sys.POLLIN, sys.POLLOUT }, 0))
   local _, _ = sys.close(ends.reader)
   local said = table.concat(revents as {number}, " ") -- cast: an integer is a number -- checked: cast_refused
-  assert(revent(revents, 1) & sys.POLLHUP ~= 0 and revent(revents, 2) & sys.POLLHUP ~= 0, said)
-  assert(revent(revents, 3) & sys.POLLNVAL ~= 0 and revent(revents, 4) & sys.POLLNVAL ~= 0, said)
+  assert((revent(revents, 1) & sys.POLLHUP) ~= 0 and (revent(revents, 2) & sys.POLLHUP) ~= 0, said)
+  assert((revent(revents, 3) & sys.POLLNVAL) ~= 0 and (revent(revents, 4) & sys.POLLNVAL) ~= 0, said)
 end
 
 --- `poll` watches as many descriptors as the kernel lets a process
@@ -1746,7 +1746,7 @@ local function test_poll_watches_past_a_thousand_descriptors()
   assert(revents ~= nil, failure)
   assert(#revents == wanted + 1, "one answer per descriptor, not " .. tostring(#revents))
   for i = 1, wanted do
-    assert(revent(revents, i) & sys.POLLIN ~= 0, "descriptor " .. tostring(i) .. " answered " .. tostring(revent(revents, i)))
+    assert((revent(revents, i) & sys.POLLIN) ~= 0, "descriptor " .. tostring(i) .. " answered " .. tostring(revent(revents, i)))
   end
   assert(revents[wanted + 1] == 0, "an unwatched descriptor answered " .. tostring(revent(revents, wanted + 1)))
 end
@@ -1792,7 +1792,7 @@ local function test_umask_withholds_bits_and_answers_the_last(tmp: string)
   local ok, failure = pcall(function(): boolean
     local fd = assert(sys.open(tmp .. "/made", sys.O_WRONLY | sys.O_CREAT, 0x1ff))
     assert(sys.close(fd))
-    assert(assert(sys.stat(tmp .. "/made")).mode & 0x1ff == 0x1c0)
+    assert((assert(sys.stat(tmp .. "/made")).mode & 0x1ff) == 0x1c0)
     return sys.umask(0x12) == 0x3f
   end)
   sys.umask(before)
@@ -1817,7 +1817,7 @@ end
 local function test_fchmod_sets_the_bits_of_the_descriptors_file(tmp: string)
   local fd = assert(sys.open(tmp .. "/m", sys.O_WRONLY | sys.O_CREAT, 0x180))
   assert(sys.fchmod(fd, 0x1ed))
-  assert(assert(sys.stat(tmp .. "/m")).mode & 0xfff == 0x1ed)
+  assert((assert(sys.stat(tmp .. "/m")).mode & 0xfff) == 0x1ed)
   Test.raises(function() local _, _ = sys.fchmod(fd, -1) end)
   Test.raises(function() local _, _ = sys.fchmod(fd, 0x1000) end)
   assert(sys.close(fd))
@@ -1913,7 +1913,7 @@ end
 --- Whether the wake pipe of the open guards has a byte to read.
 local function woken(fd: integer): boolean
   local revents = assert(sys.poll({ fd }, { sys.POLLIN }, 0))
-  return revent(revents, 1) & sys.POLLIN ~= 0
+  return (revent(revents, 1) & sys.POLLIN) ~= 0
 end
 
 --- Guards nest. A signal moves the stamp every guard reads and wakes
@@ -2075,7 +2075,7 @@ local function test_mkfifo_makes_a_named_pipe(tmp: string)
   local path = tmp .. "/pipe"
   assert(sys.mkfifo(path, 0x180))
   local st = assert(sys.lstat(path))
-  assert(st.kind == "fifo" and st.mode & 0x1ff == 0x180, st.kind)
+  assert(st.kind == "fifo" and (st.mode & 0x1ff) == 0x180, st.kind)
   do
     local got, got_why, got_errno = sys.mkfifo(path)
     failed_with(sys.EEXIST, got, got_why, got_errno)

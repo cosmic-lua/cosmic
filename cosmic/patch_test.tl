@@ -45,7 +45,7 @@ local function test_apply_changes_the_tree_and_the_reverse_restores_it(tmp: stri
   assert(is_missing(tmp .. "/gone.txt"))
   assert(is_missing(tmp .. "/old.txt"))
   assert(read(tmp .. "/moved.txt") == "m\nN\n")
-  assert(assert(Fs.stat(tmp .. "/run.sh")).mode & 0x1ff == 0x1a4)
+  assert((assert(Fs.stat(tmp .. "/run.sh")).mode & 0x1ff) == 0x1a4)
   local back = assert(Patch.apply(tmp, entries, { reverse = true }))
   assert(back.applied and back.written)
   assert(read(tmp .. "/keep.txt") == "a\nb\nc\n")
@@ -53,7 +53,7 @@ local function test_apply_changes_the_tree_and_the_reverse_restores_it(tmp: stri
   assert(read(tmp .. "/old.txt") == "m\nn\n")
   assert(is_missing(tmp .. "/moved.txt"))
   assert(is_missing(tmp .. "/deep/er/new.txt"))
-  assert(assert(Fs.stat(tmp .. "/run.sh")).mode & 0x1ff == 0x1ed)
+  assert((assert(Fs.stat(tmp .. "/run.sh")).mode & 0x1ff) == 0x1ed)
 end
 
 --- A hunk that does not fit leaves every file as it was, the ones before it too.
@@ -160,7 +160,7 @@ local function test_a_parsed_patch_applies(tmp: string)
   assert(result.applied)
   assert(read(tmp .. "/f.txt") == "a\nB\n")
   assert(read(tmp .. "/n.txt") == "new\n")
-  assert(assert(Fs.stat(tmp .. "/n.txt")).mode & 0x1ff == 0x1ed)
+  assert((assert(Fs.stat(tmp .. "/n.txt")).mode & 0x1ff) == 0x1ed)
   -- unstripped, the names are under a/ and b/, which are not there
   local unstripped = assert(Diff.parse(text))
   local missing = assert(Patch.apply(tmp, unstripped))

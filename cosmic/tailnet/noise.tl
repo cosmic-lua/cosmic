@@ -395,7 +395,7 @@ function Noise.initiate(machine: Key.Secret, control: Key.Public, version: integ
   if math.type(version) ~= "integer" or version < 0 or version > 0xffff then
     error("tailnet.noise: the version is an integer from 0 to 65535", 2)
   end
-  local ephemeral = opts and opts.ephemeral or Key.generate("x25519")
+  local ephemeral = (opts and opts.ephemeral) or Key.generate("x25519")
   local state = start(version, control.bytes)
   -- -> e, es, s, ss
   state:mix_hash(ephemeral.public.bytes)
@@ -508,7 +508,7 @@ function Noise.accept(initiation: string, source: Stream.Reader, sink: Stream.Wr
     return nil, refuse("the client's initiation tag does not open")
   end
   -- <- e, ee, se
-  local ephemeral = opts and opts.ephemeral or Key.generate("x25519")
+  local ephemeral = (opts and opts.ephemeral) or Key.generate("x25519")
   state:mix_hash(ephemeral.public.bytes)
   local ee, why3 = state:mix_dh(ephemeral, client_ephemeral)
   if ee == nil then return nil, refuse("ee: " .. tostring(why3)) end

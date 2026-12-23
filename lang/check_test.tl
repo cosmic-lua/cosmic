@@ -315,6 +315,11 @@ local CASES <const>: {Case} = {
     fix = "use the `if` expression: `if c then 1 else 2 end`",
   },
   {
+    code = "mixed_operators", source = "local n = 6\nlocal x = n & 2 == 2\n", at = { line = 2, column = 11 },
+    msg = "`&` and `==` stand together with no parentheses: `n & 2` is read first",
+    fix = "write `(n & 2)`, as `cosmic fix` does, or put the parentheses where you mean them",
+  },
+  {
     code = "concat_type", source = "local n = 1\nlocal s = \"a\" .. n\n", at = { line = 2, column = 18 },
     msg = "`n` is `integer`, and `..` takes strings", fix = "write `tostring(n)` or `string.format(\"%d\", n)`",
   },
@@ -971,6 +976,21 @@ local function test_a_call_that_answers_several_values_as_the_last_argument_says
   assert(not has(plain.fix, "values 2.."), plain.fix)
 end
 
+--- The orders that stand with no parentheses: comparisons under `and` and `or`, arithmetic and `..` in a comparison, the
+--- arithmetic a school teaches, a chain that groups either way, and a sign or `not` where it binds first.
+local function test_the_usual_orders_of_operators_need_no_parentheses()
+  local head = "local a, b, c = 6, 3, 2\nlocal p, q, r = true, false, true\nlocal s = \"x\"\n"
+  for _, written in ipairs({
+      "p and q and r", "p or q or r", "a < b and b < c", "a == b or b ~= c", "p and not q", "not p or q",
+      "a + 1 < b - 1", "a * b >= c % b", "a ^ 2 > b", "s .. s == s", "a + b * c - a // b", "a - b - c + a",
+      "a * b * c", "2 * a ^ 2 + b ^ 2", "a | b | c", "a & b & c", "a ~ b ~ c", "s .. s .. s", "2 ^ -a", "-a * b",
+      "~a & b", "#s + a", "a * -b", "(p and q) or r", "(a & b) == c", "not not p", "not p is boolean", "p is boolean and q",
+  }) do
+    local r = Programs.run(head .. "print(" .. written .. ")\n")
+    assert(Programs.codes(r):find("mixed_operators", 1, true) == nil, written)
+  end
+end
+
 local function test_every_code_has_a_row_with_a_rule_a_reason_and_a_fix_and_the_catalog_names_each_once()
   local owned: mut {string: boolean} = {}
   for _, row in ipairs(Check.catalog) do
@@ -1034,16 +1054,16 @@ local c: Color = if p.x > 1 then "red" else "green" end
 local a: integer = 1
 local b: number = 2.5
 local sum = a + b
-local whole: integer = a * 2 // 3 % 5
+local whole: integer = ((a * 2) // 3) % 5
 local ratio: number = a / 2
 local power: number = a ^ 2
-local bits: integer = (a & 3) | (a << 1) ~ a
+local bits: integer = (a & 3) | ((a << 1) ~ a)
 local text: string = "n=" .. tostring(a) .. "!"
 local less: boolean = a < b
 local same: boolean = "a" < text
 local neg: integer = -a
 local length: integer = #text
-local ok: boolean = not less and same or a == 1
+local ok: boolean = (not less and same) or a == 1
 ]],
   ["optionals, defaults and honest or"] = [[
 local function find(): string?
@@ -1767,7 +1787,7 @@ local function test_an_or_or_and_whose_left_operand_is_never_adds_no_type_and_no
   assert(codes_of(source) == "", codes_of(source))
   local typed = "local sn0: string? = nil\nif sn0 ~= nil then\n  local s: string = sn0 or \"a\"\n  print(s)\nend\n"
   assert(codes_of(typed) == "", codes_of(typed))
-  local conj = "local sn0: string? = nil\nif sn0 ~= nil then\n  local a = sn0 and 1\n  local b = sn0 and 1 or 2\n  print(a, b)\nend\n"
+  local conj = "local sn0: string? = nil\nif sn0 ~= nil then\n  local a = sn0 and 1\n  local b = (sn0 and 1) or 2\n  print(a, b)\nend\n"
   assert(codes_of(conj) == "", codes_of(conj))
   -- a never left does not excuse a right operand that is wrong for its position
   local wrong = "local sn0: string? = nil\nif sn0 ~= nil then\n  local n: integer = sn0 or \"a\"\n  print(n)\nend\n"
@@ -2091,7 +2111,7 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
   assert(guarded("i >= 1 and i <= #xs", "    local ys: mut {integer} = {}\n    ys[i] = v") == "array_hole")
   assert(guarded("i >= 1 and i <= #xs", "    local j = i + 1\n    xs[j] = v") == "array_hole")
   -- an `or` does not hold both bounds, nor does a negation, nor the `else` of the test
-  assert(guarded("i >= 1 and i <= #xs or c", "    xs[i] = v") == "array_hole")
+  assert(guarded("(i >= 1 and i <= #xs) or c", "    xs[i] = v") == "array_hole")
   assert(guarded("not (i < 1) and i <= #xs", "    xs[i] = v") == "array_hole")
   expect_codes(head .. "local function put(i: integer)\n  if i >= 1 and i <= #xs then\n  else\n    xs[i] = v\n  end\nend\n", "array_hole")
   -- a nil, or a value that may be nil, takes an element out of the middle
@@ -3006,7 +3026,7 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
   stays("i >= 1 and i <= #xs", "    return xs[i + 1]")
   stays("i >= 1 and i <= #xs", "    return xs[i - 1]")
   -- an `or` does not hold both bounds, nor does a negation, nor the `else` of the test, nor the code after it
-  stays("i >= 1 and i <= #xs or c", "    return xs[i]")
+  stays("(i >= 1 and i <= #xs) or c", "    return xs[i]")
   stays("not (i < 1) and i <= #xs", "    return xs[i]")
   expect_codes(head .. "local function at(i: integer): integer\n  if i >= 1 and i <= #xs then\n    return 1\n  else\n" ..
       "    return xs[i]\n  end\nend\n", "index_may_be_nil")

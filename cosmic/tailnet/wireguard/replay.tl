@@ -41,7 +41,7 @@ local class Filter
     local at = block & BLOCK_MASK
     local bit = 1 << (counter & BIT_MASK)
     local old = ring[at] or 0
-    if old & bit ~= 0 then return false end
+    if (old & bit) ~= 0 then return false end
     ring[at] = old | bit
     return true
   end

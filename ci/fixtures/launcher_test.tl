@@ -219,7 +219,7 @@ local function test_launcher_cache_policy_and_integrity(tmp: string)
   Process.chmod(setgid_parent, 0x5ed)
   local inherited = setgid_parent .. "/cores"
   outcome_ok(run(ctx, "setgid-leaf", inherited), "leaf made under a setgid parent")
-  assert(assert(Fs.stat(inherited)).mode & 0x1ff == 0x1c0, "setgid leaf is not private")
+  assert((assert(Fs.stat(inherited)).mode & 0x1ff) == 0x1c0, "setgid leaf is not private")
   -- Setgid is set aside, and nothing else: a group that can read is
   -- accepted, and one that can write is refused.
   local group_read = ctx.work .. "/setgid-group-read"
