@@ -130,9 +130,9 @@ line below it. [`internal/build/markers.tl`] has the rules.
   fixed. a marker written by hand for it (`-- <stage>: <code>`) is
   refused against the merge base, which held none of its code, and no
   file of counts exists to take a row.
-- a marker whose finding is gone is stale. `bin/cosmic fix .` removes
-  it, and `cosmic check` and the tree check name it. run `fix .` after
-  a change that removes findings and commit what it wrote.
+- a marker whose finding is gone is stale. `bin/cosmic fix` removes
+  it from the files it is given, and `cosmic check` names it. run `fix .`
+  after a change that removes findings elsewhere and commit what it wrote.
 - the markers only fall. the tree check `ceilings`
   ([`internal/build/ceilings_base.tl`]) counts each file's markers of each code and
   refuses a file that holds more than it did at the merge base with
