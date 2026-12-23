@@ -203,7 +203,7 @@ end
 local entering: (function(): {string:string}?, string)? = nil
 
 --- A rebuild that failed in a process that goes on ([`reboot.recheck`]): the checkout it read ([`staged_state`]), and
---- when, on the monotonic clock.
+--- when it had failed, on the monotonic clock.
 local record Attempt
   state: string
   at_ns: integer
@@ -212,12 +212,13 @@ end
 --- Whether [`reboot.recheck`] makes the check under way.
 local rechecking = false
 
---- The rebuild the check under way started, and the last that failed.
-local attempted: Attempt? = nil
+--- The checkout the rebuild the check under way started reads, and the last that failed.
+local attempted: string? = nil
 local failed_attempt: Attempt? = nil
 
---- How long a rebuild that failed stands for a checkout that has not changed: what failed it may be outside the checkout.
-local RETRY_NS <const> = Clock.seconds(600)
+--- How long a rebuild that failed stands for a checkout that has not changed: what failed it may be outside the checkout,
+--- or in what [`staged_state`] does not see.
+local RETRY_NS <const> = Clock.seconds(120)
 
 --- Replaces this process with `program` running `argv`, in
 --- `environment`, after the hook of [`reboot.recheck`], if one is set,
@@ -254,11 +255,13 @@ local function state_of(handle: work.Handle, seen?: reboot.Seen): reboot.State?,
   return "core", ""
 end
 
---- A digest of every file staged in `handle`: a rebuild may be refused for one the tool does not carry, a program under
---- `ci/` say, which its fingerprint leaves out.
+--- A digest of every file a stage of `handle` hashed: a rebuild may be refused for one the tool does not carry, a program
+--- under `ci/` or [`bin/cosmic-bootstrap`] say, which its fingerprint leaves out. The sources under `vendor/` and the modes
+--- of files are not in it, so a checkout mended there waits for `RETRY_NS`.
 local function staged_state(handle: work.Handle): string?, string
   local rows, trouble = handle.db:rows("SELECT lower(hex(sha256(group_concat(path || ' ' || sha256, char(10) " ..
-      "ORDER BY path)))) FROM (SELECT path, sha256 FROM files UNION SELECT path, sha256 FROM tool)")
+      "ORDER BY path)))) FROM (SELECT path, sha256 FROM files UNION SELECT path, sha256 FROM tool " ..
+      "UNION SELECT path, sha256 FROM scanned)")
   if rows == nil then return nil, tostring(trouble) end
   return assert(rows[1], "a hash query answers one row"):text(1), ""
 end
@@ -787,7 +790,7 @@ end
 --- [`reboot.stale_exit`] says: that is what is checked and rebuilt, and a
 --- check deferred leaves the project staged by the tool as it is. With a
 --- lean tool ([`reboot.lean_exit`]) that is told on stderr, and 3 returned. A rebuild that failed is
---- not made again, nor its reason said again, while the checkout has not changed, for ten minutes. `before_enter`,
+--- not made again, nor its reason said again, while the checkout has not changed, for two minutes. `before_enter`,
 --- when given, is asked only once the rebuild has succeeded,
 --- immediately before the exec, and nothing is written for the
 --- successor earlier: it returns the environment entries the successor
@@ -805,7 +808,8 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   entering, rechecking, attempted = before_enter, true, nil
   local code = reboot.stale_exit(argv, true, root, seen)
   entering, rechecking = nil, false
-  if attempted ~= nil then failed_attempt = attempted end
+  local attempt = attempted
+  if attempt ~= nil then failed_attempt = { state = attempt, at_ns = Clock.monotonic_ns() } end
   -- A root that can have no build directory (one the build home is in) stages nothing, so it needs no mark.
   if code ~= nil and directory ~= nil then unchecked_trees[directory] = true end
   -- A run that failed exits, which lets go of the rebuild lock it took; this process goes on.
@@ -954,12 +958,12 @@ local function serialize(handle: work.Handle, root: string,
           log:complain(closing(handle, state_trouble))
           return 5
         end
-        local last, now = failed_attempt, Clock.monotonic_ns()
-        if last ~= nil and last.state == state and now - last.at_ns < RETRY_NS then
+        local last = failed_attempt
+        if last ~= nil and last.state == state and Clock.monotonic_ns() - last.at_ns < RETRY_NS then
           local _, _ = work.close(handle)
           return 3
         end
-        attempted = { state = state, at_ns = now }
+        attempted = state
       end
       return nil
     end

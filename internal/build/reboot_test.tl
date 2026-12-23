@@ -116,6 +116,8 @@ local function test_a_recheck_boots_an_unchanged_checkout_once(tmp: string)
   assert(Fs.mkdirs(checkout .. "/ci"))
   assert(Fs.write(checkout .. "/ci/driver.tl", "return {}\n"))
   assert(boots(), "a checkout whose ci/ changed was not booted")
+  assert(Fs.write(checkout .. "/bin/cosmic-bootstrap", "#!/bin/sh\n"))
+  assert(boots(), "a checkout whose bootstrap launcher changed was not booted")
 end
 
 --- A binding header the boot would refuse is refused before bin/zig

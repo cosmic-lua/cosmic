@@ -541,7 +541,7 @@ local function reentering(s: Session, body: string, unanswered: function(): stri
   local staged = if reboot.unchecked(s.root) then ", which stages nothing," else "" end
   return "cosmic: the tool could not be rebuilt from the checkout it was built from (exit " .. tostring(code) ..
     "; the server's log says why): it goes on as it is" .. staged .. " and tries again at a save, once the checkout has " ..
-    "changed or ten minutes have passed"
+    "changed or two minutes have passed"
 end
 
 --- The messages to send in reply to the message `body`, encoded, and what to show the person of a
