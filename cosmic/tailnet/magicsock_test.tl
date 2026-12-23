@@ -873,7 +873,7 @@ local function test_netmap_endpoints_are_capped()
     local from = "127.0.0.1:" .. tostring(raw.address.port)
     local endpoints: mut {string} = {}
     for i = 1, 5000 do
-      endpoints[i] = ("127.7.%d.%d:9"):format(i // 250, 1 + i % 250)
+      endpoints[i] = "127.0.0.1:" .. tostring(10000 + i)
     end
     local function set(list: {string})
       sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, endpoints = list, home_derp = 0 } })
@@ -887,10 +887,15 @@ local function test_netmap_endpoints_are_capped()
     -- Another list takes the place of the first.
     local others: mut {string} = {}
     for i = 1, 1000 do
-      others[i] = ("127.8.%d.%d:9"):format(i // 250, 1 + i % 250)
+      others[i] = "127.0.0.1:" .. tostring(20000 + i)
     end
     set(others)
     assert(size(peer.paths) == 64 and peer.count == 64 and peer.paths[others[1]!] ~= nil)
+
+    -- None that can be no path, as in a call-me-maybe.
+    set({ "0.0.0.0:1", "224.0.0.1:1", "255.255.255.255:1", "[fe80::1]:1", "[ff02::1]:1", "[::]:1", others[1]! })
+    assert(peer.count == 1 and peer.paths[others[1]!] ~= nil)
+    set(others)
 
     sock:on_disco(sealed(bob, sock, { kind = "ping", tx_id = string.rep("\5", 12), node_key = b_pub }), from)
     assert(peer.paths[from] ~= nil and peer.count == 65)
@@ -906,14 +911,14 @@ local function test_a_ping_is_answered_past_a_full_peer_of_the_same_disco_key()
   Poll.run(function()
     local sock = idle_socket({ 900 })
     local bob = keys()
-    local b_pub, full_pub = bob.node.public.bytes, string.rep("\1", 32)
+    local b_pub, full_pub = bob.node.public.bytes, string.rep("\0", 32)
     local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local from = "127.0.0.1:" .. tostring(raw.address.port)
     local listed: mut {string} = {}
     local called: mut {string} = {}
     for i = 1, 64 do
-      listed[i] = "127.7.0." .. tostring(i) .. ":9"
-      called[i] = "127.7.1." .. tostring(i) .. ":9"
+      listed[i] = "127.0.0.1:" .. tostring(10000 + i)
+      called[i] = "127.0.0.1:" .. tostring(20000 + i)
     end
     local disco = bob.disco.public.bytes
     local crowded: Magicsock.Peer = { public = full_pub, disco = disco, endpoints = listed, home_derp = 0 }
