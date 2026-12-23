@@ -16,7 +16,7 @@
 # `gather` puts what the workflow uploads in EVAL_DIR/results, as far as
 # the steps before it came, without the homes and the binaries, and the
 # report's totals in the run's summary. It prints the report, the failed
-# runs and the guide's transcripts in the job's log.
+# runs, the guide's transcripts and main's other runs in the job's log.
 set -eu
 # A runner's steps run with umask 0, which bin/cosmic refuses for its build directory.
 umask 022
@@ -84,17 +84,25 @@ gather)
   else
     echo "The round wrote no report: see round.log in the artifact." >> "$GITHUB_STEP_SUMMARY"
   fi
-  # The log too, which the API serves where an artifact's host is not reachable: the report, the runs that failed and
-  # the guide's transcripts. What a model wrote is in them, so no line of theirs is taken as a workflow command.
+  # The log too, which the API serves where an artifact's host is not reachable: the report, the runs that failed, the
+  # guide's transcripts, and last, as they are the most, main's other runs: the report does not say what a slow one that
+  # passed read and ran. What a model wrote is in them, so no line of theirs is taken as a workflow command.
   stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   echo "::stop-commands::$stop"
+  show() {
+    printf '\n===== %s\n' "${1#"$results/"}"
+    cat "$1"
+  }
   for file in "$results/report.md" "$results"/main/*.txt "$results"/ctl/*.txt "$results"/guide/*; do
     [ -s "$file" ] || continue
     case $file in
-    *.txt) [ "$(head -n 1 "$file")" = "grade: fail" ] || continue ;;
+    "$results"/main/*.txt | "$results"/ctl/*.txt) [ "$(head -n 1 "$file")" = "grade: fail" ] || continue ;;
     esac
-    printf '\n===== %s\n' "${file#"$results/"}"
-    cat "$file"
+    show "$file"
+  done
+  for file in "$results"/main/*.txt; do
+    [ -s "$file" ] && [ "$(head -n 1 "$file")" != "grade: fail" ] || continue
+    show "$file"
   done
   printf '\n::%s::\n' "$stop"
   ;;

@@ -2776,9 +2776,8 @@ local function look_up_verdicts(ctx: Run)
   -- Under `--census` (as CI's checked suite is, in a checkout the local
   -- suite already ran in), say it wherever none was found, and say the
   -- parts alone wherever the line would not be said. Then say the key
-  -- parts the cache's rows name, as this run found them, so a report
-  -- tells whether its own were among what CI restored
-  -- (ci/report.tl's `qualify`).
+  -- parts the cache's rows name, as this run found them, so its reader
+  -- tells whether the run's own were among what CI restored.
   local shared = rec.shared
   if census_asked == true or (shared ~= nil and looked_count > 0 and
       looked_count == keyed_count and ran_here == 0 and found_count == 0) then
@@ -3480,7 +3479,7 @@ local function report(ctx: Run): integer
     local counts: test_report.Passed = { total = total, modules = #assert(ctx.selected_modules),
       ran = tally.ran, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
       every = tally.every, shared = tally.shared }
-    local _, _ = log:say("test: " .. test_report.passed(counts,
+    log:say("test: " .. test_report.passed(counts,
       clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) .. floor_clause(ctx)))
     -- A floor not met fails the run as a failing test does: status 1.
     if floor_clause(ctx) ~= "" then return 1 end
@@ -3518,7 +3517,7 @@ local function report(ctx: Run): integer
   end
   if counted ~= nil then log:say("test: " .. counted) end
   log:say("test: " .. test_report.time(ctx.spent))
-  local _, _ = log:say("test: " .. test_report.failed(#failures + #refused, total + #refused,
+  log:say("test: " .. test_report.failed(#failures + #refused, total + #refused,
     #errors, clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) ..
       (if #errors == 0 then floor_clause(ctx) else "" end), rec.not_run, rec.stopped_by))
   -- A refused module outranks a failing test: the tests ran on a tree that did not compile. With no test failed, what

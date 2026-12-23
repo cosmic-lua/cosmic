@@ -3,6 +3,7 @@
 --- its result; stderr says what went wrong, and how a run that passed
 --- went.
 
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Log = require("cosmic.log")
 local TerminalText = require("internal.build.terminal_text")
@@ -54,12 +55,19 @@ end
 
 logger.said_to = Fs.stdout
 
+--- Writes `text` to stdout, and keeps why the bytes did not all go, for [`logger.verdict`] to say.
+local function written(text: string): Failure?
+  local wrote, why = Fs.put(Fs.stdout, text)
+  if wrote then return nil end
+  losing.why = losing.why or tostring(why)
+  return why
+end
+
 --- Writes `text` to stdout, as given. False and why where the bytes did not all go, which [`logger.verdict`] says of
 --- the run too, so a caller with nothing to stop may ignore it.
 function logger.out(text: string): boolean, string
-  local wrote, why = Fs.put(Fs.stdout, text)
-  if wrote then return true, "" end
-  losing.why = losing.why or tostring(why)
+  local why = written(text)
+  if why == nil then return true, "" end
   return false, tostring(why)
 end
 
@@ -75,11 +83,11 @@ function logger.verdict(verb: string, code: integer): integer
 end
 
 --- `line` where the logger says: stdout, or stderr, where a lost line is no lost result.
-local function put(line: string): boolean, string
-  if logger.said_to == Fs.stdout then return logger.out(line .. "\n") end
+local function put(line: string): Failure?
+  if logger.said_to == Fs.stdout then return written(line .. "\n") end
   local wrote, why = Fs.put(logger.said_to, line .. "\n")
-  if not wrote then return false, tostring(why) end
-  return true, ""
+  if not wrote then return why end
+  return nil
 end
 
 --- The logger of a program, which writes a line as it is.
@@ -87,15 +95,15 @@ local raw <const> = Log.new("cosmic")
 
 logger.log = {
   name = "cosmic",
-  say = function(_: Log.Logger, line: string): boolean, string
+  say = function(_: Log.Logger, line: string): Failure?
     local held = holding.lines
     if held ~= nil then
       held[#held + 1] = line
-      return true, ""
+      return nil
     end
     return put(line)
   end,
-  complain = function(self: Log.Logger, line: string): boolean, string
+  complain = function(self: Log.Logger, line: string): Failure?
     return raw.complain(self, TerminalText.lines(line))
   end,
 }
@@ -110,8 +118,8 @@ end
 
 --- Writes `line` where the logger says, in place of every line held.
 function logger.settle(line: string): boolean, string
-  local wrote, why = put(line)
-  if not wrote then return false, why end
+  local why = put(line)
+  if why ~= nil then return false, tostring(why) end
   if holding.lines ~= nil then holding.lines = {} end
   return true, ""
 end

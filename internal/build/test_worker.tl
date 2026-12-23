@@ -390,7 +390,7 @@ local SECOND_NS <const> = 1000 * 1000 * 1000
 --- holds what it read, and an edit to the catalog runs every other test
 --- no more.
 ---
---- No key holds them by what they are. Every sandboxed key holds the
+--- Every sandboxed key holds the
 --- harness's epoch (internal/build/harness_epoch.tl) and the harness's digest,
 --- which holds each by its bytecode stripped of debug information
 --- ([`internal.build.test_key`]'s `harness`). `judge` fails a sandboxed test whose

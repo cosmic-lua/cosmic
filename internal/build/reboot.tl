@@ -1329,13 +1329,14 @@ local function checkout_of(seen?: reboot.Seen): string?, tree.Standing?
 end
 
 --- Builds a lean tool ([`writer.lean_key`]) again before it runs `argv`, whatever the verb and wherever it is run:
---- it holds none of what a reader or a program asks for (docs, links, CA roots, notices), so no path that goes on
+--- it holds none of what a reader or a program asks for (docs, links, CA roots, notices), so no other path that goes on
 --- unchecked, a run in a project or one that finds the working database busy among them, may run with it. Waits
 --- for the rebuild lock and settles in the checkout the tool was built from ([`reboot.guard`]), re-entering `argv`.
 --- A `cosmic lsp` that goes on with a session is not brought here: it settles before the first message it was handed, by
 --- [`reboot.recheck`], and where that check is not made it tells the person and serves with what the tool has.
 --- Nil for a tool that is not lean, or for `--version`, which reads only the file the tool runs from and so runs on
---- a lean tool whose settle the tree refuses; else the exit code, having said why.
+--- a lean tool whose settle the tree refuses; else the exit code, having said why: the caller goes on past it only to
+--- print help ([`cmd.cosmic.dispatch`]), which says what it lacks.
 function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
   if meta_of(writer.lean_key, seen) == nil or argv[1] == "--version" or argv[1] == "version" then
     return nil
@@ -1367,8 +1368,9 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
         "run `bin/zig build boot` there"))
     return 3
   end
-  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`, and a session.
-  log:complain("this lean tool runs nothing but `--version` until it is built again: fix what failed above, or run " ..
+  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`, `help`
+  -- ([`cmd.cosmic.dispatch`] goes on with it past this), and a session.
+  log:complain("this lean tool runs nothing but `--version` and `help` until it is built again: fix what failed above, or run " ..
       "`bin/zig build boot` in " .. home)
   return code
 end
