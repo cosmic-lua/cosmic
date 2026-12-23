@@ -10,9 +10,9 @@
 --- included, is captured too -- and only the binary's own database
 --- searched ([`Store.alone`]), as a started binary searches it: not the
 --- test's tree, which its worker attached. An uncaught error is written
---- as the binary writes one's first line, `cosmic: <message>`, and exits
---- 1; a main that returns no exit status from 0 to 255 exits 2, as the
---- core refuses one.
+--- as the binary writes one, `cosmic: <message>` and what
+--- [`cosmic.errors`] says beneath it, and exits 1; a main that returns no
+--- exit status from 0 to 255 exits 2, as the core refuses one.
 ---
 --- Where it cannot be the same, the caller gets an error rather than a
 --- run that differs: a file run and `--standalone` load a file's modules
@@ -29,11 +29,13 @@
 --- sees this process's. Nothing times the run out but the test's own
 --- limit.
 
+local Errors = require("cosmic.errors")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Store = require("cosmic.store")
 local dispatch = require("cmd.cosmic.dispatch")
 local exit_status = require("internal.build.exit_status")
+local raw_errors = require("internal.cosmic.errors")
 local sys = require("cosmic.sys")
 local logger = require("internal.build.logger")
 
@@ -188,19 +190,27 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
       refuse("Store.attach")
     end
     Store.alone(function()
-      local called, answer = pcall(function(): number | string return dispatch.main(argv) end)
+      local raised: string? = nil
+      local called, answer = xpcall(function(): number | string return dispatch.main(argv) end, function(e: any): any
+        raised = raw_errors.raised()
+        return e
+      end)
       if not called then
-        -- TODO: write what the core writes after this line for an
-        -- uncaught error -- its source position and the catalog's
-        -- guidance (core/main.c's `failed`) -- once a binding hands them
-        -- to Lua.
-        --
         -- An error object of any other kind is a value whose `__tostring`, where it has one (a [`cosmic.failure`]), gives
         -- its text, as core/main.c's `failed` reads it; one with none prints as its address, which says nothing.
         local text = tostring(answer)
         local message = if answer is string or answer is number then text
           elseif text:find("^%a+: 0x%x+$") == nil then text else "failed" end
         logger.log:complain(message)
+        -- Each alone, as the core asks for them, so one that raises leaves the other.
+        local function beneath(ask: function(): string?)
+          local asked, said = pcall(ask)
+          if asked and said ~= nil then
+            local _, _ = Fs.put(Fs.stderr, said)
+          end
+        end
+        beneath(function(): string? return Errors.position(message, raised) end)
+        beneath(function(): string? return Errors.guidance(message) end)
         return
       end
       local status = exit_status.status(answer)

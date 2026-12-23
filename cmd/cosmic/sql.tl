@@ -198,7 +198,7 @@ function sql.open(source: sql.Source, between?: function()): Sqlite.Handle?, str
   end
   local db, open_trouble = Sqlite.open(path, { immutable = not frames })
   if db == nil then
-    return nil, tostring(open_trouble)
+    return nil, open_trouble.message
   end
   if not frames then
     local later, later_trouble = has_frames()
@@ -208,10 +208,11 @@ function sql.open(source: sql.Source, between?: function()): Sqlite.Handle?, str
     end
     if later then
       local _, _ = db:close()
-      db, open_trouble = Sqlite.open(path)
-      if db == nil then
-        return nil, tostring(open_trouble)
+      local again, again_trouble = Sqlite.open(path)
+      if again == nil then
+        return nil, again_trouble.message
       end
+      db = again
     end
   end
   -- No write, no ATTACH, and so no VACUUM INTO, which attaches the file it names.

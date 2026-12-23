@@ -540,6 +540,14 @@ local function test_in_scope_answers_the_innermost_binding_at_a_token()
   assert(Scopes.in_scope(case.scoped, #case.tokens.kind).z == var(case, "z")) -- checked: map_field
 end
 
+local function test_an_unused_name_is_longer_than_each_name_that_begins_with_it()
+  local case = scope("local __m1 = 1\nlocal function f(__mine) return __mine + __m1 end\nprint(f, counter)")
+  assert(Scopes.unused_name(case.scoped, "__cosmic_") == "__cosmic_")
+  assert(Scopes.unused_name(case.scoped, "__m") == "__m____")
+  -- A global the program uses counts as a name it declares does.
+  assert(Scopes.unused_name(case.scoped, "count") == "count___")
+end
+
 local function test_building_twice_gives_the_same_bindings()
   local source = "local x = 1\nlocal function f(a) return a + x + counter end\nprint(f)"
   local case = scope(source)

@@ -515,7 +515,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   local _, _ = Fs.remove(paths.docs_check)
   if kept ~= nil then
     -- A run that failed keeps only what it found.
-    check_memo.finish(kept.db, RUN, nil, not ran)
+    check_memo.finish(kept.db, RUN, not ran)
     local _, _ = kept.db:close()
   end
   if not ran then error(found, 0) end
@@ -711,6 +711,17 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
     findings[#findings + 1] = line
   end
   return findings
+end
+
+--- The errors of the declaration files `named` (each by its path under `root`) of a project at `root` that is not
+--- cosmic's own tree, a list of lines for each file that has one ([`tree_checked.project_declarations`]), over the working
+--- database its build has just written.
+function tree_checks.project_declarations(root: string, named: {string: boolean}): {{string}}
+  local working, trouble = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
+  if working == nil then return { { "reading the declaration files: " .. tostring(trouble) } } end
+  local lines = tree_checked.project_declarations(root, working, named)
+  local _, _ = working:close()
+  return lines
 end
 
 return tree_checks

@@ -620,7 +620,7 @@ local function carried_digest(database: string, kept: string, apart?: mut {strin
   else
     local db, open_trouble = Sqlite.open(path)
     if db == nil then
-      trouble = tostring(open_trouble)
+      trouble = open_trouble.message
     else
       local lines: mut {string} = {}
       local schema, schema_trouble = db:rows(

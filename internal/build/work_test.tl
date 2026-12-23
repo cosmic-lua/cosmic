@@ -828,9 +828,9 @@ end
 
 --- Additions change discovery membership even when every known file stands.
 local function test_new_tool_inputs_invalidate_read_only_freshness(tmp: string)
-  local paths = { "patch/curl/new.txt", "patch/newlib/new.txt", "core/new.h",
+  local paths = { "patch/lua/new.txt", "patch/newlib/new.txt", "core/new.h",
     "lab/new.tl", "newmodules/new.tl" }
-  assert(Fs.mkdirs(tmp .. "/patch/curl"))
+  assert(Fs.mkdirs(tmp .. "/patch/lua"))
   assert(Fs.mkdirs(tmp .. "/core"))
   assert(Fs.mkdirs(tmp .. "/lab"))
   assert(Fs.write(tmp .. "/core/old.h", "old\n"))

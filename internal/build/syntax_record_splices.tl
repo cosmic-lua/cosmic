@@ -12,18 +12,20 @@ local record RecordSplices
   mentions: function(source: string): boolean
 
   --- What the resolvers splice into `source`, the text `module` of `build` was read from, the last in the source
-  --- first. Where a call cannot be resolved, none, and the first refusal and its line.
-  splices: function(build: Driver.Build, module: string, file: string, source: string): ShapeSpecs.Found
+  --- first. Where a call cannot be resolved, none, and the first refusal and its line. None in a text that does not parse,
+  --- but with `recovered`, for the calls in what the parser recovers of it.
+  splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): ShapeSpecs.Found
 end
 
 function RecordSplices.mentions(source: string): boolean
   return source:find("record_of", 1, true) ~= nil or ProtobufSpecs.mentions(source)
 end
 
-function RecordSplices.splices(build: Driver.Build, module: string, file: string, source: string): ShapeSpecs.Found
-  local shapes = ShapeSpecs.splices(build, module, file, source)
+function RecordSplices.splices(build: Driver.Build, module: string, file: string, source: string,
+                               recovered?: boolean): ShapeSpecs.Found
+  local shapes = ShapeSpecs.splices(build, module, file, source, recovered)
   if shapes.refusal ~= "" then return shapes end
-  local messages = ProtobufSpecs.splices(build, module, file, source)
+  local messages = ProtobufSpecs.splices(build, module, file, source, recovered)
   if messages.refusal ~= "" then
     return { splices = {}, refusal = messages.refusal, line = messages.line }
   end

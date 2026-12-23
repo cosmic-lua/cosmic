@@ -6,6 +6,7 @@
 
 local Compress = require("cosmic.compress")
 local type Failure = require("cosmic.failure")
+local raw_compress = require("internal.cosmic.compress")
 local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
@@ -56,6 +57,18 @@ local function test_a_deflate_call_that_miniz_refuses_fails_the_stream()
       assert(not again and tostring(why):find("finished", 1, true) ~= nil, at .. ": " .. tostring(why))
     end
   end
+end
+
+--- A flush miniz refuses fails the stream as well: what it gave out
+--- would lack the end that a reader of the message waits for.
+local function test_a_flush_that_miniz_refuses_fails_the_stream()
+  local enc = assert(raw_compress.deflater("raw"))
+  assert(enc:update("hello, cosmic!"))
+  testing.fail_at("tdefl_compress")
+  local out, trouble = enc:flush()
+  assert(not testing.fail_at(), "the fault fired")
+  assert(out == nil and tostring(trouble):find("the deflate encoder failed", 1, true) ~= nil, tostring(trouble))
+  Test.raises(function() local _, _ = enc:flush() end, "finished")
 end
 
 local function test_a_raise_inside_update_leaves_the_stream_finished()

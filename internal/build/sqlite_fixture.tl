@@ -32,4 +32,12 @@ function sqlite_fixture.connection(path: string, opts?: Sqlite.OpenOptions): (sq
   return handle.connection
 end
 
+--- The next row of `q`, which must have one.
+function sqlite_fixture.next_row(q: Sqlite.Query): Sqlite.Row
+  local row, why = q:read()
+  assert(row ~= nil, why)
+  assert(row ~= false, "the query ended")
+  return row
+end
+
 return sqlite_fixture

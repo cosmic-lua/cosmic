@@ -64,11 +64,12 @@ end
 
 --- What [`RecordSplices.splices`] finds of `text`, the file `name`, the module `path`, which `build` holds as that text: the calls
 --- the build completes are found in the whole text, which the new checker reads fast enough that a stub of it is not worth the
---- reading. `count` is called when the text has a call of [`Shape.record_of`], to tell the session how many it found whole.
+--- reading. `count` is called when the text has a call of [`Shape.record_of`], to tell the session how many it found whole. With
+--- `recovered`, the calls of a text that does not parse are found too.
 function syntax_read.splices(build: Driver.Build, name: string, text: string, path: string,
-                             count: function()): ShapeSpecs.Found
+                             count: function(), recovered?: boolean): ShapeSpecs.Found
   if text:find("record_of(", 1, true) ~= nil then count() end
-  return RecordSplices.splices(build, path, name, text)
+  return RecordSplices.splices(build, path, name, text, recovered)
 end
 
 --- The byte of the document's own text at byte `offset` of it as spliced (`splices`, the last first, as

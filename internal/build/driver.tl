@@ -37,7 +37,6 @@ local Lexer = require("lang.lexer")
 local RemovedFix = require("internal.build.removed_fix")
 local Scopes = require("lang.scopes")
 local SourceParse = require("internal.build.source_parse")
-local Truthiness = require("lang.truthy")
 local Types = require("lang.types")
 
 local record Driver
@@ -46,9 +45,6 @@ local record Driver
 
   --- What provides the module a `require` names: its source, or nil where it has none.
   type Provider = function(module: string): Source?
-
-  --- Whether an expression can be neither false nor nil ([`Driver.Outcome.never_false`]).
-  type Truthy = function(e: Ast.Exp): boolean
 
   --- What a caller knows of a file of an index that its name does not say: whether it is a test module.
   type Extra = SourceParse.Extra
@@ -97,15 +93,10 @@ local record Driver
     --- The places the lowering replaced in that text, in order: none where it replaced nothing. A place of `text` is
     --- one of the text given by [`SourceParse.placed`].
     splices: {SourceParse.Splice}
-    --- Whether an expression can be neither false nor nil, from its syntax alone ([`lang.truthy`]),
-    --- for the code generator's `if` expressions: set for every source. A file writes an `if` expression only for a value
-    --- that cannot be false; the generator is told what the rule knows, or it writes a function called on the spot where a
-    --- file writes `and`/`or`.
-    never_false: Truthy?
     chunk: Ast.Chunk
     scoped: Scopes.Scoped
     --- Whether the text did not parse: it is lowered as far as its tree goes, for the modules that require it, and a
-    --- check counts nothing of it.
+    --- check counts nothing of it ([`Driver.Build.result`]'s `recovered` types it).
     broken: boolean
     --- What lowering made: nil until the module is lowered.
     mut lowered: Declarations.Lowered?
@@ -173,8 +164,10 @@ local record Driver
     mut lower: function(Build, names: {string})
     --- The result for `name`, lowered with what it requires. With `bodies` its bodies are checked too. nil where no
     --- provider has it. Call it for the modules you want, after [`Driver.Build.lower`] of all of them, since the
-    --- errors of a module's declarations include checks that waited for a module lowered later.
-    mut result: function(Build, name: string, bodies: boolean): Outcome?
+    --- errors of a module's declarations include checks that waited for a module lowered later. The bodies of a text that
+    --- does not parse are checked only with `recovered`, as far as the parser recovered its tree: for the types of a text
+    --- being typed, not for its errors.
+    mut result: function(Build, name: string, bodies: boolean, recovered?: boolean): Outcome?
     --- The lines that refuse `result`: its syntax errors, and for each stage the errors of a code on a line whose markers do not
     --- hold them, each with its place and fix and then the count on the line and what is marked. None where the module is
     --- held. The stages are those of the tree's checks, over the same text: a module is held to its `scoped`, `declared` and
@@ -850,7 +843,7 @@ function Driver.new(options: Driver.Options): Driver.Build
       syntax[#syntax + 1] = problem_of("error", "syntax", tostring(e.code), e.msg, e.fix, y, x, offset, length, other)
     end
     local result: Driver.Outcome = {
-      module = source.module, source = source, text = read.text, splices = read.splices, never_false = Truthiness.never_false, chunk = read.chunk,
+      module = source.module, source = source, text = read.text, splices = read.splices, chunk = read.chunk,
       scoped = scoped, broken = #syntax > 0, lowered = nil, checked = nil, syntax = syntax, scope_errors = {},
       declared = {}, bodies = {}, errors = {}, warnings = {}, types = {}, callees = {},
     }
@@ -867,7 +860,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   local function unlowered(entry: Entry): Entry
     local old = entry.result
     local result: Driver.Outcome = {
-      module = old.module, source = old.source, text = old.text, splices = old.splices, never_false = old.never_false, chunk = old.chunk,
+      module = old.module, source = old.source, text = old.text, splices = old.splices, chunk = old.chunk,
       scoped = old.scoped, broken = old.broken, lowered = nil, checked = nil, syntax = old.syntax, scope_errors = {},
       declared = {}, bodies = {}, errors = {}, warnings = {}, types = {}, callees = {},
     }
@@ -1381,7 +1374,7 @@ function Driver.new(options: Driver.Options): Driver.Build
     end
   end
 
-  build.result = function(self: Driver.Build, name: string, bodies: boolean): Driver.Outcome?
+  build.result = function(self: Driver.Build, name: string, bodies: boolean, recovered?: boolean): Driver.Outcome?
     local entry = prepare(name)
     if entry == nil then
       return nil
@@ -1390,9 +1383,9 @@ function Driver.new(options: Driver.Options): Driver.Build
     local result = entry.result
     local source = result.source
     local lowered = result.lowered
-    if bodies and not entry.bodies then
+    if bodies and not entry.bodies and (not result.broken or recovered == true) then
       entry.bodies = true
-      if source.dialect == "tl" and source.checked and not result.broken and lowered ~= nil then
+      if source.dialect == "tl" and source.checked and lowered ~= nil then
         local started = Clock.monotonic_ns()
         local checked = Check.check(build.program, entry.input, lowered, options.types)
         timing.check = timing.check + Clock.monotonic_ns() - started

@@ -52,8 +52,9 @@ local record ShapeSpecs
   ---
   --- Where a call cannot be resolved (a name that is not a string literal, a record the module does not reach, a
   --- field with no shape), none, and the refusal, as the compiler words one (`file:line: ...`), with the call's line
-  --- ([`ShapeSpecs.Found`]).
-  splices: function(build: Driver.Build, module: string, file: string, source: string): Found
+  --- ([`ShapeSpecs.Found`]). A text that does not parse has none, but with `recovered`, for the calls in what the parser
+  --- recovers of it.
+  splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): Found
 
   --- `source` with each of `splices` put in, the last first as [`ShapeSpecs.splices`] returns them.
   spliced: function(source: string, splices: {Splice}): string
@@ -342,7 +343,8 @@ local function stray_use(chunk: Ast.Chunk, file: string, source: string, shape: 
   ):format(file, at, UNRESOLVED_ON_PURPOSE), at
 end
 
-function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, source: string): ShapeSpecs.Found
+function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, source: string,
+                            recovered?: boolean): ShapeSpecs.Found
   local none: {Splice} = {}
   if not source:find("record_of", 1, true) then
     return { splices = none, refusal = "", line = 0 }
@@ -366,7 +368,7 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
   end
   build:lower({ module })
   local outcome = build:result(module, false)
-  if outcome == nil or outcome.broken then
+  if outcome == nil or (outcome.broken and recovered ~= true) then
     return { splices = none, refusal = "", line = 0 }
   end
   local chunk = outcome.chunk
