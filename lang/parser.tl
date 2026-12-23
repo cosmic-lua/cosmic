@@ -1635,15 +1635,10 @@ end
 --- The names of the types every program has.
 local BUILTIN_TYPE <const>: {string: boolean} = { any = true, boolean = true, integer = true, number = true, string = true }
 
---- Whether `e`, read as an operand between `<` and `>`, is the spelling of a type and not of a value: a builtin type, a name
---- that begins with a capital, alone or as the last of a path, or a type in braces. `n < limit > (2)` compares values.
+--- Whether `e`, read as an operand between `<` and `>`, can only be a type: a builtin one, or one in braces. Any other name may
+--- be a value that is compared (`n < LIMIT > (2)`), which a repair would delete.
 local function names_a_type(e: Ast.Exp): boolean
-  if e.kind == "Name" then
-    return BUILTIN_TYPE[e.text] == true or e.text:find("^%u") ~= nil
-  elseif e.kind == "Field" then
-    return e.name:find("^%u") ~= nil and (e.object.kind == "Name" or names_a_type(e.object))
-  end
-  return e.kind == "Table"
+  return e.kind == "Table" or (e.kind == "Name" and BUILTIN_TYPE[e.text] == true)
 end
 
 --- The expression at the token, with operators of priority above `limit`. `seed` is a prefix expression already
@@ -2378,11 +2373,14 @@ local function parse_typed_names(first: integer, from: integer, bindings: mut {A
       written[#written + 1] = source_text(at, S.pos - 1, 0)
     end
   end
+  -- A type after a function's would read as one more result of it.
+  local joined = table.concat(written, ", ")
+  local ambiguous = table.concat(written, ", ", 1, #written - 1):find("function", 1, true) ~= nil
   local word = S.texts[first] or "local"
   report("unexpected_token", comma, "unexpected `,` after the type of `" .. (names[1] or "a local") ..
       "`: the types of the names of one `" .. word .. "` follow all the names",
-    if #S.errors == errors and #all == #names then "write `" .. word .. " " .. table.concat(names, ", ") .. ": " ..
-        table.concat(written, ", ") .. "`" else "write a type for each name, after the last name: `" .. word .. " a, b: A, B`" end)
+    if #S.errors == errors and #all == #names and not ambiguous then "write `" .. word .. " " .. table.concat(names, ", ") .. ": " ..
+        joined .. "`" else "write a type for each name, after the last name: `" .. word .. " a, b: A, B`" end)
   return all
 end
 
