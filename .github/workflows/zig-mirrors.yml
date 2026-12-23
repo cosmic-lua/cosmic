@@ -24,7 +24,7 @@
 
   jobs: {
     check: {
-      if: "github.repository == 'cosmic-lua/cosmic'",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.event_name != 'push'",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 10,
       steps: [
@@ -54,7 +54,7 @@
       concurrency: {group: "zig-copy", "cancel-in-progress": false},
       "runs-on": "ubuntu-24.04",
       # Three tarballs of about 55 MB, from a server that may be slow.
-      "timeout-minutes": 60,
+      "timeout-minutes": 90,
       steps: [
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
