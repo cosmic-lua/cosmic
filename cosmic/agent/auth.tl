@@ -45,7 +45,7 @@ local sys = require("cosmic.sys")
 
 local record Auth
   --- Sends one request: Http.request's shape, so a test can stand in.
-  type Send = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+  type Send = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
   --- The headers that sign the next request, or nil and why.
   type Sign = function(): {string: string}?, string
   --- The clock, in nanoseconds. A test stands in for it.
@@ -144,7 +144,7 @@ function Auth.from(env: function(string): string?, base: string, send?: Auth.Sen
     return nil, "no credential: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or federation's variables " ..
       "(cosmic docs cosmic.agent.auth)"
   end
-  local go: Auth.Send = send or function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+  local go: Auth.Send = send or function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
     local body, why = Http.request(method, url, opts)
     if body == nil then return nil, tostring(why) end
     return body, ""

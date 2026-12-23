@@ -102,7 +102,7 @@ local refuse <const> = Failure.refuser("github")
 -- TODO: take strict post-quantum TLS here by default once github.com and api.github.com offer a hybrid ML-KEM key
 -- exchange.
 --- POSTs `body` as JSON to `path` of github.com (or `opts.web`, for a test): the reply, whatever its status.
-local function send_json(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): (Http.Body) | (nil, Failure)
+local function send_json(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): (Http.Reply) | (nil, Failure)
   local send: Github.Request = opts.request or Http.request
   local text, etrouble = Json.encode(body)
   if text == nil then return nil, etrouble end
@@ -133,7 +133,7 @@ local function post(path: string, body: {string: Json.Value}, opts: GithubDevice
 end
 
 --- The token a reply `got` of `/login/oauth/access_token` grants, made at `now` (Unix seconds).
-local function token_of(got: Http.Body, now: integer): (GithubDevice.Token) | (nil, Failure)
+local function token_of(got: Http.Reply, now: integer): (GithubDevice.Token) | (nil, Failure)
   local made, why = Oauth.tokens(got)
   if made == nil then return nil, Failure.within(why, "github") end
   local expires, refresh_expires = made.expires_in, made.refresh_expires_in

@@ -935,7 +935,7 @@ local function test_a_failed_fetch_raises_in_the_snippet()
   local w = set_of_worker()
   local dir = assert(Fs.mkdtemp("agent-worker-"))
   local context: Tools.Context = { cwd = dir, worker = w }
-  local ran = tools_run("run", { code = "local Fetch = require(\"cosmic.fetch\")\nlocal _, none = Fetch.request(\"http://127.0.0.1:1/\", { timeout = 5 })\n" ..
+  local ran = tools_run("run", { code = "local Fetch = require(\"cosmic.fetch\")\nlocal _, none = Fetch.request(\"http://127.0.0.1:1/\", { timeout_ns = 5000000000 })\n" ..
       "print(tostring(none))\n" ..
       "local _, why = Fetch.request(\"file:///etc/passwd\")\nprint(tostring(why))\n" }, context)
   assert(not ran.is_error and ran.text:find("^fetch: http://127.0.0.1:1/: ") ~= nil, ran.text)

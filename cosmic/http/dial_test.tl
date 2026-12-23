@@ -206,7 +206,7 @@ local function test_an_https_upload_cut_short_leaves_the_run_going()
       return { status = 200, body = "late" }
     end,
     client = function(a: Netstack.Stack)
-      local function send(path: string, timeout_ns: integer): (Http.Body) | (nil, Failure)
+      local function send(path: string, timeout_ns: integer): (Http.Reply) | (nil, Failure)
         return Http.request("POST", "https://node.a.test" .. path,
           { timeout_ns = timeout_ns, body = big, roots = "none", ca = ca, dial = to_b(a, asked) })
       end
@@ -683,8 +683,8 @@ end
 
 --- One response of a scripted server to one request: what `client`'s
 --- options make of `bytes`, and what the request was.
-local function answered(bytes: string, opts: Http.RequestOptions, method?: string, userinfo?: string): Http.Body?, string, string
-  local got: Http.Body? = nil
+local function answered(bytes: string, opts: Http.RequestOptions, method?: string, userinfo?: string): Http.Reply?, string, string
+  local got: Http.Reply? = nil
   local said, seen = "", ""
   scripted(function(conn: Net.Conn, _: integer)
     seen = asked_of(conn)
@@ -902,7 +902,7 @@ local function test_a_reader_body_goes_over_a_dialed_connection()
   end, function(port: integer)
     local url = "http://peer.test:" .. tostring(port) .. "/"
     local dial = to_loopback({ count = 0 })
-    local function put(chunks: {string}, length: integer?, fails: boolean): Http.Body?, string
+    local function put(chunks: {string}, length: integer?, fails: boolean): Http.Reply?, string
       local body: Chunks = { at = 0, chunks = chunks, fails = fails, skip = nil }
       local got, why = Http.request("PUT", url, { timeout_ns = Clock.seconds(10), body = body, body_length = length, dial = dial })
       return got, tostring(why)

@@ -32,7 +32,7 @@ local function served(body: function(port: string, had: function(): integer))
 end
 
 --- What [`Http.get`] of `url` does with `public_only` and `hosts`.
-local function get(url: string, hosts?: {string}, version?: Http.Version): (Http.Body) | (nil, Failure)
+local function get(url: string, hosts?: {string}, version?: Http.Version): (Http.Reply) | (nil, Failure)
   return Http.get(url, { timeout_ns = Clock.seconds(20), public_only = true, private_hosts = hosts, version = version })
 end
 

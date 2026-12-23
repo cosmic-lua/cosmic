@@ -30,7 +30,7 @@ local TOKEN <const> = "tskey-api-SECRET"
 --- A client whose `request` answers each request with the next of
 --- `replies` and appends what it was sent to `sent`.
 local function fake(replies: {Reply}, sent: mut {Sent}, classical?: boolean): Admin.Client
-  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local reply = replies[#sent + 1]
     local given = how.body
     sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = if given is string then given else "" end,
@@ -71,7 +71,7 @@ local function test_set_policy_refusal_names_what_tailscale_said()
   assert(tostring(why):find("POST /tailnet/-/acl: status 412: precondition failed, invalid old hash", 1, true) ~= nil,
     tostring(why))
   local leaky: Admin.Client = { token = TOKEN, timeout_ns = Clock.seconds(1), request = function(_: string, _: string,
-                                                                                                 how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+                                                                                                 how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     return nil, Failure.new("refused " .. tostring((how.headers or {})["Authorization"]))
   end }
   local _, leaked = Admin.policy(leaky)

@@ -442,7 +442,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   --- followed. The API's response names the digests downloads are checked
   --- against, so its server is trusted by the minimal roots (and
   --- $SSL_CERT_FILE's), not every root the binary carries.
-  local function sending(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  local function sending(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local requested = to.requested
     if requested ~= nil then requested(url) end
     return Http.request(method, url, { ...how, timeout_ns = Http.FOREVER, script = scripted(),

@@ -14,7 +14,7 @@ end
 
 --- A request that answers `status` with `body`, or fails with `trouble`, and records what it was sent in `seen`.
 local function fake(seen: mut {Seen}, status: integer, body: string, trouble?: string): JsonApi.Request
-  return function(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  return function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     seen[#seen + 1] = { method = method, url = url, how = how }
     if trouble ~= nil then return nil, Failure.new(trouble) end
     return { status = status, body = body, headers = {} }
@@ -51,7 +51,7 @@ local function test_send_refuses_a_status_it_does_not_take_and_names_no_token()
     timeout_ns = 5, request = fake(seen, 403, "{}"), want = { 200 } }
   local _, plain = JsonApi.send(ask)
   assert(tostring(plain) == "m: GET /x: status 403", tostring(plain))
-  local _, hooked = JsonApi.send({ ...ask, refused = function(what: string, response: Http.Body): Failure
+  local _, hooked = JsonApi.send({ ...ask, refused = function(what: string, response: Http.Reply): Failure
     return Failure.coded("said " .. what, response.status)
   end })
   assert(hooked ~= nil and hooked.message == "said GET /x" and hooked.code == 403, tostring(hooked))

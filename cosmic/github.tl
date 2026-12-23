@@ -50,7 +50,7 @@ local Url = require("cosmic.url")
 
 local record Github
   --- What sends a request: [`Http.request`] is one.
-  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
   --- What downloads a file: [`Http.download`] is one.
   type Download = function(url: string, path: string, opts: Http.DownloadOptions): (true) | (nil, Failure)
 
@@ -330,7 +330,7 @@ end
 
 --- What GitHub said of a request it refused: its `message` and each of
 --- its `errors`.
-local function said(response: Http.Body): string
+local function said(response: Http.Reply): string
   local object = Json.decode_object(response.body)
   if object == nil then return "status " .. tostring(response.status) end
   local parts: mut {string} = { tostring(Json.string_of(object["message"]) or "no message") }
@@ -358,12 +358,12 @@ end
 
 --- A refusal of `label` (`GET /repos/o/n`) for `response`'s status,
 --- its code that status, so a caller can tell a 404 from a 403.
-local function refusal(label: string, response: Http.Body): Failure
+local function refusal(label: string, response: Http.Reply): Failure
   return Failure.coded("github: " .. label .. ": " .. said(response), response.status)
 end
 
 --- [`refusal`] as a call's answer.
-local function refused(label: string, response: Http.Body): (nil, Failure)
+local function refused(label: string, response: Http.Reply): (nil, Failure)
   return nil, refusal(label, response)
 end
 
@@ -381,7 +381,7 @@ local API_MOST <const> = 8 * 1024 * 1024
 --- so the token goes to `url`'s origin alone. `label` names it in an
 --- error.
 local function send_bytes(method: string, url: string, label: string, token: string, text: string?,
-                          content_type: string, opts: Github.Options, want?: {integer}): (Http.Body) | (nil, Failure)
+                          content_type: string, opts: Github.Options, want?: {integer}): (Http.Reply) | (nil, Failure)
   return JsonApi.send({
     module = "github", method = method, url = url, label = label, token = token,
     accept = "application/vnd.github+json", headers = { ["X-GitHub-Api-Version"] = VERSION },
@@ -393,7 +393,7 @@ end
 --- How GitHub answered `method` on `path` under the API's root, with
 --- `body` as JSON, as [`send_bytes`] does.
 local function send(method: string, path: string, token: string, body: Json.Value?, opts: Github.Options,
-                    want?: {integer}): (Http.Body) | (nil, Failure)
+                    want?: {integer}): (Http.Reply) | (nil, Failure)
   local text: string? = nil
   if body ~= nil then
     local encoded, etrouble = Json.encode(body)

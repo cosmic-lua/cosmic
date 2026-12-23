@@ -638,14 +638,17 @@ local record Http
   --- body, and headers, bundled into one value since most fallible
   --- functions here return one value, or nil and a [`Failure`].
   --- [`Http.download`] and [`Http.check_certificate`] return true, or
-  --- nil and a Failure.
-  record Body
+  --- nil and a Failure. [`Fetch.request`](../fetch.tl) returns one too.
+  record Reply
     --- The final response's HTTP status code, after any redirect taken.
     status: integer
     --- The whole body, as bytes.
     body: string
     --- The response headers, keyed by lower-case name, as [`Response.headers`].
     headers: {string:string}
+    --- Of [`cosmic.fetch`] alone: whether the body was longer than its most, and cut there. Nil from this module, which
+    --- refuses a longer body.
+    cut?: true
   end
 
   --- The [`Http.Options.timeout_ns`] of a request meant to run until it is
@@ -1528,11 +1531,11 @@ local function said_over(response: Response, limit: integer, encoded: boolean, m
   return length ~= nil and length > limit
 end
 
---- `response`'s whole body, read and closed, as [`Http.Body`]; nil and
+--- `response`'s whole body, read and closed, as [`Http.Reply`]; nil and
 --- a [`Failure`] for one that fails to read or is longer than `limit`
 --- bytes, read no further than the byte past it. `encoded` and `method`
 --- are [`said_over`]'s.
-local function whole(response: Response, limit: integer, encoded: boolean, method: string): (Http.Body) | (nil, Failure)
+local function whole(response: Response, limit: integer, encoded: boolean, method: string): (Http.Reply) | (nil, Failure)
   -- A task killed as it reads leaves no connection behind.
   local held <close>: Response = response
   if said_over(held, limit, encoded, method) then
@@ -1575,8 +1578,8 @@ end
 
 --- `fetch()` in a task of [`Poll.run`]: where it is called, in a task or
 --- a run's coroutine, else in a run of its own ([`Poll.within`]).
-local function within(fetch: function(): (Http.Body) | (nil, Failure)): (Http.Body) | (nil, Failure)
-  local body: Http.Body? = nil
+local function within(fetch: function(): (Http.Reply) | (nil, Failure)): (Http.Reply) | (nil, Failure)
+  local body: Http.Reply? = nil
   local failure: Failure? = nil
   Poll.within(function()
     body, failure = fetch()
@@ -1622,12 +1625,12 @@ end
 --- connection or protocol error the same way [`Http.open`] does; a
 --- non-2xx status is not itself a failure here -- check
 --- `result.status`. [`Http.request`] sends any method, and a body.
-function Http.get(url: string, opts: Http.GetOptions): (Http.Body) | (nil, Failure)
+function Http.get(url: string, opts: Http.GetOptions): (Http.Reply) | (nil, Failure)
   stated(opts)
   local limit = body_limit(opts.max_bytes, DEFAULT_MAX_BYTES)
   if opts.version == "2" then
     checked(opts)
-    return within(function(): (Http.Body) | (nil, Failure)
+    return within(function(): (Http.Reply) | (nil, Failure)
       local response, trouble = opened(url, opts, nil)
       if response == nil then return nil, trouble end
       return whole(response, limit, opts.decompress == true, "GET")
@@ -1660,7 +1663,7 @@ end
 --- An empty `method`, or an `opts.body` with "HEAD", raises: the
 --- request would not be the one asked for. A GET may carry a body (a
 --- search API's query), sent as it is with the method named.
-function Http.request(method: string, url: string, opts: Http.RequestOptions): (Http.Body) | (nil, Failure)
+function Http.request(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
   stated(opts)
   if method == nil or method == "" then -- checked: compare_disjoint
     error("http: Http.request's method is empty; name one, as \"GET\" or \"PUT\"", 2)
@@ -1672,7 +1675,7 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
   if opts.version == "2" then
     local sent: Sent = { method = method, body = opts.body, length = opts.body_length }
     checked(opts, sent)
-    return within(function(): (Http.Body) | (nil, Failure)
+    return within(function(): (Http.Reply) | (nil, Failure)
       local response, trouble = opened(url, opts, sent)
       if response == nil then return nil, trouble end
       return whole(response, limit, opts.decompress == true, method)

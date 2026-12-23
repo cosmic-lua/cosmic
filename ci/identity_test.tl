@@ -1,5 +1,4 @@
 local Fs = require("cosmic.fs")
-local Http = require("cosmic.http")
 local Identity = require("ci.identity")
 local Poll = require("cosmic.poll")
 
@@ -41,12 +40,12 @@ local function fake(seen: Seen, temp: string): Identity.Host
       return temp .. "/token", ""
     end,
     discard = function(dir: string) assert(Fs.remove_tree(dir)) end,
-    get = function(url: string, headers: {string:string}): Http.Body?, string
+    get = function(url: string, headers: {string:string}): Identity.Answer?, string
       local got = url .. " " .. tostring(headers["Authorization"])
       seen.gets[#seen.gets + 1] = got
       local token = table.remove(seen.tokens, 1)
       if token == nil or token == "" then return nil, "refused" end
-      return { status = 200, body = '{"value":"' .. token .. '"}', headers = {} }, ""
+      return { status = 200, body = '{"value":"' .. token .. '"}' }, ""
     end,
     start = function(argv: {string}, env: {string:string}): Identity.Started?, string
       seen.started[#seen.started + 1] = argv

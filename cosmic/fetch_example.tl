@@ -4,6 +4,7 @@
 --- each request gets its response from [`Fetch.Options.script`], a canned
 --- reply over http; a real call leaves `script` out and names an https URL.
 
+local Clock = require("cosmic.clock")
 local Fetch = require("cosmic.fetch")
 local Json = require("cosmic.json")
 
@@ -16,7 +17,7 @@ function Example.request()
   local reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 21\r\n\r\n" ..
     '{"id":7,"name":"tea"}'
   local got = assert(Fetch.request("http://api.example.test/items", {
-    headers = { ["Content-Type"] = "application/json" }, body = Json.encode({ name = "tea" })!, timeout = 10,
+    headers = { ["Content-Type"] = "application/json" }, body = Json.encode({ name = "tea" })!, timeout_ns = Clock.seconds(10),
     script = { reply },
   }))
   local item = assert(Json.decode_object(got.body))
@@ -25,14 +26,14 @@ function Example.request()
 end
 
 --- A status of 400 or more fails, unlike [`Http.get`]'s, so a program cannot
---- take an error page for its data. [`any_status`] returns it instead, for a
+--- take an error page for its data. `fail_status = false` returns it instead, for a
 --- program that reads the error's body.
-function Example.any_status()
+function Example.fail_status()
   local reply = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nno widget"
   local none, why = Fetch.request("http://example.test/widget", { script = { reply } })
   print(none, why)
   assert(none == nil and why.message:find("404", 1, true) ~= nil)
-  local got = assert(Fetch.request("http://example.test/widget", { any_status = true, script = { reply } }))
+  local got = assert(Fetch.request("http://example.test/widget", { fail_status = false, script = { reply } }))
   print(got.status, got.body) -- 404  no widget
   assert(got.status == 404 and got.body == "no widget")
 end

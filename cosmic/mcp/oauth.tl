@@ -500,7 +500,7 @@ end
 
 --- The tokens a token endpoint's response `got` holds, asked for with `scopes`: a reply that gives no refresh token
 --- keeps `refresh`.
-local function tokens_of(got: Http.Body, scopes: {string}, server: Issuer, resource?: string, refresh?: string):
+local function tokens_of(got: Http.Reply, scopes: {string}, server: Issuer, resource?: string, refresh?: string):
     (McpOAuth.Tokens) | (nil, Failure)
   local made, why = Oauth.tokens(got)
   if made == nil then return nil, Failure.within(why, "mcp") end
@@ -515,7 +515,7 @@ end
 
 --- Posts the form `pairs_` to the token endpoint of `server`, as the client `client_id`.
 local function token_request(server: Issuer, pairs_: {Url.Pair}, client_id: string, timeout_ns: integer):
-    (Http.Body) | (nil, Failure)
+    (Http.Reply) | (nil, Failure)
   local got, why = Oauth.post(server.token_endpoint, pairs_, { client_id = client_id, timeout_ns = timeout_ns,
     max_bytes = MAX_DOC_BYTES })
   if got == nil then return nil, Failure.within(why, "mcp") end
@@ -606,7 +606,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     if at == nil then return false end
     local server: Issuer = { issuer = held.issuer, token_endpoint = held.token_endpoint, authorization_endpoint = "",
       iss_required = false }
-    local got: Http.Body? = nil
+    local got: Http.Reply? = nil
     local function ask()
       local body, _ = token_request(server, {
         { name = "grant_type", value = "refresh_token" },

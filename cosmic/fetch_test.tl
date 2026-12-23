@@ -24,11 +24,11 @@ end
 local function test_an_error_status_fails_unless_any_status_is_asked_for()
   local gone = "HTTP/1.1 410 Gone\r\nContent-Length: 13\r\n\r\nserved\n once\n"
   local _, why = Fetch.request("http://example.com/log", { script = { gone } })
-  assert(tostring(why):find("fetch: GET http://example.com/log: status 410: served once; give {any_status = true}",
+  assert(tostring(why):find("fetch: GET http://example.com/log: status 410: served once; give {fail_status = false}",
     1, true) ~= nil, tostring(why))
   local _, posted = Fetch.request("http://example.com/log", { body = "x", script = { gone } })
   assert(tostring(posted):find("POST http://example.com/log: status 410", 1, true) ~= nil, tostring(posted))
-  local got = assert(Fetch.request("http://example.com/log", { any_status = true, script = { gone } }))
+  local got = assert(Fetch.request("http://example.com/log", { fail_status = false, script = { gone } }))
   assert(got.status == 410 and got.body == "served\n once\n")
 end
 
@@ -37,8 +37,8 @@ local function test_what_no_request_is_made_for()
     local _, why = Fetch.request(url, { script = { OK } })
     assert(tostring(why):find("give an http or https URL", 1, true) ~= nil, url .. ": " .. tostring(why))
   end
-  local _, slow = Fetch.request("http://example.com/", { timeout = 1000, script = { OK } })
-  assert(tostring(slow):find("give 1 to 120", 1, true) ~= nil, tostring(slow))
+  local _, slow = Fetch.request("http://example.com/", { timeout_ns = 1000000000000, script = { OK } })
+  assert(tostring(slow):find("give 1 to 120000000000 nanoseconds", 1, true) ~= nil, tostring(slow))
 end
 
 --- A failure goes to a log, which must not hold the URL's password.

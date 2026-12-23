@@ -270,7 +270,7 @@ end
 
 -- The fake server.
 
-local function reply(status: integer, value: Json.Value, headers?: {string: string}): Http.Body
+local function reply(status: integer, value: Json.Value, headers?: {string: string}): Http.Reply
   local h: mut {string: string} = { ["content-type"] = "application/json" }
   for k, v in pairs(headers or {}) do
     h[k] = v
@@ -278,7 +278,7 @@ local function reply(status: integer, value: Json.Value, headers?: {string: stri
   return { status = status, body = assert(Json.encode(value)), headers = h }
 end
 
-local function problem(status: integer, kind: string, detail: string): Http.Body
+local function problem(status: integer, kind: string, detail: string): Http.Reply
   return reply(status, { type = "urn:ietf:params:acme:error:" .. kind, detail = detail },
     { ["content-type"] = "application/problem+json" })
 end
@@ -290,7 +290,7 @@ end
 
 local function new_server(): Server
   local server: Server = {
-    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Body?, string
+    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Reply?, string
       return nil, "not yet"
     end,
     account = nil,
@@ -371,7 +371,7 @@ local function new_server(): Server
   local record Verified
     payload: {string: Json.Value}
     payload_text: string
-    refused?: Http.Body
+    refused?: Http.Reply
   end
 
   --- What the JWS `body` posted to `url` carries.
@@ -434,7 +434,7 @@ local function new_server(): Server
     return { payload = assert(Json.decode_object((assert(Codec.unbase64url(payload_text))))), payload_text = payload_text }
   end
 
-  local function handle(method: string, url: string, opts: Http.RequestOptions): Http.Body
+  local function handle(method: string, url: string, opts: Http.RequestOptions): Http.Reply
     local line = method .. " " .. url:sub(#BASE + 1)
     table.insert(server.log, line)
     if url == BASE .. "/directory" then
@@ -585,7 +585,7 @@ local function new_server(): Server
     error("no such resource: " .. url)
   end
 
-  server.request = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+  server.request = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
     return handle(method, url, opts), ""
   end
   return server

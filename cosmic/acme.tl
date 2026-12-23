@@ -191,7 +191,7 @@ local record Acme
 
   --- The transport [`Acme.ClientOptions.request`] names: what
   --- [`Http.request`] is.
-  type Request = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+  type Request = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
 
   --- What [`Acme.client`] takes.
   record ClientOptions
@@ -475,7 +475,7 @@ end
 
 --- The why of a response that is not what was asked: its problem
 --- document's type and detail when it has one, else its status.
-local function problem(body: Http.Body, doing: string): Failure
+local function problem(body: Http.Reply, doing: string): Failure
   local object, _ = Json.decode_object(body.body)
   if object ~= nil and field(object, "type") ~= "" then
     local kind = field(object, "type"):gsub("^urn:ietf:params:acme:error:", "")
@@ -486,7 +486,7 @@ local function problem(body: Http.Body, doing: string): Failure
   return Failure.new(("acme: %s: HTTP %d"):format(doing, body.status))
 end
 
-local function is_bad_nonce(body: Http.Body): boolean
+local function is_bad_nonce(body: Http.Reply): boolean
   if body.status ~= 400 then return false end
   local object, _ = Json.decode_object(body.body)
   return object ~= nil and field(object, "type") == "urn:ietf:params:acme:error:badNonce"
@@ -494,7 +494,7 @@ end
 
 --- How long a `Retry-After` header asks to wait, in nanoseconds, or nil
 --- for none this reads (a number of seconds).
-local function retry_after(body: Http.Body): integer?
+local function retry_after(body: Http.Reply): integer?
   local value = body.headers["retry-after"]
   local seconds = value and math.tointeger(tonumber(value))
   if seconds == nil or seconds < 0 then return nil end
@@ -505,7 +505,7 @@ end
 --- How long a 429's `Retry-After` asks to wait, in nanoseconds, uncapped
 --- (but by what an integer holds): delta-seconds or an HTTP date, a date
 --- in the past 0; nil for none, or one that reads as neither.
-local function rate_limit_wait(body: Http.Body): integer?
+local function rate_limit_wait(body: Http.Reply): integer?
   local text = body.headers["retry-after"]
   if text == nil then return nil end
   local value = String.trim(text)
@@ -701,7 +701,7 @@ end
 --- How long one request to the server may take.
 local REQUEST_TIMEOUT <const> = Clock.minutes(1)
 
-local function default_request(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+local function default_request(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
   local body, why = Http.request(method, url, opts)
   if body == nil then return nil, tostring(why) end
   return body, ""
@@ -740,7 +740,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
   local nonce: string? = nil
 
   --- Keeps the nonce a response hands back.
-  local function keep(body: Http.Body)
+  local function keep(body: Http.Reply)
     local fresh = body.headers["replay-nonce"]
     if fresh ~= nil and fresh ~= "" then nonce = fresh end
   end
@@ -749,7 +749,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
   --- `spent`, while the 429s' waits of one request stay within
   --- `rate_limit_wait_ns` (each counted as 100 ms at the least); else nil
   --- and why `doing` failed.
-  local function waited_out(body: Http.Body, doing: string, spent: Spent): (true) | (nil, Failure)
+  local function waited_out(body: Http.Reply, doing: string, spent: Spent): (true) | (nil, Failure)
     local asked = rate_limit_wait(body)
     local wait = if asked ~= nil then math.max(asked, RATE_WAIT_LEAST) else nil end
     if wait == nil or wait > rate_limit_most - spent.ns then
@@ -766,7 +766,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
   --- newNonce's HEAD are, and sent again after a 429 as `post` sends
   --- a signed one, its waits counted in `spent`. A 429 to the HEAD that
   --- hands back a nonce is answer enough.
-  local function unsigned(method: string, url: string, doing: string, spent: Spent): (Http.Body) | (nil, Failure)
+  local function unsigned(method: string, url: string, doing: string, spent: Spent): (Http.Reply) | (nil, Failure)
     while true do
       -- No redirect is followed, here or anywhere: it could lead off https.
       local body, why = request(method, url, { timeout_ns = REQUEST_TIMEOUT, follow = false, classical = classical })
@@ -829,7 +829,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
   --- Pauses before a poll asks again, as `w` and `body`'s Retry-After
   --- say: true, false once the wait that began at `started` is spent,
   --- or nil and why the pause was cut short.
-  local function paused(w: Acme.WaitOptions, started: integer, body: Http.Body, doing: string):
+  local function paused(w: Acme.WaitOptions, started: integer, body: Http.Reply, doing: string):
       (boolean) | (nil, Failure)
     local left = (w.timeout_ns or Clock.minutes(2)) - (Clock.monotonic_ns() - started)
     if left <= 0 then return false end
@@ -845,7 +845,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
   --- JWK. A badNonce refusal is sent again once, and a 429 again after
   --- its Retry-After, as [`waited_out`] says.
   local function post(url: string, payload: {string: Json.Value}?, doing: string,
-                      with_jwk?: boolean): (Http.Body) | (nil, Failure)
+                      with_jwk?: boolean): (Http.Reply) | (nil, Failure)
     if not is_https(url) then return nil, not_https(doing, url) end
     local encoded = ""
     if payload ~= nil then
@@ -897,7 +897,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
 
   --- `post`, then the response's JSON object, when its status is 2xx.
   local function post_object(url: string, payload: {string: Json.Value}?, doing: string,
-                             with_jwk?: boolean): ({string: Json.Value}, Http.Body) | (nil, nil, Failure)
+                             with_jwk?: boolean): ({string: Json.Value}, Http.Reply) | (nil, nil, Failure)
     local body, why = post(url, payload, doing, with_jwk)
     if body == nil then return nil, nil, why end
     if body.status // 100 ~= 2 then return nil, nil, problem(body, doing) end
@@ -1012,7 +1012,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     certificate = function(_self: Acme.Client, url: string, wait_opts?: Acme.WaitOptions): (string) | (nil, Failure)
       local w = wait_opts or opts.wait or {}
       local started = Clock.monotonic_ns()
-      local body: Http.Body
+      local body: Http.Reply
       while true do
         local got, why = post(url, nil, "certificate")
         if got == nil then return nil, why end
@@ -1198,7 +1198,7 @@ end
 --- or authorization that will not become valid, or has not yet, a
 --- `pending` authorization only where one of its challenges, by token,
 --- is in `presented`.
-local function may_pass(body: Http.Body, presented: {string: boolean}): boolean
+local function may_pass(body: Http.Reply, presented: {string: boolean}): boolean
   if body.status == 429 or body.status >= 500 or is_bad_nonce(body) then return true end
   if body.status // 100 ~= 2 then return false end
   local object, _ = Json.decode_object(body.body)
@@ -1288,7 +1288,7 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
   -- The tokens of the challenges this issue has presented.
   local presented: mut {string: boolean} = {}
   local send: Acme.Request = opts.request or default_request
-  local function request(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
+  local function request(method: string, url: string, o: Http.RequestOptions): Http.Reply?, string
     passing = false
     local body, why = send(method, url, o)
     if body == nil then

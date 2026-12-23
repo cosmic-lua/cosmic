@@ -157,7 +157,7 @@ local function test_refusals_name_what_github_said()
   assert(tostring(why):find("no reply for", 1, true) ~= nil, tostring(why))
   -- A transport whose error holds the credentials has them cut out.
   local leaky: Github.Options = { timeout_ns = Clock.seconds(1), request = function(_: string, _: string,
-                                                                                    how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+                                                                                    how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     return nil, Failure.new("refused " .. tostring((how.headers or {})["Authorization"]))
   end }
   _, why = Github.create_pull("ghs_SECRET", repo, pull, leaky)
@@ -339,7 +339,7 @@ end
 --- given (a script cannot speak TLS).
 local function over_script(script: {string}, protocols?: {string}): Github.Options, {string}
   local sent: mut {string} = {}
-  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local response, trouble = Http.open(url, { method = method, headers = how.headers, follow = how.follow,
       max_redirects = how.max_redirects, redirect_protocols = protocols or how.redirect_protocols,
       timeout_ns = how.timeout_ns, script = script })
@@ -379,7 +379,7 @@ local function test_asset_bytes_leaves_the_token_at_the_api()
   local _, again = Github.asset_bytes("t", repo, asset, twice)
   assert(again ~= nil, "a second redirect was followed")
   local big: Github.Options = { timeout_ns = Clock.seconds(30), api = "http://api.test",
-    request = function(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    request = function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       return Http.request(method, url, { ...how, script = { reply("200 OK", "", string.rep("x", 10)) } })
     end }
   local _, long = Github.asset_bytes("t", repo, asset, big, 4)
@@ -387,7 +387,7 @@ local function test_asset_bytes_leaves_the_token_at_the_api()
   assert(Github.asset_bytes("t", repo, asset, big, 10) == string.rep("x", 10))
   -- A transport whose error holds the token has it cut out.
   local leaky: Github.Options = { timeout_ns = Clock.seconds(1),
-    request = function(_: string, _: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    request = function(_: string, _: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       return nil, Failure.new("refused " .. tostring((how.headers or {})["Authorization"]))
     end }
   local _, scrubbed = Github.asset_bytes("ghs_SECRET", repo, asset, leaky)
@@ -398,7 +398,7 @@ end
 --- Enterprise host's too.
 local function test_requests_take_a_classical_key_exchange_by_default()
   local seen: mut {boolean} = {}
-  local function request(_: string, _: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  local function request(_: string, _: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     seen[#seen + 1] = how.classical == true
     return { status = 404, body = "{}", headers = {} }
   end
@@ -446,7 +446,7 @@ end
 --- Options whose `request` answers with `status` and `body`, keeping each request in `uploads`.
 local function uploading(status: integer, body: string, uploads: mut {Upload}, api?: string): Github.Options
   return { timeout_ns = Clock.seconds(5), api = api, request = function(method: string, url: string,
-                                                                        how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+                                                                        how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local given = how.body
     uploads[#uploads + 1] = { method = method, url = url, headers = how.headers or {}, body = if given is string then given else "" end }
     assert(how.follow == false, "an upload follows no redirect")
@@ -499,7 +499,7 @@ local function test_upload_asset_goes_to_the_upload_host_by_id()
   local _, unnamed = Github.upload_asset("t", repo, release, "", "", uploading(201, "{}", uploads))
   assert(unnamed ~= nil and #uploads == count, tostring(unnamed))
   local leaky: Github.Options = { timeout_ns = Clock.seconds(1),
-    request = function(_: string, _: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    request = function(_: string, _: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       return nil, Failure.new("refused " .. tostring((how.headers or {})["Authorization"]))
     end }
   local _, scrubbed = Github.upload_asset("ghs_SECRET", repo, release, "x", "", leaky)

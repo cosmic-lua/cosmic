@@ -17,7 +17,7 @@ end
 --- The options of a call that GitHub answers with `status` and `body`.
 local function answering(status: integer, body: string): Github.Options
   return { timeout_ns = Clock.seconds(30),
-    request = function(method: string, url: string, _how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    request = function(method: string, url: string, _how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       print(method, url)
       return { status = status, headers = {}, body = body }
     end }
@@ -47,7 +47,7 @@ function Example.create_pull()
   local repo = assert(Github.repository("https://github.com/octo/tool"))
   local sent = ""
   local opts: Github.Options = { timeout_ns = Clock.seconds(30),
-    request = function(_method: string, _url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    request = function(_method: string, _url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       local body = how.body
       if body is string then sent = body end
       return { status = 201, headers = {}, body = '{"number":12,"html_url":"https://github.com/octo/tool/pull/12"}' }
