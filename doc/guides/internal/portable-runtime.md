@@ -71,7 +71,7 @@ with the guide:
 ```teal
 local Store = require("cosmic.store")
 
-assert(Store.meta("compiler") ~= nil)
+assert(Store.meta("writer") ~= nil)
 assert(Store.meta("runtime_basis") ~= nil)
 print("projection identities: present")
 ```

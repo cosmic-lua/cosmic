@@ -230,11 +230,11 @@ local function test_an_unnamed_reader_of_the_compiler_is_refused(dir: string)
   local db = fixture.database(dir, {
     ["internal/build/reader.tl"] = source(
       "local Store = require(\"internal.build.load_module\")",
-      "local tool = Store.meta" .. "(\"compiler\")",
+      "local tool = Store.meta" .. "(\"compiled_by\")",
       "return { tool = tool }"),
   })
   local found = tree_readers.meta_readers(db, "compiler", {})
-  assert(#found == 1 and found[1]:find("^internal%.build%.reader reads the meta row compiler/compiled_by") ~= nil,
+  assert(#found == 1 and found[1]:find("^internal%.build%.reader reads the meta row compiled_by") ~= nil,
     table.concat(found, "\n"))
   found = tree_readers.meta_readers(db, "compiler", { "internal.build.reader" })
   assert(#found == 0, table.concat(found, "\n"))

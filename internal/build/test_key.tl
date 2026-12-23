@@ -2247,16 +2247,14 @@ function test_key.sealed_meta(with_compiler: boolean, with_image: boolean,
     meta[#meta + 1] = { closure_store.withheld_row, closure_store.withheld_text }
   end
   if with_compiler then
-    for _, key in ipairs({ "compiler", "compiled_by" }) do
-      local value = read(key)
-      if value ~= nil then meta[#meta + 1] = { key, value } end
-    end
+    local value = read("compiled_by")
+    if value ~= nil then meta[#meta + 1] = { "compiled_by", value } end
   end
   return meta, ""
 end
 
 --- The stamps of the code a worker reads that a sealed database carries, by key, with the walk of [`internal.build.code_walk`]
---- each is worked out over: the code that reads and checks ([`internal.build.code_identity`]) and the analyzer
+--- each is worked out over: the code that compiles ([`internal.build.code_identity`]) and the analyzer
 --- ([`internal.build.importer`]'s `analyzer_identity`).
 local walked_stamps <const>: {{key: string, walk: string}} = { { key = "stamp_coded", walk = CodeWalk.pipeline },
   { key = "stamp_analyzer", walk = CodeWalk.analyzer } }
@@ -3164,9 +3162,9 @@ function test_key.gather(rec: Recording, from: Gather): string?
   end
   -- The compiler a checked run's modules were compiled by
   -- ([`importer.compile`]'s `checks`).
-  local compiled_with = GrammarMode.tool(from.tool)
+  local compiled_with = from.tool
   if from.checks then
-    compiled_with = importer.checked_tool(compiled_with, true)
+    compiled_with = importer.checked_tool(compiled_with)
   end
   rec.compiler = compiled_with .. " " .. from.compiled_by
   local split = declared_key.host_split(digests_of(rec))
@@ -3206,7 +3204,7 @@ end
 --- binary of its own (internal/build/sandboxed_verdicts_test.tl): the tree is
 --- compiled under it, and the run keys by it.
 function test_key.compiler_identity(own_tree: boolean): Compiler
-  local tool = Store.meta("compiler") or ""
+  local tool = require("internal.build.code_identity").coded()
   local compiled_by = Store.meta("compiled_by") or ""
   local compiler_salt = Env.read("COSMIC_TEST_COMPILER_SALT")
   if not own_tree and compiler_salt ~= nil and compiler_salt ~= "" then

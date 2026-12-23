@@ -9,9 +9,8 @@
 --- given beside a source: its import path and kind, the file it is read
 --- from, and whether it was generated.
 ---
---- So this module is one of the roots of the compiler's identity
---- ([`internal.build.identity`]'s `compiler_roots`) and of the analyzer's
---- ([`internal.build.importer`]'s `analyzer_modules`). [`internal.build.work_schema`], which the
+--- So this module is one of the roots of the code that compiles and of
+--- the analyzer ([`internal.build.code_walk`]'s `compile_roots` and `analyzer_roots`). [`internal.build.work_schema`], which the
 --- modules of both read their handles by, is in both too; the rest of
 --- [`internal.build.work`], which only stages and keeps records, is in neither.
 --- This module requires nothing, since an edit to what it required

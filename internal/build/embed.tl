@@ -39,7 +39,6 @@ local clock = require("internal.build.clock")
 local artifact = require("internal.build.artifact")
 local commit_stamp = require("internal.build.commit_stamp")
 local type raw_store = require("internal.cosmic.store")
-local GrammarMode = require("internal.build.grammar_mode")
 local PagesNamed = require("internal.build.pages_named")
 local importer = require("internal.build.importer")
 local rebuild_lock = require("internal.build.rebuild_lock")
@@ -782,7 +781,6 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       end
     end
     local meta: {MetaRow} = {
-      { key = "compiler", value = Store.meta("compiler") or "" },
       { key = "runtime_basis", value = basis },
       { key = "main", value = main },
     }
@@ -1007,7 +1005,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     manifest_write(root, held)
   end
   -- The new checker reads the project in this process.
-  local tool = GrammarMode.tool(Store.meta("compiler") or "")
+  local tool = require("internal.build.code_identity").coded()
   local asked: importer.Outcome = outcome or { refused = false }
   local result, compile_trouble = importer.compile(handle, tool, false, shared_compiles.for_build(), nil, nil, asked)
   if result == nil then

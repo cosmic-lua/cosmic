@@ -907,10 +907,10 @@ tree with any refused file.
 
 semantic identities keep different kinds of reuse separate:
 
-- the compiler identity holds the modules that decide generated code,
-  stored analysis and acceptance. it also holds the checker's source,
-  the Teal compiler's and Lua's pins, and Lua's patches
-  ([`internal.build.identity.compiler_identity`]). module keys carry it.
+- the compile identity ([`internal.build.code_identity`]) holds the
+  modules that decide generated code, stored analysis and acceptance,
+  the checker's among them. it also holds Lua's pin and patches and the
+  declarations of the language. module keys carry it.
   importer coordination, diagnostic presentation and general
   standard-library plumbing stay outside it.
 - the analyzer identity keys stored parses
@@ -927,7 +927,8 @@ semantic identities keep different kinds of reuse separate:
   projection's bytes, including its standard-library dependencies. the
   projection records which compiler and writer produced it, so a
   self-rebuild can settle on its own code.
-- the runtime basis holds the same pins, patches and checker source.
+- the runtime basis holds Lua's pin and patches and the declarations
+  of the language.
   startup combines it with the validated target, configuration and
   exact core digest, to identify the running runtime. every test
   verdict holds that runtime identity.
@@ -2030,7 +2031,7 @@ with the status `proposed`.
 [`internal.build.driver`]: ../internal/build/driver.tl
 [`internal.build.parse_derive`]: ../internal/build/parse_derive.tl
 [`internal.build.derivation`]: ../internal/build/derivation.tl
-[`internal.build.identity.compiler_identity`]: ../internal/build/identity.tl
+[`internal.build.code_identity`]: ../internal/build/code_identity.tl
 [`internal.build.identity`]: ../internal/build/identity.tl
 [`internal.build.importer.analyzer_identity`]: ../internal/build/importer.tl
 [`internal.build.importer`]: ../internal/build/importer.tl

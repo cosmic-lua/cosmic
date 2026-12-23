@@ -23,7 +23,6 @@ local writer = require("internal.build.writer")
 local sys = require("cosmic.sys")
 local identity = require("internal.build.identity")
 local code_identity = require("internal.build.code_identity")
-local GrammarMode = require("internal.build.grammar_mode")
 
 --- A core change boots unless COSMIC_AUTO_BOOT is "0".
 --- How the test runner's tool, which is not built from any tree of a test, is seen at `root`, a tree it is told was
@@ -331,17 +330,6 @@ local function test_every_core_into_boots_only_where_the_tool_boots(tmp: string)
   -- The same tool, with none of those in its way, boots: each case above held it back.
   assert(reboot.every_core_into({ "build" }, own, {}) ~= nil)
   assert(assert(Fs.read(checkout .. "/bin/ran")) == every_core_words, "the tool held back above does not boot at all")
-end
-
---- The tree's compiler has moved from the tool's when their identities
---- differ; an identity that could not be taken, on either side, is no
---- evidence of a move.
-local function test_compiler_moved_compares_identities()
-  assert(reboot.compiler_moved("old", "new"))
-  assert(not reboot.compiler_moved("same", "same"))
-  assert(not reboot.compiler_moved(nil, "new"))
-  assert(not reboot.compiler_moved("old", nil))
-  assert(not reboot.compiler_moved(nil, nil))
 end
 
 --- A rebuild whose compile failed because the compiler moved boots, as a
@@ -920,8 +908,8 @@ local function fresh_tool(tmp: string, stamp_of: string): reboot.Seen, string, p
   local fingerprint = assert(identity.record_fingerprint(handle.db, checkout))
   assert(work.close(handle))
   local settled: {string:string} = { built_from = assert(tree.built_from(checkout)), boot_hash = fingerprint.boot,
-    written_by = "this writer", writer = "this writer", compiler = "this compiler",
-    compiled_by = code_identity.coded(GrammarMode.tool("this compiler")), stamp_of = stamp_of }
+    written_by = "this writer", writer = "this writer",
+    compiled_by = code_identity.coded(), stamp_of = stamp_of }
   return { tool = layout.tool, environment = {}, meta = settled }, project, layout
 end
 

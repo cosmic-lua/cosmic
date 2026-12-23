@@ -1,7 +1,6 @@
 --- What the databases the running binary carries record of the standard library's modules, as the position check
 --- asks it ([`positions.check`]) and a file checked alone is told by it ([`internal.build.pipeline`]'s `kept`). It is a module
---- of its own so that [`internal.build.positions`] reads no database, and so that the compiler's identity
---- ([`internal.build.identity`]'s `compiler_roots`) holds neither; the code the checker's readers hash does hold it.
+--- of its own so that [`internal.build.positions`] reads no database.
 
 local Store = require("cosmic.store")
 local symbols = require("internal.cosmic.symbols")

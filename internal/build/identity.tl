@@ -44,23 +44,12 @@ local record identity
   --- ([`CodeHash.staged`]). None is a declaration of a C module (`.d.tl`), which is no code: what it decides of the Lua
   --- that a module compiles to is in that module's compile key.
   ---
-  --- `compiler` is what turns source into bytecode: the build's own
-  --- modules a compile or a parse runs to decide what it stores
-  --- ([`identity.compiler_identity`]), among them [`internal.build.withheld`], which names
-  --- the globals the checker is stripped of, the declarations of the
-  --- Lua standard library the new checker types a program with
-  --- (lang/prelude.d.tl, lang/stdlib.d.tl), and the pins and patches
-  --- Lua is built from. The checker's own source (`lang/`) is not in it:
-  --- a compile is keyed by the code that reads ([`internal.build.code_identity`]'s
-  --- `coded`) and a parse by the analyzer's modules ([`internal.build.importer`]'s
-  --- `analyzer_identity`), each of which holds the modules of `lang/` it runs.
-  --- The rest of the standard library the importer runs on is plumbing,
-  --- not transformation (a bug there breaks the build loudly rather than
-  --- changing bytecode quietly), and is left out, as is the rest of the
-  --- build. That keeps an edit to either from recompiling everything.
+  --- What turns source into bytecode is not here: a compile is keyed by the code that compiles
+  --- ([`internal.build.code_identity`]'s `coded`), and a parse by the analyzer's modules ([`internal.build.importer`]'s `analyzer_identity`).
   ---
-  --- `runtime_basis` is the host-independent hash of the same pins, patches
-  --- and checker source. Portable startup combines it with the validated target,
+  --- `runtime_basis` is the host-independent hash of the pins and patches Lua is
+  --- built from and the declarations the checker types a program with
+  --- (lang/prelude.d.tl, lang/stdlib.d.tl). Portable startup combines it with the validated target,
   --- configuration and exact raw-core digest.
   ---
   --- `writer` is what turns compiled rows into a projection: internal.build.writer,
@@ -79,7 +68,6 @@ local record identity
   --- tree's stamping code is its own by this identity, so an edit to a
   --- comment in it has no rebuilt tool write its database again.
   record Identities
-    compiler: string
     runtime_basis: string
     writer: string
     stamper: string
@@ -552,8 +540,8 @@ end
 
 --- The pins and declarations of the compiler's basis, as one text: the pin
 --- of Lua, the declarations the new checker types a program against ([`lang/prelude.d.tl`], [`lang/stdlib.d.tl`]),
---- and Lua's patches. Part of the compiler's identity, and the whole of
---- `runtime_basis`. [`ci/cosmic-driver.pin`], which names the release that
+--- and Lua's patches: the whole of `runtime_basis`, which the identity of the
+--- code that compiles holds ([`internal.build.code_identity`]). [`ci/cosmic-driver.pin`], which names the release that
 --- seeds a boot, is not in it: a boot loads
 --- the seed's source compiled twice (core/bridge.lua's `bootstrap`),
 --- and the compiler it carries is the second stage, a function of that
@@ -637,43 +625,6 @@ end
 --- The one walk over `require` the identities take ([`internal.build.code_walk`]'s `walk`).
 local reach = CodeWalk.walk
 
---- Where the compiler's identity starts ([`identity.compiler_modules`]):
---- the semantic compile and derivation, and each module whose code
---- they run to decide what they store. See
---- [`identity.compiler_identity`].
-local compiler_roots: {string} = {
-  "internal.build.plans", "internal.build.derivation",
-  -- The analyzer ([`internal.build.importer`]'s `analyzer_roots`): the extractors,
-  -- generators and parser a parse runs, whose `tests` rows a compile
-  -- appends a test module's tail from (`with_test_tail`).
-  "internal.build.analysis_schema", "internal.build.bind", "internal.build.doctest", "internal.build.gen_syscalls", "internal.cosmic.link_text",
-  -- The compile's own: the tree the rules hold in and the globals the checker is stripped of.
-  "internal.build.tree", "internal.build.withheld",
-  -- What reads the identities a compile and a parse are keyed by from the binary's stamps: a stamp it
-  -- read wrongly would store a row under another code's key.
-  "internal.build.stamp",
-}
-
---- The modules the compiler's identity holds, sorted, as `requires`
---- returns what a module of the tree requires: every one `require`
---- reaches from `compiler_roots` that is the build's own
---- (`internal.build.*`) or is the template compiler ([`cosmic.template`] and its
---- submodules), whose output [`internal.build.derivation`] stores. Every root is
---- followed without exceptions; the importer coordinates these
---- operations from outside their closure.
-function identity.compiler_modules(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
-  local reached, trouble = reach(compiler_roots, requires)
-  if reached == nil then return nil, trouble end
-  local names: mut {string} = {}
-  for _, name in ipairs(reached) do
-    if name:sub(1, 15) == "internal.build." or name == "cosmic.template" or
-        name:sub(1, 16) == "cosmic.template." then
-      names[#names + 1] = name
-    end
-  end
-  return names
-end
-
 --- Where the writer's identity starts ([`identity.writer_modules`]): what
 --- decides a projection's bytes beside the rows it is filled from, each
 --- of which its signature holds by value or by a key ([`internal.build.writer`]'s
@@ -692,8 +643,8 @@ local writer_roots <const>: {string} = { "internal.build.writer", "internal.buil
 local writer_left_out <const>: {string:string} = {
   ["internal.build.importer"] = "internal.build.writer requires it for its `Result` type alone " ..
     "(`local type`), which `requires` still records; what its " ..
-    "compiles and parses store reaches a projection as rows the compiler's " ..
-    "identity keys",
+    "compiles and parses store reaches a projection as rows the code " ..
+    "that compiles keys",
   ["internal.build.work"] = "internal.build.writer uses its transaction lifecycle; staging, scans " ..
     "and history do not decide projection bytes beside the staged rows",
 }
@@ -728,14 +679,13 @@ local record Recorded
   extra: string
 end
 
---- The identities of code, the compiler's first ([`identity.compiler_identity`]). The writer's holds the image, whose
+--- The identities of code. The writer's holds the image, whose
 --- SQLite writes the bytes; the stamping code's ([`internal.build.stamps`] and all it requires) holds it as the writer's
 --- does; the links' ([`internal.build.link_index`] and all it requires) holds the image less the core C no link runs
 --- (`links_image`), so a C-only edit outside `projection_core` resolves no link again. An edit to a module outside the
 --- writer's -- internal.build.todo_scan, the analyzer -- writes the same projection from the same rows, so it moves no
 --- signature.
 local recorded <const>: {Recorded} = {
-  { key = "compiler", modules = identity.compiler_modules, extra = pins },
   { key = "writer", modules = identity.writer_modules, extra = image },
   -- TODO: name the stamping code by the modules that work a stamp out and no others, once test_key.harness and
   -- importer.analyzer_identity live in modules that require only what they run: today the stamping code's identity
@@ -749,7 +699,7 @@ local recorded <const>: {Recorded} = {
   end, extra = "coalesce((SELECT value FROM meta WHERE key = '" .. links_image .. "'), '')" },
 }
 
---- The modules the identity `key` of [`Identities`] holds (compiler, writer, stamper or linker), sorted, as `requires`
+--- The modules the identity `key` of [`Identities`] holds (writer, stamper or linker), sorted, as `requires`
 --- returns what a module of the tree requires; nil and why where the walk fails. Raises for another key.
 function identity.modules(key: string, requires: CodeWalk.Requires): ({string}) | (nil, Failure)
   for _, each in ipairs(recorded) do
@@ -775,51 +725,6 @@ local function identity_of(db: Database, each: Recorded, requires: CodeWalk.Requ
   local function hash(name: string): string?, string return hashes[name], "" end
   return CodeHash.identity({ names = names, hash = hash,
     tail = assert(tail[1], "a select of one expression answers one row"):text(1) })
-end
-
---- The compiler's identity ([`Identities.compiler`]) over what the
---- working database holds now, recorded nowhere: the code text ([`internal.build.code_text`]) of each
---- of [`identity.compiler_modules`] the tree holds, the declarations the new checker
---- types a program with and Lua's pins and patches.
----
---- It holds what a compile or a parse stores is a function of beyond its
---- own key (a module's Lua, bytecode, record-field uses and refusal, and
---- a source's rows in the analysis tables), and nothing else:
----
---- - the pinned Lua and its patches, and the declarations the new
----   checker types a program with (lang/prelude.d.tl, lang/stdlib.d.tl),
----   which decide what every compile accepts. The checker's source
----   (`lang/`) is not here: a compile is keyed by [`internal.build.code_identity`]'s
----   `coded` over what reads and writes in the new mode, and a parse by
----   [`internal.build.importer`]'s `analyzer_identity`, which hold the modules of
----   `lang/` they reach;
---- - internal.build.plans and [`internal.build.derivation`];
---- - the names the globals are stripped of, which internal.build.withheld spells itself rather
----   than reading [`cosmic.removed`]: the rest of that catalog is only
----   what a refusal says, which no compile keeps;
---- - the rules a module is refused by and the tree they hold in
----   (internal.build.syntax_contracts, [`internal.build.tree`]);
---- - the uses the checker finds ([`internal.build.syntax_receivers`]);
---- - the analyzer, whose `tests` rows a test module's compile is
----   appended from;
---- - the schema of the rows a parse stores and of the `inputs` view a
----   compile reads a source through ([`internal.build.analysis_schema`]).
----
---- The rule: a module internal.build.importer calls that can change a row a
---- compile or a parse stores is one of `compiler_roots`, or is reached
---- from one, or is the compile or the parse of the first item
---- ([`internal.build.pipeline`], [`internal.build.parse_derive`]), keyed as it says. What
---- it leaves out only stages (internal.build.work),
---- fingerprints, reports (internal.cosmic.symbols' hints, in a refusal's message,
---- which no compile keeps), or finds the host's caches (internal.build.caches,
---- internal/build/zig.tl): an edit to one compiles and parses nothing again.
---- importer_test's `test_the_compiler_modules_are_closed_under_require`
---- checks the closed semantic boundary and classifies the coordinator's
---- imports outside it.
-function identity.compiler_identity(db: Database): string?, string
-  local compiler = assert(recorded[1])
-  assert(compiler.key == "compiler", "the compiler's identity is the first recorded")
-  return identity_of(db, compiler, CodeHash.staged(db).requires)
 end
 
 --- The code that finds the links of the files as the tree holds it, recorded nowhere: [`CodeHash.identity`] of each
@@ -897,7 +802,6 @@ function identity.record_identities(db: Database): identity.Identities?, string
     end
   end
   return {
-    compiler = found["compiler"]!,
     runtime_basis = basis,
     writer = found["writer"]!,
     stamper = found["stamper"]!,
