@@ -60,7 +60,7 @@
 --- program's, up to a line's end: echoed here, and offered as the answer. A
 --- line that is no answer goes to the program, as if typed before, and the
 --- question is shown again. What the program did to the terminal (hidden
---- text, a region, the alternate screen) is undone first, and its output
+--- text, a region, the alternate screen) is undone first, for good, and its output
 --- waits until the question is answered or taken back. Keys of a question's
 --- first `READ_MS` are the program's still, so that an answer is typed at a
 --- question that could be read, and none meant for the one before it, or for
@@ -212,6 +212,11 @@ local READ_MS <const> = 1000
 
 --- The longest line typed at a question; what is past it is dropped.
 local MOST_ANSWER <const> = 4096
+
+--- `text` with "?" for each byte that a terminal could act on.
+local function plain(text: string): string
+  return (text:gsub("[%z\1-\31\127-\255]", "?"))
+end
 
 --- `line` without its last character, every byte of it, and how many there were (0 or 1).
 local function without_last(line: string): string, integer
@@ -567,7 +572,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
       enqueue(shown, "\r\n", false)
     else
       -- On a line of its own with nothing below it, in the terminal's own state.
-      enqueue(shown, filter:restore() .. "\r\n\27[J" .. open:gsub("[%z\1-\31\127-\255]", "?"), false)
+      enqueue(shown, filter:restore() .. "\r\n\27[J" .. plain(open), false)
     end
   end
 
@@ -586,8 +591,14 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
       elseif byte == 13 or byte == 10 then
         local line = relay.line
         echo[#echo + 1] = "\r\n"
+        local asked = relay.question or ""
         relay.line, relay.question = "", nil
-        if questions == nil or not questions.answer(line) then pend(line .. "\r") end
+        if questions == nil or not questions.answer(line) then
+          pend(line .. "\r")
+          -- The same question again, which was read already.
+          relay.question = asked
+          echo[#echo + 1] = plain(asked)
+        end
       elseif byte == 21 then
         while relay.line ~= "" do
           relay.line = without_last(relay.line)

@@ -122,7 +122,7 @@ end
 
 --- Whether the relay that a held session reaches the network by lets it connect to `host` at `port`, which is asked by
 --- a CONNECT made and closed: the relay asks the person, and answers once they did. Nil where it says 403, that the
---- target is not granted; "run" for any other answer, so that a target that is down is told as one.
+--- target is not granted or, after a yes, that its name leads to an address no yes opens; "run" for any other answer, so that a target that is down is told as one.
 function Ask.through(host: string, port: integer): Child.Approval?
   local proxy, _ = Url.parse(Env.get("https_proxy") or "")
   local at = if proxy ~= nil then proxy.port else nil end

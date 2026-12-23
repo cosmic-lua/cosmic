@@ -1140,11 +1140,14 @@ local function chatting(r: Run, got: Flags.Parsed): integer
       if not ok then r.complain("chat: the unfinished turn: " .. trouble) end
     end
     while true do
-      local line = table.remove(steers, 1) or table.remove(later, 1) or next_line(r, s, "chat", "> ", keep)
+      local line: string? = table.remove(steers, 1) or table.remove(later, 1)
+      if line == nil then
+        line = next_line(r, s, "chat", "> ", keep)
+        local asker = r.asker
+        -- What a snippet left running may be asked about between turns; a line typed before is no answer to it.
+        if asker ~= nil and line ~= nil and asker:answer(line) then continue end
+      end
       if line == nil or line == "/exit" then return bare.ok end
-      local asker = r.asker
-      -- What a snippet left running may be asked about between turns.
-      if asker ~= nil and asker:answer(line) then continue end
       if not line:match("^%s*$") then
         local ok, trouble = turn(r, s, events, prompting(line), poll, steers)
         if not ok then r.complain("chat: " .. trouble) end
