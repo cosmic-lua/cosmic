@@ -65,6 +65,10 @@ local cases: {string:function({string}): integer} = {
     local from, name = words[1]!, words[3]!
     return Steps.rename(from, words[2]!) or Steps.mkdirs(from) or Steps.create(from .. "/" .. name, words[4]!) or 0
   end,
+  -- Renames the directory `from` to `to` and leaves a link to `target` at its name.
+  ["swap-link"] = function(words: {string}): integer
+    return Steps.rename(words[1]!, words[2]!) or Steps.symlink(words[3]!, words[1]!) or 0
+  end,
   -- As run-isolated, with a loopback of 127.0.0.1.
   ["run-looped"] = function(argv: {string}): integer
     return Steps.run_isolated(argv, { "127.0.0.1" }) or 0
