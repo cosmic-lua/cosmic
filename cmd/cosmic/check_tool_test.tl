@@ -30,6 +30,11 @@ local function test_a_file_outside_a_tree_is_checked_alone(tmp: string)
   local wrong = tool_fixture.cosmic(root, { "check", "wrong.tl" })
   assert(wrong.code == 1 and wrong.out:find("check: FAIL  wrong.tl:1:", 1, true) ~= nil and
       wrong.out:find("not_assignable", 1, true) ~= nil, wrong.out .. wrong.err)
+  -- One with errors is told in a line that it is not laid out too, with no diff.
+  assert(Fs.write(root .. "/both.tl", 'local n: integer   =  "text"\nreturn n\n'))
+  local both = tool_fixture.cosmic(root, { "check", "both.tl" })
+  assert(both.code == 1 and both.out:find("not_assignable", 1, true) ~= nil and both.out:find("@@", 1, true) == nil and
+      both.out:find("check: FAIL  not laid out  both.tl; `cosmic fix` lays it out\n", 1, true) ~= nil, both.out .. both.err)
   assert(not built(root), "a check of a file alone built its directory")
 end
 

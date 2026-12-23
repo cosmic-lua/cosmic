@@ -387,6 +387,26 @@ local function test_a_quieted_method_no_record_declares_is_refused(dir: string)
   assert(support.nth(found, 2):find("^cosmic%.gone Gone is quieted") ~= nil, found[2])
 end
 
+--- A public function that takes a flag by its place is refused by its place, and so is a listed one that takes none;
+--- one that takes an options record passes, and a listed one that does take a flag passes.
+local function test_a_flag_taken_by_its_place_is_refused(dir: string)
+  local db = fixture.database(dir, {
+    ["cosmic/thing.tl"] = source(
+      "local record Thing",
+      "end",
+      "--- Opens.",
+      "function Thing.open(_path: string, _plain?: boolean) end",
+      "--- Reads.",
+      "function Thing.read(_opts?: {string: boolean}) end",
+      "return Thing"),
+  })
+  local found = tree_flags.flags(db, {})
+  assert(#found == 1, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("^cosmic/thing%.tl:4: cosmic%.thing open takes `_plain%?: boolean`") ~= nil, found[1])
+  found = tree_flags.flags(db, { "cosmic.thing open", "cosmic.thing gone" })
+  assert(#found == 1 and support.nth(found, 1):find("^cosmic%.thing gone is listed") ~= nil, table.concat(found, "\n"))
+end
+
 --- A public function that answers words where it fails is refused by its place, whether its module declares it or its
 --- record's field does; one that answers a `Failure`, or takes such a function, passes, and so does one listed until it
 --- answers a Failure too.
@@ -453,6 +473,7 @@ local function test_which_signatures_take_a_flag()
       "function T:f<T>(x: {string: T}, force?: boolean)",
       "f: function(self: T, path: string, force?: boolean): (true) | (nil, Failure)",
       "mut f?: (function(browser?: boolean): boolean)?",
+      "function T.f(a: string, mut plain?: boolean)",
   }) do
     assert(#tree_flags.positional(signature) == 1, signature)
   end
@@ -460,6 +481,7 @@ local function test_which_signatures_take_a_flag()
       "function T.f(opts?: T.Options): boolean",
       "function T.f(fn: function(flag?: boolean): string)",
       "function T.f(value: boolean): T.Value",
+      "function T.f(w: T.Writing, value: boolean?)",
       "function T.f(a: string): (true) | (nil, Failure)",
       "plain?: boolean",
   }) do
