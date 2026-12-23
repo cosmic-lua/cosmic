@@ -9,6 +9,7 @@ Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
   env = { "COSMIC_TEST_SANDBOX" },
+  loopback = { "127.0.0.1" },
   requires = { "sandbox" },
   timeout = 120,
 }
@@ -291,6 +292,54 @@ end
     Test.skip("its run's workers could not fork here: " .. refused)
   end
   assert(refused == nil, "its workers did not fork for suite.noexec_test: " .. tostring(refused))
+  assert(result.ok, text)
+  assert(text:find("forks: 3 tests ran in copies of 1 worker", 1, true), text)
+end
+
+--- A module that declares `loopback` shares workers too: each test listens at the port the one before it did, whose
+--- connection its server closed first, so that the kernel holds it in TIME_WAIT there.
+local function test_a_loopback_port_is_taken_again_by_the_next_test(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.write(root .. "/suite/loopback_test.tl", [[
+local Net = require("cosmic.net")
+local Test = require("cosmic.test")
+
+Test.policy { loopback = { "127.0.0.1" } }
+
+local function serve_once()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 8123)))
+  local client <close> = assert(Net.connect(Net.tcp("127.0.0.1", 8123)))
+  local served = assert(listener:accept())
+  assert(served:close())
+  assert(client:close())
+end
+
+local function test_a_first()
+  serve_once()
+end
+local function test_b_second()
+  serve_once()
+end
+local function test_c_third()
+  serve_once()
+end
+]]))
+  local output = tmp .. "/run.out"
+  local env = fixture.environment()
+  env["TMPDIR"] = tmp .. "/temp"
+  env["COSMIC_TEST_SANDBOX"] = ""
+  assert(Fs.mkdirs(tmp .. "/temp"))
+  local result = fixture.invoke(root, output, { "--timeout", "30", "--jobs", "1" }, env)
+  local text = assert(Fs.read(output))
+  if text:find("; sandboxed", 1, true) == nil then
+    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
+  end
+  local refused = text:match("since none could fork %(suite%.loopback_test: ([^\n]*)")
+  if refused ~= nil and refused:find("Landlock", 1, true) ~= nil then
+    Test.skip("its run's workers could not fork here: " .. refused)
+  end
+  assert(refused == nil, "its workers did not fork for suite.loopback_test: " .. tostring(refused))
   assert(result.ok, text)
   assert(text:find("forks: 3 tests ran in copies of 1 worker", 1, true), text)
 end

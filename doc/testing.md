@@ -1339,10 +1339,7 @@ A worker forks only where every test can be given that:
   or its scratch directory alone where that is the host's. The worker puts
   that back between tests. A host cache a module declares is every worker's
   as it is, and is left so.
-- the module declares none of these:
-  - `loopback`, whose sockets one test would leave the next,
-  - `nests`, whose worker no Landlock ruleset holds,
-  - `noexec`, whose private directory the worker does not put back.
+- the module does not declare `nests`, whose worker no Landlock ruleset holds.
 - the kernel's Landlock scopes signals (ABI 6, Linux 6.12).
 - the load left the worker as it was but for its memory: it started no
   process and left no descriptor open, no file written, no filter added and
@@ -1365,6 +1362,12 @@ What a test in a copy sees that one in a worker of its own does not:
 - the time the status of its directory, of `TMPDIR` and of `/tmp` last
   changed (`ctime`) is when the test before it was cleared away, not when
   its worker started.
+- a module that declares `loopback` has one network for all the tests that
+  share its worker. No socket of an earlier test is open, but a connection
+  it closed may still be in TIME_WAIT. That can hold a port the kernel chose
+  for an earlier client. So a test listens at port 0, or at a port below
+  the ones the kernel chooses (32768 and up). It does not assert that the
+  network has no other connection.
 
 No key says whether a test ran in a copy, so a verdict earned in one stands
 where a worker of the test's own would run it, and the other way.
