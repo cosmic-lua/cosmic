@@ -728,9 +728,8 @@ local function dispatch_failure(rec: Recording, job: Job, reported: worker.Repor
   return dispatch_sites.failure(reaches, test.reached(reaches, reported.load_hits, reported.test_hits))
 end
 
---- What a fuzz property that ran past its deadline is told beside that: `FUZZ_ITERS` asks for inputs and lengthens no
---- deadline, which `FUZZ_SECONDS` does. "" for any other test, and where `FUZZ_SECONDS` is set, which the deadline
---- already follows.
+--- What a fuzz property that ran past its deadline under `FUZZ_ITERS` is told beside that: it asks for inputs and
+--- lengthens no deadline. "" for any other test, and where `FUZZ_SECONDS` is set, whose user knows it.
 local function deadline_hint(name: string): string
   local view = test_key.worker_view()
   local iters = view["FUZZ_ITERS"]

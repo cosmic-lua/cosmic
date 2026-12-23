@@ -114,7 +114,7 @@ end
 end
 
 --- A fuzz property that runs out of time under FUZZ_ITERS is told what lengthens its deadline; a test is not.
-local function test_a_fuzz_property_that_runs_out_is_told_of_fuzz_seconds(tmp: string)
+local function test_a_fuzz_property_that_runs_out_is_told_what_lengthens_it(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.write(root .. "/suite/slow_test.tl", [[
@@ -138,7 +138,7 @@ end
     set = { COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_SLOWDOWN = "1", TMPDIR = tmp, FUZZ_ITERS = "500" },
     timeout_ns = Clock.seconds(150) }).text
   assert(said:find("2 of 2 tests failed", 1, true), said)
-  local _, hints = said:gsub("FUZZ_ITERS=500 lengthens no deadline: give a longer %-%-timeout SECONDS", "")
+  local _, hints = said:gsub("FUZZ_ITERS=500 lengthens no deadline: give a longer %-%-timeout SECONDS; with neither that nor COSMIC_TEST_TIMEOUT named, FUZZ_SECONDS=N", "")
   assert(hints == 1, said)
 end
 
