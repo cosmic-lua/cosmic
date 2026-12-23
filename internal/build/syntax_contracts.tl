@@ -1289,6 +1289,26 @@ local function asks_if_empty(run: Run, n: Ast.Node): boolean
     (other.value == 1 and (if first then op == ">=" or op == "<" else op == "<=" or op == ">" end))
 end
 
+--- Whether `e` reads the `message` of a [`cosmic.failure`] record.
+local function is_failure_message(subject: Subject, e: Ast.Exp): boolean
+  local object: Ast.Exp? = nil
+  if (e.kind == "Field") then
+    if e.name == "message" then object = e.object end
+  elseif (e.kind == "Index") then
+    local key = e.key
+    if (key.kind == "String") and key.value == "message" then object = e.object end
+  end
+  if object == nil then return false end
+  local t = subject.types[Node.base(object).id]
+  if t ~= nil and (t.tag == "union") then
+    for _, member in ipairs(t.members) do
+      if is_failure_record(member) then return true end
+    end
+    return false
+  end
+  return is_failure_record(t)
+end
+
 --- The values whose content `n` reads: `err` in `err:find(...)`, `string.match(err, ...)`, `err == "timeout"`,
 --- `text:find(err)`, `seen[err]`, `{ [err] = true }`, `#err`, `err:len()`, and in a `gsub` whose count is kept, each through what
 --- [`sources_of`] sees past. Which of them hold a reason is the caller's to decide.
@@ -1310,7 +1330,10 @@ local function inspected(run: Run, kept: {integer: string}, n: Ast.Node): {Ast.E
     end
   end
   if (n.kind == "Binary") then
-    if COMPARING[n.op] == true then
+    -- Whether two failures say the same is asked of both, and what either says is not.
+    local same = (n.op == "==" or n.op == "~=") and is_failure_message(run.subject, n.left) and
+      is_failure_message(run.subject, n.right)
+    if COMPARING[n.op] == true and not same then
       -- `why == false` reads no text of a `string | boolean`.
       local types = run.subject.types
       if not neutral(n.right) and not never_text(types[Node.base(n.right).id]) then
@@ -1486,7 +1509,7 @@ local function source_text(e: Ast.Exp): string
   return spelled(e)
 end
 
---- Rule 6: a reason bound to a name or a field is passed on, compared with `""`, or made part of a new message, never read
+--- Rule 6: a reason bound to a name or a field, or the `message` of a [`cosmic.failure`] record, is passed on, compared with `""`, or made part of a new message, never read
 --- for what it says.
 ---
 --- Every store into every binding the scope builder resolved is kept with the block it stands in, and an inspection
@@ -1505,6 +1528,8 @@ end
 --- record, or whose table has no declared type and a second name; or to a string function kept anywhere but in a local, or
 --- reached through the library by another name. Each needs the whole program's flow to tell, and this check runs on a module at a time.
 local function check_inspections(run: Run)
+  -- TODO: follow the words `tostring` makes of a [`cosmic.failure`] record as its `message`, once the code that reads them
+  -- (cosmic/agent/tools.tl, cosmic/tailnet/proxy.tl, and cmd/cosmic's agent.tl, mcp.tl and sandbox.tl) branches on the record.
   local subject = run.subject
   local index = run.index
   local tokens = subject.chunk.tokens
@@ -1633,7 +1658,8 @@ local function check_inspections(run: Run)
   end
   --- The fields that hold a reason, as far as they are known.
   local holding: mut {string: boolean} = {}
-  --- Whether one of `from` holds a reason. A parameter, a loop variable and a local declared with no value hold none until
+  --- Whether one of `from` holds a reason, or is the `message` of a [`cosmic.failure`] record, which is one wherever the
+  --- record came from. A parameter, a loop variable and a local declared with no value hold none until
   --- a store gives them one. What a binding is given is read before the store, so this only looks back.
   local answers: mut {string: boolean} = {}
   local function holds_reason(from: {Ast.Exp}): boolean
@@ -1642,6 +1668,8 @@ local function check_inspections(run: Run)
       -- A test may have narrowed the value to one that is no text (`if e is integer`).
       if not may_be_text(subject.types[Node.base(e).id]) then
         answer = false
+      elseif is_failure_message(subject, e) then
+        answer = true
       elseif (e.kind == "Name") then
         local at = nth(tokens.offset, Node.base(e).first)
         local binding = binding_of(subject, e)

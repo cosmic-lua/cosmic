@@ -61,7 +61,7 @@ local function with_proxy(opts: Settings, body: function(port: integer, dialed: 
         return nil, Failure.new("tailnet: no node of the tailnet is named gone")
       end
       if host == "refused.example.com" then
-        return nil, Failure.new(host .. " is no name of the tailnet (the proxy reaches the tailnet alone)")
+        return nil, Failure.coded(host .. " is no name of the tailnet (the proxy reaches the tailnet alone)", -403)
       end
       if host == "far.example.ts.net" then return nil, Failure.new("network is unreachable") end
       return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = timeout_ns })
@@ -481,6 +481,12 @@ local function test_a_dial_through_another_proxy()
     local _, why4 = either("gone.example.ts.net", 443, WAIT)
     assert(why3!.message == "stub" and #direct == 1 and direct[1] == "refused.example.com", tostring(why3))
     assert(why4!.message:find("is named gone", 1, true) ~= nil, tostring(why4))
+    -- a dial that failed on an HTTP answer of 403 is no such refusal
+    local forbidden = Proxy.or_direct(function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+      return nil, Failure.coded("the control server said 403", 403)
+    end, either)
+    local _, why5 = forbidden("refused.example.com", 443, WAIT)
+    assert(why5!.code == 403 and #direct == 1, tostring(why5))
   end)
 end
 

@@ -191,7 +191,7 @@ local HELD <const> = "a process holds this node"
 
 --- Whether `why` is [`shared.lock`]'s where a process holds the node.
 function shared.taken(why: Failure): boolean
-  return why.message == HELD
+  return why.errno == sys.EAGAIN
 end
 
 --- Holds the node of `state` for this process, the directory made where it
@@ -209,7 +209,7 @@ function shared.lock(state: string): (integer) | (nil, Failure)
   if not locked then
     local _, _ = sys.close(fd)
     if errno2 == sys.EAGAIN or sys.errno_name(errno2) == "ETIMEDOUT" then
-      return nil, Failure.new(HELD)
+      return nil, Failure.system(sys.EAGAIN, nil, HELD)
     end
     return nil, Failure.of_errno(errno2, unlocked, path)
   end

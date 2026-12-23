@@ -53,7 +53,7 @@ local function test_run_gives_the_program_a_proxy_of_its_own(tmp: string)
     local dialed: mut {string} = {}
     local dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
       if host ~= "hub.example.ts.net" then
-        return nil, Failure.new(host .. " is no name of the tailnet (the proxy reaches the tailnet alone)")
+        return nil, Failure.coded(host .. " is no name of the tailnet (the proxy reaches the tailnet alone)", -403)
       end
       local asked = tostring(port)
       dialed[#dialed + 1] = asked
