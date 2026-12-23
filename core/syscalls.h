@@ -1387,6 +1387,7 @@ COSMIC_SYSCALL(epoll_wait, 2);
  * ---@field ENOSYS integer this platform has no such call
  * ---@field EOPNOTSUPP integer the kernel has the call but it is turned off
  * ---@field EPERM integer the call is not permitted, as a seccomp filter refuses one
+ * ---@field ENOMEM integer the kernel had no memory for the call, or no room for one more mapping
  * ---@field ENOSPC integer no room is left, as when no more user namespaces may be made
  * ---@field EINVAL integer an argument is invalid, such as a path holding a NUL byte
  * ---@field EMFILE integer no descriptor is free below RLIMIT_NOFILE's soft limit
@@ -1451,6 +1452,7 @@ COSMIC_CONSTANT(EBADF)
 COSMIC_CONSTANT(ENOSYS)
 COSMIC_CONSTANT(EOPNOTSUPP)
 COSMIC_CONSTANT(EPERM)
+COSMIC_CONSTANT(ENOMEM)
 COSMIC_CONSTANT(ENOSPC)
 COSMIC_CONSTANT(EINVAL)
 COSMIC_CONSTANT(EMFILE)

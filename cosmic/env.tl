@@ -84,6 +84,8 @@ local record Env
     --- For a test of the runner, and CI's run of changed tests as macOS runs
     --- them: "other" stands in for another platform.
     "COSMIC_TEST_PLATFORM"
+    --- For a test of the runner alone: "2-3" has the second and third starts of a worker refused for memory.
+    "COSMIC_TEST_REFUSED_STARTS"
     --- The requirements the CI leg promises.
     "COSMIC_TEST_PROMISES"
     --- "0" runs workers unsandboxed, "1" requires a sandbox.

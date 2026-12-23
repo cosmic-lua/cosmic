@@ -1552,3 +1552,33 @@ end
   local unsandboxed = sealed_of(root, env, "suite.narrow_test")
   assert(unsandboxed["cosmic.zip"] == true, "a module of the library is not given to a worker that is not sandboxed")
 end
+
+--- A worker's start refused for memory is no test's failure: its tests are put back and each runs once, a module's
+--- that share a worker and a lone one alike, by fewer workers. Refused with no worker running, the run stops on an
+--- infrastructure error, and the tests it did not start are counted. No refused start leaves its directory.
+local function test_a_start_refused_for_memory_is_put_back_and_fails_no_test(tmp: string)
+  local root = tmp .. "/root"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.mkdirs(tmp .. "/dirs"))
+  local two = "local function test_a() assert(true) end\nlocal function test_b() assert(true) end\n"
+  assert(Fs.write(root .. "/suite/one_test.tl", two))
+  assert(Fs.write(root .. "/suite/three_test.tl", two))
+  assert(Fs.write(root .. "/suite/two_test.tl", "local function test_alone() assert(true) end\n"))
+  local env = environment(tmp .. "/cache/verdicts.db")
+  env["TMPDIR"] = tmp .. "/dirs"
+  local words = { "--all", "--jobs", "3" }
+  for _, refused in ipairs({ "2-2", "3-3" }) do
+    env["COSMIC_TEST_REFUSED_STARTS"] = refused
+    local text = run(root, tmp .. "/" .. refused .. ".out", env, words, true)
+    skip_if_unsandboxed(text)
+    assert(text:find("1 worker's start refused for memory and put back", 1, true), text)
+    assert(text:find("5 tests passed in 3 modules; 5 ran", 1, true), text)
+  end
+  env["COSMIC_TEST_REFUSED_STARTS"] = "1-9"
+  local stopped = run(root, tmp .. "/stopped.out", env, words, true)
+  assert(stopped:find("its worker could not start, with no other running: Out of memory", 1, true), stopped)
+  assert(stopped:find("1 infrastructure error", 1, true) and
+      stopped:find("5 not run after a worker's start was refused for memory", 1, true), stopped)
+  local left = assert(Fs.list(tmp .. "/dirs"))
+  assert(#left == 0, "left behind: " .. tostring(#left) .. " in " .. tmp .. "/dirs")
+end

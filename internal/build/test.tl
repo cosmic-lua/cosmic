@@ -118,7 +118,7 @@
 
 local Child = require("cosmic.child")
 local Doctest = require("internal.build.doctest")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 local Signal = require("cosmic.signal")
 local Clock = require("cosmic.clock")
 local Coverage = require("cosmic.coverage")
@@ -934,28 +934,6 @@ local function sweep(rec: Recording, jobs: {Job}, ended?: boolean)
   end
 end
 
---- Starts one job's worker. False when it could not start, which is
---- recorded as that test's failure, unless `put_back` takes the
---- refusal. What the worker is given is [`test_key.prepare`]'s.
-local function launch(rec: Recording, job: Job, put_back: function(Failure): boolean): boolean
-  -- Set before anything can fail, since `finish` reckons the time from it.
-  job.started_ns = Clock.monotonic_ns()
-  local prepared = test_key.prepare(rec, job)
-  local command = prepared.command
-  if command == nil then
-    local _ = finish(rec, job, nil, prepared.trouble, prepared.refused, prepared.unavailable)
-    return false
-  end
-  local handle, start_trouble = Child.start(command.argv, command.options)
-  if handle == nil then
-    if not put_back(start_trouble) then local _ = finish(rec, job, nil, tostring(start_trouble)) end
-    return false
-  end
-  job.handle = handle
-  job.profile_fd = command.profile_fd
-  return true
-end
-
 --- Some tests of one module, to start together: with `fork`, by one worker that runs each in a copy of itself
 --- where it can ([`test_key.prepare`]); otherwise the one test, by a worker of its own.
 local record Unit
@@ -1007,6 +985,8 @@ local record JobRun
   --- many starts were.
   mut most: integer
   mut starved: integer
+  --- How many starts of a worker were tried.
+  mut starts: integer
   --- What this process spends on each worker between the tests: no other worker starts or is collected meanwhile.
   own: test_report.Spent
   --- When [`serve`]'s last wait ended: the time a worker's deadline is judged at.
@@ -1150,20 +1130,12 @@ local function starved_alone(id: string, why: string): string
     " that vm.max_map_count allows)"
 end
 
---- How many workers may run at once after a start failed as `refused` with `busy` running: as many as run, where it
---- was refused for memory (ENOMEM), so 0 where none does; nil for any other failure, which is the test's own.
-function test.most_after(refused: Failure, busy: integer): integer?
-  if sys.errno_name(refused.errno) ~= "ENOMEM" then return nil end
-  return busy
-end
-
 --- Whether `refused` is a worker's start refused for memory (ENOMEM), which says nothing of `job`'s test: `unit` is
 --- then put back, to start first. Fewer workers run from then on: as many as were running when it was refused,
 --- whose ends give their memory back. With none running nothing will, so the run stops, on an error of its own.
 local function put_back(run: JobRun, unit: Unit, job: Job, refused: Failure): boolean
-  local most = test.most_after(refused, #run.running + #run.batches)
-  if most == nil then return false end
-  local rec = run.rec
+  if refused.errno ~= sys.ENOMEM then return false end
+  local rec, most = run.rec, #run.running + #run.batches
   sweep(rec, { job }, true)
   table.insert(run.pending, run.next_unit, unit)
   run.starved = run.starved + 1
@@ -1176,6 +1148,43 @@ local function put_back(run: JobRun, unit: Unit, job: Job, refused: Failure): bo
   return true
 end
 
+--- Starts the worker `command` names. COSMIC_TEST_REFUSED_STARTS ("2-3") has the run's second and third starts refused
+--- for memory instead, for the runner's own tests.
+local function start_worker(run: JobRun, command: worker.Command): (Child.Handle) | (nil, Failure)
+  run.starts = run.starts + 1
+  local first, last = (Env.read("COSMIC_TEST_REFUSED_STARTS") or ""):match("^(%d+)%-(%d+)$")
+  if first ~= nil and last ~= nil and run.starts >= assert(math.tointeger(tonumber(first))) and
+      run.starts <= assert(math.tointeger(tonumber(last))) then
+    return nil, Failure.of_errno(sys.ENOMEM, "Out of memory")
+  end
+  return Child.start(command.argv, command.options)
+end
+
+--- Starts one job's worker. False when it could not start, which is
+--- recorded as that test's failure, unless `unit`, which it stands in, is
+--- put back ([`put_back`]). What the worker is given is [`test_key.prepare`]'s.
+local function launch(run: JobRun, unit: Unit, job: Job): boolean
+  local rec = run.rec
+  -- Set before anything can fail, since `finish` reckons the time from it.
+  job.started_ns = Clock.monotonic_ns()
+  local prepared = test_key.prepare(rec, job)
+  local command = prepared.command
+  if command == nil then
+    local _ = finish(rec, job, nil, prepared.trouble, prepared.refused, prepared.unavailable)
+    return false
+  end
+  local handle, start_trouble = start_worker(run, command)
+  if handle == nil then
+    if not put_back(run, unit, job, start_trouble) then
+      local _ = finish(rec, job, nil, tostring(start_trouble))
+    end
+    return false
+  end
+  job.handle = handle
+  job.profile_fd = command.profile_fd
+  return true
+end
+
 --- Starts `unit`: its worker joins `running` or `batches`, or its failure to start is recorded.
 local function start_unit(run: JobRun, unit: Unit)
   local rec = run.rec
@@ -1185,11 +1194,7 @@ local function start_unit(run: JobRun, unit: Unit)
     local alone = assert(run.pending[run.next_unit])
     local job = assert(alone.jobs[1], "a unit holds a job")
     run.next_unit = run.next_unit + 1
-    if launch(rec, job, function(refused: Failure): boolean
-      return put_back(run, alone, job, refused)
-    end) then
-      run.running[#run.running + 1] = job
-    end
+    if launch(run, alone, job) then run.running[#run.running + 1] = job end
     return
   end
   local names: mut {string} = {}
@@ -1208,7 +1213,7 @@ local function start_unit(run: JobRun, unit: Unit)
     requeue(run, others, false)
     return
   end
-  local handle, start_trouble = Child.start(command.argv, command.options)
+  local handle, start_trouble = start_worker(run, command)
   if relay ~= nil then local _, _ = sys.close(relay.writer) end
   if handle == nil then
     if relay ~= nil then local _, _ = sys.close(relay.reader) end
@@ -1646,7 +1651,7 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
     served_ns = Clock.monotonic_ns(), away_ns = 0, reading_ns = 0,
     pending = units_of(jobs, limits), next_unit = 1, running = {}, batches = {}, unforkable_modules = {}, copies = 0,
     workers = 0, retirements = 0, refusals = 0, first_refusal = "", first_retirement = "", stop_at = limits.deadline_ns,
-    most = limits.jobs, starved = 0,
+    most = limits.jobs, starved = 0, starts = 0,
   }
   local cancelled = 0
   local phase = progress.phase("test", "running", "test")

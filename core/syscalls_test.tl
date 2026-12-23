@@ -2009,7 +2009,7 @@ local function test_an_errno_is_named_as_errno_h_names_it()
     { "ENOENT", sys.ENOENT }, { "EEXIST", sys.EEXIST }, { "EACCES", sys.EACCES },
     { "EINTR", sys.EINTR }, { "EAGAIN", sys.EAGAIN }, { "ENOTEMPTY", sys.ENOTEMPTY },
     { "EXDEV", sys.EXDEV }, { "EOPNOTSUPP", sys.EOPNOTSUPP }, { "EPERM", sys.EPERM },
-    { "ENOSPC", sys.ENOSPC }, { "EINVAL", sys.EINVAL },
+    { "ENOSPC", sys.ENOSPC }, { "EINVAL", sys.EINVAL }, { "ENOMEM", sys.ENOMEM },
   }
   for _, pair in ipairs(named) do
     local name, number = pair[1], pair[2]
