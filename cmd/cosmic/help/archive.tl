@@ -29,12 +29,14 @@
 --- - An absolute path, a `..`, or a symlink out of the target is
 ---   refused. Replacing an existing path is refused unless `--force` is
 ---   given.
---- - Only that refusal and a member not in the archive write nothing.
---- - An unsafe entry, or a file past the size limits, stops the
----   extraction. The entries before it stay written, and the refused
----   file itself is not left. `--max-entry-bytes` (1 GiB by default)
----   caps one file and `--max-bytes` (8 GiB) all of them, each counted
----   as the bytes are written.
+--- - That refusal and a member not in the archive write nothing.
+--- - An unsafe entry, a damaged one, or a file past the size limits
+---   stops the extraction. From a file, the entries before it may stay
+---   written, and the refused file itself is not left. From standard
+---   input, nothing is written.
+--- - `--max-entry-bytes` (1 GiB by default) caps one file and
+---   `--max-bytes` (8 GiB) all of them, each counted as the bytes are
+---   written.
 ---
 --- Creating:
 ---

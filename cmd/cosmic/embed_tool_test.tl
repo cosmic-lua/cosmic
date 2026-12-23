@@ -607,7 +607,8 @@ local function test_a_pages_module_named_by_a_local_is_carried(tmp: string)
 end
 
 --- A pages module named by a field of another module the program requires (`{ pages = Names.docs_module }`) is
---- carried and documented: the build reads the string that module binds the field to.
+--- carried and documented: the build reads the string that module binds the field to. So is one a third module names,
+--- read off a `require` with no local.
 local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/spam"))
   assert(Fs.write(tmp .. "/cmd/spam/main.tl", table.concat({
@@ -616,6 +617,7 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
     "return function(argv: {string}): integer",
     "  local commands: {string:Flags.Command} = { fry = { about = \"fry it\", run = function(_: Flags.Parsed): integer return 0 end } }",
     "  local ran, _ = Flags.dispatch(argv, 1, commands, \"spam\", { pages = Names.docs_module })",
+    "  local _, _ = Flags.dispatch(argv, 1, commands, \"spam\", { pages = require(\"names\").other })",
     "  if ran == nil then return 2 end",
     "  return ran.code",
     "end",
@@ -623,13 +625,19 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
   }, "\n")))
   assert(Fs.write(tmp .. "/names.tl", table.concat({
     "--- The names the program reads.",
+    'local Third = require("third")',
     "local record names",
     "  docs_module: string",
+    "  other: string",
     "end",
-    'local n: names = { docs_module = "by_module" }',
+    'local n: names = { docs_module = "by_module", other = Third.page }',
     "return n",
     "",
   }, "\n")))
+  assert(Fs.write(tmp .. "/third.tl", "--- Names a page.\nlocal record third\n  page: string\nend\n" ..
+      'local v: third = { page = "by_third" }\nreturn v\n'))
+  assert(Fs.write(tmp .. "/by_third.tl", "--- Named by a third module.\nlocal record m\n  --- Boils.\n  boil: integer\nend\n" ..
+      "local v: m = { boil = 1 }\nreturn v\n"))
   assert(Fs.write(tmp .. "/by_module.tl", "--- Named by another module.\nlocal record m\n  --- Fries.\n  fry: integer\nend\n" ..
       "local v: m = { fry = 1 }\nreturn v\n"))
   assert(embed.tree(tmp, true))
@@ -640,9 +648,10 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
   for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")) do
     modules[#modules + 1] = row:text(1)
   end
-  assert(table.concat(modules, " ") == "by_module cmd.spam.main names", table.concat(modules, " "))
-  local documented = rows_of(path, "SELECT count(*) FROM docs WHERE module = 'by_module' AND symbol = 'm.fry'")
-  assert(support.nth(documented, 1):integer(1) == 1, "it is documented")
+  assert(table.concat(modules, " ") == "by_module by_third cmd.spam.main names third", table.concat(modules, " "))
+  local documented = rows_of(path, "SELECT count(*) FROM docs WHERE (module = 'by_module' AND symbol = 'm.fry') " ..
+      "OR (module = 'by_third' AND symbol = 'm.boil')")
+  assert(support.nth(documented, 1):integer(1) == 2, "both are documented")
 end
 
 --- A test or example file is only a kind by its name: one the program

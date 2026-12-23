@@ -50,6 +50,7 @@ local dataset = require("internal.build.dataset")
 local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local work = require("internal.build.work")
+local TerminalText = require("internal.build.terminal_text")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
 local _ = require("internal.build.reads.all")
 
@@ -703,7 +704,7 @@ local function read_inputs(files: {string}, parsed: Flags.Parsed, lead: integer)
         input.raw = true
       elseif name == "--as" then
         if dataset.about(value) == nil then
-          return nil, "dataset: no format " .. value .. " (known: " .. table.concat(dataset.names(), ", ") .. ")"
+          return nil, "dataset: no format " .. bare.shown(value) .. " (known: " .. table.concat(dataset.names(), ", ") .. ")"
         end
         input.format = value
       else
@@ -712,7 +713,7 @@ local function read_inputs(files: {string}, parsed: Flags.Parsed, lead: integer)
           local query, _ = Json.query(value)
           local why = if query ~= nil then "--at names one value, and `*` and `..` can match many"
             else tostring(refused) end
-          return nil, "--at " .. value .. ": " .. (why:gsub("^json: ", ""))
+          return nil, "--at " .. bare.shown(value) .. ": " .. (why:gsub("^json: ", ""))
         end
         input.at = steps
       end
@@ -1109,7 +1110,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   local started = Clock.monotonic_ns()
   local to = output or standard
   local function complain(line: string)
-    to.err("cosmic: sql: " .. line)
+    to.err("cosmic: sql: " .. TerminalText.lines(line))
   end
   local function summarize(detail: string)
     to.summary(detail .. ", " .. clock.took(started))

@@ -783,8 +783,8 @@ local function test_a_malformed_hello_is_refused(tmp: string)
     local port = server.port
     local rig = start(tmp, { grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) } })
     local conn = connect_to(rig, "svc.test:" .. tostring(port))
-    -- A handshake record of length 0.
-    assert(conn:write("\22\3\1\0\0"))
+    -- Handshake records of length 0.
+    assert(conn:write(("\22\3\1\0\0"):rep(2)))
     assert(read_all(conn) == "\21\3\3\0\2\2\40")
     local _, _ = conn:close()
     assert(#lines_with(rig, "refused a malformed TLS ClientHello") == 1, table.concat(rig.log, "\n"))
@@ -895,18 +895,21 @@ local function test_a_tls_record_before_the_hello_is_refused(tmp: string)
 end
 
 --- A binary message whose length prefix reads as a TLS record's header
---- (788, little end first) is passed on whole.
+--- (788, a change_cipher_spec's, and 790, a handshake's, little end first) is passed
+--- on whole.
 local function test_a_message_that_begins_like_a_tls_record_is_passed_on(tmp: string)
   Poll.run(function()
     local server = origin(echo)
     local target = "127.0.0.1:" .. tostring(server.port)
     local rig = start(tmp, { grants = { target } })
-    local conn = connect_to(rig, target)
-    local message = string.pack("<I4I4I4I4", 788, 2, 0, 2013) .. ("\0"):rep(772)
-    assert(conn:write(message))
-    assert(Fixture.read_exact(conn, 788) == message)
-    assert(#lines_with(rig, "refused") == 0, table.concat(rig.log, "\n"))
-    local _, _ = conn:close()
+    for _, length in ipairs({ 788, 790 }) do
+      local conn = connect_to(rig, target)
+      local message = string.pack("<I4I4I4I4", length, 2, 0, 2013) .. ("\0"):rep(length - 16)
+      assert(conn:write(message))
+      assert(Fixture.read_exact(conn, length) == message)
+      assert(#lines_with(rig, "refused") == 0, table.concat(rig.log, "\n"))
+      local _, _ = conn:close()
+    end
     finish(rig, server)
   end)
 end

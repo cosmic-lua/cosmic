@@ -1927,7 +1927,7 @@ local sealed_schema <const>: {string} = {
 --- the tests of a module are left empty (the compile's, and the tree's own).
 --- A module's `imports` rows go along whatever they require; each sealed
 --- database keeps those whose module it holds. A standard-library module's
---- stub (build.stub), which a checker the worker runs reads in place of its
+--- stub ([`internal.build.syntax_stub`]), which a checker the worker runs reads in place of its
 --- source, and its `places` (what `cosmic lsp` responds to a go to
 --- definition of a standard-library symbol from) go along too. The time
 --- zones, CA roots and web assets go where the base holds the module that
@@ -3145,8 +3145,8 @@ function test_key.ask_host(rec: Recording, modules: {Module},
     local names = test_key.requirements(m)
     if #names > 0 then
       if host == nil then
-        -- COSMIC_TEST_PLATFORM=other, for a test of this runner alone, stands in
-        -- for a platform without Linux's requirements or a portable artifact on
+        -- COSMIC_TEST_PLATFORM=other, for a test of this runner and for CI's
+        -- run of tests as macOS runs them, stands in for a platform without Linux's requirements or a portable artifact on
         -- a host that has them: it makes modules not applicable, which keeps
         -- no verdict and fails no run.
         local linux: boolean? = nil

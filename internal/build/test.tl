@@ -143,6 +143,7 @@ local dispatch_sites = require("internal.build.dispatch_sites")
 local importer = require("internal.build.importer")
 local Refusals = require("internal.build.refusals")
 local exit_status = require("internal.build.exit_status")
+local TerminalText = require("internal.build.terminal_text")
 local type Module = importer.Module
 local GrammarMode = require("internal.build.grammar_mode")
 local plural = require("internal.build.plural")
@@ -1702,7 +1703,9 @@ local function say_failures(rec: Recording, failures: {string})
   for _, failure in ipairs(failures) do
     local id = rec.failed[failure]
     snapshots[#snapshots + 1] = {
-      message = failure,
+      -- A compile's refusal quotes the source it refused, and a test's failure may quote any text. What a test printed
+      -- is shown as it printed it.
+      message = TerminalText.lines(failure),
       rerun = if id ~= nil then rec.reruns[id] else nil end,
       printed = if id ~= nil then rec.outputs[id] else nil end,
     }

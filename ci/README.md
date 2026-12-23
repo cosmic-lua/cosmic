@@ -204,7 +204,8 @@ lists for it (a `requires` name of a test module's policy): the driver
 gives every suite's `cosmic test` the list as `COSMIC_TEST_PROMISES` and
 the leg's name (`COSMIC_WORKER`) as `COSMIC_TEST_LEG`, and that
 run, held or not, fails a module whose promised requirement is absent. A worker that is no
-leg's (provenance, fuzz) promises none, and `run-local` sets neither
+leg's (provenance, fuzz) promises none; the root caller's tests
+(`.github/scripts/root-tests.sh`) and tailnet-interop.yml's give their lists themselves; and `run-local` sets neither
 variable, so a local run only reports. `bin/cosmic check .` fails a
 requirement no leg promises.
 
@@ -383,19 +384,24 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   it (`-f macos=true`), and runs the checked and narrowing suites whole, in
   three shares each. Its gate is named `gate`, not `ci`: nothing checks the
   caches its ref holds, so it lets no commit onto main.
-- **a pull request** runs two jobs at once, and a gate named `gate`. `linux-x86_64`
+- **a pull request** runs three jobs at once, and a gate named `gate`. `linux-x86_64`
   boots the tree and runs its native suite, ci/'s tests among it. `check`
   boots the tree too, checks the tree's
   format over the paths the pull request changed since its merge base with
   main (driver.tl changed-paths, `cosmic check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), and runs the root caller's
-  tests. Where the pull request moves the driver's pin or changes a
-  fixture or what runs them ([`ci/changed_paths.tl`]'s `product_paths`),
-  `check` also runs linux-x86_64's assemble and regressions, which else
-  run first on a train, where a break stops every change in it,
-  and asks GitHub's API for an answer through the driver (`driver.tl
-  github-reach`). A draft runs the same check, and marking it ready runs
+  tests. It then runs what else a train or macOS alone would fail of the
+  change's tests ([`ci/changed_tests.tl`]): the test modules it changed,
+  with `--check-types` (`changed-types`) and unsandboxed
+  (`changed-unsandboxed`), at most 30 of them, and none where the paths
+  changed are not known. `product` runs linux-x86_64's assemble and
+  regressions, where a break in a train would stop every change in it, asks
+  GitHub's API for an answer through the driver where the driver's pin moves
+  (`driver.tl github-reach`), and runs the test modules that require the
+  checked core and load a module the pull request changed, on the core that
+  assemble built (`changed-core`): all of them where it changed what the core
+  is built from, or the paths changed are not known. A draft runs the same check, and marking it ready runs
   nothing. The native
   suite stands on main's verdicts ([`ci/orchestration.tl`]'s
   `standing_events`), so it runs only the tests the change reaches. It
@@ -403,7 +409,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
 - **a train** (a push to `train/**`) is a branch on main that holds several
   reviewed changes, one commit each. Main's ruleset takes only a commit
   whose `ci` check passed, and only a push's gate has that name. Once a
-  train's passes, main moves to that very commit. It runs a pull request's two jobs; the
+  train's passes, main moves to that very commit. It runs a pull request's `linux-x86_64` and `check`; the
   native suites of `linux-aarch64` and `alpine-x86_64`; `product`
   (linux-x86_64's assemble and regressions, the self-rebuild one among
   them); and both phases of the checked job. A leg's suite job runs the
@@ -460,7 +466,10 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   At most two trains go at once ([`ci/train.tl`]). Where one is halved, the pull requests
   that were not on it ride one train, and a half of its own another, on top of
   that one; with no other to land, both halves go, each on main.
-- **a push to main** runs what fills the caches: a pull request's two jobs
+  While that is found out, a failed train that holds no suspects does not count as one of the two: the other pull requests ride
+  a train of their own on main meanwhile, and it goes on where that one lands first. A second
+  failed one does keep them waiting, as main may be at fault, and so does a train made by hand on the failed one while that may still pass.
+- **a push to main** runs what fills the caches: a pull request's `linux-x86_64` and `check`
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
   the tree checks. Each suite job also assembles, so a train's `product`
@@ -521,7 +530,7 @@ the two other Linux legs' suites; for a push to main a train's without
 `product`; for the daily run and a manual run of main or with `macos` all four
 legs whole; for another manual run every leg but macOS), the `checked` job's,
 and how many products the gate compares. A pull request does not wait for
-it, some 20 s: ci.yml spells its two jobs, and
+it, some 20 s: ci.yml spells its three jobs, and
 internal/build/workflows_test.tl holds them to [`ci/jobs.tl`]'s. Each entry
 names the job (`name`), the host it is (`leg`: its caches, its verdicts,
 `COSMIC_WORKER`) and what of the leg it runs (`part`: `all`,
@@ -675,6 +684,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/cache_trim.tl`]: cache_trim.tl
 [`ci/ceilings_base.tl`]: ceilings_base.tl
 [`ci/changed_paths.tl`]: changed_paths.tl
+[`ci/changed_tests.tl`]: changed_tests.tl
 [`ci/checks_seal.tl`]: checks_seal.tl
 [`ci/compiles.tl`]: compiles.tl
 [`ci/driver.tl`]: driver.tl

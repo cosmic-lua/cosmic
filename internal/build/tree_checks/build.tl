@@ -293,6 +293,26 @@ function tree_build.promises(declared: {string:{string}}, legs: {string:{string}
   return out
 end
 
+--- The test modules of `declared` that require `root` and that `script`, the text of .github/scripts/root-tests.sh,
+--- does not run, one line each: no other run of CI has a root worker, so such a module would run nowhere.
+--- @param declared the requirements each test module declares
+--- @param script the script's text
+--- @return the findings, none when the script names every such module
+function tree_build.unrun_as_root(declared: {string:{string}}, script: string): {string}
+  local out: mut {string} = {}
+  for module, names in pairs(declared) do
+    for _, name in ipairs(names) do
+      local file = module:gsub("%.", "/") .. ".tl"
+      if name == "root" and script:find(" " .. file .. " ", 1, true) == nil then
+        out[#out + 1] = string.format("%s requires root, and .github/scripts/root-tests.sh, the one run of CI " ..
+            "with a root worker, does not name %s: it would run nowhere", module, file)
+      end
+    end
+  end
+  table.sort(out)
+  return out
+end
+
 --- Whether `text`, a Teal source, names `word` (letters, digits and "_") whole on a line, before any `--` on it. A
 --- `--` inside a string hides what follows it, so a name there is missed, never wrongly found; the lines inside a
 --- block comment (`--[[`) are read as code, and ci/orchestration.tl has none.

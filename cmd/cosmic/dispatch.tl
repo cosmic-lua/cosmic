@@ -382,10 +382,8 @@ local function run(file: string, argv: {string}): integer
     log:complain("warning: " .. line)
   end
   -- A broken file the file run does not reach is left out of the database
-  -- too, the run going on without it ([`importer.compile_for`]).
-  -- TODO: keep a left-out module's last good rows in the projection, once
-  -- the writer can carry a module's rows from the projection it replaces:
-  -- until a whole build, `cosmic docs` and `uses` miss it and what requires it.
+  -- too, the run going on without it ([`importer.compile_for`]); `cosmic docs` and
+  -- `uses` answer of it from its last good rows ([`internal.build.left_rows`]).
   for _, line in ipairs(result.left_out) do
     log:complain("warning: " .. line)
   end
@@ -747,7 +745,7 @@ function Dispatch.main(argv: {string}): integer
       return 2
     end
     if note ~= "" then
-      local _, _ = Fs.put(Fs.stderr, "cosmic: " .. verb .. ": " .. note .. "\n")
+      local _, _ = log:complain(verb .. ": " .. note)
     end
     if moved ~= nil then
       local entered, enter_trouble = sys.chdir(moved.root)
@@ -755,8 +753,8 @@ function Dispatch.main(argv: {string}): integer
         log:complain(verb .. ": " .. moved.root .. ": " .. enter_trouble)
         return 5
       end
-      local _, _ = Fs.put(Fs.stderr, "cosmic: " .. verb .. " runs in " .. moved.root ..
-          ", the tree this directory is in;\n  paths below are relative to " .. moved.root .. "\n")
+      local _, _ = log:complain(verb .. " runs in " .. moved.root ..
+          ", the tree this directory is in;\n  paths below are relative to " .. moved.root)
       argv = moved.argv
     end
   end

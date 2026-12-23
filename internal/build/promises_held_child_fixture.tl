@@ -1,8 +1,7 @@
---- What the tests of `spawn`'s `promises` beside the namespaces a child
---- makes share (core/promises_held_child_test.tl, held by Landlock too, and
---- core/promises_nest_child_test.tl, by the namespaces alone): starting the
---- fake built from internal/build/promises_held_child_fake.tl and reading what its
---- case said. Test support.
+--- Children for the tests of `spawn`'s `promises`: the sandboxes to start
+--- the fake built from internal/build/promises_held_child_fake.tl in, a
+--- socket of the host for it to reach for, and what its case said. Test
+--- support.
 
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")

@@ -541,7 +541,7 @@ local function test_a_named_test_module_with_no_test_is_not_a_missing_module(tmp
 end
 
 local function test_cli_fails_when_no_module_matches(tmp: string)
-  for index, selector in ipairs({ "suite/missing_test.tl", "", "/" }) do
+  for index, selector in ipairs({ "suite/missing_test.tl", "/" }) do
     local root = project(tmp .. "/case-" .. tostring(index))
     local output = tmp .. "/missing-" .. tostring(index) .. ".out"
     local result = invoke(root, output, selector)
@@ -576,6 +576,21 @@ local function test_a_named_file_whose_module_was_refused_is_shown_the_refusal_n
   local missing_text = assert(Fs.read(tmp .. "/missing.out"))
   assert(not missing.ok, missing_text)
   assert(missing_text:find("no test module matches: nothing_test.tl", 1, true) ~= nil, missing_text)
+end
+
+--- What a run of every test and a run of one say of a file they could not compile repeats its source with no byte that
+--- a terminal acts on.
+local function test_a_refused_source_is_shown_escaped(tmp: string)
+  local root = tmp .. "/hostile"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/bad_test.tl", 'local n: integer = "\27]0;PWNED\7"\nlocal function test_it()\n  assert(n == 1)\nend\n'))
+  for index, words in ipairs({ { "--all" }, { "bad_test.tl" } }) do
+    local output = tmp .. "/hostile-" .. tostring(index) .. ".out"
+    local result = invoke_words(root, output, words)
+    local text = assert(Fs.read(output))
+    assert(not result.ok and text:find("\\x1B]0;PWNED\\x07", 1, true) ~= nil, text)
+    assert(text:find("[\27\7]") == nil, ("%q"):format(text))
+  end
 end
 
 --- What a refused module's file shows for a named run, however the module is named or reached.

@@ -8,7 +8,7 @@
 --- catalog, every exported function used somewhere or naming its
 --- caller (`@entry`), every quieted method one a module declares, every member
 --- kept to a few files used by those alone, every
---- declaration's requires declared, every requirement a test module
+--- declaration's requires declared, every public failure a [`cosmic.failure`], every requirement a test module
 --- declares promised by a CI leg, every verb's spec listed and
 --- readable, no public doc citing the build or carrying a TODO, no
 --- test returning early (a skip is [`Test.skip`]), every file under ci/testdata
@@ -53,6 +53,7 @@ local tree_checked = require("internal.build.tree_checks.checked")
 local tree_ci = require("internal.build.tree_checks.ci")
 local tree_declares = require("internal.build.tree_checks.declares")
 local tree_docs = require("internal.build.tree_checks.docs")
+local tree_failures = require("internal.build.tree_checks.failures")
 local tree_readers = require("internal.build.tree_checks.readers")
 local tree_scans = require("internal.build.tree_checks.scans")
 local build_schema = require("internal.build.schema")
@@ -145,6 +146,9 @@ local checks: {Check} = {
   end },
   { name = "declarations", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_declares.declarations(on)
+  end },
+  { name = "worded failures", run = function(on: Build, _s: Build, _g: Given): {string}
+    return tree_failures.worded(on)
   end },
   { name = "restricted", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_declares.restricted(on)
@@ -277,7 +281,7 @@ local function tree_begin(timing: TreeTiming, name: string)
 end
 
 --- What the CI legs' promises say against the requirements the tree's
---- test modules declare ([`tree_build.promises`]) and the CI driver's fixtures declare
+--- test modules declare ([`tree_build.promises`], [`tree_build.unrun_as_root`]) and the CI driver's fixtures declare
 --- ([`tree_build.fixture_promises`]), and the modules granted
 --- the zig cache with no `pinned_zig` ([`tree_build.unguarded_zig`]), the
 --- declarations read from `build`, the working database the projection was built from.
@@ -300,6 +304,13 @@ local function promise_findings(root: string, build: work_schema.Database): {str
   if legs == nil then return { "tree checks: " .. legs_trouble } end
   local out: mut {string} = {}
   for _, line in ipairs(tree_build.promises(declared, legs)) do
+    out[#out + 1] = "promises: " .. line
+  end
+  local script, script_trouble = Fs.read(root .. "/.github/scripts/root-tests.sh")
+  if script == nil then
+    return { "tree checks: .github/scripts/root-tests.sh: " .. tostring(script_trouble) }
+  end
+  for _, line in ipairs(tree_build.unrun_as_root(declared, script)) do
     out[#out + 1] = "promises: " .. line
   end
   local driver, driver_trouble = Fs.read(root .. "/ci/orchestration.tl")

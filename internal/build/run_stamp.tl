@@ -25,6 +25,7 @@
 
 local type work_schema = require("internal.build.work_schema")
 local type Database = work_schema.Database
+local build_paths = require("internal.build.paths")
 local Fs = require("cosmic.fs")
 local GrammarMode = require("internal.build.grammar_mode")
 local Hash = require("cosmic.hash")
@@ -108,6 +109,9 @@ end
 function run_stamp.holds(dir: string, key: string, target: string, projection: string): boolean
   local kept, _ = Fs.read(file_of(dir, target))
   if kept == nil then return false end
+  -- What a build left out may be in the tree no more, and its rows go with a write.
+  local left, _ = Fs.status(build_paths.under(dir).left)
+  if left == nil or left.exists then return false end
   local signature = signature_of(projection)
   if signature == nil or signature == "" then return false end
   return kept == key .. "\n" .. signature .. "\n"
