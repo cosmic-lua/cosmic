@@ -515,8 +515,10 @@ local function test_a_request_carries_its_time_limit()
   local client, timeouts = stepped(1, 0)
   assert(GithubApi.get(client, "a", 7))
   assert(GithubApi.request(client, "POST", "b", { ref = "r" }, 8))
+  -- The fake's list is no object, so this one fails, once it has asked.
+  assert(GithubApi.object(client, "GET", "d", nil, 6) == nil)
   assert(GithubApi.pages(client, "c", 9))
-  assert(table.concat(timeouts, ",") == "7000000000,8000000000,9000000000", table.concat(timeouts, ","))
+  assert(table.concat(timeouts, ",") == "7000000000,8000000000,6000000000,9000000000", table.concat(timeouts, ","))
 end
 
 local function test_pages_share_one_deadline_so_each_gets_the_time_left()

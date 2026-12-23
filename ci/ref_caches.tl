@@ -44,8 +44,8 @@ end
 --- nothing, every job that restores a cache waits on it, and the gate
 --- (`ci`) runs it again once every job has run. 1 where the ref holds one
 --- or GitHub does not say, 2 where the step names no branch other than
---- main or no repository, else 0. A nil `client` cannot ask, for the
---- reason `absent` gives, as [`GithubApi.live`] returns the two.
+--- main or no repository, else 0. With a nil `client` it asks nothing and
+--- is 1, for the reason `absent` gives ([`GithubApi.live`] returns the two).
 function RefCaches.check(env: {string:string}, step: StepEnv.Step, client?: GithubApi.Client, absent?: string): integer
   local ref, repository = env["GITHUB_REF"] or "", env["GITHUB_REPOSITORY"] or ""
   if ref == "refs/heads/main" or not ref:match("^refs/heads/[%w._/-]+$") or
