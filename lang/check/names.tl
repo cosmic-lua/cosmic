@@ -66,7 +66,7 @@ function Names.module_value(ctx: Ctx, node: Ast.Node, name: string): Type
     info = program.modules[name]
   end
   if info == nil then
-    local fix = "require a module of the project: `bin/cosmic docs` lists them; a file sees the modules of the tree " ..
+    local fix = "require a module of the project: `cosmic docs` lists them; a file sees the modules of the tree " ..
       "it is in, so a scratch file that uses a project's modules goes inside that project"
     local says = "the project has no module " .. quoted(name)
     if program.library[name] == true then
