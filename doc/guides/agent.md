@@ -596,8 +596,8 @@ Each session is kept in `sessions.db`, in `$XDG_DATA_HOME/cosmic/agent`
 (by default `~/.local/share/cosmic/agent`): each message, each tool's
 whole output, and each request with its tokens and cost. It is
 written before it is shown. `cosmic agent sessions` lists the 20 newest
-of the directory. The list below is from an earlier recording than the
-transcripts above, with one more session, so its ids differ:
+of the working directory. The list below is from an earlier recording
+than the transcripts above, with one more session, so its ids differ:
 
 ```text
   id  started              model              msgs  context     cost  first prompt

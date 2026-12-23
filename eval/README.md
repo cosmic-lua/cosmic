@@ -557,7 +557,8 @@ bin/cosmic eval/guide.tl <cosmic-binary> /tmp/guide-run   # a directory that doe
 
 Each step's answer (`rN.out`) and its stderr (`rN.err`, which holds the
 session numbers the guide quotes) go into the guide by hand, as do
-`policy.out` and the no-key `nokey.err`. Its test holds the steps to the
+`policy.out`, the no-key `nokey.err` and the session list,
+`sessions.out`. Its test holds the steps to the
 guide's commands, and the fixture to no `TODO`, which the guide, a public
 doc, may not quote. Record again when the guide's steps change.
 

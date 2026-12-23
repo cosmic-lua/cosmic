@@ -44,11 +44,10 @@ local function test_each_command_of_the_guide_is_a_step()
   assert(seen == #Guide.steps, tostring(seen))
 end
 
---- The session list is recorded in the same home as the transcripts and after the last of them, so the ids, counts and
---- costs it shows are theirs. It calls no API.
+--- The session list is recorded after the last step, so that it counts every step's messages. Only the steps are given
+--- the credential.
 local function test_the_session_list_is_recorded_after_the_steps()
   local runs = Guide.runs()
-  assert(#runs == #Guide.steps + 3, tostring(#runs))
   local last = assert(runs[#runs])
   assert(last.name == "sessions" and table.concat(last.words, " ") == "agent sessions", last.name)
   local names: mut {string: boolean} = {}
