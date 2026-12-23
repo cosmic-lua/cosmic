@@ -176,7 +176,7 @@ local TIMEOUT_NS <const> = Clock.seconds(30)
 local WAIT_NS <const> = Clock.minutes(5)
 local CALLBACK <const> = "/callback"
 
-local clip <const> = Oauth.clip
+local clip <const> = require("internal.cosmic.clip").quoted
 
 --- Whether `host` says that it is this machine: a loopback address, `localhost` or a name under it, or an
 --- unspecified address (`0.0.0.0`, `::`).

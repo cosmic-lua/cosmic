@@ -125,7 +125,7 @@ local function session_of(to: verb.Io, request: Request): (McpClient.Session) | 
     if name ~= nil then
       local parts, unread = Url.parse(url)
       if parts == nil then return nil, Failure.new("--url " .. unread.message) end
-      if parts.scheme == "http" and not Net.is_loopback(parts.host) then
+      if parts.scheme == "http" and not Net.loopback(parts.host) then
         return nil, Failure.new("--token-env sends the token in the clear over http:// to " .. parts.host ..
             ": use https://, or a loopback host")
       end

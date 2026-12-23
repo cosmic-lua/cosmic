@@ -336,7 +336,7 @@ local record Git
     merge_base: function(Repo, a: string, b: string): (string | false) | (nil, Failure)
     --- Whether the repository is a shallow clone, as
     --- `git rev-parse --is-shallow-repository`.
-    is_shallow: function(Repo): boolean
+    shallow: function(Repo): boolean
     --- Every file under the tree of the commit `rev` names, by path from the
     --- top: a [`TreeEntry`] whose `name` is the whole path (`a/b.txt`) and whose
     --- `mode` is that of a blob (`100644`, `100755`), a link (`120000`) or a
@@ -3117,7 +3117,7 @@ local class Repository is Git.Repo
   mut names?: {PackIndex.Names}
   mut peeks: integer
   --- Commits whose parents a shallow clone left out.
-  mut shallow?: {string:boolean}
+  mut shallow_cache?: {string:boolean}
   --- Resolved pack objects by "<pack path>@<offset>", for delta bases.
   mut cache: mut {string:Resolved}
   --- The bytes of data `cache` holds.
@@ -3553,7 +3553,7 @@ local class Repository is Git.Repo
   end
 
   function shallow_set(self): {string:boolean}
-    local set = self.shallow
+    local set = self.shallow_cache
     if set ~= nil then return set end
     local made: mut {string:boolean} = {}
     local text, _ = Fs.read(self.commondir .. "/shallow")
@@ -3562,7 +3562,7 @@ local class Repository is Git.Repo
         made[line] = true
       end
     end
-    self.shallow = made
+    self.shallow_cache = made
     return made
   end
 
@@ -3712,7 +3712,7 @@ local class Repository is Git.Repo
     return best.oid
   end
 
-  function is_shallow(self): boolean
+  function shallow(self): boolean
     local text, _ = Fs.read(self.commondir .. "/shallow")
     return text ~= nil
   end
@@ -5806,7 +5806,7 @@ local class Repository is Git.Repo
   --- Makes what [`stage_shallow`] left in `lock` the store's `shallow`
   --- file, and drops the lock.
   function commit_shallow(self, lock: string): (true) | (nil, Failure)
-    self.shallow = nil
+    self.shallow_cache = nil
     local st, _, errno = sys.lstat(lock)
     if st == nil then
       drop_lock(lock)
@@ -5995,7 +5995,7 @@ local class Repository is Git.Repo
       end
     end
     if #wants == 0 then
-      self.shallow = nil
+      self.shallow_cache = nil
       local whole, wtrouble = self:reaches_whole(wanted_tips(order, found), {}, self:shallow_set())
       if whole then return { objects = 0 } end
       if again ~= true then return self:bring(asking, opts, true) end
@@ -6034,7 +6034,7 @@ local class Repository is Git.Repo
     end
     local caps = "ofs-delta agent=git/cosmic"
     -- Read again, as another process may have cut or deepened the history.
-    self.shallow = nil
+    self.shallow_cache = nil
     local shallow = self:shallow_set()
     local cuts: mut {string} = {}
     for oid in pairs(shallow) do
@@ -6132,7 +6132,7 @@ local class Repository is Git.Repo
     -- fetch brings and for those whose history the store holds in part
     -- alone: a commit the store holds with its whole history keeps it,
     -- which another process may have cut there since.
-    self.shallow = nil
+    self.shallow_cache = nil
     local cut_since = self:shallow_set()
     local held_there: mut {string} = {}
     for _, oid in ipairs(ad.shallow) do
@@ -6162,7 +6162,7 @@ local class Repository is Git.Repo
     if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
     local staged_cuts: string? = nil
     local _ <close> = Defer.new(function()
-      self.shallow = nil
+      self.shallow_cache = nil
       local lock = staged_cuts
       if lock ~= nil then drop_lock(lock) end
     end)
@@ -6252,7 +6252,7 @@ local class Repository is Git.Repo
     end
     local function land(): (true) | (nil, Failure)
       if #added == 0 and #removed == 0 then
-        self.shallow = nil
+        self.shallow_cache = nil
         local gone = lost_cut(self:shallow_set(), kept)
         if gone ~= nil then return nil, gone end
         return true
@@ -6262,7 +6262,7 @@ local class Repository is Git.Repo
       staged_cuts = lock
       return true
     end
-    self.shallow = cut_now
+    self.shallow_cache = cut_now
     local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, { settle = settle, land = land, lacks = function()
       partial = true
     end })
@@ -8039,7 +8039,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
   end
   local repo: Repository = {
     gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config, local_config = repo_config,
-    object_dirs = object_dirs, packs = nil, names = nil, peeks = 0, shallow = nil, cache = {}, cached = 0, pack_trouble = nil,
+    object_dirs = object_dirs, packs = nil, names = nil, peeks = 0, shallow_cache = nil, cache = {}, cached = 0, pack_trouble = nil,
   }
   return repo
 end

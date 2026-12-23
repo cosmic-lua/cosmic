@@ -212,7 +212,7 @@ function Hash.hmac_hasher(algorithm: Hash.Algorithm, key: string): (Hash.Hasher)
 end
 
 --- The raw SipHash tag of `data` under a 16-byte `key`: SipHash-2-4's
---- 8 bytes by default, another variant through `options`
+--- 8 bytes by default, another variant through `opts`
 --- ([`Hash.SipHashOptions`]), as the reference implementation computes
 --- it. Raises on a key of another length, or options out of range.
 ---
@@ -220,12 +220,12 @@ end
 ---     -- zig's build cache keys its manifests by SipHash128-1-3.
 ---     local wide = Hash.siphash(string.rep("k", 16), "message",
 ---       { compression = 1, finalization = 3, size = 16 })
-function Hash.siphash(key: string, data: string, options?: Hash.SipHashOptions): string
-  local o = options or {}
+function Hash.siphash(key: string, data: string, opts?: Hash.SipHashOptions): string
+  local o = opts or {}
   return raw.siphash(key, data, o.compression, o.finalization, o.size)
 end
 
---- The raw BLAKE2s (RFC 7693) of `data`, keyed and of the size `options`
+--- The raw BLAKE2s (RFC 7693) of `data`, keyed and of the size `opts`
 --- give ([`Hash.Blake2sOptions`]); with neither, `Hash.digest("blake2s",
 --- data)`. A key makes it a MAC of its own, which is not
 --- `Hash.hmac("blake2s", ...)`: WireGuard's mac1 and mac2 are this hash
@@ -234,8 +234,8 @@ end
 ---
 ---     local mac_key = Hash.digest("blake2s", "mac1----" .. peer_public)
 ---     local mac1 = Hash.blake2s(message, { key = mac_key, size = 16 })
-function Hash.blake2s(data: string, options?: Hash.Blake2sOptions): string
-  local o = options or {}
+function Hash.blake2s(data: string, opts?: Hash.Blake2sOptions): string
+  local o = opts or {}
   return raw.blake2s(data, o.key, o.size)
 end
 
