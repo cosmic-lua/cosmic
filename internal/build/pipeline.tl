@@ -660,6 +660,39 @@ local function breaches_of_refused(m: Module, built: Pipeline.Built, result: Dri
     SyntaxContracts.is_private(built.index, m.file)).problems
 end
 
+--- `line`, a line of text on a source [`internal.build.doctest`] made from a doc, with each place of that source as
+--- [`in_the_doc`] tells it. A line that does not begin with the module's file is told as it is.
+local function line_in_the_doc(m: Module, line: string): string
+  local prefix = m.file .. ":"
+  if line:sub(1, #prefix) ~= prefix then
+    return line
+  end
+  local moved = line
+  local row, column, rest = line:sub(#prefix + 1):match("^(%d+):(%d+)(.*)$")
+  local at, x = math.tointeger(tonumber(row)), math.tointeger(tonumber(column))
+  if at ~= nil and x ~= nil and rest ~= nil then
+    local place = Doctest.place(m.source, at, x)
+    if place ~= nil then
+      moved = prefix .. tostring(place.line) .. ":" .. tostring(place.column) .. rest
+    else
+      moved = m.file .. ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line " ..
+        tostring(at) .. ":" .. tostring(x) .. rest
+    end
+  end
+  moved = Driver.retold(moved, function(y: integer, named: integer): (integer, integer)
+    local place = Doctest.place(m.source, y, named)
+    if place == nil then return y, named end
+    return place.line, place.column
+  end)
+  -- Any other text that is changed before it is read keeps its lines, so a line named with no column is mapped only here.
+  local mapped = moved:gsub("(%(line )(%d+)%f[)]", function(before: string, digits: string): string?
+    local y = math.tointeger(tonumber(digits))
+    local doc = if y ~= nil then Doctest.relocate(m.source, y) else nil end
+    return if doc ~= nil then before .. tostring(doc) else nil end
+  end)
+  return mapped
+end
+
 --- `told`, the refusal of a source [`internal.build.doctest`] made from a doc, as lines, each of which names a line of that
 --- source, as the doc's own line and column, the places its words name as well, or, for a line of the helpers every doc's
 --- source starts with, as those helpers: the source's lines are no line of the doc, and run past its end.
@@ -667,40 +700,16 @@ local function in_the_doc(m: Module, told: {Driver.Told}): {string}
   if m.generated ~= true or not Doctest.made(m.source) then
     return Driver.texts(told)
   end
-  local prefix = m.file .. ":"
   local out: mut {string} = {}
   for _, one in ipairs(told) do
-    local line = one.text
     local count = one.count
     if count ~= nil then
       local doc = Doctest.relocate(m.source, count.line)
-      line = Ceilings.counted(count, if doc ~= nil then "on line " .. tostring(doc) else
+      out[#out + 1] = Ceilings.counted(count, if doc ~= nil then "on line " .. tostring(doc) else
         "on generated line " .. tostring(count.line) .. " of the helpers internal/build/doctest/generate.tl adds" end)
-    elseif line:sub(1, #prefix) == prefix then
-      local row, column, rest = line:sub(#prefix + 1):match("^(%d+):(%d+)(.*)$")
-      local at, x = math.tointeger(tonumber(row)), math.tointeger(tonumber(column))
-      if at ~= nil and x ~= nil and rest ~= nil then
-        local place = Doctest.place(m.source, at, x)
-        if place ~= nil then
-          line = prefix .. tostring(place.line) .. ":" .. tostring(place.column) .. rest
-        else
-          line = m.file .. ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line " ..
-            tostring(at) .. ":" .. tostring(x) .. rest
-        end
-      end
-      line = Driver.retold(line, function(y: integer, named: integer): (integer, integer)
-        local place = Doctest.place(m.source, y, named)
-        if place == nil then return y, named end
-        return place.line, place.column
-      end)
-      -- Any other text that is changed before it is read keeps its lines, so a line named with no column is mapped only here.
-      line = line:gsub("(%(line )(%d+)%f[)]", function(before: string, digits: string): string?
-        local y = math.tointeger(tonumber(digits))
-        local doc = if y ~= nil then Doctest.relocate(m.source, y) else nil end
-        return if doc ~= nil then before .. tostring(doc) else nil end
-      end)
+    else
+      out[#out + 1] = line_in_the_doc(m, one.text)
     end
-    out[#out + 1] = line
   end
   return out
 end
