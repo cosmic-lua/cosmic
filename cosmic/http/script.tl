@@ -89,7 +89,7 @@ end
 
 --- A script of `replies` from the `first`.
 function Scripts.new(replies: {string}, first: integer): Script
-  return { replies = { table.unpack(replies, first) }, opened = 0, written = {} }
+  return { replies = { table.unpack(replies, math.max(first, 1)) }, opened = 0, written = {} }
 end
 
 --- The next connection of `script`; nil and why once every reply is taken.

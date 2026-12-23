@@ -19,6 +19,7 @@ local Functions = require("lang.check.functions")
 local GenericCalls = require("lang.check.generic_calls")
 local Operands = require("lang.check.operands")
 local Unfilled = require("lang.check.unfilled")
+local Writes = require("lang.check.writes")
 local type Codes = require("lang.check_codes")
 local type Type = Types.Type
 local type Named = Types.Named
@@ -808,6 +809,9 @@ Calls.fixes = {
 --- is about 4 KB of text the reader pays for and does not need.
 local shown_overloads <const> = 3
 
+--- What [`Calls.library_value`] says of `table.unpack`, which no function of the string library is called.
+local UNPACK <const> = "table.unpack"
+
 --- The reasons an `overload_none` gives, of `reasons` (one per refused candidate, in their order): those of the
 --- candidates that take as many arguments as the call gives (`counted`) come first, at most `shown_overloads` of them,
 --- and the rest are counted.
@@ -1219,6 +1223,105 @@ function Calls.returned(c: Fn): Type?
   return if held ~= nil then held.items[1] or held.tail else nil end
 end
 
+--- Whether the call `e` is one of `math.max` or `math.min`, the one `name` says.
+function Calls.bound_of(e: Ast.Call, name: string): boolean
+  local callee = peel(e.callee)
+  return callee.kind == "Field" and callee.name == name and callee.object.kind == "Name" and callee.object.binding == nil and
+    callee.object.text == "math"
+end
+
+--- Whether a test or a loop around shows that the array `xs` has the key `e`.
+function Calls.held_key(ctx: Ctx, xs: Ast.Exp, e: Ast.Exp): boolean
+  return Tests.length_proves(ctx, xs, e) or Writes.counted_key(ctx, xs, e)
+end
+
+--- The largest literal that a first key of `table.unpack` may add.
+local SMALL <const> = 1000000
+
+--- Whether the integer `e`, a first key given to `table.unpack` of the array `xs`, is 1 or more: a literal, the index of a
+--- loop that counts up from one ([`Ctx.positive`]), a key `xs` is shown to have, or a `math.max` of one of these.
+--- `dense` says that the array has no hole, so that a key that holds a value is one of its keys. `whole` says that the
+--- range ends at `#xs`: a small literal added to one of these is then a first key too, for a sum past the largest integer
+--- wraps to so low a key that Lua refuses the range as too long.
+function Calls.starts_inside(ctx: Ctx, xs: Ast.Exp, dense: boolean, e: Ast.Exp, whole: boolean): boolean
+  local at = peel(e)
+  if at.kind == "Integer" then
+    return at.value >= 1
+  elseif at.kind == "Name" then
+    local bound = at.binding
+    if bound ~= nil and ctx.positive[bound] == true then
+      return true
+    end
+  elseif at.kind == "Binary" and at.op == "+" then
+    local by = peel(at.right)
+    return whole and by.kind == "Integer" and by.value >= 0 and by.value <= SMALL and Calls.starts_inside(ctx, xs, dense, at.left, false)
+  elseif at.kind == "Call" and Calls.bound_of(at, "max") then
+    for _, given in ipairs(at.args) do
+      if Calls.starts_inside(ctx, xs, dense, given, false) then
+        return true
+      end
+    end
+    return false
+  end
+  return dense and Calls.held_key(ctx, xs, e)
+end
+
+--- Whether the integer `e`, a last key given to `table.unpack` of the array `xs`, is at most the length of `xs`: `#xs`,
+--- `#xs - k` for a literal `k` of 0 or more, a key `xs` is shown to have, or a `math.min` of one of these.
+function Calls.ends_inside(ctx: Ctx, xs: Ast.Exp, dense: boolean, e: Ast.Exp): boolean
+  local at = peel(e)
+  if at.kind == "Call" and Calls.bound_of(at, "min") then
+    for _, given in ipairs(at.args) do
+      if Calls.ends_inside(ctx, xs, dense, given) then
+        return true
+      end
+    end
+    return false
+  end
+  return Writes.at_most_length(e, xs) or (dense and Calls.held_key(ctx, xs, e))
+end
+
+--- The function `c`, called with the values `prep`, where the call `node` is one of `table.unpack` whose range is inside the
+--- array: it returns values of the element type `T`. `table.unpack` is declared to return `T?`, since a key outside the
+--- array gives nil. The keys 1 to the length, which it takes where it is given the array alone, are inside. Any other
+--- call returns what `c` declares.
+function Calls.unpacked(ctx: Ctx, node: Ast.Node, c: Fn, args: {Ast.Exp}, prep: Prepared): Fn
+  if node.kind ~= "Call" or Calls.library_value(ctx, node.callee) ~= UNPACK then
+    return c
+  end
+  local list, xs, from, to = c.params[1], args[1], args[2], args[3]
+  local element: Type? = nil
+  if list ~= nil and list.type.tag == "array" then
+    element = list.type.element
+  end
+  if element == nil or xs == nil then
+    return c
+  end
+  -- A last argument that returns several values, or any number of them, may give a range that the call does not show.
+  local plain = prep.count == #args and prep.tail == nil and prep.lists == nil and #args <= 3
+  local held = prep.known[1]
+  -- An array of no known type has been reported where it is made.
+  local judged = held == nil or held.tag ~= "invalid"
+  local starts, ends, calls = true, true, false
+  if plain and from ~= nil and judged then
+    for i = 2, #args do
+      local t = prep.known[i]
+      plain = plain and (t == nil or not nilable(t))
+    end
+    local dense = held ~= nil and held.tag == "array" and Tests.dense(ctx, held.element)
+    starts = Calls.starts_inside(ctx, xs, dense, from, to == nil or Writes.is_length_of(to, xs))
+    -- A function called after `xs` is read may assign it, or shorten the array.
+    calls = Tests.has_call(ctx, from) or (to ~= nil and Tests.has_call(ctx, to))
+    ends = to == nil or (not calls and Calls.ends_inside(ctx, xs, dense, to))
+  end
+  if not (plain and starts and ends) then
+    ctx.ranged[node.id] = { plain = plain and not calls, starts = starts, ends = ends }
+    return c
+  end
+  local made = ctx.store:fn({ tparams = c.tparams, params = c.params, rest = c.rest, rets = { { items = {}, tail = element } } })
+  return if made.tag == "fn" then made else c end
+end
+
 --- A call of the generic function `c`: its type parameters solved from the arguments and the type expected, then the
 --- instance applied as any function is.
 function Calls.generic(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast.Exp}, recv: Type?,
@@ -1257,7 +1360,8 @@ function Calls.generic(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {A
   end
   local prep = Calls.prepare(ctx, args, wants, nil, nil, { c }, off)
   local before = #ctx.errors
-  local solved = Calls.solve(ctx, node, callee, c, args, prep, off, recv, expected, true)
+  local taken = Calls.unpacked(ctx, node, c, args, prep)
+  local solved = Calls.solve(ctx, node, callee, taken, args, prep, off, recv, expected, true)
   local made = solved.fn
   if made == nil then
     unchecked_arguments(ctx, args)
@@ -1596,8 +1700,9 @@ end
 
 --- The function of the string library `e` denotes, by what it is and not by how it is spelled: `string.f`, `string["f"]`, the
 --- same through a local that holds the library table (`local str = string`) or through a text (`("x").format`, `s.find` of a
---- text `s`), and a local that was given one of these and is never assigned (`local f = string.f`, `local g = f`). Nil for
---- anything else, a function of a record that is called alike among them.
+--- text `s`), and a local that was given one of these and is never assigned (`local f = string.f`, `local g = f`).
+--- `table.unpack` and a local given it are [`UNPACK`]. Nil for anything else, a function of a record that is called alike
+--- among them.
 function Calls.library_value(ctx: Ctx, e: Ast.Node): string?
   local at = peel(e)
   local name: string? = nil
@@ -1624,9 +1729,16 @@ function Calls.library_value(ctx: Ctx, e: Ast.Node): string?
   elseif (object.kind == "Name") then
     local object_binding = object.binding
     if object_binding == nil then
+      if object.text == "table" and name == "unpack" then
+        return UNPACK
+      end
       return object.text == "string" and name or nil -- checked: and_ternary
     end
     local held = ctx.vars[object_binding]
+    local tables = ctx.program.globals["table"]
+    if name == "unpack" and held ~= nil and held.tag == "named" and tables ~= nil and held.decl == tables.decl then
+      return UNPACK
+    end
     local library = ctx.program.globals["string"]
     if held ~= nil and (is_text(held) or ((held.tag == "named") and library ~= nil and held.decl == library.decl)) then
       return name

@@ -1295,7 +1295,7 @@ local function raw_options(given: Http.Options, sent?: Sent,
     end
     if not listed then error("http: opts.script must be a list of strings", CALLER - 1) end
   end
-  if first ~= nil and script ~= nil then script = { table.unpack(script, first) } end
+  if first ~= nil and script ~= nil then script = { table.unpack(script, math.max(first, 1)) } end
   -- FOREVER is no limit. Counted here: an `if` expression in the literal
   -- would add a call level, and a refusal would not be raised at `CALLER`.
   local whole_ms: integer? = nil

@@ -373,7 +373,8 @@ do
     sort: function<A is Ordered>(list: mut {A}, comp?: function(A, A): boolean)
     sort: function<A>(list: mut {A}, comp: function(A, A): boolean)
 
-    unpack: function<A>(list: {A}, i?: integer, j?: integer): A...
+    --- The checker gives `A...` where the range is shown to be inside the array: a key outside it reads nil.
+    unpack: function<A>(list: {A}, i?: integer, j?: integer): A?...
   end
 
   global record utf8
