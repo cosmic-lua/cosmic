@@ -286,7 +286,7 @@ local function test_a_closed_connection_says_so_and_closes_again()
   local ok, trouble = client:write("x")
   assert(not ok and tostring(trouble) == "net: the connection is closed", trouble)
   local shut, shut_trouble = client:shutdown("write")
-  assert(not shut and shut_trouble == "net: the connection is closed", shut_trouble)
+  assert(not shut and tostring(shut_trouble) == "net: the connection is closed", shut_trouble)
 end
 
 --- A peer that only sends is there, and stays so while what it sent
@@ -440,7 +440,7 @@ local function test_a_closed_connection_has_no_peer()
   local p <close> = pair()
   assert(p.client:close())
   local address, why = p.client:peer()
-  assert(address == nil and why == "net: the connection is closed", why)
+  assert(address == nil and tostring(why) == "net: the connection is closed", why)
 end
 
 --- A unix connection's peer is a "unix" address: a client's is its
@@ -479,7 +479,7 @@ local function test_a_closed_connection_has_no_own_address()
   local p <close> = pair()
   assert(p.client:close())
   local address, why = p.client:address()
-  assert(address == nil and why == "net: the connection is closed", why)
+  assert(address == nil and tostring(why) == "net: the connection is closed", why)
 end
 
 --- Each end of a unix connection names its own "unix" address: an

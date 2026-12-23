@@ -65,9 +65,9 @@ local record Stream
     --- How long each later read and write waits, in nanoseconds; nil
     --- for no limit.
     set_timeout: function(Duplex, wait_ns: integer?)
-    --- Ends one direction of the connection, or both: true, or false
+    --- Ends one direction of the connection, or both: true, or nil
     --- and why.
-    shutdown: function(Duplex, how: Shutdown): boolean, string
+    shutdown: function(Duplex, how: Shutdown): (true) | (nil, Failure)
   end
 
   --- How [`Stream.from_fd`] and [`Stream.to_fd`] wait for a descriptor
@@ -124,7 +124,7 @@ local record Stream
     --- The raw digest of everything written so far, or nil and why
     --- the hasher could not finish; the Writer takes no more writes
     --- afterward, and asking again returns the same.
-    digest: function(Hashing): string?, string
+    digest: function(Hashing): (string) | (nil, Failure)
   end
 
   --- What [`Stream.transform_writer`] takes beyond its two arguments.
@@ -1303,7 +1303,7 @@ local class HashingWriter is Stream.Hashing
   hasher: Hash.Hasher
   mut closed: boolean
   mut result?: string
-  mut failure: string
+  mut failure?: Failure
 
   function write(self, data: string): (true) | (nil, Failure)
     if self.closed or self.result ~= nil then return nil, Failure.of_words(closed_writer) end
@@ -1316,19 +1316,19 @@ local class HashingWriter is Stream.Hashing
     return true
   end
 
-  function digest(self): string?, string
-    if self.result == nil and self.failure == "" then
+  function digest(self): (string) | (nil, Failure)
+    if self.result == nil and self.failure == nil then
       self.closed = true
       local digest, digest_trouble = self.hasher:digest()
       if digest == nil then
-        self.failure = tostring(digest_trouble)
-        return nil, self.failure
+        self.failure = digest_trouble
+        return nil, digest_trouble
       end
       self.result = digest
     end
     local result = self.result
-    if result == nil then return nil, self.failure end
-    return result, ""
+    if result ~= nil then return result end
+    return nil, self.failure or Failure.of_words(closed_writer)
   end
 
   function abort(self): (true) | (nil, Failure)
@@ -1352,7 +1352,7 @@ end
 function Stream.hashing(algorithm: Hash.Algorithm, key?: string): (Stream.Hashing) | (nil, Failure)
   local hasher, why = hasher_for(algorithm, key)
   if hasher == nil then return nil, why end
-  local h: HashingWriter = { hasher = hasher, closed = false, result = nil, failure = "" }
+  local h: HashingWriter = { hasher = hasher, closed = false, result = nil, failure = nil }
   return h
 end
 

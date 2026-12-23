@@ -1778,7 +1778,7 @@ local function downloading(url: string, path: string,
   for _, check in ipairs(checks) do
     local digest, digest_trouble = check.hashing:digest()
     if digest == nil then
-      return { kind = "failed", reason = digest_trouble }
+      return { kind = "failed", reason = tostring(digest_trouble), failure = digest_trouble }
     end
     local hex = Codec.hex(digest)
     if hex ~= check.hex then
