@@ -2648,6 +2648,8 @@ local function test_a_read_of_an_array_no_other_code_can_name_is_not_optional_pa
       "    other()\n    total = zs[i]\n  end\n  i = 9\nend\nf()\n")
   -- what shortens one array of two leaves the range of the other
   is_element("local i = 1\nif i >= 1 and i <= #xs and i <= #ys then\n  other()\n  table.remove(ys)\n  total = xs[i]\nend\n")
+  is_element("local class P\n  function __tostring(self): string\n    return \"p\"\n  end\nend\nlocal p: P = {}\nlocal i = 1\n" ..
+      "kept[1] = { items = ys }\nif i >= 1 and i <= #xs and i <= #ys then\n  print(p)\n  total = xs[i]\nend\n")
   -- one array of two in a condition may be named by other code
   stays("local i = 1\nkept[1] = { items = ys }\nif i >= 1 and i <= #xs and i <= #ys then\n  other()\n  total = ys[i]\nend\n")
   -- the body itself still ends the proof

@@ -2633,15 +2633,15 @@ local function if_statement(ctx: Ctx, s: Ast.If)
     ctx.flow = yes
     local waiting: mut {Ast.Node} = {}
     local ranges: mut {Fill} = {}
-    local pending: mut {Ast.Node} = {}
+    -- Each array has code of its own that may reach it: what ends the range of one leaves the others.
+    local reaching: mut {{Ast.Node}} = {}
+    local unsettled = false
     for _, range in ipairs(Writes.ranges_of(arm.cond, arm.body, waiting)) do
-      -- Each array has code of its own that may reach it: what ends the range of one leaves the others.
-      local reaching = Writes.may_reach(ctx, waiting, range.object, range.var, base_of(arm.cond).first, arm.body.last)
-      if may_be_inert(reaching) then
+      local nodes = Writes.may_reach(ctx, waiting, range.object, range.var, base_of(arm.cond).first, arm.body.last)
+      if may_be_inert(nodes) then
         ranges[#ranges + 1] = range
-        for _, node in ipairs(reaching) do
-          pending[#pending + 1] = node
-        end
+        reaching[#reaching + 1] = nodes
+        unsettled = unsettled or #nodes > 0
       end
     end
     local lost: {Lost} = {}
@@ -2661,17 +2661,25 @@ local function if_statement(ctx: Ctx, s: Ast.If)
         ctx.lost_ranges[#ctx.lost_ranges] = nil
       end
     end
-    if #pending > 0 and ctx.proving == 0 then
+    while unsettled and ctx.proving == 0 do
       -- As in a counted loop ([`for_numeric`]): a quiet walk with the ranges types the calls, which the condition's
-      -- walk has typed already, and the ranges stand if none runs code of the program.
+      -- walk has typed already, and a range stands if none that may reach its array runs code of the program. Where one
+      -- falls, the others were typed with it held, so they are walked again without it.
       ctx.proving = ctx.proving + 1
       Unfilled.quietly(ctx, walk)
       ctx.proving = ctx.proving - 1
       ctx.flow = yes
       walked = true
-      if not all_inert(ctx, pending) then
-        ranges = {}
+      local kept: mut {Fill} = {}
+      local kept_reaching: mut {{Ast.Node}} = {}
+      for k, nodes in ipairs(reaching) do
+        if all_inert(ctx, nodes) then
+          kept[#kept + 1] = ranges[k]!
+          kept_reaching[#kept_reaching + 1] = nodes
+        end
       end
+      unsettled = #kept < #ranges and #kept > 0
+      ranges, reaching = kept, kept_reaching
     end
     lost = lost_ranges_of(ctx, arm, ranges, walked)
     walk()
