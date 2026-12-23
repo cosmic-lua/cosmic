@@ -87,7 +87,7 @@ end
 --- would run again from its start.
 local function test_rows_already_read_are_not_read_again_at_a_lock(tmp: string)
   local path = tmp .. "/spill.db"
-  local writer = assert(Sqlite.open(path, { writable = true, wait = Clock.ms(50) }))
+  local writer = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = Clock.ms(50) }))
   assert(writer:exec("PRAGMA cache_size = 5; PRAGMA cache_spill = 5; CREATE TABLE t (x BLOB); INSERT INTO t VALUES (1), (2)"))
   local reader = assert(Sqlite.open(path))
   local reading = assert(reader:query("SELECT x FROM t"))
