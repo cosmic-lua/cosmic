@@ -1,0 +1,32 @@
+file: src/ldebug.c
+note: Coverage has the line hook for each instruction once a window. core/coverage.c, which declares `luaG_window` itself and must declare it as it is here, counts it up as it opens a window. The bits of a function are made at the first instruction of it that is marked and cleared at the first of each later window; with no window ever opened none is kept, and Lua's own rule stands. They are the C library's, so a run under coverage neither raises for them nor counts them where a program reads or limits Lua's memory; where there is no room for them the hook is only called again. No instruction is marked while hooks are held off (`allowhook`, around a finalizer), when the hook was not called: a later run of it must reach the hook.
+--- find
+int (*luaG_instructionline) (lua_State *L, const Proto *p, int pc) = NULL;
+--- replace
+int (*luaG_instructionline) (lua_State *L, const Proto *p, int pc) = NULL;
+
+
+unsigned int luaG_window = 0;
+
+
+/* Whether the line hook had the instruction 'pc' of 'p' in this window */
+static int ishooked (const Proto *p, int pc) {
+  return p->hooked != NULL && p->hookedwindow == luaG_window &&
+         (p->hooked[pc >> 3] & (1 << (pc & 7))) != 0;
+}
+
+
+/* Notes that it had */
+static void markhooked (lua_State *L, Proto *p, int pc) {
+  if (luaG_window == 0 || !L->allowhook) return;
+  if (p->hooked == NULL || p->hookedwindow != luaG_window) {
+    size_t size = (cast_sizet(p->sizecode) + 7) / 8;
+    if (p->hooked != NULL)
+      memset(p->hooked, 0, size);
+    else if ((p->hooked = (lu_byte *)calloc(size, 1)) == NULL)
+      return;
+    p->hookedwindow = luaG_window;
+  }
+  p->hooked[pc >> 3] |= cast_byte(1 << (pc & 7));
+}
+--- end
