@@ -103,8 +103,10 @@ local record Session
     cleared?: boolean
     --- Whether the session is to take a new id, keeping its data.
     mut regenerated?: boolean
-    --- The user the session is bound to, for a store that can find
-    --- sessions by it; nil when not bound.
+    --- The user the app bound the session to ([`Handle.bind_subject`]), for
+    --- a store that can find sessions by it; nil when not bound. Who
+    --- [`Web.oidc`] or [`Web.passkeys`] logged in is not here but in the
+    --- session's values.
     mut subject?: string
     --- The label the session was given, "" to remove it; nil when not
     --- changed.
@@ -220,6 +222,9 @@ local record Session
     id: function(Handle): string
     --- Binds the session to a user, so a store that can ([`cosmic.web.session.sqlite`])
     --- ends all of one user's sessions at once; a no-op on a signed cookie.
+    --- It takes the place of the user bound before. It is for the app's own
+    --- login or account key: that store finds a login of [`Web.oidc`] or
+    --- [`Web.passkeys`] with no binding, by who logged in, and by this too.
     bind_subject: function(Handle, subject: string)
     --- Gives the session a label to show in a list of sessions ("M's
     --- iPad"), or removes it with ""; a no-op on a signed cookie. Raises for

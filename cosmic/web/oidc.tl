@@ -699,7 +699,6 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       held["id_token"], held["client"] = granted.id_token, opts.client_id
     end
     session:set(KEPT, held)
-    session:bind_subject(assert(Json.string_of(granted.claims["sub"])))
     return Response.redirect(Response.safe_next(Json.string_of(entry["next"]), "/"))
   end
 

@@ -17,6 +17,10 @@ local record Login
   OIDC: string
   --- The session key [`Web.passkeys`] keeps who logged in under.
   PASSKEY: string
+  --- Where a session's values say who each login logged in, as SQLite's JSON paths: the ID token's `sub`, and the
+  --- passkey's user handle in base64url. A store finds a user's sessions by these, so that they are found by who is
+  --- logged in and by nothing else, whatever put a login there or took it away.
+  SUBJECT_PATHS: {string}
   --- The key [`Web.oidc`] keeps its login path under, for [`Login.require`].
   PATH: Types.Key<string>
 
@@ -46,6 +50,7 @@ end
 
 Login.OIDC = "_oidc"
 Login.PASSKEY = "_passkey"
+Login.SUBJECT_PATHS = { "$." .. Login.OIDC .. ".claims.sub", "$." .. Login.PASSKEY .. ".user" }
 Login.PATH = Request.key("login.path")
 
 --- The most a session holds under way at a key: the oldest goes.

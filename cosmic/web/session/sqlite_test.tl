@@ -198,6 +198,46 @@ local function test_the_subject_survives_later_saves_and_a_regeneration()
   assert(loaded(store, renewed, 502, "session") == nil)
 end
 
+--- Binds the session `id` to `subject` and labels it, at time 500.
+local function bind(store: Session.Store, id: string, subject?: string, label?: string)
+  assert(kept_by(store, id, assert(loaded(store, id, 500, "session")),
+    { set = {}, removed = {}, subject = subject, label = label }, 500, "session") == id)
+end
+
+--- A session that an app bound, a provider logged in and a passkey was added to is found by each of the three, and by
+--- a login only while the session holds it.
+local function test_a_session_is_found_by_every_user_it_holds()
+  local store = open()
+  local oidc: Json.Value = { claims = { iss = "https://id.example.com", sub = "user-1" }, at = 100 }
+  local passkey: Json.Value = { user = "aGFuZGxl", credential = "YQ", verified = true, at = 100 }
+  for _, user in ipairs({ "ada", "user-1", "aGFuZGxl" }) do
+    local id = create(store, { _oidc = oidc, _passkey = passkey })
+    bind(store, id, "ada")
+    local info = assert(assert(SessionSqlite.list(store, 500, { subject = user }))[1])
+    assert(table.concat(info.subjects, " ") == "ada user-1 aGFuZGxl", table.concat(info.subjects, " "))
+    assert(assert(SessionSqlite.label(store, info.id, "x", user)) == 1)
+    assert(assert(SessionSqlite.destroy_subject(store, user)) == 1, user)
+    assert(loaded(store, id, 500, "session") == nil)
+  end
+  local id = create(store, { _oidc = oidc, _passkey = passkey })
+  assert(store:save(id, assert(loaded(store, id, 500, "session")), { set = {}, removed = { "_oidc" } }, 500, "session"))
+  assert(assert(SessionSqlite.destroy_subject(store, "user-1")) == 0, "the provider's login is gone")
+  assert(assert(SessionSqlite.destroy_subject(store, "aGFuZGxl")) == 1)
+end
+
+--- A table made before the logins were indexed: a session it holds is found by its logins at once, and a row that is
+--- no JSON does not keep the table from opening.
+local function test_an_earlier_table_s_sessions_are_found_by_their_logins()
+  local store, db = open()
+  local _ = create(store, { _oidc = { claims = { iss = "i", sub = "user-1" }, at = 100 } })
+  local broken = create(store, { a = 1 })
+  assert(db:exec("DROP INDEX web_sessions_login_1; DROP INDEX web_sessions_login_2"))
+  assert(db:run("UPDATE web_sessions SET data = 'junk' WHERE id_hash = ?1", { { blob = Hash.sha256(broken) } }))
+  local again = assert(SessionSqlite.store(db))
+  assert(assert(SessionSqlite.destroy_subject(again, "user-1")) == 1)
+  assert(count(db) == 1)
+end
+
 local function test_sweep_deletes_expired_rows_in_bounded_batches()
   local store, db = open({ sweep_interval = 1000000 })
   for _ = 1, 5 do
@@ -258,12 +298,6 @@ local function test_save_refuses_what_load_cannot_read_and_leaves_no_transaction
   assert(assert(loaded(store, id, 502, "session")).values["deep"] ~= nil)
 end
 
---- Binds the session `id` to `subject` and labels it, at time 500.
-local function bind(store: Session.Store, id: string, subject?: string, label?: string)
-  assert(kept_by(store, id, assert(loaded(store, id, 500, "session")),
-    { set = {}, removed = {}, subject = subject, label = label }, 500, "session") == id)
-end
-
 local function test_list_answers_live_sessions_with_public_ids_and_never_a_token()
   local store, db = open()
   local ada = create(store, { user = "ada" })
@@ -279,10 +313,10 @@ local function test_list_answers_live_sessions_with_public_ids_and_never_a_token
     by_label[info.label or ""] = info
   end
   local ipad = assert(by_label["M's iPad"])
-  assert(ipad.subject == "ada" and assert(by_label[""]).subject == nil)
+  assert(#ipad.subjects == 1 and ipad.subjects[1] == "ada" and #assert(by_label[""]).subjects == 0)
   local fields: mut {string} = {}
   for _, info in ipairs(listed) do
-    for _, field in ipairs({ info.id, info.subject or "", info.label or "", info.seen_from or "" }) do
+    for _, field in ipairs({ info.id, table.concat(info.subjects, " "), info.label or "", info.seen_from or "" }) do
       fields[#fields + 1] = field
     end
   end

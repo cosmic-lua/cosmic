@@ -45,6 +45,7 @@ local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Login = require("cosmic.web.login")
 local Rand = require("cosmic.rand")
 local Session = require("cosmic.web.session")
 local Sqlite = require("cosmic.sqlite")
@@ -73,8 +74,11 @@ local record SessionSqlite
   record Info
     --- The public id, for [`SessionSqlite.destroy_id`]: not a credential.
     id: string
-    --- The user it is bound to ([`Handle:bind_subject`]), or nil.
-    subject?: string
+    --- The users it is found by, each once: the one the app bound it to
+    --- ([`Handle:bind_subject`]), then who is logged in with [`Web.oidc`]
+    --- (`sub`) and with [`Web.passkeys`] (the user handle in base64url).
+    --- Empty for a session of nobody.
+    subjects: {string}
     --- Its label ([`Handle:label`]), or nil.
     label?: string
     --- When it began, in seconds since the epoch.
@@ -91,7 +95,7 @@ local record SessionSqlite
 
   --- What [`SessionSqlite.list`] takes; every field is optional.
   record ListOptions
-    --- Only the sessions bound to this user.
+    --- Only the sessions of this user, by any of [`Info.subjects`].
     subject?: string
     --- The most sessions listed (100).
     limit?: integer
@@ -126,6 +130,25 @@ local ID_CHARS <const> = 43
 --- The bytes of a public id, 16 characters in base64url.
 local PUBLIC_BYTES <const> = 12
 
+--- What a session is found by, as SQL: the app's binding, and who each
+--- login in its data says is logged in. Read from the data rather than kept
+--- beside it, so that no login or logout can leave the two apart. A row
+--- whose data is no JSON, which no request can load, is found by no login.
+local SUBJECTS: mut {string} = { "subject" }
+for _, path in ipairs(Login.SUBJECT_PATHS) do
+  SUBJECTS[#SUBJECTS + 1] = ("CASE WHEN json_valid(data) THEN json_extract(data, '%s') END"):format(path)
+end
+
+--- The SQL condition that a session is one of the user the parameter `n`
+--- names. Each arm has an index ([`migrate`]).
+local function is_subject(n: integer): string
+  local arms: mut {string} = {}
+  for i, sql in ipairs(SUBJECTS) do
+    arms[i] = ("%s = ?%d"):format(sql, n)
+  end
+  return "(" .. table.concat(arms, " OR ") .. ")"
+end
+
 local function hash_of(id: string): Sqlite.Value
   return { blob = Hash.sha256(id) }
 end
@@ -156,13 +179,16 @@ function SessionSqlite.sweep(store: Session.Store, now: integer, limit?: integer
   return delete_expired(b, now, limit or b.sweep_limit)
 end
 
---- Revokes every session bound to `subject` (see [`Handle:bind_subject`]):
---- "sign out everywhere", for a password change. Returns how many.
+--- Revokes every session of `subject`, whichever of its users that names
+--- ([`Info.subjects`]): "sign out everywhere", for a password change.
+--- Returns how many. A user with several names, such as an account key, a
+--- provider's `sub` and a passkey's handle, may have sessions that only one
+--- of them finds: call it with each.
 --- @param store Session.Store The store
---- @param subject string The user key given to `bind_subject`
+--- @param subject string The user: the key given to `bind_subject`, a `sub`, or a user handle in base64url
 function SessionSqlite.destroy_subject(store: Session.Store, subject: string): (integer) | (nil, Failure)
   local b = backing(store)
-  local ok, why = b.db:run(("DELETE FROM %s WHERE subject = ?1"):format(b.table),
+  local ok, why = b.db:run(("DELETE FROM %s WHERE %s"):format(b.table, is_subject(1)),
     { { text = subject } })
   if not ok then return nil, Failure.within(why, "sessions") end
   return b.db:changes()
@@ -370,13 +396,22 @@ end
 
 --- The info of the session in `row`, read with [`INFO_COLUMNS`].
 local function info_of(row: Sqlite.Row): SessionSqlite.Info
-  local seen_at: integer? = if row:kind(6) == "integer" then row:integer(6) else nil end
-  return { id = row:text(1), subject = text_or_nil(row, 2), label = text_or_nil(row, 3), created = row:integer(4),
-    expires = row:integer(5), seen_at = seen_at, seen_from = text_or_nil(row, 7) }
+  local seen_at: integer? = if row:kind(5) == "integer" then row:integer(5) else nil end
+  local subjects: mut {string} = {}
+  local had: mut {string: boolean} = {}
+  for i = 1, #SUBJECTS do
+    local subject = text_or_nil(row, 6 + i)
+    if subject ~= nil and had[subject] == nil then
+      had[subject] = true
+      subjects[#subjects + 1] = subject
+    end
+  end
+  return { id = row:text(1), subjects = subjects, label = text_or_nil(row, 2), created = row:integer(3),
+    expires = row:integer(4), seen_at = seen_at, seen_from = text_or_nil(row, 6) }
 end
 
 --- The columns [`info_of`] reads, in its order.
-local INFO_COLUMNS <const> = "public_id, subject, label, created, expires, seen_at, seen_from"
+local INFO_COLUMNS <const> = "public_id, label, created, expires, seen_at, seen_from, " .. table.concat(SUBJECTS, ", ")
 
 --- The sessions that have not expired at `now`, all or one user's: the
 --- one seen last first (one never seen by when it began), at most `limit`.
@@ -396,7 +431,7 @@ function SessionSqlite.list(store: Session.Store, now: integer, opts?: SessionSq
   local subject = o.subject
   if subject ~= nil then
     params[#params + 1] = { text = subject }
-    where = where .. " AND subject = ?2"
+    where = where .. " AND " .. is_subject(2)
   end
   local limit = o.limit or 100
   if limit < 1 then error("session: limit is a number of sessions, at least 1", 2) end
@@ -437,7 +472,7 @@ local function scoped(sql: string, params: {Sqlite.Value}, subject?: string): st
     out[#out + 1] = value
   end
   out[#out + 1] = { text = subject }
-  return ("%s AND subject = ?%d"):format(sql, #out), out
+  return sql .. " AND " .. is_subject(#out), out
 end
 
 --- Revokes the session whose public id is `id` (from [`SessionSqlite.list`]):
@@ -446,7 +481,7 @@ end
 --- passes `subject`, which ends it only where it is that user's.
 --- @param store Session.Store The store
 --- @param id string The public id
---- @param subject string | nil Only a session bound to this user
+--- @param subject string | nil Only a session of this user ([`Info.subjects`])
 function SessionSqlite.destroy_id(store: Session.Store, id: string, subject?: string): (integer) | (nil, Failure)
   local b = backing(store)
   local sql, params = scoped(("DELETE FROM %s WHERE public_id = ?1"):format(b.table), { { text = id } }, subject)
@@ -458,11 +493,11 @@ end
 --- Gives the session whose public id is `id` the label `text`, or removes
 --- it with "": renaming a device from a list. Returns how many, 0 or 1.
 --- Raises for a label [`Handle:label`] refuses. With `subject`, only a
---- session bound to that user.
+--- session of that user.
 --- @param store Session.Store The store
 --- @param id string The public id
 --- @param text string The label
---- @param subject string | nil Only a session bound to this user
+--- @param subject string | nil Only a session of this user ([`Info.subjects`])
 function SessionSqlite.label(store: Session.Store, id: string, text: string, subject?: string): (integer) | (nil, Failure)
   local b = backing(store)
   if type(text) ~= "string" or #text > Session.MAX_LABEL or not utf8.len(text) then
@@ -528,6 +563,11 @@ CREATE INDEX IF NOT EXISTS %s_subject ON %s (subject) WHERE subject IS NOT NULL;
     end
     local done, done_why = db:exec(("CREATE UNIQUE INDEX IF NOT EXISTS %s_public_id ON %s (public_id)"):format(name, name))
     if not done then return nil, done_why end
+    for i = 2, #SUBJECTS do
+      local indexed, index_why = db:exec(("CREATE INDEX IF NOT EXISTS %s_login_%d ON %s (%s)"):format(
+        name, i - 1, name, assert(SUBJECTS[i])))
+      if not indexed then return nil, index_why end
+    end
     return true
   end)
 end
