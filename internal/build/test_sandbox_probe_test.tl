@@ -19,6 +19,12 @@ local function test_a_root_that_could_not_be_built_is_a_defect()
   end
 end
 
+--- So is a start that gave the program no namespace of its own.
+local function test_a_start_that_did_not_hold_the_program_is_a_defect()
+  local said = "the start does not hold what the restriction leaves to it: this process shares the runner's pid namespace"
+  assert(test_sandbox_probe.refused(said, filters).broken)
+end
+
 --- So is a filter that cosmic built too long (ENOSPC, core/promises.c) or
 --- wrong: a start gives it with no step named, and a process that holds
 --- itself names the filter.

@@ -1152,7 +1152,7 @@ static _Noreturn int start_program (void *argument) {
     int mapped = 1;
     if (!failure && own_proc && syscall(SYS_unshare, CLONE_NEWUSER) != 0)
       failure = staged(STAGE_NAMESPACE, errno);
-    if (!failure && own_proc) failure = map_ids(0, plan->uid_map, plan->gid_map, &mapped);
+    if (!failure && own_proc) failure = staged(STAGE_NAMESPACE, map_ids(0, plan->uid_map, plan->gid_map, &mapped));
     if (!failure && own_proc) failure = drop_capabilities();
   }
   if (failure) {
