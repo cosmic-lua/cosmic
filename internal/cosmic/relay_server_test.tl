@@ -1,3 +1,4 @@
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Fixture = require("internal.build.relay_wire_fixture")
@@ -6,6 +7,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Relay = require("internal.cosmic.relay_server")
 local Test = require("cosmic.test")
+local silent_fixture = require("internal.build.silent_fixture")
 local await = require("internal.build.await_fixture").await
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -24,6 +26,7 @@ local HOSTS <const> = table.concat({
   "10.1.2.3 multi.test",
   "93.184.216.34 multi.test",
   "93.184.216.35 multi.test",
+  "93.184.216.34 refused.test",
   "",
 }, "\n")
 
@@ -178,9 +181,12 @@ local function start(tmp: string, opts: Options): Rig
     log = function(line: string)
       rig.log[#rig.log + 1] = line
     end,
-    connect = opts.connect or function(address: string, port: integer, timeout_ns: integer): Net.Conn?, string
-      table.insert(rig.asked, address .. ":" .. tostring(port))
+    connect = opts.connect or function(_host: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
+      for _, address in ipairs(addresses) do
+        table.insert(rig.asked, address .. ":" .. tostring(port))
+      end
       rig.given[#rig.given + 1] = timeout_ns
+      local address = Array.at(addresses, 1)
       local conn, why = Net.connect(Net.tcp(if redirect[address] ~= nil then "127.0.0.1" else address end,
         redirect[address] or port), { timeout_ns = timeout_ns })
       if conn == nil then return nil, tostring(why) end
@@ -435,7 +441,7 @@ local function test_an_ip_literal_a_grant_names_is_connected(tmp: string)
   end)
 end
 
-local function test_a_name_connects_to_the_first_allowed_answer_that_answers(tmp: string)
+local function test_a_name_connects_to_its_allowed_answers_alone(tmp: string)
   Poll.run(function()
     local server = origin(echo)
     local port = server.port
@@ -445,25 +451,14 @@ local function test_a_name_connects_to_the_first_allowed_answer_that_answers(tmp
     assert(status_line(head):find("^HTTP/1.1 200 "), head)
     assert(conn:write("mixed"))
     assert(Fixture.read_exact(conn, 5) == "mixed")
-    assert(#rig.asked == 1, table.concat(rig.asked, ","))
-    assert(rig.asked[1] == "93.184.216.34:" .. tostring(port) or rig.asked[1] == "93.184.216.35:" .. tostring(port), rig.asked[1])
+    -- Only the public addresses are given to `connect`, never the private one.
+    table.sort(rig.asked)
+    assert(table.concat(rig.asked, ",") == ("93.184.216.34:%d,93.184.216.35:%d"):format(port, port), table.concat(rig.asked, ","))
+    -- The log names the address reached.
+    assert(#lines_with(rig, "allowed via 127.0.0.1:" .. tostring(port)) == 1, table.concat(rig.log, "\n"))
     local _, _ = conn:close()
     finish(rig, server)
   end)
-end
-
---- A `connect` that fails the first address it is asked and connects the
---- others to the loopback `port`, recording each address and the time it
---- was given.
-local function first_fails_connect(how: string, port: integer, asked: mut {string}, given: mut {integer}): Relay.Connect
-  return function(address: string, _port: integer, timeout_ns: integer): Net.Conn?, string
-    asked[#asked + 1] = address
-    given[#given + 1] = timeout_ns
-    if #asked == 1 then return nil, how end
-    local got, failure = Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = timeout_ns })
-    if got == nil then return nil, tostring(failure) end
-    return got, ""
-  end
 end
 
 local function contains(list: {string}, value: string): boolean
@@ -474,78 +469,63 @@ local function contains(list: {string}, value: string): boolean
 end
 
 local function test_a_name_whose_first_address_fails_connects_to_the_next(tmp: string)
-  for _, how in ipairs({ "Connection refused", "Network is unreachable", Poll.TIMEOUT }) do
-    Poll.run(function()
-      local server = origin(echo)
-      local port = server.port
-      local asked, given: mut {string}, mut {integer} = {}, {}
-      local rig = start(tmp, { grants = { "multi.test:" .. tostring(port) },
-        connect = first_fails_connect(how, port, asked, given) })
-      local conn, head = connect_to(rig, "multi.test:" .. tostring(port))
-      assert(status_line(head):find("^HTTP/1.1 200 "), how .. ": " .. head)
-      assert(conn:write("second"))
-      assert(Fixture.read_exact(conn, 6) == "second")
-      assert(#asked == 2 and asked[1] ~= asked[2], table.concat(asked, ","))
-      -- Only the public addresses are candidates: the private one is never tried.
-      assert(not contains(asked, "10.1.2.3"), table.concat(asked, ","))
-      local second_asked = assert(asked[2], "expected two addresses asked")
-      assert(#lines_with(rig, "allowed via " .. second_asked .. ":" .. tostring(port)) == 1, table.concat(rig.log, "\n"))
-      -- The two share the connect timeout: the second gets all that is left.
-      local second_given = assert(given[2], "expected two timeouts given")
-      assert(given[1] == Clock.seconds(5) and second_given > Clock.seconds(9) and second_given <= Clock.seconds(10), second_given)
-      local _, _ = conn:close()
-      finish(rig, server)
-    end)
-  end
+  Poll.run(function()
+    local server = origin(echo)
+    local port = server.port
+    local rig = start(tmp, { grants = { "multi.test:" .. tostring(port) },
+      connect = function(host: string, addresses: {string}, at: integer, timeout_ns: integer): Net.Conn?, string
+        assert(#addresses == 2, "the addresses of a name go to one `connect`")
+        -- Nothing listens at the first, or this host has no IPv6.
+        return Relay.dial(host, { "::1", "127.0.0.1" }, at, timeout_ns)
+      end })
+    local conn, head = connect_to(rig, "multi.test:" .. tostring(port))
+    assert(status_line(head):find("^HTTP/1.1 200 "), head)
+    assert(conn:write("second"))
+    assert(Fixture.read_exact(conn, 6) == "second")
+    assert(#lines_with(rig, "allowed via 127.0.0.1:" .. tostring(port)) == 1, table.concat(rig.log, "\n"))
+    local _, _ = conn:close()
+    finish(rig, server)
+  end)
 end
 
+--- The failure names each address, and its status is the reason's, not one
+--- read out of the name the program chose.
 local function test_a_name_none_of_whose_addresses_answer_is_refused_once_naming_each(tmp: string)
   Poll.run(function()
-    local asked, given: mut {string}, mut {integer} = {}, {}
-    local rig = start(tmp, { grants = { "multi.test:80" },
-      connect = function(address: string, _port: integer, timeout_ns: integer): Net.Conn?, string
-        asked[#asked + 1] = address
-        given[#given + 1] = timeout_ns
-        return nil, "Connection refused"
+    local reason = "93.184.216.34: Connection refused; 93.184.216.35: Connection refused"
+    local calls = 0
+    local rig = start(tmp, { grants = { "multi.test:80", "refused.test:80" },
+      connect = function(host: string, addresses: {string}, port: integer, _timeout_ns: integer): Net.Conn?, string
+        calls = calls + 1
+        assert(not contains(addresses, "10.1.2.3"), table.concat(addresses, ","))
+        return nil, host .. ":" .. tostring(port) .. ": " .. reason
       end })
     local conn, head = connect_to(rig, "multi.test:80")
     local line = status_line(head)
-    assert(line:find("^HTTP/1.1 502 ") and line:find("could not connect to multi.test:80: none of its addresses answered", 1, true), line)
-    assert(line:find("93.184.216.34:80: Connection refused", 1, true) and line:find("93.184.216.35:80: Connection refused", 1, true), line)
-    assert(not line:find("10.1.2.3", 1, true), line)
-    assert(#asked == 2 and not contains(asked, "10.1.2.3"), table.concat(asked, ","))
+    assert(line:find("^HTTP/1.1 502 ") and line:find("could not connect to multi.test:80: " .. reason, 1, true), line)
     local _, _ = conn:close()
     local socks, code = socks_to(rig, "multi.test", 80)
-    assert(code == 5, code)
+    assert(code == 5 and calls == 2, code)
     local _, _ = socks:close()
+    reason = "93.184.216.34: No route to host"
+    local other, other_code = socks_to(rig, "refused.test", 80)
+    assert(other_code == 4, other_code)
+    local _, _ = other:close()
     finish(rig)
   end)
 end
 
-local function test_the_connect_timeout_bounds_every_address_together(tmp: string)
-  Poll.run(function()
-    local asked, given: mut {string}, mut {integer} = {}, {}
-    local rig = start(tmp, { grants = { "multi.test:80" }, timeouts = { connect = Clock.ms(600) },
-      connect = function(address: string, _port: integer, timeout_ns: integer): Net.Conn?, string
-        asked[#asked + 1] = address
-        given[#given + 1] = timeout_ns
-        -- A host that never accepts: the attempt lasts what it is given.
-        assert(Clock.sleep(timeout_ns))
-        return nil, Poll.TIMEOUT
-      end })
-    local began = Clock.monotonic_ns()
-    local conn, head = connect_to(rig, "multi.test:80")
-    local took = (Clock.monotonic_ns() - began) // 1000000
-    local line = status_line(head)
-    assert(line:find("^HTTP/1.1 504 ") and line:find("none of its addresses answered", 1, true), line)
-    local second_given = given[2]
-    assert(#asked == 2 and given[1] == Clock.ms(300) and second_given ~= nil and second_given <= Clock.ms(300), table.concat(asked, ","))
-    -- Each attempt sleeps what it is given, so the whole lasts the 600 ms; how much longer a slow host takes is no
-    -- bound of the relay's.
-    assert(took >= 450, tostring(took) .. " ms for two addresses of a 600 ms connect timeout")
-    local _, _ = conn:close()
-    finish(rig)
-  end)
+--- One timeout bounds the race of all the addresses, however many do not
+--- answer.
+local function test_the_connect_timeout_bounds_every_address_together()
+  local held: mut {function()} = {}
+  local silent = silent_fixture.silent_or_skip(held)
+  local port = assert(silent.port)
+  local began = Clock.monotonic_ns()
+  local none, why = Relay.dial("multi.test", { "127.0.0.1", "127.0.0.1", "127.0.0.1" }, port, Clock.ms(600))
+  assert(Clock.monotonic_ns() - began >= Clock.ms(600), "the dial ended before its time")
+  assert(none == nil and why == "multi.test:" .. tostring(port) .. ": " .. Poll.TIMEOUT, why)
+  silent_fixture.close_all(held)
 end
 
 local function test_the_hosts_own_addresses_are_never_connected_to(tmp: string)
@@ -681,7 +661,7 @@ local function test_a_connection_that_fails_or_times_out_says_which(tmp: string)
     local outcome = "Connection refused"
     local rig = start(tmp, { grants = { "127.0.0.1:" .. tostring(port) },
       timeouts = { connect = Clock.ms(750) },
-      connect = function(_address: string, _port: integer, timeout_ns: integer): Net.Conn?, string
+      connect = function(_host: string, _addresses: {string}, _port: integer, timeout_ns: integer): Net.Conn?, string
         assert(timeout_ns == Clock.ms(750), "the connect timeout reaches `connect`")
         assert(Clock.sleep(Clock.ms(5)))
         return nil, outcome
@@ -1045,11 +1025,9 @@ local function test_a_connection_made_after_stop_is_closed(tmp: string)
   Poll.run(function()
     local server = origin(echo)
     local rig = start(tmp, { grants = { "127.0.0.1:" .. tostring(server.port) },
-      connect = function(address: string, port: integer, timeout_ns: integer): Net.Conn?, string
+      connect = function(host: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
         assert(Clock.sleep(Clock.ms(150)))
-        local got, failure = Net.connect(Net.tcp(address, port), { timeout_ns = timeout_ns })
-        if got == nil then return nil, tostring(failure) end
-        return got, ""
+        return Relay.dial(host, addresses, port, timeout_ns)
       end })
     local conn = dial(rig.http)
     assert(conn:write(Fixture.connect("127.0.0.1:" .. tostring(server.port))))
@@ -1387,26 +1365,22 @@ local function test_the_upstreams_own_address_needs_no_grant_and_is_the_programs
   end)
 end
 
-local function test_an_upstream_proxy_is_reached_at_the_next_of_its_addresses(tmp: string)
+local function test_an_upstream_proxys_addresses_all_go_to_connect(tmp: string)
   Poll.run(function()
     local through = proxy("200")
-    local asked, given: mut {string}, mut {integer} = {}, {}
+    local asked: mut {string} = {}
     local up: Relay.Upstream = { host = "proxy.test", port = through.server.port, no_proxy = {},
       addresses = { "192.0.2.1", "127.0.0.1" } }
     local rig = start(tmp, { grants = { "api.test:443" }, upstream = up,
-      connect = function(address: string, port: integer, timeout_ns: integer): Net.Conn?, string
-        asked[#asked + 1] = address
-        given[#given + 1] = timeout_ns
-        if address == "192.0.2.1" then return nil, "No route to host" end
-        local got, failure = Net.connect(Net.tcp(address, port), { timeout_ns = timeout_ns })
-        if got == nil then return nil, tostring(failure) end
-        return got, ""
+      connect = function(host: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
+        asked[#asked + 1] = host .. " " .. table.concat(addresses, ",")
+        return Relay.dial(host, { "127.0.0.1" }, port, timeout_ns)
       end })
     local conn, head = connect_to(rig, "api.test:443")
     assert(status_line(head) == "HTTP/1.1 200 Connection established", head)
     assert(conn:write("proxied"))
     assert(Fixture.read_exact(conn, 7) == "proxied")
-    assert(table.concat(asked, ",") == "192.0.2.1,127.0.0.1", table.concat(asked, ","))
+    assert(table.concat(asked, ";") == "proxy.test 192.0.2.1,127.0.0.1", table.concat(asked, ","))
     local _, _ = conn:close()
     finish(rig, through.server)
   end)
@@ -1425,8 +1399,8 @@ local function test_an_upstream_whose_name_resolves_to_a_metadata_address_is_ref
       local asked: mut {string} = {}
       local up: Relay.Upstream = { host = host, port = 3128, no_proxy = {}, addresses = { address } }
       local rig = start(dir, { grants = { "api.test:443" }, upstream = up,
-        connect = function(to: string, _port: integer, _timeout_ns: integer): Net.Conn?, string
-          asked[#asked + 1] = to
+        connect = function(_host: string, addresses: {string}, _port: integer, _timeout_ns: integer): Net.Conn?, string
+          asked[#asked + 1] = table.concat(addresses, ",")
           return nil, "Connection refused"
         end })
       local conn, head = connect_to(rig, "api.test:443")
@@ -1447,15 +1421,15 @@ local function test_an_upstream_proxy_none_of_whose_addresses_answer_is_refused_
     local up: Relay.Upstream = { host = "proxy.test", port = 3128, no_proxy = {}, addresses = { "192.0.2.1", "192.0.2.2" } }
     local asked: mut {string} = {}
     local rig = start(tmp, { grants = { "api.test:443" }, upstream = up,
-      connect = function(address: string, _port: integer, _timeout_ns: integer): Net.Conn?, string
-        asked[#asked + 1] = address
-        return nil, "Connection refused"
+      connect = function(_host: string, addresses: {string}, _port: integer, _timeout_ns: integer): Net.Conn?, string
+        asked[#asked + 1] = table.concat(addresses, ",")
+        return nil, "proxy.test:3128: 192.0.2.1: Connection refused; 192.0.2.2: Connection refused"
       end })
     local conn, head = connect_to(rig, "api.test:443")
     local line = status_line(head)
     assert(line:find("^HTTP/1.1 502 ") and
-        line:find("could not connect to the upstream proxy proxy.test:3128: none of its addresses answered", 1, true), line)
-    assert(#asked == 2, table.concat(asked, ","))
+        line:find("could not connect to the upstream proxy proxy.test:3128: 192.0.2.1: Connection refused; 192.0.2.2: ", 1, true), line)
+    assert(table.concat(asked, ";") == "192.0.2.1,192.0.2.2", table.concat(asked, ";"))
     local _, _ = conn:close()
     finish(rig)
   end)
@@ -1507,10 +1481,10 @@ local function test_an_upstream_that_cannot_be_asked_is_told_so(tmp: string)
     local through = origin(drain)
     local up: Relay.Upstream = { host = "127.0.0.1", port = through.port, no_proxy = {}, addresses = { "127.0.0.1" } }
     local rig = start(tmp, { grants = { "api.test:443" }, upstream = up,
-      connect = function(address: string, port: integer, timeout_ns: integer): Net.Conn?, string
-        local conn = assert(Net.connect(Net.tcp(address, port), { timeout_ns = timeout_ns }))
-        assert(conn:shutdown("write"))
-        return conn, ""
+      connect = function(host: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
+        local conn, why = Relay.dial(host, addresses, port, timeout_ns)
+        assert(assert(conn, why):shutdown("write"))
+        return conn, why
       end })
     local conn, head = connect_to(rig, "api.test:443")
     local line = status_line(head)
@@ -2150,7 +2124,7 @@ local function test_routed_needs_a_route()
     local listener = listen_here()
     Test.raises(function()
       local _ = Relay.start({ http = listener, grants = {}, routed = { "a.test:1" },
-        connect = function(_: string, _: integer, _: integer): Net.Conn?, string
+        connect = function(_: string, _: {string}, _: integer, _: integer): Net.Conn?, string
           return nil, "no"
         end })
     end, "spec.routed needs spec.route")

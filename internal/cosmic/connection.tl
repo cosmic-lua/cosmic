@@ -137,6 +137,10 @@ local class SocketConn is Duplex
   --- that another call's records wait behind it rather than cut into
   --- it. No caller reads or writes it.
   mut flushing: boolean
+  --- Internal: set where the TLS handshake failed as the peer closed or
+  --- reset the connection, or did not answer in time, rather than by what
+  --- it said: another address of its name may do better ([`Net.dial`]).
+  mut unanswered: boolean
   --- The address of the listener that accepted it, as the listener
   --- was given it; nil for a connection [`Net.connect`] made.
   mut listener?: raw_socket.Address
@@ -565,7 +569,7 @@ local class SocketConn is Duplex
     if self.read_failure ~= "" then return false, self.read_failure end
     local deadline = deadline_of(self.limit)
     while true do
-      local done, why, stop = session:handshake()
+      local done, why, stop, dropped = session:handshake()
       -- A client's last flight is written as its handshake ends.
       if done then return self:flush(deadline, true) end
       if stop == tls.FAILED or stop == tls.ENDED then
@@ -573,10 +577,14 @@ local class SocketConn is Duplex
         local trouble = if stop == tls.ENDED then "tls: the peer left during the handshake" else why end
         self.read_failure = trouble
         self.write_failure = trouble
+        self.unanswered = dropped
         return false, trouble
       end
       local ready, waiting = self:pumped(stop, deadline)
-      if not ready then return false, waiting end
+      if not ready then
+        self.unanswered = waiting == Poll.TIMEOUT
+        return false, waiting
+      end
       if not self.open then return false, "net: the connection is closed" end
     end
   end
@@ -945,7 +953,7 @@ end
 
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): SocketConn
   local conn: SocketConn = {
-    socket = socket, fd = socket:fd(), dialed = dialed, open = true, limit = timeout_ns,
+    socket = socket, fd = socket:fd(), unanswered = false, dialed = dialed, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = nil, named_at = nil, whois = nil }
   return conn
@@ -954,7 +962,7 @@ end
 function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?, at: raw_socket.Address?,
                            timeout_ns: integer?, whois?: string): SocketConn
   local conn: SocketConn = {
-    socket = socket, fd = socket:fd(), dialed = nil, open = true, limit = timeout_ns,
+    socket = socket, fd = socket:fd(), unanswered = false, dialed = nil, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = peer, named_at = at,
     whois = whois }
@@ -964,7 +972,7 @@ end
 function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer,
                          peer?: raw_socket.Address): SocketConn
   local conn: SocketConn = {
-    socket = nil, fd = -1, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
+    socket = nil, fd = -1, unanswered = false, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
     listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE),
     named_peer = peer, named_at = nil, whois = nil }
   return conn

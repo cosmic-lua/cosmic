@@ -91,7 +91,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "write an executable per cmd/<name>/main.tl",
-  usage = "[path...]",
+  usage = "[options] [path...]",
   examples = {
     { line = "", about = "write an executable per program" },
     { line = "--host cmd/tally", about = "write one program, native to this system" },

@@ -148,7 +148,7 @@ local sites: {string:dispatch_sites.Site} = {
   ["core/xz_config/config.h"] = { lines = "6696e76730b82c2d", reads = {} },
   -- zstd's cpuid, and the one that calls it for BMI1 and BMI2: every
   -- choice made by what it returns is under `#if DYNAMIC_BMI2`, which
-  -- build.zig sets to 0, so it chooses no code.
+  -- vendor_libs.zig sets to 0, so it chooses no code.
   ["vendor/zstd/lib/common/cpu.h"] = { lines = "2a52cdfcf036b836", reads = {} },
   ["vendor/zstd/lib/common/zstd_internal.h"] = { lines = "7db2f12b59d3e0b4", reads = {} },
   -- mimalloc's unix primitives ask the processor (riscv hwprobe and

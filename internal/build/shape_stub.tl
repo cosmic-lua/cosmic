@@ -21,8 +21,13 @@ local record Shape
     strict?: boolean
     values?: {string | number | boolean}
   end
+  record Miss
+    code: string
+    message: string
+    steps: {string | integer}
+  end
   record Spec<T>
-    check: function(value: any, path: string): T?, string
+    check: function(value: any): (true, T) | (false, Miss)
   end
   record Typed<T>
     spec: Spec<T>
@@ -32,14 +37,14 @@ local record Shape
     into: function(self: Typed<T>, value: any): T?, string
   end
   record Build
-    object: function(value: any, path: string, names: {string}, mode: Shape.Mode): {any: any}?, string
+    object: function(value: any, names: {string}, mode: Shape.Mode): (true, {any: any}) | (false, Miss)
     optional: function<A>(mode: Shape.Mode, of: Spec<A>): Spec<A?>
     list: function<A>(mode: Shape.Mode, of: Spec<A>): Spec<{A}>
     map: function<A>(mode: Shape.Mode, of: Spec<A>): Spec<{string: A}>
     get: function(t: {any: any}, name: string): any
-    step: function(path: string, name: string): string
-    failed: function(why: string, path: string): string
-    not_one_of: function(path: string, value: any, ...: string): string
+    under: function(miss: Miss, step: string | integer): Miss
+    not_one_of: function(value: any, ...: string): Miss
+    arm: function(value: any, names: {string}): (true, integer) | (false, Miss)
   end
   build: Build
   integer: Spec<integer>

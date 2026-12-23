@@ -125,6 +125,44 @@ local function test_a_checked_run_reports_a_false_value_and_changes_no_verdict(t
   assert(variable.ok and variable_text:find("run-time types: 2 violations", 1, true) ~= nil, variable_text)
 end
 
+--- A checked run that names its tests compiles with the checks only the modules those may load: the file it ran on holds
+--- none in the rest, and what it finds in the ones it compiled is what a run of every test finds.
+local function test_a_checked_run_of_one_file_compiles_its_modules_alone_with_the_checks(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/apart.tl", (greeting:gsub("greet", "apart"))))
+  assert(Fs.write(root .. "/apart_test.tl", (suite:gsub("greet", "apart"))))
+  local one, one_text = invoke(root, tmp, { "test", "--check-types", "greet_test.tl" })
+  assert(one.ok and one_text:find("test: 2 tests passed in ", 1, true) ~= nil, one_text)
+  assert(one_text:find("(none in 3 modules these tests do not load)", 1, true), one_text)
+  assert(one_text:find("run-time types: 2 violations, 2 distinct, at 2 places", 1, true), one_text)
+  -- Every test, so every module.
+  local all, all_text = invoke(root, tmp, { "test", "--check-types" })
+  assert(all.ok and all_text:find("test: 4 tests passed in ", 1, true) ~= nil, all_text)
+  assert(not all_text:find("(none in ", 1, true), all_text)
+  assert(all_text:find("run-time types: 4 violations, 4 distinct, at 4 places", 1, true), all_text)
+end
+
+--- A declaration whose text spells a require in a string is read as a test's key reads it, by the compile and the key
+--- both: the run goes on.
+local function test_a_checked_run_goes_on_where_a_declaration_spells_a_require(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/apart.tl", (greeting:gsub("greet", "apart"))))
+  assert(Fs.write(root .. "/kinds.d.tl", table.concat({
+    "--- @kind binding",
+    "local record kinds",
+    "  enum Kind",
+    "    \"require('apart')\"",
+    "  end",
+    "end",
+    "return kinds",
+    "",
+  }, "\n")))
+  assert(Fs.write(root .. "/greet_test.tl", "local type kinds = require(\"kinds\")\n" .. suite ..
+      "\nlocal function test_no_kind()\n  local kind: kinds.Kind? = nil\n  assert(kind == nil)\nend\n"))
+  local ran, text = invoke(root, tmp, { "test", "--check-types", "greet_test.tl" })
+  assert(ran.ok and text:find("test: 3 tests passed in ", 1, true) ~= nil, text)
+end
+
 --- A second checked run stands on the first's verdicts, but for the test that met a violation: it runs again, so
 --- the run reports the violation again and `type_violations` holds it, whatever stood.
 local function test_a_second_checked_run_stands_but_for_the_test_that_met_a_violation(tmp: string)

@@ -1,6 +1,6 @@
 --- The variants the C check dumps under are the targets and the
---- checked configuration build.zig builds: written out in
---- [`internal.build.c`] because build.zig has no form a program can read them
+--- checked configuration build.zig and internal/build/vendor_libs.zig name: written out in
+--- [`internal.build.c`] because zig has no form a program can read them
 --- from, held to it here.
 
 local Array = require("cosmic.array")
@@ -9,11 +9,11 @@ local Test = require("cosmic.test")
 local c = require("internal.build.c")
 
 Test.policy{
-  grants = { { path = "build.zig", letters = "r" } },
+  grants = { { path = "build.zig", letters = "r" }, { path = "internal/build/vendor_libs.zig", letters = "r" } },
 }
 
 local function test_the_variants_are_build_zigs_targets()
-  local source = assert(Fs.read("build.zig"))
+  local source = assert(Fs.read("internal/build/vendor_libs.zig"))
   local block = assert(source:match("const targets = %[_%]Target{(.-)\n};"))
   local n = 0
   for id, name in block:gmatch('%.id = (%d+), %.name = "([^"]+)"') do
@@ -29,7 +29,7 @@ local function test_the_variants_are_build_zigs_targets()
 end
 
 local function test_the_checked_variant_has_the_checked_cores_defines()
-  local source = assert(Fs.read("build.zig"))
+  local source = assert(Fs.read("build.zig")) .. assert(Fs.read("internal/build/vendor_libs.zig"))
   local checked = Array.at(c.variants, #c.variants)
   assert(checked.name:find("checked", 1, true))
   local defines = table.concat(checked.defines, " ")

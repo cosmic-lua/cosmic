@@ -29,15 +29,14 @@
 ---    servers its starter read, under no `search` domain, so a grant
 ---    names the fully qualified host. The addresses
 ---    [`cosmic.relay.address`]'s `permitted` allows are the only ones
----    connected to, tried in the order received (step 4): never another.
+---    connected to (step 4): never another.
 ---    A loopback, private or metadata address is allowed only by a literal
 ---    grant of that address.
---- 4. The `connect` connects the first of them that accepts, one after
----    another within the one `connect` timeout, each given an equal share
----    of what is left, so with several addresses a slow but working first
----    one gets only its share (the `connect` timeout divided by their
----    number); the program is told of one failure, naming every address
----    tried, only when all failed, and its status is the last failure's.
+--- 4. The `connect` is given all of them and the one `connect` timeout,
+---    and races them ([`Relay.dial`]), so one that does not answer costs an
+---    attempt delay; the program is told of one failure, only when none
+---    was reached, naming the addresses that failed, and as a timeout
+---    where any did not answer in time.
 --- 5. The program is told it has succeeded, and the first bytes it sends
 ---    are read as a TLS ClientHello when they are one: a hello that
 ---    carries Encrypted Client Hello or encrypted SNI, one whose server
@@ -115,9 +114,7 @@
 ---     local server = Relay.start({
 ---       http = http_listener, socks = socks_listener,
 ---       grants = { "api.github.com:443" },
----       connect = function(address, port, timeout_ns)
----         return Net.connect(Net.tcp(address, port), { timeout_ns = timeout_ns })
----       end,
+---       connect = Relay.dial,
 ---     })
 ---     server:wait()
 
@@ -134,11 +131,11 @@ local Grant = require("cosmic.relay.grant")
 local String = require("cosmic.string")
 
 local record Relay
-  --- Connects to the numeric `address` and `port` the relay has checked,
-  --- waiting at most `timeout_ns`: the connection, or nil and why
-  --- ("Connection refused", [`Poll.TIMEOUT`], ...). The sandbox's is
-  --- [`Net.connect`] of the address.
-  type Connect = function(address: string, port: integer, timeout_ns: integer): Net.Conn?, string
+  --- Connects to `port` at one of the numeric `addresses`, all of which the
+  --- relay has checked, and none but them, waiting at most `timeout_ns`
+  --- for all of them: the connection, or nil and why. `host` is the name
+  --- they are of, for that why alone. The sandbox's is [`Relay.dial`].
+  type Connect = function(host: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
 
   --- Connects to a routed target the relay has checked, `host` as the
   --- request named it (a name, or a numeric address without brackets),
@@ -458,11 +455,15 @@ local function basic_password(authorization: string?): string?, string
   return password, ""
 end
 
---- How a failure of connecting is told to the program.
-local function connect_failure(address: string, why: string): Refusal
-  local text = ("could not connect to %s: %s"):format(address, why)
-  local lowered = lower(why)
-  if why == Poll.TIMEOUT or lowered:find("timed out", 1, true) ~= nil then
+--- How a failure of connecting to `address` is told to the program, `why`
+--- naming it already or not. The status is read from the rest of `why`,
+--- since the program chooses the name.
+local function connect_failure(address: string, why: string, label: string): Refusal
+  local prefix = address .. ": "
+  local reason = if why:sub(1, #prefix) == prefix then why:sub(#prefix + 1) else why end
+  local text = ("could not connect to %s%s: %s"):format(label, address, reason)
+  local lowered = lower(reason)
+  if reason == Poll.TIMEOUT or lowered:find("timed out", 1, true) ~= nil then
     return refusal(text, 504, "ttl_expired")
   elseif lowered:find("refused", 1, true) then
     return refusal(text, 502, "refused")
@@ -764,7 +765,7 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
     -- relay may connect to it (a proxy on loopback or a private network is the
     -- usual one) without the program being granted it, which would let the
     -- program ask the proxy for any host. Every address of its name is trusted
-    -- so, and tried in order; the decision line names the one connected to.
+    -- so, and raced; the decision line names the one reached.
     -- A name that resolves to a metadata or an unspecified address is not
     -- (no proxy is named so, and the answer is the DNS's, not the caller's):
     -- https_proxy, or a grant, must give that address itself.
@@ -791,41 +792,25 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
   return { addresses = addresses }
 end
 
---- A connection made, with the address it was made to, or the refusal
---- that says why none could be.
-local record Connected
-  conn?: Net.Conn
-  address?: string
-  refused?: Refusal
+--- The sandbox's [`Connect`]: [`Net.dial`] of `addresses` alone, with no
+--- lookup.
+function Relay.dial(host: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
+  local conn, why = Net.dial(host, port, { addresses = addresses, timeout_ns = timeout_ns })
+  if conn == nil then return nil, why.message end
+  return conn, ""
 end
 
---- Connects to the first of `addresses` on `port` that accepts, trying
---- them in order within `deadline`: each attempt is given an equal share of
---- the time left, the first of the connect timeout, so one that hangs
---- leaves the rest theirs. `label` names the destination in a failure
---- ("the upstream proxy " for one that is, else "") and `name` its host.
---- When all fail, one refusal names every address and why, with the
---- status of the last.
-local function connect_any(run: Running, addresses: {string}, port: integer, deadline: integer,
-                           label: string, name: string): Connected
-  local failures: mut {string} = {}
-  local last: Refusal?
-  for i, address in ipairs(addresses) do
-    local left = if i == 1 then run.timeouts.connect else deadline - Clock.monotonic_ns() end
-    if left <= 0 then
-      failures[#failures + 1] = ("%s: %s"):format(target(address, port), "no time left")
-      last = connect_failure(label .. target(address, port), Poll.TIMEOUT)
-      break
-    end
-    local conn, trouble = run.spec.connect(address, port, math.max(1, left // (#addresses - i + 1)))
-    if conn ~= nil then return { conn = conn, address = address } end
-    failures[#failures + 1] = ("%s: %s"):format(target(address, port), trouble)
-    last = connect_failure(label .. target(address, port), trouble)
+--- Where `conn` leads, for the log: the one of `addresses` it reached, or
+--- all of them where its peer reset it since, which leaves none to tell.
+local function reached(conn: Net.Conn, addresses: {string}, port: integer): string
+  local peer, _ = conn:peer()
+  local host = if peer ~= nil then peer.host else nil end
+  if host ~= nil then return target(host, port) end
+  local all: mut {string} = {}
+  for _, address in ipairs(addresses) do
+    all[#all + 1] = target(address, port)
   end
-  local refused = assert(last, "connect_any is given an address to try")
-  if #addresses == 1 then return { refused = refused } end
-  return { refused = refusal(("could not connect to %s%s: none of its addresses answered (%s)"):format(label,
-    target(name, port), table.concat(failures, "; ")), refused.http, refused.socks) }
+  return table.concat(all, " or ")
 end
 
 --- The part of a CONNECT through an upstream the relay reads: its status
@@ -1205,7 +1190,7 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
     -- of what it routes to (a tailnet peer, another sandbox).
     local conn, trouble = route(req.host, req.port, run.timeouts.connect)
     if conn == nil then
-      reject(connect_failure(shown .. " (routed by the sandbox's starter)", trouble), true)
+      reject(connect_failure(shown .. " (routed by the sandbox's starter)", trouble, ""), true)
       return
     end
     run.live[id] = { client, conn }
@@ -1217,16 +1202,13 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
       reject(refused, true)
       return
     end
-    local made = connect_any(run, found.addresses, req.port, Clock.monotonic_ns() + run.timeouts.connect, "",
-      req.host)
-    local made_refused = made.refused
-    if made_refused ~= nil then
-      reject(made_refused, true)
+    local conn, trouble = run.spec.connect(req.host, found.addresses, req.port, run.timeouts.connect)
+    if conn == nil then
+      reject(connect_failure(shown, trouble, ""), true)
       return
     end
-    local conn, address = assert(made.conn), assert(made.address)
     run.live[id] = { client, conn }
-    far, how = conn, "via " .. target(address, req.port)
+    far, how = conn, "via " .. reached(conn, found.addresses, req.port)
   else
     local up = through
     local found = address_of(run, up.host, "name", up.port, true)
@@ -1236,13 +1218,11 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
       return
     end
     local deadline = Clock.monotonic_ns() + run.timeouts.connect
-    local made = connect_any(run, found.addresses, up.port, deadline, "the upstream proxy ", up.host)
-    local made_refused = made.refused
-    if made_refused ~= nil then
-      reject(made_refused, true)
+    local conn, trouble = run.spec.connect(up.host, found.addresses, up.port, run.timeouts.connect)
+    if conn == nil then
+      reject(connect_failure(target(up.host, up.port), trouble, "the upstream proxy "), true)
       return
     end
-    local conn, address = assert(made.conn), assert(made.address)
     run.live[id] = { client, conn }
     local authorization = up.authorization
     local ask = ("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n"):format(shown, shown,
@@ -1254,7 +1234,7 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
       return
     end
     far, first = conn, rest
-    how = ("through the upstream proxy %s, which resolves %s"):format(target(address, up.port), req.host)
+    how = ("through the upstream proxy %s, which resolves %s"):format(reached(conn, found.addresses, up.port), req.host)
   end
   -- Step 5. A connection made after `stop` is closed, not served.
   if run.stopping then

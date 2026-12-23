@@ -346,11 +346,13 @@ The other workflows, by job, run:
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- bench.yml `bench`: `ceilings-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
-A person runs `report` ([`ci/report.tl`]) and `train-by-hand`
-([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
-([`ci/islands.tl`]).
+A person runs `report` ([`ci/report.tl`]), `failed` ([`ci/failed.tl`]: what
+the jobs of a red run said failed, and which tests main's newest full run
+failed too) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
+`check-islands` ([`ci/islands.tl`]).
 
 ## the workflow
 
@@ -443,8 +445,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   tree. A test that fails stops no other (no `--bail`): the changes of a
   train are several, and one run of a suite names each to leave out.
   But where the compiler refuses a file of the tree, each job that builds ends
-  at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the train is taken
-  apart after that one run. Any other failure has its failed
+  at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the change at
+  fault is looked for after that one run, as below, but each commit is only built. Any other failure has its failed
   jobs run again once, as it may be a flake. A flake seldom hits two machines,
   so where every test that failed did so in two jobs, the first failure counts.
   A train of several does not wait for its other jobs then: the next run of train.yml, which any
@@ -635,6 +637,12 @@ a re-run of either job more than seven days later cannot download them.
 last week; a run whose artifacts expired it reports from its step times
 alone.
 
+For a question about many runs, `driver.tl runs` ([`ci/runs.tl`]) prints one CSV
+line for each run of the last days, which `cosmic sql` reads:
+
+    bin/cosmic ci/driver.tl runs --days 7 --event push > runs.csv
+    bin/cosmic sql "SELECT conclusion, count(*), avg(seconds) FROM runs GROUP BY 1" runs.csv
+
 A download that fails its job (the `ci` join's products and
 prerelease.yml's) is tried
 twice, because the artifact service fails a request now and then and a
@@ -672,6 +680,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/driver.tl`]: driver.tl
 [`ci/driver_commands.tl`]: driver_commands.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
+[`ci/failed.tl`]: failed.tl
 [`ci/failures.tl`]: failures.tl
 [`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
@@ -694,6 +703,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
 [`ci/run_local_proof.tl`]: run_local_proof.tl
+[`ci/runs.tl`]: runs.tl
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
 [`ci/train.tl`]: train.tl

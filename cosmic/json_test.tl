@@ -820,13 +820,16 @@ local function test_a_json5_big_number_holds_its_rfc_text()
   assert(long[1] == math.huge, "past what is written out, a double")
 end
 
---- [`Json.diff`] reads a [`Json.Number`] as the double it is nearest, as
---- it reads any number, inside tables the core compares and outside them.
+--- [`Json.diff`] compares a [`Json.Number`] by its value, inside tables the core compares and outside them, and with a
+--- float as doubles.
 local function test_diff_reads_a_json_number_as_a_number()
   local text = "123456789012345678901234567890"
   local big, again = assert(Json.number(text)), assert(Json.number(text))
   assert(#Json.diff(big, again) == 0 and #Json.diff(big, 1.2345678901234568e29) == 0)
   assert(#Json.diff({ n = big, a = Json.array({ big, 1 }) }, { n = again, a = Json.array({ again, 1.0 }) }) == 0)
+  local next_one = assert(Json.number("123456789012345678901234567891"))
+  assert(#Json.diff(big, next_one) == 1 and #Json.diff({ n = big }, { n = next_one }) == 1, "the last digit counts")
+  assert(#Json.diff(big, assert(Json.number("1234567890123456789012345678.90e2"))) == 0, "one value, spelled two ways")
   local found = Json.diff({ n = big, s = "x" }, { n = assert(Json.number("1e400")), s = "x" })
   assert(#found == 1 and found[1].path == "/n" and found[1].want == big, "a different number differs")
   local kinds = Json.diff(Json.array({ big }), Json.array({ text }))
@@ -1572,14 +1575,52 @@ local function test_diff_compares_arrays_by_position_and_notes_a_longer_one()
   assert(nth(differences, 1).want == 2 and nth(differences, 1).got == nil)
 end
 
-local function test_diff_compares_numbers_as_canonical_does()
+local function test_diff_compares_numbers_by_value()
   assert(#Json.diff({ n = 1 }, { n = 1.0 }) == 0)
   assert(#Json.diff(value_of("[1, 0.5]"), value_of("[1e0, 5e-1]")) == 0)
   assert(#Json.diff(0.0, -0.0) == 0)
   assert(#Json.diff(1, 2) == 1 and #Json.diff(1, 1.5) == 1)
-  -- 2^53 + 1 and 2^53 are the same double, as canonical writes them alike.
+  -- 2^53 + 1 and 2^53 are the same double, as canonical writes them alike, but two integers.
   assert(assert(Json.canonical("[9007199254740993]")) == assert(Json.canonical("[9007199254740992]")))
-  assert(#Json.diff(9007199254740993, 9007199254740992) == 0)
+  assert(#Json.diff(9007199254740993, 9007199254740992) == 1)
+  assert(#Json.diff({ 9007199254740993 }, { 9007199254740992 }) == 1)
+  assert(#Json.diff(0 / 0, 0 / 0) == 0 and #Json.diff(0 / 0, 1.0) == 1)
+end
+
+--- The number `text` spells, a [`Json.Number`] whatever its size.
+local function spelled(text: string): Json.Number
+  return (assert(Json.number(text)))
+end
+
+local function test_compare_numbers_is_exact()
+  -- Each above the one before.
+  local ascending: {string} = { "-1e999999999999999999999", "-18446744073709551617", "-18446744073709551616.5",
+    "-18446744073709551616", "-1", "-0.1", "-1e-400", "0", "1e-999999999999999999999", "1e-999999999999999999", "1e-401", "0.09", "0.1", "0.10000000000000000001",
+    "1", "10", "9223372036854775808", "18446744073709551616", "18446744073709551617", "1e400", "1.5e400",
+    "1e999999999999999999", "1e999999999999999999999" }
+  for i, a in ipairs(ascending) do
+    for j, b in ipairs(ascending) do
+      local want = if i < j then -1 elseif i > j then 1 else 0 end
+      assert(Json.compare_numbers(spelled(a), spelled(b)) == want, a .. " against " .. b)
+    end
+  end
+  for _, pair in ipairs({ { "0", "-0.00e5" }, { "1e3", "1000" }, { "0.0012", "12e-4" }, { "10.50", "1.05E+1" },
+      { "100", "1e2" }, { "0.0001e4", "1" } }) do
+    assert(Json.compare_numbers(spelled(pair[1]!), spelled(pair[2]!)) == 0, pair[1])
+  end
+  -- An exponent of 19 digits or more is read as 10^18, on each side of what 63 and 64 bits hold.
+  for _, exponent in ipairs({ "1000000000000000000", "9223372036854775807", "9223372036854775808",
+      "9999999999999999999", "18446744073709551616", "99999999999999999999" }) do
+    assert(Json.compare_numbers(spelled("1e" .. exponent), spelled("1e5")) == 1, exponent)
+    assert(Json.compare_numbers(spelled("-1e" .. exponent), spelled("1")) == -1, exponent)
+    assert(Json.compare_numbers(spelled("1e-" .. exponent), spelled("1e-5")) == -1, exponent)
+    assert(Json.compare_numbers(spelled("1e-" .. exponent), spelled("0")) == 1, exponent)
+    assert(Json.compare_numbers(spelled("1e" .. exponent), spelled("1e1000000000000000000")) == 0, exponent)
+  end
+  assert(Json.compare_numbers(math.mininteger, spelled("-9223372036854775808")) == 0)
+  assert(Json.compare_numbers(math.maxinteger, spelled("9223372036854775808")) == -1)
+  assert(Json.compare_numbers(2.0 ^ 64, spelled("18446744073709551617")) == 0, "a float is compared as doubles are")
+  assert(Json.compare_numbers(1, 1.5) == -1 and Json.compare_numbers(0 / 0, 1) == nil)
 end
 
 local function test_diff_raises_rather_than_loop_on_a_table_that_contains_itself()

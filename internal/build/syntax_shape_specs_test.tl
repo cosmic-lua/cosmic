@@ -104,12 +104,12 @@ local function test_each_field_kind_is_read_through_its_own_check()
   has(source, why, "Shape.build.map(sh_s1, Shape.build.list(sh_s1, Shape.number))")
   has(source, why, "Shape.Spec<Inner>")
   has(source, why, "Shape.Spec<Level>")
-  has(source, why, 'if sh_v == "debug" then return "debug", "" end if sh_v == "warn" then return "warn", "" end')
-  has(source, why, 'Shape.build.not_one_of(sh_p, sh_v, "debug", "warn")')
+  has(source, why, 'if sh_v == "debug" then return true, "debug" end if sh_v == "warn" then return true, "warn" end')
+  has(source, why, 'Shape.build.not_one_of(sh_v, "debug", "warn")')
   -- the record is built field by field, and the node describes its fields in byte order
-  has(source, why, 'return { ["a"] = sh_v')
+  has(source, why, '= { ["a"] = sh_v')
   has(source, why, '{ kind = "record", optional = false, fields = {')
-  has(source, why, 'Shape.build.object(sh_value, sh_path, { "a", "b", "i", "inner", "level", "list", "map", "maybe", "n", "o", "omitted", "s" }, sh_s1)')
+  has(source, why, 'Shape.build.object(sh_value, { "a", "b", "i", "inner", "level", "list", "map", "maybe", "n", "o", "omitted", "s" }, sh_s1)')
   has(source, why, '{ kind = "one_of", optional = false, values = { "debug", "warn" } }')
 end
 
@@ -355,8 +355,8 @@ end
 local function test_an_enum_value_with_an_escape_is_read_as_the_value_it_spells()
   local source, why = of_record('local enum Level "a\\nb" "c" end\nlocal record R\n  level: Level\nend')
   has(source, why, [[if sh_v == "a\
-b" then return "a\
-b", "" end if sh_v == "c" then return "c", "" end]])
+b" then return true, "a\
+b" end if sh_v == "c" then return true, "c" end]])
 end
 
 local function test_a_call_over_several_lines_is_resolved()
