@@ -1777,13 +1777,7 @@ local function names_beneath(root: string, mount: Mount?, points: {string:boolea
     local open = (errno ~= sys.EACCES and errno ~= sys.EPERM) or enters or (st ~= nil and st.uid == sys.geteuid())
     out.unread[#out.unread + 1] = { path = dir, on = on, open = open }
   end
-  local function seen(path: string)
-    local st, _, errno = sys.lstat(path)
-    if st == nil then
-      unread(Fs.dirname(path), errno)
-      return
-    end
-    if st.kind == "dir" or st.kind == "link" or st.nlink <= 1 then return end
+  local function seen(path: string, file: sys.LinkedName)
     local place = path
     if mount ~= nil then
       place = joined(mount.root, tail_of(path, mount.point))
@@ -1791,31 +1785,33 @@ local function names_beneath(root: string, mount: Mount?, points: {string:boolea
       -- macOS shows its data volume's directories at / too.
       place = place:sub(21)
     end
-    local on = if mount ~= nil then mount.dev else tostring(st.dev) end
-    local key = tostring(st.dev) .. ":" .. tostring(st.ino)
-    out.names[#out.names + 1] = { path = path, key = key, nlink = st.nlink, on = on, place = on .. " " .. place }
+    local on = if mount ~= nil then mount.dev else tostring(file.dev) end
+    local key = tostring(file.dev) .. ":" .. tostring(file.ino)
+    out.names[#out.names + 1] = { path = path, key = key, nlink = file.nlink, on = on, place = on .. " " .. place }
   end
   local pending: mut {string} = { root }
   while #pending > 0 do
     local dir = assert(table.remove(pending), "pending is not empty inside the loop")
-    local entries, _, errno = sys.readdir(dir)
-    if entries == nil then
-      if errno == sys.ENOTDIR and dir == root then
-        seen(dir)
-      else
-        unread(dir, errno)
+    local found, _, errno = sys.linked_names(dir)
+    if found ~= nil then
+      for _, name in ipairs(found.dirs) do
+        local path = joined(dir, "/" .. name)
+        if points[path] == nil and capped[path] == nil then pending[#pending + 1] = path end
+      end
+      for _, file in ipairs(found.files) do
+        local path = joined(dir, "/" .. file.name)
+        if points[path] == nil and capped[path] == nil then seen(path, file) end
+      end
+      if found.untold ~= 0 then unread(dir, found.untold) end
+    elseif errno == sys.ENOTDIR and dir == root then
+      local st, _, file_errno = sys.lstat(dir)
+      if st == nil then
+        unread(Fs.dirname(dir), file_errno)
+      elseif st.kind ~= "dir" and st.kind ~= "link" and st.nlink > 1 then
+        seen(dir, { name = Fs.basename(dir), dev = st.dev, ino = st.ino, nlink = st.nlink })
       end
     else
-      for name, kind in pairs(entries) do
-        local path = joined(dir, "/" .. name)
-        if points[path] == nil and capped[path] == nil then
-          if kind == "dir" then
-            pending[#pending + 1] = path
-          elseif kind ~= "link" then
-            seen(path)
-          end
-        end
-      end
+      unread(dir, errno)
     end
   end
   return out

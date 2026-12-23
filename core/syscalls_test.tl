@@ -583,6 +583,45 @@ local function test_readdir_refuses_a_missing_path_and_a_file(tmp: string)
   end
 end
 
+--- The directories of a directory, and its files of more than one name, whatever they are; no link, and no file of one
+--- name.
+local function test_linked_names_lists_directories_and_files_of_more_names(tmp: string)
+  local d = linked_directory(tmp, false)
+  assert(sys.link(d .. "/fifo", d .. "/.fifo-too"))
+  assert(sys.link(d .. "/file", tmp .. "/file-too"))
+  local found = assert(sys.linked_names(d))
+  assert(table.concat(found.dirs, " ") == "sub" and found.untold == 0, table.concat(found.dirs, " "))
+  local names: mut {string} = {}
+  for _, file in ipairs(found.files) do
+    names[#names + 1] = file.name
+    local st = assert(sys.lstat(d .. "/" .. file.name))
+    assert(file.dev == st.dev and file.ino == st.ino and file.nlink == 2, file.name)
+  end
+  table.sort(names)
+  assert(table.concat(names, " ") == ".fifo-too fifo file", table.concat(names, " "))
+end
+
+local function test_linked_names_refuses_a_missing_path_and_a_file(tmp: string)
+  local got, got_why, got_errno = sys.linked_names(tmp .. "/missing")
+  failed_with(sys.ENOENT, got, got_why, got_errno)
+  local _, _ = sys.close(create(tmp .. "/a"))
+  got, got_why, got_errno = sys.linked_names(tmp .. "/a")
+  failed_with(sys.ENOTDIR, got, got_why, got_errno)
+end
+
+--- A directory that may be read but not searched tells its directories alone, and that it could not tell more.
+local function test_linked_names_tells_of_a_directory_it_cannot_search(tmp: string)
+  if sys.geteuid() == 0 then Test.skip("root searches every directory") end
+  assert(sys.mkdir(tmp .. "/d"))
+  assert(sys.mkdir(tmp .. "/d/sub"))
+  local _, _ = sys.close(create(tmp .. "/d/a"))
+  assert(sys.chmod(tmp .. "/d", 256))
+  local found, why = sys.linked_names(tmp .. "/d")
+  assert(sys.chmod(tmp .. "/d", 448))
+  assert(found ~= nil, why)
+  assert(found.untold == sys.EACCES and #found.files == 0 and found.dirs[1] == "sub", tostring(found.untold))
+end
+
 local function test_chdir_and_getcwd(tmp: string)
   local before = assert(sys.getcwd())
   local resolved = assert(sys.realpath(tmp))
