@@ -173,6 +173,11 @@ local function test_head_json_prints_an_object()
   assert(object.headers["x-one"] == "1", ran.out)
 end
 
+local function test_head_json_of_a_header_that_is_not_utf8_exits_5()
+  local ran = run({ "head", "--json", url }, { reply("200 OK", "X-Name: caf\xe9\r\n") })
+  assert(ran.code == 5 and ran.out == "" and ran.err:find("cannot be written as JSON", 1, true) ~= nil, ran.err)
+end
+
 local function test_head_prints_then_fails_on_a_bad_status()
   local ran = run({ "head", url }, { reply("404 Not Found", "X-One: 1\r\n") })
   assert(ran.code == 1, tostring(ran.code))

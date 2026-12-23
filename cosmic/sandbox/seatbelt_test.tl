@@ -474,6 +474,9 @@ local function test_a_grant_through_a_link_planted_in_a_grant_is_refused(tmp: st
   assert(sys.symlink("inside", proj .. "/within"))
   assert(sys.symlink("../secret", proj .. "/up"))
   assert(sys.symlink(proj, tmp .. "/above"))
+  -- To a directory above the link: a grant of it holds the link too.
+  assert(sys.symlink(tmp, proj .. "/over"))
+  assert(sys.symlink("..", proj .. "/over2"))
   local function resolved(policy: Sandbox.Policy, base?: string): string
     local options, why = Seatbelt.resolve(policy, base)
     if options ~= nil then return "" end
@@ -492,6 +495,11 @@ local function test_a_grant_through_a_link_planted_in_a_grant_is_refused(tmp: st
       grants({ path = tmp .. "/above", letters = "rw" }, { path = tmp .. "/above/tools", letters = "r" }),
       grants({ path = proj, letters = "r" }, { path = proj .. "/tools", letters = "r" }),
       grants({ path = proj, letters = "rw" }, { at_most = proj .. "/tools", letters = "r" }),
+      grants({ path = proj, letters = "rwc" }, { path = proj .. "/over", letters = "rwc" }),
+      grants({ path = proj, letters = "r" }, { path = proj .. "/over", letters = "r" }),
+      grants({ path = proj, letters = "r" }, { path = proj .. "/over", letters = "rwc" }),
+      grants({ path = proj, letters = "rwc" }, { path = proj .. "/over", letters = "rwc" },
+          { path = proj .. "/over2", letters = "rwc" }),
   }) do
     local why = resolved(policy)
     assert(refused(why), why)

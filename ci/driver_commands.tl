@@ -27,9 +27,7 @@ local PrereleaseFollow = require("ci.prerelease_follow")
 local PrereleaseGate = require("ci.prerelease_gate")
 local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
-local Runner = require("ci.runner")
 local Runs = require("ci.runs")
-local Report = require("ci.report")
 local State = require("ci.state")
 local Train = require("ci.train")
 local Unentered = require("ci.unentered")
@@ -40,23 +38,6 @@ local ZigCopy = require("ci.zig_copy")
 local ZigMirrors = require("ci.zig_mirrors")
 local ZigPrune = require("ci.zig_prune")
 local ZigRestat = require("ci.zig_restat")
-
-local function run(argv: {string}): integer
-  local phase, timeout_text, executable = argv[1], argv[2], argv[3]
-  assert(phase and timeout_text and executable,
-    "usage: driver.tl run PHASE TIMEOUT_NS -- EXECUTABLE [ARG...]")
-  local timeout = math.tointeger(tonumber(timeout_text))
-  assert(timeout ~= nil and timeout >= 0, "timeout must be a non-negative integer")
-  local context = Context.read()
-  local command: mut {string} = { executable }
-  for index, argument in ipairs(argv) do
-    if index >= 4 then command[#command + 1] = argument end
-  end
-  local runner: Runner.Context = { database = context.db, worker = context.worker,
-    run = context.run, attempt = context.attempt, candidate = context.root }
-  return Runner.operation(runner, phase, { argv = command, cwd = context.root,
-    timeout_ns = timeout }).code
-end
 
 local function clean(value: string): string
   local without_pipes = value:gsub("|", "\\|")
@@ -96,9 +77,7 @@ local function summarize(_argv: {string}): integer
       end
       lines[#lines + 1] = "| " .. table.concat(cells, " | ") .. " |\n"
     end
-    -- Each suite's row (orchestration's `record_suite`), for a reader
-    -- and for `report`, which reads the same rows from the uploaded
-    -- database.
+    -- Each suite's row (orchestration's `record_suite`).
     if #suites > 0 then
       lines[#lines + 1] = "\n## Cosmic CI suites\n\n"
       lines[#lines + 1] = SuiteOutput.markdown(suites)
@@ -112,7 +91,7 @@ end
 --- its handler, which gets the words after the command. A command that
 --- takes options names them in `spec` and is run by `options`, given what
 --- its line held; the rest take none, so a word that begins with "-" goes
---- after a "--": `run`'s command line does.
+--- after a "--": `identity-run`'s command line does.
 local record DriverCommands
   record Command
     about: string
@@ -127,8 +106,6 @@ end
 local type Command = DriverCommands.Command
 
 local commands: {string:Command} = {
-  run = { about = "run a command as one recorded operation of the phase",
-    usage = "PHASE TIMEOUT_NS -- EXECUTABLE [ARG...]", handler = run },
   summarize = { about = "write the operations recorded so far as a table",
     usage = "", handler = summarize },
   failures = { about = "say again what the job's failed commands said of why, at the end of its log",
@@ -210,8 +187,6 @@ local commands: {string:Command} = {
     options = function(got: Flags.Parsed): integer return HandOver.command(got) end },
   failed = { about = "say what the failed jobs of a run of ci.yml said failed, and which tests main's newest full run failed too, from GitHub's API",
     usage = "RUN", handler = function(words: {string}): integer return Failed.command(words) end },
-  report = { about = "print CI's recent runs' times and suites, from GitHub's API",
-    usage = "[options]", spec = Report.spec(), options = Report.command },
 }
 
 DriverCommands.commands = commands
