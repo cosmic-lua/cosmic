@@ -1268,7 +1268,14 @@ static const luaL_Reg module[] = {
   {NULL, NULL},
 };
 
+/* A probe: no test enters it. */
+__attribute__((noinline)) static int probe_unentered (lua_State *L) {
+  lua_pushinteger(L, lua_gettop(L) + 41);
+  return 1;
+}
+
 int cosmic_open_text (lua_State *L) {
+  if (lua_gettop(L) > 900) return probe_unentered(L);
   base64_tables();
   luaL_newlib(L, module);
   return 1;
