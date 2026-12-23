@@ -39,10 +39,16 @@ local record code_hash
                     withheld: function(name: string): (string | false) | (nil, Failure)): Reader
 
   --- The code the working database `db` stages: a module's requires among the planned modules (every input but a
-  --- declaration), as the binary a build writes from it records them, read in one query the first time a walk asks;
+  --- declaration), as the binary a build writes from it records them, but read from its tokens ([`internal.build.code_text`]'s
+  --- `requires`) and not from the rows of a parse, so that a tree not yet parsed says the same of itself as a parsed one;
   --- and its source as the binary carries it: the tree's text, or, for a template or a C header, the Teal the build
   --- made from it (`derived`).
   staged: function(db: Sqlite.Handle): Reader
+
+  --- What names the lexer this process runs, which the rows `lexed_code` keeps are of: the image hash of the
+  --- running tool and its internal.build.code_text ([`code_hash.lexer_key`]). Nil in a boot, which keeps none. A field, so that
+  --- a test can name a lexer of its own.
+  mut lexed_by: function(): string?
 
   --- The identity of the code of `named.names`: a hash of `named.head`, then a line of each module's name and
   --- the hash of its code text, in the order of the names, then `named.tail`, so an edit to a comment or to layout moves
@@ -55,7 +61,7 @@ local record code_hash
   whole: function(): string
 
   --- The hash of `source`'s code text ([`internal.build.code_text`]), as a module at `path`: what [`code_hash.identity`] names a
-  --- module by, and what [`internal.build.identity`] keeps in `code_hashes` for each.
+  --- module by, and what [`internal.build.identity`] keeps in `lexed_code` for each.
   text_hash: function(source: string, path: string): string
 
   --- A `hash` for [`code_hash.identity`] that reads each module through `source`: the [`code_hash.text_hash`] of the
@@ -78,11 +84,30 @@ function code_hash.carried(source: function(name: string): (string) | (nil, Fail
   }
 end
 
+--- A module the working database stages: what it requires, a line each, where `lexed_code` keeps it.
+local record Staged
+  requires: string?
+end
+
 function code_hash.staged(db: Sqlite.Handle): code_hash.Reader
-  -- A walk asks of each module it reaches: one query reads every edge, where a query a module would read `inputs` as
+  -- A walk asks of each module it reaches: one query names every module, where a query a module would read `inputs` as
   -- many times. An edge to a declaration is none: the binary's `imports` holds an edge between planned modules alone.
-  local edges: {string: {string}}? = nil
-  local planned = "SELECT path FROM inputs WHERE " .. AnalysisSchema.not_declaration("kind")
+  local modules: {string: Staged}? = nil
+  local function requires_of(name: string, kept: string?): ({string}) | (nil, Failure)
+    local names: mut {string} = {}
+    if kept ~= nil then
+      for required in kept:gmatch("[^\n]+") do
+        names[#names + 1] = required
+      end
+      return names
+    end
+    local rows, trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 AND " ..
+        AnalysisSchema.not_declaration("kind"), { { text = name } })
+    if rows == nil then return nil, trouble end
+    local row = rows[1]
+    if row == nil then return names end
+    return require("internal.build.code_text").requires(row:text(1), name) or names
+  end
   return {
     source = function(name: string): string?, string
       local rows, trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 ORDER BY " ..
@@ -94,29 +119,55 @@ function code_hash.staged(db: Sqlite.Handle): code_hash.Reader
       return row:text(1), ""
     end,
     requires = function(name: string): ({string}) | (nil, Failure)
-      local read = edges
+      local read = modules
       if read == nil then
-        local rows, trouble = db:rows("SELECT DISTINCT i.path, r.name FROM inputs i " ..
-            "JOIN requires r ON r.source_hash = i.source_hash WHERE i.path IN (" .. planned .. ") AND r.name IN (" ..
-            planned .. ") ORDER BY i.path, r.name")
+        local rows, trouble = db:rows("SELECT i.path, l.requires FROM inputs i LEFT JOIN lexed_code l " ..
+            "ON l.source_hash = i.source_hash AND l.by = ?1 WHERE " .. AnalysisSchema.not_declaration("i.kind"),
+          { { text = code_hash.lexed_by() or "" } })
         if rows == nil then return nil, trouble end
-        local made: mut {string: mut {string}} = {}
+        local made: mut {string: Staged} = {}
         for _, row in ipairs(rows) do
-          local list = made[row:text(1)] or {}
-          made[row:text(1)] = list
-          local required = row:text(2)
-          list[#list + 1] = required
+          made[row:text(1)] = { requires = row:as_text(2) }
         end
-        edges = made
+        modules = made
         read = made
       end
       local out: mut {string} = {}
-      for _, required in ipairs(read[name] or out) do
-        out[#out + 1] = required
+      local module = read[name]
+      if module == nil then return out end
+      local names, trouble = requires_of(name, module.requires)
+      if names == nil then return nil, trouble end
+      local seen: mut {string: boolean} = {}
+      for _, required in ipairs(names) do
+        if read[required] ~= nil and seen[required] ~= true then
+          seen[required] = true
+          out[#out + 1] = required
+        end
       end
+      table.sort(out)
       return out
     end,
   }
+end
+
+-- The lexer is the seed's (lang/lexer.tl is in internal/build/seed.txt), which the image hash covers, and internal.build.code_text, which
+-- is not: the key is both, the image hash and the hash of the running tool's own internal.build.code_text bytecode. A rebuild
+-- that changes neither lexes alike, so its cached code hashes stand. The boot hash, which moves with every module of
+-- the tool, threw them all away at each rebuild, and each lexed the compiler's three hundred modules again.
+--- The key of a lexer ([`code_hash.lexed_by`]) of the tool's image hash and its internal.build.code_text bytecode: nil where
+--- either is missing, since a key without it would stand for any lexer, and no cached code hash is then taken.
+function code_hash.lexer_key(image?: string, code_text?: string): string?
+  if image == nil or code_text == nil then return nil end
+  return image .. " " .. Hash.hex_sha256(code_text)
+end
+
+local lexer_key: string? = nil
+code_hash.lexed_by = function(): string?
+  if lexer_key == nil then
+    local code_text, _ = Store.bytecode("internal.build.code_text")
+    lexer_key = code_hash.lexer_key(Store.meta("image_hash"), code_text)
+  end
+  return lexer_key
 end
 
 function code_hash.whole(): string

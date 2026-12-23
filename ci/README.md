@@ -373,7 +373,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   `doc/contributing.md`). A **manual run** (`workflow_dispatch`) of a
   branch runs what main's daily run does but macOS, unless it asks for
   it (`-f macos=true`), and runs the checked and narrowing suites whole, in
-  four shares each. Its gate is named `gate`, not `ci`: nothing checks the
+  six and four shares. Its gate is named `gate`, not `ci`: nothing checks the
   caches its ref holds, so it lets no commit onto main.
 - **a pull request** runs four jobs at once, and a gate named `gate`. `linux-x86_64-1of2` and
   `linux-x86_64-2of2` each boot the tree and run half of its native suite (`cosmic test --shard`), ci/'s tests among
@@ -395,7 +395,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   GitHub's API for an answer through the driver where the driver's pin moves
   (`driver.tl github-reach`), and runs the test modules that require the
   checked core and load a module the pull request changed, on the core that
-  assemble built (`changed-core`): all of them where it changed what the core
+  its boot built (`changed-core`): all of them where it changed what the core
   is built from, or the paths changed are not known. A draft runs the same check, and marking it ready runs
   nothing. The native
   suite stands on main's verdicts ([`ci/orchestration.tl`]'s
@@ -434,7 +434,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   `jobs` job reads that line and what the train changed
   ([`ci/train_suites.tl`]). A train that changes
   what the core is built from, or whose line ends in ` wide`, runs the whole checked suite, in
-  four shares at once (`linux-x86_64-checked-1` to `-4`). A share
+  six shares at once (`linux-x86_64-checked-1` to `-6`). A share
   cannot check the C functions alone: it writes the ones its tests did
   not enter (`COSMIC_TEST_UNENTERED`), and where a run holds every share the
   gate fails for one no share entered ([`ci/unentered.tl`], `unentered-join`),
@@ -443,7 +443,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   changes the core. The native suite does not
   stand in for it: the checked core has some 170 functions that the
   release build inlines or leaves out. A train whose commits name no share
-  runs both suites whole, in four shares each, as a branch's manual run does. A train takes as long as its longest job. Main moves
+  runs both suites whole, in six and four shares, as a branch's manual run does. A train takes as long as its longest job. Main moves
   only to a train's commit, so its check of what changed holds main's whole
   tree. A test that fails stops no other (no `--bail`): the changes of a
   train are several, and one run of a suite names each to leave out.

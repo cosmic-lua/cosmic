@@ -1,0 +1,182 @@
+--- Raster images: [`Image.info`] reads the format and the size out of a
+--- PNG's, JPEG's, GIF's or WebP's header, and [`Image.decode`] gives the
+--- pixels of a PNG or a JPEG.
+---
+---     local bytes = assert(Fs.read("photo.jpg"))
+---     local info = assert(Image.info(bytes))
+---     print(info.format, info.width, info.height)  -- jpeg  1920  1080
+---     local photo = assert(Image.decode(bytes))
+---     print(#photo.rgba == photo.width * photo.height * 4)  -- true
+---
+--- The bytes may come from anyone. The decoders are Wuffs', whose compiler
+--- proves that no index leaves its bounds, and the size a header names is
+--- held to a limit before memory is taken for it.
+---
+--- A decoded image is the picture as stored. Colour profiles, gamma, and
+--- the orientation a camera writes beside its photo (EXIF) are not applied.
+--- Of an animated PNG, the first frame is given, with nothing around it
+--- where it is smaller than the whole.
+
+local Failure = require("cosmic.failure")
+
+local raw = require("internal.cosmic.image")
+
+local refuse <const> = Failure.refuser("image")
+
+local record Image
+  --- The formats [`Image.info`] knows. [`Image.decode`] reads the first
+  --- two.
+  enum Format
+    "png"
+    "jpeg"
+    "gif"
+    "webp"
+  end
+
+  --- What an image's header says.
+  record Info
+    --- What its first bytes say it is.
+    format: Image.Format
+    --- In pixels, as stored. For a GIF, those of its whole canvas.
+    width: integer
+    --- As the width.
+    height: integer
+  end
+
+  --- An image as pixels.
+  record Pixels
+    --- The pixels of a row.
+    width: integer
+    --- The rows.
+    height: integer
+    --- Four bytes a pixel (red, green, blue and alpha, 0 to 255 each,
+    --- the colours not multiplied by the alpha), row by row from the top,
+    --- each from the left: the pixel at column x and row y, from 0,
+    --- begins at byte `(y * width + x) * 4 + 1`. An image with no
+    --- transparency has 255 for every alpha.
+    rgba: string
+  end
+
+  --- How [`Image.decode`] reads.
+  record DecodeOptions
+    --- The most pixels, width times height, an image may have: 67108864
+    --- (2^26) by default. A larger one fails before any memory is taken
+    --- for it. While it is read, a PNG takes 4 to 12 bytes a pixel (8
+    --- for 8-bit RGBA) and a progressive JPEG up to 16: 1 GiB at the
+    --- default. Not positive raises.
+    max_pixels?: integer
+  end
+end
+
+local MAX_PIXELS <const> = 1 << 26
+
+local PNG_MAGIC <const> = "\137PNG\r\n\26\n"
+
+--- The format `bytes` begin as, or nil.
+local function format_of(bytes: string): Image.Format?
+  if bytes:sub(1, 8) == PNG_MAGIC then return "png" end
+  if bytes:sub(1, 3) == "\255\216\255" then return "jpeg" end
+  local six = bytes:sub(1, 6)
+  if six == "GIF87a" or six == "GIF89a" then return "gif" end
+  if bytes:sub(1, 4) == "RIFF" and bytes:sub(9, 12) == "WEBP" then return "webp" end
+  return nil
+end
+
+--- The size in a JPEG's first frame header, found by walking its segments.
+--- Nil where there is none before the image's data or the end. As the
+--- decoder does, it passes over stray bytes between two segments.
+local function jpeg_size(bytes: string): integer?, integer?
+  local at = 3
+  while true do
+    -- A marker is a byte after one or more 255s, and no 0.
+    local _, last = bytes:find("\255+", at)
+    if last == nil then return nil, nil end
+    local marker = bytes:byte(last + 1)
+    if marker == nil then return nil, nil end
+    at = last + 2
+    -- SOF0 to SOF15, but for the three among them that are no frame: DHT,
+    -- JPG and DAC. The length and the precision come before the size.
+    if marker >= 0xc0 and marker <= 0xcf and marker ~= 0xc4 and marker ~= 0xc8 and marker ~= 0xcc then
+      if at + 6 > #bytes then return nil, nil end
+      local height, width = string.unpack(">I2I2", bytes, at + 3)
+      return width, height
+    end
+    -- The image's data or its end.
+    if marker == 0xd9 or marker == 0xda then return nil, nil end
+    -- Neither a 0 nor a restart marker has a length.
+    if marker ~= 0 and (marker < 0xd0 or marker > 0xd7) then
+      if at + 1 > #bytes then return nil, nil end
+      at = at + math.max(2, (string.unpack(">I2", bytes, at)))
+    end
+  end
+end
+
+--- The size in a WebP's first chunk, which one of its three kinds holds.
+local function webp_size(bytes: string): integer?, integer?
+  local kind = bytes:sub(13, 16)
+  if kind == "VP8X" and #bytes >= 30 then
+    local width, height = string.unpack("<I3I3", bytes, 25)
+    return width + 1, height + 1
+  end
+  if kind == "VP8L" and #bytes >= 25 and bytes:byte(21) == 0x2f then
+    local bits = string.unpack("<I4", bytes, 22)
+    return (bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1
+  end
+  if kind == "VP8 " and #bytes >= 30 and bytes:sub(24, 26) == "\157\1\42" then
+    local width, height = string.unpack("<I2I2", bytes, 27)
+    return width & 0x3fff, height & 0x3fff
+  end
+  return nil, nil
+end
+
+--- The format and the size that the header of the image in `bytes` names.
+--- Only the header is read, so the first part of a file is enough: 30
+--- bytes, but for a JPEG, whose size comes after its metadata. Nil and a
+--- Failure for bytes that begin as none of [`Image.Format`]'s, or that end
+--- or make no sense before the size.
+function Image.info(bytes: string): (Image.Info) | (nil, Failure)
+  local format = format_of(bytes)
+  if format == nil then return refuse("not a PNG, JPEG, GIF or WebP image") end
+  local width, height: integer?, integer?
+  if format == "png" then
+    if #bytes >= 24 and bytes:sub(13, 16) == "IHDR" then
+      width, height = string.unpack(">I4I4", bytes, 17)
+    end
+  elseif format == "jpeg" then
+    width, height = jpeg_size(bytes)
+  elseif format == "gif" then
+    if #bytes >= 10 then width, height = string.unpack("<I2I2", bytes, 7) end
+  else
+    width, height = webp_size(bytes)
+  end
+  if width == nil or height == nil or width == 0 or height == 0 then
+    return refuse("the " .. format .. " header is cut short or names no size")
+  end
+  return { format = format, width = width, height = height }
+end
+
+--- The pixels of the PNG or JPEG in `bytes`, whole: every depth, palette
+--- and interlacing of PNG, each sample brought to 8 bits, and baseline and
+--- progressive JPEG, in grey or colour. What it is comes from its first
+--- bytes, not from any name. Nil and a Failure for a GIF, a WebP or
+--- anything else, for an image that is corrupt or cut short, and for one
+--- of more than `opts.max_pixels` pixels. A PNG is not read past its
+--- last pixel, so one that lacks only its end marker decodes.
+---
+---     local icon = assert(Image.decode(bytes, { max_pixels = 1024 * 1024 }))
+---     local red, green, blue, alpha = icon.rgba:byte(1, 4)
+function Image.decode(bytes: string, opts?: Image.DecodeOptions): (Image.Pixels) | (nil, Failure)
+  local asked = if opts ~= nil then opts.max_pixels else nil end
+  local max_pixels = asked or MAX_PIXELS
+  if max_pixels <= 0 then error("image: max_pixels must be positive", 2) end
+  local format = format_of(bytes)
+  if format == nil then return refuse("not a PNG or JPEG image") end
+  if format ~= "png" and format ~= "jpeg" then
+    return refuse("cosmic reads the size of a " .. format .. " and not its pixels; it decodes png and jpeg")
+  end
+  local rgba, width, height = raw.decode(format, bytes, max_pixels)
+  if rgba == nil then return nil, width end
+  return { width = width, height = height, rgba = rgba }
+end
+
+return Image

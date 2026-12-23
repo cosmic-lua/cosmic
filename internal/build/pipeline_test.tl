@@ -470,7 +470,7 @@ local function test_a_private_module_of_a_package_may_answer_two_results()
 end
 
 --- A boot names the code that reads from the tree it stages, since the release that runs it carries another: the modules the
---- pipeline reaches, and no other, once the tree is parsed.
+--- pipeline reaches, and no other, before the tree is parsed as after it.
 local function test_the_code_that_reads_is_named_from_the_staged_tree(tmp: string)
   local root = tmp .. "/named"
   local function write(path: string, text: string)
@@ -483,10 +483,9 @@ local function test_the_code_that_reads_is_named_from_the_staged_tree(tmp: strin
   write("internal/build/other.tl", "return 2\n")
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
-  local unparsed, why = code_identity.coded_of("tool", handle.db)
-  assert(unparsed == nil and why:find("is not parsed yet", 1, true) ~= nil, tostring(why))
-  assert(importer.derive(handle))
   local first = assert(code_identity.coded_of("tool", handle.db))
+  assert(importer.derive(handle))
+  assert(code_identity.coded_of("tool", handle.db) == first, "a parse moved the identity")
   assert(#first == 64 and code_identity.coded_of("another tool", handle.db) ~= first, "the tool is no part of the identity")
   local function again(path: string, text: string): string
     write(path, text)
@@ -502,6 +501,14 @@ local function test_the_code_that_reads_is_named_from_the_staged_tree(tmp: strin
   assert(reader ~= first, "an edit to a module the pipeline requires did not move the identity")
   assert(again("lang/check.tl", "return 4\n") ~= reader, "an edit to a module it reaches through another did not move the identity")
   assert(work.close(handle))
+  local bare = tmp .. "/bare"
+  assert(Fs.mkdirs(bare))
+  assert(Fs.write(bare .. "/a.tl", "return 1\n"))
+  local other = assert(work.open(bare))
+  assert(work.stage(other, { own = false }))
+  local none, why = code_identity.coded_of("tool", other.db)
+  assert(none == nil and why:find("holds no internal/build/pipeline.tl", 1, true) ~= nil, why)
+  assert(work.close(other))
 end
 
 --- A project's file of the fork's checker's name is a module of it like any other.

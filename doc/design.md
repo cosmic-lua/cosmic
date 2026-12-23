@@ -224,7 +224,8 @@ null-argument and `_FORTIFY_SOURCE` checks, which musl's lack. a
 `TODO:` above the checked core in `build.zig` for each says how a
 header the checked build force-includes would recover them.
 
-`bin/zig build sanitized` boots with that core and embeds it in the
+`bin/zig build sanitized` stages the tree as a boot does, on the host's
+release core. the checked core then assembles the tool that embeds it, the
 build directory's `sanitized/bin/cosmic`, beside the release cores a
 boot would carry: the host's alone, or every one under
 `-Dboot-cores=all`, which CI passes. the scheduled
@@ -266,9 +267,9 @@ native, per target:
   encryption, X25519, ML-KEM, big-integer arithmetic, and Ed25519,
   P-256 ECDSA, RSA and ML-DSA signatures.
 - sha1dc for SHA-1 with collision detection, as git names objects.
-- Wuffs to read deflate, zlib, xz and bzip2 and to hash CRC-32. its C
-  is generated from a language whose compiler proves that no index
-  leaves its bounds. it has no encoders, so miniz writes deflate, and
+- Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
+  CRC-32. its C is generated from a language whose compiler proves that
+  no index leaves its bounds. it has no encoders, so miniz writes deflate, and
   nothing writes xz or bzip2.
 - zstd both ways, yyjson for JSON, and expat for XML.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
@@ -1063,10 +1064,8 @@ does run runs in a process of its own.
 
   it parses only what no sibling has, too. a source's parse is shared
   under the analyzer that made it and the source's hash. a boot names
-  its analyzer by the very parse it has yet to make. so it takes an
-  analyzer's parses only where the `requires` rows that analyzer found
-  name it again over this tree ([`internal/build/importer.tl`]'s
-  `shared_analyzer`).
+  its analyzer from the tree's sources, before it parses one
+  ([`internal/build/importer.tl`]'s `tree_code`).
 
   the boot bridge's own compiles share the file too, in a table of
   their own ([`core/bridge.lua`]). they are the compiler's, and every
@@ -2024,7 +2023,7 @@ target. a name marked intended is no module yet.
   is [`internal/build/embed.tl`].
 - **second**: [`cosmic.http`], [`cosmic.net`], [`cosmic.dns`],
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`],
-  [`cosmic.codec`], [`cosmic.bigint`], [`cosmic.url`],
+  [`cosmic.codec`], [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
   [`cosmic.stream`] and [`cosmic.template`]. SSE is
   [`cosmic.web.sse`]. a UUID is [`Rand.uuid`]. a fetch is the `cosmic
@@ -2187,6 +2186,7 @@ with the status `proposed`.
 [`cosmic.html`]: ../cosmic/html.tl
 [`cosmic.http.h1`]: ../cosmic/http/h1.tl
 [`cosmic.http.server`]: ../cosmic/http/server.tl
+[`cosmic.image`]: ../cosmic/image.tl
 [`cosmic.json`]: ../cosmic/json.tl
 [`cosmic.log`]: ../cosmic/log.tl
 [`cosmic.net`]: ../cosmic/net.tl
