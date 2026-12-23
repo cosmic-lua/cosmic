@@ -3,6 +3,7 @@
 --- Appendix C blocks, blocks Go's encoder wrote for random header lists
 --- (table size changes among them), and Go's Huffman code of random
 --- strings; a Go program outside the tree wrote it.
+local type Bench = require("cosmic.bench")
 local Fs = require("cosmic.fs")
 local Hpack = require("cosmic.http.hpack")
 local Shape = require("cosmic.shape")
@@ -156,6 +157,56 @@ local function test_the_huffman_code_is_gos()
   end
 end
 
+--- The codes are canonical, as RFC 7541's Appendix B lists them: in order of length, then of byte, each is the last
+--- plus one, shifted left as the length grows, and EOS, 30 ones, is the one left over.
+local function test_each_bytes_code_is_the_next_one()
+  local lengths: mut {integer} = {}
+  local order: mut {integer} = {}
+  for b = 0, 255 do
+    -- Eight of a code of n bits are n bytes.
+    local length = #Hpack.huffman_encode(string.char(b):rep(8))
+    lengths[#lengths + 1] = length
+    order[#order + 1] = b
+  end
+  table.sort(order, function(a: integer, b: integer): boolean
+    local la, lb = lengths[a + 1]!, lengths[b + 1]!
+    if la ~= lb then return la < lb end
+    return a < b
+  end)
+  local code, length = -1, lengths[order[1]! + 1]!
+  for _, b in ipairs(order) do
+    local l = lengths[b + 1]!
+    code, length = (code + 1) << (l - length), l
+    local bits = 0
+    for i = 1, 4 do
+      bits = (bits << 8) | (Hpack.huffman_encode(string.char(b)):byte(i) or 0xff)
+    end
+    assert((bits >> (32 - l)) == code, "byte " .. tostring(b))
+  end
+  assert(((code + 1) << (30 - length)) == (1 << 30) - 1, "EOS is not the last code")
+end
+
+--- Each way a Huffman code is refused says which, and the shortest codes, which make the most text, decode whole.
+local function test_a_huffman_code_says_why_it_is_refused()
+  local cases: {string: string} = {
+    ["\xff\xff\xff\xfc"] = "hpack: a string holds EOS",
+    ["\xff\xff\xff\xff"] = "hpack: a string holds EOS",
+    ["\xff"] = "hpack: a string's padding is not the start of EOS",
+    ["\xff\xff\xff"] = "hpack: a string's padding is not the start of EOS",
+    ["\x00"] = "hpack: a string's padding is not the start of EOS",
+    ["\x1c"] = "hpack: a string's padding is not the start of EOS",
+  }
+  for data, message in pairs(cases) do
+    local text, why = Hpack.huffman_decode(data)
+    assert(text == nil, hex(data))
+    assert(why.message == message and why.code == Hpack.MALFORMED, hex(data) .. ": " .. why.message)
+  end
+  assert(Hpack.huffman_decode("") == "" and Hpack.huffman_encode("") == "")
+  local zeros = ("0"):rep(80000)
+  local coded = Hpack.huffman_encode(zeros)
+  assert(coded == ("\0"):rep(50000) and Hpack.huffman_decode(coded) == zeros)
+end
+
 --- What one encoder writes, one decoder reads, the two tables in step
 --- through evictions and size changes.
 local function test_an_encoder_and_a_decoder_stay_in_step()
@@ -279,5 +330,32 @@ local function test_eviction_does_not_copy_the_table()
   assert(#entries == kept and d:size() == kept * 38, ("%d entries, %d bytes"):format(#entries, d:size()))
   for i, e in ipairs(entries) do
     assert(e.name == "a" and e.value == ("%05d"):format(6001 - i), e.value)
+  end
+end
+
+--- The first header fields a browser sends on a connection, none in a table yet.
+local REQUEST <const>: {Hpack.Field} = {
+  { name = ":method", value = "GET" },
+  { name = ":scheme", value = "https" },
+  { name = ":authority", value = "www.example.com" },
+  { name = ":path", value = "/articles/2026/12/a-longer-title?page=2" },
+  { name = "accept", value = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+  { name = "accept-language", value = "en-US,en;q=0.5" },
+  { name = "accept-encoding", value = "gzip, deflate, br, zstd" },
+  { name = "user-agent", value = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0" },
+}
+
+local function bench_encode_first_request(b: Bench.B)
+  for _ = 1, b.n do
+    local _ = Hpack.encoder():encode(REQUEST)
+  end
+end
+
+local function bench_decode_first_request(b: Bench.B)
+  local block = Hpack.encoder():encode(REQUEST)
+  b.bytes = #block
+  b.reset()
+  for _ = 1, b.n do
+    local _ = assert(Hpack.decoder():decode(block))
   end
 end

@@ -1479,8 +1479,9 @@ end
 ------------------------------------------------------------------
 
 --- Git's offset varint (OFS_DELTA, index v4 prefixes): big-endian
---- base 128, each continuation adding one. The value and the position
---- after it.
+--- base 128, each continuation adding one. The value, held to 2^48 before
+--- each shift so that one of many bytes stays past any file's size, and
+--- the position after it.
 local function offset_varint(s: string, at: integer): integer, integer
   local c = s:byte(at) or 0
   local value = c & 0x7F
@@ -1488,7 +1489,7 @@ local function offset_varint(s: string, at: integer): integer, integer
   while (c & 0x80) ~= 0 do
     c = s:byte(at) or 0
     at = at + 1
-    value = ((value + 1) << 7) | (c & 0x7F)
+    value = ((math.min(value, 1 << 48) + 1) << 7) | (c & 0x7F)
   end
   return value, at
 end

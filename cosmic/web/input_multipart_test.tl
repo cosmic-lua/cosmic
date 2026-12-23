@@ -776,6 +776,8 @@ local function test_sweep_uploads_removes_old_spooled_files_alone(tmp: string)
   for _, path in ipairs({ old, half, outside, tmp .. "/keep.txt" }) do
     assert(Fs.set_mtime(path, hour_ago))
   end
+  -- A file dated past the last nanosecond an integer holds is no old one.
+  assert(Fs.set_mtime(fresh, 10413792000))
   assert(Input.sweep_uploads(tmp, Clock.seconds(600)) == 2)
   assert(not assert(Fs.status(old)).exists and not assert(Fs.status(half)).exists)
   assert(assert(Fs.status(link)).exists and assert(Fs.status(outside)).exists)

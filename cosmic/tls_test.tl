@@ -26,6 +26,26 @@ local function test_a_leaf_names_its_hosts_and_its_dates()
   assert(none == nil and tostring(why):find("^tls: the certificate: ") ~= nil, why)
 end
 
+--- A certificate that ends in 2300, past the last nanosecond an integer holds.
+local ENDS_IN_2300 <const> = [[
+-----BEGIN CERTIFICATE-----
+MIIBhDCCASugAwIBAgIUTBimOxGnDOM8DRl/Bv564LeGNzcwCgYIKoZIzj0EAwIw
+DDEKMAgGA1UEAwwBeDAgFw0yNjEyMjMyMDIzMzdaGA8yMzAwMTAwODIwMjMzN1ow
+DDEKMAgGA1UEAwwBeDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMSMhJKGxnZu
+f6pQDWFg7QASaJ1tnWB0b0BGqFhM3bqhRGiNumia3MCabB2hCK+j3D7ygBr9idOQ
+4V2swPXtPQejaTBnMB0GA1UdDgQWBBSchCC3x5NDzx/sbOunUDkLz04pezAfBgNV
+HSMEGDAWgBSchCC3x5NDzx/sbOunUDkLz04pezAPBgNVHRMBAf8EBTADAQH/MBQG
+A1UdEQQNMAuCCWxvY2FsaG9zdDAKBggqhkjOPQQDAgNHADBEAiATLxlVAG1hPI1m
++04xI/hVeRhUD7F6bpE6CWjdwKso6gIgANoH3WJMfwNTnrmwjpwsYkrHDCwGx8jE
+gvyECkDBPe0=
+-----END CERTIFICATE-----
+]]
+
+local function test_a_date_past_what_nanoseconds_hold_is_the_last_they_do()
+  local leaf = assert(Tls.leaf(ENDS_IN_2300))
+  assert(leaf.not_after_ns == 9223372036 * 1000000000, tostring(leaf.not_after_ns))
+end
+
 --- A certificate is read as the trust store reads one: one whose DER has bytes after it is refused, where
 --- AWS-LC's own PEM reading took it.
 local function test_a_certificate_with_bytes_after_it_is_refused()
