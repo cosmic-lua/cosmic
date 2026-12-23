@@ -210,8 +210,8 @@ local class Dir
   mut fd: integer
 
   --- The bytes of the file `name`, as [`Fs.read`] returns them; a name that is no file (a directory, a pipe, a
-  --- device) fails.
-  function read(self, name: string): (string) | (nil, Failure)
+  --- device) fails. With `limit`, it reads at most that many bytes.
+  function read(self, name: string, limit?: integer): (string) | (nil, Failure)
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
     -- Opened not to wait, so a pipe swapped in at the name is refused, not waited on: only a file is read.
@@ -223,7 +223,7 @@ local class Dir
       if st == nil then return nil, Failure.of_errno(st_errno, st_why, named) end
       return nil, Failure.new("no file (" .. st.kind .. "): a Dir reads files", named)
     end
-    local data, trouble = read_fd(fd, named)
+    local data, trouble = read_fd(fd, named, limit)
     local _, _ = sys.close(fd)
     if data == nil then return nil, trouble end
     return data
@@ -845,7 +845,7 @@ function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Fa
 end
 
 --- Makes `path` with an exclusive create and writes `data` to it, for a file
---- system with no hard link; the name is removed if the write fails.
+--- system with neither a move that never replaces nor a hard link; the name is removed if the write fails.
 local function exclusive_write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local fd, why, errno = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, mode or 420)
   if fd == nil then return nil, Failure.of_errno(errno, why, path) end
@@ -863,12 +863,12 @@ local function exclusive_write(path: string, data: string, mode?: integer): (tru
 end
 
 --- Writes `data` to a new file at `path` through a temporary neighbor and a
---- link, so a crash mid-write leaves no cut file at `path` and a name
+--- move that never replaces, so a crash mid-write leaves no cut file at `path` and a name
 --- there already, a link included, is never replaced or written through:
 --- the failure is EEXIST (`why.errno == sys.EEXIST`) and the temporary file
 --- is gone. The file gets `mode` (default 0644, less the umask). Nothing is
---- synced. Where a file system takes no hard link (EPERM, EOPNOTSUPP,
---- EXDEV), the file is made in place with an exclusive create instead, and
+--- synced. Where a file system has no such move and takes no hard link in its
+--- place (EPERM, EOPNOTSUPP, EXDEV), the file is made in place with an exclusive create instead, and
 --- removed again if its write fails. Returns true, or nil and a
 --- [`Failure`] that names `path` and the errno.
 function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil, Failure)
@@ -884,12 +884,9 @@ function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil
   elseif not closed then
     why, errno = close_why, close_errno
   else
-    local linked, link_why, link_errno = sys.link(temporary, path)
-    if linked then
-      local _, _ = sys.unlink(temporary)
-      return true
-    end
-    why, errno = link_why, link_errno
+    local moved, move_why, move_errno = sys.rename_new(temporary, path)
+    if moved then return true end
+    why, errno = move_why, move_errno
     if errno == sys.EPERM or errno == sys.EOPNOTSUPP or errno == sys.EXDEV then
       local _, _ = sys.unlink(temporary)
       return exclusive_write(path, data, mode)
