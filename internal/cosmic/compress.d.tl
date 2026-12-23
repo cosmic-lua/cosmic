@@ -44,8 +44,8 @@ local record compress
 
   -- Both raise on a format other than "raw", "zlib" or "gzip"; the
   -- deflater also on a level outside 0 to 10, on `window_bits` outside 9
-  -- to 15 (the default), and on fewer than 15 with a level under 2. No
-  -- match reaches further back than 2 ^ `window_bits` bytes.
+  -- to 15 (the default). No match reaches further back than
+  -- 2 ^ `window_bits` bytes.
   inflater: function(format: string): (Stream) | (nil, Failure)
   deflater: function(format: string, level?: integer, window_bits?: integer): (Stream) | (nil, Failure)
   -- Raises when `max_memory` is not positive.

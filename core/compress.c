@@ -1038,10 +1038,6 @@ static int deflater (lua_State *L) {
   luaL_argcheck(L, level >= 0 && level <= 10, 2, "level must be 0 to 10");
   lua_Integer bits = luaL_optinteger(L, 3, 15);
   luaL_argcheck(L, bits >= 9 && bits <= 15, 3, "window_bits must be 9 to 15");
-  /* Below level 2 miniz looks 4096 bytes ahead, which hold_window does not
-   * allow for. */
-  luaL_argcheck(L, bits == 15 || level >= 2, 3,
-                "a window below 15 bits takes a level from 2");
   struct stream *s = new_stream(L, OP_DEFLATE);
   s->format = fmt;
   s->window = (size_t)1 << bits;
@@ -1194,7 +1190,7 @@ static int xz_encoder (lua_State *L) {
  * miniz's own window is fixed at 32 KiB, but a match reaches no further
  * back than `m_dict_size`, which grows by one for each byte a call codes:
  * the bytes it is given, and those looked ahead at before, fewer than
- * TDEFL_MAX_MATCH_LEN. */
+ * TDEFL_MAX_MATCH_LEN. A flush after it codes only what it left. */
 static size_t hold_window (struct stream *s, size_t len) {
   if (s->window == TDEFL_LZ_DICT_SIZE) return len;
   size_t piece = s->window / 8;
@@ -1491,7 +1487,7 @@ static const char *deflate_sync (struct stream *s, luaL_Buffer *out) {
   tdefl_compressor *d = s->tdefl;
   for (;;) {
     int fresh = d->m_output_flush_remaining == 0;
-    size_t in_size = hold_window(s, 0);
+    size_t in_size = 0;
     size_t out_size = sizeof buffer;
     /* A fault takes the encoder away, as in deflate_chunk; an empty
      * string, not NULL, as in stream_finish. */
