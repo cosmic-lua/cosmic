@@ -231,7 +231,7 @@ local function matching_core(root: string, work: string, plan: SeededBoot.Plan):
   local pin, _ = Fs.read(root .. "/ci/cosmic-driver.pin")
   local pinned = (pin or ""):match("^(%x+)\n")
   local core = own_core()
-  if pinned == nil then return nil, "ci/cosmic-driver.pin names none" end
+  if pinned == nil then return nil, "ci/cosmic-driver.pin names no release" end
   if core == nil then return nil, "this cosmic was started from no release" end
   local why = same_c(root, pinned, work, plan.offline)
   if why ~= "" then return nil, why end
