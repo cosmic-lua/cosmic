@@ -94,8 +94,9 @@
 --- asked to (CI's macOS leg).
 ---
 --- With `--check-types` (or `COSMIC_TEST_CHECK_TYPES=1`) the run compiles
---- the tree with a check of each declared parameter, return value and record
---- field write ([`importer.compile`]'s `checks`), and ends with what the workers
+--- the tree (of a run that names its tests, the modules those may load:
+--- [`internal.build.checked_reach`]) with a check of each declared parameter,
+--- return value and record field write ([`importer.compile`]'s `checks`), and ends with what the workers
 --- reported: the values whose kind their declared type does not admit. A
 --- checked run stands on verdicts of its own kind, held apart by a part of the
 --- key that names the mode ([`internal.build.test_key`]); a test that meets any
@@ -133,6 +134,7 @@ local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local lua_tail = require("internal.build.lua_tail")
 local sys = require("cosmic.sys")
+local checked_reach = require("internal.build.checked_reach")
 local clock = require("internal.build.clock")
 local progress = require("internal.build.progress")
 local c_functions = require("internal.build.c_functions")
@@ -148,6 +150,7 @@ local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local retire = require("internal.build.retire")
 local tree = require("internal.build.tree")
+local raw_text = require("internal.cosmic.text")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
 local confine = require("internal.build.confine")
@@ -435,10 +438,11 @@ local function share(rec: Recording, m: Module, name: string, id: string,
   local key, elsewhere = assert(found.key), assert(found.elsewhere)
   rec.tally.cached = rec.tally.cached + 1
   rec.tally.shared = rec.tally.shared + 1
-  rec.by_test[id] = TestHits.decode_kept(elsewhere.kept, rec.shared_folded, rec.hits, rec.identities, rec.stale,
-    rec.unowned, function(path: string): {integer}?, string
+  local taking = rec.taking
+  rec.by_test[id] = { TestHits.decode_kept(elsewhere.kept, rec.shared_folded, taking.hits, taking.identities, rec.stale,
+    taking.unowned, function(path: string): {integer}?, string
       return instruction_lines_of(rec, path)
-    end, codes_of(rec))
+    end, codes_of(rec)) }
   local kept, keep_trouble = record_run(rec.records, m.path, name, true, "",
     Clock.now_ns(), run_key(key, key), rec.run_at_ns, elsewhere.elapsed_ns)
   if not kept then
@@ -463,7 +467,7 @@ local function defined_lines_of(rec: Recording, path: string): {integer:integer}
 end
 
 --- `said` with each frame of a traceback that names a function of a numbered chunk (`function <module:ordinal>`, the
---- ordinal past [`lua_tail.ordinal_base`]: a pure store's import, `place_hits` of [`internal.build.test_hits`]) said at
+--- ordinal past [`lua_tail.ordinal_base`]: a pure store's import, `take` of [`internal.build.test_hits`]) said at
 --- the module's file, by `files`, and the line this run's text defines that function on, by `defined_of`. For what is
 --- shown alone: no key holds the line. A frame it cannot place is left as it is. A message says no position in such a
 --- chunk (`module:-1:`), which has no line information.
@@ -651,8 +655,8 @@ end
 
 --- The lines a worker ran, in its load and in its test, of the files `reaches` names: all that
 --- [`dispatch_sites.failure`] reads of its hits, and no line of another file.
-function test.reached(reaches: {dispatch_sites.Reach}, load_hits: Coverage.Hits,
-                      test_hits: Coverage.Hits): {string:{integer:boolean}}
+function test.reached(reaches: {dispatch_sites.Reach}, load_hits: {string:worker.Lines},
+                      test_hits: {string:worker.Lines}): {string:{integer:boolean}}
   local ran: mut {string:mut {integer:boolean}} = {}
   for _, each in ipairs(reaches) do
     local path = each.path
@@ -662,9 +666,7 @@ function test.reached(reaches: {dispatch_sites.Reach}, load_hits: Coverage.Hits,
         if lines ~= nil then
           local into = ran[path] or {}
           ran[path] = into
-          for line in pairs(lines) do
-            into[line] = true
-          end
+          local _ = raw_text.add_runs(into, lines.runs)
         end
       end
     end
@@ -801,33 +803,34 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
       return instruction_lines_of(rec, path)
     end
     -- The workers of one module's tests report the one table of its load's hits ([`worker.decode`]), which is
-    -- placed and folded once and spells the same part of each test's row.
-    local taken: State.LoadTaken? = nil
+    -- taken once and spells the same part of each test's row.
+    local loading: State.LoadTaken? = nil
     for _, known in ipairs(rec.loads_taken) do
-      if known.from == reported.load_hits then taken = known end
+      if known.from == reported.load_hits then loading = known end
     end
-    if taken == nil then
-      local placing = TestHits.place_hits(reported.load_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
-        reported.load_largest)
-      local load_packed: mut {string} = {}
-      local row = TestHits.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, rec.identities,
-        placing.hits, codes_of(rec), reported.load_runs, rec.packs, load_packed)
-      taken = { from = reported.load_hits, whole = placing.whole, row = row, packed = table.concat(load_packed) }
+    if loading == nil then
+      local taken = TestHits.take(rec.taking, reported.load_hits, lines_of, codes_of(rec))
+      loading = { from = reported.load_hits, row = table.concat(taken.rows), packed = table.concat(taken.packed),
+        whole = taken.whole }
       -- A report with no hits of a load has a table of its own, which no other report shares.
       if next(reported.load_hits) ~= nil then
         if #rec.loads_taken >= loads_kept then table.remove(rec.loads_taken, 1) end
-        rec.loads_taken[#rec.loads_taken + 1] = taken
+        rec.loads_taken[#rec.loads_taken + 1] = loading
       end
     end
-    local tested = TestHits.place_hits(reported.test_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
-      reported.test_largest)
-    local test_packed: mut {string} = { taken.packed }
-    rec.by_test[id] = taken.row .. TestHits.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled,
-      reported.test_hits, rec.identities, tested.hits, codes_of(rec), reported.test_runs, rec.packs, test_packed)
-    rec.packed_by_test[id] = test_packed
+    local tested = TestHits.take(rec.taking, reported.test_hits, lines_of, codes_of(rec))
+    local rows: mut {string} = { loading.row }
+    local packed: mut {string} = { loading.packed }
+    for _, row in ipairs(tested.rows) do
+      rows[#rows + 1] = row
+    end
+    for _, line in ipairs(tested.packed) do
+      packed[#packed + 1] = line
+    end
+    rec.by_test[id], rec.packed_by_test[id] = rows, packed
     -- A row that lacks lines the test reached would credit too few to every run that stands on it, saying
     -- nothing: no verdict of it is kept, so the next run runs it again (and says why, as this one does).
-    if not (taken.whole and tested.whole) then
+    if not (loading.whole and tested.whole) then
       judged = { report = reported, passed = passed, message = message, skipped = judged.skipped,
         unchecked = judged.unchecked, deliberate = judged.deliberate, checked = false, clean = judged.clean }
     end
@@ -1058,6 +1061,12 @@ local function collect(run: JobRun, job: Job, result: Child.Result?, trouble: st
   own.recording_ns = own.recording_ns + (Clock.monotonic_ns() - recording)
 end
 
+--- Drops what `job`'s worker, which is over, leaves in memory: the job stays until the run ends, and the handle holds
+--- all its worker wrote, the profile of every test of a forking one among it. One that starts again is planned again.
+local function let_go(job: Job)
+  job.handle, job.plan = nil, nil
+end
+
 --- Puts `left` back at the head of what is still to start: together again with `fork`, else a worker each.
 local function requeue(run: JobRun, left: {Job}, fork: boolean)
   if #left == 0 then return end
@@ -1175,6 +1184,9 @@ local function over(run: JobRun, batch: Batch, ended: Child.Result?, trouble: st
     batch.settled = batch.settled + 1
     collect(run, flying, worker.unreported_result(ended, printed_by(batch)), trouble)
     batch.keep_scratch = flying.passed ~= true
+  end
+  for _, job in ipairs(batch.jobs) do
+    let_go(job)
   end
   local scratch = batch.scratch
   if scratch ~= nil and not batch.keep_scratch then
@@ -1373,10 +1385,12 @@ local function serve(run: JobRun)
       -- its settle failed; what the settle left is the Result's `remains`.
       local result, why = handle:wait()
       collect(run, job, result, words(why))
+      let_go(job)
     elseif trouble ~= "" then
       -- Supervision itself failed; end this worker and say why.
       local _, _ = handle:close()
       collect(run, job, nil, trouble)
+      let_go(job)
     elseif Clock.monotonic_ns() >= assert(job.deadline_ns) then
       -- Past its deadline: `wait(0)` ends it, and says why when the
       -- guard's signal came first. `close` makes sure it is gone. Where it waits is read first.
@@ -1389,6 +1403,7 @@ local function serve(run: JobRun)
         still[#still + 1] = job
       else
         collect(run, job, result, words(stop_trouble))
+        let_go(job)
       end
     else
       still[#still + 1] = job
@@ -1778,7 +1793,7 @@ local record Run
   mut failures?: mut {string}
   mut errors?: mut {string}
   mut hits?: Coverage.Tally
-  mut by_test?: {string:string}
+  mut by_test?: {string:{string}}
   mut native_lines?: Coverage.Hits
   mut rec?: Recording
 
@@ -2026,13 +2041,46 @@ local function choose_sandbox(ctx: Run): integer?
   return nil
 end
 
+--- The modules of `modules` whose tests a selector may choose. A fixture of the CI driver runs only where the driver
+--- places it, never in the tree.
+local function testable(ctx: Run, modules: {Module}): {Module}
+  local testy: mut {Module} = {}
+  for _, m in ipairs(modules) do
+    if (m.kind == "test" or m.kind == "example") and not (ctx.own_tree == true and identity.is_driver_fixture(m.file)) then
+      testy[#testy + 1] = m
+    end
+  end
+  return testy
+end
+
+--- What says which modules a checked run compiles with its checks: those the tests its selectors choose may load
+--- ([`internal.build.checked_reach`]). Nil, for every module, where the run is not checked or no selector narrows it.
+local function checks_wanted(ctx: Run): importer.Wanted?
+  local asked = assert(ctx.selectors)
+  if ctx.checks ~= true or #asked == 0 then return nil end
+  return function(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
+    local testy = testable(ctx, modules)
+    local selectors = TestSelection.by_name(asked, modules, testy, {}, assert(ctx.root)) or asked
+    local chosen: mut {Module} = {}
+    for _, m in ipairs(testy) do
+      local matched = false
+      for _, selector in ipairs(selectors) do
+        if TestSelection.matches(selector, m.path, m.file) then matched = true end
+      end
+      if matched then chosen[#chosen + 1] = m end
+    end
+    return checked_reach.of(db, modules, chosen)
+  end
+end
+
 --- The tree compiled into the working database and its build said.
 --- The exit code to stop with, or nil to go on.
 local function build_tree(ctx: Run): integer?
   local handle, staged, started = assert(ctx.handle), assert(ctx.staged), assert(ctx.started)
   local outcome = importer.telling()
   local result, compile_trouble = importer.compile(handle,
-    GrammarMode.tool(assert(ctx.tool)), false, shared_compiles.for_build(), ctx.checks, nil, outcome)
+    GrammarMode.tool(assert(ctx.tool)), false, shared_compiles.for_build(), ctx.checks, nil, outcome,
+    checks_wanted(ctx))
   if result == nil then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local _, _ = work.close(handle)
@@ -2067,14 +2115,7 @@ end
 --- matching one. The exit code to stop with, or nil to go on.
 local function select_tests(ctx: Run): integer?
   local result, shard = assert(ctx.result), ctx.shard
-  -- The modules whose tests a selector may choose. A fixture of the CI driver runs only where the driver places it,
-  -- never in the tree.
-  local testy: mut {Module} = {}
-  for _, m in ipairs(result.modules) do
-    if (m.kind == "test" or m.kind == "example") and not (ctx.own_tree == true and identity.is_driver_fixture(m.file)) then
-      testy[#testy + 1] = m
-    end
-  end
+  local testy = testable(ctx, result.modules)
   local asked = assert(ctx.selectors)
   local by_name = TestSelection.by_name(asked, result.modules, testy, result.refused, assert(ctx.root))
   local selectors = by_name or asked
@@ -2281,7 +2322,7 @@ local function make_recording(ctx: Run)
   -- Every hit line of the run, and each test's own, which is what lets
   -- a later run credit a standing verdict's lines to it by name.
   local hits: Coverage.Tally = {}
-  local by_test: mut {string: string} = {}
+  local by_test: mut {string: {string}} = {}
   ctx.hits, ctx.by_test = hits, by_test
   -- The core's C is cosmic's own: another project's run neither owns
   -- nor tests it, and counting it would make its lines most of that
@@ -2297,6 +2338,10 @@ local function make_recording(ctx: Run)
   local sandbox_mode = ctx.sandbox_mode
   local ctx_root = ctx.root
   local ask = ctx.bench
+  local modules_unchecked = 0
+  for _ in pairs(assert(ctx.result).unchecked or {}) do
+    modules_unchecked = modules_unchecked + 1
+  end
   local rec: Recording = {
     records = records, root = assert(ctx_root),
     -- What every key holds of the harness and the runtime, which
@@ -2307,12 +2352,13 @@ local function make_recording(ctx: Run)
     timings = if ask ~= nil then {} else nil end,
     checks = ctx.checks == true, files = {}, violations = {}, violation_order = {}, violation_tests = {},
     violations_dropped = 0, fact_wraps = assert(ctx.result).fact_wraps,
-    parameter_checks = assert(ctx.result).parameter_checks, violation_met = {}, violators = {}, violator_ns = {},
+    parameter_checks = assert(ctx.result).parameter_checks, modules_unchecked = modules_unchecked, violation_met = {}, violators = {}, violator_ns = {},
     ran_ns = {}, ran_times = {}, failures = failures, errors = errors, outputs = {}, reruns = {},
     show_output = ctx.show_output == true, shown = {}, printed = 0,
     failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, cases_checked = 0, cases_skipped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
-    hits = hits, by_test = by_test, packed_by_test = {}, packs = {}, unowned = unowned,
-    identities = TestHits.identities(assert(ctx.result).modules), stale = {}, timed = false, own_tree = ctx.own_tree == true,
+    taking = { hits = hits, unowned = unowned, identities = TestHits.identities(assert(ctx.result).modules), folded = {},
+      unplaced = {} },
+    by_test = by_test, packed_by_test = {}, stale = {}, timed = false, own_tree = ctx.own_tree == true,
     tally = tally, not_run = 0,
     owed = { kept = {}, used = {}, failed = {}, stores = {} }, shared_keys = {},
     consult_shared = ctx.consult == true,
@@ -2320,8 +2366,8 @@ local function make_recording(ctx: Run)
     origin = checkout_id(records, assert(ctx_root), ctx.run_at_ns),
     views = {}, caches = {}, unkeyed = {},
     forbiddable = {},
-    closure_sets = {}, plans = {}, spelled = {}, folded = {}, loads_taken = {}, shared_folded = {}, type_only = {}, declared_modules = {},
-    instruction_lines = {}, defined_lines = {}, placed = {}, unplaced = {},
+    closure_sets = {}, plans = {}, loads_taken = {}, shared_folded = {}, type_only = {}, declared_modules = {},
+    instruction_lines = {}, defined_lines = {},
     closures = {}, tree_names = {}, effective = {},
     stores = {}, built = {}, store_digests = {}, store_kept = {}, store_names = {},
     store_bases = {}, store_owns = {}, store_bare = {}, store_mismatched = {}, sealed = {},
@@ -2362,7 +2408,8 @@ end
 --- on.
 local function gather_key_inputs(ctx: Run): integer?
   local handle = assert(ctx.handle)
-  local trouble = test_key.gather(assert(ctx.rec), {
+  local rec = assert(ctx.rec)
+  local trouble = test_key.gather(rec, {
     records = assert(ctx.records), records_path = assert(ctx.records_path),
     modules = assert(ctx.result).modules, selected = assert(ctx.selected_modules),
     database = assert(ctx.database), root = assert(ctx.root), own_tree = ctx.own_tree == true,
@@ -2375,6 +2422,22 @@ local function gather_key_inputs(ctx: Run): integer?
     local _, _ = work.close(handle)
     log:complain("test: " .. trouble)
     return 1
+  end
+  local unchecked = assert(ctx.result).unchecked
+  if unchecked ~= nil then
+    for _, m in ipairs(assert(ctx.selected_modules)) do
+      local closure: {string} = rec.closures[m.path] or {}
+      for _, name in ipairs(closure) do
+        if unchecked[name] == true then
+          local _, _ = work.rollback(handle)
+          local _, _ = work.close(handle)
+          log:complain("test: --check-types: " .. name .. ", which the tests of " .. m.path .. " may load, was compiled " ..
+              "without its checks: internal.build.checked_reach does not follow what reaches it; a run of the whole " ..
+              "tree compiles every module with them")
+          return 1
+        end
+      end
+    end
   end
   return nil
 end
@@ -2617,31 +2680,32 @@ local class Removal
   end
 end
 
--- TODO: forget kept reads where a run is rolled back. `rec.owed.unread` names the tests whose `observed_verdicts` rows
--- it had deleted; the rollback brings those back, so a later run whose key moved can stand on the pass before a failure.
--- Delete them again beside the tombstones here; where a finished run's commit is aborted ([`work.abort`]), no tombstone
--- is written either, and both are due. It waits on nothing.
+--- Rolls back what `rec`'s run wrote and closes `handle`, keeping what its failed tests disprove: a tombstone for the
+--- key of each, and no row of what each read when it last passed, which the rollback brings back and a later run whose
+--- key moved would stand on. False and why where they are not kept.
+local function discard_run(rec: Recording, handle: work.Handle): boolean, string
+  local unread = rec.owed.unread or {}
+  local ok, trouble = work.rollback(handle)
+  if ok and #rec.owed.failed + #unread > 0 then
+    ok, trouble = work.begin(handle)
+    for _, key in ipairs(rec.owed.failed) do
+      if ok then
+        ok, trouble = test_key.record_verdict(rec.records, key, false, rec.run_at_ns, rec.run, 0)
+      end
+    end
+    if ok then ok, trouble = test_key.forget_reads(rec.records, unread) end
+  end
+  if ok then return work.close(handle) end
+  local _, _ = work.abort(handle)
+  return false, trouble
+end
 
 --- An incomplete run contributes no passes or coverage, but its completed
---- failures disprove old passes. Keep only those tombstones after rolling
+--- failures disprove old passes. Keep only what they do ([`discard_run`]) after rolling
 --- back the run, and remove only their keys from the shared cache.
 local function cancel_records(ctx: Run)
   local rec, handle = assert(ctx.rec), assert(ctx.handle)
-  local ok, trouble = work.rollback(handle)
-  if ok and #rec.owed.failed > 0 then
-    ok, trouble = work.begin(handle)
-    if ok then
-      for _, key in ipairs(rec.owed.failed) do
-        ok, trouble = test_key.record_verdict(rec.records, key, false, rec.run_at_ns, rec.run, 0)
-        if not ok then break end
-      end
-    end
-  end
-  if ok then
-    ok, trouble = work.close(handle)
-  else
-    local _, _ = work.abort(handle)
-  end
+  local ok, trouble = discard_run(rec, handle)
   if not ok then rec.errors[#rec.errors + 1] = "cancelled verdicts: " .. trouble end
   local shared = rec.shared
   if shared ~= nil then
@@ -2772,8 +2836,10 @@ local function say_violations(rec: Recording)
     plural.count(total, "violation"), distinct, plural.count(places, "place"),
     if rec.violations_dropped > 0 then string.format("; %s more went unrecorded",
       plural.count(rec.violations_dropped, "kind")) else "" end))
-  log:say(string.format("test: run-time types: %s and %s written in the compile; %s stood on checked verdicts",
+  log:say(string.format("test: run-time types: %s and %s written in the compile%s; %s stood on checked verdicts",
     plural.count(rec.fact_wraps, "fact wrap"), plural.count(rec.parameter_checks, "parameter check"),
+    if rec.modules_unchecked > 0 then " (none in " .. plural.count(rec.modules_unchecked, "module") ..
+        " these tests do not load)" else "" end,
     plural.count(rec.tally.cached, "test")))
   local tests, seconds = 0, 0
   for id, _ in pairs(rec.violators) do
@@ -2823,6 +2889,8 @@ end
 --- digests kept, the working database closed and the shared cache
 --- settled. Everything it meets goes in `errors`, never an exit.
 local function settle(ctx: Run)
+  -- TODO: hold off a signal until the run's records are committed. The guard of [`execute`] closed as the last test ended,
+  -- so a signal here ends the process before the commit, and what a failed test read when it last passed stays kept.
   local rec, records, tally = assert(ctx.rec), assert(ctx.records), assert(ctx.tally)
   local failures, errors = assert(ctx.failures), assert(ctx.errors)
   local hits, handle = assert(ctx.hits), assert(ctx.handle)
@@ -2843,14 +2911,14 @@ local function settle(ctx: Run)
   end
   ctx.total = tally.ran + tally.cached + tally.na
 
-  local credited, credit_trouble = TestHits.credit_hits(records, assert(ctx.credited), hits, rec.identities, rec.stale,
+  local credited, credit_trouble = TestHits.credit_hits(records, assert(ctx.credited), hits, rec.taking.identities, rec.stale,
     function(path: string): {integer}?, string return instruction_lines_of(rec, path) end, codes_of(rec))
   if credited == nil then
     errors[#errors + 1] = "coverage credit: " .. credit_trouble
   end
   local credit = credited or ""
   -- A row of a test that ran keeps none of the lines it could not place, so the run that ran it says so.
-  for _, said in ipairs(TestHits.unplaced_errors(rec.unplaced)) do
+  for _, said in ipairs(TestHits.unplaced_errors(rec.taking.unplaced)) do
     errors[#errors + 1] = said
   end
 
@@ -2999,9 +3067,15 @@ local function settle(ctx: Run)
   local finished: boolean
   local finish_trouble: string
   if #errors == 0 then
-    finished, finish_trouble = work.close(handle)
+    finished, finish_trouble = work.commit(handle)
+    if finished then
+      finished, finish_trouble = work.close(handle)
+    else
+      local discarded, discard_trouble = discard_run(rec, handle)
+      if not discarded then finish_trouble = finish_trouble .. "; " .. discard_trouble end
+    end
   else
-    finished, finish_trouble = work.abort(handle)
+    finished, finish_trouble = discard_run(rec, handle)
   end
   if not finished then
     errors[#errors + 1] = "close: " .. finish_trouble

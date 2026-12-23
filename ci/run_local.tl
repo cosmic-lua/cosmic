@@ -680,6 +680,8 @@ local function execute(argv: {string}, program: string): integer
   fill(driver_env, env)
   driver_env["GITHUB_WORKSPACE"], driver_env["RUNNER_TEMP"] = candidate, state .. "/runner"
   driver_env["GITHUB_RUN_ID"], driver_env["GITHUB_RUN_ATTEMPT"], driver_env["COSMIC_WORKER"] = "local", "1", "local"
+  -- `cosmic check` then checks as it does on CI: every file, on the exact core.
+  driver_env["COSMIC_CORE_SALT"] = "bytes"
   driver_env["TARGET"], driver_env["XDG_CACHE_HOME"] = target, state .. "/cache"
   driver_env["COSMIC_ZIG_CACHE_FROM"], driver_env["COSMIC_ZIG_GLOBAL_CACHE"] = seed, zig_global
   driver_env["COSMIC_ZIG_CACHE_SEED"] = zig_kept

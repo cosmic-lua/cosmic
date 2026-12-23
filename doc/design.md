@@ -629,7 +629,8 @@ input to the build, never to the runtime. one database holds:
   against ([`internal/build/checker_declarations.tl`]).
 - **catalog**: the errors a program can meet. there is one row per
   literal `return nil, ...` or `return false, ...` message under a
-  top-level function, naming that function. hand-authored rows add the
+  top-level function or under a function it returns, naming the
+  documented method or the top-level function. hand-authored rows add the
   `strerror()` messages a syscall can raise. an FTS5 index over it,
   `catalog_fts`, is where an uncaught error's message is looked up. a
   row's own text prints as guidance. a row with none prints one line
@@ -1529,7 +1530,7 @@ the rules the checker holds, each with its own codes, are these.
   without `tostring`, and a number does not compare with a string.
 - the error-slot discipline of the third principle
   ([`internal/build/syntax_contracts.tl`]) holds the tree's functions that
-  return `T?, string`, or their value alone or a failure record
+  return `T?, string`, or a failure record as one of their lists
   (`(T) | (nil, Failure)`), to the checks on their callers.
 
 an error carries a `code`, and the places and values it is about. its

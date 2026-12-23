@@ -24,7 +24,7 @@ local function through_curl(tls: boolean, call: function(base: string))
     certs = Tls.certs(Tls.static({ TlsFixture.pair("b") }),
       { clients = { ca = TlsFixture.read("client-ca.pem"), required = false } })
   end
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     tls = certs,
     handle = function(req: Server.Request): Server.Reply
       local info = req.tls
@@ -39,6 +39,7 @@ local function through_curl(tls: boolean, call: function(base: string))
     Client.teal = before
     assert(ok, tostring(why))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 local function test_a_body_goes_as_it_is_read_and_one_that_cannot_be_fails()

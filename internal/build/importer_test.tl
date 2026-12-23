@@ -2469,7 +2469,7 @@ local function test_the_writer_modules_are_closed_under_require()
   end
   for _, name in ipairs({ "internal.build.writer", "internal.build.identity", "internal.build.schema", "internal.build.bom",
       "internal.build.roots", "internal.build.tree", "internal.build.bind", "internal.cosmic.symbols",
-      "cosmic.sqlite", "cosmic.codec", "cosmic.store" }) do
+      "cosmic.sqlite", "cosmic.codec", "cosmic.mime", "cosmic.store" }) do
     assert(covered[name] == true, name .. " is not in the writer's identity: " ..
         table.concat(modules, ", "))
   end
