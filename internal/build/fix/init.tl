@@ -1962,7 +1962,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     end
   end
   if reads_kept then
-    check_memo.finish(assert(memo), READS, nil, not (picked.whole == true and picked.every == nil and #failures == 0 and not given.failed), true)
+    check_memo.finish(assert(memo), READS, not (picked.whole == true and picked.every == nil and #failures == 0 and not given.failed), true)
   end
   if kept ~= nil then
     laid.finish(kept, picked.whole == true and picked.every == nil and #failures == 0 and not given.failed)
@@ -2443,7 +2443,7 @@ local function check_links(ctx: Fix)
       kept, reads)
     close_reads()
     if memo ~= nil then
-      check_memo.finish(memo, "links", nil, not whole)
+      check_memo.finish(memo, "links", not whole)
       local _, _ = memo:close()
     end
     source.close()

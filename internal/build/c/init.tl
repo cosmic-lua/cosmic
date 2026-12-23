@@ -1117,7 +1117,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     if is_whole and compiled then
       check_memo.finish(store, "c")
     else
-      check_memo.finish(store, "c", nil, true)
+      check_memo.finish(store, "c", true)
     end
   end
   if not compiled then error(trouble, 0) end
