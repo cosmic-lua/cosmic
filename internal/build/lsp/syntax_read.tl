@@ -137,9 +137,11 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
       known = nil }
   end
   local known: Derivation.Known = { scoped = scoped, analysis = analysis }
-  local misplaced = plans.policy_refusal(name, kind, analysis.inputs)
+  local misplaced = plans.policy_refusal(kind, analysis.inputs)
   if misplaced ~= nil then
-    table.insert(refusals, plan.refusal_of(misplaced))
+    for _, refusal in ipairs(syntax_read.refusals_of({ { text = SourceParse.line(name, misplaced), file = name, problem = misplaced } })) do
+      refusals[#refusals + 1] = refusal
+    end
     return { plan = nil, refusals = refusals, halted = true, parsed = true, requires = requires, chunk = chunk,
       known = known }
   end
