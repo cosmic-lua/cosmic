@@ -1836,13 +1836,14 @@ end
 
 --- The offset from UTC of the local zone at `time` (Unix seconds), as
 --- git writes it: `+0000`, `-0800`. The zone is `TZ`'s, or the host's
---- (/etc/localtime) where `TZ` is unset, as git reads them; UTC where
---- that names no zone.
+--- (/etc/localtime) where `TZ` is unset, as git reads them. UTC where
+--- `local_zone` of cosmic.time fails, as for a zone the binary does not carry: git
+--- would read the host's own file there. The offset says only where a commit
+--- was made, and its time is right either way.
 local function local_offset(time: integer): string
   local Time = require("cosmic.time")
   local tz = Env.get("TZ")
   local zone, _ = Time.local_zone({ tz = tz, unset = tz == nil })
-  -- git reads a zone it cannot use as UTC.
   if zone == nil then return "+0000" end
   local seconds = Time.civil(time * NS, zone).offset
   local sign = if seconds < 0 then "-" else "+" end
