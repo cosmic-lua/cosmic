@@ -1055,6 +1055,9 @@ COSMIC_SYSCALL(rename_new, 2) {
   if (from == NULL) return cosmic_fail_effect(L, EINVAL);
   const char *to = cosmic_path(L, 2);
   if (to == NULL) return cosmic_fail_effect(L, EINVAL);
+  /* The checked core's fault point is a file system with no such move and
+   * no hard link to stand for it. */
+  if (COSMIC_FAULT("rename_new_no_link")) return cosmic_fail_effect(L, EOPNOTSUPP);
   int number = renamed_new(from, to);
   if (number == 0) return cosmic_ok(L);
   /* EINVAL is Linux's answer for a file system without the move (NFS),
@@ -1695,7 +1698,6 @@ COSMIC_SYSCALL(link, 2) {
   if (existing == NULL) return cosmic_fail_effect(L, EINVAL);
   const char *path = cosmic_path(L, 2);
   if (path == NULL) return cosmic_fail_effect(L, EINVAL);
-  if (COSMIC_FAULT("link")) return cosmic_fail_effect(L, EOPNOTSUPP);
   /* linkat with no flag links a link itself, as Linux's link(2) does and
    * macOS's follows; one spelling gives both hosts the same call. */
   if (linkat(AT_FDCWD, existing, AT_FDCWD, path, 0) != 0) {
