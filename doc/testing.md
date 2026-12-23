@@ -1045,7 +1045,7 @@ those not checked are:
 - a `local` with no type that a method, `pcall`, `xpcall` or a larger
   expression gives its value
 - an assignment to a `local` after its declaration
-- a value typed `any`, a type variable, `Coroutine` or `Yielder`
+- a value typed `any`, a type variable or `Coroutine`
 
 A check compares the kind of the value, and that an integer of an enum is
 one of its members. So it does not see a wrong element of an array, a

@@ -255,7 +255,7 @@ local function test_a_function_over_a_type_does_not_stand_for_a_function_over_an
   local variadic = s:fn({ rest = s.any, rets = { { items = {}, tail = s.any } } })
   local given = func(w, { s.string, s.integer }, { s.string })
   refused(w, given, variadic, "arity")
-  -- two parameters of any, as `coroutine.create(function(a: string, b: integer))` is passed
+  -- two parameters of any
   local r = refused(w, given, s:fn({ params = { { type = s.any }, { type = s.any } } }), "any_source", "parameter 1")
   assert(r.sub == s.any and r.super == s.string)
   refused(w, nothing(w, { s.integer, s.string }), nothing(w, { s.number, s.any }), "number_for_integer",
