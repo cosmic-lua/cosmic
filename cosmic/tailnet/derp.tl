@@ -738,11 +738,12 @@ end
 --- clear, such as `derper -dev`'s), a host with an optional port, taken
 --- as https, or a [`cosmic.tailnet.derp_map.Node`] of a
 --- [`cosmic.tailnet.derp_map.Map`]: its IPv4 and then its IPv6 addresses
---- are dialed as its `ipv4` and `ipv6` say, its `derp_port` in place of 443, and its `cert_name` verified (asked for by SNI in
---- place of its host name). A host name resolves to every address it
+--- are dialed as its `ipv4` and `ipv6` say, its `derp_port` in place of
+--- 443, and its `cert_name` verified (asked for by SNI in place of its
+--- host name). A host name resolves to every address it
 --- has, and they are raced as [`Net.dial`] races them, the families in
---- turn, until one connects. A [`Node`] that gives an address of one
---- family alone is dialed there at once, while its host name is looked
+--- turn, until one connects. A [`cosmic.tailnet.derp_map.Node`] that
+--- gives an address of one family alone is dialed there at once, while its host name is looked
 --- up for the other, whose addresses are dialed too once the first
 --- fails or has had a second. Nil and a [`Failure`]
 --- where none connects, TLS fails, or the login fails.

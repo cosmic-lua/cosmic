@@ -601,7 +601,7 @@ local function test_a_lookup_that_hangs_costs_a_known_address_no_time(tmp: strin
   local silent <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local servers: {Net.Endpoint} = { { host = "127.0.0.1", port = assert(silent.address.port) } }
   with_server(function(port: integer, _server: derp_fixture.FakeDerp)
-    local function node(ipv4?: string, ipv6?: string, at?: integer): Derp.Node
+    local function node(ipv4?: string, ipv6?: string, at?: integer): DerpMap.Node
       return {
         name = "900a", region_id = 900, host_name = "derp.test", ipv4 = ipv4, ipv6 = ipv6, stun_port = -1,
         stun_only = false, derp_port = at or port, insecure_for_tests = false, can_port80 = false,
