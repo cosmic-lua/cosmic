@@ -56,7 +56,7 @@ function Der.oid(dotted: string): string
   end
   local out: mut {string} = { string.char(40 * (arcs[1] or 0) + (arcs[2] or 0)) }
   for i = 3, #arcs do
-    local arc = arcs[i] or 0
+    local arc = arcs[i]!
     local digits: mut {string} = { string.char(arc & 0x7f) }
     arc = arc >> 7
     while arc > 0 do

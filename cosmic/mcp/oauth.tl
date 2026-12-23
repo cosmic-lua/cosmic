@@ -173,15 +173,26 @@ local CALLBACK <const> = "/callback"
 local clip <const> = Oauth.clip
 
 --- Whether `host` says that it is this machine: a loopback address, `localhost` or a name under it, or an
---- unspecified address (`0.0.0.0`, `::`), which a connect takes for the loopback.
+--- unspecified address (`0.0.0.0`, `::`).
 local function on_this_machine(host: string): boolean
-  if Url.loopback(host, true) then return true end
-  local bytes = Ip.address(host)
-  if bytes == nil then return false end
-  for _, byte in ipairs(Ip.unmapped(bytes)) do
-    if byte ~= 0 then return false end
+  return Url.loopback(host, true) or Ip.unspecified(host)
+end
+
+--- Where the flow's requests may go, and for how long.
+local record Reach
+  --- Whether the endpoint is on this machine, and what it names may be too.
+  local_ok: boolean
+  --- For an endpoint elsewhere, the hosts that need not be at a public address.
+  private_hosts: {string}
+  timeout_ns: integer
+end
+
+--- What sends a request of the flow: [`Http.request`], to a public address or a host `reach` lists.
+local function sender(reach: Reach): Oauth.Request
+  if reach.local_ok then return Http.request end
+  return function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+    return Http.request(method, url, { ...opts, public_only = true, private_hosts = reach.private_hosts })
   end
-  return true
 end
 
 --- Where the flow's requests may go, and for how long.

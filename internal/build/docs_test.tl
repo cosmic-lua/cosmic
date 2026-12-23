@@ -862,12 +862,15 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
     ["rules/returns/init.tl"] = source("--- Returns.", "local record R", "end", "return R"),
     ["rules/returns/paths.tl"] = source("--- Paths.", "local record P", "end", "return P"),
     ["rules/returns/open.tl"] = source("--- Open.", "--- @public", "local record O", "end", "return O"),
+    ["rules/returns/tree.tl"] = source("--- Tree.", "--- @tree", "local record T", "end", "return T"),
     ["rules/returns/bare.tl"] = source("local x = 1", "return x"),
     ["rules/returns/deep/init.tl"] = source("--- Deep.", "local record D", "end", "return D"),
     ["rules/returns/deep/leaf.tl"] = source("--- Leaf.", "local record E", "end", "return E"),
     ["returns_paths.tl"] = source("--- Flat.", "local record F", "end", "return F"),
     ["lib/part.tl"] = source("--- A part.", "local record L", "end", "return L"),
     ["app/internal/store.tl"] = source("--- A store.", "local record S", "end", "return S"),
+    ["app/internal/deep/init.tl"] = source("--- Deep inside.", "local record D", "end", "return D"),
+    ["app/internal/deep/tree.tl"] = source("--- A tree inside.", "--- @tree", "local record T", "end", "return T"),
     ["doc/guides/notes.md"] = "# notes\n\nA guide.\n",
     ["cosmic/web/init.tl"] = source("--- The web.", "local record W", "end", "return W"),
     ["cosmic/web/secret.tl"] = source("--- Secrets.", "local record S", "end", "return S"),
@@ -876,6 +879,7 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
     ["cosmic/http/init.tl"] = source("--- HTTP.", "local record H", "end", "return H"),
     ["cosmic/http/wire.tl"] = source("--- The wire.", "local record W", "end", "return W"),
     ["cosmic/http/server.tl"] = source("--- A server.", "--- @public", "local record S", "end", "return S"),
+    ["cosmic/http/shared.tl"] = source("--- Shared.", "--- @tree", "local record S", "end", "return S"),
   })
   local both = assert(docs.view({ db, library }, { false, true }))
   local lines = assert(Doc.answer(both, {})).lines
@@ -886,6 +890,8 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
   end
   local all = table.concat(shown, "\n")
   assert(all == table.concat({
+    "app.internal.deep  (internal to app/) Deep inside.",
+    "app.internal.deep.tree  (internal to app/) A tree inside.",
     "app.internal.store  (internal to app/) A store.",
     "cosmic.web  The web.",
     "cosmic.web.secret  (private to cosmic/web/) Secrets.",
@@ -898,6 +904,7 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
     "rules.returns.deep.leaf  (private to rules/returns/deep/) Leaf.",
     "rules.returns.open  Open.",
     "rules.returns.paths  (private to rules/returns/) Paths.",
+    "rules.returns.tree  (for this tree alone) Tree.",
     "cosmic.http  HTTP.",
     "cosmic.http.server  A server.",
   }, "\n"), all)
@@ -917,7 +924,7 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
     end
     -- The library keeps its own closed directories as a project does: the binary covers no module of one
     -- that does not say `--- @public`.
-    assert(object["module"] ~= "cosmic.http.wire", line)
+    assert(object["module"] ~= "cosmic.http.wire" and object["module"] ~= "cosmic.http.shared", line)
   end
   assert(marked == 4, tostring(marked))
   for _, summary in ipairs((assert(Doc.index(both)))) do
@@ -3088,6 +3095,122 @@ local function test_a_type_takes_members_through_a_required_module(dir: string)
   -- Base.Entry.path, which is found by its last names, is not Shadow's.
   assert(not found("Shadow.Entry.path"):find("cosmic.shadow", 1, true),
     found("Shadow.Entry.path"))
+end
+
+--- A base with type arguments, one listed after an array part, and an alias of a type with arguments hand on what the
+--- type itself declares.
+local function test_a_type_takes_members_from_a_base_with_type_arguments(dir: string)
+  local db = built(dir, {
+    ["cosmic/hold.tl"] = source(
+      "--- Holds.",
+      "local record Hold",
+      "  --- Something that holds a value.",
+      "  interface Holds<T>",
+      "    --- What it holds.",
+      "    held: T",
+      "    --- Takes the value out.",
+      "    take: function(self: Holds<T>, wait: integer): T",
+      "  end",
+      "  --- Two values.",
+      "  interface Pair<A, B>",
+      "    --- The second.",
+      "    second: B",
+      "  end",
+      "end",
+      "",
+      "return Hold"),
+    ["cosmic/user.tl"] = source(
+      "--- Users.",
+      "local Hold = require(\"cosmic.hold\")",
+      "",
+      "local record User",
+      "  --- One of its own module.",
+      "  interface Near<T is string>",
+      "    --- How near.",
+      "    near: integer",
+      "  end",
+      "  --- A string, held.",
+      "  interface G is Hold.Holds<string>",
+      "  end",
+      "  --- Nested arguments, and a base after them.",
+      "  interface Both<T is string> is Hold.Pair<Hold.Holds<string>, integer>, Near<string>",
+      "  end",
+      "  --- A list that holds a string.",
+      "  record List is {string}, Hold.Holds<string>",
+      "  end",
+      "  --- The type under another name.",
+      "  type Alias = Hold.Holds<string>",
+      "end",
+      "",
+      "return User"),
+  })
+  local looked = assert(docs.view({ db }, { true }))
+  local function page(query: string): string
+    return table.concat(assert(Doc.render(looked, support.nth(assert(Doc.lookup(looked, query)), 1))), "\n")
+  end
+  for _, name in ipairs({ "User.G", "User.List" }) do
+    local shown = page(name)
+    assert(shown:find("  inherited fields:\n    held: T -- What it holds.", 1, true), shown)
+    assert(shown:find("  inherited methods:\n    take(wait: integer): T -- Takes the value out.", 1, true), shown)
+  end
+  local alias = page("User.Alias")
+  assert(alias:find("  fields:\n    held: T -- What it holds.", 1, true), alias)
+  local both = page("User.Both")
+  assert(both:find("    second: B -- The second.", 1, true) and both:find("    near: integer -- How near.", 1, true), both)
+  assert(#assert(Doc.lookup(looked, "User.G.held")) == 1)
+  -- What a public declaration names is found in SQL by the same rule.
+  local rows = assert(db:rows("SELECT d.source_symbol FROM docs d WHERE d.module = 'cosmic.hold' AND d.id IN (" ..
+      symbols.named_types("main.", "p.module = 'cosmic.user'") .. ") ORDER BY d.id"))
+  local named: mut {string} = {}
+  for _, row in ipairs(rows) do
+    named[#named + 1] = row:text(1)
+  end
+  assert(table.concat(named, " ") == "Hold.Holds Hold.Holds.held Hold.Holds.take Hold.Pair Hold.Pair.second",
+    table.concat(named, " "))
+end
+
+--- Each member of a type written on one line is shown as it is declared, not as the line.
+local function test_a_type_on_one_line_shows_each_member_alone(dir: string)
+  local db = built(dir, {
+    ["cosmic/line.tl"] = source(
+      "--- Lines.",
+      "local record Line",
+      "  --- A place.",
+      "  record Point x: integer mut y?: integer end",
+      "  --- What names it.",
+      "  record Names type P = Line.Point end",
+      "  --- A list, wrapped.",
+      "  type Points = {",
+      "    Line.Point -- one of them",
+      "  }",
+      "  interface Base plain: string end",
+      "  record Outer interface In is Line.Base end end",
+      "end",
+      "",
+      "return Line"),
+  })
+  local rows = assert(db:rows("SELECT symbol, signature FROM docs WHERE module = 'cosmic.line' AND symbol GLOB '[NP]*' ORDER BY id"))
+  local found: mut {string} = {}
+  for _, row in ipairs(rows) do
+    found[#found + 1] = row:text(1) .. " = " .. row:text(2)
+  end
+  local want = {
+    "Point = record Point x: integer mut y?: integer end",
+    "Point.x = x: integer",
+    "Point.y = mut y?: integer",
+    "Names = record Names type P = Line.Point end",
+    "Names.P = type P = Line.Point",
+    "Points = type Points = { Line.Point }",
+  }
+  assert(table.concat(found, "\n") == table.concat(want, "\n"), table.concat(found, "\n"))
+  local looked = assert(docs.view({ db }, { true }))
+  local page = table.concat(assert(Doc.render(looked, support.nth(assert(Doc.lookup(looked, "Names.P")), 1))), "\n")
+  assert(page:find("    x: integer", 1, true), page)
+  -- The base is the nested type's, not the outer record's.
+  page = table.concat(assert(Doc.render(looked, support.nth(assert(Doc.lookup(looked, "Line.Outer")), 1))), "\n")
+  assert(not page:find("plain", 1, true), page)
+  page = table.concat(assert(Doc.render(looked, support.nth(assert(Doc.lookup(looked, "Outer.In")), 1))), "\n")
+  assert(page:find("plain", 1, true), page)
 end
 
 --- A public source covers the modules its database records as public

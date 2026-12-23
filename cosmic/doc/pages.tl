@@ -219,11 +219,17 @@ end
 
 --- How the page of `short`, or of an alias of it, writes the parameters of its method `member` after the method's
 --- name, the value it is called on left out: `<T>(sql: string): T` of `function map<T>(self, sql: string): T` or of
---- `map: function<T>(Handle, sql: string): T`. Nil for a member that is no method.
+--- `map: function<T>(Handle, sql: string): T`, whose first parameter may have a name and type arguments
+--- (`take: function(self: Holds<T>): T`). Nil for a member that is no method.
 local function method_tail(member: Entry, short: string): string?
   local generic, tail = member.signature:match("^function [%w_]+([^(]*)%(self%f[^%w_](.*)$")
   if generic == nil then
-    generic, tail = member.signature:match("^[%w_]+: function([^(]*)%(" .. short .. "(.*)$")
+    local called: string? = nil
+    generic, called = member.signature:match("^[%w_]+: function([^(]*)%((.*)$")
+    if called ~= nil then
+      tail = called:gsub("^self: ", ""):match("^" .. short .. "%f[^%w_.](.*)$")
+      if tail ~= nil then tail = tail:gsub("^%b<>", "") end
+    end
   end
   if generic == nil or tail == nil then return nil end
   return generic .. "(" .. (if tail:sub(1, 2) == ", " then tail:sub(3) else tail end)

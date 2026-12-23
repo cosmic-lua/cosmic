@@ -1,7 +1,7 @@
 --- What a Tailscale node's status holds, and what can be asked for it,
 --- apart from the client that asks: [`cosmic.tailscale`]'s client is a
 --- [`node.Source`], and its `status` returns a [`node.Status`]. A
---- module that reads a status, such as [`cosmic.sandbox.tailnet`], takes
+--- module that reads a status, such as the sandbox's for its tailnet targets, takes
 --- a source and requires only this, not the client with its HTTP, TLS and
 --- JSON. [`node.service_name_ok`] checks a Tailscale Service's name.
 --- @public
