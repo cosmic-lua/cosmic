@@ -361,7 +361,8 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
       sub, named = found, if found.typed == "" then named else named .. " " .. word end
       local deeper = found.subcommands
       if deeper == nil and slot < #words then
-        log:complain("help: " .. named .. " has no commands of its own, so not " .. assert(words[slot + 1]) .. help_usage)
+        log:complain("help: " .. named .. " has no commands of its own, so " ..
+            (if words[slot + 1] == "" then "none named by an empty word" else "not " .. assert(words[slot + 1]) end) .. help_usage)
         return 2
       end
       level = deeper or {}
@@ -380,6 +381,10 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
     local gone = verb_list.removed[requested]
     if gone ~= nil then
       log:complain("help: cosmic " .. requested .. " was removed: " .. gone)
+      return 2
+    end
+    if requested == "" then
+      log:complain("help: no such verb: an empty word names none" .. help_usage)
       return 2
     end
     if not known then

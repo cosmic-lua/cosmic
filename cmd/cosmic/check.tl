@@ -99,6 +99,12 @@ local function run(argv: {string}): integer
       voice.complain("--standalone takes the files to check, `cosmic check --standalone <file.tl>...`, and no --changed")
       return 2
     end
+    for _, file in ipairs(files) do
+      if file == "" then
+        voice.complain("an empty file name")
+        return 2
+      end
+    end
     return check_alone(files, false)
   end
   if parsed.set["--changed"] ~= true and stand_alone(files) then return check_alone(files, true) end

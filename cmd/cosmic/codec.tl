@@ -616,7 +616,7 @@ local function arguments(parsed: Flags.Parsed): Request?, string
   end
   local name = known(words[1])
   if name == nil then
-    return nil, ("no such encoding: %s; there are %s"):format(words[1], table.concat(names, ", "))
+    return nil, ("no such encoding: %s; there are %s"):format(if words[1] == "" then "an empty word names none" else words[1] end, table.concat(names, ", "))
   end
   local request: Request = {
     name = name, decode = parsed.set["--decode"] == true,

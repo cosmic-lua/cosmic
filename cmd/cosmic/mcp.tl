@@ -84,7 +84,7 @@ local function arguments(action: string, parsed: Flags.Parsed): Request?, string
   if timeout ~= nil then
     local seconds = tonumber(timeout)
     if seconds == nil or not timeout:match("^%d+%.?%d*$") or seconds <= 0 or seconds > 86400 then
-      return nil, "--timeout takes seconds, above 0 and at most 86400, not " .. timeout
+      return nil, "--timeout takes seconds, above 0 and at most 86400, not " .. bare.shown(timeout)
     end
     request.timeout_ns = Clock.seconds(seconds)
   end

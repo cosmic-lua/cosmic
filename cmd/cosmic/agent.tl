@@ -584,7 +584,7 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, stri
     model = if alias == "opus" then Agent.MODELS.opus elseif alias == "sonnet" then Agent.MODELS.sonnet
       elseif alias == "haiku" then Agent.MODELS.haiku else nil end
     if model == nil then
-      return nil, "--model takes opus, sonnet or haiku, not " .. tostring(alias) ..
+      return nil, "--model takes opus, sonnet or haiku, not " .. bare.shown(tostring(alias)) ..
         " (with --provider openrouter, name it vendor/name)"
     end
   end

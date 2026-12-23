@@ -499,6 +499,10 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
     log:complain("usage: cosmic --standalone <file.tl> [args...]")
     return 2
   end
+  if file == "" then
+    log:complain("--standalone: an empty file name")
+    return 2
+  end
   local source, read_trouble = Fs.read(file)
   if source == nil then
     log:complain(tostring(read_trouble))

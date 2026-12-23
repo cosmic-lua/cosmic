@@ -596,6 +596,9 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
     elseif word == "--" then
       options = false
     elseif word:sub(2, 2) == "-" or named[word] ~= nil or whole(word) then
+      if word:sub(1, 3) == "--=" then
+        return nil, "no such option: " .. word .. "; an option's name goes before the \"=\""
+      end
       local typed, value = word:match("^(%-%-?[^=]+)=(.*)$")
       if typed == nil then typed = word end
       local name = named[typed] or typed

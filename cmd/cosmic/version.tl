@@ -122,7 +122,7 @@ function version.run(argv: {string}): integer
   local Proc = require("cosmic.proc")
   local extra = argv[2]
   if extra ~= nil then
-    log:complain("--version takes nothing after it, not " .. extra)
+    log:complain("--version takes nothing after it, not " .. (if extra == "" then "an empty word" else extra end))
     return 2
   end
   local path, path_trouble = Proc.executable()
