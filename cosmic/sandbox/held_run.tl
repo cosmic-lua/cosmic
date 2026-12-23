@@ -3,11 +3,14 @@
 ---
 --- * A terminal goes through the pty relay ([`TermRelay.run`]): the program gets a pty of its own, never the
 ---   caller's terminal, whose input it could push into. This holds for every policy.
---- * Under a policy that promises "nest", a regular file open for reading or writing alone (`> out.txt`,
----   `< in.txt`) goes through a pipe, which this process copies to or from the file while it waits on the program:
----   with Landlock given up, the program could reopen the file through /proc/self/fd for what it was not opened for.
----   Each stream gets a pipe of its own, so `> f 2>&1` keeps each stream's order but not their order between them.
---- * A pipe, a device, a file open for both and a socket are the program's as they are. A directory is refused,
+--- * A regular file open for appending (`>> log`) goes through a pipe, which this process copies to the file while it
+---   waits on the program: the program could empty the file, or clear O_APPEND and overwrite it. This holds for every
+---   policy.
+--- * Under a policy that promises "nest", so does a regular file open for reading or writing alone (`> out.txt`,
+---   `< in.txt`): with Landlock given up, the program could reopen the file through /proc/self/fd for what it was not
+---   opened for.
+--- * Standard output and standard error that are the same file (`>> log 2>&1`) share one pipe, which keeps their order.
+--- * A pipe, a device, any other file and a socket are the program's as they are. A directory is refused,
 ---   as [`Child.start`] refuses it, and so is, under "nest", a socket that can still reach a new address (any but a
 ---   unix stream or seqpacket one that is connected or listening), a device open one way (but /dev/null and its
 ---   like), and any descriptor opened with O_PATH. Descriptors above 2 are handed only as the start's `fds` names them.
@@ -28,7 +31,6 @@
 local Child = require("cosmic.child")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Signal = require("cosmic.signal")
 local TermRelay = require("cosmic.sandbox.term_relay")
@@ -42,17 +44,27 @@ end
 --- How often a run with no terminal looks for its program's end and a signal to pass on.
 local POLL_MS <const> = 20
 
---- Whether this process's descriptor `fd` may be handed as it is to a child that promises nest: not a regular file
---- opened for less than reading and writing, which the child could open again for more through /proc/self/fd.
+--- Whether this process's descriptor `fd` is a regular file that a held child may not be handed ([`Child.start`]
+--- refuses it): one open for appending, which the child could empty or overwrite, or, where it promises nest, one
+--- opened for less than reading and writing, which it could open again for more through /proc/self/fd.
 --- TODO: relay a socket that [`Child.start`] refuses a nest child too, once a run is started with one as a standard
 --- stream (an inetd's, say): the copy takes a stream that never waits, which a socket is not.
-local function handable(fd: integer): boolean
+local function copied(fd: integer, nests: boolean): boolean
   local st, _ = sys.fstat(fd)
-  if st == nil or st.kind ~= "file" then return true end
-  local info, _ = Fs.read("/proc/self/fdinfo/" .. tostring(fd))
-  local flags = if info ~= nil then info:match("flags:%s*(%d+)") else nil end
-  local mode = if flags ~= nil then (math.tointeger(tonumber(flags, 8)) or 0) & 3 else 0 end
-  return mode == 2
+  if st == nil or st.kind ~= "file" then return false end
+  local found, _ = sys.fd_status(fd)
+  local flags = found or 0
+  return (flags & sys.O_APPEND ~= 0 and flags & 3 ~= 0) or (nests and flags & 3 ~= 2)
+end
+
+--- Whether [`HeldRun.run`] relays one of this process's standard streams to a program held to `policy`, rather than
+--- hand it over.
+function HeldRun.relays(policy: Sandbox.Policy): boolean
+  local nests = Sandbox.nests(policy)
+  for number = 0, 2 do
+    if sys.isatty(number) or copied(number, nests) then return true end
+  end
+  return false
 end
 
 --- The most bytes moved at a time, and the most one copy moves in a turn before the loop goes on.
@@ -221,14 +233,25 @@ local function unplumb(plumbing: Plumbing): Failure?
   end
 end
 
---- The plumbing of a run under `policy`: where it promises nest, each of this process's standard streams that is a
---- file open for reading or writing alone ([`handable`]) goes through a pipe this process copies; the rest, terminals
---- among them, are the program's as they are. Nil and why where a pipe cannot be made.
+--- Whether standard output and standard error are the same file, which one pipe then keeps in order.
+local function one_output(): boolean
+  local out, _ = sys.fstat(1)
+  local err, _ = sys.fstat(2)
+  return out ~= nil and err ~= nil and out.dev == err.dev and out.ino == err.ino
+end
+
+--- The plumbing of a run under `policy`: each of this process's standard streams that is a file its program may not
+--- hold ([`copied`]) goes through a pipe this process copies; the rest, terminals among them, are the program's as
+--- they are. Nil and why where a pipe cannot be made.
 local function plumbed(policy?: Sandbox.Policy): Plumbing?, string
   local plumbing: Plumbing = { streams = {}, copies = {}, kept = {}, notes = {} }
-  if policy == nil or not Sandbox.nests(policy) then return plumbing, "" end
+  if policy == nil then return plumbing, "" end
+  local nests = Sandbox.nests(policy)
   for number = 0, 2 do
-    if not handable(number) then
+    local out = plumbing.streams[1]
+    if number == 2 and out ~= nil and one_output() then
+      plumbing.streams[2] = out
+    elseif copied(number, nests) then
       local inward = number == 0
       -- A write to a pipe whose program has gone fails with EPIPE rather than ending this process.
       if inward then
@@ -327,8 +350,11 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
   -- Held to the end, however the run is left: a raise, or its task's kill.
   local plumbing <close>: Plumbing = made_plumbing
   if notes ~= nil then plumbing.notes = notes end
+  -- The relay is held too, so what standard error is copied through is its log.
+  local errors = plumbing.streams[2]
   local options: Child.Options = { ...start,
-    relay_log = if notes ~= nil then notes[2] else start.relay_log end,
+    relay_log = if notes ~= nil then notes[2] elseif errors ~= nil and start.relay_log == "inherit" then errors
+      else start.relay_log end,
     stdin = plumbing.streams[0], stdout = plumbing.streams[1], stderr = plumbing.streams[2] }
   if terminal then
     local watches: mut {TermRelay.Watch} = {}

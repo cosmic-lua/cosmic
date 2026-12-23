@@ -98,18 +98,11 @@ parts of a policy that a running process can take on. `cosmic run` and
   send to a new address, or a directory, file or device it could open again
   for more than it was opened for (a terminal opened with O_PATH, a
   read-only file).
-- **a handed file or pipe gives more than its open flags say.** this
-  holds for each standard stream and each `fds` descriptor. a program
-  handed a log opened with `O_APPEND` can empty it (`ftruncate`) or
-  clear the flag (`fcntl`) and overwrite it. with `nest` it can do so
-  only where the log is open for reading too: it is handed no file open
-  for writing alone. a program that runs as the user who made a pipe can
-  open the pipe's other end through `/proc/self/fd/N`, and so read what
-  others write to it or write to its readers. the filter sees no
-  descriptor's flags, and programs need both calls; Landlock governs no
-  pipe without a name. streams are relayed only where `nest` needs it,
-  because a relay loses the order of `>> log 2>&1`. to hold a program to
-  adding, hand it a pipe of its own and copy from that to the log.
+- **a handed pipe gives both its ends.** a program that runs as the user
+  who made a pipe can open the pipe's other end through
+  `/proc/self/fd/N`, and so read what others write to it or write to its
+  readers. Landlock governs no pipe without a name. hand a program a
+  pipe that no other process shares.
 - **abstract socket names are shared.** a program with no network
   namespace may bind a free one before a host service does.
 - **an older kernel holds less.** below Landlock ABI 10 the seccomp

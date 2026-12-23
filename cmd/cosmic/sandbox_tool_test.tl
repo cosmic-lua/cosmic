@@ -9,10 +9,13 @@
 --- applicable (`requires`), and a host that refuses one skips them
 --- (Test.skip).
 
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 local searchable = require("internal.build.searchable")
 local fixture = require("cmd.cosmic.sandbox_tool_fixture")
 
@@ -118,6 +121,45 @@ local function test_fd_hands_the_callers_descriptor_to_the_program(tmp: string)
   -- A descriptor the caller does not hold fails the start.
   local none = cosmic(tmp, { "sandbox", "--system", "--fd", "9", "--", "true" })
   assert(none.code == 125 and none.err:find("^cosmic: sandbox: ") ~= nil, tostring(none.code) .. none.err)
+end
+
+--- A log handed as `>> log 2>&1` is the program's to add to alone: it cannot empty it, though it holds a stream that
+--- writes to it, and what it writes to either stream is there in the order it wrote it.
+local function test_a_log_is_added_to_and_never_emptied(tmp: string)
+  searchable.open(tmp)
+  assert(Fs.write(tmp .. "/log", "history\n"))
+  local log = assert(sys.open(tmp .. "/log", sys.O_WRONLY | sys.O_APPEND))
+  local program = assert(Proc.executable())
+  local started = Test.cosmic({ "sandbox", "--cwd", "/", "--", program, "-e", [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+for number = 1, 20 do
+  assert(Fs.put(if number % 2 == 0 then Fs.stderr else Fs.stdout end, tostring(number) .. "\n"))
+end
+for fd = 1, 2 do
+  local emptied, _ = sys.ftruncate(fd, 0)
+  assert(not emptied)
+end
+]] }, { cwd = tmp, stdin = "null", stdout = log, stderr = log, timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local _, _ = sys.close(log)
+  local want: mut {string} = { "history" }
+  for number = 1, 20 do
+    want[#want + 1] = tostring(number)
+  end
+  local text = assert(Fs.read(tmp .. "/log"))
+  if result.code == 125 and ChildPolicy.unsandboxable(text) then Test.skip(text) end
+  assert(result.code == 0 and text == table.concat(want, "\n") .. "\n", tostring(result.code) .. ": " .. text)
+end
+
+--- `--fd` hands no log: nothing here copies to it.
+local function test_fd_refuses_a_file_open_for_appending(tmp: string)
+  assert(Fs.write(tmp .. "/log", "history\n"))
+  local log = assert(sys.open(tmp .. "/log", sys.O_WRONLY | sys.O_APPEND))
+  local ran = cosmic(tmp, { "sandbox", "--system", "--fd", "5", "--", "true" }, { [5] = log })
+  local _, _ = sys.close(log)
+  assert(ran.code == 125 and ran.err:find("descriptor 5 is a file open for appending", 1, true) ~= nil,
+    tostring(ran.code) .. ran.err)
 end
 
 local function test_cwd_starts_the_program_there_and_relative_paths_are_its(tmp: string)

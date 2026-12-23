@@ -176,11 +176,11 @@
 --- The program's standard streams are this program's own. It gets no
 --- other descriptor except those that `--fd` names.
 ---
---- On Linux, the program can empty and overwrite a file that it gets open
---- for writing, also one opened to append to (`>> log`). To protect a log,
---- use `| cat >> log` (with `--promise nest`, a standard stream sent
---- to `>> log` is relayed so already). The program can also open the other end of a pipe that the same
---- user made, to read what others write to it or to write to its readers.
+--- A standard stream opened to append to (`>> log`) is relayed: the
+--- program can add to the log, and cannot empty or overwrite it. `--fd`
+--- refuses such a file. On Linux, the program can open the other end of a
+--- pipe that the same user made, to read what others write to it or to
+--- write to its readers.
 ---
 --- Each standard stream that is a terminal is given to the program as a terminal of
 --- its own, a pty (a pipe or a file is given as it is):

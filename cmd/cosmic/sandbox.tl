@@ -41,9 +41,10 @@
 --- cosmic/sandbox/term_filter.tl on its way to the caller's
 --- terminal, and where stdin is the terminal it is held raw for the run
 --- and put back as it was. A stream that is a pipe or a file is the
---- program's own, unfiltered, but where a `--promise nest` lets the program
---- give up Landlock: a file open for reading or writing alone (`> out.txt`)
---- then goes through a pipe this process copies ([`HeldRun.run`]). On macOS
+--- program's own, unfiltered, but for a file open for appending (`>> log`)
+--- and, where a `--promise nest` lets the program give up Landlock, one open
+--- for reading or writing alone (`> out.txt`): these go through a pipe this
+--- process copies ([`HeldRun.run`]). On macOS
 --- the program's Seatbelt profile grants it that pty ([`Child.start_on_pty`]).
 ---
 --- THE RELAY: a `--connect` starts the network relay of [`Child.start`], whose
@@ -700,14 +701,13 @@ local function run_child(argv: {string}, opts: Child.Options, guard?: Signal.Gua
 end
 
 --- The program run by [`HeldRun.run`], which relays what of this process's standard streams it may not hold: a
---- terminal through a pty of its own ([`TermRelay.run`]), and under a policy that nests, a file open for reading or
---- writing alone through a pipe. With neither, it is [`Child.run`]'s. Its failure is in words, as [`verb.Io`]'s `run` gives it, without HeldRun's own
+--- terminal through a pty of its own ([`TermRelay.run`]), and through a pipe a file open for appending and, under a
+--- policy that nests, one open for reading or writing alone. With neither, it is [`Child.run`]'s. Its failure is in words, as [`verb.Io`]'s `run` gives it, without HeldRun's own
 --- prefix.
 local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
-  -- With no terminal to relay and no nest to copy a file for, Child.run waits on the exit itself, not in turns.
+  -- With no terminal to relay and no file to copy, Child.run waits on the exit itself, not in turns.
   local policy, _ = Child.policy_of(opts)
-  local nests = policy ~= nil and policy ~= false and Sandbox.nests(policy)
-  if not nests and not (sys.isatty(0) or sys.isatty(1) or sys.isatty(2)) then
+  if policy == nil or policy == false or not HeldRun.relays(policy) then
     return run_child(argv, opts, guard)
   end
   if guard ~= nil then
@@ -967,6 +967,11 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     complain("the network relay died, so the program was ended")
   end
   local status = Child.shell_status(result)
+  -- The program wrote into a pipe, and ends by SIGPIPE or well: the loss is known here alone.
+  if result.lost_output ~= nil then
+    complain("standard output: " .. result.lost_output)
+    if status == 0 or result.signal == sys.SIGPIPE then return bare.undone end
+  end
   -- A loader that is not granted a library exits so too, and says only that the file is not there.
   if status == NOT_FOUND and not takes_system(policy) and is_loaded(Array.at(request.argv, 1), request.cwd) then
     complain("the program exited 127: if it could not load a shared library, --system grants the system's")
@@ -1002,7 +1007,7 @@ verb.spec = {
   bare = true,
   program_slot = verb.program_slot,
   takes = "options, then a program and its arguments",
-  exits = "`sandbox` prints nothing of its own when the program starts (`--tailnet-node` says what its node does; a program that loads libraries and exits 127 without `--system` gets a hint at it; `--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it or the wait for the node's sign-in, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
+  exits = "`sandbox` prints nothing of its own when the program starts (`--tailnet-node` says what its node does; a program that loads libraries and exits 127 without `--system` gets a hint at it; `--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it or the wait for the node's sign-in, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 5 when a file that is standard output did not take all that the program wrote, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
   passthrough = "its output and exit status are the program's (cmd/cosmic/sandbox_test.tl)",
 }
 
