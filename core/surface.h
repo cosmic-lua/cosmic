@@ -46,10 +46,10 @@ void cosmic_surface_finish (lua_State *L);
 
 /* Writes into `out` where an error now being raised was raised, for a
  * message handler: "chunk:line" of the first frame from `level` up that runs
- * a Lua function outside the standard library (`cosmic.*`), whose line is the
- * program's own, or else of the first that runs one. False, with `out`
- * untouched, where the stack holds none. An error a coroutine
- * raised is placed where the running thread resumed it. Allocates nothing. */
+ * a Lua function outside cosmic's own modules, whose line is the program's,
+ * or else of the first that runs one. False, with `out` untouched, where the
+ * stack holds none. An error a coroutine raised is placed where the running
+ * thread resumed it. Allocates nothing. */
 bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size);
 
 /* If `name` is a library the surface removed (io, os, debug), pushes

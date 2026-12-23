@@ -202,7 +202,7 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
         local message = if answer is string or answer is number then text
           elseif text:find("^%a+: 0x%x+$") == nil then text else "failed" end
         logger.log:complain(message)
-        -- As the core asks for them: each alone, and one that raises says nothing.
+        -- Each alone, as the core asks for them, so one that raises leaves the other.
         local function beneath(ask: function(): string?)
           local asked, said = pcall(ask)
           if asked and said ~= nil then

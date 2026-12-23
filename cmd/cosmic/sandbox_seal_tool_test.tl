@@ -97,6 +97,21 @@ local function test_closure_takes_the_requires_of_a_script_in_the_new_grammar_fr
   assert(#left_over() == 0, table.concat(left_over(), " "))
 end
 
+--- An error nothing caught in a script sealed without [`cosmic.errors`] still names its place, but not beside a message that
+--- names a line of the script already.
+local function test_a_sealed_script_names_where_it_raised(tmp: string)
+  local program = (assert(Proc.executable()))
+  local function said(name: string, source: string): string
+    assert(Fs.write(tmp .. "/" .. name, source))
+    searchable.share(tmp .. "/" .. name)
+    local ran = cosmic(tmp, { "sandbox", "--closure", "--", program, name })
+    assert(ran.code == 1, tostring(ran.code) .. ran.out .. ran.err)
+    return ran.err
+  end
+  assert(said("plain.tl", 'print("on")\nerror("plain", 0)\n') == "cosmic: plain\ncosmic: at plain.tl:2\n")
+  assert(said("blame.tl", 'local function f() error("two", 2) end\nf()\n') == "cosmic: blame.tl:2: two\n")
+end
+
 --- The core's own modules ([`cosmic.sys`]) are no database's, and a require
 --- only of a type is not carried.
 local function test_closure_takes_the_cores_modules_and_leaves_type_requires_out(tmp: string)

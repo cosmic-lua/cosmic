@@ -145,10 +145,16 @@ static int surface_where (lua_State *L) {
   return 1;
 }
 
-/* Whether `chunk` is a module of the standard library or its internals. */
-static bool library_chunk (const char *chunk) {
-  return strncmp(chunk, "cosmic.", 7) == 0 ||
-         strncmp(chunk, "internal.cosmic.", 16) == 0;
+/* Whether `chunk` is a module of the standard library or of the tool, whose
+ * frames stand around those of a program it runs. */
+static bool cosmics_chunk (const char *chunk) {
+  static const char *const own[] = {
+    "cosmic.", "internal.cosmic.", "internal.build.", "cmd.cosmic.",
+  };
+  for (size_t i = 0; i < sizeof own / sizeof *own; i++) {
+    if (strncmp(chunk, own[i], strlen(own[i])) == 0) return true;
+  }
+  return false;
 }
 
 bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size) {
@@ -162,16 +168,13 @@ bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size) {
     /* A chunk named by '@' or '=' is told by its whole name, which
      * `short_src` cuts. */
     const char *chunk = ar.source[0] == '@' || ar.source[0] == '=' ? ar.source + 1 : ar.short_src;
-    bool library = library_chunk(chunk);
-    if (library && found) {
+    bool ours = cosmics_chunk(chunk);
+    if (ours && found) {
       continue;
     }
     found = true;
-    int length = snprintf(out, size, "%s:%d", chunk, ar.currentline);
-    if (length < 0 || (size_t)length >= size) {
-      snprintf(out, size, "%s:%d", ar.short_src, ar.currentline);
-    }
-    if (!library) {
+    snprintf(out, size, "%s:%d", chunk, ar.currentline);
+    if (!ours) {
       break;
     }
   }

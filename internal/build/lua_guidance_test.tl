@@ -1,6 +1,6 @@
 --- A child of a module that declares `lua` ([`cosmic.test`]) runs a sealed database of the module's closure and of
 --- what `cosmic -e` loads (internal/build/test_inputs.tl's `lua_loads`), and the core asks cosmic.errors for an
---- uncaught error's guidance (core/main.c's `ask_errors`): this module requires nothing that holds cosmic.errors,
+--- uncaught error's place and guidance (core/main.c's `ask_errors`): this module requires nothing that holds cosmic.errors,
 --- so only `lua_loads` puts it where the child finds it. Without it the child prints no guidance, silently.
 
 local Child = require("cosmic.child")
@@ -39,6 +39,9 @@ local function test_an_uncaught_error_names_the_programs_line(tmp: string)
   assert(asserted:find("cosmic: at " .. file .. ':2: assert(Fs.read("/nope"))\n', 1, true) ~= nil, asserted)
   local caught = said('local Test = require("cosmic.test")\nTest.raises(function() end)\n')
   assert(caught:find("cosmic: at " .. file .. ":2: Test.raises(function() end)\n", 1, true) ~= nil, caught)
+  local tailed = said('local Test = require("cosmic.test")\nreturn function(_argv: {string}): string\n' ..
+      '  return Test.raises(function() end)\nend\n')
+  assert(tailed:find("cosmic: at internal/build", 1, true) == nil, "the tool's frames are not the program's: " .. tailed)
   local blamed = said('local function f() error("two", 2) end\nf()\n')
   assert(blamed:find("cosmic: at " .. file .. ":2: f()\n", 1, true) ~= nil, blamed)
 end

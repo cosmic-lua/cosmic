@@ -193,8 +193,9 @@ static bool open_database (const char *path, int given,
 }
 
 /* Where the stack stood when the error that ended the program was raised
- * (core/surface.c), or "" where no Lua frame did. Kept here and
- * not in the state, since noting it must not allocate. */
+ * (core/surface.c), or "" where no Lua frame did or memory ran out, for
+ * which Lua calls no handler. Kept here and not in the state, since noting
+ * it must not allocate. */
 static char raised[COSMIC_RAISED_CAPACITY];
 
 /* The message handler of the program's run: notes where the error was
@@ -292,10 +293,15 @@ static int failed (lua_State *L) {
     lua_pushliteral(L, "");
     message = "";
   }
-  if (!print_beneath(L, position) && raised[0] != '\0' &&
-      strncmp(message, raised, strlen(raised)) != 0) {
-    /* No source to read the line from: the place as it is. */
-    fprintf(stderr, "cosmic: at %s\n", raised);
+  if (!print_beneath(L, position)) {
+    /* No source to read the line from: the place as it is, but beneath a
+     * message that opens with a line of the same chunk, whose name Lua may
+     * have cut to `...`. */
+    const char *line = strrchr(raised, ':');
+    if (line != NULL && strncmp(message, "...", 3) != 0 &&
+        strncmp(message, raised, (size_t)(line - raised) + 1) != 0) {
+      fprintf(stderr, "cosmic: at %s\n", raised);
+    }
   }
   if (message[0] != '\0') {
     print_beneath(L, guidance);

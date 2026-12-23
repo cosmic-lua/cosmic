@@ -301,7 +301,8 @@ end
 --- `cosmic: at <file>:<line>: <that line>` for line `line` of the chunk
 --- `name`: a module some database holds, or else the file a run without a
 --- tree loaded -- the one `cosmic <file.tl>` was given, whose chunk is named
---- as its module, or the path `--standalone` names its chunk by. Nil where
+--- as its module, or the path that ends in `.tl` which `--standalone`
+--- names its chunk by. Nil where
 --- the line cannot be read.
 local function shown(name: string, line: integer): string?
   local held = Store.module_source(name)
@@ -331,9 +332,14 @@ local function line_said(message: string, chunk: string): string?
   if message:sub(1, #chunk + 1) == chunk .. ":" then
     return message:match("^(%d+):", #chunk + 2)
   end
-  local tail, line = message:match("^%.%.%.([^\n]-):(%d+):")
-  if tail ~= nil and tail ~= "" and chunk:sub(-#tail) == tail then
-    return line
+  local cut = message:match("^%.%.%.([^\n]+)")
+  if cut ~= nil then
+    for at, line in cut:gmatch("():(%d+):") do
+      local tail = cut:sub(1, at - 1)
+      if tail ~= "" and chunk:sub(-#tail) == tail then
+        return line
+      end
+    end
   end
   return nil
 end
@@ -353,6 +359,9 @@ function Errors.position(message: string, raised?: string): string?
   local own = if chunk ~= nil then line_said(message, chunk) else nil end
   if own ~= nil then
     name, line = chunk, own
+  elseif message:sub(1, 3) == "..." then
+    -- The cut name of another chunk: its line is in the message, and `raised` would name one beside it.
+    return nil
   elseif name ~= nil and (Store.module_source(name) == nil or
       chunk ~= nil and LibraryNames.has(name) and not LibraryNames.has(chunk)) then
     name = nil
