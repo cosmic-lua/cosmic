@@ -307,7 +307,7 @@ local function event_log(): string
   local lines: mut {string} = {}
   for i = 1, 400 do
     local t = 36000 + i * 7
-    lines[#lines + 1] = string.format("%02d:%02d:%02d %s %s %s", t // 3600, t // 60 % 60, t % 60,
+    lines[#lines + 1] = string.format("%02d:%02d:%02d %s %s %s", t // 3600, (t // 60) % 60, t % 60,
       levels[draw(#levels) + 1], components[draw(#components) + 1], messages[draw(#messages) + 1])
   end
   return table.concat(lines, "\n") .. "\n"
@@ -352,7 +352,7 @@ return function(argv: {string}): integer
         local first = 1
         if cursor is string then
           local at = math.tointeger(tonumber(cursor))
-          if at == nil or at < 1 then return Mcp.result({ "list_items: no such cursor: " .. cursor }, true) end
+          if at == nil or at < 1 then return Mcp.result({ "list_items: no such cursor: " .. cursor }, { failed = true }) end
           first = at
         end
         local page: mut {Json.Value} = {}
@@ -372,7 +372,7 @@ return function(argv: {string}): integer
           { "id", "name", "category", "price_cents", "stock" }) },
       call = function(args: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
         local item = by_id[tostring(args["id"])]
-        if item == nil then return Mcp.result({ "no item " .. tostring(args["id"]) }, true) end
+        if item == nil then return Mcp.result({ "no item " .. tostring(args["id"]) }, { failed = true }) end
         return Mcp.structured(item)
       end,
     } },
@@ -1448,7 +1448,7 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
   local first_tool = options.tools[1]
   -- What a task's truth and setup are run with: `$tool`, `$files` and `$shared`.
   local function prefix(task: Agent.Task): string
-    return "tool=" .. quoted(first_tool and first_tool.path or "cosmic") .. "; files=" ..
+    return "tool=" .. quoted((first_tool and first_tool.path) or "cosmic") .. "; files=" ..
       quoted((options.testdata or "") .. "/files/" .. task.name) .. "; shared=" ..
       quoted((options.testdata or "") .. "/files/truth") .. "; "
   end
@@ -1928,7 +1928,7 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
     if i == 1 then base = graded end
     local sources = ranked(bytes, function(n: integer): string
       -- About four bytes a token.
-      return string.format("%.0f", n / 4 / math.max(#graded, 1))
+      return string.format("%.0f", (n / 4) / math.max(#graded, 1))
     end)
     if sources ~= nil then printed[#printed + 1] = { tool = tool.name, sources = sources } end
   end
@@ -2492,7 +2492,7 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
     if found == nil then return complain("--against " .. against .. ": " .. bad) end
     before = found
   end
-  local db, db_why = Runs.open(options.db or out .. "/runs.db")
+  local db, db_why = Runs.open(options.db or (out .. "/runs.db"))
   if db == nil then return complain(db_why) end
   -- The arms this process runs, each as the binary it keeps.
   local only: mut {string: boolean} = {}
@@ -2545,7 +2545,7 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
     if reopened == nil then return complain(reopened_why) end
   end
   log("begun: arms " .. table.concat(selected, ", ") .. "; reps " .. tostring(options.reps) .. "; db " ..
-      (options.db or out .. "/runs.db"))
+      (options.db or (out .. "/runs.db")))
   local jobs = options.jobs or Agent.default_jobs(#selected)
   local stopped: string? = nil
   if jobs > 1 and options.arms == nil and #selected > 1 then

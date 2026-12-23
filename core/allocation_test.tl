@@ -38,6 +38,7 @@ local raw_cipher = require("internal.cosmic.cipher")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Csv = require("cosmic.csv")
+local CsvFile = require("cosmic.csv.file")
 local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -763,9 +764,9 @@ local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
     local db = assert(Sqlite.memory())
-    assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == 2)
+    assert(assert(CsvFile.load(db, "t", { path = path, raw = true })).count == 2)
     assert(assert(db:one("SELECT b FROM t")):text(1) == 'x "y"')
-    assert(assert(Csv.load(db, "u", { text = text, raw = true })).count == 2)
+    assert(assert(CsvFile.load(db, "u", { text = text, raw = true })).count == 2)
     assert(db:close())
     assert(Csv.encode(assert(Csv.decode(text))) == text and #assert(Csv.table(text)).rows == 2)
   end)
@@ -780,10 +781,10 @@ local function test_a_load_that_raises_leaves_no_text_and_no_savepoint(tmp: stri
   assert(Fs.write(path, text))
   local db = assert(Sqlite.memory())
   local count = 0
-  local sources: {Csv.Source} = { { text = text }, { path = path } }
+  local sources: {CsvFile.Source} = { { text = text }, { path = path } }
   for _, source in ipairs(sources) do
     -- Made here, since a refusal outside pcall would end the test.
-    local function loads() local _, _ = Csv.load(db, "t", source) end
+    local function loads() local _, _ = CsvFile.load(db, "t", source) end
     for _, once in ipairs({ true, false }) do
       local after, refused = 0, 0
       repeat
@@ -1020,7 +1021,7 @@ local function test_hash_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "HMAC hashing under refusal")
 end
 
---- nanopb reads from the bytes it is given and allocates nothing. A message is one userdata that holds its
+--- A read of the bytes allocates nothing. A message is one userdata that holds its
 --- fields, and each value a binding returns is a string or a table of Lua's own, so a refusal of any raises and leaves no C memory.
 local function test_protobuf_leaves_nothing_whenever_an_allocation_fails()
   local inner = assert(Protobuf.writer():string(1, "a"):int(2, 7):encode())
@@ -1649,7 +1650,7 @@ local function test_sqlite_existing_only_open_releases_every_refused_allocation(
   local statements = testing.open_statements()
   local bytes, blocks = testing.c_heap()
   for _, present in ipairs({ true, false }) do
-    local target = present and path or tmp .. "/missing.db" -- checked: and_ternary
+    local target = if present then path else tmp .. "/missing.db" end
     local ended = AllocationFixture.under_every_failure(function()
       local db, why = Sqlite.open(target, { writable = true, create = false })
       if present then
@@ -1683,7 +1684,7 @@ local function test_full_fsync_preserves_its_descriptor_under_allocation_failure
   assert(sys.close(fd))
   AllocationFixture.under_every_failure(function()
     local ok, why, errno = sys.full_fsync(fd)
-    assert(ok == false and why ~= "" and errno == (darwin and sys.EBADF or sys.ENOSYS)) -- checked: and_ternary
+    assert(ok == false and why ~= "" and errno == if darwin then sys.EBADF else sys.ENOSYS end)
   end)
 end
 

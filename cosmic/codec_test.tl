@@ -219,7 +219,7 @@ local function test_a_megabyte_round_trips()
   local big = table.concat(parts)
   assert(assert(Codec.unhex(Codec.hex(big))) == big)
   local text = Codec.base64(big .. "x")
-  assert(#text == (#big + 1 + 2) // 3 * 4)
+  assert(#text == ((#big + 1 + 2) // 3) * 4)
   assert(assert(Codec.unbase64(text)) == big .. "x")
   assert(assert(Codec.unbase64url(Codec.base64url(big .. "xy"))) == big .. "xy")
 end

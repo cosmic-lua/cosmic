@@ -558,7 +558,7 @@ local function test_mtimes_outside_the_octal_field_round_trip_through_pax()
     seen[e.path] = e.mtime
   end
   assert(seen.old == -86400, tostring(seen.old)) -- checked: map_field*2
-  assert(seen.far == 1 << 40, tostring(seen.far)) -- checked: map_field*2
+  assert(seen.far == (1 << 40), tostring(seen.far)) -- checked: map_field*2
   assert(seen.now == 1700000000, tostring(seen.now)) -- checked: map_field*2
 end
 
@@ -834,4 +834,44 @@ local function bench_reader_1000_files(b: Bench.B)
     end
     assert(r:close())
   end
+end
+
+--- Of a pax key's records the last one stands, whatever is around it: records of keys that nothing reads, with no `=`,
+--- with no value, or short. What follows a record with an impossible length is not read.
+local function test_the_last_record_of_a_pax_key_stands()
+  local cases: {{string}} = {
+    { pax_rec("path", "a") .. pax_rec("path", "b"), "b" },
+    -- Only what stands is checked.
+    { pax_rec("path", "a\0b") .. pax_rec("path", "c"), "c" },
+    { ("4 =\n"):rep(1000) .. "2 " .. pax_rec("path", "a=b") .. "5 no\n" .. pax_rec("paths", "c"), "a=b" },
+    { pax_rec("comment", "path=c"), "file" },
+    { "012 path=ab\n", "ab" },
+    { pax_rec("path", "a") .. "0 path=b\n" .. pax_rec("path", "c"), "a" },
+    { pax_rec("path", "a") .. "99 path=b\n", "a" },
+    { pax_rec("path", "a") .. ("9"):rep(40) .. " path=b\n", "a" },
+    { pax_rec("path", "a") .. "9", "a" },
+    { pax_rec("path", "a") .. "3 \n" .. pax_rec("path", "b"), "b" },
+  }
+  for _, case in ipairs(cases) do
+    local body, name = case[1]!, case[2]!
+    local r = Tar.reader(Stream.from_string(header("P", "x", #body) .. padded(body) .. header("file", "0", 0) .. END))
+    local got = entry_of(r).path
+    assert(got == name, body:sub(-40) .. " gives " .. got)
+  end
+end
+
+--- A header's records are read in one pass in C: a quarter of a million of them take no more of the interpreter's
+--- instructions than a few do.
+local function test_many_short_pax_records_cost_little()
+  local records = ("4 =\n"):rep(1 << 18)
+  local ok, why = Fuzz.replay({
+    name = "many pax records",
+    budget = 20000,
+    gen = function(_src: Fuzz.Source): string return "" end,
+    check = function(input: string): boolean, string
+      local entry, trouble = Tar.reader(Stream.from_string(input)):next()
+      return entry ~= nil and entry ~= false and entry.path == "f", tostring(trouble)
+    end,
+  }, header("P", "x", #records) .. padded(records) .. header("f", "0", 0) .. END)
+  assert(ok, why)
 end

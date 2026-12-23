@@ -131,29 +131,25 @@ local record Privacy
   last_reads: mut {integer: integer}
 end
 
---- What a numeric loop `for i = 1, #t do` whose body leaves the length of `t` alone knows: `i` is a key `t` has for as long
---- as the body runs, so a non-nil value written at it overwrites a slot and leaves no hole ([`Writes.leaves_no_hole`]).
-local record Fill
+--- What a range test `i >= 1 and i <= #t` knows ([`Writes.ranges_of`]): `i` is a key `t` has for as long as the block runs.
+local record Range
   --- The id of the binding of `i`.
   var: integer
-  --- The local `t`, as the loop writes it.
+  --- The local `t`, as the test writes it.
   object: Ast.Exp
-  --- Whether the loop steps by 1 (no step, or a literal 1). It need not reach `#t`: a limit of `math.min(n, #t)` stops
-  --- short of it.
-  unit: boolean
 end
 
---- What a numeric loop `for i = a, #t - b do` by 1 whose body leaves the length of `t` alone knows: `i` is an integer from
---- `from` to the length of `t` less `slack` for as long as the body runs, so `t[i + c]` is an element `t` has where
+--- What a numeric loop `for i = a, #t - b do`, or `for i = #t - b, a, -1 do`, whose body leaves the length of `t` alone
+--- knows: `i` is an integer from `from` to the length of `t` less `slack` for as long as the body runs, so `t[i + c]` is an element `t` has where
 --- `from + c` is 1 or more and `c` is at most `slack` ([`Writes.counted_read`]).
 local record Span
   --- The id of the binding of `i`.
   var: integer
   --- The local `t`, as the loop writes it.
   object: Ast.Exp
-  --- The literal `a` the loop starts at, 1 or more.
+  --- The literal `a` the loop starts at, or counts down to, 1 or more.
   from: integer
-  --- The literal `b` the loop stops short of `#t` by, 0 where it runs to `#t`.
+  --- The literal `b` that keeps the loop short of `#t`, 0 where it reaches `#t`.
   slack: integer
 end
 
@@ -197,11 +193,9 @@ local record Loop
   breaks: Flow.State?
   --- The states at the `continue`s, met.
   continues: Flow.State?
-  --- What the loop knows of the keys it counts, where it counts the keys of an array.
-  fill: Fill?
   --- What the loop knows of the arrays it fills in order, where it counts from 1 by 1.
   grow: Grow?
-  --- What the loop knows of the keys around its index, where it counts keys of an array by 1.
+  --- What the loop knows of the keys around its index, where it counts the keys of an array.
   span: Span?
   --- Where the loop has the form of one that counts the keys of an array but its body may change the array: what stopped
   --- the proof, which the hint of a read at its index names.
@@ -407,7 +401,7 @@ local record Ctx
   map_reads: mut {integer: boolean}
   --- The range tests of the arms of `if` being walked ([`Writes.ranges_of`]), innermost last: what a write
   --- ([`Writes.leaves_no_hole`]) and a read ([`Writes.counted_read`]) at the index tested stand on.
-  mut ranges: mut {Fill}
+  mut ranges: mut {Range}
   --- The range tests of the arms of `if` being walked that their condition or block stopped from proving the keys of
   --- the array they test ([`Writes.range_tests`]), innermost last: what the hint of a read at the index tested names.
   mut lost_ranges: mut {Lost}
@@ -525,7 +519,7 @@ local record Context
   type Member = Member
   type Members = Members
   type Privacy = Privacy
-  type Fill = Fill
+  type Range = Range
   type Span = Span
   type Grow = Grow
   type Loop = Loop

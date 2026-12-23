@@ -88,7 +88,6 @@ function run_stamp.key_of(tool: string, target: string, rows: string, links: str
   parts[#parts + 1] = Store.meta("boot_hash") or ""
   parts[#parts + 1] = Store.meta("compiler") or ""
   parts[#parts + 1] = Store.meta("image_hash") or ""
-  parts[#parts + 1] = Store.meta("receivers") or ""
   parts[#parts + 1] = Store.meta("runtime_basis") or ""
   parts[#parts + 1] = Store.meta("writer") or ""
   return Hash.hex_sha256(table.concat(parts, "\0"))

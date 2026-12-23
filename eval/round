@@ -8,5 +8,8 @@
 #              [--jobs N] [--max-turns N] [--timeout S]
 set -eu
 
+# The harness commit is this checkout's, not one these name.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 exec "$root/bin/cosmic-bootstrap" --standalone "$root/eval/round.tl" "$@"

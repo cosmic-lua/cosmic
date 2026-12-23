@@ -74,9 +74,15 @@ function Rewrite.splice(text: string, splices: {Rewrite.Splice}): string
   return table.concat(parts)
 end
 
---- `text` with `edits` made to it. Of two edits whose places overlap,
---- the first made is kept and the other left: the text it was about is gone. The same edit twice (two stages that tell
---- one error) is made once.
+--- Whether `e` writes one pair of parentheses around its place and nothing else.
+local function parenthesizes(e: Rewrite.Edit): boolean
+  return e.before == "(" and e.after == ")" and e.text == nil
+end
+
+--- `text` with `edits` made to it. Of two edits whose places overlap, the first made is kept and the other left: the
+--- text it was about is gone. But parentheses change nothing of what they stand around, so those inside the place of
+--- an edit that keeps its text are made with it, however deep they nest. The same edit twice (two stages that tell one
+--- error) is made once.
 function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
   local sorted: mut {Rewrite.Edit} = {}
   for _, e in ipairs(edits) do
@@ -86,23 +92,45 @@ function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
     if a.offset ~= b.offset then return a.offset < b.offset end
     return a.length > b.length
   end)
-  local kept: mut {Rewrite.Edit} = {}
-  -- The first byte no edit kept has taken.
-  local free = 1
-  for _, e in ipairs(sorted) do
-    if e.offset >= free and e.offset + e.length <= #text + 1 then
-      kept[#kept + 1] = e
-      free = e.offset + math.max(e.length, 1)
-    end
-  end
   local made: mut {Rewrite.Made} = {}
   local splices: mut {Rewrite.Splice} = {}
-  for _, e in ipairs(kept) do
-    local was = text:sub(e.offset, e.offset + e.length - 1)
-    local now = e.before .. (e.text or was) .. e.after
-    splices[#splices + 1] = { offset = e.offset, length = e.length, text = now }
-    made[#made + 1] = { code = e.code, y = e.y, x = e.x, was = was, now = now }
+  -- The edits made whose `after` is not written yet, the outermost first.
+  local open: mut {Rewrite.Edit} = {}
+  -- The first byte no edit made has taken.
+  local free = 1
+  -- Writes the `after` of each open edit whose place ends at or before the byte `at`.
+  local function close(at: integer)
+    while true do
+      local last = open[#open]
+      if last == nil or last.offset + math.max(last.length, 1) > at then return end
+      splices[#splices + 1] = { offset = last.offset + last.length, length = 0, text = last.after }
+      open[#open] = nil
+    end
   end
+  for _, e in ipairs(sorted) do
+    close(e.offset)
+    local stop = e.offset + e.length
+    local around = open[#open]
+    local fits: boolean
+    if around == nil then
+      fits = e.offset >= free and stop <= #text + 1
+    else
+      fits = parenthesizes(e) and around.text == nil and e.length < around.length and stop <= around.offset + around.length
+    end
+    if fits then
+      local was = text:sub(e.offset, stop - 1)
+      made[#made + 1] = { code = e.code, y = e.y, x = e.x, was = was, now = e.before .. (e.text or was) .. e.after }
+      local replaced = e.text
+      splices[#splices + 1] = if replaced == nil then
+        { offset = e.offset, length = 0, text = e.before }
+        else
+        { offset = e.offset, length = e.length, text = e.before .. replaced }
+        end
+      open[#open + 1] = e
+      free = math.max(free, e.offset + math.max(e.length, 1))
+    end
+  end
+  close(#text + 2)
   return { text = Rewrite.splice(text, splices), made = made }
 end
 

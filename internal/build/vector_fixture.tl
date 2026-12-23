@@ -1,6 +1,7 @@
 --- What the tests of [`cosmic.vector`] and its SQL functions share
 --- (cosmic/vector_*_test.tl). Test support.
 
+local Number = require("cosmic.number")
 local Sqlite = require("cosmic.sqlite")
 
 local record vector_fixture
@@ -38,7 +39,7 @@ end
 function vector_fixture.stream(seed: integer): function(): number
   local held: Seed = { state = seed }
   return function(): number
-    held.state = (held.state * 6364136223846793005 + 1442695040888963407)
+    held.state = Number.wrapping_add(Number.wrapping_mul(held.state, 6364136223846793005), 1442695040888963407)
     return ((held.state >> 11) % 2000001) / 1000000 - 1
   end
 end

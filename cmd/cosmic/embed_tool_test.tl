@@ -1144,7 +1144,7 @@ local function test_stamp_names_the_commit_a_program_is_built_from(tmp: string)
   assert(Fs.write(root .. "/cmd/ver/main.tl", stamp_source))
   -- 2026-01-01 00:05 UTC, a day earlier where it was committed.
   local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "-0800" }
-  local repo = assert(Git.open(root, true))
+  local repo = assert(Git.open(root, { plain = true }))
   assert(repo:add({ "cmd/ver/main.tl" }))
   local oid = assert(repo:commit({ message = "ver", author = who, committer = who }))
   local program = support.build_dir(root) .. "/bin/ver"
@@ -1575,7 +1575,7 @@ local function test_out_copies_each_executable_under_its_name(tmp: string)
   for _, name in ipairs({ "one", "two" }) do
     local copy = assert(Fs.read(out .. "/" .. name))
     assert(copy == assert(Fs.read(bin .. "/" .. name)), name .. " differs from the built one")
-    assert(assert(Fs.stat(out .. "/" .. name)).mode & 0x49 == 0x49, name .. " is not executable")
+    assert((assert(Fs.stat(out .. "/" .. name)).mode & 0x49) == 0x49, name .. " is not executable")
   end
   local ran = run_program(out .. "/one")
   assert(ran.code == 1, tostring(ran.code))

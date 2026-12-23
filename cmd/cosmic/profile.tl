@@ -16,6 +16,7 @@ local Verb = require("cmd.cosmic.help.profile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("internal.build.bare")
+local plural = require("internal.build.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic profile` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -254,7 +255,7 @@ local function ranked(weights: {string: integer}, label: string, total: integer,
   for n = 1, math.min(top, #names) do
     local name = names[n]!
     local us = weights[name] or 0
-    out[#out + 1] = ("%6.2f%% %12s  %s"):format(100 * us / math.max(total, 1), ms_of_us(us), name)
+    out[#out + 1] = ("%6.2f%% %12s  %s"):format((100 * us) / math.max(total, 1), ms_of_us(us), name)
   end
   return out
 end
@@ -388,7 +389,7 @@ end
 --- `new` against `old` nanoseconds, as a change: `+12.5%`, or `new` where the old run had none.
 local function change(old: integer, new: integer): string
   if old == 0 then return if new == 0 then "same" else "new" end end
-  return ("%+.1f%%"):format(100 * (new - old) / old)
+  return ("%+.1f%%"):format((100 * (new - old)) / old)
 end
 
 --- One process's row under a span, by its CPU time.
@@ -549,8 +550,8 @@ function verb.report(processes: {verb.Process}, options: verb.Options, empty?: i
       names[#names + 1] = clock
     end
     table.sort(names)
-    local head = ("%d %s, %s cpu, %s sampled on the %s clock, the longest %s wall"):format(#processes,
-      if #processes == 1 then "process" else "processes" end, ms_of_ns(cpu), ms_of_us(sampled),
+    local head = ("%s, %s cpu, %s sampled on the %s clock, the longest %s wall"):format(plural.count(#processes, "process", "processes"),
+      ms_of_ns(cpu), ms_of_us(sampled),
       table.concat(names, " and "), ms_of_ns(wall)) .. (", the largest peak resident set %.1f MB"):format(rss / 1024)
     if dropped > 0 then
       head = head .. (", %s dropped (no room in the tables)"):format(ms_of_us(dropped))

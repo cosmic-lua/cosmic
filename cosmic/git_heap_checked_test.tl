@@ -45,12 +45,12 @@ local function test_heap_peak_sees_a_passing_allocation()
   testing.heap_peak(true)
   do
     local big = string.rep("x", 4 << 20)
-    assert(#big == 4 << 20)
+    assert(#big == (4 << 20))
   end
   collectgarbage()
   local peak, now = testing.heap_peak()
-  assert(peak >= 4 << 20, "peak rose " .. tostring(peak))
-  assert(now < 1 << 20, "still held " .. tostring(now))
+  assert(peak >= (4 << 20), "peak rose " .. tostring(peak))
+  assert(now < (1 << 20), "still held " .. tostring(now))
 end
 
 --- index_pack keeps a 16 MiB pack gaining less than twice the pack at

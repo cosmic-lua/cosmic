@@ -61,7 +61,7 @@ local function test_a_mirror_the_transport_refuses_is_refused()
 end
 
 local function test_a_result_turns_strings_into_text()
-  local r = Mcp.result({ "a", Mcp.image("\x89PNG", "image/png") }, true)
+  local r = Mcp.result({ "a", Mcp.image("\x89PNG", "image/png") }, { failed = true })
   assert(r.isError == true and #r.content == 2)
   assert(assert(r.content[1]).text == "a" and assert(r.content[2]).data == "iVBORw==")
   assert(Mcp.result({}).isError == nil)

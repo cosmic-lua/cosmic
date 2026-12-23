@@ -46,7 +46,7 @@ local function test_write_new_makes_the_file_in_place_where_no_link_is_taken(tmp
   assert(Fs.write_new(path, "secret", 0x180))
   assert(not testing.fail_at(), "the write never reached rename_new")
   assert(Fs.read(path) == "secret")
-  assert(assert(sys.stat(path)).mode & 0x1ff == 0x180)
+  assert((assert(sys.stat(path)).mode & 0x1ff) == 0x180)
   testing.fail_at("rename_new_no_link")
   local again, why = Fs.write_new(path, "other")
   assert(not testing.fail_at(), "the write never reached rename_new")

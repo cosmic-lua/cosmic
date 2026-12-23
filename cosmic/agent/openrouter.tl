@@ -99,7 +99,7 @@ local COMPACT_MOST <const> = 150000
 --- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens.
 function OpenRouter.compact_at(context?: integer): integer
   if context == nil then return OpenRouter.COMPACT_AT end
-  return math.min(context * 3 // 5, COMPACT_MOST)
+  return math.min((context * 3) // 5, COMPACT_MOST)
 end
 
 --- What follows a model's name to say how it is routed, and names no model of its own.
@@ -538,7 +538,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
         local tc, _ = Json.to_object(item)
         if tc ~= nil then
           local given = tc["index"]
-          local at = Json.integer_of(given) or n - 1
+          local at = Json.integer_of(given) or (n - 1)
           local call = calls[at]
           local c_id = tc["id"]
           -- Some providers send each parallel call whole, all at one index: a new id is a new call.

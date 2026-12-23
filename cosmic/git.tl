@@ -138,6 +138,16 @@ local record Git
     filtered: {string}
   end
 
+  record OpenOptions
+    --- Read none of GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE.
+    plain?: boolean
+  end
+
+  record RemoveOptions
+    --- Remove the worktree even with changed or untracked files in it.
+    force?: boolean
+  end
+
   record AddOptions
     --- How long the call may take: once it passes, `add` fails with kind
     --- "timeout". It is looked at before each path and each attributes
@@ -510,9 +520,9 @@ local record Git
     worktree_add: function(Repo, path: string, rev: string): (Repo) | (nil, Failure)
     --- Removes the linked worktree at `path` and its files, as `git
     --- worktree remove` does. Refused: a path no worktree of the
-    --- repository is at, a locked worktree, and, unless `force`, one with
+    --- repository is at, a locked worktree, and, unless `opts.force`, one with
     --- changes to tracked files or untracked files.
-    worktree_remove: function(Repo, path: string, force?: boolean): (true) | (nil, Failure)
+    worktree_remove: function(Repo, path: string, opts?: Git.RemoveOptions): (true) | (nil, Failure)
     --- Takes out the files of each linked worktree whose directory is
     --- gone, as `git worktree prune` does; a locked one stays. The names
     --- of those taken out.
@@ -1042,7 +1052,7 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
           if named == nil then
             local read, _ = Fs.read(target)
             included = read
-          elseif from.depth < MAX_INCLUDE_DEPTH and from.depth + 1 < (named.seen[target] or MAX_INCLUDE_DEPTH + 1) then
+          elseif from.depth < MAX_INCLUDE_DEPTH and from.depth + 1 < (named.seen[target] or (MAX_INCLUDE_DEPTH + 1)) then
             -- Read again where it is met less deep, since more of what it includes is then in reach.
             if named.seen[target] == nil then named.files[#named.files + 1] = target end
             named.seen[target] = from.depth + 1
@@ -1475,7 +1485,7 @@ local function offset_varint(s: string, at: integer): integer, integer
   local c = s:byte(at) or 0
   local value = c & 0x7F
   at = at + 1
-  while c & 0x80 ~= 0 do
+  while (c & 0x80) ~= 0 do
     c = s:byte(at) or 0
     at = at + 1
     value = ((value + 1) << 7) | (c & 0x7F)
@@ -1492,7 +1502,7 @@ local function size_varint(s: string, at: integer): integer, integer
     at = at + 1
     value = value | ((c & 0x7F) << shift)
     shift = shift + 7
-    if c & 0x80 == 0 or shift > 56 then break end
+    if (c & 0x80) == 0 or shift > 56 then break end
   end
   return value, at
 end
@@ -1509,10 +1519,10 @@ local function apply_delta(base: string, delta: string): (string) | (nil, Failur
   while at <= #delta do
     local op = delta:byte(at)!
     at = at + 1
-    if op & 0x80 ~= 0 then
+    if (op & 0x80) ~= 0 then
       local offset, size = 0, 0
       for bit = 0, 3 do
-        if op & (1 << bit) ~= 0 then
+        if (op & (1 << bit)) ~= 0 then
           local c = delta:byte(at)
           if c == nil then return refuse("delta copy runs past its end") end
           offset = offset | (c << (8 * bit))
@@ -1520,7 +1530,7 @@ local function apply_delta(base: string, delta: string): (string) | (nil, Failur
         end
       end
       for bit = 0, 2 do
-        if op & (1 << (4 + bit)) ~= 0 then
+        if (op & (1 << (4 + bit))) ~= 0 then
           local c = delta:byte(at)
           if c == nil then return refuse("delta copy runs past its end") end
           size = size | (c << (8 * bit))
@@ -1677,7 +1687,7 @@ local function parse_index(data: string, path: string): (IndexFile) | (nil, Fail
       string.unpack(">I4I4I4I4I4I4I4I4I4I4c20I2", body, at)
     at = next_at
     local xflags = 0
-    if flags & FLAG_EXTENDED ~= 0 then
+    if (flags & FLAG_EXTENDED) ~= 0 then
       if version < 3 then return refuse("extended flags in a version 2 index", path) end
       if at + 1 > #body then return refuse("index is truncated", path) end
       xflags, at = string.unpack(">I2", body, at)
@@ -1695,9 +1705,9 @@ local function parse_index(data: string, path: string): (IndexFile) | (nil, Fail
       if nul == nil then return refuse("index entry is malformed", path) end
       local start = at
       entry_path = body:sub(at, nul - 1)
-      local fixed = if flags & FLAG_EXTENDED ~= 0 then 64 else 62 end
+      local fixed = if (flags & FLAG_EXTENDED) ~= 0 then 64 else 62 end
       local len = fixed + #entry_path
-      at = start + (len + 8) // 8 * 8 - fixed
+      at = start + ((len + 8) // 8) * 8 - fixed
     end
     previous = entry_path
     -- Another tool may have written the index: a path git refuses
@@ -1751,7 +1761,7 @@ local function bitmap_at(data: string, at: integer, count: integer): Bitmap?
     local marker, literals_at = string.unpack(">I8", data, from)
     from = literals_at
     local run = 64 * ((marker >> 1) & U32)
-    if marker & 1 ~= 0 then
+    if (marker & 1) ~= 0 then
       if bit + run > count then return nil end
       for i = bit, bit + run - 1 do
         set[#set + 1] = i
@@ -1764,7 +1774,7 @@ local function bitmap_at(data: string, at: integer, count: integer): Bitmap?
       local word, next_at = string.unpack(">I8", data, from)
       from = next_at
       for i = 0, 63 do
-        if (word >> i) & 1 ~= 0 then
+        if ((word >> i) & 1) ~= 0 then
           if bit + i >= count then return nil end
           set[#set + 1] = bit + i
         end
@@ -1968,7 +1978,7 @@ local function index_bytes(entries: {Entry}, smudged: {string:boolean}, version:
       previous = e.path
     else
       local len = fixed + #e.path
-      parts[#parts + 1] = e.path .. string.rep("\0", (len + 8) // 8 * 8 - len)
+      parts[#parts + 1] = e.path .. string.rep("\0", ((len + 8) // 8) * 8 - len)
     end
   end
   parts[#parts + 1] = extensions
@@ -2009,7 +2019,7 @@ local function local_offset(time: integer): string
   local seconds = Time.civil(time * NS, zone).offset
   local sign = if seconds < 0 then "-" else "+" end
   seconds = math.abs(seconds)
-  return string.format("%s%02d%02d", sign, seconds // 3600, seconds % 3600 // 60)
+  return string.format("%s%02d%02d", sign, seconds // 3600, (seconds % 3600) // 60)
 end
 
 ------------------------------------------------------------------
@@ -2048,13 +2058,13 @@ local function shared_mode(c: Config, mode: integer, is_dir?: boolean): (integer
     bits = 0x1B4
   else
     bits, replaces = math.tointeger(octal)! & 0x1B6, true
-    if bits & 0x180 ~= 0x180 then
+    if (bits & 0x180) ~= 0x180 then
       return refuse("core.sharedRepository is " .. value .. ", which leaves the owner unable to read or write")
     end
   end
-  if mode & 0x80 == 0 then bits = bits & ~0x92 end
-  if mode & 0x40 ~= 0 then bits = bits | (bits & 0x124) >> 2 end
-  if is_dir == true and bits & 0x30 ~= 0 then bits = bits | 0x400 end
+  if (mode & 0x80) == 0 then bits = bits & ~0x92 end
+  if (mode & 0x40) ~= 0 then bits = bits | ((bits & 0x124) >> 2) end
+  if is_dir == true and (bits & 0x30) ~= 0 then bits = bits | 0x400 end
   return if replaces then (mode & ~0x1FF) | bits else mode | bits end
 end
 
@@ -2069,13 +2079,13 @@ local function share_path(c: Config, path: string): (true) | (nil, Failure)
   if st == nil then return nil, Failure.system(errno, path) end
   local mode, trouble = shared_mode(c, st.mode & 0xFFF, st.kind == "dir")
   if mode == nil then return nil, trouble end
-  if mode == false or mode == st.mode & 0xFFF then return true end
+  if mode == false or mode == (st.mode & 0xFFF) then return true end
   local set, _, set_errno = sys.chmod(path, mode)
   if set then return true end
-  if set_errno ~= sys.EPERM or mode & 0x400 == 0 then
+  if set_errno ~= sys.EPERM or (mode & 0x400) == 0 then
     return nil, Failure.system(set_errno, path)
   end
-  if st.mode & 0x400 ~= 0 then return true end
+  if (st.mode & 0x400) ~= 0 then return true end
   local rest, _, rest_errno = sys.chmod(path, mode & ~0x400)
   if not rest then return nil, Failure.system(rest_errno, path) end
   return true
@@ -2152,7 +2162,7 @@ local function take_lock(c: Config, path: string, data: string): (string) | (nil
     if st == nil then return nil, Failure.system(st_errno, lock) end
     local mode, trouble = shared_mode(c, st.mode & 0xFFF)
     if mode == nil then return nil, trouble end
-    if mode ~= false and mode ~= st.mode & 0xFFF then
+    if mode ~= false and mode ~= (st.mode & 0xFFF) then
       local set, _, set_errno = sys.fchmod(fd, mode)
       if not set then return nil, Failure.system(set_errno, lock) end
     end
@@ -2520,7 +2530,7 @@ local function size_text(n: integer): string
   local units: {string} = { "KiB", "MiB", "GiB" }
   for i = #units, 1, -1 do
     local shift = 10 * i
-    if n >= 1 << shift and n % (1 << shift) == 0 then
+    if n >= (1 << shift) and n % (1 << shift) == 0 then
       return tostring(n >> shift) .. " " .. units[i]!
     end
   end
@@ -2947,7 +2957,7 @@ local function stored_entry(path: string, offset: integer, raw: string): (Stored
   local size = c & 0x0F
   local shift = 4
   local at = 2
-  while c & 0x80 ~= 0 do
+  while (c & 0x80) ~= 0 do
     c = raw:byte(at) or 0
     at = at + 1
     size = size | ((c & 0x7F) << shift)
@@ -3447,7 +3457,7 @@ local class Repository is Git.Repo
       end
     end
     local packs = self:list_packs()
-    local even = prefix:sub(1, #prefix // 2 * 2)
+    local even = prefix:sub(1, (#prefix // 2) * 2)
     local raw_low = raw_of(even .. string.rep("0", 40 - #even))
     for _, p in ipairs(packs) do
       local range = PackIndex.range(p, raw_low)
@@ -3556,8 +3566,8 @@ local class Repository is Git.Repo
   end
 
   function log(self, opts?: Git.LogOptions): ({Git.Commit}) | (nil, Failure)
-    local from = opts and opts.from or "HEAD"
-    local limit = opts and opts.limit or math.maxinteger
+    local from = (opts and opts.from) or "HEAD"
+    local limit = (opts and opts.limit) or math.maxinteger
     local start, trouble = self:rev(from)
     if start == nil then return nil, trouble end
     local peeled, ptrouble = self:peel(start)
@@ -3628,7 +3638,7 @@ local class Repository is Git.Repo
     local results: mut {string:boolean} = {}
     local function live(): boolean
       for _, q in ipairs(queue) do
-        if (flags[q.oid] or 0) & STALE == 0 then return true end
+        if ((flags[q.oid] or 0) & STALE) == 0 then return true end
       end
       return false
     end
@@ -3636,14 +3646,14 @@ local class Repository is Git.Repo
       local c = table.remove(queue, 1)!
       queued[c.oid] = nil
       local f = (flags[c.oid] or 0) & 7
-      if f & 3 == 3 then
+      if (f & 3) == 3 then
         results[c.oid] = true
         f = f | STALE
       end
       if shallow[c.oid] == nil then
         for _, parent in ipairs(c.parents) do
           local had = flags[parent] or 0
-          if had & f ~= f then
+          if (had & f) ~= f then
             flags[parent] = had | f
             if queued[parent] == nil then
               local ok, etrouble = enqueue(parent)
@@ -3656,7 +3666,7 @@ local class Repository is Git.Repo
     local best: Git.Commit? = nil
     local alive: mut {Git.Commit} = {}
     for oid in pairs(results) do
-      if flags[oid]! & STALE == 0 and known[oid] ~= nil then
+      if (flags[oid]! & STALE) == 0 and known[oid] ~= nil then
         alive[#alive + 1] = known[oid]!
       end
     end
@@ -3791,8 +3801,8 @@ local class Repository is Git.Repo
     if #data > MAX_OBJECT then return nil, too_large(path) end
     local mode = 0x81A4
     if config_bool(self.config, "core.filemode", true) then
-      if st.mode & 0x40 ~= 0 then mode = 0x81ED end
-    elseif keep_mode ~= nil and keep_mode & 0xF000 == 0x8000 then
+      if (st.mode & 0x40) ~= 0 then mode = 0x81ED end
+    elseif keep_mode ~= nil and (keep_mode & 0xF000) == 0x8000 then
       mode = keep_mode
     end
     local oid, ntrouble = name_of("blob", data)
@@ -3951,7 +3961,7 @@ local class Repository is Git.Repo
   --- file's stat data.
   function worktree_change(self, e: Entry, index: Index, attrs: AttrCache, dirs: RealDirs,
                            filtered: mut {string}, fresh: mut {Entry}): (Git.ChangeKind | false) | (nil, Failure)
-    if e.xflags & XFLAG_SKIP_WORKTREE ~= 0 then return false end
+    if (e.xflags & XFLAG_SKIP_WORKTREE) ~= 0 then return false end
     -- What a link where its directory was leads to is not it.
     if not in_real_dirs(dirs, e.path) then return "deleted" end
     if e.mode == 0xE000 then return self:submodule_change(e) end
@@ -3967,21 +3977,21 @@ local class Repository is Git.Repo
     local submodule = st.kind == "dir" and holds_repository(full) and submodule_head(full) ~= nil
     if st.kind == "dir" and not submodule then return "deleted" end
     -- `git add -N` records that a file is to be added, not what it holds.
-    if e.xflags & XFLAG_INTENT_TO_ADD ~= 0 then return "added" end
+    if (e.xflags & XFLAG_INTENT_TO_ADD) ~= 0 then return "added" end
     if submodule or (st.kind == "link") ~= is_link then return "typechange" end
     if not is_link and config_bool(self.config, "core.filemode", true) and
-        (st.mode & 0x40 ~= 0) ~= (e.mode == 0x81ED) then
+        ((st.mode & 0x40) ~= 0) ~= (e.mode == 0x81ED) then
       return "modified"
     end
     local racy = racy_in(e, index)
     -- A size of 0 for a blob that is not empty is a smudge ([`carried_racy`]): it says nothing, as git reads it, and a
     -- file truncated to nothing would otherwise match it.
     local smudged = e.size == 0 and Codec.hex(e.oid) ~= EMPTY_BLOB
-    local same_stat = not smudged and e.mtime == st.mtime & U32 and e.mtime_ns == st.mtime_ns & U32 and
-      e.size == st.size & U32 and e.ino == st.ino & U32 and e.ctime == st.ctime & U32
+    local same_stat = not smudged and e.mtime == (st.mtime & U32) and e.mtime_ns == (st.mtime_ns & U32) and
+      e.size == (st.size & U32) and e.ino == (st.ino & U32) and e.ctime == (st.ctime & U32)
     if same_stat and not racy then return false end
     if st.kind == "file" and st.size > MAX_OBJECT then
-      if e.size ~= 0 and e.size ~= st.size & U32 then return "modified" end
+      if e.size ~= 0 and e.size ~= (st.size & U32) then return "modified" end
       filtered[#filtered + 1] = e.path
       return false
     end
@@ -4009,7 +4019,7 @@ local class Repository is Git.Repo
         return false
       end
     end
-    if e.size ~= 0 and e.size ~= st.size & U32 then return "modified" end
+    if e.size ~= 0 and e.size ~= (st.size & U32) then return "modified" end
     if now.oid ~= e.oid then return "modified" end
     return false
   end
@@ -4042,7 +4052,7 @@ local class Repository is Git.Repo
         in_index[e.path] = true
       else
         -- A path only to be added is not in the index's tree.
-        local intended = e.xflags & XFLAG_INTENT_TO_ADD ~= 0
+        local intended = (e.xflags & XFLAG_INTENT_TO_ADD) ~= 0
         in_index[e.path] = not intended
         local was = recorded[e.path]
         if intended then
@@ -4391,7 +4401,7 @@ local class Repository is Git.Repo
       if new_text == nil then return nil, wtrouble end
       if old ~= nil and new ~= nil and old.oid == new.oid and old.mode == new.mode then
         -- Staged, then put back as HEAD has it: git writes nothing.
-      elseif old ~= nil and new ~= nil and old.mode & 0xF000 ~= new.mode & 0xF000 then
+      elseif old ~= nil and new ~= nil and (old.mode & 0xF000) ~= (new.mode & 0xF000) then
         -- A change of type is a deletion and an addition, as git writes it.
         one(path, old, old_text, nil, nil)
         one(path, nil, nil, new, new_text)
@@ -4604,11 +4614,11 @@ local class Repository is Git.Repo
     local top: Node = { files = {}, dirs = {} }
     for _, e in ipairs(entries) do
       if stage_of(e) ~= 0 then return refuse("the index has unmerged paths: " .. e.path) end
-      if e.xflags & XFLAG_INTENT_TO_ADD == 0 then
+      if (e.xflags & XFLAG_INTENT_TO_ADD) == 0 then
         local bad = path_trouble(e.path)
         if bad ~= nil then return refuse("a tree may not hold this path: " .. bad, e.path) end
         local kind = e.mode & 0xF000
-        local mode = if kind == 0x8000 then (if e.mode & 0x49 ~= 0 then 0x81ED else 0x81A4 end)
+        local mode = if kind == 0x8000 then (if (e.mode & 0x49) ~= 0 then 0x81ED else 0x81A4 end)
           elseif kind == 0xA000 or kind == 0xE000 then kind else 0 end
         if mode == 0 then return refuse("the index holds an entry of unknown mode", e.path) end
         -- As add and checkout refuse it: another tool may have written
@@ -4982,18 +4992,18 @@ local class Repository is Git.Repo
       if shallow[c.oid] == nil then
         for _, parent in ipairs(c.parents) do
           local had = flags[parent] or 0
-          if had | f ~= had then
+          if (had | f) ~= had then
             if had == 1 and queued[parent] == true then interesting = interesting - 1 end
             flags[parent] = had | f
             if queued[parent] == nil then
               local ok, trouble = enqueue(parent)
               -- History the haves reach that cannot be read ends there, as in git.
-              if ok == nil and f & 2 == 0 then
+              if ok == nil and (f & 2) == 0 then
                 if lost == nil then return nil, trouble end
                 lost[parent] = true
               end
             end
-            if had | f == 1 and known[parent] ~= nil then interesting = interesting + 1 end
+            if (had | f) == 1 and known[parent] ~= nil then interesting = interesting + 1 end
           end
         end
       end
@@ -5380,7 +5390,7 @@ local class Repository is Git.Repo
       local size = c & 0x0F
       local shift = 4
       at = at + 1
-      while c & 0x80 ~= 0 do
+      while (c & 0x80) ~= 0 do
         c = pack.sub(at, at):byte() or 0
         at = at + 1
         size = size | ((c & 0x7F) << shift)
@@ -5392,7 +5402,7 @@ local class Repository is Git.Repo
       local base_oid: string? = nil
       if code == 6 then
         local spread = 0
-        while (pack.sub(at + spread, at + spread):byte() or 0) & 0x80 ~= 0 do
+        while ((pack.sub(at + spread, at + spread):byte() or 0) & 0x80) ~= 0 do
           spread = spread + 1
           if spread >= 9 then return refuse("delta base outside the pack") end
         end
@@ -7745,7 +7755,7 @@ local class Repository is Git.Repo
     end
     local shared, share_trouble = share_path(self.config, admin .. "/HEAD")
     if not shared then return undo(nil, share_trouble) end
-    local wt, otrouble = Late.open(top, true)
+    local wt, otrouble = Late.open(top, { plain = true })
     if wt == nil then return undo(nil, otrouble) end
     local lock, ktrouble = take_lock(wt.config, wt:index_path(), "")
     if lock == nil then return undo(nil, ktrouble!) end
@@ -7765,7 +7775,7 @@ local class Repository is Git.Repo
     return wt
   end
 
-  function worktree_remove(self, path: string, force?: boolean): (true) | (nil, Failure)
+  function worktree_remove(self, path: string, opts?: Git.RemoveOptions): (true) | (nil, Failure)
     local top, atrouble = absolute_new(path)
     if top == nil then return nil, atrouble end
     local listed, wtrouble = self:worktrees()
@@ -7804,13 +7814,13 @@ local class Repository is Git.Repo
     if names_real == nil or names_real ~= own_real then
       return refuse(top .. "/.git names " .. tostring(names) .. ", not the worktree's files " .. found.gitdir)
     end
-    if force ~= true then
-      local wt, otrouble = Late.open(top, true)
+    if opts == nil or opts.force ~= true then
+      local wt, otrouble = Late.open(top, { plain = true })
       if wt == nil then return nil, otrouble end
       local st, strouble = wt:status()
       if st == nil then return nil, strouble end
       if #st.staged > 0 or #st.unstaged > 0 or #st.unmerged > 0 or #st.untracked > 0 or #st.filtered > 0 then
-        return refuse(top .. " has changes or untracked files; pass force to remove them too")
+        return refuse(top .. " has changes or untracked files; pass { force = true } to remove them too")
       end
     end
     local removed, rtrouble = Fs.remove_tree(top)
@@ -7877,11 +7887,11 @@ end
 local function user_config_files(): {string}
   local home = Env.get("HOME")
   local xdg = Env.get("XDG_CONFIG_HOME")
-  if xdg == nil or xdg == "" then xdg = home and home .. "/.config" end
+  if xdg == nil or xdg == "" then xdg = home and (home .. "/.config") end
   local global_file = Env.get("GIT_CONFIG_GLOBAL")
   local files: mut {string} = {}
   for _, file in ipairs(if global_file ~= nil then { global_file } else {
-      xdg and xdg .. "/git/config" or "", home and home .. "/.gitconfig" or "" } end) do
+      (xdg and (xdg .. "/git/config")) or "", (home and (home .. "/.gitconfig")) or "" } end) do
     if file ~= "" then files[#files + 1] = file end
   end
   return files
@@ -7896,12 +7906,13 @@ local function system_config_files(): {string}
 end
 
 --- What [`Git.open`] does, its repository as this module makes it.
-function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure)
+function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, Failure)
+  local plain = opts ~= nil and opts.plain == true
   local start, atrouble = Fs.absolute(path or ".")
   if start == nil then return nil, atrouble end
   local top = start:gsub("/+$", "")
   local gitdir: string
-  local given_dir = if plain == true then nil else Env.get("GIT_DIR") end
+  local given_dir = if plain then nil else Env.get("GIT_DIR") end
   if given_dir ~= nil and given_dir ~= "" then
     local named, ntrouble = Fs.absolute(given_dir)
     if named == nil then return nil, ntrouble end
@@ -7921,7 +7932,7 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
       top = top:match("^(.*)/[^/]*$") or ""
     end
   end
-  local given_tree = if plain == true then "" else Env.get("GIT_WORK_TREE") or "" end
+  local given_tree = if plain then "" else Env.get("GIT_WORK_TREE") or "" end
   local env_tree = given_tree ~= ""
   if env_tree then
     local named, ntrouble = Fs.absolute(given_tree)
@@ -7930,7 +7941,7 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
   end
   if top == "" then top = "/" end
   local index_file = gitdir .. "/index"
-  local given_index = if plain == true then nil else Env.get("GIT_INDEX_FILE") end
+  local given_index = if plain then nil else Env.get("GIT_INDEX_FILE") end
   if given_index ~= nil and given_index ~= "" then
     local named, ntrouble = Fs.absolute(given_index)
     if named == nil then return nil, ntrouble end
@@ -8044,10 +8055,10 @@ end
 --- repository's own directory, and the worktree is then `path` (git:
 --- the current directory) unless GIT_WORK_TREE names it; GIT_WORK_TREE
 --- alone moves the worktree of the repository found by looking up from
---- `path`; GIT_INDEX_FILE names the index file. With `plain` true none of
+--- `path`; GIT_INDEX_FILE names the index file. With `opts.plain` true none of
 --- the three is read: the repository is the one found by looking up from `path`.
-function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
-  return Late.open(path, plain)
+function Git.open(path?: string, opts?: Git.OpenOptions): (Git.Repo) | (nil, Failure)
+  return Late.open(path, opts)
 end
 
 --- What the config `files` name on the file system that git obeys, with

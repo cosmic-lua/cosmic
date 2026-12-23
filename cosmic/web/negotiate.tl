@@ -1,5 +1,6 @@
 --- Content negotiation: which of the media types a handler can make a
 --- request's Accept header likes best (RFC 9110 12.5.1).
+--- @computes
 
 local Fields = require("cosmic.http.fields")
 

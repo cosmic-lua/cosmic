@@ -204,7 +204,7 @@ local function edited_pair(n: integer, permille: integer): string, string
     local r = draw(1000)
     if r <= permille / 3 then
       -- removed
-    elseif r <= permille * 2 / 3 then
+    elseif r <= (permille * 2) / 3 then
       new[#new + 1] = line .. " -- x"
     elseif r <= permille then
       new[#new + 1] = "  new line " .. tostring(draw(1000000000))

@@ -201,10 +201,10 @@ local class Socket
   --- still get a message.
   mut ended?: Failure
 
-  --- Internal: closes the connection, once: at once where `cut`, with
-  --- nothing waited for, as a killed task must. Those that wait for the
+  --- Internal: closes the connection, once: at once where `how` is
+  --- "cut", with nothing waited for, as a killed task must. Those that wait for the
   --- socket are woken once the connection is closed.
-  function shut(self, cut?: boolean)
+  function shut(self, how?: "cut")
     if self.closed then return end
     self.closed = true
     self.ended = self.ended or failed("the connection is closed", 1006)
@@ -220,7 +220,7 @@ local class Socket
       local turn = self.turn
       if turn ~= nil then turn:notify_all() end
     end)
-    if cut == true then return end
+    if how == "cut" then return end
     local _, _ = self.conn:close()
     over = true
   end
@@ -407,7 +407,7 @@ local class Socket
       self.writing = false
       if cut then
         self.ended = self.ended or failed("a frame was cut off: the task writing it was killed", 1006)
-        self:shut(true)
+        self:shut("cut")
       end
       local turn = self.turn
       if turn ~= nil then turn:notify_one() end
@@ -455,7 +455,7 @@ local class Socket
     local _over <close> = Defer.new(function()
       self.closers = self.closers - 1
       if self.close_written then
-        self.deadline = self.deadline or Clock.monotonic_ns() + self.timeout_ns
+        self.deadline = self.deadline or (Clock.monotonic_ns() + self.timeout_ns)
       elseif self.closers == 0 then
         self.sent_close = false
       end
@@ -510,7 +510,7 @@ local class Socket
     if packed ~= 0 and not (packed == PACKED and self.codec ~= nil and (opcode == TEXT or opcode == BINARY)) then
       return self:fail(failed("a frame sets a reserved bit", 1002))
     end
-    if opcode > BINARY and opcode < CLOSE or opcode > PONG then
+    if (opcode > BINARY and opcode < CLOSE) or opcode > PONG then
       return self:fail(failed(("a frame has the unknown opcode %d"):format(opcode), 1002))
     end
     local masked = (b2 & 0x80) ~= 0
@@ -1255,7 +1255,7 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   end
   -- As HTTP/2's path: where a proxy is set, whatever `no_proxy` says,
   -- only this machine is reached direct.
-  local local_only = Url.loopback(parts.host, true)
+  local local_only = Url.loopback(parts.host, { browser = true })
   if not local_only then
     local variable = require("cosmic.http.proxy").variable(if parts.scheme == "wss" then "https" else "http" end)
     if variable ~= nil then

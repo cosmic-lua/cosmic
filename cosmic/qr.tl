@@ -39,6 +39,7 @@
 --- Code generator, whose algorithm it follows, given the text as one
 --- byte segment at the same level, without raising the level, and with
 --- the same mask or none named.
+--- @computes
 
 local raw_xml = require("internal.cosmic.xml")
 local Failure = require("cosmic.failure")
@@ -303,7 +304,7 @@ end
 local function alignments(version: integer, size: integer): {integer}
   if version == 1 then return {} end
   local count = version // 7 + 2
-  local step = (version * 8 + count * 3 + 5) // (count * 4 - 4) * 2
+  local step = ((version * 8 + count * 3 + 5) // (count * 4 - 4)) * 2
   local result: mut {integer} = { 6 }
   for i = count - 2, 0, -1 do
     result[#result + 1] = size - 7 - i * step
@@ -441,9 +442,9 @@ local function masked(mask: integer, x: integer, y: integer): boolean
   if mask == 2 then return x % 3 == 0 end
   if mask == 3 then return (x + y) % 3 == 0 end
   if mask == 4 then return (x // 3 + y // 2) % 2 == 0 end
-  if mask == 5 then return x * y % 2 + x * y % 3 == 0 end
-  if mask == 6 then return (x * y % 2 + x * y % 3) % 2 == 0 end
-  return ((x + y) % 2 + x * y % 3) % 2 == 0
+  if mask == 5 then return (x * y) % 2 + (x * y) % 3 == 0 end
+  if mask == 6 then return ((x * y) % 2 + (x * y) % 3) % 2 == 0 end
+  return ((x + y) % 2 + (x * y) % 3) % 2 == 0
 end
 
 --- Flips the data modules `mask` selects; a second call undoes the first.
@@ -573,13 +574,13 @@ end
 
 -- Qr.encode, its failure in words.
 local function encode_text(text: string, options?: Qr.Options): Qr.Code?, string
-  local level: Qr.Level = options and options.level or "M"
+  local level: Qr.Level = (options and options.level) or "M"
   local s = shape(level)
   local mask = options and options.mask
   if mask ~= nil and (math.type(mask) ~= "integer" or mask < 0 or mask > 7) then
     error("qr: a mask is 0 to 7, not " .. tostring(mask), 3)
   end
-  local max_version = options and options.max_version or 40
+  local max_version = (options and options.max_version) or 40
   if math.type(max_version) ~= "integer" or max_version < 1 or max_version > 40 then
     error("qr: a version is 1 to 40, not " .. tostring(max_version), 3)
   end
@@ -727,8 +728,8 @@ end
 function Qr.svg(code: Qr.Code, options?: Qr.SvgOptions): string
   local quiet = bounded(options and options.quiet, 4, 0, 16, "a quiet zone")
   local scale = bounded(options and options.scale, 8, 1, 1000, "a scale")
-  local dark = options and options.dark or "#000"
-  local light = options and options.light or "#fff"
+  local dark = (options and options.dark) or "#000"
+  local light = (options and options.light) or "#fff"
   local title = options and options.title
   local side = Qr.size(code, quiet)
   local path: mut {string} = {}
@@ -1043,7 +1044,7 @@ local function segments(data: Bytes, version: integer): string?, string
       -- The assignment number, in one to three bytes by its leading bits.
       local first = take(8)
       if first == nil then return nil, short end
-      local more = if first & 0x80 == 0 then 0 elseif first & 0x40 == 0 then 8 else 16 end
+      local more = if (first & 0x80) == 0 then 0 elseif (first & 0x40) == 0 then 8 else 16 end
       if more > 0 and take(more) == nil then return nil, short end
     else
       local names: {integer: string} = { [3] = "structured append", [5] = "FNC1", [8] = "kanji", [9] = "FNC1" }

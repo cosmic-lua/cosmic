@@ -1042,7 +1042,7 @@ local function entry(digests: declared_key.Digests, path: string, follow: boolea
   local st, _ = (if follow then sys.stat else sys.lstat end)(path)
   if st == nil then return "missing", "missing" end
   if st.kind == "file" then
-    local runnable = st.mode & 73 ~= 0 -- 0o111
+    local runnable = (st.mode & 73) ~= 0 -- 0o111
     return "file", (if runnable then "file+x " else "file " end) ..
       (if programs == true and rest == true then ("program rest " .. program_rest(digests, path, st))
         elseif programs == true then ("program " .. program(digests, path, st)) else contents(digests, path, st) end)
@@ -1167,7 +1167,7 @@ end
 local function projection(digests: declared_key.Digests, path: string): string
   local st, _ = sys.stat(path)
   if st == nil or st.kind ~= "file" then return tree(digests, path) end
-  local runnable = st.mode & 73 ~= 0 -- 0o111
+  local runnable = (st.mode & 73) ~= 0 -- 0o111
   return (if runnable then "file+x " else "file " end) ..
     remembered(digests, "projection-v3\0" .. path, st, function(data: string): string
       local carried, _ = carried_digest(data, held_meta)
@@ -1441,9 +1441,8 @@ end
 --- code, are not keyed either. The whole list would split GitHub's
 --- hosted runners of one leg on flags nothing reads (the other
 --- avx512* bits, a hypervisor's bits, md_clear). A vendored library that
---- comes to dispatch on another feature adds it here, to what
---- [`sys.cpu_features`] returns (core/syscalls.c) and to
---- ci/host_id.tl alike. A machine not named here, whose cores
+--- comes to dispatch on another feature adds it here and to what
+--- [`sys.cpu_features`] returns (core/syscalls.c) alike. A machine not named here, whose cores
 --- no audit has read, keys its whole list.
 local dispatched: {string:{string:boolean}} = {
   x86_64 = { adx = true, aes = true, avx = true, avx2 = true, avx512_vbmi2 = true,

@@ -95,7 +95,7 @@ local function test_each_form_of_the_test_narrows()
   stands("local n, why = parse(\"x\")\nif nil == n then\n  print(#why)\nend\n", "15")
   stands("local n, why = parse(\"4\")\nassert(n ~= nil)\nprint(n + 1)\n", "5")
   stands("local n, why = parse(\"4\")\nassert(n)\nprint(n + 1)\n", "5")
-  stands("local n, why = parse(\"4\")\nprint(n and n + 1)\n", "5")
+  stands("local n, why = parse(\"4\")\nprint(n and (n + 1))\n", "5")
   stands("local n, why = parse(\"x\")\nwhile n == nil do\n  print(#why)\n  break\nend\n", "15")
 end
 

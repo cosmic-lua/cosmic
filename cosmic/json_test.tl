@@ -6,6 +6,7 @@
 local Array = require("cosmic.array")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Number = require("cosmic.number")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
 local JsonFixture = require("internal.build.json_fixture")
@@ -673,7 +674,7 @@ end
 local function generator(seed: integer): function(integer, integer): integer
   local state = { value = seed }
   return function(lo: integer, hi: integer): integer
-    state.value = (state.value * 6364136223846793005 + 1442695040888963407)
+    state.value = Number.wrapping_add(Number.wrapping_mul(state.value, 6364136223846793005), 1442695040888963407)
     return lo + ((state.value >> 33) % (hi - lo + 1))
   end
 end
@@ -827,9 +828,9 @@ local function test_a_json5_big_number_holds_its_rfc_text()
   local v = assert(Json.decode_array(text, { json5 = true, big_numbers = true }))
   assert(encoded(v) == "[4722366482869645213695,-18446744073709551616,123456789012345678901234567890,0.5e400,5e400]",
     encoded(v))
-  assert(Json.number_of(v[1]) == 4722366482869645213695.0 and Json.number_of(v[2]) == -2.0 ^ 64)
+  assert(Json.number_of(v[1]) == 4722366482869645213695.0 and Json.number_of(v[2]) == -(2.0 ^ 64))
   assert(Json.integer_of(v[2]) == nil, "past an integer's range")
-  assert(#Json.diff(v[2]!, -2.0 ^ 64) == 0)
+  assert(#Json.diff(v[2]!, -(2.0 ^ 64)) == 0)
   local zeros = assert(Json.decode_array("[0x" .. string.rep("0", 1100) .. "1]", { json5 = true, big_numbers = true }))
   assert(encoded(zeros) == "[1]", "leading zeros are not counted")
   local long = assert(Json.decode_array("[0x1" .. string.rep("0", 1100) .. "]", { json5 = true, big_numbers = true }))
@@ -1075,7 +1076,7 @@ local function test_members_lists_what_a_walk_visits()
   local holed = Json.members((assert(Json.decode_array("[1, null, null, 4, null]"))))
   assert(holed.layout == "array" and holed.extent == 4, "a decoded array's extent")
   assert(#holed.keys == 0, "a marked array's keys are listed only when asked")
-  local holed_keys = Json.members(assert(Json.decode_array("[1, null, null, 4, null]")), true).keys
+  local holed_keys = Json.members(assert(Json.decode_array("[1, null, null, 4, null]")), { gaps = true }).keys
   assert(#holed_keys == 2 and holed_keys[1] == 1 and holed_keys[2] == 4, "a marked array's keys, past a gap")
   local dense = Json.members((assert(Json.decode_array("[1, 2]"))))
   assert(#dense.keys == 0 and dense.extent == 2, "a marked array with no gap lists no keys")
@@ -1091,14 +1092,14 @@ local function test_members_lists_what_a_walk_visits()
     assert(m.layout == "mixed" and #m.keys == 0 and m.extent == 0, tostring(stray))
   end
   assert(#Json.members((assert(Json.decode_array("[1, null, 3]")))).keys == 0, "no gap keys unless asked")
-  assert(#Json.members(assert(Json.decode_array("[1, null, 3]")), true).keys == 2)
+  assert(#Json.members(assert(Json.decode_array("[1, null, 3]")), { gaps = true }).keys == 2)
   -- `rawlen` of this table is 3, and its keys are as many, but 5 lies past it.
   local bordered: mut {any: any} = { 1, 2, 3 } -- declared: key_type
   bordered[2] = nil
   bordered[5] = 5
   assert(Json.layout(bordered) == "hole", "a border is not the extent")
-  local far = Json.members(Json.array({ [1 << 40] = 7 } as {any}) as {any: any}, true) -- declared: key_type -- checked: cast_refused*2
-  assert(far.layout == "array" and far.extent == 1 << 40 and #far.keys == 1)
+  local far = Json.members(Json.array({ [1 << 40] = 7 } as {any}) as {any: any}, { gaps = true }) -- declared: key_type -- checked: cast_refused*2
+  assert(far.layout == "array" and far.extent == (1 << 40) and #far.keys == 1)
 end
 
 --- `check` agrees with `decode`, building nothing.
@@ -1195,7 +1196,7 @@ local function test_canonical_is_rfc_8785()
     { hex = "43143ff3c1cb0959", canonical = "1424953923781206.2" },
   }
   for _, sample in ipairs(samples) do
-    local bits = assert(math.tointeger(tonumber(sample.hex:sub(1, 8), 16))) << 32 |
+    local bits = (assert(math.tointeger(tonumber(sample.hex:sub(1, 8), 16))) << 32) |
       assert(math.tointeger(tonumber(sample.hex:sub(9), 16)))
     local f = string.unpack("<d", string.pack("<i8", bits))
     local got, _ = Json.canonical(("%.17g"):format(f))

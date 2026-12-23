@@ -265,11 +265,11 @@ end
 --- `source` to `destination` (RFC 9293 3.10.7.1); nil for a reset, which
 --- is never answered.
 local function refusal(source: string, destination: string, s: Segment): string?
-  if s.flags & RST ~= 0 then return nil end
-  if s.flags & ACK ~= 0 then
+  if (s.flags & RST) ~= 0 then return nil end
+  if (s.flags & ACK) ~= 0 then
     return header(source, destination, s.destination_port, s.source_port, s.ack, 0, RST, 0, "", "", 1, 0)
   end
-  local length = s.last - s.first + 1 + (if s.flags & SYN ~= 0 then 1 else 0 end) + (if s.flags & FIN ~= 0 then 1 else 0 end)
+  local length = s.last - s.first + 1 + (if (s.flags & SYN) ~= 0 then 1 else 0 end) + (if (s.flags & FIN) ~= 0 then 1 else 0 end)
   return header(source, destination, s.destination_port, s.source_port, 0, add(s.seq, length), RST | ACK, 0, "", "",
     1, 0)
 end
@@ -505,21 +505,21 @@ local class Tcb
   function emit(self, seq: integer, flags: integer, data: string, options?: string, first?: integer, last?: integer)
     local from, to = first or 1, last or #data
     local ack, field = 0, 0
-    if flags & ACK ~= 0 then
+    if (flags & ACK) ~= 0 then
       ack = self.rcv_nxt
       local room: integer
       room, field = self:window()
-      if flags & SYN ~= 0 then field = math.min(room, MAX_WINDOW) end
+      if (flags & SYN) ~= 0 then field = math.min(room, MAX_WINDOW) end
       local edge = add(self.rcv_nxt, room)
       if diff(edge, self.rcv_adv) > 0 then self.rcv_adv = edge end
       self.ack_now = false
       self.unacked = 0
       self.delack_at = nil
-    elseif flags & SYN ~= 0 then
+    elseif (flags & SYN) ~= 0 then
       field = math.min(self.receive_bytes, MAX_WINDOW)
     end
     local o = options or ""
-    if flags & ACK ~= 0 and flags & (SYN | RST) == 0 and self.sack_ok and #self.ooo_at > 0 then
+    if (flags & ACK) ~= 0 and (flags & (SYN | RST)) == 0 and self.sack_ok and #self.ooo_at > 0 then
       o = self:sack_option(to - from + 1)
     end
     self.link.emit(self.source, self.destination, header(self.source, self.destination, self.source_port,
@@ -568,7 +568,7 @@ local class Tcb
     -- Before the handshake ends, no window is known.
     if self.una_at < 0 then return self.snd_nxt end
     local past = self:max_at() - self.una_at - self.snd_wnd
-    if past <= 0 or (self.scaling and past < 1 << self.snd_scale) then return self.snd_max end
+    if past <= 0 or (self.scaling and past < (1 << self.snd_scale)) then return self.snd_max end
     return add(self.snd_una, self.snd_wnd)
   end
 
@@ -1195,8 +1195,8 @@ local class Tcb
     -- One that acks more is the peer's newest, whatever its sequence
     -- number: as Linux's tcp_may_update_window, it moves the window
     -- though the data it came with was sent again.
-    if acked > 0 or acked == 0 and
-        (diff(self.snd_wl1, seq) < 0 or (self.snd_wl1 == seq and diff(self.snd_wl2, ack) <= 0)) then
+    if acked > 0 or (acked == 0 and
+        (diff(self.snd_wl1, seq) < 0 or (self.snd_wl1 == seq and diff(self.snd_wl2, ack) <= 0))) then
       self.snd_wnd, self.snd_wl1, self.snd_wl2 = wnd, seq, ack
       if wnd > self.max_snd_wnd then self.max_snd_wnd = wnd end
       if wnd > 0 then
@@ -1516,7 +1516,7 @@ local class Tcb
   --- does: the peer may not know yet that its last data or FIN came, and
   --- sends from before it.
   function stale(self, s: Segment, off: integer): boolean
-    return off < 0 and off >= -self.receive_bytes and s.flags & (SYN | RST | ACK) == ACK and
+    return off < 0 and off >= -self.receive_bytes and (s.flags & (SYN | RST | ACK)) == ACK and
       self.state ~= "SYN-RECEIVED" and self.state ~= "TIME-WAIT" and diff(s.ack, self.snd_una) > 0 and
       (diff(s.ack, self.snd_max) <= 0 or self:acks_probe(s.ack))
   end
@@ -1543,18 +1543,18 @@ local class Tcb
     -- ACK of ours acceptable (RFC 9293 3.10.7.4, eighth step), not
     -- for any FIN, or a peer could keep it as long as it liked.
     local behind = diff(s.ack, self.snd_nxt)
-    if self.state == "TIME-WAIT" and flags & FIN ~= 0 and flags & ACK ~= 0 and (behind == 0 or behind == -1) and
+    if self.state == "TIME-WAIT" and (flags & FIN) ~= 0 and (flags & ACK) ~= 0 and (behind == 0 or behind == -1) and
         off + size == -1 and now - self.wait_since <= (MAX_TIME_WAITS - 1) * TIME_WAIT then
       self:restart_wait(now)
     end
-    local again = size > 0 or flags & FIN ~= 0
+    local again = size > 0 or (flags & FIN) ~= 0
     -- A keepalive or zero-window probe: one before the window, its ACK
     -- neither older than the newest taken nor of what was never sent.
     -- Where bare_seq is held back, no segment counts as a probe: the
     -- answer might itself be before the peer's window and look like a
     -- probe, and two such ends would answer each other for good.
     local probe = off == -1 and self:bare_seq() == self.snd_max and diff(s.ack, self.snd_una) >= 0 and diff(s.ack, self.snd_max) <= 0
-    if flags & SYN == 0 and (again or probe) then
+    if (flags & SYN) == 0 and (again or probe) then
       -- Data or a FIN sent again, its ACK lost: answered each time,
       -- as Linux's tcp_oow_rate_limited leaves it. A probe too, though
       -- Linux limits it: else a flood of the segments below, by
@@ -1608,9 +1608,9 @@ local class Tcb
     end
     local flags = s.flags
     local first, last, seq = s.first, s.last, s.seq
-    local fin = flags & FIN ~= 0
+    local fin = (flags & FIN) ~= 0
     local size = last - first + 1
-    local length = size + (if fin then 1 else 0 end) + (if flags & SYN ~= 0 then 1 else 0 end)
+    local length = size + (if fin then 1 else 0 end) + (if (flags & SYN) ~= 0 then 1 else 0 end)
     local wnd = math.max(diff(self.rcv_adv, self.rcv_nxt), 0)
     local off = diff(seq, self.rcv_nxt)
     local acceptable = self:acceptable(off, length, wnd)
@@ -1627,11 +1627,11 @@ local class Tcb
       fin = fin and size == 0
       acceptable, last, length = true, first - 1, if fin then 1 else 0 end
     end
-    if flags & RST ~= 0 then
+    if (flags & RST) ~= 0 then
       if acceptable then self:take_rst(off, now) end
       return
     end
-    if self.state == "SYN-RECEIVED" and flags & SYN ~= 0 and flags & ACK == 0 and seq == self.irs then
+    if self.state == "SYN-RECEIVED" and (flags & SYN) ~= 0 and (flags & ACK) == 0 and seq == self.irs then
       -- The peer's SYN again: our SYN-ACK was lost. Send it again, but
       -- leave the retransmission timer running, so that a peer re-sending
       -- its SYN cannot hold a half-open connection past MAX_SYNS. One
@@ -1645,12 +1645,12 @@ local class Tcb
       self:answer_outside(s, off, now)
       return
     end
-    if flags & SYN ~= 0 then
+    if (flags & SYN) ~= 0 then
       -- RFC 5961 4.2: a SYN in a synchronized state gets an ACK.
       self:challenge(now)
       return
     end
-    if flags & ACK == 0 then return end
+    if (flags & ACK) == 0 then return end
     -- Trim what is before the window and past it.
     if off < 0 then
       first = math.min(first - off, last + 1)
@@ -1694,25 +1694,25 @@ local class Tcb
   --- Takes a segment in SYN-SENT (RFC 9293 3.10.7.3).
   function input_syn_sent(self, s: Segment, now: integer)
     local flags = s.flags
-    if flags & ACK ~= 0 then
+    if (flags & ACK) ~= 0 then
       if diff(s.ack, self.iss) <= 0 or diff(s.ack, self.snd_max) > 0 then
         self:refuse(s)
         return
       end
     end
-    if flags & RST ~= 0 then
-      if flags & ACK ~= 0 then
+    if (flags & RST) ~= 0 then
+      if (flags & ACK) ~= 0 then
         self.errno = sys.ECONNREFUSED
         self:finish("connection refused")
       end
       return
     end
-    if flags & SYN == 0 then return end
+    if (flags & SYN) == 0 then return end
     self.irs = s.seq
     self.rcv_nxt = add(s.seq, 1)
     self.rcv_adv = self.rcv_nxt
     self:take_syn_options(s)
-    if flags & ACK ~= 0 then
+    if (flags & ACK) ~= 0 then
       self.snd_una = s.ack
       self.limited_at = s.ack
       self.una_at = 0
@@ -2069,7 +2069,7 @@ end
 function tcp.new(link: Link, key: string, source: string, source_port: integer, destination: string,
                  destination_port: integer, iss: integer, opts: Options): Tcb
   local scale = 0
-  while scale < MAX_SCALE and opts.receive_bytes >> scale > MAX_WINDOW do scale = scale + 1 end
+  while scale < MAX_SCALE and (opts.receive_bytes >> scale) > MAX_WINDOW do scale = scale + 1 end
   local default = if #source == 4 then DEFAULT_MSS4 else DEFAULT_MSS6 end
   local tcb: Tcb = {
     link = link, source = source, source_port = source_port, destination = destination,

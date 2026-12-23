@@ -29,7 +29,7 @@ local function unsigned(bytes: string, position: integer, width: integer, little
   local value = 0
   for i = 0, width - 1 do
     local byte = bytes:byte(if little then position + width - 1 - i else position + i end) or 0
-    value = value << 8 | byte
+    value = (value << 8) | byte
   end
   return value
 end

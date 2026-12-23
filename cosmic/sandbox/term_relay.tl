@@ -220,7 +220,7 @@ end
 --- `line` without its last character, every byte of it, and how many there were (0 or 1).
 local function without_last(line: string): string, integer
   local at = #line
-  while at > 1 and (line:byte(at) or 0) & 0xC0 == 0x80 do at = at - 1 end
+  while at > 1 and ((line:byte(at) or 0) & 0xC0) == 0x80 do at = at - 1 end
   return line:sub(1, math.max(at - 1, 0)), if line == "" then 0 else 1 end
 end
 
@@ -385,7 +385,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   for number, fd in ipairs(outputs) do
     local status, status_why = sys.fd_status(fd)
     if status == nil then return nil, Failure.new("terminal: " .. status_why) end
-    found[number] = status & sys.O_NONBLOCK ~= 0
+    found[number] = (status & sys.O_NONBLOCK) ~= 0
   end
   for number, fd in ipairs(outputs) do
     if found[number] ~= true then
@@ -680,10 +680,10 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     end
     local master_ready = assert(ready[2], "poll answers a slot for each descriptor given")
     if master_ready ~= 0 then
-      if master_ready & sys.POLLOUT ~= 0 and unsent() > 0 then
+      if (master_ready & sys.POLLOUT) ~= 0 and unsent() > 0 then
         local _ = flush_pending()
       end
-      if relay.master_open and reading_output and master_ready & (sys.POLLIN | sys.POLLHUP | sys.POLLERR) ~= 0 then
+      if relay.master_open and reading_output and (master_ready & (sys.POLLIN | sys.POLLHUP | sys.POLLERR)) ~= 0 then
         local _ = relay_output()
       end
     end

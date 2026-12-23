@@ -74,6 +74,7 @@
 --- secret's bytes are an ordinary string, which nothing wipes. Compare
 --- secrets with [`cosmic.hash.equal`] over revealed strings of one
 --- width, not [`Bigint.compare`].
+--- @computes
 
 -- The raw module behind every function here lives under the reserved
 -- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off

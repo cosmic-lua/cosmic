@@ -108,7 +108,7 @@ local function test_permission_bits_survive(dir: string)
     ["pkg/bin/tool"] = "#!/bin/sh\n",
   }, { ["pkg/bin/tool"] = 0x1ed }) == 0)
   local st = assert(sys.stat(dir .. "/tree/bin/tool"))
-  assert(st.mode & 0x1ff == 0x1ed, "the executable bit was dropped")
+  assert((st.mode & 0x1ff) == 0x1ed, "the executable bit was dropped")
 end
 
 local function test_an_escaping_entry_refuses_the_whole_archive(dir: string)

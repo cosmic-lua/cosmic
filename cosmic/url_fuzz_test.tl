@@ -361,7 +361,7 @@ local function fuzz_decode_query_is_total_and_keeps_what_it_reads(): Fuzz.Target
       local f = Fuzz.unpack(input)
       local mode = math.tointeger(tonumber(f[1])) or 0
       local text = f[2] or ""
-      local opts: Url.QueryOptions = { lenient = mode & 1 == 1, utf8 = mode & 2 == 0, max_pairs = 6 }
+      local opts: Url.QueryOptions = { lenient = (mode & 1) == 1, utf8 = (mode & 2) == 0, max_pairs = 6 }
       local decoded: Url.Query?
       local reason: Failure? = nil
       local ok, raised = pcall(function() decoded, reason = Url.decode_query(text, opts) end)
