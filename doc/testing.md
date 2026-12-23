@@ -1328,6 +1328,10 @@ where a worker of the test's own would run it, and the other way.
 
 ### output
 
+`cosmic test --quiet` prints one line for a run that passes, such as
+`test: 3 tests passed`, with no figure that moves from run to run. Any
+other run prints its whole report on stderr.
+
 What a test prints is shown only when it fails, beneath its failure as
 `  | ` lines: its last 4096 bytes, under a line that says so when there
 were more. A run in which a passing test printed says how many of the

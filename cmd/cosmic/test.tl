@@ -228,6 +228,17 @@ local function options_of(argv: {string}): Read
     return { code = 2 }
   end
   local mutated = parsed.values["--mutate"]
+  -- A quiet run's one line is of a run of tests that says no more: these ask it to print something.
+  if parsed.set["--quiet"] == true then
+    for _, flag in ipairs({ "--bench", "--census", "--check-types", "--list", "--mutate", "--show-output" }) do
+      if parsed.set[flag] == true or parsed.values[flag] ~= nil or
+          flag == "--check-types" and Env.read("COSMIC_TEST_CHECK_TYPES") == "1" then
+        local asked = if parsed.set[flag] == true or parsed.values[flag] ~= nil then flag else "COSMIC_TEST_CHECK_TYPES=1" end
+        log:complain("test: " .. asked .. " asks for output that --quiet leaves out: ask for one")
+        return { code = 2 }
+      end
+    end
+  end
   if mutated ~= nil then return { code = mutation_run(root, mutated, parsed) } end
   local fuzz_deep = false
   local floors: test_report.Floors? = nil
@@ -386,7 +397,7 @@ local function options_of(argv: {string}): Read
     argv = argv, root = root, limits = limits, sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,
     consult = consult, accept_foreign = accept_foreign, census = census, checks = checks, bail = bail,
     show_output = show_output, shard = shard, floors = floors, profile = profile, bench = bench,
-    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case, list = list,
+    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case, list = list, quiet = parsed.set["--quiet"] == true,
   } }
 end
 
