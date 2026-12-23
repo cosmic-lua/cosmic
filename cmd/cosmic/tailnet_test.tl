@@ -28,7 +28,7 @@ local record Host
   last?: string
   --- Whether the command is in a `run`.
   inside?: boolean
-  --- What the node complains of once it serves.
+  --- What the node complains of once it runs.
   peer_says?: string
 end
 
@@ -47,18 +47,21 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
     end,
     data_dir = function(): string?, string return "/home/u/.local/share/cosmic", "" end,
     last = function(): string? return h.last end,
-    launch = function(node: shared.Node, words: {string}, _: function(line: string)): integer
+    launch = function(node: shared.Node, words: {string}, err: function(line: string)): integer
+      if h.peer_says ~= nil then err(h.peer_says) end
       local line = "launch " .. node.hostname .. " " .. table.concat(words, "|")
       said[#said + 1] = line
       return 7
     end,
     inside = function(): boolean return h.inside == true end,
-    join = function(state: string?, to: string, port: integer, _: function(line: string)): integer
+    join = function(state: string?, to: string, port: integer, err: function(line: string)): integer
+      if h.peer_says ~= nil then err(h.peer_says) end
       local line = ("join %s %s %d"):format(state or "inside", to, port)
       said[#said + 1] = line
       return bare.ok
     end,
-    forward = function(node: shared.Node, routes: {shared.Route}, _: function(line: string)): integer
+    forward = function(node: shared.Node, routes: {shared.Route}, err: function(line: string)): integer
+      if h.peer_says ~= nil then err(h.peer_says) end
       local line = "forward " .. node.hostname
       for _, r in ipairs(routes) do
         line = line .. (" %d=%s %d"):format(r.at, r.host, r.port)
@@ -104,8 +107,11 @@ end
 
 --- A node's complaint may repeat a peer's words, which reach the terminal escaped.
 local function test_a_running_node_s_complaint_holds_nothing_a_terminal_acts_on()
-  local code, _, said = run({ "tailscale", "proxy" }, nil, { peer_says = "cosmic: tailscale: a\27[2Kb" })
-  assert(code == 0 and said:find("a\\x1B[2Kb", 1, true) ~= nil and said:find("\27", 1, true) == nil, ("%q"):format(said))
+  for _, words in ipairs({ { "proxy" }, { "run", "sh" }, { "connect", "a", "22" }, { "forward", "8080=a:80" } }) do
+    local _, _, said = run({ "tailscale", table.unpack(words) }, nil,
+      { peer_says = "cosmic: tailscale: a\27[2Kb", programs = { "/bin/sh" }, last = "node" })
+    assert(said:find("a\\x1B[2Kb", 1, true) ~= nil and said:find("\27", 1, true) == nil, words[1]! .. (": %q"):format(said))
+  end
 end
 
 local function test_defaults()

@@ -671,7 +671,7 @@ local function route_of(word: string): shared.Route?
 end
 
 --- `cosmic tailscale run`: the program's own words are left as they are.
-local function run_program(io: verb.Io, parsed: Flags.Parsed, complain: function(line: string)): integer
+local function run_program(io: verb.Io, parsed: Flags.Parsed, complain: function(line: string), err: function(line: string)): integer
   local words = parsed.rest or {}
   local name = words[1]
   if name == nil or name == "" then return refuse(complain, "run takes a program to run", "run") end
@@ -682,7 +682,7 @@ local function run_program(io: verb.Io, parsed: Flags.Parsed, complain: function
     complain("run: no program " .. bare.escape(name) .. " on PATH")
     return NOT_FOUND
   end
-  return io.launch(node, { path, table.unpack(words, 2) }, io.err)
+  return io.launch(node, { path, table.unpack(words, 2) }, err)
 end
 
 --- `cosmic tailscale proxy ...`, or another command that joins a
@@ -696,7 +696,7 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
   local function err(said: string) to.err(TerminalText.lines(said)) end
   local complain = bare.complainer("tailscale", err)
   local sub, parsed = assert(line.path[1]), line.line
-  if sub == "run" then return run_program(to, parsed, complain) end
+  if sub == "run" then return run_program(to, parsed, complain, err) end
   if sub == "connect" then
     local host, port = parsed.words[1], parsed.words[2]
     local number = port_of(port)
