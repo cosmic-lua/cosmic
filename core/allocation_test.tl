@@ -1151,7 +1151,7 @@ end
 
 --- Sealing, opening and agreeing on a key hold no C memory of the core's
 --- own, and the library's context lives only between two calls into
---- Lua: a refusal of the scratch userdata (past the stack buffer), of
+--- Lua: a refusal of the scratch userdata (past the core's buffer), of
 --- the returned string or of one of AWS-LC's allocations raises and
 --- leaves nothing.
 local function test_cipher_leaves_nothing_whenever_an_allocation_fails()
@@ -1163,8 +1163,8 @@ local function test_cipher_leaves_nothing_whenever_an_allocation_fails()
     assert(Cipher.open("chacha20-poly1305", key, nonce, sealed, "aad") == hello)
     assert(Cipher.open("chacha20-poly1305", key, nonce, sealed, "other") == nil)
     assert(Cipher.open("chacha20-poly1305", key, nonce, "short") == nil)
-    -- Past the stack buffer, the scratch is a userdata.
-    local long = string.rep("l", 5000)
+    -- Past the core's buffer (`SCRATCH` in core/cipher.c), the scratch is a userdata.
+    local long = string.rep("l", 70000)
     assert(Cipher.open("chacha20-poly1305", key, nonce, Cipher.seal("chacha20-poly1305", key, nonce, long)) == long)
     -- A message in two parts, joined in that userdata.
     local parts = raw_cipher.seal("chacha20-poly1305", key, nonce, long:sub(1, 40), nil, "head", long:sub(41))

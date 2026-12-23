@@ -2232,7 +2232,7 @@ function Agent.freeze(tool: Agent.Tool, out: string, noted?: string): (Agent.Fro
     local chmoded, chmod_why = Fs.chmod(partial, 493)
     if chmoded == nil then return nil, partial .. ": " .. tostring(chmod_why) end
     local moved, moved_why = Fs.rename(partial, copy)
-    if moved == nil then return nil, copy .. ": " .. tostring(moved_why) end
+    if moved == nil then return nil, tostring(moved_why) end
   else
     local now, _ = Hash.hex_file("sha256", source)
     if noted ~= now then

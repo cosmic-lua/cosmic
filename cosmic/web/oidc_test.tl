@@ -15,6 +15,7 @@ local Poll = require("cosmic.poll")
 local Secret = require("cosmic.web.secret")
 local Session = require("cosmic.web.session")
 local SessionCookie = require("cosmic.web.session.cookie")
+local Input = require("cosmic.web.input")
 local SessionSqlite = require("cosmic.web.session.sqlite")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
@@ -211,6 +212,13 @@ local function app_of(p: Provider, extra?: Extra): Web.App
       Web.get("/passkey", function(req: Web.Request): Web.Response
         local session = Session.of(req)
         return Web.text(tostring(session:get("_passkey") ~= nil) .. " " .. (session:get_string("theme") or "-"))
+      end),
+      Web.post("/kept", function(req: Web.Request): Web.Response
+        Session.of(req):set("_oidc", Input.json(req).value)
+        return Web.empty()
+      end),
+      Web.get("/kept", function(req: Web.Request): Web.Response
+        return Web.text(assert(Json.encode(Session.of(req):get("_oidc")!)))
       end),
       Web.get("/admin", function(_: Web.Request): Web.Response
         return Web.text("the switches")
@@ -467,6 +475,85 @@ local function test_logout_through_the_provider()
   assert(Url.query_first(query_of(location), "post_logout_redirect_uri") == "https://app.example.com/")
 end
 
+local HOME <const> = "https://app.example.com/"
+
+--- The `id_token_hint` of the logout of `client`.
+local function hint_of(client: Web.TestClient): string?
+  local location = assert(client:request("POST", "/auth/logout").redirect_location)
+  return Url.query_first(query_of(location), "id_token_hint")
+end
+
+--- A logout at the provider names the login's ID token where the session is on the server.
+local function test_logout_through_the_provider_names_the_id_token()
+  local p = provider_new()
+  local store = assert(SessionSqlite.store((assert(Sqlite.memory()))))
+  local client = browser(app_of(p, { store = store, provider_logout = HOME }))
+  assert(hint_of(client) == nil, "nobody is logged in")
+  assert(callback(client, start(client, p)).status == 303)
+  local hint = assert(hint_of(client))
+  local _, dots = hint:gsub("%.", "")
+  assert(dots == 2 and #hint > 100, hint)
+  assert(hint_of(client) == nil, "logged out")
+  p.claims = { groups = ("g"):rep(2048) }
+  assert(callback(client, start(client, p)).status == 303)
+  assert(hint_of(client) == nil, "too long for a header")
+end
+
+--- No ID token is kept in a cookie, though its store may revoke, nor where no logout at the provider would send it.
+local function test_an_id_token_is_kept_only_for_a_logout_and_on_the_server()
+  local cookie = SessionCookie.store{ keys = { Secret.generate() } }
+  local revoking: Session.Store = { load = cookie.load, save = cookie.save, destroy = cookie.destroy, revocable = true }
+  local extras: {Extra} = { { provider_logout = HOME }, { provider_logout = HOME, store = revoking },
+    { store = assert(SessionSqlite.store((assert(Sqlite.memory())))) } }
+  for _, extra in ipairs(extras) do
+    local p = provider_new()
+    local client = browser(app_of(p, extra))
+    assert(callback(client, start(client, p)).status == 303)
+    local kept = client:get("/kept"):text()
+    assert(kept:find('"claims"', 1, true) ~= nil and kept:find("id_token", 1, true) == nil, kept)
+  end
+end
+
+--- A login at another issuer or by another client, in a store that apps share, is not named to this one's provider.
+local function test_a_logout_names_no_id_token_of_another_login()
+  local p = provider_new()
+  local store = assert(SessionSqlite.store((assert(Sqlite.memory()))))
+  local client = browser(app_of(p, { store = store, provider_logout = HOME }))
+  local function named(issuer: string, client_id: string): string?
+    assert(client:post("/kept", { json = { claims = { iss = issuer, sub = "user-1" }, at = p.now, id_token = "a.b.c",
+      client = client_id } }).status == 204)
+    return hint_of(client)
+  end
+  assert(named(ISSUER, CLIENT) == "a.b.c")
+  assert(named("https://other.example.com", CLIENT) == nil and named(ISSUER, "another") == nil)
+  -- Nor one that something put in a cookie.
+  client = browser(app_of(p, { provider_logout = HOME }))
+  assert(named(ISSUER, CLIENT) == nil)
+end
+
+--- A provider given in the options has https endpoints, as a discovered one has.
+local function test_a_given_provider_is_checked()
+  -- Made with `plain` over http, and every other endpoint over https.
+  local function made(plain: string, no_logout?: boolean): string
+    local function at(name: string): string
+      return (if name == plain then "http" else "https" end) .. "://id.example.com/" .. name
+    end
+    local ending: string? = at("end_session_endpoint")
+    if no_logout == true then ending = nil end
+    local ok, why = pcall(Web.oidc, { issuer = ISSUER, client_id = CLIENT, redirect_uri = REDIRECT, provider = {
+      issuer = ISSUER, authorization_endpoint = at("authorization_endpoint"), token_endpoint = at("token_endpoint"),
+      jwks_uri = at("jwks_uri"), end_session_endpoint = ending } })
+    return if ok then "" else tostring(why) end
+  end
+  assert(made("") == "" and made("", true) == "")
+  for _, name in ipairs({ "authorization_endpoint", "token_endpoint", "jwks_uri" }) do
+    local why = made(name)
+    assert(why:find("token_endpoint and jwks_uri must be https", 1, true) ~= nil, name .. ": " .. why)
+  end
+  local why = made("end_session_endpoint")
+  assert(why:find("end_session_endpoint must be an https", 1, true) ~= nil, why)
+end
+
 local function test_max_age()
   local p = provider_new()
   local client = browser(app_of(p, { max_age = 100 }))
@@ -690,6 +777,23 @@ local function test_logins_share_a_discovery_under_way()
     assert(statuses[i] == 302, statuses[i])
   end
   assert(p.fetched[DISCOVERY] == 1, p.fetched[DISCOVERY])
+end
+
+--- A login answered in a coroutine of a task's own cannot wait for the fetch under way, and makes one of its own.
+local function test_a_login_that_cannot_wait_fetches_for_itself()
+  local p = provider_new()
+  local app = app_of(p)
+  Poll.run(function()
+    local hold = Poll.notifier()
+    p.discovery_hold = hold
+    local first = Poll.spawn(function() assert(browser(app):get("/auth/login").status == 302) end)
+    wait_for(hold)
+    p.discovery_hold = nil
+    coroutine.wrap(function() assert(browser(app):get("/auth/login").status == 302) end)()
+    hold:notify_all()
+    assert(first:join())
+  end)
+  assert(p.fetched[DISCOVERY] == 2, p.fetched[DISCOVERY])
 end
 
 --- So do callbacks that come while the keys are being fetched, and they share its failure as well.

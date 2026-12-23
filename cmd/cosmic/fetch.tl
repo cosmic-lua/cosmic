@@ -334,7 +334,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if cacert ~= nil then
     local text, why = Flags.read(cacert)
     if text == nil then
-      complain("--cacert: " .. why)
+      complain("--cacert: " .. tostring(why))
       return bare.undone
     end
     ca = text

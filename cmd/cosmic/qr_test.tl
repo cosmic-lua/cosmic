@@ -3,6 +3,7 @@
 --- option draws, and what it refuses. cmd/cosmic/qr_tool_test.tl starts the
 --- program for what a process alone shows.
 
+local Failure = require("cosmic.failure")
 local bare_fixture = require("internal.build.bare_fixture")
 local Qr = require("cosmic.qr")
 local qr = require("cmd.cosmic.qr")
@@ -23,10 +24,10 @@ local function run(words: {string}, stdin?: string, write_fails?: boolean): Ran
       out = io.out,
       err = io.err,
       stdin = bare.stdin_of(stdin),
-      write = function(path: string, data: string): boolean, string
-        if write_fails == true then return false, path .. ": no room" end
+      write = function(path: string, data: string): (true) | (nil, Failure)
+        if write_fails == true then return nil, Failure.new("no room", path) end
         written[path] = data
-        return true, ""
+        return true
       end,
       read = function(path: string): string?, string
         local data = written[path]
