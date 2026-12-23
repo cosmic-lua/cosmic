@@ -22,6 +22,7 @@ local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
 local PrereleaseNext = require("ci.prerelease_next")
+local ProbeBranches = require("ci.probe_branches")
 local ReleasePromote = require("ci.release_promote")
 local Runs = require("ci.runs")
 local Train = require("ci.train")
@@ -97,6 +98,8 @@ local commands: {string:Command} = {
     usage = "", handler = Prerelease.vendor_libs_command },
   ["prerelease-next"] = { about = "start a full run of main or retry a failed one where due, and name a green one of main's history to publish",
     usage = "", handler = PrereleaseNext.command },
+  ["probe-branches"] = { about = "each day, delete the claude/probe-* branches last pushed over a day ago",
+    usage = "", handler = ProbeBranches.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
     usage = "", handler = ReleasePromote.command },
   ["unentered-join"] = { about = "fail for a C function none of a suite's shares entered, from each share's list",
