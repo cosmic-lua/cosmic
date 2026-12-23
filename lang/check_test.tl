@@ -3366,6 +3366,12 @@ local function test_a_table_literal_for_an_interface_has_its_fields_held_to_it_a
   local r = Programs.run(source)
   local all = Programs.codes(r)
   assert(has(all, "not_assignable") and has(all, "literal_unknown"), all)
+  -- it asks for no field the literal leaves out, and refuses no item's shape a second time
+  local bare = Programs.codes(Programs.run(
+    "local interface Reader\n  read: function(Reader): string\nend\nlocal r: Reader = { 1 }\nlocal _ = r\n"))
+  assert(not has(bare, "literal_missing"), bare)
+  local _, shapes = bare:gsub("literal_shape", "")
+  assert(shapes == 1, bare)
 end
 
 local RULES <const> = "local record rules\n  record Policy\n    profiles?: {string}\n  end\nend\nreturn rules\n"
