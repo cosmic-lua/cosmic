@@ -251,3 +251,31 @@ local function test_the_tests_two_choices_share()
   assert(both({ "b_test.tl:test_x" }, { "b_test.tl:test_x" }) == "b_test.tl:test_x")
   assert(both({ "b_test.tl:test_x" }, {}) == "")
 end
+
+--- An edit's place is told where the text holds it once, overlaps counted, and its mutant holds it as it is written.
+local function test_an_edit_is_made_where_its_text_is_once()
+  local text = "a = 1\nb = aa%1\n"
+  local site = assert(mutate.edited(text, { old = "aa%1", new = "%0" }))
+  assert(site.line == 2 and mutate.mutant(text, { site }) == "a = 1\nb = %0\n")
+  local over = assert(mutate.edited(text, { old = "1\nb", new = "" }))
+  assert(over.line == 1 and mutate.mutant(text, { over }) == "a =  = aa%1\n")
+  for old, times in pairs({ ["a"] = 3, ["zz"] = 0, [""] = 0 }) do
+    local none, why = mutate.edited(text, { old = old, new = "x" })
+    assert(none == nil and why:find("holds the text of --old " .. tostring(times) .. " times", 1, true) == 1, old .. why)
+  end
+  local _, overlapping = mutate.edited("xaaa", { old = "aa", new = "" })
+  assert(overlapping:find("2 times", 1, true) ~= nil, overlapping)
+end
+
+--- A mutant that does not parse is told so, whichever of the tool and the tests' build met it first; a tool that did
+--- not rebuild itself for another reason is an error.
+local function test_a_mutant_that_does_not_parse_is_not_compiled()
+  local site = assert(mutate.edited("x = 1\n", { old = "1", new = "=" }))
+  local finding = "cosmic: the tool is stale\nm.tl:1:5: expected an expression (expected_expression): write one\n"
+  for code, kind in pairs({ [3] = "not compiled", [4] = "not compiled", [5] = "error" }) do
+    local verdict = mutate.judged(site, { ok = false, timed_out = false, code = code, output = finding })
+    assert(verdict.kind == kind, tostring(code) .. " " .. verdict.kind)
+  end
+  local other = mutate.judged(site, { ok = false, timed_out = false, code = 3, output = "cosmic: no boot\n" })
+  assert(other.kind == "error", other.kind)
+end

@@ -191,6 +191,19 @@ local function mutation_run(argv: {string}, root: string, asked: string, parsed:
     log:complain("test: --mutate: " .. file .. " is no Teal file of the tree; name one, as `--mutate cosmic/acme.tl`")
     return 2
   end
+  local old, new = parsed.values["--old"], parsed.values["--new"]
+  local edit: mutate.Edit? = nil
+  if old ~= nil or new ~= nil then
+    if old == nil or new == nil or lines ~= nil then
+      log:complain("test: --mutate: an edit takes both --old and --new, and a file with no line")
+      return 2
+    end
+    if old == new then
+      log:complain("test: --mutate: --old and --new are the same text, which changes nothing")
+      return 2
+    end
+    edit = { old = old, new = new }
+  end
   local selectors: mut {string} = {}
   for _, word in ipairs(parsed.words) do
     selectors[#selectors + 1] = TestSelection.selector(word, root)
@@ -203,7 +216,7 @@ local function mutation_run(argv: {string}, root: string, asked: string, parsed:
       passed[#passed + 1] = value
     end
   end
-  return mutate.run({ argv = argv, root = root, file = relative, lines = lines, selectors = selectors, passed = passed,
+  return mutate.run({ argv = argv, root = root, file = relative, lines = lines, edit = edit, selectors = selectors, passed = passed,
     seconds = mutant_seconds })
 end
 
@@ -244,6 +257,10 @@ local function options_of(argv: {string}): Read
         return { code = 2 }
       end
     end
+  end
+  if mutated == nil and (parsed.values["--old"] ~= nil or parsed.values["--new"] ~= nil) then
+    log:complain("test: --old and --new are the edit of a --mutate run: name its file with --mutate")
+    return { code = 2 }
   end
   if mutated ~= nil then return { code = mutation_run(argv, root, mutated, parsed) } end
   local fuzz_deep = false

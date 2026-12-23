@@ -114,6 +114,32 @@ local function test_named_lines_alone_are_mutated(tmp: string)
   assert(assert(Fs.read(root .. "/suite/gate.tl")) == GATE, "the run left the file changed")
 end
 
+--- One edit is tried in place of the refusals, whichever line the tests reached, and one whose text is not in the file
+--- once is refused before a test runs; the file, with what it holds that is not committed, stays as it was.
+local function test_one_edit_is_tried(tmp: string)
+  local root = project(tmp)
+  local function tried(words: {string}): Ran
+    local line: mut {string} = { "--mutate", "suite/gate.tl" }
+    for _, word in ipairs(words) do
+      line[#line + 1] = word
+    end
+    local ran = invoke(root, tmp, line)
+    assert(assert(Fs.read(root .. "/suite/gate.tl")) == GATE, "the run left the file changed")
+    return ran
+  end
+  local caught = tried({ "--old", "\"negative\"", "--new", "\"low\"" })
+  assert(caught.result.ok and caught.out:match("^suite/gate.tl:5 caught: [^\n]*test_check[^\n]*\n$") ~= nil,
+    caught.out .. caught.err)
+  local kept = tried({ "--old", "\"huge\"", "--new", "\"vast\"" })
+  assert(kept.result.code == 1 and kept.out:match("^suite/gate.tl:8 survived: [^\n]*\n$") ~= nil, kept.out .. kept.err)
+  local broken = tried({ "--old", "n < 0", "--new", "n <" })
+  assert(broken.result.code == 1 and broken.out:find("suite/gate.tl:5 not compiled: [^\n]*:5:%d+: ") == 1, broken.out)
+  local many = tried({ "--old", "return false", "--new", "return true" })
+  assert(many.result.code == 2 and many.out == "" and
+      many.err:find("suite/gate.tl holds the text of --old 4 times", 1, true) ~= nil, many.err)
+  assert(tried({ "--old", "x" }).result.code == 2)
+end
+
 --- A file a killed run left mutated is put back before the next run starts.
 local function test_a_killed_runs_mutant_is_put_back(tmp: string)
   local root = project(tmp)
