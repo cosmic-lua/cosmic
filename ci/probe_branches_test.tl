@@ -17,7 +17,7 @@ local function refs(names: {string}): GithubApi.Reply
 end
 
 local function pushes_of(name: string): string
-  return "GET /activity?per_page=1&ref=refs%2Fheads%2Fclaude%2F" .. name
+  return "GET /activity?per_page=1&ref=refs/heads/claude/" .. name
 end
 
 local function pushed(at: string): GithubApi.Reply
@@ -50,7 +50,7 @@ local function test_only_a_probe_pushed_over_a_day_ago_is_deleted()
   assert(said == "deleted refs/heads/claude/probe-old, which was at " .. string.rep("1", 40) .. "\n" ..
       "kept refs/heads/claude/probe-silent: GitHub does not say when it was pushed", said)
   ok, said = sweep({ [LISTING] = refs({}) })
-  assert(ok and said == "no probe branch is over a day old", said)
+  assert(ok and said == "no probe branch to delete", said)
 end
 
 --- One that GitHub does not delete, or does not tell of, fails the job
@@ -71,6 +71,29 @@ end
 --- A branch of another name in GitHub's answer stops the job before it
 --- deletes any.
 local function test_a_branch_that_is_no_probe_is_never_deleted()
-  local ok, said, deletes = sweep({ [LISTING] = refs({ "refs/heads/main" }) })
+  local ok, said, deletes = sweep({
+    [LISTING] = refs({ "refs/heads/claude/probe-old", "refs/heads/main" }),
+    [pushes_of("probe-old")] = pushed("2026-12-01T00:00:00Z"),
+    ["DELETE /git/refs/heads/claude/probe-old"] = GONE,
+  })
   assert(not ok and #deletes == 0 and said:find("refs/heads/main, which is no probe branch", 1, true) ~= nil, said)
+end
+
+--- `#` ends a URL's path and `%` starts an escape, so the request for such
+--- a name would reach another branch.
+local function test_a_name_that_a_url_reads_otherwise_is_kept()
+  for _, name in ipairs({ "a#b", "a%62", "x/%2e%2e/%2e%2e/main", "x/y", "a?b", "" }) do
+    local ok, said, deletes = sweep({ [LISTING] = refs({ "refs/heads/claude/probe-" .. name }) })
+    assert(ok and #deletes == 0 and said:find("kept refs/heads/claude/probe-" .. name .. ": delete it by hand", 1, true) == 1, said)
+  end
+end
+
+--- One a person deleted meanwhile is no failure.
+local function test_a_branch_already_gone_is_no_failure()
+  local ok, said = sweep({
+    [LISTING] = refs({ "refs/heads/claude/probe-old" }),
+    [pushes_of("probe-old")] = pushed("2026-12-01T00:00:00Z"),
+    ["DELETE /git/refs/heads/claude/probe-old"] = GithubApiFake.reply('{"message":"Reference does not exist"}', 422),
+  })
+  assert(ok and said == "no probe branch to delete", said)
 end
