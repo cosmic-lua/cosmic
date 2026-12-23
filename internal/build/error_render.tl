@@ -19,8 +19,8 @@
 ---
 --- The build prints the errors of a compile through [`ErrorRender.line`] ([`internal.build.pipeline`]).
 local Driver = require("internal.build.driver")
-local ParseDerive = require("internal.build.parse_derive")
 local RemovedFix = require("internal.build.removed_fix")
+local SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local symbols = require("internal.cosmic.symbols")
 local TerminalText = require("internal.build.terminal_text")
@@ -75,7 +75,7 @@ local function head_of(file: string, problem: Driver.Problem): string
 end
 
 -- The line a syntax error is told by is kept with a parse that broke, so the parse's own module writes it.
-ErrorRender.line = ParseDerive.line
+ErrorRender.line = SourceParse.line
 
 --- The name an error about an unresolved name is about: the name read, or the module `require`d. nil for any other error.
 local function unresolved_name(result: Driver.Outcome, problem: Driver.Problem): string?

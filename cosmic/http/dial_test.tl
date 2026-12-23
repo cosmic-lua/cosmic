@@ -4,6 +4,7 @@
 --- fixtures are testdata/tls's; its README says how they were made.
 
 local Clock = require("cosmic.clock")
+local Compress = require("cosmic.compress")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
@@ -13,6 +14,7 @@ local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local Testing = require("cosmic.clock.testing")
 local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 
@@ -118,6 +120,29 @@ local function test_a_request_goes_over_a_dialed_stack_connection()
   assert(table.concat(asked, ",") == "peer.test:80,peer.test:80", table.concat(asked, ","))
   assert(table.concat(seen, ",") == "POST /echo peer.test 100.64.1.1,GET /big peer.test 100.64.1.1",
     table.concat(seen, ","))
+end
+
+local function test_retry_and_decompress_hold_over_a_dialed_connection()
+  local asked: mut {string} = {}
+  local count = 0
+  local big = string.rep("0123456789abcdef", 1024)
+  served({
+    ports = { 80 },
+    handle = function(req: Server.Request): Server.Reply
+      count = count + 1
+      if count == 1 then return { status = 429, headers = { ["Retry-After"] = "0" } } end
+      assert(req.headers["accept-encoding"] ~= nil)
+      return { status = 200, headers = { ["Content-Encoding"] = "gzip" },
+        body = assert(Compress.encode("gzip", big)) }
+    end,
+    client = function(a: Netstack.Stack)
+      local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(20), dial = to_b(a, asked),
+        retry = { attempts = 2 }, decompress = true }))
+      assert(got.status == 200 and got.body == big, tostring(got.status) .. " " .. tostring(#got.body))
+    end,
+  })
+  -- The answer left unread took its connection with it.
+  assert(count == 2 and table.concat(asked, ",") == "peer.test:80,peer.test:80", table.concat(asked, ","))
 end
 
 local function test_a_followed_redirect_dials_the_host_and_port_it_names()
@@ -337,6 +362,7 @@ local function test_a_later_https_request_reuses_its_connection()
 end
 
 local function test_a_kept_connection_the_server_closed_is_dialed_again()
+  local _time <close> = Testing.hold()
   local asked: mut {string} = {}
   local ports: mut {integer} = {}
   served({
@@ -475,6 +501,7 @@ local function test_a_finished_response_left_open_lets_the_run_end()
 end
 
 local function test_a_timeout_is_not_hidden_by_a_kept_connection_given_up()
+  local _time <close> = Testing.hold()
   local current: Netstack.Stack? = nil
   local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
     return assert(current):dial("100.64.1.2", port, { timeout_ns = Clock.seconds(10) })
@@ -955,6 +982,7 @@ end
 --- A refusal cut short over TLS, which ends with a word of its own, is no
 --- whole answer: the failure says what cut it.
 local function test_a_refusal_cut_short_over_tls_fails()
+  local _time <close> = Testing.hold()
   local stalled: Stalled = { first = true, asked = false, skip = nil }
   served_at_loopback(true, function(_: Server.Request): Server.Reply
     return { status = 403, body = stalled }
@@ -1041,6 +1069,31 @@ local function test_a_killed_request_ends_its_connection()
     end)
     assert(ended, "the connection outlived its request: " .. answer)
   end
+end
+
+local function test_a_kept_connection_closes_when_its_run_ends()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local taken: Net.Conn? = nil
+  Poll.run(function()
+    local server = Poll.spawn(function()
+      local conn = assert(listener:accept())
+      taken = conn
+      local _ = asked_of(conn)
+      assert(conn:write(reply("200 OK", "", "ok")))
+    end)
+    local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(5), dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+      return Net.connect(listener.address)
+    end }))
+    assert(got.body == "ok")
+    assert(server:join())
+    local kept = assert(taken)
+    kept:set_timeout(Clock.ms(20))
+    local early, why = kept:read()
+    assert(early == nil and why!.kind == "timeout", "the connection was not kept")
+  end)
+  local conn <close> = assert(taken)
+  conn:set_timeout(Clock.seconds(5))
+  assert(conn:read() == false)
 end
 
 --- Stacks no task runs any more keep their connections open and quiet:

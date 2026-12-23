@@ -2,10 +2,10 @@
 --- commit. It runs against a git and an API that answer from tables and
 --- keep every call; no test runs the host's git.
 local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
 local Test = require("cosmic.test")
 local Train = require("ci.train")
 
-local ORIGIN <const> = "https://api.test/"
 local REPO <const> = "repos/owner/repo/"
 local MAIN <const> = "refs/remotes/origin/main"
 local TRAIN_SHA <const> = "beef"
@@ -47,42 +47,31 @@ end
 
 local function context(w: World): Train.Context
   return {
-    client = {
-      base = "https://api.test",
-      send = function(request: GithubApi.Request): GithubApi.Reply?, string
-        local path = request.url:sub(#ORIGIN + #REPO + 1)
-        if request.method == "GET" then
-          local body = w.get[path]
-          -- No comment is there unless the test puts one.
-          if body == nil and path:find("^issues/%d+/comments%?per_page=100$") ~= nil then
-            body = "[]"
-          end
-          if path == "collaborators/ann/permission" then body = '{"permission":"write"}' end
-          if path == "collaborators/bob/permission" then body = '{"permission":"read"}' end
-          -- No train was made by hand unless the test makes one.
-          if body == nil and path == "git/matching-refs/heads/train/hand-" then body = "[]" end
-          if body == nil and path == "git/matching-refs/heads/train/main-" then body = "[]" end
-          -- Nor asked whose change failed one.
-          if body == nil and path:find("^git/matching%-refs/heads/find/") ~= nil then
-            body = "[]"
-          end
-          if path == "collaborators/gone/permission" then
-            return { status = 404, headers = {}, body = "{}" }, ""
-          end
-          if path == "collaborators/boss/permission" then body = '{"permission":"admin"}' end
-          assert(body ~= nil, "an unexpected GET: " .. path)
-          return { status = 200, headers = {}, body = body }, ""
+    client = GithubApiFake.new(function(method: string, path: string, sent: string): GithubApi.Reply?
+      if method == "GET" then
+        local body = w.get[path]
+        -- No comment is there unless the test puts one.
+        if body == nil and path:find("^issues/%d+/comments%?per_page=100$") ~= nil then
+          body = "[]"
         end
-        w.api[#w.api + 1] = request.method .. " " .. path .. " " .. (request.body or "")
-        local status = 200
-        if request.method == "POST" and path:find("/labels$") == nil then status = 201 end
-        if request.method == "DELETE" and path:find("^issues/comments/") ~= nil then
-          status = 204
-        end
-        return { status = w.status[request.method .. " " .. path] or status, headers = {}, body = "{}" }, ""
-      end,
-      fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
-    },
+        if path == "collaborators/ann/permission" then body = '{"permission":"write"}' end
+        if path == "collaborators/bob/permission" then body = '{"permission":"read"}' end
+        if path == "collaborators/boss/permission" then body = '{"permission":"admin"}' end
+        if path == "collaborators/gone/permission" then return nil end
+        -- No train was made by hand unless the test makes one.
+        if body == nil and path == "git/matching-refs/heads/train/hand-" then body = "[]" end
+        if body == nil and path == "git/matching-refs/heads/train/main-" then body = "[]" end
+        -- Nor asked whose change failed one.
+        if body == nil and path:find("^git/matching%-refs/heads/find/") ~= nil then body = "[]" end
+        assert(body ~= nil, "an unexpected GET: " .. path)
+        return GithubApiFake.reply(body)
+      end
+      w.api[#w.api + 1] = method .. " " .. path .. " " .. sent
+      local status = 200
+      if method == "POST" and path:find("/labels$") == nil then status = 201 end
+      if method == "DELETE" and path:find("^issues/comments/") ~= nil then status = 204 end
+      return GithubApiFake.reply("{}", w.status[method .. " " .. path] or status)
+    end, REPO).client,
     repository = "owner/repo", name = "run-77-1", most = 3, push_token = "app-token", now = w.now, writers = {}, broken = {},
     git = function(argv: {string}, env?: {string:string}): Train.Ran
       local line = table.concat(argv, " ")
@@ -921,6 +910,14 @@ local function test_a_failed_train_asks_which_change_did_it()
   local made = assert(w.ran[assert(at(w.ran, "commit --no-verify --quiet --allow-empty"))])
   assert(made:sub(-#ASKED) == ASKED, made)
   assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/find/5-1: " .. TO .. "HEAD:refs/heads/find/5-1") ~= nil and #w.api == 0)
+  -- One of a checked suite is searched for as well, with no run of main alone first.
+  w = search({}, 2)
+  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  w.get["git/matching-refs/heads/find/5-1"] = "[]"
+  w.get["git/matching-refs/heads/find/"] = "[]"
+  said = step(w)
+  assert(said:find("train/run-5-1 failed: find/5-1 tests each of its changes", 1, true) == 1, said)
+  assert(assert(w.ran[assert(at(w.ran, "commit --no-verify --quiet --allow-empty"))]):find("\nLeg: linux-x86_64-checked\n", 1, true) ~= nil)
   for status, says in pairs({ ["in_progress"] = "are tested in the run 6: in_progress", [""] = "find/5-1 has no run yet" }) do
     w = search({}, 2)
     w.get[SEARCH_RUN] = if status == "" then '{"workflow_runs":[]}'
@@ -1193,9 +1190,9 @@ local function main_alone(w: World, share: string, status: string, conclusion: s
     status, if conclusion == "" then "null" else '"' .. conclusion .. '"' end, attempt)
 end
 
---- One that fails alone, and several that fail in the checked suites alone,
---- wait for a run of main alone, of the same share; several that fail
---- elsewhere are halved with none.
+--- One that fails alone, and several that fail in the checked suites alone
+--- and name no test to search for, wait for a run of main alone, of the same
+--- share; several that fail elsewhere are halved with none.
 local function test_main_is_tested_alone_before_one_is_blamed()
   local cases: {{members: {integer}, job: string, alone: boolean}} = {
     { members = { 1 }, job = "linux-x86_64", alone = true },
@@ -1207,7 +1204,7 @@ local function test_main_is_tested_alone_before_one_is_blamed()
     local w = world()
     open(w, case.members)
     train(w, case.members, "completed", "failure", 2)
-    failed_job(w, 3, 8, case.job, { if case.alone then "test: FAIL  a.b_test test_c: a.b_test:1: no" else "error: no" end })
+    failed_job(w, 3, 8, case.job, { if case.alone then "test: FAIL  a.b_test: no such module" else "error: no" end })
     local said = step(w)
     local where = "case " .. tostring(i) .. ": " .. said
     if case.alone then
@@ -1275,9 +1272,9 @@ local function test_a_broken_main_puts_nobody_off()
   open(w, { 1, 2, 3 })
   w.get["issues/2/comments?per_page=100"] = "[" .. own(8, "x") .. "]"
   train(w, { 1, 2 }, "completed", "failure", 2)
-  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: took 3 s" })
+  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test: took 3 s" })
   main_alone(w, "2/4", "completed", "failure", 1)
-  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: took 4 s", "test: FAIL  a.b_test test_d: no" })
+  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test: took 4 s", "test: FAIL  a.b_test test_d: no" })
   w.git["log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share: 2/4 " .. MAIN] =
     "ff\nQuote\n\nChecked-share: 2/4\n\nWhy.\n\nLanded-from: #6 at 66\n\0\n01d\nFix 5 (#5)\n\nChecked-share: 2/4 wide\nLanded-from: #5 at 55\n\0\n"
   w.git["log --max-count=50 --format=%s 01d.." .. MAIN] = "Break it (#7)\n"
@@ -1303,6 +1300,21 @@ local function test_a_broken_main_puts_nobody_off()
       said:find("not ready, main fails the same tests: #1", 1, true) ~= nil and
       said:find("train/run-77-1 holds 1: #3", 1, true) ~= nil, said)
   assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/train/main-6-1:") == nil, "main alone goes while it speaks for main")
+end
+
+--- Where a search blames no change, as main fails the test too, a run of main alone that fails the same holds them all.
+local function test_a_search_that_blames_no_change_puts_nobody_off()
+  local w = search({ ["0 main"] = true, ["1 #1"] = true, ["2 #2"] = true, ["3 #3"] = true }, 2)
+  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  main_alone(w, "2/4", "completed", "failure", 1)
+  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  w.git["log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share: 2/4 " .. MAIN] = ""
+  local said = step(w)
+  assert(said:find("main fails the same tests alone", 1, true) ~= nil, said)
+  for number = 1, 3 do
+    assert(at(w.api, "POST issues/" .. tostring(number) .. "/comments") ~= nil and
+        assert(w.api[number]):find("<!-- held aa", 1, true) ~= nil, table.concat(w.api, "|"))
+  end
 end
 
 --- Where the train fails a test main alone does not, or main alone passed,
@@ -1442,9 +1454,9 @@ local function test_only_the_head_that_failed_is_held()
   w.get[listed] = assert(w.get[listed]):gsub('"number":2,', '"number":2,"locked":true,')
   train(w, { 1, 2, 3 }, "completed", "failure", 2)
   w.git["log -1 --format=%B c1"] = "Fix (#1)\n\nLanded-from: #1 at 0de\n"
-  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test: no such module" })
   main_alone(w, "2/4", "completed", "failure", 1)
-  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test: no such module" })
   w.git["log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share: 2/4 " .. MAIN] = ""
   step(w)
   local held: mut {string} = {}
@@ -1796,6 +1808,42 @@ local function test_a_train_made_by_hand_goes_first()
   Test.raises(function() hand(w, "2") end, "train/hand-1-900 goes first")
 end
 
+--- The context of `w`, where `pushes` makes another train as soon as a commit's message ends in `line`.
+local function meanwhile(w: World, line: string, pushes: function()): Train.Context
+  local c = context(w)
+  return {
+    client = c.client, repository = c.repository, name = c.name, most = c.most, push_token = c.push_token, now = c.now, writers = {}, broken = {},
+    git = function(argv: {string}, env?: {string:string}): Train.Ran
+      if argv[1] == "commit" and assert(argv[#argv]):sub(-#line) == line then pushes() end
+      return c.git(argv, env)
+    end,
+  }
+end
+
+--- A train of the other kind that is pushed while one is built, after it was looked for, would land in its place or
+--- never: the action builds none beside one made by hand, and by hand it is built again, on the action's.
+local function test_a_train_pushed_while_another_is_built_is_met()
+  local w = world()
+  open(w, { 1, 2, 3 })
+  stands(w, 3, "suspect", "2 run-4-1")
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+  local said = Train.step(meanwhile(w, "Landed-from: #2 at aa2\n", function()
+    by_hand(w, "train/hand-1-900", { 1 }, "in_progress", "")
+  end))
+  assert(said == "train/hand-1-900 goes first: no train of #1, #2" and #w.pushes == 0, said)
+
+  w = world()
+  open(w, { 1 })
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+  w.git[NEWEST_SHARE .. TRAIN_SHA] = "ab\nFix 3 (#3)\n\nChecked-share: 1/4\nLanded-from: #3 at aa3\n\0\n"
+  said = Train.by_hand(meanwhile(w, "Landed-from: #1 at aa1\n", function()
+    train(w, { 3 }, "in_progress", "", 1)
+  end), { "1" })
+  assert(#w.unknown == 0, table.concat(w.unknown, "\n"))
+  assert(said:find("train/hand-1-1000 is pushed, on train/run-5-1. ", 1, true) == 1, said)
+  assert(#w.pushes == 1 and assert(w.ran[#w.ran]):find("HEAD:refs/heads/train/hand-1-1000", 1, true) ~= nil, w.ran[#w.ran])
+end
+
 --- A train that passed does not overtake one made by hand that does not
 --- stand on it, and lands before one that does.
 local function test_a_train_that_passed_waits_for_one_made_by_hand()
@@ -2134,7 +2182,7 @@ local function test_one_that_failed_outlives_main()
     local w = world()
     open(w, { 1, 2 })
     train(w, { 1, 2 }, status, if status == "completed" then "failure" else "" end, 2)
-    failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+    failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test: no such module" })
     w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
     main_alone(w, "2/4", "completed", "success", 1)
     local said = step(w)

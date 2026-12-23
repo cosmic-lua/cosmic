@@ -53,6 +53,7 @@
 --- not numeric: a resolved address is untrusted bytes from DNS.
 --- @public
 
+local Failure = require("cosmic.failure")
 local Grant = require("cosmic.relay.grant")
 local Ip = require("internal.cosmic.ip")
 
@@ -290,7 +291,7 @@ function relay_address.refused(address: string, own: {{integer}}): string
 end
 
 --- Whether the relay may connect to the numeric `address` on `port`.
---- Returns `true` and "" when allowed, and `false` and a reason when
+--- Returns `true` when allowed, and nil and a reason when
 --- refused, one that names the class and the remedy, a literal grant:
 --- "169.254.169.254 is a metadata address: grant it literally with
 --- --connect 169.254.169.254:80". Text that is no numeric address is
@@ -300,23 +301,23 @@ end
 --- @param port integer The port the program asked for
 --- @param grants {string} The policy's `connect` targets (`host:port`)
 --- @param own {{integer}} The host's own addresses, from [`own_addresses`]
---- @return boolean Whether the connection is allowed
---- @return string The reason it is refused, "" when it is allowed
+--- @return true | nil True when the connection is allowed
+--- @return Failure The reason it is refused
 function relay_address.check(address: string, port: integer, grants: {string},
-                             own: {{integer}}): boolean, string
+                             own: {{integer}}): (true) | (nil, Failure)
   local bytes = relay_address.parse(address)
   if bytes == nil then
     local shown = tostring(address):sub(1, SHOWN):gsub("[%c\128-\255]", "?")
     if #tostring(address) > SHOWN then shown = shown .. "..." end
-    return false, "\"" .. shown .. "\" is not a numeric address"
+    return nil, Failure.new("\"" .. shown .. "\" is not a numeric address")
   end
-  if granted(bytes, port, grants) then return true, "" end
+  if granted(bytes, port, grants) then return true end
   local phrase = relay_address.refused(address, own)
   if phrase ~= "" then
-    return false, address .. " is " .. phrase .. ": grant it literally with --connect " ..
-      target(address, port)
+    return nil, Failure.new(address .. " is " .. phrase .. ": grant it literally with --connect " ..
+        target(address, port))
   end
-  return true, ""
+  return true
 end
 
 --- Every one of `answers` the relay may connect to on `port`, in the order
@@ -328,11 +329,11 @@ end
 --- @param port integer The port the program asked for
 --- @param grants {string} The policy's `connect` targets (`host:port`)
 --- @param own {{integer}} The host's own addresses, from [`own_addresses`]
---- @return {Answer}|nil The allowed addresses, at least one
---- @return string Why none is allowed, "" when one is
+--- @return {Answer} | nil The allowed addresses, at least one
+--- @return Failure Why none is allowed
 function relay_address.permitted(answers: {relay_address.Answer}, port: integer,
-                                 grants: {string}, own: {{integer}}): {relay_address.Answer}?, string
-  if #answers == 0 then return nil, "the name has no addresses" end
+                                 grants: {string}, own: {{integer}}): ({relay_address.Answer}) | (nil, Failure)
+  if #answers == 0 then return nil, Failure.new("the name has no addresses") end
   local why: mut {string} = {}
   local allowed: mut {relay_address.Answer} = {}
   for _, answer in ipairs(answers) do
@@ -340,11 +341,11 @@ function relay_address.permitted(answers: {relay_address.Answer}, port: integer,
     if ok then
       allowed[#allowed + 1] = answer
     else
-      why[#why + 1] = reason
+      why[#why + 1] = reason.message
     end
   end
-  if #allowed > 0 then return allowed, "" end
-  return nil, "no address of the name is allowed: " .. table.concat(why, "; ")
+  if #allowed > 0 then return allowed end
+  return nil, Failure.new("no address of the name is allowed: " .. table.concat(why, "; "))
 end
 
 return relay_address

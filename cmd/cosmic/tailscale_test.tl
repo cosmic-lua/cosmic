@@ -8,6 +8,7 @@
 local bare_fixture = require("internal.build.bare_fixture")
 local Array = require("cosmic.array")
 local type Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
@@ -439,6 +440,16 @@ local function test_cert_writes_the_key_and_the_chain_of_the_nodes_name(tmp: str
   assert(#out.seen == 1, table.concat(out.seen, "\n"))
   local both = run(tmp, { "cert", "--cert-file", "-", "--key-file", "-" })
   assert(both.out == PAIR, both.out)
+end
+
+--- A chain keeps the mode of the file it replaces, as every output does; a key is its owner's alone whatever was there.
+local function test_cert_keeps_the_mode_of_the_chain_it_replaces(tmp: string)
+  local chain, key = tmp .. "/c.pem", tmp .. "/k.pem"
+  assert(Fs.write(chain, "old", 0x180))
+  assert(Fs.write(key, "old", 0x1a4))
+  local ran = run(tmp, { "cert", "--cert-file", chain, "--key-file", key })
+  assert(ran.code == 0, ran.err)
+  assert(ran.modes[chain] == 0x180 and ran.modes[key] == 0x180, ("%o %o"):format(ran.modes[chain]!, ran.modes[key]!))
 end
 
 --- A refused certificate, a node with no name, a write that fails and a

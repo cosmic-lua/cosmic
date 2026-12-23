@@ -555,7 +555,7 @@ local record Http
     --- time. A Reader is read from a task of the request's [`Poll.run`]
     --- (a request with one made outside a task raises), to its end, which
     --- ends the body; it stays the caller's to close. Its body goes with
-    --- `body_length` as its Content-Length, or chunked without one, on a
+    --- `body_length` as its Content-Length, or without one, on a
     --- connection of its own, and is sent once: a redirect that would
     --- send it again fails the request, and `opts.retry` with one raises.
     --- A read that fails, or raises, fails the request with its
@@ -585,7 +585,7 @@ local record Http
     --- time. A Reader is read from a task of the request's [`Poll.run`]
     --- (a request with one made outside a task raises), to its end, which
     --- ends the body; it stays the caller's to close. Its body goes with
-    --- `body_length` as its Content-Length, or chunked without one, on a
+    --- `body_length` as its Content-Length, or without one, on a
     --- connection of its own, and is sent once: a redirect that would
     --- send it again fails the request, and `opts.retry` with one raises.
     --- A read that fails, or raises, fails the request with its
@@ -1024,7 +1024,7 @@ local function unsendable(method: string?, headers: {string:string}): string
   end
   for name, value in pairs(headers) do
     local fine, why = Fields.sendable(name, value)
-    if not fine then return why! end
+    if not fine then return tostring(why) end
   end
   return ""
 end
@@ -1358,12 +1358,6 @@ local function refused_status(response: Response, method: string, url: string): 
   return Failure.coded(message, response.status)
 end
 
---- `body` when it is a [`Stream.Reader`], to send as it reads.
-local function reader_of(body?: string | Stream.Reader): Stream.Reader?
-  if body == nil or body is string then return nil end
-  return body
-end
-
 --- The request's method: the one named, else POST with a body and GET
 --- with none.
 local function method_of(sent: Sent?): string
@@ -1381,11 +1375,8 @@ end
 --- which [`request_headers`] made of them: once for every attempt, and with
 --- no table of the caller's, who may write to one while the request
 --- waits.
-local function taken(opts: Http.Options, sent: Sent?, headers: {string:string}): (Fetch.Options) | (nil, Failure)
+local function taken(opts: Http.Options, headers: {string:string}): (Fetch.Options) | (nil, Failure)
   if opts.version == "2" then
-    if sent ~= nil and reader_of(sent.body) ~= nil then
-      return nil, Failure.new("http: opts.version \"2\" does not take opts.body as a Stream.Reader yet")
-    end
     local untaken = require("cosmic.http.fetch").untaken(opts)
     if untaken ~= "" then return nil, Failure.new(untaken) end
   end
@@ -1393,10 +1384,6 @@ local function taken(opts: Http.Options, sent: Sent?, headers: {string:string}):
   -- sent, whatever the URL's scheme.
   local identity = opts.identity
   if identity ~= nil then
-    -- A limit that Tls.client does not hold.
-    if #identity.cert > 1 << 20 or #identity.key > 1 << 20 then
-      return nil, Failure.new("invalid identity: too large: past 1 MiB")
-    end
     -- verify = false: no roots to load, so only the identity can fail.
     local _, unpresentable = require("cosmic.tls").client({ identity = identity, verify = false })
     if unpresentable ~= nil then
@@ -1452,7 +1439,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   -- Unused with version 2: [`taken`] refuses them.
   local policy = retry_of(opts, CALLER - 1)
   local pacer = pace_of(opts, CALLER - 1)
-  local held, untaken = taken(opts, sent, headers)
+  local held, untaken = taken(opts, headers)
   if held == nil then return nil, untaken end
   -- Read once too: the caller may write to them while an attempt waits.
   local scripted = opts.script

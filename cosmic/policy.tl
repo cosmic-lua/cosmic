@@ -13,6 +13,7 @@
 ---     print(policy.grants[1].path, assert(policy.setup).tmp) -- data  true
 
 local FieldPath = require("internal.cosmic.field_path")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
@@ -80,26 +81,26 @@ local DATABASE <const> = FieldPath.field(FieldPath.field(FieldPath.root, "setup"
 ---     print(Sandbox.env(policy)[1], assert(policy.setup).tmp) -- HOME  true
 ---     local bad, why = PolicyJson.decode('{"grants":[{"path":"x","letters":"xr"}]}')
 ---     print(why) -- sandbox: $.grants[0].letters: "xr" is not in the order of "rwxcu", each letter once: "rx"
-function PolicyJson.decode(json: string): Sandbox.Policy?, string
+function PolicyJson.decode(json: string): (Sandbox.Policy) | (nil, Failure)
   local policy, why = Shape.decode_into(json, POLICY.spec)
-  if policy == nil then return nil, "sandbox: " .. tostring(why) end
+  if policy == nil then return nil, Failure.new("sandbox: " .. tostring(why)) end
   local database = (policy.setup or {}).database
   if database ~= nil and database.sha256 == nil then
-    return nil, "sandbox: " .. FieldPath.field(DATABASE, "sha256") .. ": missing"
+    return nil, Failure.new("sandbox: " .. FieldPath.field(DATABASE, "sha256") .. ": missing")
   end
   local verdict = Sandbox.check(policy, true)
-  if not verdict.ok then return nil, verdict.why end
+  if not verdict.ok then return nil, Failure.new(verdict.why) end
   if database ~= nil then
     local bytes, trouble = Fs.read(database.path)
     if bytes == nil then
-      return nil, "sandbox: " .. FieldPath.field(DATABASE, "path") .. ": " .. tostring(trouble)
+      return nil, Failure.new("sandbox: " .. FieldPath.field(DATABASE, "path") .. ": " .. tostring(trouble))
     end
     if Hash.hex_sha256(bytes) ~= database.sha256 then
-      return nil, "sandbox: " .. FieldPath.field(DATABASE, "sha256") .. ": " .. database.path ..
-        " is not the database the text names: its SHA-256 differs"
+      return nil, Failure.new("sandbox: " .. FieldPath.field(DATABASE, "sha256") .. ": " .. database.path ..
+          " is not the database the text names: its SHA-256 differs")
     end
   end
-  return policy, ""
+  return policy
 end
 
 --- `value` with what holds nothing left out, as [`PolicyJson.encode`]

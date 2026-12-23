@@ -149,7 +149,9 @@ fresh candidate outside the checkout, removes the build directory the
 last candidate built in, sets the variables a workflow job
 would, and starts the candidates' zig cache from the
 project cache every checkout shares (`COSMIC_ZIG_CACHE`, default
-`~/.cache/cosmic/zig-project`). The driver runs from a
+`~/.cache/cosmic/zig-project`). A state with no compiles starts
+with a copy of the ones every checkout shares (`~/.cache/cosmic/build/cache.db`),
+which as root must be where no other user can change them. The driver runs from a
 copy of this checkout's `ci/`, fixtures included, taken each time run-local
 starts, so after one full run `ci/run-local fixtures` re-runs edited
 fixtures against the same products. A phase of a plain run that failed can be run
@@ -474,8 +476,9 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   that a test fails with, and passes before, is put off, and the
   others ride the next train together. Where it names none, a first failure's
   jobs run again. Where that cancelled the first run, and the second fails other
-  tests, those are looked for in the same way, once. After that, and for a
-  test that only a checked suite fails, the train is halved instead.
+  tests, those are looked for in the same way, once. After that the train is
+  halved instead. A test that only a checked suite fails is run as that suite
+  runs it.
   At most two trains go at once ([`ci/train.tl`]). Where one is halved, the pull requests
   that were not on it ride one train, and a half of its own another, on top of
   that one; with no other to land, both halves go, each on main.

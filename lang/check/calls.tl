@@ -407,7 +407,9 @@ local function check_receiver(ctx: Ctx, f: Fn, callee: string, recv: Type, recv_
     report(ctx, "arity", recv_node, callee .. " takes no receiver, so it cannot be called with `:`",
       "call it with `.`: it is a function of its module, not a method")
   else
+    ctx.wanted_by = ctx.callee_module
     local _ = expect(ctx, recv_node, recv, p1.type, " as the receiver of " .. quoted(callee))
+    ctx.wanted_by = ""
   end
 end
 

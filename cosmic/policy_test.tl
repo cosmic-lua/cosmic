@@ -13,9 +13,9 @@ local PolicyMerge = require("internal.build.policy_merge_fixture")
 local function refused(json: string, field: string): string
   local policy, why = PolicyJson.decode(json)
   assert(policy == nil, json .. " was taken")
-  assert(why:find("^sandbox: "), why)
-  assert(why:find(field, 1, true), json .. " refused without naming " .. field .. ": " .. why)
-  return why
+  assert(tostring(why):find("^sandbox: "), why)
+  assert(tostring(why):find(field, 1, true), json .. " refused without naming " .. field .. ": " .. tostring(why))
+  return tostring(why)
 end
 
 local function test_decode_reads_every_field()
@@ -224,9 +224,9 @@ local function test_user_and_group_round_trip_and_are_integers()
   text = PolicyJson.encode((assert(Sandbox.union({ setup = { user = 1000, group = 100 } }))))
   assert(text == '{"setup":{"group":100,"user":1000}}', text)
   local none, why = PolicyJson.decode('{"setup":{"user":"me"}}')
-  assert(none == nil and why:find("$.setup.user", 1, true) ~= nil, why)
+  assert(none == nil and tostring(why):find("$.setup.user", 1, true) ~= nil, why)
   none, why = PolicyJson.decode('{"setup":{"user":0}}')
-  assert(none == nil and why:find("never root", 1, true) ~= nil, why)
+  assert(none == nil and tostring(why):find("never root", 1, true) ~= nil, why)
 end
 
 local function database_of(tmp: string, text: string): string
@@ -252,12 +252,12 @@ local function test_a_database_that_changed_is_not_the_one_the_text_names(tmp: s
   local before = PolicyJson.encode(PolicyMerge.merged({ setup = { database = assert(Sandbox.database(path)) } }))
   database_of(tmp, "two")
   local policy, why = PolicyJson.decode(before)
-  assert(policy == nil and why:find("$.setup.database.sha256", 1, true) ~= nil, tostring(why))
+  assert(policy == nil and tostring(why):find("$.setup.database.sha256", 1, true) ~= nil, tostring(why))
   assert(PolicyJson.encode(PolicyMerge.merged({ setup = { database = assert(Sandbox.database(path)) } })) ~= before,
     "the digest did not move")
   assert(Fs.remove(path))
   policy, why = PolicyJson.decode(before)
-  assert(policy == nil and why:find("$.setup.database", 1, true) ~= nil, tostring(why))
+  assert(policy == nil and tostring(why):find("$.setup.database", 1, true) ~= nil, tostring(why))
 end
 
 local function test_a_database_text_is_held_to_its_shape(tmp: string)

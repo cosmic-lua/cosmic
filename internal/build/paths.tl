@@ -182,7 +182,7 @@ end
 --- `none` says why there is none where that is no configuration to fix.
 local function location(root: string, environment?: {string:string}): Location?, string
   local found, trouble = project_directory(root, environment)
-  if found == nil then return nil, trouble end
+  if found == nil then return nil, tostring(trouble) end
   if found.none ~= "" then
     return { home = "", output = "", cache = false, none = found.none }, ""
   end

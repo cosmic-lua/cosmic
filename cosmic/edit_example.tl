@@ -34,7 +34,7 @@ function Example.apply()
   local config = "[dev]\nport = 80\n[prod]\nport = 80\n"
   local vague, why = Edit.apply(config, { { old = "port = 80", new = "port = 443" } }, "app.toml", "old")
   print(why) -- Found more than one occurrence of edits[0] in app.toml. ...
-  assert(vague == nil and why:find("more than one occurrence of edits[0] in app.toml", 1, true) ~= nil)
+  assert(vague == nil and tostring(why):find("more than one occurrence of edits[0] in app.toml", 1, true) ~= nil)
   local edited = assert(Edit.apply(config, { { old = "[prod]\nport = 80", new = "[prod]\nport = 443" } }, "app.toml", "old"))
   print(edited)
   assert(edited == "[dev]\nport = 80\n[prod]\nport = 443\n")

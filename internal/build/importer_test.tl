@@ -2505,7 +2505,7 @@ local function test_the_writer_modules_are_closed_under_require()
     ["internal.build.library_record"] = "reads what the binary records of the library for the importer's check of positions, " ..
       "which refuses a build and fills no row",
     ["internal.build.code_identity"] = "names the code that reads, which only the compile's key holds",
-    ["internal.build.build_codes"] = "words the build's own refusals, held by the compile's key through the code that reads",
+    ["internal.build.build_codes"] = "words the build's own refusals, held by the compile's key and the analyzer's through the code that reads",
     ["internal.build.error_catalog"] = "writes the catalog of the checker's codes, held by the compile's key through the code that reads",
     ["internal.build.reads.analyzer"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.receivers"] = "a declaration of what text a module reads, which a test's store follows; no code",

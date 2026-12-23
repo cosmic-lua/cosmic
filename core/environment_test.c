@@ -1,3 +1,4 @@
+/* The sweep finds each reserved name, however many or long, as each boot runs it. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "environment.h"

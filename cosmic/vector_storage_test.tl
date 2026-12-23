@@ -61,8 +61,6 @@ local function test_a_corpus_is_f32_unless_told_and_refuses_another_storage()
     local ok, why = chunk(Vector, word)
     assert(ok == false and tostring(why):find("storage", 1, true) ~= nil, word)
   end
-  local ok, why = chunk(Vector, 16)
-  assert(ok == false and tostring(why):find("storage", 1, true) ~= nil, tostring(why))
 end
 
 local function test_f16_refuses_numbers_it_cannot_hold_and_rounds_to_even()

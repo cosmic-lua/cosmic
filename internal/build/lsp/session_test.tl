@@ -994,7 +994,9 @@ local function test_a_refused_record_shape_is_published_at_its_call()
     'local name = "R"\nlocal R_SHAPE <const> = Shape.record_of(name)\nreturn R_SHAPE\n'
   local refused = only(nth(served(root, { initialize(root), open(root, "main.tl", text) }), 1))
   assert(refused.message:find("the name must be a string literal", 1, true), refused.message)
-  assert(edge(refused, "start").line == 5, tostring(edge(refused, "start").line))
+  local start, stop = edge(refused, "start"), edge(refused, "end")
+  assert(start.line == 5 and start.character == 24, tostring(start.line) .. ":" .. tostring(start.character))
+  assert(stop.line == 5 and stop.character == 45, tostring(stop.line) .. ":" .. tostring(stop.character))
 end
 
 local function test_a_column_after_a_surrogate_pair_counts_two_units()

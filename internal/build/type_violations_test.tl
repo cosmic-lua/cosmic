@@ -24,12 +24,12 @@ local function test_a_row_that_is_no_library_parameter_fails_nothing()
     row("fact", "x") }) == "")
 end
 
-local function test_a_return_or_field_in_library_code_is_named_and_one_in_a_test_is_not()
+local function test_a_return_field_or_local_in_library_code_is_named_and_one_in_a_test_is_not()
   local function at(kind: string, place: string, test?: string): TypeViolations.Row
     return { kind = kind, at = place, target = kind .. " y", declared = "string", actual = "table",
       test = test or "cosmic.a_test test_f" }
   end
-  for _, kind in ipairs({ "return", "field" }) do
+  for _, kind in ipairs({ "return", "field", "local" }) do
     local line = TypeViolations.library({ at(kind, "cosmic/a.tl:9") })
     assert(line == "type violation: cosmic/a.tl:9: " .. kind .. " y declared string, got table (met by cosmic.a_test test_f)",
       line)

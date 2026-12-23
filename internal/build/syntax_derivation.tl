@@ -14,6 +14,7 @@ local Members = require("internal.build.syntax_members")
 local Node = require("internal.build.syntax_node")
 local Places = require("internal.build.syntax_places")
 local Scopes = require("lang.scopes")
+local SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local Stub = require("internal.build.syntax_stub")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
@@ -105,7 +106,7 @@ function Derivation.rows_of(chunk: Ast.Chunk, source: string, file: string, mapp
     scoped = Node.scope(chunk, file)
     local analysed, why = Analyzer.analysis_of(chunk, scoped, source, file)
     if analysed == nil then
-      return nil, why
+      return nil, SourceParse.line(file, why)
     end
     found = analysed
   end
@@ -237,7 +238,7 @@ function Derivation.insert(db: Sqlite.Handle, source_hash: string, file: string,
                            mapped: boolean, given?: Stub.Made, known?: Derivation.Known): boolean, string
   local made, trouble = Derivation.rows_of(chunk, source, file, mapped, known)
   if made == nil then
-    return false, file .. ": " .. trouble
+    return false, trouble
   end
   local rows: Derivation.Rows = made
   local found = rows.analysis

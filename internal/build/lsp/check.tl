@@ -44,6 +44,7 @@ local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Driver = require("internal.build.driver")
 local type Derivation = require("internal.build.syntax_derivation")
+local ErrorRender = require("internal.build.error_render")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Node = require("internal.build.syntax_node")
@@ -454,13 +455,18 @@ local function remember(checker: Checker, document: Document, sites: {plan.Site}
   document.requires = names
 end
 
---- The options of the session's program: the declarations of the standard library the tool carries, and no ceiling, so that
---- every error of the checker refuses.
+--- The options of the session's program: the declarations of the standard library the tool carries, which in cosmic's own tree
+--- is the tree's own, built of it. Every error refuses in a project, and in cosmic's own tree every one that no marker holds.
+--- Whether a marker may stand (a new one may not, and one that holds nothing goes) is told by `cosmic check` alone
+--- ([`internal.build.ceilings_base`]).
 local function options_of(checker: Checker): Pipeline.Options
+  local own = source.standing(checker.source).own
   local reused = checker.options
-  if reused ~= nil then return reused end
-  local made, trouble = Pipeline.alone()
-  if made == nil then error(trouble, 0) end
+  if reused ~= nil and (reused.project ~= true) == own then return reused end
+  local carried, trouble = Pipeline.alone()
+  if carried == nil then error(trouble, 0) end
+  local made: Pipeline.Options = { globals = carried.globals, types = carried.types, standard = nil,
+    project = if own then nil else true end }
   checker.options = made
   return made
 end
@@ -503,7 +509,7 @@ end
 --- modules served are then served again. `path` is the module of the document to be checked.
 local function program_of(checker: Checker, path: string): held.Program
   local program = checker.program
-  if program ~= nil and (program.dead or left_unlisted(checker, program, path)) then
+  if program ~= nil and (program.dead or program.options ~= options_of(checker) or left_unlisted(checker, program, path)) then
     program = nil
     checker.served = {}
     checker.epoch = checker.epoch + 1
@@ -583,7 +589,7 @@ local function checked_of(checker: Checker, document: Document): Checked
     local probed = program_with(checker, document, path, kind, text, parse)
     -- Where one call is refused, none is completed, and what they return has no type of its own.
     local found = syntax_read.splices(probed.build, document.name, text, path, function() end, true)
-    local splices = if found.refusal == "" then found.splices else none end
+    local splices = if found.refusal == nil then found.splices else none end
     local spliced = syntax_read.applied(text, splices)
     if #splices > 0 then held.respell(probed, spliced) end
     return checked({}, spliced, splices, probed.build:result(path, true, true), probed.build.program)
@@ -607,9 +613,12 @@ local function checked_of(checker: Checker, document: Document): Checked
   local resolution = syntax_read.splices(program.build, document.name, text, path, function()
     tally.whole_splices = tally.whole_splices + 1
   end)
-  if resolution.refusal ~= "" then
-    local refused = plan.refusal_of(resolution.refusal)
-    refusals[#refusals + 1] = { line = resolution.line, column = refused.column, message = refused.message } -- checked: view_written
+  local unresolved = resolution.refusal
+  if unresolved ~= nil then
+    local shown = { { text = ErrorRender.line(document.name, unresolved), file = document.name, problem = unresolved } }
+    for _, refusal in ipairs(syntax_read.refusals_of(shown)) do
+      refusals[#refusals + 1] = refusal -- checked: view_written
+    end
     return checked(refusals, text, none)
   end
   local splices = resolution.splices
@@ -617,7 +626,12 @@ local function checked_of(checker: Checker, document: Document): Checked
   if #splices > 0 then held.respell(program, spliced) end
   local reading = held.built(program, document.name, spliced, path, kind == "test")
   local compiled = syntax_read.generated(assert(subject), reading, importer_hints(checker), planned.requires,
-    function(name: string): boolean return checker.source.modules[name] ~= nil end)
+    function(name: string): boolean return checker.source.modules[name] ~= nil end,
+    function(name: string): string?
+      local listed_as = checker.source.modules[name]
+      if listed_as == nil then return nil end
+      return source.text_of(checker.source, listed_as.file, check.open_files(checker))
+    end)
   for _, refusal in ipairs(compiled.refusals) do
     refusals[#refusals + 1] = refusal -- checked: view_written
   end

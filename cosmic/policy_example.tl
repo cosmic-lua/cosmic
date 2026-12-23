@@ -19,10 +19,10 @@ function Example.decode()
   local bad, why = PolicyJson.decode('{"grants":[{"path":"data","letters":"xr"}]}')
   print(why) -- sandbox: $.grants[0].letters: "xr" is not in the order of "rwxcu", each letter once: "rx"
   assert(bad == nil)
-  assert(why:find("$.grants[0].letters", 1, true), why)
+  assert(tostring(why):find("$.grants[0].letters", 1, true), why)
   local unknown, trouble = PolicyJson.decode('{"network":true}')
   assert(unknown == nil)
-  assert(trouble:find("$.network", 1, true), trouble)
+  assert(tostring(trouble):find("$.network", 1, true), trouble)
 end
 
 --- A merged policy as canonical text, the same for the same policy, for

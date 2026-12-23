@@ -9,6 +9,7 @@ local Globals = require("internal.build.syntax_globals")
 local Lexer = require("lang.lexer")
 local Node = require("internal.build.syntax_node")
 local Pipeline = require("internal.build.pipeline")
+local RecordCalls = require("internal.build.syntax_record_calls")
 local RecordSplices = require("internal.build.syntax_record_splices")
 local ShapeSpecs = require("internal.build.syntax_shape_specs")
 local Sqlite = require("cosmic.sqlite")
@@ -19,7 +20,7 @@ local plan = require("internal.build.lsp.plan")
 local type build_module = require("internal.build.module")
 local type Derivation = require("internal.build.syntax_derivation")
 local type Driver = require("internal.build.driver")
-local type SourceParse = require("internal.build.source_parse")
+local SourceParse = require("internal.build.source_parse")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record syntax_read
@@ -67,7 +68,7 @@ end
 --- reading. `count` is called when the text has a call of [`Shape.record_of`], to tell the session how many it found whole. With
 --- `recovered`, the calls of a text that does not parse are found too.
 function syntax_read.splices(build: Driver.Build, name: string, text: string, path: string,
-                             count: function(), recovered?: boolean): ShapeSpecs.Found
+                             count: function(), recovered?: boolean): RecordCalls.Found
   if text:find("record_of(", 1, true) ~= nil then count() end
   return RecordSplices.splices(build, path, name, text, recovered)
 end
@@ -89,18 +90,30 @@ end
 --- What the modules `sites` (the `require`s of a document) name that the stage lists are refused for when the program lowers
 --- them, the errors of reading their declarations (a type they name that is none): each at the `require` that reaches it, since
 --- the module is not checked and its own errors show only where it is open. The fork checked the document against the
---- module's type and flagged the use. `listed` says which modules the stage lists: the binary's own are not looked at.
-local function broken(pipeline: Pipeline.Built, sites: {Site}, listed: function(name: string): boolean): {Refusal}
+--- module's type and flagged the use. `listed` says which modules the stage lists: the binary's own are not looked at. An
+--- error that a marker of the module's own text (`written`) holds refuses nothing in cosmic's own tree.
+local function broken(pipeline: Pipeline.Built, sites: {Site}, listed: function(name: string): boolean,
+                      written: function(name: string): string?): {Refusal}
   local out: mut {Refusal} = {}
   for _, site in ipairs(sites) do
     if listed(site.name) then
       pipeline.build:lower({ site.name })
       local outcome = pipeline.build:result(site.name, false)
-      if outcome ~= nil then
-        for _, problem in ipairs(outcome.errors) do
-          out[#out + 1] = { line = site.line, column = site.column, message = site.name .. " is refused (" ..
-              outcome.source.filename .. ":" .. tostring(problem.y) .. ":" .. tostring(problem.x) .. "): " ..
-              problem.msg .. " (" .. problem.code .. "): " .. problem.fix }
+      if outcome ~= nil and #outcome.errors > 0 then
+        local own = pipeline.project ~= true
+        local told: mut {{Driver.Problem}} = {}
+        if own then
+          local left = Driver.unheld(outcome, true, written(site.name))
+          told = { outcome.syntax, left.scope_errors, left.declared, left.bodies }
+        else
+          told = { outcome.errors }
+        end
+        for _, problems in ipairs(told) do
+          for _, problem in ipairs(problems) do
+            out[#out + 1] = { line = site.line, column = site.column, message = site.name .. " is refused (" ..
+                outcome.source.filename .. ":" .. tostring(problem.y) .. ":" .. tostring(problem.x) .. "): " ..
+                problem.msg .. " (" .. problem.code .. "): " .. problem.fix }
+          end
         end
       end
     end
@@ -140,14 +153,19 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
   for _, site in ipairs(Node.require_sites(chunk)) do
     requires[#requires + 1] = { name = site.name, line = site.y, column = site.x }
   end
-  for _, place in ipairs(Globals.found(chunk)) do
-    table.insert(refusals, plan.refusal_of(plans.global_refusal(name .. ":" ..
-        tostring(place.line) .. ":" .. tostring(place.column))))
+  -- The declarations of the language declare its globals ([`plans.global_refusals`]).
+  if not (own_tree and kind == "language") then
+    for _, place in ipairs(Globals.found(chunk)) do
+      table.insert(refusals, plan.refusal_of(plans.global_refusal(name .. ":" ..
+          tostring(place.line) .. ":" .. tostring(place.column))))
+    end
   end
   local scoped = Node.scope(chunk, name)
   local analysis, trouble = SyntaxAnalyzer.analysis_of(chunk, scoped, text, name)
   if analysis == nil then
-    table.insert(refusals, plan.refusal_of(trouble))
+    for _, refusal in ipairs(syntax_read.refusals_of({ { text = SourceParse.line(name, trouble), file = name, problem = trouble } })) do
+      refusals[#refusals + 1] = refusal
+    end
     return { plan = nil, refusals = refusals, halted = true, parsed = true, requires = requires, chunk = chunk,
       known = nil }
   end
@@ -200,7 +218,7 @@ end
 --- The refusals `told` tells, one each. One of the checker's is at the place the checker gave it, with the span at fault, the
 --- second place, and whether it is a warning or a hint; any other is where its words place it ([`plan.refusal_of`]). A line
 --- that counts errors is left out: a list of the errors in an editor, each at its place, has no use for it.
-local function refusals_of(told: {Driver.Told}): {Refusal}
+function syntax_read.refusals_of(told: {Driver.Told}): {Refusal}
   local out: mut {Refusal} = {}
   for _, line in ipairs(told) do
     local problem = line.problem
@@ -228,7 +246,7 @@ end
 local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Built,
                             hints?: function(): {Sqlite.Handle}, {boolean}): plan.Compiled
   if not AnalysisSchema.is_declaration(compiled.kind) then
-    return { refusals = refusals_of(Pipeline.review(compiled, pipeline, hints)) }
+    return { refusals = syntax_read.refusals_of(Pipeline.review(compiled, pipeline, hints)) }
   end
   local build = pipeline.build
   build:lower({ compiled.path })
@@ -245,16 +263,17 @@ local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Buil
       told[#told + 1] = { text = ErrorRender.line(compiled.file, warning), file = compiled.file, problem = warning }
     end
   end
-  return { refusals = refusals_of(told) }
+  return { refusals = syntax_read.refusals_of(told) }
 end
 
 --- [`generated_of`] and what the modules `sites` (the document's `require`s) are refused for ([`broken`]), where `listed` says
---- which the stage lists.
+--- which the stage lists and `written` gives the text of one.
 function syntax_read.generated(compiled: build_module.Plan, pipeline: Pipeline.Built,
                                hints: function(): {Sqlite.Handle}, {boolean}, sites: {Site},
-                               listed: function(name: string): boolean): plan.Compiled
+                               listed: function(name: string): boolean,
+                               written: function(name: string): string?): plan.Compiled
   local made = generated_of(compiled, pipeline, hints)
-  for _, refusal in ipairs(broken(pipeline, sites, listed)) do
+  for _, refusal in ipairs(broken(pipeline, sites, listed, written)) do
     made.refusals[#made.refusals + 1] = refusal -- checked: view_written
   end
   return made

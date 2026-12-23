@@ -8,6 +8,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
+local Mistyped = require("internal.build.mistyped_fixture")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
@@ -419,6 +420,35 @@ local function test_options_of_the_wrong_shape_raise()
   Test.raises(function()
     local _ = WebSocket.accept(req, function(_: WebSocket.Socket) end, { headers = { ["Sec-WebSocket-Accept"] = "x" } })
   end, "itself")
+end
+
+--- With `public_only` nothing reaches this machine, by address or by
+--- name, and a port that cannot be is a failure and no raise.
+local function test_connect_with_public_only_reaches_no_internal_address()
+  local reached = 0
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    reached = reached + 1
+    return WebSocket.accept(req, function(ws: WebSocket.Socket) local _, _ = ws:close() end)
+  end }, function(address: Net.Address)
+    local port = tostring(address.port)
+    for _, host in ipairs({ "127.0.0.1", "localhost", "app.localhost" }) do
+      local ws, why = WebSocket.connect("ws://" .. host .. ":" .. port .. "/", { public_only = true })
+      assert(ws == nil and why.message:find("refused by public_only", 1, true) ~= nil, tostring(why))
+      local open = assert(WebSocket.connect("ws://" .. host .. ":" .. port .. "/"))
+      local _, _ = open:close()
+    end
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+  assert(reached == 3, tostring(reached))
+  local none, why = WebSocket.connect("ws://127.0.0.1:0/")
+  assert(none == nil and why.message:find("port 0", 1, true) ~= nil, tostring(why))
+end
+
+local function test_a_public_only_of_another_type_raises()
+  local err = Mistyped.raised(assert(load(Mistyped.call_with('"true"'), "=mistyped")), function(public: boolean)
+    local _, _ = WebSocket.connect("ws://127.0.0.1/", { public_only = public })
+  end)
+  assert(err:find("websocket_test:", 1, true) ~= nil and err:find("websocket: opts.public_only must be a boolean", 1, true) ~= nil, err)
 end
 
 --- [`WebSocket.connect`] goes through no proxy, so where one is set it
