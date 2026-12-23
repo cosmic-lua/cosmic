@@ -536,7 +536,7 @@ Codes.catalog = {
       "`-`, as `^` in other arithmetic, as a sign, `#` or `~` before one operand, as an " ..
       "`is` or a `not` after `not`, and in a chain of `+` and `-` or of " ..
       "one of `*`, `..`, `and`, `or`, `&`, `|` and `~`. A chain of `/`, `//`, `%`, `^`, `<<` or `>>` needs them too",
-    fix = "write `(<operand>)`, or put the parentheses where you mean them",
+    fix = "write `(<operand>)`, as `cosmic fix` does, or put the parentheses where you mean them",
   },
   {
     code = "concat_type", rule = "no implicit conversion or hidden code",

@@ -310,7 +310,7 @@ local CASES <const>: {Case} = {
   {
     code = "mixed_operators", source = "local n = 6\nlocal x = n & 2 == 2\n", at = { line = 2, column = 11 },
     msg = "`&` and `==` stand together with no parentheses: `n & 2` is read first",
-    fix = "write `(n & 2)`, or put the parentheses where you mean them",
+    fix = "write `(n & 2)`, as `cosmic fix` does, or put the parentheses where you mean them",
   },
   {
     code = "concat_type", source = "local n = 1\nlocal s = \"a\" .. n\n", at = { line = 2, column = 18 },

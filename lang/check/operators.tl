@@ -420,7 +420,7 @@ local function mixed(ctx: Ctx, op: string, outer: string?, inner: Ast.Exp)
   end
   report(ctx, "mixed_operators", inner, "`" .. other .. "` and `" .. op .. "` stand together with no parentheses: " ..
       subject(ctx, inner) .. " is read first",
-    "write `(" .. text_of(ctx, inner) .. ")`, or put the parentheses where you mean them", nil, nil,
+    "write `(" .. text_of(ctx, inner) .. ")`, as `cosmic fix` does, or put the parentheses where you mean them", nil, nil,
     { before = "(", after = ")" })
 end
 
