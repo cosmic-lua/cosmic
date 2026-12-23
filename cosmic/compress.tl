@@ -84,8 +84,9 @@ local record Compress
   --- While [`pending()`] is true, `update("")` returns the next piece
   --- without new input (it may return "" once, when the limit fell
   --- exactly at the end). An encoder returns all of its output and
-  --- is never pending. On corrupt data `update` returns nil and a
-  --- Failure, and the stream is finished.
+  --- is never pending. On corrupt data, and where the codec's library
+  --- refuses the call, `update` returns nil and a Failure, and the
+  --- stream is finished.
   ---
   --- [`finish()`] says no more input follows and returns what is left:
   --- an encoder's last block and trailer, and for a decoder only what
