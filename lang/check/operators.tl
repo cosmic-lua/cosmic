@@ -467,6 +467,31 @@ function Operators.is_test(ctx: Ctx, node: Ast.IsTest, value: Type): Type
   return ctx.store.boolean
 end
 
+--- Whether a test of a union reads all of what makes a value an `m`: a type of Lua, a class and an enum are told. Any other
+--- type is told by its Lua type alone, and its contents go unchecked.
+local function told(m: Type): boolean
+  if (m.tag == "named") then
+    return not m.value and (m.decl.kind == "class" or m.decl.kind == "enum")
+  end
+  return m.tag ~= "array" and m.tag ~= "map" and m.tag ~= "fn" and m.tag ~= "var"
+end
+
+--- The member of `value` that a test for the union `tested` may take for a member that it is not, and that member: both are
+--- of one Lua type, and the test reads no more of the second ([`told`]). Nil where the test is right for every value.
+local function mistaken(ctx: Ctx, value: Type, tested: Type): Type?, Type?
+  for _, m in ipairs(members_of(ctx.store, tested)) do
+    if not told(m) then
+      for _, x in ipairs(members_of(ctx.store, value)) do
+        local kind = if Operands.bounded_by(ctx, x, "Numeric") then "number" else Tests.lua_kind(x) end
+        if (kind == "" or kind == Tests.lua_kind(m)) and x.tag ~= "never" and not below(ctx, x, tested) then
+          return x, m
+        end
+      end
+    end
+  end
+  return nil, nil
+end
+
 --- Reports a test at `node` of whether the value of `value_node`, of type `value`, is a `tested`, written as `type_node`,
 --- where the run-time Lua cannot tell it, and notes how the code generator tells a record ([`Check.Checked`]'s `tags`).
 --- `arm` says the test is the arm of a `match`, which the messages name.
@@ -538,10 +563,33 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
     refuse("the metatable tells the class and not its type arguments")
   elseif (tested.tag == "fn") then
     refuse("a function type is tested as `function` and its parameters go unchecked")
-  elseif value.tag == "any" and ((tested.tag == "array") or (tested.tag == "map") or (tested.tag == "union")) then
-    refuse("the tag says `table` and the contents of untrusted data go unchecked")
   elseif (tested.tag == "array") or (tested.tag == "map") then
-    refuse("the tag says `table` and the elements go unchecked")
+    refuse("the tag says `table` and " .. (if value.tag == "any" then "the contents of untrusted data" else "the elements" end) ..
+        " go unchecked")
+  elseif (tested.tag == "union") then
+    local other, taken = mistaken(ctx, value, tested)
+    local open: Type? = nil
+    for _, m in ipairs(members_of(store, tested)) do
+      if m.tag == "var" then open = m end
+    end
+    if open ~= nil then
+      refuse("nothing at run time says what the type parameter " .. tq(ctx, open) .. " among its members is",
+        "test the other members, whose types a value shows")
+    elseif other ~= nil and taken ~= nil then
+      local fix: string? = nil
+      if other.tag == "named" and other.decl.kind == "class" and not other.value and #other.args == 0 and
+          TableLiterals.out_of_reach(ctx, other.decl) == "" then
+        -- A test narrows a place, so a value that is none is named first.
+        local narrows = Places.place_of(ctx, ctx.flow, value_node) ~= nil
+        local place = if narrows then text_of(ctx, value_node) else "v" end
+        fix = if arm then "write an arm for " .. tq(ctx, other) .. " before this one" else
+          (if not narrows then "hold the value in a local `v`, and " else "" end) .. "test " .. tq(ctx, other) ..
+            " first (`if " .. place .. " is " .. show(ctx, other) .. " then ... elseif " .. place .. " is " .. show(ctx, tested) ..
+            " then ...`)" end
+      end
+      refuse("a " .. tq(ctx, taken) .. " among its members is told as any `" .. Tests.lua_kind(taken) .. "`, and " ..
+          subject(ctx, value_node) .. " may be " .. (if other.tag == "any" then "any value" else "a " .. tq(ctx, other) end), fix)
+    end
   end
   -- A test the rules refuse is reported once, for that.
   if #ctx.errors == before and not Operators.testable(ctx, value, tested) then
