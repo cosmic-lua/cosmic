@@ -78,8 +78,8 @@ local function invoke(root: string, tmp: string, words: {string}): Ran
 end
 
 --- Each refusal is told: the one the test reaches caught, the one it does not survived, the one a comment accepts
---- accepted, and the one a comment accepts though the test reaches it caught all the same. The run fails, and the
---- file is as it was.
+--- accepted, and the one a comment accepts though the test reaches it caught all the same. A caught one is told as it is
+--- caught, and the rest at the end. The run fails, and the file is as it was.
 local function test_each_refusal_is_told_and_the_file_put_back(tmp: string)
   local root = project(tmp)
   local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl" })
@@ -90,8 +90,8 @@ local function test_each_refusal_is_told_and_the_file_put_back(tmp: string)
     lines[#lines + 1] = line:match("^(suite/gate.tl:%d+ [%a ]+):") or line
   end
   assert(table.concat(lines, "\n") == table.concat({
-    "suite/gate.tl:5 caught", "suite/gate.tl:6 survived", "suite/gate.tl:8 accepted",
-    "suite/gate.tl:10 marked but caught" }, "\n"), said)
+    "suite/gate.tl:5 caught", "suite/gate.tl:10 marked but caught", "suite/gate.tl:6 survived",
+    "suite/gate.tl:8 accepted" }, "\n"), said)
   assert(ran.out:find("suite/gate.tl:6 survived: if n > 100 then return false, \"too big\" end", 1, true), said)
   assert(ran.out:find("suite/gate.tl:8 accepted: redundant: n > 100 refuses it first", 1, true), said)
   assert(ran.out:find("suite/gate.tl:5 caught: test: FAIL  suite.gate_test test_check", 1, true), said)
@@ -172,6 +172,42 @@ local function test_a_later_stage_judges_what_the_first_lets_through(tmp: string
   local named = invoke(root, tmp, { "--mutate", "suite/gate.tl:6", "suite/gate_bad_test.tl" })
   assert(named.result.code == 1 and named.err:find("the tests fail on suite/gate.tl as it is", 1, true) ~= nil,
     named.out .. named.err)
+end
+
+--- A stage runs once on the file as it is and once with every refusal that reached it off; after that only a test that
+--- failed there runs, on each refusal alone.
+local function test_a_stage_runs_once_for_all_the_refusals_it_lets_through(tmp: string)
+  local root = project(tmp)
+  local function door_test(name: string, claim: string): string
+    return "local Fs = require(\"cosmic.fs\")\nlocal door = require(\"suite.door\")\n\n" ..
+      "local function test_" .. name .. "()\n" ..
+      "  local told, _ = Fs.read([[" .. tmp .. "/" .. name .. "]])\n" ..
+      "  assert(Fs.write([[" .. tmp .. "/" .. name .. "]], (told or \"\") .. \"x\"))\n" ..
+      "  assert(" .. claim .. ")\nend\n"
+  end
+  local more: mut {string} = {}
+  for n = 11, 14 do
+    more[#more + 1] = "  if n == " .. tostring(n) .. " then return false, \"" .. tostring(n) .. "\" end\n"
+  end
+  local gate = GATE:gsub("  return true, \"\"\n", function(last: string): string
+    return table.concat(more) .. last
+  end)
+  assert(Fs.write(root .. "/suite/gate.tl", gate))
+  assert(Fs.write(root .. "/suite/gate_test.tl", "local gate = require(\"suite.gate\")\n\n" ..
+      "local function test_fine()\n  assert(gate.check(5))\nend\n"))
+  assert(Fs.write(root .. "/suite/door.tl", "local gate = require(\"suite.gate\")\n\nlocal record door\nend\n\n" ..
+      "function door.open(n: integer): boolean\n  local open, _ = gate.check(n)\n  return open\nend\n\n" ..
+      "return door\n"))
+  assert(Fs.write(root .. "/suite/door_fine_test.tl", door_test("fine", "door.open(5)")))
+  assert(Fs.write(root .. "/suite/door_low_test.tl", door_test("low", "not door.open(-1)")))
+  local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl" })
+  local said = ran.out .. ran.err
+  assert(ran.out:find("suite/gate.tl:5 caught: test: FAIL  suite.door_low_test test_low", 1, true) == 1, said)
+  assert(ran.out:find("suite/gate.tl:6 survived", 1, true) ~= nil and
+      ran.out:find("suite/gate.tl:10 accepted", 1, true) ~= nil, said)
+  assert(assert(Fs.read(tmp .. "/fine")) == "xx", "the test no refusal turns on ran " .. assert(Fs.read(tmp .. "/fine")))
+  assert(assert(Fs.read(tmp .. "/low")) == ("x"):rep(2 + 8), "the test that failed ran " .. assert(Fs.read(tmp .. "/low")))
+  assert(assert(Fs.read(root .. "/suite/gate.tl")) == gate, "the run left the file changed")
 end
 
 --- An edit made to the file while a run goes is never written over: the run stops, and leaves the edit. The test makes

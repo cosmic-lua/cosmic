@@ -368,7 +368,7 @@ function Response.abort(status: integer, detail?: string, extra?: {string: Json.
       error("web: abort headers would replace every cookie; set cookies on a response, not an abort", 2)
     end
     local sendable, why = Fields.sendable(name, value)
-    if sendable == nil then error("web: abort: " .. why, 2) end
+    if sendable == nil then error("web: abort: " .. tostring(why), 2) end
   end
   local abort: Abort = { status = status, detail = detail, extra = extra, headers = headers }
   error(abort, 0)

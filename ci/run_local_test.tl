@@ -13,6 +13,7 @@ local Maps = require("ci.maps")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
+local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 
@@ -578,6 +579,55 @@ local function test_a_run_stands_on_what_the_last_one_left(tmp: string)
   local _, after = assert(Fs.read(state .. "/zig-build/zig-cache/built")):gsub("\n", "")
   assert(after == 1, "a boot that did not end left its cache")
   assert(assert(Fs.read(assert(env["TRACE"]) .. ".seed")) == "from=" .. tmp .. "/seed named=", "the seed was not named again")
+end
+
+--- A state that has none starts with the compiles the checkout's own builds keep, what a build still writing them has
+--- committed included; later candidates keep the state's, and a cache the caller names is not copied.
+local function test_a_first_candidate_starts_with_the_checkouts_own_compiles(tmp: string)
+  local root, env = checkout(tmp)
+  local bare = Maps.with(Maps.without(env, { "COSMIC_BUILD_CACHE" }), { XDG_CACHE_HOME = tmp .. "/xdg" })
+  local state = assert(env["COSMIC_CI_LOCAL"])
+  local from, to = tmp .. "/xdg/cosmic/build/cache.db", state .. "/cache/cosmic/build/cache.db"
+  local function copied(): boolean return assert(Fs.status(to)).exists end
+  assert(invoke(root, bare, { "build" }) == 0, "a checkout with no compiles of its own was refused")
+  assert(not copied())
+  assert(Fs.mkdirs(Fs.dirname(from)))
+  do
+    local db <close> = assert(Sqlite.open(from, { writable = true, wal = true }))
+    assert(db:exec("CREATE TABLE t (v TEXT)"))
+    -- Committed to the write-ahead log alone, which a copy of the file would leave behind.
+    assert(db:exec("INSERT INTO t VALUES ('first')"))
+    assert(invoke(root, Maps.with(bare, { COSMIC_BUILD_CACHE = "0" }), { "build" }) == 0)
+    assert(not copied(), "a cache was copied past the one the caller names")
+    assert(invoke(root, bare, { "fixtures" }) == 0)
+    assert(not copied(), "a named phase, which makes no candidate, copied a cache")
+    assert(invoke(root, bare, { "build" }) == 0)
+    assert(db:exec("INSERT INTO t VALUES ('second')"))
+    assert(invoke(root, bare, { "build" }) == 0)
+    local copy <close> = assert(Sqlite.open(to))
+    local rows = assert(copy:rows("SELECT v FROM t"))
+    assert(#rows == 1 and assert(rows[1]):text(1) == "first", "the state's own cache was replaced")
+    assert(assert(Fs.stat(to)).mode & 0x3f == 0, "others can open the copy")
+  end
+  -- One that cannot be copied costs time, not the run: a database whose later pages are no pages stops the copy half
+  -- made, and a link to itself cannot be looked at.
+  local whole = assert(Fs.read(from))
+  for _, breaks in ipairs({
+      function()
+        assert(Fs.write(from, whole:sub(1, 4096) .. ("x"):rep(#whole)))
+      end,
+      function()
+        assert(Fs.remove(from))
+        assert(Fs.symlink(from, from))
+      end,
+  }) do
+    assert(Fs.remove_tree(state .. "/cache"))
+    breaks()
+    local status, said = invoke(root, bare, { "build" })
+    assert(status == 0 and said:find("could not copy " .. from, 1, true) ~= nil, said)
+    local left, _ = Fs.list(Fs.dirname(to))
+    assert(left == nil or #left == 0, "a copy that failed was left")
+  end
 end
 
 local function test_phase_failure_stops_and_preserves_its_status(tmp: string)

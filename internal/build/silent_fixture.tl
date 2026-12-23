@@ -3,7 +3,6 @@
 
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
-local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 
@@ -30,7 +29,7 @@ function silent_fixture.silent_or_skip(held: mut {function()}): Net.Address
   for _ = 1, 16 do
     local conn, why = Net.connect(server.address, { timeout_ns = Clock.ms(50) })
     if conn == nil then
-      if why.message:find(Poll.TIMEOUT, 1, true) ~= nil then return server.address end
+      if why.kind == "timeout" then return server.address end
       break
     end
     held[#held + 1] = function() local _, _ = conn:close() end

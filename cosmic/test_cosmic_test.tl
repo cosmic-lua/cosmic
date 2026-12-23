@@ -24,7 +24,9 @@ Test.policy{
 local function relaunching(relaunch: Proc.Relaunch?, fn: function(), failure?: Failure)
   local real = Proc.relaunch
   Proc.relaunch = function(): (Proc.Relaunch) | (nil, Failure) -- checked: field_fixed
-    if relaunch == nil then return nil, failure or Failure.new(Proc.NO_ARTIFACT) end
+    if relaunch == nil then
+      return nil, failure or Failure.system(sys.ENOSYS, nil, Proc.NO_ARTIFACT)
+    end
     return relaunch
   end
   local ok, trouble = pcall(function(): string

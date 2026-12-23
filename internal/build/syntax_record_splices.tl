@@ -12,9 +12,9 @@ local record RecordSplices
   mentions: function(source: string): boolean
 
   --- What the resolvers splice into `source`, the text `module` of `build` was read from, the last in the source
-  --- first. Where a call cannot be resolved, none, and the first refusal and its line. None in a text that does not parse,
-  --- but with `recovered`, for the calls in what the parser recovers of it.
-  splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): ShapeSpecs.Found
+  --- first. Where a call cannot be resolved, none, and the first refusal. None in a text that does not parse, but with
+  --- `recovered`, for the calls in what the parser recovers of it.
+  splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): RecordCalls.Found
 end
 
 function RecordSplices.mentions(source: string): boolean
@@ -22,13 +22,11 @@ function RecordSplices.mentions(source: string): boolean
 end
 
 function RecordSplices.splices(build: Driver.Build, module: string, file: string, source: string,
-                               recovered?: boolean): ShapeSpecs.Found
+                               recovered?: boolean): RecordCalls.Found
   local shapes = ShapeSpecs.splices(build, module, file, source, recovered)
-  if shapes.refusal ~= "" then return shapes end
+  if shapes.refusal ~= nil then return shapes end
   local messages = ProtobufSpecs.splices(build, module, file, source, recovered)
-  if messages.refusal ~= "" then
-    return { splices = {}, refusal = messages.refusal, line = messages.line }
-  end
+  if messages.refusal ~= nil then return messages end
   if #messages.splices == 0 then return shapes end
   local all: mut {RecordCalls.Splice} = {}
   for _, splice in ipairs(shapes.splices) do
@@ -40,7 +38,7 @@ function RecordSplices.splices(build: Driver.Build, module: string, file: string
   table.sort(all, function(a: RecordCalls.Splice, b: RecordCalls.Splice): boolean
     return a.at > b.at
   end)
-  return { splices = all, refusal = "", line = 0 }
+  return { splices = all }
 end
 
 return RecordSplices

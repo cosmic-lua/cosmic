@@ -45,9 +45,10 @@ local record Find
 end
 
 --- The legs whose tests are looked for, in the order one is chosen: the
---- native suites. The checked ones run on builds that take minutes more, and
---- most of what fails there fails here too.
-local LEGS <const>: {string} = { "linux-x86_64", "linux-aarch64", "alpine-x86_64" }
+--- native suites, then the checked ones. Most of what fails there fails in a
+--- native one too, and the checked core takes some 90 seconds more to build.
+local LEGS <const>: {string} = { "linux-x86_64", "linux-aarch64", "alpine-x86_64", "linux-x86_64-checked-narrowing",
+  "linux-x86_64-checked" }
 --- The most tests one run looks for; GitHub keeps 10 annotations of a step.
 local MOST <const> = 10
 --- The most points: what a train holds, with room.
@@ -84,8 +85,13 @@ local function shared(failed: PrereleaseSweep.Failed): {string:boolean}
   return twice
 end
 
---- What to ask of a run that `failed`, at `points`; nil where no native
---- suite named a test that failed. A leg that names one another job failed too
+--- The leg of the job `name`, which may be one share of it, as `linux-x86_64-checked-2of4`.
+local function leg_of(name: string): string
+  return (name:gsub("%-%d$", ""):gsub("%-%dof%d$", ""))
+end
+
+--- What to ask of a run that `failed`, at `points`; nil where no leg
+--- named a test that failed. A leg that names one another job failed too
 --- is asked before the others. Where `agreed`, only such tests are asked about.
 --- One job that the compiler refused is enough to ask which commit does not build:
 --- the others refuse the same tree. A test that `before`, an earlier question of the same train, held is not asked again.
@@ -100,21 +106,21 @@ function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}, agreed
   local twice = shared(failed)
   local other: Find.Asked? = nil
   for _, leg in ipairs(LEGS) do
+    local all, both: mut {string}, mut {string} = {}, {}
     for _, job in ipairs(failed.jobs) do
-      if job.name == leg then
-        local all, both: mut {string}, mut {string} = {}, {}
+      if leg_of(job.name) == leg then
         for _, test in ipairs(named_in(job.said, MOST)) do
-          if answered[test] ~= true then
+          if answered[test] ~= true and #all < MOST then
             all[#all + 1] = test
             if twice[test] == true then both[#both + 1] = test end
           end
         end
-        if #both > 0 then
-          return { leg = leg, tests = if agreed then both else all end, points = points }
-        end
-        if other == nil and #all > 0 then other = { leg = leg, tests = all, points = points } end
       end
     end
+    if #both > 0 then
+      return { leg = leg, tests = if agreed then both else all end, points = points }
+    end
+    if other == nil and #all > 0 then other = { leg = leg, tests = all, points = points } end
   end
   return if agreed then nil else other end
 end

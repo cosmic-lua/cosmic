@@ -165,7 +165,7 @@ local function fuzz_a_changed_registration_is_answered_and_never_raises(): Fuzz.
       local got, why = Webauthn.verify_registration(answer, HANDLE, EXPECTED)
       if got == nil then
         Fuzz.label("refused")
-        if why == "" then return false, "a refusal with no reason" end
+        if why.message == "" then return false, "a refusal with no reason" end
         return true, ""
       end
       Fuzz.label("registered")
@@ -243,7 +243,7 @@ local function fuzz_a_login_is_taken_only_as_it_was_signed(): Fuzz.Target
       local got, why = Webauthn.verify_authentication(answer, held, EXPECTED)
       if got == nil then
         Fuzz.label("refused")
-        if why == "" then return false, "a refusal with no reason" end
+        if why.message == "" then return false, "a refusal with no reason" end
         return true, ""
       end
       Fuzz.label("taken")

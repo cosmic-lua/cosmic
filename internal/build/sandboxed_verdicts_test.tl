@@ -298,7 +298,7 @@ end
   local env = environment(tmp .. "/cache/verdicts.db")
   suite(tmp .. "/beyond", "beyond", '"127.0.0.1", "example.com"', false)
   local refused = run(tmp .. "/beyond", tmp .. "/beyond.out", env, nil, true)
-  assert(refused:find('suite/beyond_test.tl:6: test.policy: loopback "example.com": loopback ' ..
+  assert(refused:find('suite/beyond_test.tl:6:1: test.policy: loopback "example.com": loopback ' ..
       "takes loopback addresses 127.a.b.c only", 1, true) ~= nil and
       not refused:find("test: %d+ tests? passed in "), refused)
   suite(tmp .. "/root", "loopback", '"127.0.0.1", "127.0.0.2"', false)

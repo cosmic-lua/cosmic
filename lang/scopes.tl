@@ -204,7 +204,8 @@ local record Scopes
   --- Resolves the names of `chunk`, which is the parse of a source named
   --- `name`, against the globals `declared`: sets `binding` on each [`Name`](lang.ast)
   --- that refers to a binding (and clears it on one that does not) and returns the
-  --- facts. The chunk must be numbered, as [`lang.parser`] returns it. It never raises.
+  --- facts. The chunk must be numbered, as [`lang.parser`] returns it. It never raises. With no globals, a caller reads
+  --- no error of an unknown name (`print` is one), so none names the nearest name.
   build: function(chunk: Ast.Chunk, name: string, declared: {string: Global}): Scoped
 
   --- The globals a declaration file declares: its `global` declarations,
@@ -302,7 +303,7 @@ local record State
   mut global_writes: {string: {integer}}
   mut errors: mut {Scopes.Error}
   mut unknown: mut {Unknown}
-  --- How many nearest-name searches have been made; they stop at `GUESSES`.
+  --- How many nearest-name searches have been made; they stop at `GUESSES`, where a run with no globals begins.
   mut guessed: integer
   --- The names of the parameters a narrowing return may name, with the id of the binding, 0 for a function type's.
   mut params: {string: integer}?
@@ -1573,6 +1574,9 @@ end
 function Scopes.build(chunk: Ast.Chunk, name: string, declared: {string: Scopes.Global}): Scopes.Scoped
   local tokens = chunk.tokens
   reset(tokens, name, declared)
+  if next(declared) == nil then
+    S.guessed = GUESSES
+  end
   push_frame(chunk.id, chunk.last)
   open(chunk.last)
   stats(chunk.body.stats)

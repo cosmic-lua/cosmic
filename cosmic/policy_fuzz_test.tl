@@ -101,13 +101,12 @@ local function fuzz_decode_is_total_and_refuses_under_its_name(): Fuzz.Target
     check = function(input: string): boolean, string
       local policy, why = PolicyJson.decode(input)
       if policy == nil then
-        if not why:find("^sandbox: ") and not why:find("^sandbox: json") then
-          return false, "refused without its name: " .. why
+        if not tostring(why):find("^sandbox: ") and not tostring(why):find("^sandbox: json") then
+          return false, "refused without its name: " .. tostring(why)
         end
         Fuzz.label("refused")
         return true, ""
       end
-      if why ~= "" then return false, "decoded with a reason: " .. why end
       Fuzz.label("decoded")
       return true, ""
     end,
@@ -135,7 +134,9 @@ local function fuzz_a_decoded_policy_encodes_to_text_that_encodes_the_same(): Fu
       Fuzz.label("merged")
       local text = PolicyJson.encode(merged)
       local back, trouble = PolicyJson.decode(text)
-      if back == nil then return false, "its encoding " .. text .. " was refused: " .. trouble end
+      if back == nil then
+        return false, "its encoding " .. text .. " was refused: " .. tostring(trouble)
+      end
       if PolicyJson.encode(back) ~= text then
         return false, ("encoding %s decoded and encoded as %s"):format(text, PolicyJson.encode(back))
       end

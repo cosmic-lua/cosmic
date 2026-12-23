@@ -1,3 +1,4 @@
+/* A payload the launcher fixtures start, which holds what it was given to what they expect. */
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>

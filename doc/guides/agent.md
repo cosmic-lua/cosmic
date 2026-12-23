@@ -596,15 +596,14 @@ Each session is kept in `sessions.db`, in `$XDG_DATA_HOME/cosmic/agent`
 (by default `~/.local/share/cosmic/agent`): each message, each tool's
 whole output, and each request with its tokens and cost. It is
 written before it is shown. `cosmic agent sessions` lists the 20 newest
-of the working directory. The list below is from an earlier recording
-than the transcripts above, with one more session, so its ids differ:
+of the working directory. A later recording of the `tidy` prompts left
+these, so its counts differ:
 
 ```text
   id  started              model              msgs  context     cost  first prompt
-   4  2026-11-25 21:47:06  claude-haiku-5-5     14     7.5k   $0.001  do the external (http) links in the docs still work?
-   3  2026-11-25 21:46:54  claude-haiku-5-5     11     8.7k   $0.002  document the [ignore] table in docs/configuration.md: it lists file names tid...
-   2  2026-11-25 21:46:49  claude-haiku-5-5      6     6.8k   $0.001  how would you document the [ignore] table in docs/configuration.md? it lists ...
-   1  2026-11-25 21:46:34  claude-haiku-5-5     16    12.1k   $0.004  what does this repository do? keep it short
+   3  2026-12-23 05:47:57  claude-haiku-5-5     10     8.1k   $0.002  do the external (http) links in the docs still work?
+   2  2026-12-23 05:47:49  claude-haiku-5-5      8     8.5k   $0.001  document the [ignore] table in docs/configuration.md: it lists file names tid...
+   1  2026-12-23 05:47:26  claude-haiku-5-5     24    13.7k   $0.004  what does this repository do? keep it short
 ```
 
 - `ask`, `chat`, `rpc` and `serve` start a fresh session. `--continue`

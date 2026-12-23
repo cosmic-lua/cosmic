@@ -129,7 +129,7 @@ local record Codegen
   --- `fields` names, by the id of an [`Ast.Assign`], the statement that checks the fields it writes
   --- ([`lang.boundary_checks`]): an assignment on one line binds what its targets index and then its values to
   --- `__cosmic_f1` on in a `do` block, the statement checks them, and the targets are assigned the locals. One over several
-  --- lines is written as it is.
+  --- lines is written as it is. By the id of an [`Ast.Local`] it names the statement that checks the locals, written after it.
   --- `lists` holds the id of each `for x in list do` ([`lang.check`]'s [`Checked.lists`]): a generic `for` that
   --- loops over the values of an array, which is written as the numeric `for` that a loop over `ipairs(list)` is.
   --- `receivers` names, by the id of a method call `v:m(...)` of a record's function ([`lang.check`]'s
@@ -205,7 +205,7 @@ local record State
   mut checks: {integer: string}
   --- The check of the values a `return` gives, by the id of its node.
   mut returns: {integer: BoundaryChecks.Bound}
-  --- The statement that checks the fields an assignment writes, by the id of its node.
+  --- The statement that checks the fields an assignment writes, or the names a `local` declares, by the id of its node.
   mut fields: {integer: string}
   --- How `v is R` tests a record by its tag, by the id of the tested type's node ([`Check.Checked`]'s `tags`).
   mut tags: {integer: {string}}
@@ -1659,6 +1659,10 @@ local function local_statement(s: Ast.Local): Output
   elseif only ~= nil then
     put(out, " =")
     add_child(out, exps(values, line_of(only.first - 1)), " ")
+  end
+  local check = G.fields[s.id]
+  if check ~= nil then
+    add_child(out, text(line_of(s.last), check), " ", G.indent)
   end
   return out
 end

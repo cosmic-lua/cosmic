@@ -914,7 +914,7 @@ local class Stack
     local header = parsed
     if header == nil then
       local read, bad = Packet.parse(packet)
-      if read == nil then return bad end
+      if read == nil then return bad.message end
       header = read
     end
     local destination = header.destination

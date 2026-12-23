@@ -32,8 +32,8 @@ local function points(): {Find.Point}
 end
 
 --- The first native leg that names a test is asked, for ten tests at most;
---- a checked suite, the gate and what is no test ask for nothing.
-local function test_what_failed_is_asked_of_one_native_leg()
+--- the gate and what is no test ask for nothing.
+local function test_what_failed_is_asked_of_one_leg()
   local asked = assert(Find.asked(run_of({ ["linux-aarch64"] = { C, D, C, "error: no" }, ["alpine-x86_64"] = { D },
     ["linux-x86_64"] = { "error: no" }, ["linux-x86_64-checked-1of4"] = { D } }, {}), points(), false))
   assert(asked.leg == "linux-aarch64" and table.concat(asked.tests, "|") == "a.b_test test_c|a.d_test test_e", asked.leg)
@@ -42,7 +42,7 @@ local function test_what_failed_is_asked_of_one_native_leg()
     many[i] = "test: FAIL  a.b_test test_n" .. tostring(i) .. ": no"
   end
   assert(#assert(Find.asked(run_of({ ["linux-x86_64"] = many }, {}), points(), false)).tests == 10)
-  for _, said in ipairs({ { ["linux-x86_64-checked-1of4"] = { C } }, { ci = { C } }, { ["linux-x86_64"] = { "test: FAIL  a.b_test: no such module" } } }) do
+  for _, said in ipairs({ { ["linux-x86_64-checked-9"] = { "error: no" } }, { ci = { C } }, { ["linux-x86_64"] = { "test: FAIL  a.b_test: no such module" } } }) do
     assert(Find.asked(run_of(said, {}), points(), false) == nil)
   end
   -- A leg that names a test another job failed too goes first; before the run ended, only such a one is asked.
@@ -51,6 +51,22 @@ local function test_what_failed_is_asked_of_one_native_leg()
   assert(early.leg == "linux-aarch64" and table.concat(early.tests, "|") == "a.b_test test_c", table.concat(early.tests, "|"))
   assert(late.leg == "linux-aarch64" and #late.tests == 2)
   assert(Find.asked(run_of({ ["linux-x86_64"] = { C }, ["linux-aarch64"] = { D }, ci = { C } }, {}), points(), true) == nil)
+end
+
+--- What only a checked suite fails is asked of it, whatever share said so, and a native leg goes before it.
+local function test_what_only_a_checked_suite_fails_is_asked_of_it()
+  local shares = run_of({ ["linux-x86_64-checked-1"] = { C }, ["linux-x86_64-checked-3"] = { D } }, {})
+  local asked = assert(Find.asked(shares, points(), false))
+  assert(asked.leg == "linux-x86_64-checked" and #asked.tests == 2, asked.leg)
+  assert(Find.asked(shares, points(), true) == nil)
+  assert(assert(Find.asked(run_of({ ["linux-x86_64-checked-narrowing-2of4"] = { C } }, {}), points(), false)).leg ==
+      "linux-x86_64-checked-narrowing")
+  assert(assert(Find.asked(run_of({ ["linux-x86_64-checked"] = { C }, ["alpine-x86_64"] = { D } }, {}), points(), false)).leg ==
+      "alpine-x86_64")
+  -- Its jobs are linux-x86_64's, under the suite's worker.
+  assert(Find.matrix(asked):find('[{"name": "0 main", "sha": "a0", "leg": "linux-x86_64", "worker": "linux-x86_64-checked", ', 1, true) == 1,
+    Find.matrix(asked))
+  assert(#assert(Find.named(Find.message("train/run-5-1", asked))).tests == 2)
 end
 
 --- A second question leaves out what the first held, and goes to a leg that failed something else.
@@ -75,7 +91,7 @@ local function test_the_question_goes_by_the_commits_message()
   assert(choose(message) == 0)
   assert(fake.outputs[2] == "tests=a.b_test a.d_test", fake.outputs[2])
   local matrix = assert(fake.outputs[1])
-  assert(matrix:find('at=[{"name": "0 main", "sha": "a0", "leg": "linux-aarch64", "runner": "ubuntu-24.04-arm", ', 1, true) == 1 and
+  assert(matrix:find('at=[{"name": "0 main", "sha": "a0", "leg": "linux-aarch64", "worker": "linux-aarch64", "runner": "ubuntu-24.04-arm", ', 1, true) == 1 and
       matrix:find('{"name": "3 #3", "sha": "a3", ', 1, true) ~= nil, matrix)
   -- A test's name is a word of a command, so nothing else passes for one.
   for _, bad in ipairs({ "Fix\n", (message:gsub("a%.b_test", "$(x)"):gsub("a%.d_test", "a;d_test")), (message:gsub("At: [^\n]*\n", "")) }) do

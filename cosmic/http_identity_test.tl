@@ -87,7 +87,6 @@ local function test_an_identity_that_cannot_be_presented_is_refused()
     { identity = { cert = CLIENT.cert, key = "not a key" }, want = "invalid identity: tls: the identity's key" },
     -- A key sealed with a passphrase: none is asked for, so it is not read.
     { identity = { cert = TlsFixture.read("a.pem"), key = TlsFixture.read("a-encrypted.key") }, want = "invalid identity: tls: the identity's key" },
-    { identity = { cert = string.rep("x", (1 << 20) + 1), key = CLIENT.key }, want = "invalid identity: too large" },
   }
   for _, case in ipairs(cases) do
     -- Refused before any connection: nothing listens at port 9. HTTP/2

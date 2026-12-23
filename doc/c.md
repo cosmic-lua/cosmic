@@ -9,6 +9,11 @@ The core's own C builds under `own_warnings` in `build.zig`, as errors.
 Fix a warning rather than silencing it. `-Wcast-qual` is left out only
 because the core's calls take const-dropping casts by design.
 
+Begin a C file with a comment that says what it is, at least 20
+characters longer than its path. The build puts a `#line` directive in the
+comment's place, so that an error names the tree's file, not its copy in
+zig's cache.
+
 `cosmic check` runs clang's static analyzer over the same files, and
 fails on a finding. A file that names a macro of another system or
 architecture, such as `__APPLE__`, or includes a header of the tree that
