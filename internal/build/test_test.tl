@@ -3,9 +3,11 @@
 --- tests, what it prunes, and what the harness's digest holds.
 
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Speed = require("lang.speed")
+local sys = require("cosmic.sys")
 local raw_text = require("internal.cosmic.text")
 local type PolicyRules = require("internal.build.policy_rules")
 local type plans = require("internal.build.plans")
@@ -448,4 +450,14 @@ local function test_declared_loopback_addresses_require_loopback()
   assert(requirements({ "127.0.0.1" }, { "root" }, true) == "loopback,root")
   assert(requirements({}, { "root" }, true) == "root")
   assert(requirements({ "127.0.0.1" }, {}, false) == "")
+end
+
+--- A worker's start refused for memory leaves as many workers as run, none where none does; a start that failed
+--- otherwise is its test's own failure.
+local function test_a_start_refused_for_memory_leaves_the_workers_that_run()
+  local refused = Failure.of_errno(12, "Out of memory") -- ENOMEM on every system cosmic runs on
+  assert(test.most_after(refused, 3) == 3)
+  assert(test.most_after(refused, 0) == 0)
+  assert(test.most_after(Failure.of_errno(sys.ENOENT, "No such file or directory"), 3) == nil)
+  assert(test.most_after(Failure.new("child: start: no program"), 3) == nil)
 end
