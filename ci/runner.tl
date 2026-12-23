@@ -4,16 +4,8 @@ local Fs = require("cosmic.fs")
 local Descriptor = require("ci.descriptor")
 local Seams = require("ci.seams")
 local StackSample = require("ci.stack_sample")
-local State = require("ci.state")
 
 local record Runner
-  record Context
-    database: string
-    worker: string
-    run: string
-    attempt: string
-    candidate: string
-  end
   record Request
     argv: {string}
     cwd: string
@@ -35,14 +27,6 @@ local record Runner
     status: string
     code: integer
     elapsed_ns: integer
-  end
-  --- An operation's start event, kept until its complete event.
-  record Recording
-    context: Context
-    database: string
-    phase: string
-    id: integer
-    started: integer
   end
 end
 
@@ -188,87 +172,41 @@ function Runner.execute(request: Runner.Request): Runner.Outcome
   return judged(called, elapsed)
 end
 
-local type Recording = Runner.Recording
-
-local function start(c: Runner.Context, phase: string, at?: integer): Recording
-  local database = State.external_path(c.database, c.candidate)
-  local started = at or Clock.monotonic_ns()
-  return { context = c, database = database, phase = phase, started = started,
-    id = State.start(database, c.worker, c.run, c.attempt, phase, started) }
+--- The outcome an attempt returned, kept where the function that runs it under `pcall` can set it.
+local record Made
+  mut outcome?: Runner.Outcome
 end
 
-local function complete(recording: Recording, finished: integer, elapsed: integer,
-                        status: string, code: integer?, signal: integer?,
-                        timed_out: integer, detail: string?)
-  local c = recording.context
-  State.complete(recording.database, recording.id, c.worker, c.run, c.attempt,
-    recording.phase, finished, elapsed, status, code, signal, timed_out, detail)
-end
-
--- Writes `outcome` as `recording`'s complete event, which a failure also
--- names on stderr.
-local function finish(recording: Recording, phase: string, outcome: Runner.Outcome)
-  local result = outcome.result
-  local exit_code: integer? = nil
-  local signal: integer? = nil
-  local timed_out = 0
-  if result then
-    exit_code, signal = result.code, result.signal
-    timed_out = if result.timed_out then 1 else 0 end
-  end
-  complete(recording, recording.started + outcome.elapsed_ns, outcome.elapsed_ns,
-    outcome.status, exit_code, signal, timed_out, outcome.trouble)
-  -- The database keeps the outcome for the summary; the log says it too,
-  -- so an operation that fails without output of its own (a timeout, a
-  -- command that never started) is named where the failure is read.
+-- Runs `attempt` as one operation named `phase`, which a failure names on
+-- stderr, so that one without output of its own (a timeout, a command that
+-- never started) is named where the failure is read. An attempt that raises
+-- is an error.
+local function named(phase: string, attempt: function(): Runner.Outcome): Runner.Outcome
+  local started = Clock.monotonic_ns()
+  local made: Made = {}
+  local _, raised = pcall(function()
+    made.outcome = attempt()
+  end)
+  local outcome = made.outcome or { status = "error", code = 1, trouble = limited(tostring(raised)),
+    elapsed_ns = Clock.monotonic_ns() - started }
   if outcome.status ~= "success" then
     local trouble = outcome.trouble
     local why = if trouble ~= nil then (": " .. trouble) else "" end
     local _, _ = Seams.calls().fs_put(Fs.stderr, phase .. ": " .. outcome.status .. " (status " ..
         tostring(outcome.code) .. ")" .. why .. "\n")
   end
-end
-
---- The outcome an attempt returned, kept where the function that runs it under `pcall` can set it.
-local record Made
-  mut outcome?: Runner.Outcome
-end
-
--- Runs `attempt` as one operation named `phase`: a start event, then a
--- complete event with its outcome, which a failure also names on stderr.
-local function recorded(c: Runner.Context, phase: string,
-                        attempt: function(): Runner.Outcome): Runner.Outcome
-  local recording = start(c, phase)
-  local made: Made = {}
-  local called, raised = pcall(function()
-    made.outcome = attempt()
-  end)
-  local attempted = made.outcome
-  local outcome: Runner.Outcome
-  if called and attempted ~= nil then
-    outcome = attempted
-  else
-    outcome = { status = "error", code = 1,
-      trouble = limited(tostring(raised)),
-      elapsed_ns = Clock.monotonic_ns() - recording.started }
-  end
-  finish(recording, phase, outcome)
   return outcome
 end
 
-function Runner.operation(c: Runner.Context, phase: string,
-                          request: Runner.Request): Runner.Outcome
-  return recorded(c, phase, function(): Runner.Outcome
-    return Runner.execute(request)
-  end)
+function Runner.operation(phase: string, request: Runner.Request): Runner.Outcome
+  return named(phase, function(): Runner.Outcome return Runner.execute(request) end)
 end
 
---- Records `work`, done in this process, as one operation named `phase`,
---- as `operation` records a command: "success" when it returns true, and
+--- Runs `work`, done in this process, as one operation named `phase`, as
+--- `operation` runs a command: "success" when it returns true, and
 --- "error" with its message when it returns false or raises.
-function Runner.step(c: Runner.Context, phase: string,
-                     work: function(): boolean, string?): Runner.Outcome
-  return recorded(c, phase, function(): Runner.Outcome
+function Runner.step(phase: string, work: function(): boolean, string?): Runner.Outcome
+  return named(phase, function(): Runner.Outcome
     local started = Clock.monotonic_ns()
     local ok, trouble = work()
     local elapsed = Clock.monotonic_ns() - started
@@ -285,27 +223,18 @@ local record Reached
   mut code: integer
 end
 
---- Records a phase's integer exit status, including its nested operations.
---- A raised error records exit code 1 and its full text, also said on stderr;
---- a returned nonzero status is kept as an exit without another diagnostic.
-function Runner.phase(c: Runner.Context, phase: string,
-                      action: function(): integer): integer
-  local recording = start(c, phase, Clock.monotonic_ns())
+--- A phase's integer exit status, as `action` returns it: 1 for one that
+--- raises, whose full text is said on stderr. A returned nonzero status
+--- gets no other diagnostic.
+function Runner.phase(action: function(): integer): integer
   local reached: Reached = { code = 1 }
-  local called, answer = pcall(function()
+  local called, raised = pcall(function()
     reached.code = action()
   end)
-  local code = reached.code
-  local status = if code == 0 then "success" else (if called then "exit" else "error" end) end
-  local detail: string? = nil
-  if not called then detail = tostring(answer) end
-  local finished = Clock.monotonic_ns()
-  complete(recording, finished, finished - recording.started,
-    status, code, nil, 0, detail)
-  if detail then
-    local _, _ = Seams.calls().fs_put(Fs.stderr, detail .. "\n")
+  if not called then
+    local _, _ = Seams.calls().fs_put(Fs.stderr, tostring(raised) .. "\n")
   end
-  return code
+  return reached.code
 end
 
 return Runner
