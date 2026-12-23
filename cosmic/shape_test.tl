@@ -726,6 +726,33 @@ local function test_misses_finds_each_value_that_does_not_fit()
   assert(misses_of({ either = { dot = 1 }, rows = { 1 } }, FAULTY) == "")
 end
 
+local function test_a_list_is_read_whatever_order_its_keys_were_set_in()
+  local ints = Shape.list(Shape.integer)
+  local back: mut {integer: integer | string} = {}
+  for i = 40, 1, -1 do
+    back[i] = i
+  end
+  local out = Shape.into(back, ints)!
+  assert(#out == 40 and out[1] == 1 and out[40] == 40 and Json.is_array(out))
+  back[17] = "x"
+  local _, wrong = Shape.into(back, ints)
+  assert(tostring(wrong) == "$[16]: want integer, got string", wrong)
+  back[17] = nil
+  local _, hole = Shape.into(back, ints)
+  assert(tostring(hole) == "$[16]: missing", hole)
+end
+
+local function test_a_map_reports_its_first_miss_in_byte_order()
+  local ints = Shape.map(Shape.integer)
+  local many: mut {string: integer | string} = {}
+  for i = 99, 10, -1 do
+    many["k" .. tostring(i)] = i
+    if i % 7 == 0 then many["k" .. tostring(i)] = "x" end
+  end
+  local _, wrong = Shape.into(many, ints)
+  assert(tostring(wrong) == "$.k14: want integer, got string", wrong)
+end
+
 -- Benches of 10000 lines of JSON, some 1.8 MB: the text decoded, and the values it holds checked and copied by a spec.
 
 local ARTISTS <const> = Shape.list(ARTIST.spec)
