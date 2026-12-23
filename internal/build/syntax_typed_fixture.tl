@@ -62,16 +62,17 @@ Fixture.PRELUDE = table.concat({
 }, "\n") .. "\n"
 
 Fixture.LOG = table.concat({
+  "local type Failure = require(\"cosmic.failure\")",
   "local record Log",
   "  record Logger",
-  "    say: function(Logger, string): boolean, string",
-  "    flush: function(Logger): boolean, string",
+  "    say: function(Logger, string): Failure?",
+  "    flush: function(Logger): Failure?",
   "  end",
   "end",
   "function Log.new(): Log.Logger",
   "  return {",
-  "    say = function(_: Log.Logger, _line: string): boolean, string return true, '' end,",
-  "    flush = function(_: Log.Logger): boolean, string return true, '' end,",
+  "    say = function(_: Log.Logger, _line: string): Failure? return nil end,",
+  "    flush = function(_: Log.Logger): Failure? return nil end,",
   "  }",
   "end",
   "return Log",

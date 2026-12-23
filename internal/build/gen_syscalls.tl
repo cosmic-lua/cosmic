@@ -444,7 +444,7 @@ local function constants_follow(class: Class, header: string,
   local from = at
   while true do
     local line_end = header:find("\n", from, true)
-    local line = header:sub(from, (line_end or #header + 1) - 1)
+    local line = header:sub(from, (line_end or (#header + 1)) - 1)
     local name = line:match("^%s*COSMIC_CONSTANT%(([%w_]+)%)%s*$")
     if name == nil and line:match("^%s*$") == nil then
       break

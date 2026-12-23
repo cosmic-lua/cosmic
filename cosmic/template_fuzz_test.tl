@@ -605,7 +605,7 @@ local function esc_attr(s: any): string
     return ""
   end
   return (s:gsub("[%z\1-\31&<>\"'`\127]", function(c: string): string
-    return ATTR_ENTITIES[c] or "&#" .. tostring(String.byte_at(c, 1)) .. ";"
+    return ATTR_ENTITIES[c] or ("&#" .. tostring(String.byte_at(c, 1)) .. ";")
   end))
 end
 
@@ -661,7 +661,7 @@ local STAND_IN <const>: Fake = {
   url_part = function(s: any): {string: string}
     local text = tostring(s):gsub("^.*|", "")
     PART_RUN.calls = PART_RUN.calls + 1
-    if PART_RUN.only > 0 and PART_RUN.calls ~= PART_RUN.only or PART_RUN.skip == PART_RUN.calls then
+    if (PART_RUN.only > 0 and PART_RUN.calls ~= PART_RUN.only) or PART_RUN.skip == PART_RUN.calls then
       text = ""
     end
     if text == "." or text == ".." then
@@ -768,7 +768,7 @@ local function decoded(value: string): string
   end):gsub("&#(%d+);", function(n: string): string
     return string.char(assert(math.tointeger(assert(tonumber(n)) % 256)))
   end):gsub("&(%a+);", function(name: string): string
-    return NAMED[name] or "&" .. name .. ";"
+    return NAMED[name] or ("&" .. name .. ";")
   end)
   return (text:gsub("[\t\n\r]", ""))
 end
@@ -1115,7 +1115,7 @@ local function fuzz_a_url_suffix_cannot_make_the_assembled_value_leave_the_polic
         return false, "compiled a suffix that begins with a slash: " .. body
       end
       local cut = literal:find("[/?#]")
-      if (cut and literal:sub(1, cut - 1) or literal):find("[:&]") then
+      if ((cut and literal:sub(1, cut - 1)) or literal):find("[:&]") then
         return false, "compiled a suffix that could complete a scheme: " .. body
       end
       return true, ""

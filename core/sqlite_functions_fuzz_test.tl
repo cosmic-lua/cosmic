@@ -12,6 +12,7 @@
 --- nightly run on the checked core is what holds their C to its bounds.
 
 local Fuzz = require("cosmic.fuzz")
+local Number = require("cosmic.number")
 local Sqlite = require("cosmic.sqlite")
 local FuzzFixture = require("internal.build.fuzz_fixture")
 
@@ -404,7 +405,7 @@ local function fuzz_rtree_survives_damaged_trees(tmp: string): Fuzz.Target
       elseif damage == "length" then
         local cut = pick % (2 * n)
         sql, values = "UPDATE b_node SET data = ?1 WHERE nodeno = ?2",
-          { { blob = cut < n and blob:sub(1, cut) or blob .. string.rep("\0", cut - n) }, -- checked: and_ternary
+          { { blob = cut < n and blob:sub(1, cut) or (blob .. string.rep("\0", cut - n)) }, -- checked: and_ternary
             { integer = nodeno } }
       elseif damage == "parent" then
         sql, values = if pick % 2 == 0 then "DELETE FROM b_parent WHERE nodeno = ?2" else
@@ -425,7 +426,7 @@ local function fuzz_rtree_survives_damaged_trees(tmp: string): Fuzz.Target
           local j = 0
           while #parts < cells do
             j = j + 1
-            local child = if spread == 1 then 2 + j * (1 << 32) else j * 0xF1DE83E19937733D end
+            local child = if spread == 1 then 2 + j * (1 << 32) else Number.wrapping_mul(j, 0xF1DE83E19937733D) end
             if child >= 2 then
               assert(db:run("INSERT INTO b_node VALUES (?1, x'00000000')", { { integer = child } }))
               parts[#parts + 1] = string.pack(">i8", child) .. string.rep("\0", 16)

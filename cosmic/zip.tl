@@ -277,7 +277,7 @@ local function unix_to_dos(epoch: integer): integer, integer
     local c = Time.civil(held * NS_PER_SECOND)
     last_unix.date, last_unix.midnight = ((c.year - 1980) << 9) | (c.month << 5) | c.day, held - second
   end
-  return last_unix.date, (second // 3600 << 11) | (second % 3600 // 60 << 5) | (second % 60 // 2)
+  return last_unix.date, ((second // 3600) << 11) | (((second % 3600) // 60) << 5) | ((second % 60) // 2)
 end
 
 --- The refusal of `text`, which `what` names, when it holds a NUL byte:

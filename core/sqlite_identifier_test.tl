@@ -30,11 +30,11 @@ local function test_a_nul_raises()
   assert(not lit_ok and tostring(lit_why):find("cannot hold a NUL", 1, true) ~= nil, tostring(lit_why))
 end
 
---- A NUL in a name Csv.load would quote is refused before the load begins, so the handle is left as it was.
+--- A NUL in a name CsvFile.load would quote is refused before the load begins, so the handle is left as it was.
 local function test_csv_load_refuses_a_nul_name_before_it_begins()
-  local Csv = require("cosmic.csv")
+  local CsvFile = require("cosmic.csv.file")
   local db = assert(Sqlite.memory())
-  local loaded, why = Csv.load(db, "a\0b", { text = "x\n1\n" })
+  local loaded, why = CsvFile.load(db, "a\0b", { text = "x\n1\n" })
   assert(loaded == nil and tostring(why):find("NUL", 1, true) ~= nil, tostring(why))
   assert(not db:in_transaction())
   assert(db:exec("BEGIN; COMMIT"))

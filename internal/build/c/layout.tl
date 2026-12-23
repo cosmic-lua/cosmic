@@ -64,8 +64,8 @@ function layout.same(a: string, b: string): boolean, string
   for i = 1, math.max(#x, #y) do
     local p, q = x[i], y[i]
     if p == nil or q == nil or p.kind ~= q.kind or meaning(p) ~= meaning(q) then
-      return false, "token " .. tostring(i) .. ": " .. (p and p.text or "<end>") .. " became " ..
-        (q and q.text or "<end>")
+      return false, "token " .. tostring(i) .. ": " .. ((p and p.text) or "<end>") .. " became " ..
+        ((q and q.text) or "<end>")
     end
   end
   return true, ""
@@ -219,7 +219,7 @@ local function laid_out(source: string): string
       local at: integer
       if lead.kind == "directive" then
         at = width(indent)
-      elseif (ends and parens == 0) or code_head == lead and lead.text == "}" then
+      elseif (ends and parens == 0) or (code_head == lead and lead.text == "}") then
         local depth = #stack
         if code_head ~= nil and code_head.text == "}" and lead == code_head then
           depth = depth - 1

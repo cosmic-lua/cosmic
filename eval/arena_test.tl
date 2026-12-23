@@ -22,7 +22,7 @@ local function test_an_arena_holds_the_binary_the_task_and_their_hashes(dir: str
   assert(arena == assert(Fs.absolute(dir)) .. "/runs/one", arena)
   assert(assert(Fs.read(arena .. "/project/TASK.md")) == "# Task\n## Journal\n")
   assert(assert(Fs.read(arena .. "/PROMPT.md")) == Arena.prompt(arena))
-  assert(assert(Fs.stat(arena .. "/bin/cosmic")).mode & 0x1ff == 0x1ed)
+  assert((assert(Fs.stat(arena .. "/bin/cosmic")).mode & 0x1ff) == 0x1ed)
   do
     assert(assert(Fs.status(arena .. "/tmp")).is_dir)
   end

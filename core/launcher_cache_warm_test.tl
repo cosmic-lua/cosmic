@@ -150,7 +150,7 @@ local function test_a_leaf_with_no_sticky_bit_is_given_one(tmp: string)
   assert(not cold.ok and (cold.stderr or ""):find("cannot inspect cache leaf", 1, true) ~= nil,
     "a leaf with no sticky bit started warm: " .. tostring(cold.stderr))
   launch(program, cache, tmp)
-  assert(assert(sys.stat(cache)).mode & 0xfff == 0x3c0, "the leaf was not given the sticky bit")
+  assert((assert(sys.stat(cache)).mode & 0xfff) == 0x3c0, "the leaf was not given the sticky bit")
   local warm = launch_bare(program, cache, tmp)
   assert(warm.ok and warm.stdout == "ok\n", tostring(warm.stderr))
 end

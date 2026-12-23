@@ -1,4 +1,5 @@
 local Dns = require("cosmic.dns")
+local Number = require("cosmic.number")
 local Bench = require("cosmic.bench")
 
 --- A response with nothing in it, to put records in.
@@ -639,7 +640,7 @@ local function test_a_name_follows_a_bounded_chain_of_pointers()
       -- Record i's name is a pointer to that of the record before: the first is at offset 12 and takes 13
       -- bytes, each after it 12.
       local target = if i == 2 then 12 else 25 + 12 * (i - 3) end
-      local record = string.char(0xc0 | target >> 8, target & 0xff) .. "\x00\x63\x00\x01\x00\x00\x00\x00\x00\x00"
+      local record = string.char(0xc0 | (target >> 8), target & 0xff) .. "\x00\x63\x00\x01\x00\x00\x00\x00\x00\x00"
       parts[#parts + 1] = record
     end
     return table.concat(parts)
@@ -739,7 +740,7 @@ local function test_decode_never_raises()
   end
   local state = 1
   local function random(limit: integer): integer
-    state = (state * 6364136223846793005 + 1442695040888963407) & 0x7fffffffffffffff
+    state = Number.wrapping_add(Number.wrapping_mul(state, 6364136223846793005), 1442695040888963407) & 0x7fffffffffffffff
     return (state >> 33) % limit
   end
   local read = 0

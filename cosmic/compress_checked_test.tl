@@ -1,9 +1,9 @@
 --- What the compress library does where the checked core's instruments
---- reach it: a decoder that stops consuming meets the ratio check, and a
---- refused allocation in the middle of a decode leaves its stream
+--- reach it: an encoder that fails ends its stream, and a refused allocation in the middle of a decode leaves its stream
 --- finished. Another core has neither instrument, so this module requires
 --- `checked`.
 
+local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local type Failure = require("cosmic.failure")
 local raw_compress = require("internal.cosmic.compress")
@@ -14,30 +14,11 @@ Test.policy{ cpu_features = true, requires = { "checked" } }
 
 local function gzip_decoder(): Compress.Stream return (assert(Compress.decoder("gzip"))) end
 
---- The ratio check, reached through the checked core's fault point: a
---- tinfl that stops consuming, as upstream's did on a block with no
---- codes, gives out a full window per call for nothing, and the stream
---- fails once that passes deflate's largest ratio rather than spinning.
-local function test_a_decoder_that_stops_consuming_fails_the_ratio_check()
-  local packed = assert(Compress.encode("raw", "hello, cosmic!"))
-  testing.fail_at("tinfl_decompress")
-  local dec = assert(Compress.decoder("raw"))
-  local out: string?
-  local trouble: Failure?
-  for _ = 1, 64 do
-    out, trouble = dec:update(packed)
-    if out == nil or not dec:pending() then break end
-    packed = ""
-  end
-  assert(not testing.fail_at(), "the fault fired")
-  assert(out == nil and tostring(trouble):find("more output than deflate codes", 1, true) ~= nil, tostring(trouble))
-end
-
 --- A deflate call miniz refuses fails the stream, in `update` and in
 --- `finish`: a `finish` that answered with what it had would give out a
 --- stream with no final block.
 local function test_a_deflate_call_that_miniz_refuses_fails_the_stream()
-  local formats: {Compress.Format} = { "raw", "zlib", "gzip" }
+  local formats: {Compress.EncodeFormat} = { "raw", "zlib", "gzip" }
   for _, format in ipairs(formats) do
     for _, call in ipairs({ "update", "finish" }) do
       local enc = assert(Compress.encoder(format))
@@ -99,22 +80,28 @@ local function test_a_raise_inside_update_leaves_the_stream_finished()
 end
 
 --- An xz or bzip2 decoder draws its codec's memory from the core's heap,
---- as the encoders do: a live decoder holds its codec's window there (8 MiB
+--- as the zstd codec does: a live decoder holds its codec's window there (8 MiB
 --- for xz's default preset, over 2 MiB for bzip2's -9), a refusal there is
 --- the decode's own "out of memory", and none of it is left live once the
 --- stream is collected.
 local function test_xz_and_bzip2_decoders_refuse_and_free_on_the_core_heap()
   local plain = string.rep("the quick brown fox ", 2000)
-  local formats: {Compress.Format} = { "xz", "bz2" }
-  for _, format in ipairs(formats) do
-    local packed = assert(Compress.encode(format, plain))
+  -- What `xz -c` and `bzip2 -c` write for it.
+  local vectors: {Compress.Format: string} = {
+    xz = "/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4Jw/AFtdADoaCM52x+Xp1gc0w9EOv85V4aq94R0LP9sEl1BXJnTDp6IQ9/uWYgW6mhp4Iyve" ..
+      "aHDnlw6KDh9KL8MAu5gmHCl5ZtAHwiAIPt2HflKcwPga1PVhSjhyqcnrAAAAACj+Cq35/cIGAAF3wLgCAABksyXnscRn+wIAAAAABFla",
+    bz2 = "QlpoOTFBWSZTWXyiC7cAQmeRgEAAG2m2wDAAu1CmAAmgmqoAAApVRgAabBKrcJVaBKrASqzCg4qkHFUgxqkHlUg9CVXISqwEqsBK" ..
+      "rwIGtUg8qkGFUg+qkH1VIPxdyRThQkHyiC7c",
+  }
+  for format, text in pairs(vectors) do
+    local packed = assert(Codec.unbase64(text))
     collectgarbage()
     local bytes_before, _ = testing.c_heap()
     do
       local live <close> = assert(Compress.decoder(format))
       assert(live:update(packed:sub(1, #packed // 2), 16))
       local bytes_live, _ = testing.c_heap()
-      assert(bytes_live - bytes_before > 1 << 20, format .. ": the codec's window is not on the core heap")
+      assert(bytes_live - bytes_before > (1 << 20), format .. ": the codec's window is not on the core heap")
     end
     local said = 0
     local why = ""

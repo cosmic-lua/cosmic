@@ -172,7 +172,7 @@ function ZigRestat.restat(caches: {string}, roots: {integer:string}): ZigRestat.
             result.records = result.records + 1
             local file = located(record, cache, roots)
             local stat: sys.Stat? = nil
-            if file ~= nil and record.flags & (directory_flag | metadata_flag) == 0 then
+            if file ~= nil and (record.flags & (directory_flag | metadata_flag)) == 0 then
               local seen = stats[file]
               if seen == nil then
                 local found, _ = sys.stat(file)
@@ -194,7 +194,7 @@ function ZigRestat.restat(caches: {string}, roots: {integer:string}): ZigRestat.
                 local digest = digests[file]
                 if digest == nil then
                   local bytes, _ = Fs.read(file)
-                  digest = bytes and ZigRestat.siphash128(ZigRestat.key(), bytes) or ""
+                  digest = (bytes and ZigRestat.siphash128(ZigRestat.key(), bytes)) or ""
                   digests[file] = digest
                 end
                 if digest == record.digest then

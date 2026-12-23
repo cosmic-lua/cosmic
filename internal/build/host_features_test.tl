@@ -1,14 +1,13 @@
 --- [`declared_key.host_kernel`], which a key holds and which names a CI
 --- leg's verdict cache, and [`declared_key.host_cpu`], the processor's
 --- features a key holds for a module that declares `cpu_features`,
---- match what CI's `leg-host-id` (ci/host_id.tl) computes of
---- the same hosts: the kernel digest it names the cache by, and the
---- features it logs. The kernel moves with what `host_identity` keys of
---- it, so a cache named by it holds verdicts whose keys the host reaches;
---- the processor's features move no identity. The two trees cannot
---- require each other, so each reads the recorded hosts in
---- ci/testdata/host_features, whose kernel digests recorded from the
---- original shell implementation.
+--- are what each recorded host's vector says. CI's `leg-host-id`
+--- (ci/host_id.tl) names the cache by the same kernel digest. The kernel
+--- moves with what `host_identity` keys of it, so a cache named by it
+--- holds verdicts whose keys the host reaches; the processor's features
+--- move no identity. The two trees cannot require each other, so each
+--- reads the recorded hosts in ci/testdata/host_features, whose kernel
+--- digests the original shell implementation gave.
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
@@ -27,8 +26,8 @@ Test.policy{
 }
 
 --- The features `text`, a /proc/cpuinfo, lists ("flags" on x86,
---- "Features" on arm), split at spaces and tabs alone as CI's
---- ci/host_id.tl does, so a trailing carriage return is seen alike.
+--- "Features" on arm), split at spaces and tabs alone, so a trailing
+--- carriage return stays on its feature.
 local function listed(text: string): mut {string}
   local found: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
@@ -135,7 +134,7 @@ local function test_an_x86_64_host_keys_only_what_a_core_dispatches_on(tmp: stri
 end
 
 --- On aarch64, only the features a core chooses code by are keyed --
---- AWS-LC's AES instructions and xz's CRC32 -- as on x86_64.
+--- AWS-LC's AES instructions, and no CRC32 -- as on x86_64.
 local function test_an_aarch64_host_keys_only_what_a_core_dispatches_on(tmp: string)
   local base = "fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics"
   local write, seen = host(tmp, "aarch64", "processor : 0\nFeatures : " .. base .. "\n")
@@ -143,7 +142,7 @@ local function test_an_aarch64_host_keys_only_what_a_core_dispatches_on(tmp: str
   write("cpuinfo", "Features : " .. base .. " sve sve2\n")
   seen("sve more", false, false)
   write("cpuinfo", "Features : " .. (base:gsub(" crc32", "")) .. "\n")
-  seen("no crc32", false, true)
+  seen("no crc32", false, false)
   write("cpuinfo", "Features : " .. (base:gsub(" pmull", "")) .. "\n")
   seen("no pmull", false, true)
 end
@@ -194,15 +193,14 @@ end
 --- feature each reports.
 local darwin_features: {string:string} = {
   ["hw.optional.arm.FEAT_AES"] = "aes", ["hw.optional.AdvSIMD"] = "asimd",
-  ["hw.optional.armv8_crc32"] = "crc32", ["hw.optional.arm.FEAT_PMULL"] = "pmull",
+  ["hw.optional.arm.FEAT_PMULL"] = "pmull",
   ["hw.optional.arm.FEAT_SHA1"] = "sha1", ["hw.optional.arm.FEAT_SHA256"] = "sha2",
   ["hw.optional.armv8_2_sha3"] = "sha3", ["hw.optional.armv8_2_sha512"] = "sha512",
 }
 
 --- The names core/syscalls.c's `cpu_features` gives the vector state an
---- x86 system saves, by the flag Linux lists only where it holds, which
---- ci/host_id.tl adds to /proc/cpuinfo's flags alike. Both add
---- `genuine_intel` where the vendor_id line says GenuineIntel.
+--- x86 system saves, by the flag Linux lists only where it holds. It
+--- names `genuine_intel` where the vendor_id line says GenuineIntel.
 local saved_state: {string:string} = { xsave = "osxsave", avx = "xcr0_ymm", avx512f = "xcr0_zmm" }
 
 --- Each recorded host, as ci/testdata/host_features holds it -- x86_64,
@@ -210,8 +208,8 @@ local saved_state: {string:string} = { xsave = "osxsave", avx = "xcr0_ymm", avx5
 --- chooses code by missing in turn, odd spacing, a missing file, and
 --- macOS's sysctl -- is named by the key as its vector says and as
 --- ci/host_id.tl does (a verdict cache is renamed by a byte of
---- it), and its processor's features are the vector's `kept`, which that
---- module lists, as the key's digest of them is.
+--- it), and the key's digest of its processor's features is that of the
+--- vector's `kept`.
 local function test_every_recorded_host_is_named_as_the_ci_names_it(tmp: string)
   local text = assert(Fs.read("ci/testdata/host_features/vectors.json"))
   local recorded = assert(Json.decode_array(text))
@@ -271,8 +269,8 @@ local function test_the_key_names_this_host_as_its_kernel_files_do(tmp: string)
   local released, _ = Fs.read("/proc/sys/kernel/osrelease")
   local versioned, _ = Fs.read("/proc/sys/kernel/version")
   local release, version = tmp .. "/osrelease", tmp .. "/version"
-  assert(Fs.write(release, released or names.release .. "\n"))
-  assert(Fs.write(version, versioned or names.version .. "\n"))
+  assert(Fs.write(release, released or (names.release .. "\n")))
+  assert(Fs.write(version, versioned or (names.version .. "\n")))
   local read = declared_key.host_kernel({ system = { "", release, version } })
   assert(read == declared_key.host_kernel(), "this host")
   -- A key made here names a kernel, sandboxed or not: not the empty text a missing file would give.

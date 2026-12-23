@@ -437,7 +437,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     sink:line("debug is on and the app listens beyond the loopback: a fault shows its stack to whoever asks")
   end
   app.stopped = false
-  app.stream_limit = app.spec.max_streams or ((opts.limits or {}).connections or 256) // 2
+  app.stream_limit = app.spec.max_streams or (((opts.limits or {}).connections or 256) // 2)
   app.client_stream_limit = per_client_limit(app)
   local served: Served = { failure = nil, shutdown = nil }
   local lifespan = app.spec.lifespan

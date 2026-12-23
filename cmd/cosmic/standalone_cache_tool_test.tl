@@ -45,7 +45,7 @@ local function test_the_compile_cache_is_kept_only_where_others_cannot_write(tmp
   assert(#kept == 1, tostring(#kept))
   local name = Array.at(kept, 1)
   local st = assert(Fs.stat(cache .. "/cosmic/standalone/" .. name))
-  assert(st.mode & 0x1ff == 0x180, tostring(st.mode))
+  assert((st.mode & 0x1ff) == 0x180, tostring(st.mode))
   -- a planted file in a directory others can write is never run
   assert(Fs.write(cache .. "/cosmic/standalone/" .. name, "return function() return 9 end"))
   assert(sys.chmod(cache .. "/cosmic/standalone", 0x1ff))

@@ -3,6 +3,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Number = require("cosmic.number")
 local Protobuf = require("cosmic.protobuf")
 
 local function bytes_of(hex: string): string
@@ -562,8 +563,8 @@ local function test_a_varint_in_more_bytes_than_it_needs_is_its_value()
 end
 
 local function test_a_varint_of_more_than_64_bits_is_refused()
-  -- A tenth byte with a bit past the 64th: the reference implementations drop such bits, and nanopb, which reads
-  -- the bytes here, refuses them.
+  -- A tenth byte with a bit past the 64th: the reference implementations drop such bits, and the core refuses
+  -- them.
   for _, hex in ipairs({ "08ffffffffffffffffff02", "08ffffffffffffffffff7f", "08" .. ("ff"):rep(10) .. "01" }) do
     local message, why = Protobuf.decode(bytes_of(hex))
     assert(message == nil and tostring(why) == "protobuf: byte 1: field 1: a varint holds more than 64 bits", why)
@@ -629,6 +630,8 @@ local function test_a_length_past_63_bits_is_past_the_end()
   -- A length that goes back to the start of the bytes: -2 from the byte after it.
   _, why = Protobuf.decode(bytes_of("72feffffffffffffffff01"))
   assert(tostring(why) == "protobuf: byte 1: the length of field 14 passes the end of the bytes", why)
+  _, why = Protobuf.decode(bytes_of("72ffffffffffffffffff02"))
+  assert(tostring(why) == "protobuf: byte 1: field 14: a varint holds more than 64 bits", why)
 end
 
 local function test_a_malformed_packed_field_fails_the_read_and_not_the_decode()
@@ -897,13 +900,13 @@ local function test_unfit_lists_the_fields_of_another_wire_type_than_their_numbe
   local message = decoded("0801" .. "120161" .. "1807" .. "0d01000000")
   local varint <const> = 1 << Protobuf.VARINT
   local len <const> = 1 << Protobuf.LEN
-  assert(message:unfit({ [1] = varint | 1 << Protobuf.FIXED32, [2] = len, [3] = varint }) == nil)
+  assert(message:unfit({ [1] = varint | (1 << Protobuf.FIXED32), [2] = len, [3] = varint }) == nil)
   local odd = assert(message:unfit({ [1] = varint, [2] = len }))
   assert(#odd == 2 and assert(odd[1]).number == 3 and assert(odd[2]).number == 1)
   assert(assert(odd[2]).wire == Protobuf.FIXED32 and assert(odd[2]).value == 1)
   local named = assert(message:unfit({ [1] = varint, [2] = len }, true))
   assert(#named == 1 and assert(named[1]).number == 1, "a number that is not named is passed over")
-  assert(message:unfit({ [1] = varint | 1 << Protobuf.FIXED32 }, true) == nil)
+  assert(message:unfit({ [1] = varint | (1 << Protobuf.FIXED32) }, true) == nil)
   local all = assert(message:unfit({}))
   assert(#all == 4)
   assert(decoded(""):unfit({}) == nil)
@@ -1017,8 +1020,8 @@ end
 local function test_wires_names_the_wire_types_a_number_has_and_fields_keeps_what_it_is_asked_for()
   local bytes = assert(Protobuf.writer():int(1, 5):bytes(1, "abc"):fixed32(2, 7):bytes(3, "kept"):encode())
   local message = assert(Protobuf.decode(bytes))
-  assert(message:wires(1) == (1 << Protobuf.VARINT) | (1 << Protobuf.LEN))
-  assert(message:wires(2) == 1 << Protobuf.FIXED32 and message:wires(9) == 0)
+  assert(message:wires(1) == ((1 << Protobuf.VARINT) | (1 << Protobuf.LEN)))
+  assert(message:wires(2) == (1 << Protobuf.FIXED32) and message:wires(9) == 0)
   local kept = message:fields(function(number: integer, wire: integer): boolean
     return number == 3 or wire == Protobuf.VARINT
   end)
@@ -1169,7 +1172,7 @@ local function test_chosen_field_numbers_decode_about_as_fast_as_any()
   -- The multiplier's inverse mod 2^32, by Newton's iteration.
   local inverse = multiplier
   for _ = 1, 5 do
-    inverse = (inverse * (2 - multiplier * inverse)) & 0xffffffff
+    inverse = Number.wrapping_mul(inverse, 2 - Number.wrapping_mul(multiplier, inverse) % (1 << 32)) & 0xffffffff
   end
   -- A table of 65536 slots or more for 32768 fields: shift 16. Each hash
   -- below 2^20 lands in the first 16 slots; its number is hash * inverse.
@@ -1181,7 +1184,7 @@ local function test_chosen_field_numbers_decode_about_as_fast_as_any()
     if number >= 1 and number <= 536870911 then crowded[#crowded + 1] = number end
     hash = hash + 1
   end
-  assert(((assert(crowded[count]) * multiplier) & 0xffffffff) >> 16 < 16)
+  assert((((assert(crowded[count]) * multiplier) & 0xffffffff) >> 16) < 16)
   for number = 1, count do
     plain[number] = number
   end

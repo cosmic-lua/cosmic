@@ -1643,7 +1643,7 @@ local function test_an_if_statement_keeps_the_lines_of_the_source_for_an_error_i
   local found = 0
   for line in (text .. "\n"):gmatch("(.-)\n") do
     at = at + 1
-    if line:find("^%s*else x = boom") ~= nil or line:find("^%s*else") ~= nil and line:find("x = boom()", 1, true) ~= nil then
+    if line:find("^%s*else x = boom") ~= nil or (line:find("^%s*else") ~= nil and line:find("x = boom()", 1, true) ~= nil) then
       found = at
     end
   end
