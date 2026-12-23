@@ -689,6 +689,29 @@ local function test_root_account_refusal_creates_no_state(tmp: string)
   end
 end
 
+--- Root drops to "daemon" unless told otherwise, and to no account with an overflow id, user's or group's, which a
+--- sandbox refuses for its user: the run ends before it makes anything, at the default place of its state too.
+local function test_root_drops_to_daemon_and_to_no_overflow_id(tmp: string)
+  local root, env = checkout(tmp)
+  local bare = Maps.without(env, { "COSMIC_CI_LOCAL_USER", "SUDO_USER", "COSMIC_CI_LOCAL" })
+  local seams = Local.calls()
+  local original = seams.proc_user
+  for _, ids in ipairs({ { 65534, 65532 }, { 65532, 65534 }, { 65535, 65532 } }) do
+    local asked: Text = { value = "" }
+    seams.proc_user = function(name: string): Proc.User?, string
+      asked.value = name
+      return { uid = assert(ids[1]), gid = assert(ids[2]) }, ""
+    end
+    local tried = trying(root, bare, { "build" }, 0)
+    seams.proc_user = original
+    assert(tried.ok and tried.code == 2, tried.diagnostic .. tried.raised)
+    assert(asked.value == "daemon", asked.value)
+    assert(tried.diagnostic:find("an overflow id", 1, true) ~= nil and
+        tried.diagnostic:find("COSMIC_CI_LOCAL_USER", 1, true) ~= nil, tried.diagnostic)
+    assert(assert(Fs.status(tmp .. "/cosmic-ci-local-0")).exists == false, "a state was made before the refusal")
+  end
+end
+
 local function test_credential_setup_refusal_precedes_state_and_phase(tmp: string)
   local root, env = checkout(tmp)
   local seams = Local.calls()

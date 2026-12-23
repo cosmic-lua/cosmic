@@ -221,13 +221,15 @@ local function fallback_value(values: {string:string}, name: string, fallback: s
 end
 
 --- The user a root caller's driver runs as: `COSMIC_CI_LOCAL_USER`, else
---- the user `sudo` came from, else "nobody".
+--- the user `sudo` came from, else "daemon", an account of every host this
+--- runs on. Never "nobody": Linux gives it the overflow id, which a sandbox
+--- refuses for its user (cosmic/sandbox/policy.tl).
 local function dropped_user(values: {string:string}): string
   local named = values["COSMIC_CI_LOCAL_USER"]
   if named ~= nil and named ~= "" then return named end
   local sudo = values["SUDO_USER"]
   if sudo ~= nil and sudo ~= "" and sudo ~= "root" then return sudo end
-  return "nobody"
+  return "daemon"
 end
 
 --- Adds the entries of `from` to `into`.
@@ -381,6 +383,24 @@ local function execute(argv: {string}, program: string): integer
   local sum = assert(current.child_run({ cksum }, { timeout_ns = Child.FOREVER, input = root, stdout = "capture", stderr = "capture" }))
   successful(sum, "cksum")
   local key = assert((sum.stdout or ""):match("^(%d+) %d+\n$"), "cksum returned an invalid checksum")
+  local credentials: Child.Credentials? = nil
+  local user = ""
+  if uid == 0 then
+    user = dropped_user(env)
+    local account, why = current.proc_user(user)
+    local reason = why
+    if reason == "" then reason = "no user " .. user end
+    reason = reason .. "; set COSMIC_CI_LOCAL_USER"
+    assert(account ~= nil, reason)
+    assert(account.uid ~= 0 and account.gid ~= 0, "COSMIC_CI_LOCAL_USER must have nonzero user and group IDs")
+    -- Refused now, as the build takes minutes to reach the tests that would fail.
+    for _, id in ipairs({ account.uid, account.gid }) do
+      assert(id ~= 65534 and id ~= 65535, user .. " has the id " .. tostring(id) .. ", an overflow id, " ..
+          "which a sandbox refuses for its user, so the suite's sandbox tests fail; set COSMIC_CI_LOCAL_USER to another user, " ..
+          "such as daemon")
+    end
+    credentials = { user = account.uid, group = account.gid }
+  end
   local base = fallback_value(env, "TMPDIR", "/tmp") .. "/cosmic-ci-local-" .. tostring(uid)
   local state = env["COSMIC_CI_LOCAL"]
   if state == nil or state == "" then
@@ -409,18 +429,6 @@ local function execute(argv: {string}, program: string): integer
   local zig_kept = state .. "/zig-build"
   -- There while a candidate boots on it, and after a boot that did not end well ([`ci.orchestration`]'s `boot`).
   local zig_unfinished = zig_kept .. ".unfinished"
-  local credentials: Child.Credentials? = nil
-  local user = ""
-  if uid == 0 then
-    user = dropped_user(env)
-    local account, why = current.proc_user(user)
-    local reason = why
-    if reason == "" then reason = "no user " .. user end
-    reason = reason .. "; set COSMIC_CI_LOCAL_USER"
-    assert(account ~= nil, reason)
-    assert(account.uid ~= 0 and account.gid ~= 0, "COSMIC_CI_LOCAL_USER must have nonzero user and group IDs")
-    credentials = { user = account.uid, group = account.gid }
-  end
 
   -- A dropped user cannot execute root's private cached core (0500).
   -- Grant one nonwritable copy for this run without changing that cache.
