@@ -99,7 +99,8 @@ local downloaded: Reply = {}
 --- pauses. Only pauses and `per_call_ns`
 --- advance the clock.
 local function scripted(replies: {string:{Reply}}, calls: mut {string},
-                        sleeps: mut {integer}, per_call_ns?: integer, seen?: mut {Http.DownloadOptions}): ZigFetch.Fetcher
+                        sleeps: mut {integer}, per_call_ns?: integer, seen?: mut {Http.DownloadOptions},
+                        said?: mut {string}): ZigFetch.Fetcher
   local served: mut {string:integer} = {}
   local clock = { value = 0 }
   return {
@@ -130,6 +131,9 @@ local function scripted(replies: {string:{Reply}}, calls: mut {string},
     now = function(): integer
       return clock.value
     end,
+    say = function(line: string)
+      if said ~= nil then said[#said + 1] = line end
+    end,
   }
 end
 
@@ -146,6 +150,22 @@ local function test_fetch_falls_through_a_failing_source_to_the_next(tmp: string
   assert(#calls == 2 and calls[1] == "http://one" and calls[2] == "http://two")
   assert(#sleeps == 0)
   assert(assert(Fs.read(path)) == "tarball")
+end
+
+--- Each download is told as it starts, before the minutes a slow one takes, and again as it ends.
+local function test_fetch_tells_of_each_download_as_it_starts_and_ends(tmp: string)
+  local calls, said: mut {string}, mut {string} = {}, {}
+  local ok, trouble = ZigFetch.fetch({ "http://one", "http://two" }, tmp .. "/z", "abc", scripted({
+    ["http://one"] = { failed("couldn't connect") },
+    ["http://two"] = { downloaded },
+  }, calls, {}, Clock.seconds(3), nil, said))
+  assert(ok, trouble)
+  assert(table.concat(said, "\n") == table.concat({
+    "downloading http://one",
+    "that failed: couldn't connect (after 3 s)",
+    "downloading http://two",
+    "downloaded in 3 s",
+  }, "\n"), table.concat(said, "\n"))
 end
 
 local function test_fetch_moves_past_a_sha_mismatch_and_never_asks_that_source_again(tmp: string)
@@ -238,6 +258,7 @@ local function test_fetch_sees_a_real_mismatch(tmp: string)
     end,
     sleep = function(_: integer) end,
     now = function(): integer return 0 end,
+    say = function(_: string) end,
   }
   local ok, trouble = ZigFetch.fetch({ "http://127.0.0.1/a", "http://127.0.0.1/b" }, tmp .. "/z",
     string.rep("0", 64), fetcher)

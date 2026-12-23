@@ -30,7 +30,9 @@
 ---
 --- It exits 0 once `<install>/zig` is in place. Otherwise it writes why
 --- on stdout, for internal/build/zig.tl to report as its own trouble, and exits 1
---- (2 for words it cannot read).
+--- (2 for words it cannot read). Each download it starts, and how it
+--- ended, is a line on stderr: a slow link holds a first build for
+--- minutes.
 
 local Archive = require("cosmic.archive")
 local Clock = require("cosmic.clock")
@@ -44,9 +46,10 @@ local SECOND <const> = Clock.seconds(1)
 
 local record ZigFetch
   --- What [`ZigFetch.fetch`] downloads with, pauses with (for
-  --- nanoseconds) and reads the time from (in nanoseconds):
-  --- [`Http.download`], [`sys.nanosleep`] and [`Clock.monotonic_ns`]
-  --- unless a test says otherwise.
+  --- nanoseconds), reads the time from (in nanoseconds) and tells of
+  --- each attempt by: [`Http.download`], [`sys.nanosleep`],
+  --- [`Clock.monotonic_ns`] and a line on stderr unless a test says
+  --- otherwise.
   record Fetcher
     --- nil once the file came, else why not: one result, so the pinned
     --- release's [`Http.download`] (which fails with `false`) and this
@@ -54,6 +57,7 @@ local record ZigFetch
     download: function(url: string, path: string, opts: Http.DownloadOptions): Failure?
     sleep: function(ns: integer)
     now: function(): integer
+    say: function(line: string)
   end
 end
 
@@ -166,6 +170,10 @@ local function real_sleep(ns: integer)
   local _, _ = sys.nanosleep(ns)
 end
 
+local function say_on_stderr(line: string)
+  local _, _ = Fs.put(Fs.stderr, "bin/zig: " .. line .. "\n")
+end
+
 --- The options of one download, held to native nanosecond limits (no
 --- rounding changes the budget) and, when given, to `sha256`.
 function ZigFetch.limits(connect_ns: integer, low_speed_bytes: integer, low_speed_ns: integer,
@@ -205,9 +213,10 @@ end
 --- each source, its last trouble and how long that attempt ran.
 function ZigFetch.fetch(urls: {string}, path: string, sha256: string,
                         via?: ZigFetch.Fetcher): boolean, string
-  local fetcher: ZigFetch.Fetcher = { download = http_download, sleep = real_sleep, now = Clock.monotonic_ns }
+  local fetcher: ZigFetch.Fetcher = { download = http_download, sleep = real_sleep, now = Clock.monotonic_ns,
+    say = say_on_stderr }
   if via ~= nil then fetcher = via end
-  local download, sleep, now = fetcher.download, fetcher.sleep, fetcher.now
+  local download, sleep, now, say = fetcher.download, fetcher.sleep, fetcher.now, fetcher.say
   local deadline = now() + BUDGET_NS
   local last: mut {string:string} = {}
   local wrong: mut {string:boolean} = {}
@@ -218,10 +227,17 @@ function ZigFetch.fetch(urls: {string}, path: string, sha256: string,
   local function attempt(url: string, opts: Http.DownloadOptions): Failure?
     tally.attempts = tally.attempts + 1
     local _, _ = Fs.remove(path)
+    say("downloading " .. url)
     local started = now()
     local why = download(url, path, opts)
-    if why == nil then return nil end
-    last[url] = tostring(why) .. " (after " .. tostring((now() - started) // SECOND) .. " s)"
+    local took = tostring((now() - started) // SECOND) .. " s"
+    if why == nil then
+      say("downloaded in " .. took)
+      return nil
+    end
+    local trouble = tostring(why) .. " (after " .. took .. ")"
+    say("that failed: " .. trouble)
+    last[url] = trouble
     return why
   end
 
