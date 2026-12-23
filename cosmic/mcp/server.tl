@@ -394,7 +394,7 @@ local record McpServer
     --- method other than POST, 401 where `spec.authorize` says no (or, with
     --- `spec.oauth`, where no access token `verify` takes comes with it), 415 for a
     --- body that is not `application/json`, 406 for an `Accept` that takes
-    --- no JSON, 400 where the body cannot be read, 413 for a body past
+    --- no JSON (a weight of 0 takes none), 400 where the body cannot be read, 413 for a body past
     --- [`Mcp.MAX_MESSAGE_BYTES`], 400 for a body
     --- that is no JSON-RPC message, and 400 for headers that disagree with the body
     --- (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, and each
@@ -1774,7 +1774,8 @@ local function refuses(range: Fields.MediaType): boolean
   return Fields.qvalue(range.params["q"] or "1") == 0
 end
 
---- Whether `accept` takes `want`, as itself or a wildcard: the most specific range that matches decides.
+--- Whether `accept` takes `want`, as itself or a wildcard: the most specific range that matches decides,
+--- and of two as specific, one that takes it.
 local function accepts(accept: string?, want: string): boolean
   if accept == nil then return true end
   local major = want:match("^[^/]+") or want
@@ -1783,7 +1784,7 @@ local function accepts(accept: string?, want: string): boolean
   for item in accept:gmatch("[^,]+") do
     local range = Fields.media_type(item)
     local level = levels[range.essence] or 0
-    if level > best then
+    if level > best or (level > 0 and level == best and not taken) then
       best, taken = level, not refuses(range)
     end
   end

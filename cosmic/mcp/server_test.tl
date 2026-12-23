@@ -93,11 +93,12 @@ end
 local function test_http_reads_accept_with_its_weights_and_the_type_of_the_body()
   for accept, status in pairs({ ["application/json"] = 400, ["Application/JSON;q=0.1"] = 400, ["text/html, */*"] = 400,
       ["application/json;q=0"] = 406, ["application/json; q=0.000, */*"] = 406, ["*/*;q=0, application/*"] = 400,
-      ["text/html"] = 406 }) do
+      ["application/json;q=0, application/json"] = 400, ["text/html"] = 406 }) do
     assert(status_for(accept, "application/json") == status, accept)
   end
   assert(status_for("*/*", "application/json; charset=utf-8") == 400)
   assert(status_for("*/*", "application/jsonx") == 415)
+  assert(status_for("*/*", "application/json charset=utf-8") == 415)
 end
 
 local function test_discover_names_the_version_and_the_features()

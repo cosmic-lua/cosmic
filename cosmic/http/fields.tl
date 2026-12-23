@@ -1,7 +1,7 @@
 --- The pieces of HTTP field grammar (RFC 9110 section 5.6) that the
---- server, its wire reader, the HTTP/2 client, multipart and the web
+--- server, its wire reader, the HTTP/2 client, multipart, MCP and the web
 --- framework all read:
---- a token, optional whitespace and a weight. Each is written once here,
+--- a token, optional whitespace, parameters, a media type and a weight. Each is written once here,
 --- so a fix to one is made once, and each runs in time linear in its
 --- text, whatever a client sends. It requires only the core's text
 --- bindings, which test a token and a value's bytes in C.
@@ -209,10 +209,12 @@ end
 --- The media type `text` writes (a Content-Type's value, or one range of
 --- an Accept header): its essence and its parameters, read leniently as
 --- [`Fields.params`] reads them, a quoted string's escapes undone. A
---- header not sent (nil) has the essence "" and no parameters.
+--- header not sent (nil) has the essence "" and no parameters. The
+--- essence runs to the first `;`: one with a space in it
+--- (`text/html charset=utf-8`) is no type that a reader takes.
 ---
 ---     local media = Fields.media_type("Text/HTML; charset=UTF-8")
----     assert(media.essence == "text/html" and media.params.charset == "UTF-8")
+---     assert(media.essence == "text/html" and media.params["charset"] == "UTF-8")
 function Fields.media_type(text?: string): Fields.MediaType
   if text == nil then return { essence = "", params = {} } end
   local semicolon = text:find(";", 1, true)
