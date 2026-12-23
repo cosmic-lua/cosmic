@@ -1772,7 +1772,6 @@ local function refuse_leaning(c: Compiling, m: Module, refusal: string?)
     checked = false
     own_trouble = refusal
   elseif checked and examined ~= nil then
-    examined.rest = c.awaited
     own_trouble = require("internal.build.pipeline").examine(m, examined, judged, hints)
     require("internal.build.pipeline").forget(examined)
   end
