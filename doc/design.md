@@ -371,13 +371,15 @@ exists.
   document into Lua values and writes JSON back, with yyjson printing
   each float's shortest form.
 - The Protocol Buffers wire format moved to C on both halves. take an
-  845-byte message of a hundred fields. a decoder written by hand on
-  the Teal reader took 180 µs, and takes 35 µs on the core's. the same
-  message written field by field took 75 µs, and takes 25 µs. the core's
-  own C reads and writes: it indexes the fields and returns each by its
-  number and type ([`cosmic.protobuf`]), and what it writes is held to the
-  bytes the reference implementation writes. A varint whose tenth byte
-  holds more than the 64th bit is refused.
+  845-byte message of a hundred fields. a decoder written by hand on the
+  Teal reader took 180 µs, and takes 35 µs on the core's. the same
+  message written field by field took 75 µs, and takes 25 µs. the bytes
+  are read in Wuffs ([`core/protobuf.wuffs`]), for the proof alone, as a
+  loop in C is about as fast: it reads inside the bytes, and each length
+  it finds fits in them. the core's own C indexes those fields, returns
+  each by its number and type ([`cosmic.protobuf`]) and writes, and what
+  it writes is held to the bytes the reference implementation writes. A
+  varint whose tenth byte holds more than the 64th bit is refused.
 - XML is read by the core's own reader, written in Wuffs
   ([`core/xml.wuffs`]), on both halves: the text comes from anywhere, and
   Teal would take a loop over every byte of it. it finds whole tokens. the
@@ -2178,6 +2180,7 @@ with the status `proposed`.
 [`core/chunks.wuffs`]: ../core/chunks.wuffs
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/lexer.c`]: ../core/lexer.c
+[`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
