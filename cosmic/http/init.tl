@@ -235,8 +235,8 @@ local record Http
   --- fails the request, unread past the limit, and one whose
   --- Content-Length says it is longer fails before any of it is read.
   --- With `decompress` the limit counts the decoded bytes.
-  --- [`Http.download`] is held to its own `max_bytes` so (1 GiB by
-  --- default), and leaves no file. [`Http.open`] takes none: its caller
+  --- [`Http.download`] has a `max_bytes` of its own, 1 GiB by default,
+  --- held the same way. [`Http.open`] takes none: its caller
   --- reads the body a chunk at a time. A response's headers are bounded
   --- to 300 KiB, past which the request fails.
   ---
@@ -593,7 +593,8 @@ local record Http
     --- download fails naming the algorithm, the digest wanted and the one
     --- got, leaving no file. An empty digest raises.
     digests?: {Hash.Algorithm:string}
-    --- The most bytes of the body it writes, 1 GiB by default;
+    --- The longest body it takes, in bytes, decoded; a longer one fails
+    --- the download, leaving no file. 1 GiB by default;
     --- `math.maxinteger` lifts it.
     max_bytes?: integer
     --- The file's permission bits, less the umask, as [`Fs.create`] takes them; 0644 when nil, whatever file was at
