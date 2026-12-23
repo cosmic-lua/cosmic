@@ -2029,7 +2029,8 @@ target. a name marked intended is no module yet.
   of these, `html` is built ([`cosmic.html`]).
 
 a module for a file format names a function that reads it by what the
-function takes. `read` takes a path ([`Csv.read`]). `decode` takes the
+function takes. `read` takes a path ([`CsvFile.read`]), and stands in a
+module of its own, so that the decoder only computes. `decode` takes the
 text or bytes themselves ([`Csv.decode`], [`X509.decode`]). `parse` is for
 a syntax rather than a file's format: a URL, a date, a diff.
 
@@ -2203,7 +2204,7 @@ with the status `proposed`.
 [`cosmic/sandbox/init.tl`]: ../cosmic/sandbox/init.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
 [`Csv.decode`]: ../cosmic/csv.tl
-[`Csv.read`]: ../cosmic/csv.tl
+[`CsvFile.read`]: ../cosmic/csv/file.tl
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl
