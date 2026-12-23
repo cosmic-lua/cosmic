@@ -3,6 +3,7 @@ local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local build_paths = require("internal.build.paths")
 local cache_lifetime = require("internal.build.cache_lifetime")
+local cache_places = require("internal.build.cache_places")
 
 local DAY <const> = 24 * 3600
 
@@ -376,4 +377,45 @@ local function test_a_compare_s_checkout_s_build_directory_goes_after_it(tmp: st
   local report = cache_lifetime.prune(own, nil, nil, VIEW)
   assert(report.checkouts[1] == checkout, table.concat(report.troubles, "; "))
   assert(report.removed[1] == directory and not exists(directory), table.concat(report.removed, ","))
+end
+
+--- `cosmic cache clean` leaves a build directory that a run prepared since the directories were listed, whether it is
+--- the project's own or another's. A clean that lists it after that run takes it.
+local function test_a_clean_leaves_a_directory_a_run_prepared_meanwhile(tmp: string)
+  local real = assert(sys.realpath(tmp))
+  local environment: {string:string} = { XDG_CACHE_HOME = real .. "/xdg", HOME = real .. "/home" }
+  local own, other = real .. "/own", real .. "/other"
+  local directories: mut {string} = {}
+  for _, root in ipairs({ own, other }) do
+    assert(Fs.mkdirs(root))
+    local directory = assert(build_paths.prepare(root, environment))
+    assert(Fs.write(directory .. "/build.db", "x"))
+    directories[#directories + 1] = directory
+  end
+  local places = cache_places.list(own, environment).places
+  assert(#places == 2)
+  for _, root in ipairs({ own, other }) do
+    assert(build_paths.prepare(root, environment))
+  end
+  local did = cache_places.clean(places, own, environment)
+  assert(#did.removed == 0 and #did.troubles == 2, table.concat(did.removed, "\n"))
+  for index, directory in ipairs(directories) do
+    assert(exists(directory .. "/build.db"), "a directory a run had prepared went")
+    assert(did.troubles[index] == directory .. ": another cosmic run began to use it, so it stays", did.troubles[index])
+  end
+  did = cache_places.clean(cache_places.list(own, environment).places, own, environment)
+  assert(#did.removed == 2 and #did.troubles == 0, table.concat(did.troubles, "\n"))
+end
+
+--- A clean that meets a run at the moment it records its use leaves the directory.
+local function test_a_clean_leaves_a_directory_whose_use_is_being_recorded(tmp: string)
+  local real = assert(sys.realpath(tmp))
+  local environment: {string:string} = { XDG_CACHE_HOME = real .. "/xdg", HOME = real .. "/home" }
+  assert(Fs.mkdirs(real .. "/own"))
+  local directory = assert(build_paths.prepare(real .. "/own", environment))
+  local recording = assert(build_paths.gate(Fs.dirname(directory), "shared"))
+  local did = cache_places.clean(cache_places.list(real .. "/own", environment).places, real .. "/own", environment)
+  assert(#did.removed == 0 and #did.troubles == 1 and exists(directory), table.concat(did.removed, "\n"))
+  assert(did.troubles[1]!:find("record their use under cannot be had", 1, true) ~= nil, did.troubles[1])
+  assert(sys.close(recording))
 end

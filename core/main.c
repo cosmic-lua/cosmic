@@ -384,7 +384,8 @@ struct entry {
   int status;
 };
 
-/* Requires the main module, calls what it returns with the command line
+/* Requires the main module, whose top level gets the words after the
+ * program's name as its `...`, calls what it returns with the command line
  * as a table whose slot 0 is the program's own name, and stores the
  * exit status that call returned (`cosmic_tostatus`) in `entry->status`,
  * refusing one that is not. Every step here can raise -- building the
@@ -392,6 +393,15 @@ struct entry {
  * lua_pcall, and a raise is an uncaught error like any other. */
 static int enter_main (lua_State *L) {
   struct entry *entry = lua_touserdata(L, 1);
+  lua_createtable(L, entry->argc, 1);
+  for (int i = 0; i < entry->argc; i++) {
+    lua_pushstring(L, entry->argv[i]);
+    lua_seti(L, -2, i);
+  }
+  lua_pushcfunction(L, cosmic_store_give_words);
+  lua_pushstring(L, entry->main_name);
+  lua_pushvalue(L, -3);
+  lua_call(L, 2, 0);
   lua_getglobal(L, "require");
   lua_pushstring(L, entry->main_name);
   lua_call(L, 1, 1);
@@ -400,12 +410,7 @@ static int enter_main (lua_State *L) {
         complain("the main module is not a function", entry->main_name);
     return 0;
   }
-
-  lua_createtable(L, entry->argc, 1);
-  for (int i = 0; i < entry->argc; i++) {
-    lua_pushstring(L, entry->argv[i]);
-    lua_seti(L, -2, i);
-  }
+  lua_insert(L, -2);
   lua_call(L, 1, 1);
   int status = cosmic_tostatus(L, -1);
   if (status < 0) {

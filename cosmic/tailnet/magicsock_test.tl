@@ -9,6 +9,7 @@ local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Derp = require("cosmic.tailnet.derp")
+local DerpMap = require("cosmic.tailnet.derp_map")
 local Failure = require("cosmic.failure")
 local Disco = require("cosmic.tailnet.disco")
 local Json = require("cosmic.json")
@@ -66,7 +67,7 @@ local function test_derp_then_direct_then_derp_again()
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
     local stun_port = derp_fixture.start_stun(spawn)
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, stun_port) } })!))
+    local map = assert(DerpMap.decode(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, stun_port) } })!))
 
     local keys = {
       alice = { node = Key.generate("x25519"), disco = Key.generate("x25519") },
@@ -172,7 +173,7 @@ local function test_other_regions_reconnect_and_idle()
     local home_server = derp_fixture.start_derp(spawn)
     local other_server = derp_fixture.start_derp(spawn)
     local stun_port = derp_fixture.start_stun(spawn)
-    local map = assert(Derp.map(Json.encode({ Regions = {
+    local map = assert(DerpMap.decode(Json.encode({ Regions = {
       ["900"] = derp_fixture.region(900, home_server.port, stun_port), ["901"] = derp_fixture.region(901, other_server.port, -1),
     } })!))
     local node = Key.generate("x25519")
@@ -286,7 +287,7 @@ local function idle_socket(ids: {integer}, score?: {string: number}): Magicsock.
     node = Key.generate("x25519"), disco = Key.generate("x25519"), host = "127.0.0.1", clock = clock,
     receive = function(_: string, _: string, _?: string) end,
   })
-  sock:set_derp_map(assert(Derp.map(Json.encode(wire)!)))
+  sock:set_derp_map(assert(DerpMap.decode(Json.encode(wire)!)))
   return sock
 end
 
@@ -498,7 +499,7 @@ end
 local function test_derp_writer_sends_a_burst_and_keeps_a_failed_one()
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, 9) } })!))
+    local map = assert(DerpMap.decode(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, 9) } })!))
     local k = keys()
     local sock = assert(Magicsock.new{
       node = k.node, disco = k.disco, host = "127.0.0.1", derp_http = true, clock = clock, seed = 1,
@@ -587,7 +588,7 @@ local function test_home_up()
     end
     local function socket(regions: {string: Json.Value}): Magicsock.Socket
       local sock = new_socket()
-      sock:set_derp_map(assert(Derp.map(Json.encode({ Regions = regions })!)))
+      sock:set_derp_map(assert(DerpMap.decode(Json.encode({ Regions = regions })!)))
       return sock
     end
     -- Region `id`, with `mark` set on the region, or STUNOnly on its node
@@ -759,7 +760,7 @@ local function test_a_region_fails_over_past_a_changed_key()
       node = Key.generate("x25519"), disco = Key.generate("x25519"), host = "127.0.0.1", clock = clock,
       derp_http = true, receive = function(_: string, _: string, _?: string) end,
     })
-    sock:set_derp_map(assert(Derp.map(Json.encode({ Regions = { ["900"] = {
+    sock:set_derp_map(assert(DerpMap.decode(Json.encode({ Regions = { ["900"] = {
       RegionID = 900, RegionCode = "r", RegionName = "R", Nodes = { node("a", server_a.port), node("b", server_b.port) },
     } } })!)))
     local conn: Magicsock.Conn = { region = 900, queue = {}, last_write = now, closed = false, server_keys = {} }
@@ -848,7 +849,7 @@ end
 local function test_derp_rate_drops_are_counted()
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn, { info = '{"version":2,"TokenBucketBytesPerSecond":1,"TokenBucketBytesBurst":1}' })
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, -1) } })!))
+    local map = assert(DerpMap.decode(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, -1) } })!))
     local node = Key.generate("x25519")
     local sock = assert(Magicsock.new{
       node = node, disco = Key.generate("x25519"), host = "127.0.0.1", derp_http = true, clock = clock,
@@ -883,7 +884,7 @@ end
 local function test_room_counts_down_and_on_room_follows_the_write()
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, -1) } })!))
+    local map = assert(DerpMap.decode(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, -1) } })!))
     local roomy = 0
     local sock = assert(Magicsock.new{
       node = Key.generate("x25519"), disco = Key.generate("x25519"), host = "127.0.0.1", derp_http = true,
@@ -938,7 +939,7 @@ local function test_a_network_change_rebinds()
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
     local stun_port = derp_fixture.start_stun(spawn)
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, stun_port) } })!))
+    local map = assert(DerpMap.decode(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, stun_port) } })!))
     local alice_k, bob_k = keys(), keys()
     local a_pub, b_pub = alice_k.node.public.bytes, bob_k.node.public.bytes
     local listed: {Net.Interface}? = interface("192.0.2.10")
@@ -1033,7 +1034,7 @@ end
 local function test_a_rebind_keeps_a_live_derp_connection()
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
-    local map = assert(Derp.map(Json.encode({
+    local map = assert(DerpMap.decode(Json.encode({
       Regions = { ["900"] = derp_fixture.region(900, server.port, derp_fixture.start_stun(spawn)) },
     })!))
     local k = keys()
@@ -1104,7 +1105,7 @@ local function test_ping_says_how_the_peer_answered()
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
     local stun_port = derp_fixture.start_stun(spawn)
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, stun_port) } })!))
+    local map = assert(DerpMap.decode(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, stun_port) } })!))
     local alice_k, bob_k = keys(), keys()
     local a_pub, b_pub = alice_k.node.public.bytes, bob_k.node.public.bytes
     local socks: mut {Magicsock.Socket} = {}
