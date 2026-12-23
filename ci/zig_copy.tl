@@ -9,8 +9,8 @@
 --- them all, so no reader sees one half made. It is a prerelease, so it is
 --- never the latest release, and its tag is no `<YYYYMMDD>-<commit>`, so
 --- the readers of cosmic's own releases pass over it. A run whose upload
---- fails deletes its draft; one that is ended, or whose publication
---- fails, leaves it, and the next makes another.
+--- fails deletes its draft; one that is ended, or whose publication or
+--- deletion fails, may leave it, and the next makes another.
 ---
 --- It reads ZIG_PIN (the path of bin/zig.pin in the checkout: cosmic-ci
 --- runs from a staged copy of ci/), REPOSITORY and RUNNER_TEMP from its
@@ -121,7 +121,7 @@ function ZigCopy.publish(c: ZigCopy.Context): string
   local new: NewRelease = { tag_name = tag, name = tag, draft = true, prerelease = true,
     body = "zig " .. pin.version .. "'s release tarballs, unchanged, from https://ziglang.org/download/: " ..
       "bin/zig takes them from here, held to the sha256 bin/zig.pin names.\n" }
-  local made = assert(RELEASE:decode_into(assert(GithubApi.object(c.client, "POST", releases, new))))
+  local made = assert(RELEASE:decode_into((assert(GithubApi.object(c.client, "POST", releases, new)))))
   local release = releases .. "/" .. tostring(made.id)
   local ok, why = pcall(function()
     for _, tarball in ipairs(pin.tarballs) do
@@ -132,7 +132,7 @@ function ZigCopy.publish(c: ZigCopy.Context): string
   end)
   if not ok then
     local gone, trouble = GithubApi.request(c.client, "DELETE", release)
-    if gone == nil then error(tostring(why) .. "; the draft is left: " .. trouble, 0) end
+    if gone == nil then error(tostring(why) .. "; the draft may be left: " .. trouble, 0) end
     if gone.status ~= 204 then
       error(tostring(why) .. "; the draft is left: " .. GithubApi.refused("DELETE", release, gone), 0)
     end
