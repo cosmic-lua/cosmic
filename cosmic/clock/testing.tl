@@ -19,11 +19,11 @@
 --- deadline at once. To let time pass, a test calls [`Clock.sleep`].
 ---
 --- While this process has a child it has not reaped, the clock runs as the
---- host's does, since the child lives by that one. It does too while a task
---- waits on a request of [`cosmic.http`], whose limits curl keeps by the
---- host's clock. What holds the whole thread in C waits by the host's clock
---- and does not move the held one: SQLite's lock wait outside a task, and a
---- request outside one.
+--- host's does, since the child lives by that one. What holds the whole
+--- thread in C, as SQLite's lock wait outside a task does, waits by the
+--- host's clock and does not move the held one. A request of [`cosmic.http`]
+--- lives by the held clock: a server in the same process answers in time, and
+--- one in another program that this process did not start may be too late.
 ---
 --- Take the hold before [`Poll.run`], which it raises in. What is made
 --- under a hold and used after it, such as a cache or a pacer, keeps times
@@ -37,7 +37,6 @@
 local Clock = require("cosmic.clock")
 -- Loaded before any hold, so that it takes the host's clock for its own use.
 local Poll = require("cosmic.poll")
-local http = require("internal.cosmic.http")
 local sys = require("cosmic.sys")
 local testing = require("internal.cosmic.testing")
 local Waits = require("internal.cosmic.waits")
@@ -49,14 +48,9 @@ local MS <const> = 1000000
 --- moment after the send returns.
 local SETTLE_MS <const> = 1
 
---- The longest a task waits on curl before it asks again, as
---- [`cosmic.http`] has it.
-local PUMP_MOST_MS <const> = 1000
-
 --- The host's own calls, which a hold puts others in the place of.
 local host_clock <const>, host_sleep <const> = sys.clock_gettime, sys.nanosleep
 local host_poll <const>, host_epoll_wait <const> = sys.poll, sys.epoll_wait
-local host_pump_fds <const>, host_pump <const> = http.pump_fds, http.pump
 
 --- The host's monotonic clock, held or not.
 local function host_ns(): integer
@@ -81,12 +75,6 @@ local class Hold
   --- Internal: the host's reading up to which its time is counted; nil
   --- while nothing lives by the host's clock.
   mut followed_ns?: integer
-  --- Internal: how many tasks wait until curl has something to do.
-  mut pumps: integer
-  --- Internal: the host's reading by which curl's timers wake them all. A
-  --- task cancelled in its wait never says that it ended.
-  mut pumps_until: integer
-
   --- How long the held clock has gone on since the hold began, in nanoseconds.
   function passed(self): integer
     return Clock.monotonic_ns() - self.began_ns
@@ -104,9 +92,9 @@ local class Hold
   end
 end
 
---- Brings `hold` up to the host's clock where something lives by it, a child or curl; whether anything does.
+--- Brings `hold` up to the host's clock where a child lives by it; whether one does.
 local function follow(hold: Hold): boolean
-  local lives = testing.has_child() or (hold.pumps > 0 and host_ns() < hold.pumps_until)
+  local lives = testing.has_child()
   local since = hold.followed_ns
   if not lives and since == nil then return false end
   -- The time to the reading that finds it over counts too: it may have been one long wait.
@@ -155,7 +143,7 @@ function Testing.hold(opts?: Testing.Options): Testing.Hold
   if held.hold ~= nil then error("clock: a test holds the clock already", 2) end
   local now = host_ns()
   local wall = if opts ~= nil and opts.wall_ns ~= nil then opts.wall_ns else Clock.now_ns() end
-  local hold: Hold = { began_ns = now, at_ns = now, wall_ns = wall - now, followed_ns = nil, pumps = 0, pumps_until = 0 }
+  local hold: Hold = { began_ns = now, at_ns = now, wall_ns = wall - now, followed_ns = nil }
   testing.hold_waits(function(clock: integer): (integer) | (nil, string, integer)
     if clock ~= sys.CLOCK_MONOTONIC and clock ~= sys.CLOCK_REALTIME then
       return host_clock(clock)
@@ -184,17 +172,6 @@ function Testing.hold(opts?: Testing.Options): Testing.Hold
     end, function(found: {integer}): boolean
       return #found == 0
     end)
-  end, function(): {integer}, {integer}, integer
-    local fds, events, ms = host_pump_fds()
-    local _ = follow(hold)
-    hold.pumps = hold.pumps + 1
-    hold.pumps_until = math.max(hold.pumps_until, host_ns() + (if ms < 0 then PUMP_MOST_MS else math.min(ms, PUMP_MOST_MS) end + 1) * MS)
-    local _ = follow(hold)
-    return fds, events, ms
-  end, function(): boolean?, string
-    local _ = follow(hold)
-    hold.pumps = math.max(0, hold.pumps - 1)
-    return host_pump()
   end)
   held.hold = hold
   return hold

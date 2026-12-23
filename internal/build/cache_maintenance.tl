@@ -275,7 +275,7 @@ local function maintain_file(path: string, options: maintenance.Options,
   if before.kind ~= "file" then return failed(file, "not a regular database file") end
   file.before_bytes = before.size
   local opened, open_why = Sqlite.open(path, { writable = true, create = false })
-  if opened == nil then return failed(file, tostring(open_why)) end
+  if opened == nil then return failed(file, open_why.message) end
   local database <close> = owned(opened)
   local db = opened
   db:busy_timeout(options.lock_wait_ns or Clock.seconds(10))
@@ -340,7 +340,7 @@ end
 --- A partial traversal never produces a fallback byte digest.
 local function feed_rows(hasher: Hash.Hasher, path: string, guard: Signal.Guard): boolean, string
   local opened, open_why = Sqlite.open(path, { writable = true, create = false })
-  if opened == nil then return false, tostring(open_why) end
+  if opened == nil then return false, open_why.message end
   local database <close> = owned(opened)
   local db = opened
   db:busy_timeout(Clock.seconds(10))
@@ -425,20 +425,20 @@ local function new_keys(db: Sqlite.Handle, restored: Sqlite.Handle?,
   if old_opened == nil then return nil, tostring(old_why) end
   local old <close> = old_opened
   local previous, previous_why = old:read()
-  if previous == nil and previous_why ~= nil then return nil, tostring(previous_why) end
+  if previous == nil then return nil, tostring(previous_why) end
   local fresh = 0
   for row in live:each() do
     if guard:cancelled() ~= 0 then return nil, "cache maintenance interrupted" end
     if row:kind(1) ~= "text" then return nil, "compile key is not text" end
     local key = row:text(1)
-    while previous ~= nil do
+    while previous ~= false do
       if previous:kind(1) ~= "text" then return nil, "restored compile key is not text" end
       local old_key = previous:text(1)
       if old_key >= key then break end
       previous, previous_why = old:read()
-      if previous == nil and previous_why ~= nil then return nil, tostring(previous_why) end
+      if previous == nil then return nil, tostring(previous_why) end
     end
-    if previous == nil or previous:text(1) ~= key then fresh = fresh + 1 end
+    if previous == false or previous:text(1) ~= key then fresh = fresh + 1 end
   end
   if live:failure() ~= nil then return nil, tostring(live:failure()) end
   return fresh, ""

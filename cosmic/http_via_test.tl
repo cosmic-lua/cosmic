@@ -5,7 +5,6 @@ local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
-local raw_http = require("internal.cosmic.http")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -26,7 +25,7 @@ local function test_via_that_is_no_unix_address_raises_naming_it()
   end
 end
 
---- A path that is empty, or holds a NUL that curl's C string would cut
+--- A path that is empty, or holds a NUL that the system would cut
 --- short, is data the request cannot be sent with: `nil, err`, not a raise.
 local function test_an_empty_or_nul_socket_path_is_an_error_not_a_raise()
   local empty, empty_why = Http.get(url, { timeout_ns = Clock.seconds(60), via = Net.unix("") })
@@ -44,12 +43,4 @@ local function test_a_script_is_read_whatever_the_socket()
   })
   assert(got ~= nil, tostring(why))
   assert(got.status == 200 and got.body == "scripted", got.body)
-end
-
---- A transfer curl failed returns a third value naming the failure, so a
---- caller need not read its message: a connect failure is "couldnt_connect"
---- (here, at a loopback port nothing listens at, as `open` takes no options).
-local function test_the_raw_open_names_a_connect_failure()
-  local handle, why, code = raw_http.open("http://127.0.0.1:1/")
-  assert(handle == nil and code == "couldnt_connect", tostring(why) .. " / " .. tostring(code))
 end

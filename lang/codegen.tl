@@ -29,6 +29,9 @@
 --- A `continue` is `goto continue`, and the loop around it ends with `::continue::` on the line of its `end`
 --- (or of its `until`), so that no line of the program moves.
 ---
+--- A loop over an array (`for x in xs do`, or over a call of the global `ipairs`) is a numeric `for` that ends at the
+--- first nil, in a `do` block that holds the array: it calls no iterator for an element.
+---
 --- A `match` is plain Lua: its value is held in a local of a `do` block, and
 --- each arm is an `if` on the type of that value that binds the arm's name.
 ---
@@ -67,6 +70,7 @@ local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
 local SyntaxCodes = require("lang.syntax_codes")
+local Truthy = require("lang.truthy")
 
 local record Codegen
   --- What a refusal is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.GeneratorCode`], whose rows say the
@@ -95,10 +99,10 @@ local record Codegen
   --- Writes `chunk`, a parse of a program that has no errors and is scoped as `scoped`
   --- ([`lang.scopes`]'s `build`), as Lua. `truthy` says of an expression whether it can be neither false nor nil;
   --- an `if` expression whose values all are is `c and a or b`, and any other is a function called on the spot, which
-  --- is right for a value that is false or nil. By default only what the syntax shows is truthy (a literal other
-  --- than `false` and `nil`, a table, a function, an arithmetic or a concatenation). `classes` names the class of each
-  --- table literal that makes a value of one, by the id of its node: [`lang.check`]'s [`Checked.literals`] with the
-  --- name of each class. `enums` gives the values of the enum a type node stands for, by the id of the node, and `v is E`
+  --- is right for a value that is false or nil. By default only what the syntax shows is truthy
+  --- ([`Truthy.never_false`]). `classes` names the class of each table literal that makes a value of one, by the id of
+  --- its node: [`lang.check`]'s [`Checked.literals`] with the name of each class.
+  --- `enums` gives the values of the enum a type node stands for, by the id of the node, and `v is E`
   --- is then a test of membership, `({["a"] = true, ...})[v] == true`, not for the kind (`type(v) ==
   --- "string"`): a string is no member of an enum for being a string, and a program that is told otherwise is wrong.
   --- `wraps` names, by the id of an expression, the arguments after its value of a call of `__fact` that wraps it:
@@ -126,7 +130,7 @@ local record Codegen
   --- `__cosmic_f1` on in a `do` block, the statement checks them, and the targets are assigned the locals. One over several
   --- lines is written as it is. By the id of an [`Ast.Local`] it names the statement that checks the locals, written after it.
   --- `lists` holds the id of each `for x in list do` ([`lang.check`]'s [`Checked.lists`]): a generic `for` that
-  --- loops over the values of an array, which is written as `for _, x in ipairs(list) do`.
+  --- loops over the values of an array, which is written as the numeric `for` that a loop over `ipairs(list)` is.
   --- `receivers` names, by the id of a method call `v:m(...)` of a record's function ([`lang.check`]'s
   --- [`Checked.receivers`]), the Lua that reaches the table of the record (`R`, `M.R`, `require("m")`): the call is written
   --- as `R.m(v, ...)`, since a record's value holds only its fields.
@@ -210,6 +214,12 @@ local record State
   mut lists: {integer: boolean}
   --- The Lua that reaches the table of the record a method call calls a function of, by the id of the call.
   mut receivers: {integer: string}
+  --- What the names of the variables the generator adds around the program's own code begin with, such that none is a name
+  --- of the chunk ([`Scopes.unused_name`]): `__cosmic_`, `__m` for the value of a `match`, and `__v` for the parameter that
+  --- holds the value of an `is`.
+  mut hidden: string
+  mut held_match: string
+  mut held_value: string
 end
 
 local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
@@ -217,8 +227,9 @@ local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 local G: State = {
   tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
   indent = 0, saved = {}, errors = {}, loops = {}, declarations = nil, matches = 0, body = nil,
-  truthy = function(_e: Ast.Exp): boolean return false end, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
+  truthy = Truthy.never_false, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
   checks = {}, returns = {}, fields = {}, spreads = {}, lists = {}, receivers = {},
+  hidden = "", held_match = "", held_value = "",
 }
 
 local base_of <const> = Ast.base
@@ -357,30 +368,6 @@ end
 local RESERVED_FIELDS <const>: mut {string: boolean} = {}
 for _, word in ipairs(Lexer.lua_words) do
   RESERVED_FIELDS[word] = true
-end
-
---- Whether the syntax of `e` shows it is neither false nor nil: a literal that is no `false` or `nil`, a table, a
---- function, an arithmetic or a concatenation (the language has no metamethod to make one give false), or
---- a parenthesized or cast one. A comparison and a `not` give false, and a name or a call can give anything.
-local function syntactically_truthy(e: Ast.Exp): boolean
-  local cur: Ast.Exp = e
-  while true do
-    if (cur.kind == "Paren") then
-      cur = cur.inner
-    elseif (cur.kind == "Cast") then
-      cur = cur.value
-    elseif (cur.kind == "Binary") then
-      local op = cur.op
-      return op ~= "or" and op ~= "and" and op ~= "<" and op ~= ">" and op ~= "<=" and op ~= ">=" and op ~= "~=" and
-        op ~= "=="
-    elseif (cur.kind == "Unary") then
-      return cur.op ~= "not"
-    elseif (cur.kind == "Boolean") then
-      return cur.value
-    else
-      return (cur.kind == "String") or (cur.kind == "Integer") or (cur.kind == "Float") or (cur.kind == "Table") or (cur.kind == "FunctionLit")
-    end
-  end
 end
 
 -- Types -------------------------------------------------------------------------------------------------------------
@@ -876,7 +863,7 @@ local function type_test(declared: Ast.Type, value: Output, y: integer, operand?
       end
       local read = if RESERVED_FIELDS[field] == true then "[\"" .. field .. "\"]" else "." .. field end
       -- The value is read again, as a name or as the parameter that holds it.
-      local again = if operand ~= nil then exp(operand) else text(y, held or "__v") end
+      local again = if operand ~= nil then exp(operand) else text(y, held or G.held_value) end
       if #members == 0 then
         -- A field the record alone has, which a value of another never holds.
         put(out, " and ")
@@ -965,8 +952,8 @@ local function is_test(node: Ast.IsTest, value: Output): Output
   if members == nil and tag ~= nil and (tag[1] or "") ~= "" and not ((value_node.kind == "Name")) then
     -- The test of a tag field reads the value twice: it is held in the parameter of a function called on the spot.
     local held_out = new(line_of(node.value.last + 1))
-    put(held_out, "(function(__v) return ")
-    add_child(held_out, type_test(node.type, text(value.y, "__v"), value.y), "", G.indent)
+    put(held_out, "(function(" .. G.held_value .. ") return ")
+    add_child(held_out, type_test(node.type, text(value.y, G.held_value), value.y), "", G.indent)
     put(held_out, " end)(")
     add_child(held_out, value, "", G.indent)
     put(held_out, ")")
@@ -978,7 +965,7 @@ local function is_test(node: Ast.IsTest, value: Output): Output
   local out = new(line_of(node.value.last + 1))
   local held = not ((value_node.kind == "Name"))
   if held then
-    put(out, "(function(__v) return ")
+    put(out, "(function(" .. G.held_value .. ") return ")
   end
   for i, member in ipairs(members) do
     if i > 1 then
@@ -986,7 +973,7 @@ local function is_test(node: Ast.IsTest, value: Output): Output
     end
     local operand: Output
     if held then
-      operand = text(y, "__v")
+      operand = text(y, G.held_value)
     elseif i == 1 then
       operand = value
     else
@@ -1232,7 +1219,7 @@ local function checked_return(s: Ast.Return, returned: BoundaryChecks.Bound, hoi
   local out = new(line_of(s.first))
   local names: mut {string} = {}
   for position = 1, returned.count do
-    names[position] = "__cosmic_r" .. tostring(position)
+    names[position] = G.hidden .. "r" .. tostring(position)
   end
   local bound = table.concat(names, ", ")
   if hoisted ~= nil then
@@ -1629,17 +1616,18 @@ local function assign_statement(s: Ast.Assign): Output
     local targets: mut {string} = {}
     for position, each in ipairs(s.targets) do
       local n = tostring(position)
-      names[#names + 1] = "__cosmic_f" .. n
+      names[#names + 1] = G.hidden .. "f" .. n
+      local object, key = G.hidden .. "o" .. n, G.hidden .. "k" .. n
       if (each.kind == "Field") then
-        put(out, " local __cosmic_o" .. n .. " =")
+        put(out, " local " .. object .. " =")
         add_child(out, exp(each.object), " ")
-        targets[#targets + 1] = "__cosmic_o" .. n .. "[" .. string.format("%q", each.name) .. "]"
+        targets[#targets + 1] = object .. "[" .. string.format("%q", each.name) .. "]"
       elseif (each.kind == "Index") then
-        put(out, " local __cosmic_o" .. n .. ", __cosmic_k" .. n .. " =")
+        put(out, " local " .. object .. ", " .. key .. " =")
         add_child(out, exp(each.object), " ")
         put(out, ",")
         add_child(out, exp(each.key), " ")
-        targets[#targets + 1] = "__cosmic_o" .. n .. "[__cosmic_k" .. n .. "]"
+        targets[#targets + 1] = object .. "[" .. key .. "]"
       else
         -- A name: nothing to evaluate first.
         targets[#targets + 1] = (flatten(exp(each)):gsub("^%s+", ""))
@@ -1746,7 +1734,68 @@ local function for_num_statement(s: Ast.ForNum): Output
   return out
 end
 
+--- `math.maxinteger`, which an array never reaches: the bound of a loop that ends at the first nil.
+local LAST_INDEX <const> = "9223372036854775807"
+
+--- The array the generic `for` `s` loops over in order, or nil where it loops over something else: the value of a
+--- `for x in list do` the checker marked, or the one argument of a call of the global `ipairs` that binds one or two names.
+local function looped_list(s: Ast.ForIn): Ast.Exp?
+  local only = s.iterators[1]
+  if #s.iterators ~= 1 or only == nil then
+    return nil
+  elseif G.lists[s.id] == true then
+    return only
+  end
+  -- A call the caller wraps in a check stays the call.
+  if only.kind ~= "Call" or #only.args ~= 1 or #s.vars > 2 or G.wraps[only.id] ~= nil then
+    return nil
+  end
+  local callee = only.callee
+  if callee.kind == "Name" and callee.text == "ipairs" and G.scoped.resolved[callee.id] == nil and
+      G.scoped.global_writes["ipairs"] == nil and G.wraps[callee.id] == nil then
+    return only.args[1]
+  end
+  return nil
+end
+
+--- A loop over the array `items` as a numeric `for`, which calls nothing for an element where `ipairs` calls a C function:
+--- `do local __cosmic_list = xs for i = 1, 9223372036854775807 do local x = __cosmic_list[i] if x == nil then break end ... end end`.
+--- It reads what `ipairs` reads, in the same order: an index honors `__index`, and the first nil ends the loop. The array is
+--- evaluated once, before the names of the loop are bound. Only the error of a value that is no table is another.
+local function list_loop(s: Ast.ForIn, items: Ast.Exp): Output
+  local y = line_of(s.first)
+  local body_y = line_of(s.body.first)
+  indent_in(y, body_y)
+  local out = new(y)
+  local held_list = G.hidden .. "list"
+  put(out, "do local " .. held_list .. " =")
+  add_child(out, exp(items), " ")
+  -- The grammar of a `for` has a name.
+  local head = assert(s.vars[1], "a for statement without a name")
+  -- A list loop binds the value alone; `ipairs` gives the index first, and the value to a second name.
+  local index, value = head.name, s.vars[2]
+  if G.lists[s.id] == true then
+    index, value = G.hidden .. "i", head
+  end
+  put(out, " for " .. index .. " = 1, " .. LAST_INDEX .. " do")
+  local read = held_list .. "[" .. index .. "]"
+  if value ~= nil then
+    put(out, " local " .. value.name .. " = " .. read)
+    read = value.name
+  end
+  put(out, " if " .. read .. " == nil then break end")
+  local body, labelled = loop_body(s.body)
+  add_child(out, body, " ")
+  indent_out(y, body_y)
+  add_child(out, close_text("end end", line_of(s.last), labelled), " ", G.indent)
+  return out
+end
+
 local function for_in_statement(s: Ast.ForIn): Output
+  local items = looped_list(s)
+  if items ~= nil then
+    return list_loop(s, items)
+  end
   local y = line_of(s.first)
   local body_y = line_of(s.body.first)
   indent_in(y, body_y)
@@ -1760,25 +1809,9 @@ local function for_in_statement(s: Ast.ForIn): Output
   local head = s.vars[1]
   local iterator = s.iterators[1]
   assert(head ~= nil and iterator ~= nil, "a for statement without a name or an iterator")
-  local shown: mut {Output} = names
-  if G.lists[s.id] == true then
-    -- The values of an array: the checker found one name and an array, and `ipairs` gives the index first.
-    shown = { text(line_of(head.first), "_") }
-    for _, name in ipairs(names) do
-      shown[#shown + 1] = name
-    end
-  end
-  add_child(out, list(line_of(head.first), shown), " ")
+  add_child(out, list(line_of(head.first), names), " ")
   put(out, " in")
-  if G.lists[s.id] == true then
-    local call = new(line_of(iterator.first))
-    put(call, "ipairs(")
-    add_child(call, exp(iterator))
-    put(call, ")")
-    add_child(out, call, " ")
-  else
-    add_child(out, exps(s.iterators, line_of(iterator.first)), " ")
-  end
+  add_child(out, exps(s.iterators, line_of(iterator.first)), " ")
   put(out, " do")
   local body, labelled = loop_body(s.body)
   add_child(out, body, " ")
@@ -1806,7 +1839,7 @@ local function match_statement(s: Ast.Match): Output
   G.matches = G.matches + 1
   local y = line_of(s.first)
   local out = new(y)
-  local held = "__m" .. tostring(G.matches)
+  local held = G.held_match .. tostring(G.matches)
   put(out, "do local " .. held .. " =")
   add_child(out, exp(s.scrutinee), " ")
   local pieces: mut {Output} = {}
@@ -2034,8 +2067,10 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
   G.fields = fields or {}
   G.spreads = spreads or {}
   G.lists = lists or {}
+  G.hidden = Scopes.unused_name(scoped, "__cosmic_")
+  G.held_match, G.held_value = Scopes.unused_name(scoped, "__m"), Scopes.unused_name(scoped, "__v")
   G.served = served == true
-  G.truthy = truthy or syntactically_truthy
+  G.truthy = truthy or Truthy.never_false
   G.classes = classes or {}
   G.enums, G.wraps, G.kinds = enums or {}, wraps or {}, kinds or {}
   G.guarded = nil

@@ -1319,6 +1319,13 @@ local function test_a_body_whose_source_times_out_keeps_the_kind_in_the_writer()
   assert(tostring(why) == "zip: add_file: timed out", tostring(why))
 end
 
+local function test_a_file_that_is_no_zip_is_named(tmp: string)
+  local path = tmp .. "/text.zip"
+  assert(Fs.write(path, "not a zip file at all"))
+  local none, why = Zip.open(path)
+  assert(none == nil and is_failure(why, "other", 0, path), said(why))
+end
+
 local function test_a_failed_read_of_the_file_keeps_its_errno_and_path(tmp: string)
   local sys = require("cosmic.sys")
   -- A directory opens for reading, and every read of it fails.

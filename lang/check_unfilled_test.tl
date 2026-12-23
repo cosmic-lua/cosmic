@@ -159,6 +159,25 @@ local function test_a_loop_is_refused_alike_with_and_without_a_fact_before_it()
   end
 end
 
+--- A test of a field that may be `false` is refused in a loop as it is outside one: the first pass finds the table as the code
+--- outside a loop does, and the passes after it find a `false` stored.
+local function test_a_condition_on_a_stored_false_is_refused_alike_in_a_loop()
+  local bodies = {
+    { "if not a.x then a.x = false end", "" },
+    { "if not a.x then a.x = false end if a.x then print(1) end", "condition_type" },
+    { "a.y = true if not a.x then a.x = false end", "condition_type" },
+    { "a.x = false if not a.x then a.x = false end", "condition_type" },
+  }
+  for _, case in ipairs(bodies) do
+    local body, codes = case[1]!, case[2]!
+    for _, fact in ipairs({ "", "local n = tonumber(\"1\")\nif n == nil then return end\nprint(n)\n" }) do
+      refused(fact .. "local a = {}\n" .. body .. "\n", codes)
+      refused(fact .. "local a = {}\nfor _ = 1, 2 do\n" .. body .. "\nend\n", codes)
+      refused(fact .. "for _ = 1, 2 do\nlocal a = {}\n" .. body .. "\nend\n", codes)
+    end
+  end
+end
+
 --- A function made in a loop may make the first store, before one in the loop itself: the facts the loop settles on and the
 --- type the table gets go by the same store.
 local function test_a_first_store_by_a_function_in_a_loop_gives_the_type()

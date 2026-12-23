@@ -57,6 +57,7 @@
 local Boundaries = require("lang.boundaries")
 local Check = require("lang.check")
 local Lexer = require("lang.lexer")
+local Scopes = require("lang.scopes")
 
 local record BoundaryChecks
   --- The check of a `return`: how many of its values are bound to locals (`__cosmic_r1` on) and the statement that checks
@@ -77,12 +78,14 @@ local record BoundaryChecks
   statement: function(rows: {Check.Boundary}, file: string, line: integer, tag: string): string?
 
   --- The check of the `return` whose checked values are `rows` (all the rows of one `return`, by `param`), on the line
-  --- `line` of the file `file`; nil where no value is checked.
-  returned: function(rows: {Check.Boundary}, file: string, line: integer): Bound?
+  --- `line` of the file `file`; nil where no value is checked. `hidden` begins the names of the locals that hold the values
+  --- (`<hidden>r1` on).
+  returned: function(rows: {Check.Boundary}, file: string, line: integer, hidden: string): Bound?
 
   --- The statement that checks the fields of the assignment whose checked fields are `rows` (all the rows of one
-  --- assignment, by `param`), on the line `line` of the file `file`; nil where no field is checked.
-  written: function(rows: {Check.Boundary}, file: string, line: integer): string?
+  --- assignment, by `param`), on the line `line` of the file `file`; nil where no field is checked. `hidden` begins the
+  --- names of the locals that hold the values (`<hidden>f1` on).
+  written: function(rows: {Check.Boundary}, file: string, line: integer, hidden: string): string?
 
   --- The checks of a module: the `checks`, `returns` and `fields` of [`lang.codegen`]'s `generate`.
   record Checks
@@ -95,8 +98,9 @@ local record BoundaryChecks
     fields: {integer: string}
   end
 
-  --- The checks of `boundaries`, the boundaries of a module named `file`.
-  of: function(boundaries: {Check.Boundary}, file: string): Checks
+  --- The checks of `boundaries`, the boundaries of a module named `file` whose names are `scoped`. A local the checks read
+  --- is named as [`lang.codegen`] names it: `__cosmic_r1`, or a longer name where the module uses one that begins so.
+  of: function(boundaries: {Check.Boundary}, file: string, scoped: Scopes.Scoped): Checks
 end
 
 local quoted = Lexer.lua_string
@@ -215,12 +219,7 @@ function BoundaryChecks.statement(rows: {Check.Boundary}, file: string, line: in
   return "if __cosmic_tc and " .. joined .. " then __cosmic_tc(2, " .. quoted(table.concat(spec, ";")) .. ", " .. table.concat(names, ", ") .. ") end"
 end
 
---- The name of the local a checked `return` binds its value at `position` to.
-local function bound(position: integer): string
-  return "__cosmic_r" .. tostring(position)
-end
-
-function BoundaryChecks.returned(rows: {Check.Boundary}, file: string, line: integer): BoundaryChecks.Bound?
+function BoundaryChecks.returned(rows: {Check.Boundary}, file: string, line: integer, hidden: string): BoundaryChecks.Bound?
   local first = rows[1]
   if first == nil then
     return nil
@@ -232,7 +231,7 @@ function BoundaryChecks.returned(rows: {Check.Boundary}, file: string, line: int
     local kinds = Boundaries.kinds(row.type)
     if kinds ~= nil then
       declared[row.param] = Boundaries.spec(kinds)
-      tests[#tests + 1] = BoundaryChecks.mismatch(bound(row.param), kinds.list, kinds.integers)
+      tests[#tests + 1] = BoundaryChecks.mismatch(hidden .. "r" .. tostring(row.param), kinds.list, kinds.integers)
       count = math.max(count, row.param)
     end
   end
@@ -243,7 +242,7 @@ function BoundaryChecks.returned(rows: {Check.Boundary}, file: string, line: int
   local names: mut {string} = {}
   for position = 1, count do
     spec[#spec + 1] = declared[position] or "-"
-    names[position] = bound(position)
+    names[position] = hidden .. "r" .. tostring(position)
   end
   local joined = table.concat(tests, " or ")
   if #tests > 1 then
@@ -253,12 +252,12 @@ function BoundaryChecks.returned(rows: {Check.Boundary}, file: string, line: int
       quoted(table.concat(spec, ";")) .. ", " .. table.concat(names, ", ") .. ") end" }
 end
 
-function BoundaryChecks.written(rows: {Check.Boundary}, file: string, line: integer): string?
+function BoundaryChecks.written(rows: {Check.Boundary}, file: string, line: integer, hidden: string): string?
   local statements: mut {string} = {}
   for _, row in ipairs(rows) do
     local kinds = Boundaries.kinds(row.type)
     if kinds ~= nil then
-      local name = "__cosmic_f" .. tostring(row.param)
+      local name = hidden .. "f" .. tostring(row.param)
       local spec = "f;" .. field(file) .. ":" .. tostring(line) .. ";" .. field(row.name) .. ";" .. Boundaries.spec(kinds)
       statements[#statements + 1] = "if __cosmic_tc and " .. BoundaryChecks.mismatch(name, kinds.list, kinds.integers) ..
         " then __cosmic_tc(2, " .. quoted(spec) .. ", " .. name .. ") end"
@@ -270,7 +269,8 @@ function BoundaryChecks.written(rows: {Check.Boundary}, file: string, line: inte
   return table.concat(statements, " ")
 end
 
-function BoundaryChecks.of(boundaries: {Check.Boundary}, file: string): BoundaryChecks.Checks
+function BoundaryChecks.of(boundaries: {Check.Boundary}, file: string, scoped: Scopes.Scoped): BoundaryChecks.Checks
+  local hidden = Scopes.unused_name(scoped, "__cosmic_")
   -- The rows of one function or `return` are together: the list is in the order of `at`, then of the node, then of the
   -- position.
   local groups: mut {mut {Check.Boundary}} = {}
@@ -293,12 +293,12 @@ function BoundaryChecks.of(boundaries: {Check.Boundary}, file: string): Boundary
     if first ~= nil then
       local line = first.y
       if first.role == "field" then
-        local written = BoundaryChecks.written(group, file, line)
+        local written = BoundaryChecks.written(group, file, line, hidden)
         if written ~= nil then
           fields[first.id] = written
         end
       elseif first.role == "return" then
-        local written = BoundaryChecks.returned(group, file, line)
+        local written = BoundaryChecks.returned(group, file, line, hidden)
         if written ~= nil then
           returns[first.id] = written
         end

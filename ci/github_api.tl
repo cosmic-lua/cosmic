@@ -342,16 +342,6 @@ function GithubApi.pages(client: GithubApi.Client, path: string, seconds?: integ
   return nil, "GET " .. path .. ": more than " .. limit .. " pages"
 end
 
---- Deletes `path` (relative to the API): true, or false and why, naming
---- the request, the status and GitHub's message where it is not 2xx. A
---- request that takes longer than `seconds` (a minute where nil) fails.
-function GithubApi.delete(client: GithubApi.Client, path: string, seconds?: integer): boolean, string
-  local reply, why = client.send(request_for(client, "DELETE", path, seconds))
-  if reply == nil then return false, "DELETE " .. path .. ": " .. why end
-  if not succeeded(reply) then return false, GithubApi.refused("DELETE", path, reply) end
-  return true, ""
-end
-
 --- One request of `method` to `path`, its body `value` as JSON where it
 --- is not nil: the response whatever its status, so a caller can read a
 --- refusal, or nil and why none came. A request that takes longer than

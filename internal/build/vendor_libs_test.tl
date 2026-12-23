@@ -218,8 +218,8 @@ local function test_the_key_moves_with_the_libraries_inputs_only(tmp: string)
   moves("AWS-LC's file lists")
   assert(Fs.write(root .. "/patch/zig-lib/std/x.zig.patch", "patch 2"))
   moves("a zig library patch")
-  local missing, why = VendorLibs.key(root, (manifest:gsub("curl\t[^\n]*\n", "")))
-  assert(missing == nil and why == "the manifest names no patched curl", why)
+  local missing, why = VendorLibs.key(root, (manifest:gsub("cares\t[^\n]*\n", "")))
+  assert(missing == nil and why == "the manifest names no patched cares", why)
 end
 
 --- A pin is a key line and a line per bundle; any other line is refused.

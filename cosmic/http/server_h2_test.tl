@@ -507,6 +507,34 @@ local function test_a_client_waiting_for_100_continue_is_told_to_send_once_the_b
   assert(#said == 0, table.concat(said, "\n"))
 end
 
+--- A body that stops coming, past one read's timeout_ns or the whole body's body_ns, gets 408 in place of the
+--- handler's reply, as over HTTP/1.1, and the handler's read fails as a timeout.
+local function test_a_body_that_stalls_gets_408()
+  local _time <close> = HeldClock.hold()
+  for _, bound in ipairs({ "body_ns", "timeout_ns" }) do
+    local why: Failure? = nil
+    local said = assert(Server.serving({
+      body_ns = if bound == "body_ns" then Clock.ms(200) else nil end,
+      timeout_ns = if bound == "timeout_ns" then Clock.ms(200) else nil end,
+      handle = function(req: Server.Request): Server.Reply
+        local _, trouble = Stream.read_all(req.body)
+        why = trouble
+        return { status = 200 }
+      end,
+    }, function(address: Net.Address)
+      local r = raw(address)
+      send(r, H2.HEADERS, H2.END_HEADERS, 1, request_block(r, "/"))
+      send(r, H2.DATA, 0, 1, "part")
+      local head = assert(until_frame(r, H2.HEADERS, 1), bound)
+      local status = assert(Hpack.decoder():decode(head.payload))[1]!
+      assert(status.name == ":status" and status.value == "408", bound .. ": " .. status.value)
+      local _, _ = r.conn:close()
+    end))
+    assert(#said == 0, table.concat(said, "\n"))
+    assert(assert(why, bound).kind == "timeout", bound .. ": " .. tostring(why))
+  end
+end
+
 local function test_an_idle_connection_gets_goaway_after_idle_ns()
   local said = assert(Server.serving({ idle_ns = Clock.ms(100), handle = function(_: Server.Request): Server.Reply
     return { status = 200 }

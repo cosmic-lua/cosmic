@@ -62,8 +62,7 @@ function alias_members.references(declared: alias_members.Declared): {string}
     declared.signature:match("^[%a ]*interface [%w_]+ is ([%w_%.,%s]+)$")
   if bases ~= nil then
     for base in bases:gmatch("[%w_%.]+") do
-      -- `interface One is Base end`, with no member of its own.
-      if base ~= "end" then out[#out + 1] = base end
+      out[#out + 1] = base
     end
   end
   return out
@@ -298,7 +297,7 @@ function alias_members.handed<T is alias_members.Declared>(source: alias_members
 end
 
 --- The members named `name` of the types `owners` stand for, or of their
---- bases, each as the owner's own member (`Handle.close` of
+--- bases, each as the owner's own member ([`Handle.close`] of
 --- [`cosmic.sqlite`] for the `close` of the record its `Handle`
 --- aliases). Where several types hand an owner that name, the first of
 --- them does: each base in the order written, with its own bases before

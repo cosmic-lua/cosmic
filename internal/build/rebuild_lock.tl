@@ -178,7 +178,7 @@ local function take_sqlite(lock: Lock, path: string,
                            wait_ns: integer): rebuild_lock.Taken?, string
   local db, db_trouble = Sqlite.open(path, { writable = true })
   if db == nil then
-    return nil, path .. ": " .. tostring(db_trouble)
+    return nil, tostring(db_trouble)
   end
   lock.db = db
   db:busy_timeout(wait_ns)
@@ -189,16 +189,27 @@ local function take_sqlite(lock: Lock, path: string,
   return nil, path .. ": " .. why.message
 end
 
+--- Why there is no lock to have: another run held it past the wait, or its directory is gone.
+local enum Missed
+  "busy"
+  "gone"
+end
+
+--- What [`acquire`] answers.
+local type Asked = Lock | Missed
+
 --- Takes both halves of the lock on the file `path`, making it where it
---- is missing, waiting up to `wait_ns` in all. The lock, or nil and ""
---- where another run held it past the wait, or nil and why where it
---- could not be asked for at all. A half taken is let go again whenever
---- the other is not.
-local function acquire(path: string, wait_ns: integer): Lock?, string
+--- is missing, waiting up to `wait_ns` in all. The lock, or which of
+--- [`Missed`] it met, or nil and why where it could not be asked for at
+--- all. A half taken is let go again whenever the other is not. The
+--- directory may be gone once a wait ends, since a build directory is set
+--- aside under its lock ([`internal.build.cache_places`]).
+local function acquire(path: string, wait_ns: integer): Asked?, string
   local started_ns = Clock.monotonic_ns()
   -- For writing, which an exclusive flock over NFS or SMB needs.
-  local fd, open_trouble = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x1a4)
+  local fd, open_trouble, open_errno = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x1a4)
   if fd == nil then
+    if open_errno == sys.ENOENT then return "gone", "" end
     return nil, path .. ": " .. open_trouble
   end
   local taking <close>: Lock = { fd = fd, db = nil }
@@ -206,11 +217,18 @@ local function acquire(path: string, wait_ns: integer): Lock?, string
   if not flocked then
     local name = sys.errno_name(errno)
     if name == "ETIMEDOUT" then
-      return nil, ""
+      return "busy", ""
     elseif name == "EINTR" then
       return nil, "interrupted while waiting for " .. path
     end
     return nil, path .. ": " .. flock_trouble
+  end
+  -- From here on the file stays at `path`: only a holder of this lock moves it. Over NFS, this may still be told of a
+  -- file another host has just moved.
+  local own, _ = sys.fstat(fd)
+  local st, _ = sys.stat(path)
+  if own == nil or st == nil or own.dev ~= st.dev or own.ino ~= st.ino then
+    return "gone", ""
   end
   local kind, kind_trouble = sys.flock_kind(fd)
   if kind == nil then
@@ -222,7 +240,7 @@ local function acquire(path: string, wait_ns: integer): Lock?, string
     if taken == nil then
       return nil, trouble
     elseif taken == "busy" then
-      return nil, ""
+      return "busy", ""
     end
   end
   local holding: Lock = { fd = taking.fd, db = taking.db }
@@ -239,7 +257,8 @@ end
 --- asked for at all (its file cannot be opened for writing, a
 --- [`Signal.guard`] caught a signal during the wait, this process holds
 --- another checkout's). A half taken is let go again whenever the
---- other is not.
+--- other is not. A build directory that is gone, before the wait or at its end,
+--- is made again ([`internal.build.paths`]' `prepare`), and its lock is asked for with what is left of the wait.
 function rebuild_lock.take(root: string, wait_ns: integer,
                            role?: rebuild_lock.Role): rebuild_lock.Taken?, string
   if wait_ns < 0 or wait_ns > Poll.MOST_NS then
@@ -257,11 +276,19 @@ function rebuild_lock.take(root: string, wait_ns: integer,
     return nil, "this process holds " .. tostring(held_path) ..
       " and cannot take another checkout's too"
   end
-  local holding, trouble = acquire(path, wait_ns)
-  if holding == nil then
-    if trouble == "" then return "busy", "" end
-    return nil, trouble
+  local started_ns = Clock.monotonic_ns()
+  local got, trouble = acquire(path, wait_ns)
+  local tries = 1
+  while got == "gone" and tries < 3 do
+    local made, made_trouble = build_paths.prepare(root)
+    if made == nil then return nil, made_trouble end
+    got, trouble = acquire(path, math.max(0, wait_ns - (Clock.monotonic_ns() - started_ns)))
+    tries = tries + 1
   end
+  if got == nil then return nil, trouble end
+  if got == "busy" then return "busy", "" end
+  if got == "gone" then return nil, path .. ": its directory is gone" end
+  local holding: Lock = got
   held.lock, held.path = holding, path
   -- Written aside and moved into place, so a waiting run reads a whole
   -- one or the one before.
@@ -282,7 +309,12 @@ end
 --- for. It names no holder, and leaves this process's own hold of
 --- another directory as it is.
 function rebuild_lock.claim(directory: string): rebuild_lock.Claim?, string
-  return acquire(build_paths.under(directory).lock, 0)
+  local path = build_paths.under(directory).lock
+  local got, trouble = acquire(path, 0)
+  if got == nil then return nil, trouble end
+  if got == "busy" then return nil, "" end
+  if got == "gone" then return nil, path .. ": its directory is gone" end
+  return got, ""
 end
 
 --- Whether another run holds the rebuild lock of the build directory
@@ -294,7 +326,7 @@ function rebuild_lock.held_elsewhere(directory: string): boolean?, string
   if held.lock ~= nil and held.path == path then
     return false, ""
   end
-  local lock, trouble = acquire(path, 0)
+  local lock, trouble = rebuild_lock.claim(directory)
   if lock == nil then
     if trouble == "" then return true, "" end
     return nil, trouble

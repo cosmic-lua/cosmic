@@ -114,7 +114,7 @@ local function test_a_file_with_other_columns_fails_naming_them(tmp: string)
   ]]))
   assert(old:close())
   local db, why = Sqlite.open(path, { writable = true, schema = Notes })
-  assert(db == nil and why.code == nil)
+  assert(db == nil and why.code == nil and why.path == path)
   assert(has(why, "table notes is (id INTEGER PRIMARY KEY 1, body TEXT) where the schema declares " ..
       "(id INTEGER PRIMARY KEY 1, body TEXT NOT NULL, made INTEGER)"))
   -- tags matches, and a table the schema does not name is not checked.

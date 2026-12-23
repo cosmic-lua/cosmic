@@ -1,9 +1,0 @@
-file: lib/curlx/strerr.c
-note: A transport failure's message ("Recv failure: %s", "Send failure: %s" and the rest in cf-socket.c and vtls/openssl.c) carries curlx_strerror's words for its errno. Upstream they are libc's strerror_r's: musl's on Linux, libSystem's on macOS, which differ ("Host is unreachable" and "No route to host" for EHOSTUNREACH). They come from core/errnos.c instead, as every other failure's in the core does, so a message is the same on both. A number the table does not hold says "No error information", as musl's strerror does; upstream's "Unknown error N" named the number, which curl keeps in its os_errno.
---- find
-#if defined(HAVE_STRERROR_R) && defined(HAVE_POSIX_STRERROR_R)
---- replace
-#if 1 /* cosmic: errno words from core/errnos.c, the same on every OS */
-  SNPRINTF(buf, buflen, "%s", cosmic_errno_describe(err, NULL));
-#elif defined(HAVE_STRERROR_R) && defined(HAVE_POSIX_STRERROR_R)
---- end

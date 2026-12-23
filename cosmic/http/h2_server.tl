@@ -58,8 +58,9 @@ local record h2_server
   interface Body is Stream.Reader
     --- How the body stands.
     mut state: wire.BodyState
-    --- Why it failed, "" until it did.
-    mut failure: string
+    --- Nil until it fails; then why, which each read returns until the
+    --- body is closed.
+    mut failure?: Failure
     --- Holds the body to `bytes`: false, the body now "over", where its
     --- content-length or what came already is past them.
     limit: function(Body, bytes: integer): boolean
@@ -381,7 +382,7 @@ local function gone(c: Link, x: Exchange)
   x.reset = true
   local body = x.body
   if body ~= nil and body.state == "open" then
-    body.state, body.failure = "failed", "h2: the stream was reset"
+    body.state, body.failure = "failed", Failure.new("h2: the stream was reset")
   end
   release(c, x)
 end
@@ -423,8 +424,8 @@ local function remote_end(c: Link, x: Exchange)
     local body = x.body
     if body ~= nil and body.state == "open" then
       body.state = "bad"
-      body.failure = "http: the body is " .. String.counted(x.received, "byte") .. ", not its content-length, " ..
-        tostring(length)
+      body.failure = Failure.coded("http: the body is " .. String.counted(x.received, "byte") ..
+          ", not its content-length, " .. tostring(length), 400)
     end
     reset(c, x, H2.PROTOCOL_ERROR)
     return
@@ -432,6 +433,11 @@ local function remote_end(c: Link, x: Exchange)
   x.remote_ended = true
   x.notifier:notify_all()
   if x.done then release(c, x) end
+end
+
+--- Why a body past its limit of `bytes` fails.
+local function past(bytes: integer): Failure
+  return Failure.coded("http: the body is past " .. String.counted(bytes, "byte"), 413)
 end
 
 local class RequestBody is h2_server.Body
@@ -442,7 +448,7 @@ local class RequestBody is h2_server.Body
   skip?: function(RequestBody, n: integer): (true) | (nil, Failure)
 
   function fail(self, state: wire.BodyState, why: Failure): (nil, Failure)
-    self.state, self.failure = state, tostring(why)
+    self.state, self.failure = state, why
     return nil, why
   end
 
@@ -453,9 +459,8 @@ local class RequestBody is h2_server.Body
     if self.closed then return nil, Failure.new("http: the request body is closed") end
     local state = self.state
     if state == "done" then return false end
-    if state == "over" then return nil, Failure.coded(self.failure, 413) end
-    if state == "bad" then return nil, Failure.coded(self.failure, 400) end
-    if state == "failed" then return nil, Failure.of_words(self.failure) end
+    local failure = self.failure
+    if failure ~= nil then return nil, failure end
     local c, x = self.c, self.x
     local o = c.o
     if self.deadline == nil then
@@ -518,7 +523,7 @@ local class RequestBody is h2_server.Body
     local size = math.max(x.content_length or 0, x.received)
     if size > bytes and self.state == "open" then
       self.state = "over"
-      self.failure = "http: the body is past " .. String.counted(bytes, "byte")
+      self.failure = past(bytes)
       return false
     end
     return true
@@ -977,7 +982,7 @@ local function open_stream(c: Link, id: integer, fields: {Hpack.Field}?, why: Fa
     reset = false, done = false, want = 0, turn = false, short = false,
     short_at = 0, short_ns = 0, fresh = 0, released = false, body = nil,
   }
-  local body: RequestBody = { c = c, x = x, state = if ends then "done" else "open" end, failure = "",
+  local body: RequestBody = { c = c, x = x, state = if ends then "done" else "open" end, failure = nil,
     deadline = nil, closed = false, skip = nil }
   x.body = body
   c.streams[id] = x
@@ -1118,7 +1123,7 @@ local function on_data(c: Link, f: H2.Frame): Fault?
     give_back_connection(c, #data)
     if body.state == "open" then
       body.state = "bad"
-      body.failure = ("http: the body is longer than its content-length, %d"):format(declared)
+      body.failure = Failure.coded(("http: the body is longer than its content-length, %d"):format(declared), 400)
     end
     reset(c, x, H2.PROTOCOL_ERROR)
     return nil
@@ -1129,7 +1134,7 @@ local function on_data(c: Link, f: H2.Frame): Fault?
     give_back_connection(c, #data)
     if body.state == "open" then
       body.state = "over"
-      body.failure = "http: the body is past " .. String.counted(limit, "byte")
+      body.failure = past(limit)
     end
   elseif #data > 0 and body.state == "open" and not x.discard then
     x.last = x.last + 1

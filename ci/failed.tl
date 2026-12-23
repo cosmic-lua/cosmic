@@ -11,6 +11,7 @@
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
+local MainBranch = require("ci.main_branch")
 local PrereleaseSweep = require("ci.prerelease_sweep")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
@@ -62,9 +63,6 @@ local KEPT <const> = 10
 --- What is true of each job of [`Said`]'s `silent` that has ended.
 local SILENT <const> = "cancelled, out of time, or failed with no line that says why"
 local KEEPS <const> = "GitHub keeps 10 lines of a step, so "
-
---- The events whose runs of main run every leg (ci/jobs.tl).
-local FULL_EVENTS <const>: {string:boolean} = { schedule = true, workflow_dispatch = true }
 
 --- Lines any failed command of the kind ends with, which say nothing of its cause.
 local GENERAL <const>: {string} = {
@@ -123,7 +121,7 @@ end
 local function main_run(client: GithubApi.Client, repository: string, run: RunItem): RunItem?
   local newest: RunItem? = nil
   local newest_at = 0
-  for event in pairs(FULL_EVENTS) do
+  for _, event in ipairs(MainBranch.FULL_EVENTS) do
     local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/workflows/ci.yml/runs?branch=main" ..
         "&event=" .. event .. "&status=completed&per_page=50"))
     for _, each in ipairs(assert(RUNS:decode_into(text)).workflow_runs) do

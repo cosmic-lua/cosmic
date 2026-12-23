@@ -24,6 +24,11 @@ local record compress
     -- Failure as `update` gives, or if a decoder's compressed stream ended
     -- early.
     finish: function(Stream): (string) | (nil, Failure)
+    -- Deflater only, raising on any other: the output held back, ending at
+    -- a byte's edge with an empty stored block (00 00 ff ff), so that all
+    -- the input so far can be decoded. The stream goes on. nil and a
+    -- Failure as `update` gives.
+    flush: function(Stream): (string) | (nil, Failure)
     -- Decoder only: whether the end of the compressed data was seen.
     done: function(Stream): boolean
     -- Decoder only: whether the last call stopped at its output limit,

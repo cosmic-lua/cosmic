@@ -3117,7 +3117,7 @@ function Declarations.presence_field(store: Store, judge: Relation.Judge, record
     return t ~= nil and (t.tag == "named") and t.decl.kind == "enum"
   end
   for _, f in ipairs(fields) do
-    local everywhere = enum_typed(f.type)
+    local everywhere = f.name ~= "" and enum_typed(f.type)
     for _, of_m in ipairs(fields_of_others) do
       local g = field_named(of_m, f.name)
       everywhere = everywhere and g ~= nil and enum_typed(g.type)
@@ -3128,7 +3128,8 @@ function Declarations.presence_field(store: Store, judge: Relation.Judge, record
   end
   for _, f in ipairs(fields) do
     local t = f.type
-    if f.mut ~= true and f.omittable ~= true and not nilable(t) and t.tag ~= "any" and t.tag ~= "var" and
+    -- A field of the empty name tells no record: the `tags` of [`Check.Checked`] name the one table a value may be by it.
+    if f.name ~= "" and f.mut ~= true and f.omittable ~= true and not nilable(t) and t.tag ~= "any" and t.tag ~= "var" and
         t.tag ~= "invalid" then
       local alone = true
       for _, held in ipairs(others) do
@@ -3210,6 +3211,10 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
   local blamed = ""
   local shared = false
   for _, candidate in ipairs(first_fields) do
+    -- The name is no tag ([`Declarations.presence_field`]).
+    if candidate.name == "" then
+      continue
+    end
     local values: mut {string: Named} = {}
     local good = true
     local why = ""

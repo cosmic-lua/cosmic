@@ -1909,7 +1909,7 @@ end
 local function with_and_without_checks(source: string): string, string
   local checked = Programs.run(source)
   assert(Programs.codes(checked) == "", Programs.codes(checked))
-  local checks = BoundaryChecks.of(checked.result.boundaries, "t.tl").functions
+  local checks = BoundaryChecks.of(checked.result.boundaries, "t.tl", checked.scoped).functions
   local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, checks)
   assert(#with.errors == 0)
   return with.text, Programs.lua(checked)
@@ -1989,13 +1989,50 @@ local function test_a_return_that_is_a_tail_call_stays_one()
   assert(with:find("return g(n)\nend", 1, true) ~= nil, with)
 end
 
+-- Names the generator adds ---------------------------------------------------------------------------------------------
+
+--- A program may name its variables as the generator names the ones it adds: each reads and writes its own.
+local function test_a_variable_named_as_one_a_match_or_a_test_adds_is_the_programs_own()
+  local a, b, c = run(program(
+    "local function f(v: string | integer): string",
+    "  local __m1 = \"mine\"",
+    "  match v do",
+    "  | string s then",
+    "    match #s do",
+    "    | integer __m2 then __m1 = __m1 .. __m2",
+    "    end",
+    "  | integer n then __m1 = __m1 .. \" \" .. n",
+    "  end",
+    "  return __m1",
+    "end",
+    "return f(\"abc\"), f(7)"))
+  assert(a == "mine3" and b == "mine 7" and c == nil, tostring(a) .. ", " .. tostring(b))
+  local d, e = run_classes(program(
+    "local class __v",
+    "  n: integer",
+    "end",
+    "local class Other",
+    "  s: string",
+    "end",
+    "local type Either = Other | __v",
+    "local function pick(of: integer): __v | Other | integer",
+    "  if of == 1 then",
+    "    local one: __v = { n = 1 }",
+    "    return one",
+    "  end",
+    "  return 2",
+    "end",
+    "return pick(1) is Either, pick(2) is Either"))
+  assert(d == true and e == false, tostring(d) .. ", " .. tostring(e))
+end
+
 -- Checks of the return values ------------------------------------------------------------------------------------------
 
 --- The Lua of `source` with the checks of both parameters and return values, and the Lua without any.
 local function with_return_checks(source: string): string, string
   local checked = Programs.run(source)
   assert(Programs.codes(checked) == "", Programs.codes(checked))
-  local made = BoundaryChecks.of(checked.result.boundaries, "t.tl")
+  local made = BoundaryChecks.of(checked.result.boundaries, "t.tl", checked.scoped)
   local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, made.functions, nil, nil, nil,
     made.returns, made.fields)
   assert(#with.errors == 0)
@@ -2143,6 +2180,39 @@ local function test_a_checked_field_write_binds_its_values_checks_them_and_assig
   local said = tostring(chunk(type, math.type, table, tostring))
   -- The hook of the parameters is given the first parameter, `r`, and that of the field the value.
   assert(said:find("^s 2 p;t%.tl:5;f;r=table;v=integer;w=string;x=integer table: [^ ]+ f;t%.tl:6;R%.n;integer 1%.5$") ~= nil, said)
+end
+
+--- The locals of a checked `return` and a checked assignment hide no variable of the program, whatever it is named: the
+--- values, the targets and the hook's arguments are what they are with other names.
+local function test_a_variable_named_as_a_local_of_a_check_is_the_programs_own()
+  local source = table.concat({
+    "local record R",
+    "  mut n: integer",
+    "end",
+    "local function rest(n: integer): integer return n end",
+    "local function f(r: R, __cosmic_r1: integer, up: boolean): integer, integer",
+    "  local __cosmic_f2 = 0",
+    "  local __cosmic_o1 = 5",
+    "  r.n, __cosmic_f2 = __cosmic_o1, 6",
+    "  return if up then __cosmic_r1 else __cosmic_f2 end, rest(__cosmic_r1)",
+    "end",
+    "local function g(__cosmic_r1: integer): integer",
+    "  return if __cosmic_r1 > 0 then __cosmic_r1 else 0 end",
+    "end",
+    "local _ = f",
+    "local _ = g",
+    "",
+  }, "\n")
+  local with, without = with_return_checks(source)
+  assert(lines_of(with) == lines_of(without), with)
+  assert(with:find("do local [%w_]+r1 if __cosmic_r1 > 0", 1) ~= nil and with:find("do local [%w_]+r1 =") ~= nil and
+      with:find("do local [%w_]+o1 = r local [%w_]+f1") ~= nil, with)
+  local hook = "local ty, mt, tbl, ts = ... local log = {} " ..
+    "local _ENV = { __cosmic_ty = ty, __cosmic_mt = mt, __cosmic_tc = function(n, spec, a) log[#log + 1] = spec .. ' ' .. ts(a) end } "
+  local chunk = assert(load(hook .. with .. "\nlocal r = {} local a, b = f(r, 1, false) local c, d = f(r, 2, true) " ..
+      "return tbl.concat({ a, b, c, d, r.n, g(3), g(1.5) }, ' ') .. '|' .. tbl.concat(log, '|')", "=t", "t", {}))
+  local said = tostring(chunk(type, math.type, table, tostring))
+  assert(said == "6 1 2 2 5 3 1.5|p;t.tl:11;g;__cosmic_r1=integer 1.5|r;t.tl:12;g;integer 1.5", said)
 end
 
 --- A `local` that declares its types is checked after it, on its last line: a name given a literal is not, nor one given
@@ -2308,18 +2378,89 @@ local u = 0
 return { State.ON, State.LOST, M.Code.OK, u }]])
 end
 
---- A `for x in list do` is a loop over `ipairs(list)` that the checker marked, written on the line it has.
-local function test_a_for_over_a_list_is_written_as_ipairs()
+--- A `for x in list do` that the checker marked is a numeric loop, on the lines it has.
+local function test_a_for_over_a_list_is_written_as_a_numeric_loop()
   local source = "local xs: {string} = {\"a\", \"b\"}\nfor s in xs do\n  print(s)\nend\nlocal ys: {{integer}} = {{1}}\n" ..
     "for row in ys do for v in row do print(v) end end\n"
   local checked = Programs.run(source)
   assert(#checked.before == 0 and Programs.codes(checked) == "", Programs.codes(checked))
   local lists = checked.result.lists
   local written = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, nil, nil, nil, lists).text
-  assert(written:find("for _, s in ipairs(xs) do", 1, true) ~= nil, written)
-  assert(written:find("for _, row in ipairs(ys) do for _, v in ipairs(row) do", 1, true) ~= nil, written)
+  assert(written:find("\ndo local __cosmic_list = xs for __cosmic_i = 1, 9223372036854775807 do " ..
+      "local s = __cosmic_list[__cosmic_i] if s == nil then break end\n   print(s)\nend end\n", 1, true) ~= nil, written)
+  assert(written:find("__cosmic_list = ys .* __cosmic_list = row .* print%(v%) end end end end") ~= nil, written)
   local plain = Codegen.generate(checked.chunk, checked.scoped).text
   assert(plain:find("for s in xs do", 1, true) ~= nil, plain)
+end
+
+--- Each way a loop over `ipairs` can end, nest, shadow and hold its array, with no `ipairs` left in the Lua.
+local function test_a_loop_over_ipairs_is_written_as_a_numeric_loop_that_means_the_same()
+  local source = program(
+    "local seen: {string} = {}",
+    "local function note(...: any) local t = {} for i = 1, select(\"#\", ...) do t[i] = tostring((select(i, ...))) end",
+    "  seen[#seen + 1] = table.concat(t, \" \") end",
+    "local calls = 0",
+    "local function made(): {integer}, string calls = calls + 1 return { 7, 8, nil, 9 }, \"more\" end",
+    "for i, x in ipairs(made()) do note(i, x) end",
+    "local xs = { 1, 2, 3, 4 }",
+    "for _, x in ipairs(xs) do if x == 2 then continue end if x == 4 then break end note(x) end",
+    "for i in ipairs(xs) do note(\"i\", i) if i == 2 then break end end",
+    "for _, xs in ipairs({ { 5 }, { 6 } }) do for _, x in ipairs(xs) do note(x) end end",
+    "for _, xs in ipairs(xs) do note(xs) end",
+    "for x, x in ipairs({ \"same\" }) do note(x) end",
+    "for __cosmic_list, x in ipairs({ \"index\" }) do note(__cosmic_list, x) end",
+    "for _, __cosmic_list_ in ipairs({ \"outer\" }) do for _, x in ipairs({ \"inner\" }) do note(__cosmic_list_, x) end end",
+    "for _, x in ipairs(xs) do xs = {} note(\"held\", x) end",
+    "for i, x in ipairs(setmetatable({}, { __index = function(_, k) return if k < 3 then k * 10 else nil end end })) do",
+    "  note(i, x) end",
+    "local fs = {}",
+    "for i, x in ipairs({ \"a\", \"b\" }) do fs[i] = function() return x end end",
+    "note(fs[1](), fs[2]())",
+    "local function first(ys) for _, y in ipairs(ys) do return y end end",
+    "note(first({ false }), first({}))",
+    "for _, x in ipairs({",
+    "  1,",
+    "}) do",
+    "  note(x)",
+    "end",
+    "return table.concat(seen, \",\"), calls")
+  local text = generated(source).text
+  assert(text:find("ipairs(", 1, true) == nil, text)
+  local seen, calls = assert(load(text, "=t", "t"))()
+  assert(seen == "1 7,2 8,1,3,i 1,i 2,5,6,1,2,3,4,same,1 index,outer inner,held 1,held 2,held 3,held 4,1 10,2 20,a b,false,1", tostring(seen))
+  assert(calls == 1, "the array is evaluated once")
+end
+
+--- A loop written over several lines keeps each piece on its line, and a `return` may end a body with a `continue`.
+local function test_a_loop_over_a_list_keeps_its_lines_and_its_continue()
+  local text = generated("for i,\n  x in\n  ipairs(\n    xs\n  )\ndo\n  if x then continue end\n  return i\nend\nlast()\n").text
+  local lines: mut {string} = {}
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
+  local function at(want: string): integer
+    for n, line in ipairs(lines) do
+      if line:find(want, 1, true) ~= nil then return n end
+    end
+    return 0
+  end
+  assert(at("xs") == 4 and at("goto continue") == 7 and at("do return i end") == 8 and at("::continue:: end end") == 9 and
+      at("last()") == 10, text)
+  assert(load(text, "=t", "t"), text)
+end
+
+--- A loop that is not over the global `ipairs` of one value, or that binds more than two names, is the generic one.
+local function test_a_loop_over_another_iterator_stays_generic()
+  for _, source in ipairs({
+      "local ipairs = pairs for i, x in ipairs({ 1 }) do print(i, x) end",
+      "ipairs = pairs for i, x in ipairs({ 1 }) do print(i, x) end",
+      "for i, x, y in ipairs({ 1 }) do print(i, x, y) end",
+      "for i, x in ipairs({ 1 }, 2) do print(i, x) end",
+      "for i, x in pairs({ 1 }) do print(i, x) end",
+  }) do
+    local text = generated(source).text
+    assert(text:find(" in %a+%({ 1 }.*%) do") ~= nil, text)
+  end
 end
 
 local function test_the_least_integer_is_written_so_that_it_reads_back_an_integer()
