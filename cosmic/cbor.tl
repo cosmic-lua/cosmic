@@ -3,8 +3,8 @@
 --- an [`Cbor.Item`] tree and [`Cbor.encode`] writes one back.
 ---
 ---     local item = assert(Cbor.decode("\xa2\x01\x02\x63key\x44\x01\x02\x03\x04"))
----     assert(Cbor.get(item, 1).integer == 2)
----     assert(Cbor.get(item, "key").bytes == "\1\2\3\4")
+---     assert(Cbor.get(item, 1)!.integer == 2)
+---     assert(Cbor.get(item, "key")!.bytes == "\1\2\3\4")
 ---     assert(Cbor.encode(item) == "\xa2\x01\x02\x63key\x44\x01\x02\x03\x04")
 ---
 --- An item says its kind, as CBOR has it, and holds its value in the
@@ -461,7 +461,7 @@ end
 --- not exactly one item.
 ---
 ---     local item = assert(Cbor.decode("\x83\x01\x02\x03"))
----     assert(#item.items == 3)
+---     assert(#item.items! == 3)
 function Cbor.decode(text: string, opts?: Cbor.DecodeOptions): (Cbor.Item) | (nil, Failure)
   local first, why = Cbor.decode_first(text, 1, opts)
   if first == nil then return nil, why end

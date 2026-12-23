@@ -8,7 +8,7 @@
 ---
 ---     local session = ControlMap.session(node.public.bytes)
 ---     local response = assert(Json.decode_object(json_text, { null_value = Json.null }))
----     local netmap = assert(session:apply(response))
+---     local netmap = session:apply(response)!
 ---     if netmap ~= false then
 ---       for _, peer in ipairs(netmap.peers) do print(peer.name, peer.addresses[1]) end
 ---     end

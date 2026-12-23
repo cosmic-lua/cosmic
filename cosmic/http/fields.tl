@@ -168,7 +168,7 @@ end
 --- the text's length.
 ---
 ---     local params = assert(Fields.params('text/html; Charset="utf-8"', 10))
----     assert(params.charset == "utf-8")
+---     assert(params["charset"] == "utf-8")
 function Fields.params(text: string, from?: integer, opts?: Fields.ParamsOptions): ({string:string}) | (nil, Failure)
   local strict = opts ~= nil and opts.strict == true
   local escapes = opts ~= nil and opts.escapes == true
@@ -252,7 +252,7 @@ end
 ---
 ---     local headers: mut {string: string | {string}} = { vary = "cookie" }
 ---     Fields.vary(headers, "Accept-Encoding, Cookie")
----     assert(headers.vary == "cookie, Accept-Encoding")
+---     assert(headers["vary"] == "cookie, Accept-Encoding")
 function Fields.vary(headers: mut {string: string | {string}}, value: string)
   local had: mut {string:boolean} = {}
   local list: mut {string} = {}

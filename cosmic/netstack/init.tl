@@ -16,7 +16,7 @@
 ---       end)
 ---       local listener <close> = assert(stack:listen(80))
 ---       local conn <close> = assert(listener:accept())
----       ...
+---       -- ... what talks over conn ...
 ---     end)
 ---
 --- A connection is a [`Net.Conn`], so what serves or speaks over a

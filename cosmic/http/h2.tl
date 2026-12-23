@@ -12,7 +12,7 @@
 ---       }))
 ---       print(response.status, response.headers["content-type"])
 ---       while true do
----         local chunk = assert(response:read())
+---         local chunk = response:read()!
 ---         if chunk == false then break end
 ---         io.write(chunk)
 ---       end

@@ -8,8 +8,9 @@
 ---       local _ <close> = Defer.new(function()
 ---         if not settled then discard(req) end
 ---       end)
----       ...
+---       -- ... what may raise ...
 ---       settled = true
+---       return "spooled"
 ---     end
 ---
 --- It is the typed form of a table whose metatable has a [`__close`] that

@@ -962,7 +962,7 @@ end
 ---       local inputs = Fuzz.inputs(fuzz_decode_is_total(), 256)
 ---       b.reset()
 ---       for _ = 1, b.n do
----         for _, input in ipairs(inputs) do Codec.decode(input) end
+---         for _, input in ipairs(inputs) do decode(input) end
 ---       end
 ---     end
 function Fuzz.inputs(target: Fuzz.Target, n: integer, seed?: integer): {string}
