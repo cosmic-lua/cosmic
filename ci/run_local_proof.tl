@@ -213,6 +213,8 @@ printf 'error: fixture phase\n'
       local db <close> = assert(Sqlite.open(own .. "/cache.db", { writable = true }))
       assert(db:exec("CREATE TABLE t (v TEXT)"))
     end
+    -- CI names a cache of its own, and one the caller names is not copied.
+    env["COSMIC_BUILD_CACHE"] = nil
     env["XDG_CACHE_HOME"], env["COSMIC_CI_LOCAL"] = callers, scratch .. "/first"
     good(run({ "build" }))
     local copied = assert(Fs.stat(scratch .. "/first/cache/cosmic/build/cache.db"))
