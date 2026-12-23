@@ -112,6 +112,10 @@ local function test_is_of_a_union_that_takes_another_value_for_a_member_is_refus
   refused(test("A", "any"), "is_on_record", "`v` may be any value")
   refused(test("F", "K | (function(string)) | string", "local type F = (function(integer)) | string\n"), "is_on_record",
     "is told as any `function`")
+  refused(head .. "local function g(): {integer} | K | string\n  return \"a\"\nend\nprint(g() is A)\n", "is_on_record", "may be a `K`",
+    "hold the value in a local `v`, and test `K` first (`if v is K then")
+  refused("local type U<T> = T | string\nlocal function g<T>(v: any, d: T): T | string\n  if v is U<T> then\n    return v\n" ..
+      "  end\n  return d\nend\nprint(g({ 1 }, 2))\n", "is_on_record", "the type parameter `T` among its members")
   refused(test("J", "I | {integer} | string", "local type J = I | string\n"), "is_on_record", "`v` may be a `{integer}`")
 end
 
@@ -120,8 +124,9 @@ local function test_is_of_a_union_stands_where_the_value_has_no_other_value_of_t
       "local function f(v: {integer} | string | boolean): boolean\n  return v is A\nend\n" ..
       "local function g(v: {integer} | K | string): integer\n  if v is K then\n    return v.n\n  elseif v is A then\n" ..
       "    return 0\n  end\nend\nlocal function h(v: any): boolean\n  return v is Id\nend\nlocal k: K = { n = 7 }\nlocal xs: {integer} = { 1 }\n" ..
+      "local function n<T is Numeric>(v: T | {integer} | string): boolean\n  return v is A\nend\nprint(n(3))\n" ..
       "print(f(\"ab\"))\nprint(f(true))\nprint(g(k))\nprint(g(xs))\nprint(h(1))\nprint(h(true))\n",
-    "true,false,7,0,true,false")
+    "false,true,false,7,0,true,false")
 end
 
 local function test_a_tag_of_several_strings_and_a_test_inside_other_operators()

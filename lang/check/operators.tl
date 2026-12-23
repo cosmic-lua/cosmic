@@ -467,23 +467,22 @@ function Operators.is_test(ctx: Ctx, node: Ast.IsTest, value: Type): Type
   return ctx.store.boolean
 end
 
---- Whether a test of a union reads all of what makes a value an `m`: a type of Lua, a class and an enum are told, and any
---- table stands for the library's `table`. Any other type is told by its Lua type alone, and its contents go unchecked.
-local function told(ctx: Ctx, m: Type): boolean
+--- Whether a test of a union reads all of what makes a value an `m`: a type of Lua, a class and an enum are told. Any other
+--- type is told by its Lua type alone, and its contents go unchecked.
+local function told(m: Type): boolean
   if (m.tag == "named") then
-    local library = ctx.program.globals["table"]
-    return not m.value and (m.decl.kind == "class" or m.decl.kind == "enum") or (library ~= nil and m.decl == library.decl)
+    return not m.value and (m.decl.kind == "class" or m.decl.kind == "enum")
   end
-  return m.tag ~= "array" and m.tag ~= "map" and m.tag ~= "fn"
+  return m.tag ~= "array" and m.tag ~= "map" and m.tag ~= "fn" and m.tag ~= "var"
 end
 
---- The member of `value` that a test for the union `tested` takes for a member that it is not, and that member: both are
+--- The member of `value` that a test for the union `tested` may take for a member that it is not, and that member: both are
 --- of one Lua type, and the test reads no more of the second ([`told`]). Nil where the test is right for every value.
 local function mistaken(ctx: Ctx, value: Type, tested: Type): Type?, Type?
   for _, m in ipairs(members_of(ctx.store, tested)) do
-    if not told(ctx, m) then
+    if not told(m) then
       for _, x in ipairs(members_of(ctx.store, value)) do
-        local kind = Tests.lua_kind(x)
+        local kind = if Operands.bounded_by(ctx, x, "Numeric") then "number" else Tests.lua_kind(x) end
         if (kind == "" or kind == Tests.lua_kind(m)) and x.tag ~= "never" and not below(ctx, x, tested) then
           return x, m
         end
@@ -569,13 +568,27 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
         " go unchecked")
   elseif (tested.tag == "union") then
     local other, taken = mistaken(ctx, value, tested)
-    if other ~= nil and taken ~= nil then
-      local apart = other.tag == "named" and other.decl.kind == "class" and not other.value and #other.args == 0
+    local open: Type? = nil
+    for _, m in ipairs(members_of(store, tested)) do
+      if m.tag == "var" then open = m end
+    end
+    if open ~= nil then
+      refuse("nothing at run time says what the type parameter " .. tq(ctx, open) .. " among its members is",
+        "test the other members, whose types a value shows")
+    elseif other ~= nil and taken ~= nil then
+      local fix: string? = nil
+      if other.tag == "named" and other.decl.kind == "class" and not other.value and #other.args == 0 and
+          TableLiterals.out_of_reach(ctx, other.decl) == "" then
+        -- A test narrows a place, so a value that is none is named first.
+        local at = peel(value_node)
+        local place = if at.kind == "Name" or at.kind == "Field" then text_of(ctx, at) else "v" end
+        fix = if arm then "write an arm for " .. tq(ctx, other) .. " before this one" else
+          (if place == "v" and at.kind ~= "Name" then "hold the value in a local `v`, and " else "" end) .. "test " .. tq(ctx, other) ..
+            " first (`if " .. place .. " is " .. show(ctx, other) .. " then ... elseif " .. place .. " is " .. show(ctx, tested) ..
+            " then ...`)" end
+      end
       refuse("a " .. tq(ctx, taken) .. " among its members is told as any `" .. Tests.lua_kind(taken) .. "`, and " ..
-          subject(ctx, value_node) .. " may be " .. (if other.tag == "any" then "any value" else "a " .. tq(ctx, other) end),
-        if not apart then nil elseif arm then "write an arm for " .. tq(ctx, other) .. " before this one" else
-          "test " .. tq(ctx, other) .. " first (`if " .. text_of(ctx, value_node) .. " is " .. show(ctx, other) ..
-            " then ... elseif " .. text_of(ctx, value_node) .. " is " .. show(ctx, tested) .. " then ...`)" end)
+          subject(ctx, value_node) .. " may be " .. (if other.tag == "any" then "any value" else "a " .. tq(ctx, other) end), fix)
     end
   end
   -- A test the rules refuse is reported once, for that.
