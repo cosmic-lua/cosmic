@@ -1208,9 +1208,9 @@ end
 
 --- Where `fix` reads what links name, over the project at `root`: its
 --- databases (`databases`, as [`docs.databases`] returns), opened when
---- a link first names a symbol. A run over part of the tree builds the
---- project first (`rebuild_here`), so an edit is seen; a `whole` run
---- reads the projection its tree checks just wrote. Outside cosmic's
+--- a link first names a symbol. The project is built first
+--- (`rebuild_here`), so an edit is seen; a run whose own checks built the
+--- tree answers how that went there, and builds nothing. Outside cosmic's
 --- own tree (`own`), a project with no projection once that build
 --- has run (one that failed, or a `rebuild_here` that made none) has no
 --- symbols of its own yet, which the context says rather than failing
@@ -1220,7 +1220,7 @@ end
 --- context says did not build ([`Context.refused`]). A build that
 --- refused only files apart from the tool built all the same
 --- ([`rebuild.apart`]), and lists them too.
-function fix.link_context(root: string, whole: boolean, own: boolean,
+function fix.link_context(root: string, own: boolean,
                           rebuild_here: function(string): boolean, string,
                           databases: function(): docs.Sources,
                           refused?: function(): {string}): fix.LinkSource
@@ -1228,16 +1228,14 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
   local source: fix.LinkSource?
   local not_built: mut {string: boolean} = {}
   local function open(): Doc.View?, string
-    if not whole then
-      local rebuilt, rebuild_trouble = rebuild_here(voice.verb)
-      if not rebuilt then
-        -- Opened only once the context below is made and holds this source.
-        leave_why(assert(source, "the link context opened before it was made"), rebuild_trouble)
-      end
-      if refused ~= nil then
-        for _, file in ipairs(refused()) do
-          not_built[file] = true
-        end
+    local rebuilt, rebuild_trouble = rebuild_here(voice.verb)
+    if not rebuilt then
+      -- Opened only once the context below is made and holds this source.
+      leave_why(assert(source, "the link context opened before it was made"), rebuild_trouble)
+    end
+    if refused ~= nil then
+      for _, file in ipairs(refused()) do
+        not_built[file] = true
       end
     end
     local found = databases()
@@ -1466,6 +1464,8 @@ local record Fix
 
   -- The tree checks ([`run_tree_checks`]).
   mut findings?: {string}
+  --- Why their build of the whole tree failed, where it did.
+  mut tree_unbuilt?: tree_checks.Unbuilt
   --- The check of `ci/` on the pinned release, running beside the tree's ([`internal.build.fix.pinned_ci`]).
   mut ci?: PinnedCi.Started
 
@@ -2288,6 +2288,7 @@ local function run_tree_checks(ctx: Fix)
     for _, line in ipairs(found.lines) do
       findings[#findings + 1] = line
     end
+    ctx.tree_unbuilt = found.unbuilt
     if mends then mend_markers(ctx, found.sink) end
   elseif assert(ctx.standing).own then
     hold_named_markers(root, picked.files, findings)
@@ -2411,23 +2412,32 @@ local function check_links(ctx: Fix)
   local links_unbuilt: string? = nil
   do
     -- Built even where no build has been made yet, so that a link resolves alike whether or not a `cosmic test` ran first.
+    -- A whole run's tree checks have built it already, or say why it does not build.
+    local tree_unbuilt = ctx.tree_unbuilt
     local function context(): fix.LinkSource
-      return fix.link_context(root, picked.whole, own,
+      return fix.link_context(root, own,
         function(verb: string): boolean, string
-          if ctx.fresh == true then return true, "" end
+          if tree_unbuilt ~= nil then return false, tree_unbuilt.why end
+          if picked.whole or ctx.fresh == true then return true, "" end
           return rebuild.here(verb, true)
         end,
-        function(): docs.Sources return docs.databases() end, rebuild.refused)
+        function(): docs.Sources return docs.databases() end,
+        function(): {string}
+          if picked.whole then
+            return if tree_unbuilt ~= nil then tree_unbuilt.refused else {} end
+          end
+          return rebuild.refused()
+        end)
     end
     local source = context()
     local memo: Sqlite.Handle? = nil
     local kept: fix.LinkMemo? = nil
     -- Only cosmic's own tree holds the code that resolves, which the salt is made of, and only a projection built from
-    -- the tree as it stands says it: a whole run's tree checks have just written it, and a narrowed run built it
-    -- ([`find_unbuilt`]) unless that build failed. A narrowed run keeps the verdicts it did not ask for.
+    -- the tree as it stands says it: a whole run's tree checks have just written it, unless the tree did not
+    -- build, and a narrowed run built it ([`find_unbuilt`]), unless that build failed. A narrowed run keeps the verdicts it did not ask for.
     local whole = picked.whole == true and picked.every == nil
     -- A run of `--changed` is whole: its tree checks wrote the projection, and its links are every file's.
-    local fresh = picked.whole == true or (picked.every == nil and ctx.unbuilt == nil)
+    local fresh = tree_unbuilt == nil and (picked.whole == true or (picked.every == nil and ctx.unbuilt == nil))
     if ctx.checking == true and own and fresh then
       memo, kept = link_memo(root)
     end
@@ -2448,8 +2458,8 @@ local function check_links(ctx: Fix)
     end
     source.close()
     local unbuilt = source.unbuilt
-    -- A refusal the build above met already fails the run.
-    if unbuilt ~= nil and ctx.unbuilt == nil then
+    -- A refusal the build above met, or the tree checks', already fails the run.
+    if unbuilt ~= nil and ctx.unbuilt == nil and tree_unbuilt == nil then
       links_unbuilt = "links: not rebuilt, resolved from the last build: " .. unbuilt
     end
   end
