@@ -21,7 +21,7 @@
 --- to its checker too.
 ---
 --- The users of the pinned binary's own path, which bin/cosmic-bootstrap's check does not see (a process running on the
---- release can always run its own binary), as found by reading the [`Proc.executable`] and [`Proc.relaunch`] of ci/ (the
+--- release can always run its own binary), as found by reading the [`Proc.executable`], [`Proc.relaunch`] and [`Proc.relaunch_command`] of ci/ (the
 --- list is in ci/README.md; a new one is the residual): this command ([`Islands.complaint`]), internal/build/zig.tl (its
 --- `standalone(` calls, each counted here and named in the list), [`BuildPaths.directory`] of ci/build_paths.tl,
 --- which runs internal/build/paths.tl that way (checked to be listed), and ci/run_local.tl, which runs only internal/build/paths.tl that

@@ -6,9 +6,9 @@
 ---
 --- - `list <file>|-` prints one entry a line: path (a symlink's
 ---   `path -> target`), size, mode in octal, and type, separated by
----   tabs, with control bytes escaped. With `--json`, it prints an array
----   of objects (path, type, size, mode as the same octal string, mtime,
----   and a symlink's linkpath) for `cosmic json`.
+---   tabs, with control bytes escaped. With `--json`, it prints an object
+---   a line (path, type, size, mode as the same octal string, mtime,
+---   and a symlink's linkpath) for `cosmic json --lines`.
 --- - `extract <file>|- [-C dir] [member...]` unpacks into dir (default
 ---   the working directory) and prints the paths it wrote. A member is a
 ---   path in the archive, and takes what is under it.
@@ -29,12 +29,14 @@
 --- - An absolute path, a `..`, or a symlink out of the target is
 ---   refused. Replacing an existing path is refused unless `--force` is
 ---   given.
---- - Only that refusal and a member not in the archive write nothing.
---- - An unsafe entry, or a file past the size limits, stops the
----   extraction. The entries before it stay written, and the refused
----   file itself is not left. `--max-entry-bytes` (1 GiB by default)
----   caps one file and `--max-bytes` (8 GiB) all of them, each counted
----   as the bytes are written.
+--- - That refusal and a member not in the archive write nothing.
+--- - An unsafe entry, a damaged one, or a file past the size limits
+---   stops the extraction. From a file, the entries before it may stay
+---   written, and the refused file itself is not left. From standard
+---   input, nothing is written.
+--- - `--max-entry-bytes` (1 GiB by default) caps one file and
+---   `--max-bytes` (8 GiB) all of them, each counted as the bytes are
+---   written.
 ---
 --- Creating:
 ---
@@ -48,10 +50,10 @@
 ---   ignores Unix attributes extracts the target's text as a file.
 ---
 --- It prints no summary, because its output is data for a pipe. It
---- exits 0 when done, and 1 for a member that is not in the archive, a
---- name `--json` cannot write as UTF-8, or files it would overwrite. It exits 2 for a command line it refuses,
---- and 5 for a file it cannot read, pack or write, or an archive it refuses
---- to unpack.
+--- exits 0 when done, and 1 for a member that is not in the archive or
+--- files it would overwrite. It exits 2 for a command line it refuses, and 5
+--- for a file it cannot read, pack or write, a name `--json` cannot write as
+--- UTF-8, or an archive it refuses to unpack.
 --- @public
 
 local Flags = require("cosmic.flags")
@@ -68,7 +70,7 @@ local command: Flags.Command = {
     list = {
       about = "what an archive holds",
       usage = "[--json] <file>|-",
-      spec = { ["--json"] = { about = "print an array of objects, not lines" } },
+      spec = { ["--json"] = { about = "print a JSON object per entry, one a line" } },
     },
     extract = {
       about = "unpack an archive, or the members named",

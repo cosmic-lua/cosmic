@@ -36,6 +36,7 @@
 --- with what it writes caught, and holds each command to the rules of help.
 
 local Distance = require("internal.cosmic.distance")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
 local source_run = require("internal.cosmic.source_run")
@@ -243,10 +244,10 @@ local record Flags
     --- module. A built program documents a module it carries that any module may require, or one under its own
     --- `cmd/<name>/`, which it carries whether its main requires it or not (a test or an example aside); it carries
     --- another where its main requires it, and documents the module a module it carries names as `pages` by a string
-    --- (`{ pages = "commands" }`, or a local bound to that string and written there), which it carries
-    --- for that, but a test, an example, one under `internal/` and one of another program's `cmd/<name>/`; a field of
-    --- a module it requires that binds it so names it too (`{ pages = Names.pages }`). A name made at run time is not
-    --- known to the build, which carries no module for it.
+    --- (`{ pages = "commands" }`), which it carries for that, but a test, an example, one under `internal/` and one of
+    --- another program's `cmd/<name>/`. The build follows the string through locals, fields and the modules a
+    --- `require` reaches (`{ pages = Names.pages }`), but not through what a function is given or returns, a loop,
+    --- an index that is no written string or a string made of others, for which it carries no module.
     pages?: string
     --- The titles of the sections of the program's help ([`Flags.Command`]'s `group`), in the order to show
     --- them; a title not among them follows, those in order by title. In order by title when nil.
@@ -596,6 +597,9 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
     elseif word == "--" then
       options = false
     elseif word:sub(2, 2) == "-" or named[word] ~= nil or whole(word) then
+      if word:sub(1, 3) == "--=" then
+        return nil, "no such option: " .. word .. "; an option's name goes before the \"=\""
+      end
       local typed, value = word:match("^(%-%-?[^=]+)=(.*)$")
       if typed == nil then typed = word end
       local name = named[typed] or typed
@@ -2031,16 +2035,12 @@ end
 ---     local reader, why = Flags.reader(parsed.words[1] or "-")
 --- @param path string The file, or "-"
 --- @return Stream.Reader | nil The bytes, to read
---- @return string Why there is none, naming the file
-function Flags.reader(path: string): (Stream.Reader) | (nil, string)
+--- @return Failure Why there is none, naming the file
+function Flags.reader(path: string): (Stream.Reader) | (nil, Failure)
   local streams = require("cosmic.stream")
-  if path ~= "-" then
-    local reader, failure = streams.open(path)
-    if reader == nil then return nil, tostring(failure) end
-    return reader
-  end
+  if path ~= "-" then return streams.open(path) end
   if require("cosmic.proc").is_tty(Fs.stdin) then
-    return nil, "standard input is a terminal; pipe the input in, or name a file"
+    return nil, Failure.new("standard input is a terminal; pipe the input in, or name a file")
   end
   return streams.from_fd(Fs.stdin)
 end
@@ -2053,37 +2053,35 @@ end
 ---     -- cosmic tool --key - < key.pem: the key from standard input
 --- @param path string The file, or "-"
 --- @return string | nil The bytes
---- @return string Why there are none
-function Flags.read(path: string): (string) | (nil, string)
-  if path ~= "-" then
-    local text, failure = Fs.read(path)
-    if text == nil then return nil, tostring(failure) end
-    return text
-  end
+--- @return Failure Why there are none
+function Flags.read(path: string): (string) | (nil, Failure)
+  if path ~= "-" then return Fs.read(path) end
   local reader, why = Flags.reader(path)
   if reader == nil then return nil, why end
   local text, trouble = require("cosmic.stream").read_all(reader)
-  if text == nil then return nil, "standard input: " .. tostring(trouble) end
+  if text == nil then return nil, Failure.within(trouble, "standard input") end
   return text
 end
 
 --- Writes `data` whole to the file `path` names, through [`Fs.write_output`] (a new file is renamed into
 --- place once complete, standard output or a device is written in place), or to standard output for
---- "-". False and why, naming the file, when the bytes did not all go.
+--- "-". Nil and why, naming the file, when the bytes did not all go.
 --- @param path string The file, or "-"
 --- @param data string The bytes
 --- @param mode integer | nil The file's mode, as [`Fs.write_output`] takes it: nil keeps a replaced file's, less the umask
---- @return boolean Whether they all went
---- @return string Why not, or "" when they did
-function Flags.write(path: string, data: string, mode?: integer): boolean, string
-  if path == "-" then
-    local wrote, why = Fs.put(Fs.stdout, data)
-    if not wrote then return false, "standard output: " .. tostring(why) end
-    return true, ""
-  end
-  local wrote, failure = Fs.write_output(path, data, mode)
-  if not wrote then return false, tostring(failure) end
-  return true, ""
+--- @return true | nil True when they all went
+--- @return Failure Why they did not
+function Flags.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
+  if path ~= "-" then return Fs.write_output(path, data, mode) end
+  local wrote, why = Fs.put(Fs.stdout, data)
+  if not wrote then return nil, Failure.within(why, "standard output") end
+  return true
+end
+
+--- `why` said of standard input, before the path it names: the path is the spool's, which no caller gave.
+local function unspooled(why: Failure): Failure
+  local words = "standard input: " .. tostring(why)
+  return if why.errno ~= 0 then Failure.system(why.errno, nil, words) else Failure.new(words) end
 end
 
 --- `bytes`, standard input's (read with [`Flags.read`]`("-")`), kept in a new file named `name` in a
@@ -2099,15 +2097,15 @@ end
 --- @param name string The file's name, which a message that names the file shows
 --- @param mode integer | nil The file's mode, as [`Fs.write`] takes it (0755 for an executable)
 --- @return Flags.Spool | nil The file, or nil when it could not be written
---- @return string Why not, when there is no file
-function Flags.spool(bytes: string, name: string, mode?: integer): (Flags.Spool) | (nil, string)
+--- @return Failure Why not, when there is no file
+function Flags.spool(bytes: string, name: string, mode?: integer): (Flags.Spool) | (nil, Failure)
   local dir, dir_why = Fs.mkdtemp("cosmic-stdin-")
-  if dir == nil then return nil, "standard input: " .. tostring(dir_why) end
+  if dir == nil then return nil, unspooled(dir_why) end
   local path = dir .. "/" .. name
   local wrote, why = Fs.write(path, bytes, mode)
   if not wrote then
     local _, _ = Fs.remove_tree(dir)
-    return nil, "standard input: " .. tostring(why)
+    return nil, unspooled(why)
   end
   return { path = path, dir = dir }
 end

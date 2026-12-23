@@ -85,9 +85,9 @@
 --- this program is installed under a directory that `--system` grants.
 --- The database is written in a directory of the run's own, which the
 --- program's user can search, and is removed when the run ends. A command
---- line that these options refuse, a module that no store holds, or a
---- `--database` file that is not there exits 2. A script that cannot be
---- read or compiled exits 125, as a seal that cannot be written does.
+--- line that these options refuse, or a module that no store holds, exits
+--- 2. A `--database` file that is not there, or a script that cannot be
+--- read or compiled, exits 125, as a seal that cannot be written does.
 ---
 --- The network:
 ---
@@ -124,7 +124,8 @@
 --- - The first run signs the node in: with the key in `TS_AUTHKEY`, or at a
 ---   URL that it prints and waits for. Later runs need neither
 ---   until the node's key expires. What the
----   node says while the program has the terminal is printed after the run.
+---   node says while the program has the terminal is printed after the run,
+---   why it could not reach a node among it.
 --- - The program starts once the node is up. `--timeout` counts from there.
 --- - `--explain` starts no node, so it does not take this option.
 ---
@@ -134,7 +135,7 @@
 --- ProxyCommand. Inside a sandbox with `--connect`, it asks the relay
 --- (`ALL_PROXY` must name the relay) for HOST and PORT, and copies its
 --- standard input and output to the connection. When the relay refuses,
---- it exits 1 and says what the relay's reply means. ssh runs it as a
+--- it exits 5 and says what the relay's reply means. ssh runs it as a
 --- program of its own, so the sandbox also needs `--system` (for ssh, its
 --- libraries and a shell for the ProxyCommand), `--promise fork`,
 --- a `--grant` of this program's file with `rx`, which the shell runs, and `--env PATH`

@@ -5,6 +5,7 @@
 
 local Cli = require("cmd.cosmic.cli")
 local Flags = require("cosmic.flags")
+local sys = require("cosmic.sys")
 
 --- Each option that names a file or a path and takes no "-", as "<verb> [<subcommand>...] <option>", with why.
 local no_dash <const>: {string:string} = {
@@ -146,11 +147,20 @@ end
 local function test_read_and_write_a_file(tmp: string)
   local path = tmp .. "/x.txt"
   local wrote, why = Flags.write(path, "hello")
-  assert(wrote, why)
+  assert(wrote, tostring(why))
   local text, _ = Flags.read(path)
   assert(text == "hello", tostring(text))
   local none, trouble = Flags.read(tmp .. "/missing")
-  assert(none == nil and trouble:find("missing", 1, true) ~= nil, trouble)
+  assert(none == nil and trouble.errno == sys.ENOENT and trouble.path == tmp .. "/missing", tostring(trouble))
+  local unwritten, refused = Flags.write(tmp .. "/missing/out", "x")
+  assert(unwritten == nil and refused.errno == sys.ENOENT, tostring(refused))
+end
+
+--- A spool that cannot be written says so of standard input first, and keeps the errno.
+local function test_a_spool_that_fails_names_standard_input_and_keeps_the_errno()
+  local spool, why = Flags.spool("bytes", "none/stdin.db")
+  assert(spool == nil and why.errno == sys.ENOENT, tostring(why))
+  assert(tostring(why):find("^standard input: /.*/none/stdin%.db: No such file or directory$") ~= nil, tostring(why))
 end
 
 local function test_a_spool_keeps_standard_input_in_a_file_until_closed()

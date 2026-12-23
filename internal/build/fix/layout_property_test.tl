@@ -24,7 +24,7 @@ Test.policy{
     { path = "internal/build/fix/blocks.tl", letters = "r" }, { path = "internal/build/fix/layout.tl", letters = "r" },
     { path = "internal/build/fix/layout_check.tl", letters = "r" }, { path = "internal/build/fix/near.tl", letters = "r" },
     { path = "internal/build/fix/continuation.tl", letters = "r" }, { path = "internal/build/fix/breaks.tl", letters = "r" },
-    { path = "internal/build/fix/equiv.tl", letters = "r" }, { path = "internal/build/fix/format.tl", letters = "r" },
+    { path = "internal/build/fix/nodes.tl", letters = "r" }, { path = "internal/build/fix/equiv.tl", letters = "r" }, { path = "internal/build/fix/format.tl", letters = "r" },
     { path = "internal/build/fix/init.tl", letters = "r" }, { path = "cmd/cosmic/codec.tl", letters = "r" },
     { path = "internal/build/paths.tl", letters = "r" }, { path = "lang/ast_dump.tl", letters = "r" },
     { path = "lang/literals.tl", letters = "r" }, { path = "lang/flow.tl", letters = "r" },
@@ -197,7 +197,7 @@ end
 local function test_the_modules_of_the_layout_keep_their_tokens_comments_and_tree_and_lay_out_to_a_fixed_point()
   keeps_its_lines({
     "cmd/cosmic/codec.tl", "internal/build/fix/layout.tl", "internal/build/fix/layout_check.tl", "internal/build/fix/near.tl", "internal/build/fix/roles.tl",
-    "internal/build/fix/blocks.tl", "internal/build/fix/breaks.tl",
+    "internal/build/fix/blocks.tl", "internal/build/fix/breaks.tl", "internal/build/fix/nodes.tl",
   })
 end
 

@@ -2,6 +2,7 @@
 --- verdict ([`worker.invocation`], [`worker.judge`]), and the check of what a
 --- worker ran against what its test's key holds.
 
+local type Bench = require("cosmic.bench")
 local type Child = require("cosmic.child")
 local type Sandbox = require("cosmic.sandbox")
 local Clock = require("cosmic.clock")
@@ -548,4 +549,37 @@ local function test_where_a_timed_out_worker_waited_is_read_from_its_processes(t
       "orphan (pid 31) waited in the kernel at pipe_read, waiting to read a pipe", worker.waited(30, proc))
   assert(worker.waited(32, proc) == "", worker.waited(32, proc))
   assert(worker.waited(10, tmp .. "/none") == "")
+end
+
+--- A bench's `n` follows the rate of the batch before, or doubles where that says little. It has a greatest value.
+local function test_a_benchs_next_n_follows_its_rate()
+  local ms = 1000 * 1000
+  assert(worker.next_operations(10, 10 * ms, 50 * ms) == 60)
+  assert(worker.next_operations(10, 50 * ms - 1, 50 * ms) == 12)
+  assert(worker.next_operations(2, 50 * ms - 1, 50 * ms) == 3)
+  -- One operation, which a body may do on a smaller fixture, and a batch too short to measure.
+  assert(worker.next_operations(1, 5 * ms, 50 * ms) == 2)
+  assert(worker.next_operations(10, ms - 1, 50 * ms) == 20 and worker.next_operations(10, 0, 50 * ms) == 20)
+  assert(worker.next_operations(1 << 29, ms, 60000 * ms) == 1 << 30)
+end
+
+--- The batch that first takes the target is the first of those timed, not thrown away; `n` grows until it does.
+local function test_the_batch_that_sizes_a_bench_is_its_first_round(tmp: string)
+  local handed: mut {integer} = {}
+  local target = Clock.seconds(1) // 50
+  local timing = worker.time_bench(function(b: Bench.B)
+    handed[#handed + 1] = b.n
+    b.bytes = b.n
+    -- 10 us an operation, by the clock it is timed by.
+    local ends = Clock.monotonic_ns() + b.n * 10000
+    while Clock.monotonic_ns() < ends do end
+  end, tmp, target, 3)
+  assert(#timing.batches == 3 and timing.bytes == timing.n)
+  assert(timing.batches[1]! >= target, "the batch that sized the bench is not among those timed")
+  local of_size = 0
+  for i, n in ipairs(handed) do
+    if n == timing.n then of_size = of_size + 1 end
+    assert(i == 1 or n >= handed[i - 1]!, "a batch was smaller than the one before")
+  end
+  assert(handed[1] == 1 and of_size == 3, "the bench was called " .. tostring(of_size) .. " times at its size")
 end

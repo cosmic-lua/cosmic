@@ -70,15 +70,17 @@ local record testing
   --- yyjson allocates (core/json.c; not its reallocations); each makes
   --- its call report a failure of its library's own shape instead of
   --- being made. "readdir_d_type" is passed once per entry [`sys.readdir`]
-  --- lists, and makes that entry's type unknown, as a filesystem that
-  --- does not say leaves it, so the entry is asked with an lstat.
-  --- "renameat" fails a rename as a full disk would (ENOSPC), and "pread"
-  --- a [`sys.pread`] as a failing disk would (EIO). "spawn_pair_room"
-  --- leaves an unveiled start no room to record its init, as a nested
-  --- start that took the last would (core/spawn.c). "map_root" refuses
-  --- a start by root of a user namespace not the host's the map of its
-  --- root, as the kernel does once it gave CAP_SETFCAP up, so the child's
-  --- user stays unmapped and its start fails (core/sandbox_root.c).
+  --- or [`sys.linked_names`] lists, and makes that entry's type unknown,
+  --- as a filesystem that does not say leaves it, so the entry is asked
+  --- with an lstat.
+  --- "renameat" fails a rename and "write" a [`sys.write`] as a full disk
+  --- would (ENOSPC), and "pread" a [`sys.pread`] as a failing disk would
+  --- (EIO). "spawn_pair_room" leaves an unveiled start no room to record
+  --- its init, as a nested start that took the last would (core/spawn.c).
+  --- "map_root" refuses a start by root of a user namespace not the host's
+  --- the map of its root, as the kernel does once it gave CAP_SETFCAP up,
+  --- so the child's user stays unmapped and its start fails
+  --- (core/sandbox_root.c).
   --- "TIOCSWINSZ" fails a [`sys.setwinsize`] (EIO), and "restore_dumpable"
   --- a start as this process is made dumpable, or not, again (EPERM,
   --- core/spawn.c), as "abandon_start" does, leaving its sandbox to be

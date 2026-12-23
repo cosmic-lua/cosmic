@@ -32,7 +32,7 @@ local function test_bare_success_usage_and_help_ignore_broken_project(tmp: strin
   assert((result.stdout or ""):find('"state":"missing"', 1, true), result.stdout)
   for _, words in ipairs({ { "cache", "--help" }, { "help", "cache" } }) do
     local help = run(tmp, words)
-    assert(help.code == 0 and (help.stdout or ""):find("usage: cosmic cache [clean [name...]]", 1, true) ~= nil, help.stderr)
+    assert(help.code == 0 and (help.stdout or ""):find("usage: cosmic cache [--json | clean [name...]]", 1, true) ~= nil, help.stderr)
   end
   for _, words in ipairs({ { "cache", "trim", "verdicts", "--help" }, { "help", "cache", "trim", "verdicts" } }) do
     local help = run(tmp, words)
@@ -126,7 +126,7 @@ local function test_signal_exits_cooperatively_with_an_incomplete_json_report(tm
   local result = assert(child:wait(Clock.seconds(5)))
   local elapsed = Clock.monotonic_ns() - before
   local report = assert(Stream.read_all(output))
-  assert(result.code == 1 and not result.timed_out and elapsed < Clock.seconds(2), result.stderr)
+  assert(result.code == 5 and not result.timed_out and elapsed < Clock.seconds(2), result.stderr)
   assert(assert(Json.check(report)) and report:find('"state":"failed"', 1, true) ~= nil, report)
   assert(not report:find('"digest"', 1, true) and not report:find('"fresh"', 1, true), report)
   assert(db:exec("ROLLBACK"))
@@ -167,6 +167,11 @@ local function test_the_caches_are_listed_and_removed(tmp: string)
   assert(out:find("2 KiB  tree/build.db    " .. own .. "/build.db\n", 1, true) ~= nil, out)
   assert(out:find("4 KiB  zig              " .. cosmic .. "/zig\n", 1, true) ~= nil, out)
   assert(out:find("$COSMIC_VERDICT_CACHE", 1, true) ~= nil and out:find("notes", 1, true) == nil, out)
+  local json = ran({ "cache", "--json" })
+  assert(json.code == 0 and (json.stdout or ""):find('{"bytes":2048,"name":"tree/build.db","path":' ..
+      Json.quote(own .. "/build.db") .. "}\n", 1, true) ~= nil, json.stdout)
+  local late = ran({ "cache", "--json", "clean" })
+  assert(late.code == 2 and (late.stderr or ""):find("name the command first", 1, true) ~= nil, late.stderr)
   local wrong = ran({ "cache", "clean", "notes" })
   assert(wrong.code == 2 and (wrong.stderr or ""):find("no such cache: notes", 1, true) ~= nil, wrong.stderr)
   local near = ran({ "cache", "clean", "vendr" })

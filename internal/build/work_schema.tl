@@ -304,7 +304,7 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- `links` is each link its comments hold ([`internal.cosmic.link_text`]), as
 --- written: what it names is resolved only once every module is
 --- known, as a projection is written ([`internal.build.link_index`]).
---- `stubs` is the stub of a source (build.stub): the text a
+--- `stubs` is the stub of a source ([`internal.build.syntax_stub`]): the text a
 --- project's checker reads in place of a module's, which cosmic's own
 --- projection carries for its standard library, and whether it is
 --- declaration-only. Every source with a top-level `return` has one,

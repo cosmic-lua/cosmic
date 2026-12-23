@@ -145,12 +145,18 @@ local function trusted(err: string): boolean
     err:find("extendedKeyUsage does not allow this use", 1, true) ~= nil
 end
 
---- Asserts `ran` failed with exit 1 saying `says`, and printed nothing.
-local function failed(ran: Ran, says: string)
-  assert(ran.code == 1, tostring(ran.code) .. " " .. ran.err)
+--- Asserts `ran` exited with `code` saying `says`, and printed nothing.
+local function ended(ran: Ran, code: integer, says: string)
+  assert(ran.code == code, tostring(ran.code) .. " " .. ran.err)
   assert(ran.err:find(says, 1, true) ~= nil, ran.err)
   assert(ran.out == "", ran.out)
 end
+
+--- Asserts `ran` answered no: no release matched, or one failed verification.
+local function failed(ran: Ran, says: string) ended(ran, 1, says) end
+
+--- Asserts `ran` could not be done: a request failed, or its answer could not be read.
+local function undone(ran: Ran, says: string) ended(ran, 5, says) end
 
 local function test_the_newest_published_release_prints_as_a_pin()
   local ran = run({}, newest_then(sums(), source(newest)))
@@ -237,7 +243,7 @@ local function test_a_prefix_passes_over_tags_without_a_release()
   failed(run({ "--commit", "abcdef0" }, { refs() }), "no release matches, among the tags of commits starting abcdef0")
   failed(run({ "--commit", "abcdef0", "--until", "2026-01-01" }, { refs(earlier), ok(entry(earlier, "2026-10-17T10:00:00Z")) }),
     "published by --until 2026-01-01")
-  failed(run({ "--commit", "abcdef0" }, { reply("404 Not Found", "{}") }), "matching-refs/tags: status 404")
+  undone(run({ "--commit", "abcdef0" }, { reply("404 Not Found", "{}") }), "matching-refs/tags: status 404")
 end
 
 local function test_a_prefix_two_releases_share_is_refused_naming_both()
@@ -245,7 +251,7 @@ local function test_a_prefix_two_releases_share_is_refused_naming_both()
   local second = "1234567" .. string.rep("1", 33)
   local ran = run({ "--commit", "1234567" },
     { refs(first, second), ok(entry(first, "2026-10-18T10:00:00Z")), ok(entry(second, "2026-10-17T10:00:00Z")) })
-  failed(ran, first)
+  undone(ran, first)
   assert(ran.err:find(second, 1, true) ~= nil, ran.err)
 end
 
@@ -254,7 +260,7 @@ local function test_a_prefix_naming_too_many_tags_is_refused()
   for i = 1, 11 do
     many[i] = string.format("1234567%033x", i)
   end
-  failed(run({ "--commit", "1234567" }, { refs(table.unpack(many)) }), "11 tags are of commits starting with 1234567")
+  undone(run({ "--commit", "1234567" }, { refs(table.unpack(many)) }), "11 tags are of commits starting with 1234567")
   -- Ten are each asked for, none with a release.
   local ten: mut {string} = { refs(table.unpack(many, 1, 10)) }
   for _ = 2, 11 do
@@ -383,7 +389,7 @@ local function test_history_past_100_pages_fails()
     local page = history(table.unpack(blank))
     script[#script + 1] = page
   end
-  failed(run({}, script), "main's history runs past 100 pages")
+  undone(run({}, script), "main's history runs past 100 pages")
 end
 
 local function test_a_full_commit_is_looked_up_by_its_tags()
@@ -399,7 +405,7 @@ local function test_a_release_that_disagrees_with_itself_fails()
   local other = string.rep("0", 64)
   failed(run({}, newest_then(sums(), source(newest, other))), "source.json names digest " .. other)
   failed(run({}, newest_then(ok(""))), "no digest for cosmic")
-  failed(run({}, newest_then(ok(string.rep("x", 65537)))), "more than 65536 bytes")
+  undone(run({}, newest_then(ok(string.rep("x", 65537)))), "more than 65536 bytes")
 end
 
 local function test_o_writes_the_verified_binary_executable(tmp: string)
@@ -553,13 +559,11 @@ local function test_list_prints_the_matches_newest_first()
   assert(none.out == "", none.out)
   local empty = run({ "list", "--json", "--commit", "abcdeff" }, { refs() })
   assert(empty.code == 0, empty.err)
-  assert(empty.out == "[]\n", empty.out)
+  assert(empty.out == "", empty.out)
   local json = run({ "list", "--json", "-n", "1" }, newest_then())
   assert(json.code == 0, json.err)
-  local decoded, why = Shape.decode_into(json.out, Shape.list(PRINTED.spec))
-  assert(decoded ~= nil, why)
-  assert(#decoded == 1, json.out)
-  local first = assert(decoded[1])
+  local first, why = PRINTED:decode_into(json.out)
+  assert(first ~= nil and json.out:find("\n", 1, true) == #json.out, tostring(why))
   assert(first.commit == newest and first.tag == tag_for(newest), json.out)
 end
 
@@ -572,9 +576,9 @@ local function test_json_prints_the_verified_release()
 end
 
 local function test_a_rate_limit_says_to_set_a_token()
-  failed(run({}, { reply("403 Forbidden", "{}") }), "set GH_TOKEN")
+  undone(run({}, { reply("403 Forbidden", "{}") }), "set GH_TOKEN")
   local held = run({}, { reply("403 Forbidden", "{}") }, { GH_TOKEN = "x" })
-  failed(held, "rate limit")
+  undone(held, "rate limit")
   assert(held.err:find("GH_TOKEN", 1, true) == nil, held.err)
 end
 
@@ -730,9 +734,9 @@ local function test_the_api_is_trusted_by_the_minimal_roots_alone()
   assert(Env.with("COSMIC_CA_ROOTS", "mozilla", function()
     outside = run({}, { presenting("Telia RSA TLS Root CA v3") }, {}, api, true)
   end))
-  failed(assert(outside), "opts.roots")
+  undone(assert(outside), "opts.roots")
   local inside = run({}, { presenting("ISRG Root X1") }, {}, api, true)
-  assert(inside.code == 1 and trusted(inside.err) and inside.out == "", inside.err)
+  assert(inside.code == 5 and trusted(inside.err) and inside.out == "", inside.err)
 end
 
 --- A run against GitHub's own hosts hands each request the classical
@@ -744,7 +748,7 @@ local function test_a_run_against_github_takes_a_classical_key_exchange()
         script = { { presenting("ISRG Root X1") } }, classical = classical, env = {}, out = io.out, err = io.err,
       })
     end)
-    assert(ran.code == 1, tostring(ran.code))
+    assert(ran.code == 5, tostring(ran.code))
     return ran.err
   end
   local taken = against(nil)

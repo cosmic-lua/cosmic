@@ -42,6 +42,14 @@ local type positions = require("internal.build.positions")
 local type Module = positions.Module
 
 local record test_inputs
+  --- Which store of its closure a worker is given ([`internal.build.closure_store`]): its module's own, without the
+  --- source of what it does not read (`pure`), the closure's without the rows of its text (`bare`), or with them.
+  enum StoreKind
+    "pure"
+    "bare"
+    "text"
+  end
+
   --- What one test module's tests may read.
   record Effective
     --- The import closure's source files, by path of the tree.
@@ -141,7 +149,7 @@ end
 --- `ask_guidance`), which a child that could not load it would leave out, silently.
 test_inputs.lua_loads = {
   "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.stale", "cmd.cosmic.version", "internal.build.exit_status", "internal.build.help_source", "internal.build.paths",
-  "internal.build.logger", "internal.build.chunk_requires", "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
+  "internal.build.logger", "internal.build.terminal_text", "internal.build.chunk_requires", "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
   "cosmic.errors", "internal.cosmic.source_run", "cosmic.removed",
 }
 
@@ -324,6 +332,24 @@ local function is_pure(declared: PolicyRules.Declared?, held?: boolean): boolean
   return not (declared.store or declared.store_text == true or declared.lua or declared.tool)
 end
 
+--- Which store of its closure a worker of `m` is given, of the arguments of [`test_inputs.effective`].
+function test_inputs.store_kind(m: Module, by_path: {string:Module},
+                                declarations: {string:string},
+                                type_only?: {string:{string:boolean}},
+                                sandboxed?: boolean,
+                                declared_modules?: {string:{string}}): test_inputs.StoreKind
+  if sandboxed ~= true then return "text" end
+  local declares = m.inputs
+  if declares ~= nil and (declares.store or declares.store_text == true) then return "text" end
+  -- A module that declares it reads any text ([`internal.build.code_walk`]'s `markers`) in the closure gives the test the full
+  -- store with its text.
+  for _, name in ipairs(test_inputs.modules(m, by_path, declarations, type_only, declared_modules)) do
+    if CodeWalk.markers[name] == "all" then return "text" end
+  end
+  -- A test that starts the program is given the store of its closure, but not its text unless it declares it.
+  return if is_pure(declares, sandboxed) then "pure" else "bare" end
+end
+
 --- `m`'s default inputs and its declared ones together: `by_path` is
 --- every module the build compiled, by path, and `declarations` every
 --- declaration file of the tree (`<path>.d.tl`), by import path.
@@ -350,21 +376,9 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
     system = false, cpu_features = false, caches = caches, parent = parent,
     cache_paths = {}, unresolved = "",
   }
-  local declares = m.inputs
-  local pure = is_pure(declares, sandboxed)
-  -- A module that declares it reads any text ([`internal.build.code_walk`]'s `markers`) in the closure gives the test the full
-  -- store with its text.
-  local reads_all = false
-  if sandboxed == true and not (declares ~= nil and (declares.store or declares.store_text == true)) then
-    for _, name in ipairs(test_inputs.modules(m, by_path, declarations, type_only, declared_modules)) do
-      if CodeWalk.markers[name] == "all" then reads_all = true end
-    end
-  end
-  if reads_all then pure = false end
-  out.pure = pure
-  -- A test that starts the program is given the store of its closure, but not its text unless it declares it.
-  out.bare = sandboxed == true and not pure and not reads_all and
-    not (declares ~= nil and (declares.store or declares.store_text == true))
+  local kind = test_inputs.store_kind(m, by_path, declarations, type_only, sandboxed, declared_modules)
+  local pure = kind == "pure"
+  out.pure, out.bare = pure, kind == "bare"
   local files, fuzzes = closure(m, by_path, declarations, type_only, pure, declared_modules)
   for _, file in ipairs(files) do
     out.files[file] = true

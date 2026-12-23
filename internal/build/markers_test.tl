@@ -1,5 +1,6 @@
 --- Tests of [`internal.build.markers`]: what a text's markers are, and the edits that remove and write them. A marker in a fixture
 --- is written as `KEY .. " ..."` so that this file holds none of its own (it would be one for the ratchet to count).
+local Lexer = require("lang.lexer")
 local Markers = require("internal.build.markers")
 local Test = require("cosmic.test")
 
@@ -36,6 +37,15 @@ local function test_a_comment_of_a_line_of_its_own_holds_the_line_below()
   assert(#Markers.read(text("local y = 1 " .. KEY .. " this is why"), "a.tl").marks == 0)
   assert(#Markers.read(text("local y = 1 " .. KEY .. ""), "a.tl").marks == 0)
   assert(#Markers.read(text("local y = 1 " .. KEY .. " a, a"), "a.tl").marks == 0, "a code twice is no list")
+end
+
+local function test_a_text_whose_tokens_are_given_is_read_from_them()
+  local source = text("local z = t[k] " .. KEY .. " map_field")
+  local tokens = Lexer.lex(source, "a.tl").tokens
+  assert(#Markers.read(source, "a.tl", tokens).marks == 1)
+  -- The tokens of another text, so that a text lexed again would give a marker.
+  local other = text("local w = t[k] " .. KEY .. " map_field")
+  assert(#Markers.read(other, "a.tl", Lexer.lex("local w = 1\n", "a.tl").tokens).marks == 0, "the text was lexed again")
 end
 
 local function test_the_words_inside_a_string_are_no_marker()

@@ -346,8 +346,9 @@ local function test_file_names_a_peer_chose_are_escaped(tmp: string)
   assert(listed.code == 0, listed.err)
   assert(listed.out == "1  a\\xC2\\x9B.txt\n2  b\\xE2\\x80\\xAEfdp.exe\n", listed.out)
   local json = run(tmp, { "file", "list", "--json" }, nil, false, two)
-  assert(json.out:find('"a\\u009b.txt"', 1, true) ~= nil and json.out:find('"b\\u202efdp.exe"', 1, true) ~= nil,
-    json.out)
+  assert(json.out == '{"name":"a\\u009b.txt","size":1}\n{"name":"b\\u202efdp.exe","size":2}\n', json.out)
+  local none = run(tmp, { "file", "list", "--json" })
+  assert(none.code == 0 and none.out == "", none.out .. none.err)
   local got = run(tmp, { "file", "get", "/in" }, nil, false, function(ran: Ran)
     two(ran)
     ran.files["/in/a\xC2\x9B.txt"] = "old"
@@ -551,6 +552,11 @@ end
 --- The targets list by name, and a file goes to one named by its first
 --- label, under its own name or --name, from a file or standard input.
 local function test_file_send_names_a_target_and_streams_the_file(tmp: string)
+  local json = run(tmp, { "file", "targets", "--json" })
+  assert(json.code == 0, json.err)
+  local _, targets = json.out:gsub('{"addresses":%[[^\n]*"stable_id":"[^"\n]+"}\n', "")
+  local _, lines = json.out:gsub("\n", "")
+  assert(targets == lines and lines > 1, json.out)
   local listed = run(tmp, { "file", "targets" })
   assert(listed.code == 0, listed.err)
   assert(listed.out == "alpha.tail1234.ts.net  nALPHA  100.64.0.2  macOS\n" ..
