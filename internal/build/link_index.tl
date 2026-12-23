@@ -373,20 +373,27 @@ local record Listing
   --- The names in it, each in lower case, since a disk may find a file by another case of its name. Nil where it
   --- cannot be listed, or holds a name that is not ASCII, which a disk may find by yet other spellings.
   names?: {string:boolean}
+  --- The digest of the names as listed, where there are `names`.
+  digest?: string
+  --- Whether it lists what the digest it was asked with was of; it has neither of the above then.
+  same: boolean
 end
 
-local function listing_of(directory: string): Listing
+local function listing_of(directory: string, last?: string): Listing
   local status, _ = Fs.status(directory)
-  if status == nil then return { gone = false } end
-  if not status.is_dir then return { gone = true } end
+  if status == nil then return { gone = false, same = false } end
+  if not status.is_dir then return { gone = true, same = false } end
   local entries, _ = Fs.list(directory)
-  if entries == nil then return { gone = false } end
+  if entries == nil then return { gone = false, same = false } end
+  -- No name holds a slash.
+  local digest = Hash.hex_sha256(table.concat(entries, "/"))
+  if digest == last then return { gone = false, same = true } end
   local names: mut {string:boolean} = {}
   for _, name in ipairs(entries) do
-    if name:find("[\128-\255]") ~= nil then return { gone = false } end
+    if name:find("[\128-\255]") ~= nil then return { gone = false, same = false } end
     names[name:lower()] = true
   end
-  return { gone = false, names = names }
+  return { gone = false, names = names, digest = digest, same = false }
 end
 
 --- The directory and the name of `path` where the listing of the one can say that nothing is at the other: false for a
@@ -402,22 +409,12 @@ end
 --- Whether nothing is, now, at any of `names` (a line each) in `directory`, where an earlier call found nothing. Most
 --- of what a tree's links ask of the disk is a name that is no file's, a shortcut's looked for in the directory of the
 --- file that holds it and in the root, so a listing of each directory answers for thousands of stats. It says so only
---- of a name no entry has in any case; any other is looked at.
-local function still_absent(directory: string, names: string): boolean
-  local listing = listing_of(directory)
-  if listing.gone then return true end
+--- of a name no entry has in any case; any other is looked at. `last` is the digest of the last listing that held none
+--- of `names` in any case ([`none_listed`]): where the directory lists the same, no name is compared.
+local function still_absent(directory: string, names: string, last?: string): boolean
+  local listing = listing_of(directory, last)
+  if listing.gone or listing.same then return true end
   local entries = listing.names
-  -- Lowered all at once: most directories hold none of the names asked for in them.
-  local maybe = entries == nil
-  if entries ~= nil then
-    for name in names:lower():gmatch("[^\n]+") do
-      if entries[name] ~= nil then
-        maybe = true
-        break
-      end
-    end
-  end
-  if not maybe then return true end
   for name in names:gmatch("[^\n]+") do
     if entries == nil or entries[name:lower()] ~= nil then
       local st, _ = Fs.stat(directory .. "/" .. name)
@@ -425,6 +422,18 @@ local function still_absent(directory: string, names: string): boolean
     end
   end
   return true
+end
+
+--- The digest of what `directory` lists now where that holds none of `names` in any case, for [`still_absent`]; nil
+--- otherwise. It compares the names with the listing it digests, since a file may have come since each was looked for.
+local function none_listed(directory: string, names: {string}): string?
+  local listing = listing_of(directory)
+  local entries = listing.names
+  if entries == nil then return nil end
+  for _, name in ipairs(names) do
+    if entries[name:lower()] ~= nil then return nil end
+  end
+  return listing.digest
 end
 
 --- The memo an earlier [`link_index.pending`] kept under `fingerprint`, and
@@ -448,6 +457,8 @@ local function recalled(db: Database, fingerprint: string, unread?: boolean): li
   local matched, asked = false, false
   local kept_digest: string? = nil
   local kept_signed = ""
+  -- The digest of each directory's listing, whose rows ("a listing") come before the names ("absent").
+  local listed: mut {string:string} = {}
   for _, row in ipairs(kept) do
     local what, path, value, found = row:text(1), row:text(2), row:text(3), row:integer(4) == 1
     if what == "fingerprint" then
@@ -465,8 +476,10 @@ local function recalled(db: Database, fingerprint: string, unread?: boolean): li
         return nil, false, nil, ""
       end
       memo.kinds[path] = value
+    elseif what == "a listing" then
+      listed[path] = value
     elseif what == "absent" then
-      if not still_absent(path, value) then return nil, false, nil, "" end
+      if not still_absent(path, value, listed[path]) then return nil, false, nil, "" end
       if unread ~= true then
         for name in value:gmatch("[^\n]+") do
           memo.kinds[path .. "/" .. name] = ""
@@ -525,6 +538,8 @@ local function remember(db: Database, fingerprint: string, code: string, root: s
     for directory, names in pairs(absent) do
       table.sort(names)
       add("absent", directory, table.concat(names, "\n"))
+      local listed = none_listed(directory, names)
+      if listed ~= nil then add("a listing", directory, listed) end
     end
     for path, answer in pairs(memo.reals) do
       add("real", path, answer[1])
