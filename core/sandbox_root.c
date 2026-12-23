@@ -1645,6 +1645,10 @@ _Noreturn int spawn_child (void *argument) {
   default_signals();
   close(plan->status_read);
   int failure = 0;
+  /* "0" is the process that writes it: this one alone, though the parent
+   * shares its memory. CLONE_INTO_CGROUP would need clone3, which has no
+   * C wrapper to start a child on a stack of its own. */
+  if (plan->cgroup >= 0 && write(plan->cgroup, "0", 1) != 1) failure = errno;
   /* dup2 onto a target can overwrite another mapping's source, so every
    * source is first pinned above everything the child is handed. A
    * source that is its own target is pinned too: the copy is what makes

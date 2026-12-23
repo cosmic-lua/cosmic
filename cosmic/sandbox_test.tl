@@ -169,7 +169,7 @@ local function test_merge_agrees_on_one_limit_and_refuses_two()
     { limits = { open_files = 8, file_bytes = 100, processes = 2 } })
   assert(assert(out.limits).open_files == 8 and assert(out.limits).cpu_seconds == 3)
   assert(assert(out.limits).file_bytes == 100 and assert(out.limits).processes == 2)
-  for _, field in ipairs({ "open_files", "file_bytes", "cpu_seconds", "processes", "tmp_bytes" }) do
+  for _, field in ipairs({ "open_files", "file_bytes", "cpu_seconds", "processes", "tmp_bytes", "memory_bytes", "cpu_percent" }) do
     local a: Sandbox.Limits = {}
     local b: Sandbox.Limits = {}
     if field == "open_files" then a.open_files, b.open_files = 1, 2 end
@@ -177,6 +177,8 @@ local function test_merge_agrees_on_one_limit_and_refuses_two()
     if field == "cpu_seconds" then a.cpu_seconds, b.cpu_seconds = 1, 2 end
     if field == "processes" then a.processes, b.processes = 1, 2 end
     if field == "tmp_bytes" then a.tmp_bytes, b.tmp_bytes = 1, 2 end
+    if field == "memory_bytes" then a.memory_bytes, b.memory_bytes = 1, 2 end
+    if field == "cpu_percent" then a.cpu_percent, b.cpu_percent = 1, 2 end
     local none, why = Sandbox.union({ limits = a }, { limits = b })
     assert(none == nil and tostring(why):find("limits." .. field, 1, true) ~= nil, why)
   end

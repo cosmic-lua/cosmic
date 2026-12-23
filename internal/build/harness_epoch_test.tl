@@ -251,6 +251,8 @@ local unheld_split: {string:string} = {
     "worker's policy has (a test reaches loopback alone), so it decides no worker's hold",
   ["cosmic.sandbox.seatbelt"] = "it compiles a Seatbelt profile, which holds a process " ..
     "only on macOS, where no worker is sandboxed",
+  ["cosmic.child.cgroup"] = "it makes the cgroup of a policy's `limits.memory_bytes` or `limits.cpu_percent`, " ..
+    "which no worker's policy has",
 }
 
 --- A standard-library module of the harness held alone, whose requires are

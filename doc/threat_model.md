@@ -23,8 +23,9 @@ these are not defended against:
 - a fault in the kernel, in the hardware, or in a trusted part below.
 - a program that uses up what its policy leaves unlimited. by default
   that is CPU time and disk, and threads and processes too unless
-  `isolate` is set and the kernel is Linux 5.17 or later. a policy has
-  no limit for memory.
+  `isolate` is set and the kernel is Linux 5.17 or later, and memory:
+  `limits.memory_bytes` and `limits.cpu_percent` hold the processes of a
+  sandbox together where cosmic may make a cgroup for it.
 
 ## the sandbox
 

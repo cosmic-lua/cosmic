@@ -938,6 +938,8 @@ struct spawn_options {
   /* The relay's channel, or -1 for none, and its two ports. */
   int relay_channel;
   int relay_ports[2];
+  /* The cgroup.procs the child joins its cgroup by, or -1 for none. */
+  int cgroup;
 #if defined(__APPLE__)
   /* Where the profile's text and its parameters, names and values
    * alternating, are: in the strings of the tables given. */
@@ -1237,6 +1239,7 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   static const char *const known[] = {
     "grants", "resolved", "rlimits", "unveil", "proc", "sockets",
     "offline", "online", "relay", "user", "group", "promises", "seatbelt", "whole",
+    "cgroup",
   };
   refuse_unknown_keys(L, 10, known, sizeof known / sizeof known[0], "sandbox");
   lua_pushliteral(L, "promises");
@@ -1264,6 +1267,16 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   }
   lua_pop(L, 1);
   o->proc_only = sandbox_flag(L, "proc", "proc must be a boolean");
+  lua_pushliteral(L, "cgroup");
+  lua_rawget(L, 10);
+  if (!lua_isnil(L, -1)) {
+    if (!lua_isinteger(L, -1)) return luaL_argerror(L, 1, "sandbox: cgroup must be a descriptor");
+    lua_Integer cgroup = lua_tointeger(L, -1);
+    if (cgroup < 0 || cgroup > INT_MAX) return luaL_argerror(L, 1, "sandbox: cgroup is out of range");
+    cosmic_argfd(L, 1, cgroup);
+    o->cgroup = (int)cgroup;
+  }
+  lua_pop(L, 1);
   lua_pushliteral(L, "rlimits");
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
@@ -2179,6 +2192,7 @@ COSMIC_SYSCALL(spawn, 1) {
   o.seatbelt_anchor = lua_gettop(L);
 #endif
   o.relay_channel = -1;
+  o.cgroup = -1;
   o.relay_ports[0] = 3128;
   o.relay_ports[1] = 1080;
   if (!lua_isnoneornil(L, 10)) {
@@ -2213,7 +2227,7 @@ COSMIC_SYSCALL(spawn, 1) {
   }
 #endif
 #if !defined(__linux__)
-  if (o.unveiling || o.offline || o.credentials || o.granting) return cosmic_fail(L, ENOSYS);
+  if (o.unveiling || o.offline || o.credentials || o.granting || o.cgroup >= 0) return cosmic_fail(L, ENOSYS);
 #else
   if (o.unveiling && !sandbox_room()) return cosmic_fail(L, errno);
   /* A test worker a Landlock ruleset holds is started with
@@ -2515,7 +2529,7 @@ COSMIC_SYSCALL(spawn, 1) {
     .descriptor_limit = descriptor_limit, .process_group = process_group, .terminal = terminal,
     .ends_with_parent = ends_with_parent,
     .credentials = o.credentials, .user = o.credential_user, .group = o.credential_group,
-    .confine = confine,
+    .cgroup = o.cgroup, .confine = confine,
     .promising = o.promising, .promises = o.promise_bits, .held = held,
     .rlimit_count = o.rlimit_count, .rlimits = o.rlimits,
 #if defined(__APPLE__)

@@ -139,6 +139,10 @@ local function unsupported(policy: rules.Policy): string
   if limits ~= nil and limits.tmp_bytes ~= nil then
     return "limits.tmp_bytes needs a /tmp of the sandbox's own"
   end
+  if limits ~= nil and limits.memory_bytes ~= nil then
+    return "limits.memory_bytes needs a cgroup"
+  end
+  if limits ~= nil and limits.cpu_percent ~= nil then return "limits.cpu_percent needs a cgroup" end
   for name in pairs(setup.set_env_digests or {}) do
     local set_env = setup.set_env
     if set_env == nil or set_env[name] == nil then
