@@ -20,6 +20,7 @@ local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 local searchable = require("internal.build.searchable")
 local fixture = require("cmd.cosmic.sandbox_tool_fixture")
 
@@ -73,34 +74,54 @@ local function test_closure_runs_a_script_on_the_modules_it_requires(tmp: string
   assert(again.code == 3 and again.out:find("main\tnil", 1, true) ~= nil, again.out .. again.err)
 end
 
---- A signal that comes while a run seals its program ends the run by that signal, and leaves neither the directory the
---- program is sealed in nor the one it is built in.
-local function test_a_signal_while_a_program_is_sealed_leaves_no_directory(tmp: string)
+--- A script that says it runs, and then waits.
+local WAITS <const> = [[
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+return function(): integer
+  assert(Fs.put(Fs.stdout, "up\n"))
+  assert(Clock.sleep(Clock.seconds(60)))
+  return 0
+end
+]]
+
+--- A signal ends a run that sealed its program by that signal, and leaves neither the directory the program is sealed in
+--- nor the one it is built in: one that comes as soon as there is a directory, and one that comes as the program runs.
+local function test_a_signal_leaves_no_directory_of_a_sealed_program(tmp: string)
   local top = assert(sys.realpath(tmp)) .. "/top"
   assert(Fs.mkdirs(top))
+  assert(Fs.write(tmp .. "/run.tl", WAITS))
+  searchable.share(tmp .. "/run.tl")
   searchable.open(tmp)
   local env: mut {string:string} = {}
   for name, value in pairs(Test.environment()) do
     env[name] = value
   end
   env["TMPDIR"] = top
-  local program = assert(Proc.executable())
-  for _, words in ipairs({ { "sandbox", "--closure", "--", program, "run.tl" },
-      { "sandbox", "--modules", "cosmic.json", "--", program } }) do
-    assert(Fs.write(tmp .. "/run.tl", SCRIPT))
-    searchable.share(tmp .. "/run.tl")
+  local words = { "sandbox", "--closure", "--", assert(Proc.executable()), "run.tl" }
+  for _, running in ipairs({ false, true }) do
     for _, signal in ipairs({ sys.SIGTERM, sys.SIGINT }) do
       local started = Test.cosmic(words, {
-        cwd = tmp, env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
+        cwd = tmp, env = env, stdin = "null", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60),
       })
       local run <close> = assert(Child.start(started.argv, started.options))
-      while #assert(Fs.list(top)) == 0 do
-        assert(not assert(run:try_wait()).finished, "the run ended before it made a directory")
+      if running then
+        local said, _ = assert(run.stdout_stream):read(3)
+        if said ~= "up\n" then
+          local refused = assert(run:wait())
+          if ChildPolicy.unsandboxable(refused.stderr or "") then
+            Test.skip(refused.stderr or "")
+          end
+          assert(false, tostring(refused.code) .. ": " .. (refused.stderr or ""))
+        end
+      else
+        while #assert(Fs.list(top)) == 0 do
+          assert(not assert(run:try_wait()).finished, "the run ended before it made a directory")
+        end
       end
       assert(sys.kill(run.pid, signal))
       local ended = assert(run:wait())
-      assert(ended.signal == signal, tostring(ended.code) .. ": " .. (ended.stderr or ""))
-      assert(ended.stdout == "", "the program ran: " .. tostring(ended.stdout))
+      assert(ended.signal == signal and ended.stderr == "", tostring(ended.code) .. ": " .. (ended.stderr or ""))
       local left = assert(Fs.list(top))
       assert(#left == 0, table.concat(left, " "))
     end
