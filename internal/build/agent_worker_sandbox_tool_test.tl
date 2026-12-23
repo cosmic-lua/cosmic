@@ -108,6 +108,7 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   local dir = assert(Fs.absolute(assert(Fs.mkdtemp("agent-worker-"))))
   assert(Fs.mkdirs(dir .. "/bin"))
   assert(Fs.mkdirs(dir .. "/cosmic"))
+  assert(Fs.mkdirs(dir .. "/sub/.git"))
   assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
   local code = "local Host = require(\"cosmic.agent.host\")\nHost.write(\"cosmic/x.tl\", \"x\")\n"
   local w = Worker.new()
@@ -135,11 +136,19 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
     assert(moved["ok"] == false and tostring(moved["error"]):find("--grant cosmic:rwc", 1, true) ~= nil and
         tostring(moved["error"]):find("write the file at its new path", 1, true) ~= nil, shown(moved))
   end
-  -- The launcher, which no grant reopens, gets no such advice.
-  local launcher = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"bin/cosmic\")!\n", { cwd = dir, policy = p, seconds = 60 }))
-  local kept = tostring(launcher["error"])
-  assert(launcher["ok"] == false and kept:find("no --grant", 1, true) ~= nil and
-      kept:find("write the file", 1, true) == nil, shown(launcher))
+  -- The launcher, which no grant reopens, gets no such advice, even where the other name has a grant.
+  for _, from in ipairs({ "free.tl", "cosmic/held.tl" }) do
+    local launcher = assert(Worker.run(w, "Fs.rename(\"" .. from .. "\", \"bin/cosmic\")!\n",
+      { cwd = dir, policy = p, seconds = 60 }))
+    local kept = tostring(launcher["error"])
+    assert(launcher["ok"] == false and kept:find("no --grant", 1, true) ~= nil and
+        kept:find("write the file", 1, true) == nil, shown(launcher))
+  end
+  -- Nor does a repository below: the --uncap that reopens it lifts its hold, so the rename itself works then.
+  local below = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"sub/.git/x\")!\n", { cwd = dir, policy = p, seconds = 60 }))
+  local uncap = tostring(below["error"])
+  assert(below["ok"] == false and uncap:find("--uncap", 1, true) ~= nil and
+      uncap:find("write the file", 1, true) == nil, shown(below))
   -- A name that holds the words of a rename is not taken for another path.
   local odd = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"/usr/a: rename to cosmic/b\")!\n",
     { cwd = dir, policy = p, seconds = 60 }))
@@ -161,7 +170,10 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   local wrote = assert(Worker.run(w, code, { cwd = dir, policy = open, seconds = 60 }))
   local made, _ = Fs.read(dir .. "/cosmic/x.tl")
   assert(wrote["ok"] == true and made == "x", shown(wrote))
-  -- What a refused rename says to do works under that grant.
+  -- What a refused rename says to do works under that grant, and the rename itself does not.
+  local still = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"cosmic/c.tl\")!\n",
+    { cwd = dir, policy = open, seconds = 60 }))
+  assert(still["ok"] == false and Fs.read(dir .. "/free.tl") == "x", shown(still))
   local copied = assert(Worker.run(w, "Fs.write(\"cosmic/b.tl\", Fs.read(\"free.tl\")!)!\nFs.remove(\"free.tl\")!\n",
     { cwd = dir, policy = open, seconds = 60 }))
   assert(copied["ok"] == true and Fs.read(dir .. "/cosmic/b.tl") == "x", shown(copied))

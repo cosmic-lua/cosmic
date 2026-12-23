@@ -678,19 +678,22 @@ local function raised(value: any, held: {string}): string
     paths = { paths[1]!, to }
   end
   -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as it is.
+  local copies = crosses
   local ok, holds = pcall(function(): string
     local policy = require("cosmic.agent.policy")
     local told = ""
     for _, path in ipairs(paths) do
       local name = policy.held_why(".", path, why, held)
-      if name ~= nil and told:find(name, 1, true) == nil then told = told .. ": " .. name end
+      if name ~= nil then
+        if told:find(name, 1, true) == nil then told = told .. ": " .. name end
+        -- What no grant reopens takes no copy either, and an --uncap lifts the hold, so the rename itself works.
+        if name:find("running the agent with --grant ", 1, true) == nil then copies = false end
+      end
     end
     return told
   end)
   if not ok or holds == "" then return said end
-  if not crosses or holds:find("the person reopens it", 1, true) == nil then
-    return said .. holds
-  end
+  if not copies then return said .. holds end
   return said .. holds .. "; with a grant of one name alone, a rename into or out of it still fails: write the file at " ..
     "its new path and remove the old one"
 end
