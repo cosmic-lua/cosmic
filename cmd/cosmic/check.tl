@@ -122,17 +122,18 @@ local function list_trusted(argv: {string}, files: {string}): integer
   end
   local reach, trouble = trusted.reach(sources, narrow.paths(root, files))
   if reach == nil then
-    voice.complain(trouble)
+    voice.complain(trouble .. (if stale == "" then "" else ", " .. stale end))
     return Flags.UNDONE
   end
   local bindings: mut {string: boolean} = {}
-  local binding_count = 0
+  local binding_count, whole = 0, 0
   for _, one in ipairs(reach.declared) do
     if bindings[one.module] ~= true then
       bindings[one.module] = true
       binding_count = binding_count + 1
     end
-    local at = if one.file == "" then "" else one.file .. ":" .. tostring(one.line) .. ": " end
+    if one.symbol == "" then whole = whole + 1 end
+    local at = if one.file == "" then "" else one.file .. (if one.line == 0 then "" else ":" .. tostring(one.line) end) .. ": " end
     local used = if one.symbol == "" then " (the module, required by " .. one.first .. ")"
       else " " .. one.symbol .. " (" .. plural.count(one.uses, "line") .. ", first " .. one.first .. ")" end
     log:say(at .. one.module .. used)
@@ -144,8 +145,8 @@ local function list_trusted(argv: {string}, files: {string}): integer
     log:say(one.file .. ":" .. tostring(one.line) .. ": marker " .. one.stage .. " " .. one.code ..
         (if one.count == 1 then "" else "*" .. tostring(one.count) end))
   end
-  voice.summary(plural.count(reach.modules, "module") .. " read: " .. plural.count(#reach.declared, "declaration") ..
-      " of " .. plural.count(binding_count, "C module") .. ", " .. plural.count(held, "marked finding") .. " (" ..
+  voice.summary(plural.count(reach.modules, "module") .. " read: " .. plural.count(#reach.declared - whole, "declaration") ..
+      " of " .. plural.count(binding_count, "C module") .. " (" .. tostring(whole) .. " in whole)" .. ", " .. plural.count(held, "marked finding") .. " (" ..
       plural.count(casts, "cast") .. ") and the declarations of Lua's library" ..
       (if stale == "" then "" else ", " .. stale end) .. ", " .. clock.took(started))
   return 0

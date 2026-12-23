@@ -65,6 +65,20 @@ local function test_declarations_require_declarations(tmp: string)
       "internal/cosmic/drum.d.tl:5 internal.cosmic.drum hit 1 cosmic/low.tl:5", said)
 end
 
+--- A module that requires declarations with no use of them recorded, as the program's own modules do, rests on them in
+--- whole, though another file uses a member.
+local function test_a_member_does_not_hide_the_module(tmp: string)
+  local db = docs_fixture.database(tmp, {
+    ["internal/cosmic/drum.d.tl"] = FILES["internal/cosmic/drum.d.tl"]!,
+    ["cosmic/low.tl"] = 'local _ = require("internal.cosmic.drum")\nlocal record low\nend\nreturn low\n',
+    ["cosmic/app.tl"] = 'local low = require("cosmic.low")\nlocal drum = require("internal.cosmic.drum")\ndrum.roll()\nreturn low\n',
+  })
+  local reach = assert(trusted.reach({ { handle = db, marked = true } }, { "cosmic/app.tl" }))
+  local said = lines(reach)
+  assert(said == "internal/cosmic/drum.d.tl:2 internal.cosmic.drum  0 cosmic/low.tl\n" ..
+      "internal/cosmic/drum.d.tl:4 internal.cosmic.drum roll 1 cosmic/app.tl:3", said)
+end
+
 --- Each path adds its modules, a directory all below it, and a path of no module is refused by name.
 local function test_paths(tmp: string)
   local db = docs_fixture.database(tmp, FILES)

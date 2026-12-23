@@ -20,7 +20,7 @@ local record trusted
   --- A declaration of the C code's that the modules use.
   record Declared
     --- The module of the declarations ([`internal.cosmic.hash`]), and the member ([`Hasher.digest`]), "" for the module in
-    --- whole: one required with no use of a member recorded.
+    --- whole: some module requires it with no use of a member recorded.
     module: string
     symbol: string
     --- Where it is declared, "" and 0 where no database says.
@@ -126,6 +126,14 @@ local function add_uses(uses: {Use}, file: string, out: mut {string: trusted.Dec
   end
 end
 
+--- Whether one of `uses` is of `module`.
+local function names_module(uses: {Use}, module: string): boolean
+  for _, use in ipairs(uses) do
+    if use.module == module then return true end
+  end
+  return false
+end
+
 --- Finds where each of `declared` is, in the first of `sources` whose docs say.
 local function place(sources: {trusted.Source}, declared: {trusted.Declared}): boolean, string
   for _, one in ipairs(declared) do
@@ -167,11 +175,11 @@ function trusted.reach(sources: {trusted.Source}, paths: {string}): trusted.Reac
         end
       end
     end
-    if not any then return nil, path .. ": no module of the tree's build" end
+    if not any then
+      return nil, path .. ": no module of the tree's build" .. (if path:sub(-5) == ".d.tl" then " (it declares, and has no code)" else "" end)
+    end
   end
   local by_name: mut {string: trusted.Declared} = {}
-  -- The file that first requires each module of declarations.
-  local required_by: mut {string: string} = {}
   local held: mut {trusted.Held} = {}
   local modules = 0
   local at = 1
@@ -207,20 +215,16 @@ function trusted.reach(sources: {trusted.Source}, paths: {string}): trusted.Reac
     if edges == nil then return nil, tostring(edge_trouble) end
     for _, edge in ipairs(edges) do
       local required = edge:text(1)
+      -- What requires a module of declarations and has no use of it recorded rests on all of it, whatever other files use.
+      local whole = required .. " "
+      local to = holding[required]
+      if to ~= nil and to.file == "" and by_name[whole] == nil and not names_module(uses[module] or {}, required) then
+        by_name[whole] = { module = required, symbol = "", file = "", line = 0, uses = 0, first = if file == "" then module else file end }
+      end
       if seen[required] ~= true then
         seen[required] = true
         queue[#queue + 1] = required
-        required_by[required] = if file == "" then module else file end
       end
-    end
-  end
-  local used: mut {string: boolean} = {}
-  for _, one in pairs(by_name) do
-    used[one.module] = true
-  end
-  for module, file in pairs(required_by) do
-    if holding[module]!.file == "" and used[module] ~= true then
-      by_name[module] = { module = module, symbol = "", file = "", line = 0, uses = 0, first = file }
     end
   end
   local declared: mut {trusted.Declared} = {}
