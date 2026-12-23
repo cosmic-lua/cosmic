@@ -50,7 +50,8 @@
 ---                   too (usage.iterations in reply); seq is the message
 ---                   its reply added; summary: 1 for a request that asked
 ---                   the model to sum up the conversation, which is no
----                   turn of it (seq is then the reply to come)
+---                   turn of it (seq is then the message that
+---                   holds the summary, or would)
 ---     systems       each system prompt sent, once (requests.system)
 ---     shapes        each body sent less messages and system, once
 ---                   (requests.shape): a request's whole body is its
@@ -335,6 +336,18 @@ function Sessions.last_read(db: Sqlite.Handle, id: integer): {tokens: integer, s
   local row = (rows or {})[1]
   if row == nil or row:is_null(1) then return nil end
   return { tokens = row:integer(1), seq = row:integer(2) }
+end
+
+--- The requests of session `id` that asked `model` for a summary since the message `since`, which holds the last that
+--- came (0 for none), and gave none: how many were refused (HTTP 400), cut off or empty, and how many messages the
+--- session held at the last of them that the provider answered; nil where it answered none.
+function Sessions.failed_summaries(db: Sqlite.Handle, id: integer, model: string, since: integer): {count: integer, messages: integer?}
+  local rows, _ = db:rows([[SELECT count(*), max(CASE WHEN status = 200 THEN seq - 1 END) FROM requests
+    WHERE session = ?1 AND model = ?2 AND summary = 1 AND seq > ?3
+      AND (status = 400 OR (status = 200 AND error IS NULL))]], { { integer = id }, model, { integer = since } })
+  local row = (rows or {})[1]
+  if row == nil then return { count = 0, messages = nil } end
+  return { count = row:integer(1), messages = if row:is_null(2) then nil else row:integer(2) end }
 end
 
 --- The database at `path`, made where there is none: its owner's alone

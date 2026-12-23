@@ -694,6 +694,39 @@ local function test_a_summary_is_kept_over_a_request_that_fails()
   assert(#ended_sent == 4 and messages_sent(ended_sent, 4) == messages_sent(ended_sent, 3))
 end
 
+local function test_a_failed_summary_is_not_paid_for_again_at_each_prompt()
+  local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("cut", 900, "length"),
+    streamed_text("third answer", 38500), streamed_text("fourth answer", 38600), streamed_text("the summary", 900),
+    streamed_text("fifth answer", 500) }, 64000)
+  local k = agent_fixture.kept({}, {}, "x/y")
+  s.db, s.id = k.db, k.session.id
+  assert(s:prompt("first question"))
+  s.budget = { cost = 0.005 }
+  assert(not s:prompt("second question") and #sent == 2)
+  -- The summary failed and spent the budget: the next prompt gets its reply, to the whole conversation.
+  local ok, why = s:prompt("third question")
+  assert(ok, why)
+  assert(#sent == 3 and not has(messages_sent(sent, 3), "replaced by your summary"))
+  -- So does one of another process, which reads what failed from where the session is kept.
+  local later, later_sent = session_on({ streamed_text("fourth answer", 38600) }, 64000, nil, s.messages)
+  later.db, later.id, later.budget = s.db, s.id, s.budget
+  assert(later:prompt("fourth question"))
+  assert(#later_sent == 1 and later.summary_failures == 1 and later.summary_failed_at == 3)
+  -- Once more is said, a summary is asked for again.
+  assert(s:prompt("fourth question") and #sent == 4)
+  assert(s:prompt(string.rep("word ", 3000)))
+  assert(#sent == 6 and has(messages_sent(sent, 5), "replaced by your summary") and s.summary_failed_at == nil)
+end
+
+local function test_a_failed_summary_is_asked_for_again_where_the_next_request_does_not_fit()
+  local s, sent = session_on({ streamed_text("first answer", 62000), streamed_text("cut", 900, "length"),
+    streamed_text("the summary", 900), streamed_text("third answer", 500) }, 64000)
+  assert(s:prompt("first question"))
+  s.budget = { cost = 0.005 }
+  assert(not s:prompt("second question") and s:prompt("third question"))
+  assert(#sent == 4 and has(messages_sent(sent, 3), "replaced by your summary"))
+end
+
 local function test_a_request_that_fails_after_a_summary_spent_the_budget_ends_the_turn()
   local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900), "400 {}" },
     64000)

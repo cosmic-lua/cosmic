@@ -485,6 +485,9 @@ local record Agent
     mut holds_audio: boolean
     --- How many summaries in a row were refused (HTTP 400), cut off or empty: each more, the next may cover half as much.
     mut summary_failures: integer
+    --- How many messages the conversation held when a summary was last paid for and cut off or empty, with none come
+    --- since: no other is asked for until enough was added to it, or the next request does not fit. Nil where none was.
+    mut summary_failed_at?: integer
     --- Whether the last request was refused as one that does not fit the model's context is, however few tokens it
     --- counts for here.
     mut refused: boolean
@@ -1580,12 +1583,13 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
   end
   local summed = table.concat(words, "\n")
   if reply["stop_reason"] == "max_tokens" or summed:match("^%s*$") ~= nil then
+    s.summary_failed_at = #s.messages
     return "cut off", ""
   end
   local added, why = add(s, { role = "assistant", carried = #s.messages - cut + 1,
     content = Json.array({ { type = "compaction", content = summed } }) })
   if not added then return "unkept", why end
-  s.summary_failures, s.refused = 0, false
+  s.summary_failures, s.summary_failed_at, s.refused = 0, nil, false
   -- A count from before a summary is no more what the next request reads.
   s.read, s.read_to = nil, nil
   return "came", ""
@@ -1609,6 +1613,12 @@ local function crowded(s: Agent.Session): integer?
   if reads < most and not s.refused then return nil end
   -- Right after a summary, one more only where the request would not fit.
   if at == #s.messages and not overfull(s, reads, LEAST_TOKENS) then return nil end
+  -- One like the last would most likely fail as it did, and may spend the budget of each turn.
+  local failed_at = s.summary_failed_at
+  if failed_at ~= nil and not overfull(s, reads, 2 * LEAST_TOKENS) and
+      tokens_between(s, failed_at + 1, #s.messages) < most // 8 then
+    return nil
+  end
   local found = cut_of(s, reads)
   if found == nil then return nil end
   local cut, before = found.at, found.covers
@@ -1624,10 +1634,15 @@ local function crowded(s: Agent.Session): integer?
   return nil
 end
 
---- Has `s`, gone on with, know what its last request read, from where it is kept.
+--- Has `s`, gone on with, know what its last request read, and which summaries failed since the last that came, from
+--- where they are kept.
 local function learn_read(s: Agent.Session)
   local db, id = s.db, s.id
   if s.read ~= nil or s.provider.compact_at == nil or db == nil or id == nil then return end
+  if s.summary_failures == 0 then
+    local failed = Sessions.failed_summaries(db, id, s.model, s.compacted_at or 0)
+    s.summary_failures, s.summary_failed_at = failed.count, failed.messages
+  end
   local last = Sessions.last_read(db, id)
   -- One from before the last summary read what is no more sent.
   if last ~= nil and last.seq <= #s.messages and last.seq >= (s.compacted_at or 0) then
@@ -2007,6 +2022,7 @@ local class AgentSession is Agent.Session
   mut compacted_at?: integer
   mut holds_audio: boolean
   mut summary_failures: integer
+  mut summary_failed_at?: integer
   mut refused: boolean
   mut budget?: Agent.Budget
 
@@ -2084,7 +2100,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
     sent_ns = nil, read = nil, read_to = nil, context = nil, context_of = nil,
-    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false,
+    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, summary_failed_at = nil, refused = false,
     budget = options.budget,
   }
   return agent
