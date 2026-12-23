@@ -476,28 +476,6 @@ local function test_a_fresh_candidate_clears_the_build_directory_of_the_last(tmp
   assert(assert(Fs.read(trees .. "/ci/build.db")) == "built\n", "a fresh candidate cleared another project's build directory")
 end
 
---- Named phases that would stop part way are refused before the build: assemble after a build needs the
---- local-boundary phase between them. Any other order is let through.
-local function test_phases_that_would_stop_part_way_are_refused_first(tmp: string)
-  local root, env = checkout(tmp)
-  local tried = trying(root, env, { "build", "assemble", "fixtures" })
-  assert(tried.ok and tried.code == 2 and tried.diagnostic:find("needs local-boundary", 1, true) ~= nil,
-    tried.diagnostic .. tried.raised)
-  assert(assert(Fs.status(assert(env["COSMIC_CI_LOCAL"]))).exists == false, "the run made its state before refusing")
-  assert(Local.missing_phase({ "build", "local-boundary", "assemble" }) == "")
-  assert(Local.missing_phase({ "assemble", "fixtures" }) == "", "a rerun on the last candidate was refused")
-  assert(Local.missing_phase({ "build", "self-rebuild" }) == "")
-  assert(Local.missing_phase({ "boot", "assemble", "fixtures" }) == "", "a candidate with no suite needs no boundary")
-  assert(Local.missing_phase({ "build", "boot", "assemble" }) == "")
-  assert(Local.missing_phase({ "local-boundary", "build", "assemble" }) ~= "")
-  assert(Local.missing_phase({ "build", "local-boundary", "build", "assemble" }) ~= "", "a second build kept the boundary")
-  assert(Local.missing_phase({ "build", "darwin-suite", "assemble" }) ~= "")
-  assert(Local.missing_phase({ "local-suite", "format" }) ~= "")
-  assert(Local.missing_phase({ "build", "local-boundary", "darwin-suite", "assemble", "fixtures", "portable",
-    "portable-boundary" }) == "", "the default order was refused")
-  assert(Local.missing_phase({ "build", "local-boundary", "assemble", "build", "fixtures" }) == "")
-end
-
 --- A candidate whose last build directory cannot be named is not left for a named phase to run on that build.
 local function test_a_candidate_whose_build_directory_is_not_named_is_removed(tmp: string)
   local root, env = checkout(tmp)
@@ -523,7 +501,7 @@ local function test_default_phases_keep_the_workflow_order(tmp: string)
   local root, env = checkout(tmp)
   assert(invoke(root, env, {}) == 0)
   assert(assert(Fs.read(assert(env["TRACE"]))) ==
-      "build\nlocal-boundary\ndarwin-suite\nassemble\nfixtures\nportable\nportable-boundary\n")
+      "build\ndarwin-suite\nassemble\nfixtures\nportable\n")
 end
 
 local function test_fixed_point_is_skipped_unless_the_caller_runs_it(tmp: string)

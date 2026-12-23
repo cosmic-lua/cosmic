@@ -327,7 +327,7 @@ end
 --- that named none would key every test apart from the other's and stand on none of its verdicts. The cache is
 --- content-addressed (internal/build/caches.tl), so sharing it changes no verdict. It does change what the portable suite's
 --- start meets: the native tool's launcher has extracted the same cores there first, so the portable artifact verifies
---- an entry and the portable boundary's read-only run reads it; a cold extraction is the launcher fixtures'
+--- an entry and the portable phase's read-only run reads it; a cold extraction is the launcher fixtures'
 --- (phase_fixtures).
 function Orchestration.suite_cores(work: string): string
   return work .. "/suite-cores"
@@ -1283,6 +1283,8 @@ local record Snapped
   mut status: integer
 end
 
+--- Copies the working database of `c`'s candidate, as a suite left it, to `<diagnostics>/<label>` and checks the
+--- integrity of a disposable copy of that, with `cosmic`: the status of the check.
 local function snapshot(c: Context, diagnostics: string, label: string,
                         cosmic: string): integer
   assert(label:match("^[%w-]+$"), "invalid snapshot label")
@@ -1305,13 +1307,6 @@ local function snapshot(c: Context, diagnostics: string, label: string,
       write(out .. "/" .. name, read(BuildPaths.directory(c.root) .. "/" .. name))
     end
   end
-  local hashes = hash(out .. "/build.db") .. "  build.db\n"
-  for _, name in ipairs(sidecars) do
-    if assert(Fs.status(out .. "/" .. name)).exists then
-      hashes = hashes .. hash(out .. "/" .. name) .. "  " .. name .. "\n"
-    end
-  end
-  write(out .. "/hashes.sha256", hashes)
   State.external_path(Fs.temp_dir() .. "/probe", c.root)
   local inspect = assert(Fs.mkdtemp("cosmic-work-db-integrity-"))
   local integrity: Snapped = { status = 1 }
@@ -1381,8 +1376,6 @@ local function suite(c: Context, name: string, executable: string,
   local err = diagnostics .. "/" .. name .. "-test.err"
   local run = Orchestration.suite_run(env)
   local values = if name == "portable" then Orchestration.portable_promise(run.env) else run.env end
-  -- What an earlier attempt left: its boundary would otherwise pass for this run's.
-  assert(Fs.remove_tree(diagnostics .. "/" .. name .. "-boundary"))
   -- Its key parts said, as the checked suite's are, for its row.
   local words = with_census(run.words)
   local argv: mut {string} = { executable }
@@ -1400,7 +1393,7 @@ local function suite(c: Context, name: string, executable: string,
   write(diagnostics .. "/" .. name .. "-test.status", tostring(status) .. "\n")
   local snapped: Snapped = { status = 1 }
   local snap_called, snap_answer = pcall(function()
-    snapped.status = snapshot(c, diagnostics, name .. "-immediate", executable)
+    snapped.status = snapshot(c, diagnostics, name .. "-database", executable)
   end)
   local snapshot_status = snapped.status
   if not snap_called then
@@ -1444,7 +1437,6 @@ local host_systems <const>: {string:string} = {
   ["x86_64-linux-musl"] = "linux-x86_64", ["aarch64-linux-musl"] = "linux-aarch64", ["aarch64-macos"] = "macos-arm64" }
 
 local record PlatformContext
-  trailing?: string
   operation: Context
   root: string
   target: string
@@ -1581,8 +1573,7 @@ end
 --- its own, "darwin", which says the listed modules ran -- or nothing,
 --- said on stderr, where the native suite ran every test already
 --- ([`native_ran_every`]). A phase of its
---- own, after `local-boundary`: it writes the working database, which
---- the boundary holds unchanged since the native suite.
+--- own, after the native suite's.
 local function phase_darwin_suite(p: PlatformContext): integer
   if p.target ~= "aarch64-macos" then return 0 end
   local c = p.operation
@@ -1894,16 +1885,6 @@ local function phase_checked_build(p: PlatformContext): integer
   end)
 end
 
-local function phase_local_boundary(p: PlatformContext): integer
-  local c = p.operation
-  local root = p.root
-  local local_d = p.local_diagnostics
-  local s = snapshot(c, local_d, "local-boundary", BuildPaths.directory(root) .. "/bin/cosmic")
-  if s ~= 0 then return s end
-  assert(read(local_d .. "/local-immediate/hashes.sha256") == read(local_d .. "/local-boundary/hashes.sha256"), "local database changed across boundary")
-  return 0
-end
-
 --- The format check's command, below: `cosmic check .`, or, where
 --- COSMIC_CI_FORMAT_CHANGED names a file, one path a line, of what a pull
 --- request or a train changed since its merge base with main,
@@ -1942,14 +1923,7 @@ end
 --- workflow runs it in a step of its own on one leg, linux-x86_64's, and
 --- every leg's assemble skips it (COSMIC_CI_FORMAT=skip), as
 --- COSMIC_CI_CHECKED_SUITE does the checked suite.
---- Where a native suite ran, `fix` writes the working database only
---- after its boundary was checked (`local-boundary`); a job that ran
---- none has no boundary to keep.
 local function format_check(p: PlatformContext): integer
-  if assert(Fs.status(p.local_diagnostics .. "/local-immediate/hashes.sha256")).exists then
-    assert(assert(Fs.status(p.local_diagnostics .. "/local-boundary/hashes.sha256")).exists,
-      "no local-boundary snapshot; run the local-boundary phase first")
-  end
   if named("COSMIC_CI_FORMAT") == "skip" then
     local _, _ = Fs.put(Fs.stderr, "format check: skipped on this leg " ..
         "(COSMIC_CI_FORMAT=skip)\n")
@@ -2104,6 +2078,20 @@ local function phase_assemble(p: PlatformContext): integer
   return 0
 end
 
+--- The portable artifact starts on a cache of cores it cannot write, the
+--- one its suite filled.
+local function read_only_cache_run(c: Context, executable: string, cache: string): integer
+  local locked = step(c, "portable cache read-only mode",
+    function(): boolean, string return chmodded(cache, 0x140) end)
+  if locked ~= 0 then return locked end
+  local help = checked(c, "read-only cache execution",
+    { executable, "help" }, Clock.seconds(30), c.root, environment({ COSMIC_PORTABLE_CACHE = cache }))
+  local restored = step(c, "portable cache restore mode",
+    function(): boolean, string return chmodded(cache, 0x1c0) end)
+  if help ~= 0 then return help end
+  return restored
+end
+
 local function phase_portable(p: PlatformContext): integer
   local c = p.operation
   local portable_d = p.portable_diagnostics
@@ -2126,6 +2114,9 @@ local function phase_portable(p: PlatformContext): integer
   -- elsewhere it runs every test, as they do.
   local s = suite(portable_context, "portable", executable, portable_d,
     Orchestration.suite_env("portable", p.work, Env.all()))
+  if s == 0 then
+    s = read_only_cache_run(portable_context, executable, Orchestration.suite_cores(p.work))
+  end
   local hash_called, hash_error = pcall(function(): boolean
     write(portable_d .. "/portable-artifact.after.sha256", hash(executable) .. "\n")
     assert(read(portable_d .. "/portable-artifact.before.sha256") ==
@@ -2139,32 +2130,6 @@ local function phase_portable(p: PlatformContext): integer
   if s ~= 0 then return s end
   if not hash_called then return 1 end
   return s
-end
-
-local function phase_portable_boundary(p: PlatformContext): integer
-  local c = p.operation
-  local portable_d = p.portable_diagnostics
-  local fresh = p.fresh
-  local portable_context: Context = { db = c.db, worker = c.worker, run = c.run,
-    attempt = c.attempt, root = fresh, driver = c.driver, phase = c.phase }
-  local s = snapshot(portable_context, portable_d, "portable-boundary",
-    portable_d .. "/cosmic-portable")
-  if s ~= 0 then return s end
-  if p.trailing == "success" then
-    assert(read(portable_d .. "/portable-immediate/hashes.sha256") == read(portable_d .. "/portable-boundary/hashes.sha256"), "portable database changed across boundary")
-    local executable = portable_d .. "/cosmic-portable"
-    local cache = Orchestration.suite_cores(p.work)
-    local locked = step(portable_context, "portable cache read-only mode",
-      function(): boolean, string return chmodded(cache, 0x140) end)
-    if locked ~= 0 then return locked end
-    local help = checked(portable_context, "read-only cache execution",
-      { executable, "help" }, Clock.seconds(30), fresh, environment({ COSMIC_PORTABLE_CACHE = cache }))
-    local restored = step(portable_context, "portable cache restore mode",
-      function(): boolean, string return chmodded(cache, 0x1c0) end)
-    if help ~= 0 then return help end
-    if restored ~= 0 then return restored end
-  end
-  return 0
 end
 
 --- The candidate's tracked source, unpacked afresh at `destination`
@@ -2460,8 +2425,6 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return phase_changed_unsandboxed(p)
   elseif phase == "changed-core" then
     return phase_changed_core(p)
-  elseif phase == "local-boundary" then
-    return phase_local_boundary(p)
   elseif phase == "checked-narrowing" then
     return phase_checked_narrowing(p)
   elseif phase == "darwin-suite" then
@@ -2480,8 +2443,6 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return phase_assemble(p)
   elseif phase == "portable" then
     return phase_portable(p)
-  elseif phase == "portable-boundary" then
-    return phase_portable_boundary(p)
   elseif phase == "fixtures" then
     return phase_fixtures(p)
   elseif phase == "self-rebuild" then
@@ -2544,13 +2505,13 @@ local function run_phase(c: Context, name: string, action: function(): integer):
 end
 
 function Orchestration.platform(a: {string}): integer
-  local phase = assert(a[1], "usage: driver.tl platform PHASE [ARG]")
+  local phase = assert(a[1], "usage: driver.tl platform PHASE")
   local ctx = ContextEnv.read()
   local target = ContextEnv.target()
   local c: Context = { db = ctx.db, worker = ctx.worker, run = ctx.run,
     attempt = ctx.attempt, root = ctx.root, driver = assert(Fs.absolute(assert(Launch.driver()))),
     phase = phase }
-  local p: PlatformContext = { trailing = a[2], operation = c, root = ctx.root,
+  local p: PlatformContext = { operation = c, root = ctx.root,
     target = target, work = ctx.work, product = ctx.work .. "/product",
     contract = ctx.work .. "/contract", runtime = ctx.work .. "/runtime",
     local_diagnostics = ctx.work .. "/local-diagnostics",

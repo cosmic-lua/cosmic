@@ -1163,8 +1163,8 @@ checked verdicts of earlier runs, as the legs' suites stand on theirs
 changed ([`ci/changed_tests.tl`]). `bin/cosmic test --check-types` runs
 it anywhere.
 
-The wraps slow some code more than other code, so a speed test that
-holds one piece of work to a multiple of another ([`lang.speed`]) reads
+The wraps add more work to some code than to other code, so a speed test
+that holds one piece of work to a multiple of another ([`lang.speed`]) reads
 [`Test.mode`]'s `types_checked` and gives that run a limit of its own
 ([`internal/build/fix/format_speed_test.tl`]'s `budget`).
 

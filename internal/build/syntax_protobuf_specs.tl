@@ -30,8 +30,8 @@ local record ProtobufSpecs
 
   --- What a compile splices into `source`, the text `module` of `build` was read from: each call's functions, put
   --- after the call's table. None for a source with no such call, or that the compiler would refuse anyway. Where a
-  --- call cannot be resolved, none, and the refusal. A text that does not parse has none, but with `recovered`, for the
-  --- calls in what the parser recovers of it.
+  --- call cannot be resolved, none, and the refusal. A text that does not parse has none. With `recovered`, the calls in what
+  --- the parser recovers of it are read, a call that cannot be resolved is left out, and nothing is refused.
   splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): Found
 end
 
@@ -774,7 +774,7 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
   local read = build:parsed(module)
   if read ~= nil and not read.broken then
     local top = RecordCalls.required(read.chunk)[SCHEMA]
-    if file:sub(-3) ~= ".md" then
+    if file:sub(-3) ~= ".md" and recovered ~= true then
       local stray = RecordCalls.stray_use(read.chunk, source, SCHEMA, top, { message_of = true, enum_of = true },
         UNRESOLVED_ON_PURPOSE)
       if stray ~= nil then
@@ -800,7 +800,7 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
   local splices: mut {RecordCalls.Splice} = {}
   -- A call with fewer than a name and a table is not one the pattern below meets, so it would be neither completed nor
   -- refused, and would raise when it runs. The first such call in the file is refused; a guide is not.
-  if file:sub(-3) ~= ".md" then
+  if file:sub(-3) ~= ".md" and recovered ~= true then
     local lines = RecordCalls.lines(source)
     local short: Ast.Call? = nil
     Node.walk(chunk, function(node: Ast.Node)
@@ -834,11 +834,12 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
     local quoted_name = ("write the name out in the call: `%s.%s(\"Name\", { ... })`"):format(schema, what)
     local named_fix = ("name %s this module declares above the call, or one of a module it requires at its top level"):format(
       if what == "message_of" then "a record" else "an enum" end)
-    for _, hit in ipairs(calls_of(chunk, schema, ("$S.%s($N, $T, $$$MORE)"):format(what))) do
+    --- The splice of the call `hit`, none for one that needs none, or its refusal.
+    local function resolved(hit: Match.Hit): ProtobufSpecs.Found
       local where = schema .. "." .. what
       local more = hit.caps["___MORE"]
       -- A call that already has its functions is left as it is: they are functions the checker types.
-      if more ~= nil and #more.nodes > 0 then continue end
+      if more ~= nil and #more.nodes > 0 then return nothing end
       local named = assert(hit.caps["_N"], "the pattern captures _N")
       local table_cap = assert(hit.caps["_T"], "the pattern captures _T")
       local literal = named.nodes[1]
@@ -882,7 +883,14 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
         local plain = body == nil or (body.array == nil and #body.supers == 0)
         return refused(why, if plain then nil else "declare the message as a record of fields alone" end)
       end
-      splices[#splices + 1] = { at = Lexer.stop(chunk.tokens, table_cap.last) - 1, text = made }
+      return { splices = { { at = Lexer.stop(chunk.tokens, table_cap.last) - 1, text = made } } }
+    end
+    for _, hit in ipairs(calls_of(chunk, schema, ("$S.%s($N, $T, $$$MORE)"):format(what))) do
+      local found = resolved(hit)
+      if found.refusal ~= nil and recovered ~= true then return found end
+      for _, splice in ipairs(found.splices) do
+        splices[#splices + 1] = splice
+      end
     end
   end
   table.sort(splices, function(a: RecordCalls.Splice, b: RecordCalls.Splice): boolean

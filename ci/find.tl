@@ -17,7 +17,7 @@ local StepEnv = require("ci.step_env")
 local Env = require("cosmic.env")
 local Failures = require("ci.failures")
 local Jobs = require("ci.jobs")
-local PrereleaseSweep = require("ci.prerelease_sweep")
+local FailedJobs = require("ci.failed_jobs")
 
 local record Find
   --- One commit that is tested.
@@ -72,7 +72,7 @@ local function named_in(said: {string}, most: integer): {string}
 end
 
 --- The tests that two jobs or more of a run that `failed` name. The gate, which joins the others, is none.
-local function shared(failed: PrereleaseSweep.Failed): {string:boolean}
+local function shared(failed: FailedJobs.Run): {string:boolean}
   local seen, twice: mut {string:boolean}, mut {string:boolean} = {}, {}
   for _, job in ipairs(failed.jobs) do
     if job.name ~= "ci" then
@@ -95,7 +95,7 @@ end
 --- is asked before the others. Where `agreed`, only such tests are asked about.
 --- One job that the compiler refused is enough to ask which commit does not build:
 --- the others refuse the same tree. A test that `before`, an earlier question of the same train, held is not asked again.
-function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}, agreed: boolean, before?: Find.Asked): Find.Asked?
+function Find.asked(failed: FailedJobs.Run, points: {Find.Point}, agreed: boolean, before?: Find.Asked): Find.Asked?
   if failed.unbuilt then return { leg = "linux-x86_64", tests = {}, points = points } end
   local answered: mut {string:boolean} = {}
   if before ~= nil then
@@ -166,8 +166,8 @@ end
 --- no later one, which would show a flake; the last commit has no later one to
 --- show it. A job that ended and named no test,
 --- as one that lost its runner, says nothing of either.
-function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Found
-  local said: mut {string:PrereleaseSweep.FailedJob} = {}
+function Find.read(asked: Find.Asked, failed: FailedJobs.Run): Find.Found
+  local said: mut {string:FailedJobs.Job} = {}
   for _, job in ipairs(failed.jobs) do
     said[job.name] = job
   end

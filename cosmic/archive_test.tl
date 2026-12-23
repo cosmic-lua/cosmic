@@ -343,6 +343,28 @@ local function test_extract_skips_symlinks_by_default_without_erroring(tmp: stri
   end
 end
 
+--- A symlink that is passed over counts to no limit, so its path must cost little: neither a filter nor a split of
+--- the path is run for it. An unsafe path is still refused.
+local function test_extract_passes_over_a_symlink_without_asking_the_filter(tmp: string)
+  local archive = tmp .. "/a.tar"
+  local tw = assert(Archive.create(archive))
+  assert(tw:add_symlink(("a/"):rep(1000) .. "l", "t"))
+  assert(tw:add_file("f", "x"))
+  assert(tw:close())
+  local asked: mut {string} = {}
+  local written = assert(Archive.extract(archive, tmp .. "/out", { filter = function(path: string): boolean
+    asked[#asked + 1] = path
+    return true
+  end }))
+  assert(#written == 1 and #asked == 1 and asked[1] == "f", table.concat(asked, ","))
+  local bad = tmp .. "/bad.tar"
+  tw = assert(Archive.create(bad))
+  assert(tw:add_symlink("a/../../l", "t"))
+  assert(tw:close())
+  local none, trouble = Archive.extract(bad, tmp .. "/out")
+  assert(none == nil and tostring(trouble):find("unsafe entry path", 1, true) ~= nil, tostring(trouble))
+end
+
 local function test_extract_refuses_a_symlink_escaping_the_destination(tmp: string)
   local archive = tmp .. "/evil_link.tar"
   local w = assert(Stream.create(archive))

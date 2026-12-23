@@ -401,7 +401,9 @@ local record Options
   ---     remount nothing wider: the mounts it copies into a user namespace
   ---     of its own are locked (read-only, noexec, nosuid and nodev stay),
   ---     and in the sandbox's own user namespace it has no capability to
-  ---     mount at all.
+  ---     mount at all. It may not call umount2 or pivot_root, which
+  ---     bubblewrap and a cosmic released before 2026-12-23 build a
+  ---     root with: a sandbox of theirs fails to start there.
   ---   - What Landlock told apart and a bind cannot is refused at the
   ---     start, naming the letters to add: `w` without `c` on a directory
   ---     (a writable bind lets it make and remove files, too), `c` without

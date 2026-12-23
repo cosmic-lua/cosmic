@@ -1,6 +1,5 @@
---- The speed of the code generator ([`lang.codegen`]), held to ratios and never to a clock: a slow machine slows
---- every side of a ratio alike. Writing the Lua of a parsed program costs a small multiple of parsing it, and four
---- times the input costs about four times the time, for each form that could cost more than its length (a chain of
+--- The speed of the code generator ([`lang.codegen`]), held to counts of its work and never to a clock. Writing the Lua of a parsed program costs a small multiple of parsing it, and four
+--- times the input costs about four times as much, for each form that could cost more than its length (a chain of
 --- operands, of calls or of fields, a block of statements, a long list, a table of tables, blocks that nest, a
 --- chain of `elseif`).
 local Bench = require("cosmic.bench")
@@ -54,7 +53,7 @@ local function test_writing_lua_costs_a_small_multiple_of_parsing_and_scoping()
     local _ = Scopes.build(Parser.parse(lexed, "t.tl", "tl").chunk, "t.tl", {})
   end, function()
     local _ = Codegen.generate(tree.chunk, Scopes.build(tree.chunk, "t.tl", {}))
-  end, 4)
+  end, 2)
   assert(ok, "generating " .. why)
 end
 
@@ -124,9 +123,9 @@ local FORMS <const>: {string: function(n: integer): string} = {
   end,
 }
 
-local function test_four_times_the_input_costs_about_four_times_the_time_for_each_form()
+local function test_four_times_the_input_costs_about_four_times_as_much_for_each_form()
   for name, form in pairs(FORMS) do
-    local small, large = parsed(form(6)), parsed(form(24))
+    local small, large = parsed(form(3)), parsed(form(12))
     assert(#small.errors == 0 and #large.errors == 0, name .. " parses")
     local small_scoped = Scopes.build(small.chunk, "t.tl", {})
     local large_scoped = Scopes.build(large.chunk, "t.tl", {})
@@ -134,7 +133,7 @@ local function test_four_times_the_input_costs_about_four_times_the_time_for_eac
       local _ = Codegen.generate(small.chunk, small_scoped)
     end, function()
       local _ = Codegen.generate(large.chunk, large_scoped)
-    end, 10)
+    end, 6)
     assert(ok, name .. ": four times the input " .. why)
   end
 end
