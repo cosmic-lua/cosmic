@@ -9,6 +9,7 @@ local Types = require("cosmic.doc.types")
 local type Source = Types.Source
 
 local record Declared
+  type Source = Source
 end
 
 --- How many bytes of space `line` begins with.

@@ -585,7 +585,7 @@ end
 
 --- Each declaration of `name` in the Teal files `paths`, with the comment above it, as the files hold it now: it reads
 --- the files alone, no database, so a declaration no build has seen is found too, and one that is private. `name` is a
---- function, a method, a type or a file's own variable, whole ([`Shell.grep`], [`Shell.Hit`]) or by its last part (`grep`).
+--- function, a method, a type or a file's own variable, whole ([`Shell.Hit`]) or by its last part (`Hit`).
 --- None where nothing declares it; where only others of its last part are declared, a failure that names them. It goes
 --- by the layout `cosmic fix` gives a file: a declaration ends at the first `end` of its own indent. A record's field, a
 --- function assigned to a field and the second name of a `local a, b` are no declarations here.
