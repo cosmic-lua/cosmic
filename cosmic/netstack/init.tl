@@ -257,7 +257,8 @@ local class Conn is Connection.Carrier
   --- What has arrived, at most `max_bytes` (64 KiB by default), once
   --- something has; `false` once the peer has ended what it sends. Nil
   --- and a [`Failure`]: "timeout" or "cancelled" takes nothing, and a
-  --- later read may succeed; a reset is every read's after.
+  --- later read may succeed; a cancelled task's fails so even where
+  --- something has arrived. A reset is every read's after.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes <= 0 then
       error("netstack: read's max_bytes must be positive", 2)

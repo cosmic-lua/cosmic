@@ -160,6 +160,32 @@ local function test_a_shutdown_right_after_a_large_write_ends_cleanly()
   end)
 end
 
+--- A read cancelled in the same turn as the peer writes takes nothing,
+--- and the next read gets it all.
+local function test_a_read_cancelled_as_its_record_comes_leaves_it()
+  local task: Poll.Task? = nil
+  over_stacks(function(conn: Net.Conn)
+    assert(conn:serve_tls(certs()))
+    local reading = Poll.spawn(function()
+      local got, why = conn:read()
+      assert(got == nil and why.kind == "cancelled", "a cancelled read took " .. tostring(got))
+    end)
+    task = reading
+    assert(reading:join(Clock.seconds(10)))
+    local got, why = conn:read()
+    assert(got == "hello", tostring(got) .. ": " .. tostring(why))
+  end, function(conn: Net.Conn)
+    assert(conn:start_tls(trusting(), "localhost"))
+    while task == nil do assert(Clock.sleep(Clock.ms(1))) end
+    -- The reader is waiting by now.
+    assert(Clock.sleep(Clock.ms(5)))
+    assert(conn:write("hello"))
+    assert(task):cancel()
+    assert(conn:shutdown("write"))
+    local _, _ = conn:read()
+  end)
+end
+
 local function test_a_dialed_connections_timeout_bounds_its_handshake()
   local a, b = pair()
   Poll.run(function()
