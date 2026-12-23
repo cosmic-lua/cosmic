@@ -16,9 +16,10 @@
 ---   not tested for a table), and a value that is no name is evaluated once, in a function called on the spot.
 ---   An alias of `integer`, `true` or `false` tests for that.
 --- * An operand of a comparison that is a test is in parentheses.
---- * An `if` expression is `c and a or b` only where every value is truthy ([`Codegen.Inputs`]'s
----   `truthy`). Otherwise, as the one value of a `local`, a plain assignment to a name or a `return`, it is an `if` statement that assigns or returns in each arm;
----   anywhere else it is a function called on the spot. Both are right for a value that is false or nil.
+--- * An `if` expression is `c and a or b` only where every value is truthy ([`Codegen.Inputs`]'s `truthy`). Otherwise,
+---   as the one value of a `local`, a plain assignment to a name or a `return`, it is an `if` statement that assigns or
+---   returns in each arm; anywhere else it is a function called on the spot. Both are right for a value that is false
+---   or nil.
 --- * A method call `v:m(...)` of a record's function, which a value of the record does not hold, is the call
 ---   `R.m(v, ...)` on the record's table ([`Codegen.Inputs`]'s `receivers`); a receiver that is a call is in parentheses.
 --- * A `return` that ends a loop a `continue` jumps to the end of is `do return ... end`, since a label may not follow
@@ -41,8 +42,8 @@
 ---   patched parser ([`patch/lua/`]), which reads it only in a load of [`internal.cosmic.compiled`]: `{ ... } @ C`
 ---   is the table the constructor makes with `C` as its metatable, and `@v == C` is the test `v is C`, `@v` being
 ---   the metatable of `v`. Which table literals make a value of a class is the checker's to say ([`lang.check`]'s
----   [`Checked.literals`]), so the caller
----   names them ([`Codegen.Inputs`]'s `classes`); any other literal is a plain table.
+---   [`Checked.literals`]), so the caller names them ([`Codegen.Inputs`]'s `classes`); any other literal is a plain
+---   table.
 ---
 --- What the tree holds and Lua cannot yet say is refused with an [`Error`], and the text then lacks it: a `class`
 --- declared inside another type (`class_nested_refused`), which has no table of its own at run time.
@@ -52,7 +53,7 @@
 --- as a value, and an `is` of a local enum or alias writes the Lua type it
 --- stands for. It reads nothing of other modules itself: what an `is` of an
 --- imported type tests is what the caller passes ([`Codegen.Inputs`]'s `enums`,
---- `kinds` and `classes`, which come from the checker), and without them it is a test for a table.
+--- `kinds` and `tags`), and without them it is a test for a table.
 ---
 --- The generator keeps its state in a table of its own, so it is not
 --- re-entrant: it runs one generation at a time, as the one thread of a cosmic
@@ -100,7 +101,7 @@ local record Codegen
   end
 
   --- What the generator is told of a program beyond its syntax. A field left out tells it nothing: the Lua is then
-  --- written by the syntax alone, for a file compiled alone. A map is by the id of a node.
+  --- written by the syntax alone. A map is by the id of a node.
   record Inputs
     --- Whether an expression can be neither false nor nil. An `if` expression whose values all are is `c and a or b`, and
     --- any other is a function called on the spot, which is right for a value that is false or nil. By default only what
