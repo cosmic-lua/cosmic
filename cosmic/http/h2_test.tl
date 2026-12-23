@@ -1146,23 +1146,115 @@ local function test_a_flood_of_frames_that_do_no_work_ends_the_connection()
 end
 
 --- A server that answers each frame of a body with a PING, as gRPC's do,
---- is no flood.
+--- is no flood: the clock is held, so the budget does not grow. Each body
+--- is a byte and then an empty frame, as its Reader's end comes late.
 local function test_a_ping_for_each_frame_of_an_upload_is_no_flood()
+  local uploads <const> = 1100
+  local _time <close> = Testing.hold()
   exchange(function(conn: Net.Conn)
     local p = handshake(conn)
-    local _, f = read_request(p)
-    while true do
-      local data = next_of(p, H2.DATA)
-      if data.flags & H2.END_STREAM ~= 0 then break end
-      send(p, H2.PING, 0, 0, ("p"):rep(8))
+    for _ = 1, uploads do
+      local _, f = read_request(p)
+      local ended, echoes = false, 0
+      while echoes < 2 do
+        local g = next_frame(p)
+        if g.type == H2.DATA then
+          ended = g.flags & H2.END_STREAM ~= 0
+          send(p, H2.PING, 0, 0, ("p"):rep(8))
+        elseif g.type == H2.PING then
+          echoes = echoes + 1
+        end
+      end
+      assert(ended)
+      respond(p, f.stream, { { ":status", "200" } }, true)
     end
-    respond(p, f.stream, { { ":status", "200" } }, true)
-    -- The echoes come before it.
-    while next_frame(p).type ~= H2.GOAWAY do end
+    next_of(p, H2.GOAWAY)
   end, function(client: H2.Client)
-    local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a",
-      body = Stream.from_string(("u"):rep(2500), 1) }))
-    assert(response.status == 200)
+    for _ = 1, uploads do
+      local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a",
+        body = Stream.from_string("u", 1) }))
+      assert(response.status == 200)
+    end
+  end)
+end
+
+--- A Writer that takes what is written until `stuck`.
+local class Sticks is Stream.Writer
+  mut stuck: boolean
+  mut size: integer
+  wake: Poll.Notifier
+
+  function write(self, data: string): (true) | (nil, Failure)
+    if self.stuck then
+      local ok, why = self.wake:wait()
+      if not ok then return nil, why end
+    end
+    self.size = self.size + #data
+    return true
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A Reader that gives `first`, and `data` once woken.
+local class Later is Stream.Reader
+  mut first: string
+  fed: Fed
+  wake: Poll.Notifier
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if self.first ~= "" then
+      local first = self.first
+      self.first = ""
+      return first
+    end
+    if self.fed.at == 1 then
+      local ok, why = self.wake:wait()
+      if not ok then return nil, why end
+    end
+    return self.fed:read(max_bytes)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A server that may send many PINGs, for the many frames of an upload,
+--- and reads none of the answers: the client reads no more of them once
+--- its answers pile up.
+local function test_pings_into_a_stalled_write_are_read_no_further()
+  local _time <close> = Testing.hold()
+  local frames <const> = 45000
+  local ping = H2.frame({ type = H2.PING, flags = 0, stream = 0, payload = ("p"):rep(8) })
+  Poll.run(function()
+    local source: Later = {
+      first = H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" }), wake = Poll.notifier(),
+      fed = { data = ping:rep(frames), at = 1, wake = Poll.notifier(), skip = nil }, skip = nil,
+    }
+    local sink: Sticks = { stuck = false, size = 0, wake = Poll.notifier() }
+    local client <close> = H2.client(source, sink)
+    local sending = Poll.spawn(function()
+      local _, _ = client:request({ method = "PUT", path = "/", authority = "a",
+        body = Stream.from_string(("u"):rep(frames), 1) })
+    end)
+    while sink.size < 10 * frames do Clock.sleep(Clock.ms(50))! end
+    sink.stuck = true
+    source.wake:notify_all()
+    local was = -1
+    while source.fed.at ~= was do
+      was = source.fed.at
+      Clock.sleep(Clock.ms(50))!
+    end
+    assert(client:usable(), tostring(client:failure()))
+    assert(was > 1 and was < #source.fed.data, ("the client read %d of %d bytes"):format(was, #source.fed.data))
+    sending:kill()
   end)
 end
 
@@ -1272,6 +1364,20 @@ local function test_padded_headers_with_priority_read_as_their_block()
     local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a" }))
     assert(response.status == 200 and response.headers["x-a"] == "1")
     assert(response:read() == false)
+  end)
+end
+
+--- One with no byte to say how long its padding is is a frame too short.
+local function test_padded_headers_with_no_payload_are_a_frame_size_error()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    send(p, H2.HEADERS, H2.END_HEADERS | H2.PADDED, f.stream, "")
+    local code = string.unpack(">I4", next_of(p, H2.GOAWAY).payload, 5)
+    assert(code == H2.FRAME_SIZE_ERROR)
+  end, function(client: H2.Client)
+    local response, why = client:request({ method = "GET", path = "/", authority = "a" })
+    assert(response == nil and why.code == H2.FRAME_SIZE_ERROR)
   end)
 end
 
