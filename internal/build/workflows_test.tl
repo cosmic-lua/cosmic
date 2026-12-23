@@ -34,10 +34,9 @@ local DIR <const> = ".github/workflows"
 local ACTIONS <const> = ".github/actions"
 local READ <const>: Json.DecodeOptions = { json5 = true, hash_comments = true }
 
---- A step; `with` holds strings, booleans and numbers, so its values stay `any`.
-
--- TODO: type `with` per action, as that action's declared inputs, once the
--- tree holds a table of the actions the workflows use.
+--- A step; `with` holds strings, booleans and numbers, so its values stay
+--- `any`. internal/build/workflow_expressions_test.tl holds its names to the
+--- action's inputs.
 local record Step
   id?: string
   name?: string
@@ -235,88 +234,6 @@ local function test_flow_actions_keep_to_the_shared_subset()
     assert(actions[path] ~= nil, path .. " is not in flow style")
   end
   assert(count > 0, "no action under " .. ACTIONS)
-end
-
---- The expressions in an action's text: each `${{ ... }}`, and each
---- step's `if`, which is one whole without them.
-local function expressions(text: string, action: Action): {string}
-  local out: mut {string} = {}
-  for expression in text:gmatch("%${{(.-)}}") do
-    out[#out + 1] = expression
-  end
-  for _, step in ipairs(action.runs.steps) do
-    local condition = step["if"]
-    if condition ~= nil and not condition:find("${{", 1, true) then
-      out[#out + 1] = condition
-    end
-  end
-  return out
-end
-
---- The inputs `expression` reads, as `inputs.<name>` or
---- `inputs['<name>']`.
-local function inputs_read(expression: string): {string}
-  local out: mut {string} = {}
-  for name in expression:gmatch("inputs%.([%w_%-]+)") do
-    out[#out + 1] = name
-  end
-  for name in expression:gmatch("inputs%[%s*['\"]([^'\"]+)['\"]%s*%]") do
-    out[#out + 1] = name
-  end
-  return out
-end
-
---- Each input an action's expressions read is one it declares: a
---- misspelt input reads as empty.
--- TODO: hold the other expressions in the workflows and actions, as
--- actionlint would: that each context one names is available where it
--- stands, that `needs.<job>` names a job its job needs, that
--- `steps.<id>` names a step before it, and that `with` passes a local
--- action only inputs it declares. Only an action's
--- `inputs` are held today, so such a mistake fails at the run.
-local function test_an_action_reads_only_the_inputs_it_declares()
-  local count = 0
-  for path, text in pairs(flow_files(action_paths())) do
-    local action = read_as(ACTION, path, text)
-    local names = action.inputs or {}
-    for _, expression in ipairs(expressions(text, action)) do
-      for _, name in ipairs(inputs_read(expression)) do
-        count = count + 1
-        assert(names[name] ~= nil, path .. " reads inputs." .. name .. ", which it does not declare")
-      end
-    end
-  end
-  assert(count > 0, "no action reads an input")
-end
-
-local function test_an_input_is_read_however_it_is_written()
-  local action = read_as(ACTION, "synthetic", [=[{ name: "a", runs: { using: "composite", steps: [
-    { "if": "inputs.owner != ''" }, { "if": "${{ inputs.a }}" } ] } }]=])
-  local got = expressions("${{ inputs['b'] }} ${{ inputs.a }}", action)
-  assert(#got == 3 and got[3] == "inputs.owner != ''", table.concat(got, "|"))
-  local names = inputs_read([=[inputs.zig-cache == 'true' && inputs[ "x y" ] || inputs['z']]=])
-  assert(table.concat(names, ",") == "zig-cache,x y,z", table.concat(names, ","))
-end
-
---- No `env` of a workflow or a job reads the `runner` context, which
---- GitHub gives only a job's steps: one that does makes the workflow
---- file invalid, and its run fails before any job starts.
-local function test_no_job_env_reads_the_runner_context()
-  local count = 0
-  for path, text in pairs(flow_workflows()) do
-    local workflow = read_as(WORKFLOW, path, text)
-    local function held(env: {string: string}?, where: string)
-      for name, value in pairs(env or {}) do
-        count = count + 1
-        assert(not tostring(value):find("runner%."), where .. "'s env " .. name .. " reads the runner context")
-      end
-    end
-    held(workflow.env, path)
-    for job_name, job in pairs(workflow.jobs) do
-      held(job.env, path .. " job " .. job_name)
-    end
-  end
-  assert(count > 0, "no workflow or job has an env")
 end
 
 --- Each decoded flow-style workflow, by path.

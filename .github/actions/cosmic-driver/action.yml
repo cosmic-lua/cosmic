@@ -17,8 +17,8 @@
 # container's `runner`'s uid, so what the restore writes is the
 # bootstrap's already.
 #
-# internal/build/workflows_test.tl holds the expressions here only to naming
-# inputs declared above (see the TODO there).
+# internal/build/workflow_expressions_test.tl holds the expressions here, and
+# what a step passes this action.
 {
   name: "cosmic-driver",
   description: "Restore, verify and put on PATH the CI driver ci/cosmic-driver.pin names",
