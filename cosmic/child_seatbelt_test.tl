@@ -292,9 +292,11 @@ local function test_a_start_takes_thousands_of_grants_and_holds_each(tmp: string
   local took = Clock.monotonic_ns() - started
   expect(result.ok and result.stdout == "bytes-1bytes-4000plusodd", result)
   assert(took < Clock.seconds(5), "a start under 4000 grants took " .. tostring(took // 1000000) .. " ms")
-  -- A pattern that took "." for any byte or "+" for a repeat, that was not
-  -- anchored, or whose end matched before a last newline, would match these.
-  for _, name in ipairs({ "many-1xtxt", "many-1.txt2", "many-1.txt\n", "pluss@~ .txt", "plus@~ .txt", "many-4001.txt" }) do
+  -- A pattern that took "." for any byte, "+" for a repeat, or "@" or "~"
+  -- for more than itself, that was not anchored, or whose end matched
+  -- before a last newline, would match these.
+  for _, name in ipairs({ "many-1xtxt", "many-1.txt2", "many-1.txt\n", "pluss@~ .txt", "plus@~ .txt",
+      "plus+XX .txt", "plus+@x .txt", "many-4001.txt" }) do
     local refused = run({ CAT, file(name, "secret") }, { grants = grants })
     expect(not refused.ok and refused.stdout == "" and
         (refused.stderr or ""):find("Operation not permitted", 1, true) ~= nil, refused)

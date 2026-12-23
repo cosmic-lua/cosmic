@@ -43,8 +43,8 @@
 #define UNVEIL_MAX 4096
 
 /* The most parameters a Seatbelt profile takes (`Seatbelt`'s
- * `parameters`): a grant's path is at most one each, and a start hands them to the
- * child over a pipe of their own ([`cosmic_trampoline`]), so none is
+ * `parameters`): a grant's path is at most one each, and a start hands them
+ * to the child over a pipe of their own ([`cosmic_trampoline`]), so none is
  * bounded by argv. It is [`UNVEIL_MAX`], the most grants a start takes, and
  * 8 more for what the profile adds beside them: ROOT, the terminal's TTY
  * and the temporary directory's TMP. */
