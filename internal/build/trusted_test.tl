@@ -50,6 +50,21 @@ local function test_a_file_reaches_what_its_requires_use(tmp: string)
   }, "\n"), said)
 end
 
+--- What a module of declarations requires is reached with it, and is no module read.
+local function test_declarations_require_declarations(tmp: string)
+  local db = docs_fixture.database(tmp, {
+    ["internal/cosmic/drum.d.tl"] = '--- @kind binding\nlocal type Bell = require("internal.cosmic.bell")\n' ..
+      "local record drum\n  bell: Bell\n  hit: function(integer): integer\nend\nreturn drum\n",
+    ["internal/cosmic/bell.d.tl"] = FILES["internal/cosmic/bell.d.tl"]!,
+    ["cosmic/low.tl"] = 'local drum = require("internal.cosmic.drum")\nlocal record low\nend\n' ..
+      "function low.one(): integer\n  return drum.hit(1)\nend\nreturn low\n",
+  })
+  local reach = assert(trusted.reach({ { handle = db, marked = true } }, { "cosmic/low.tl" }))
+  local said = lines(reach)
+  assert(reach.modules == 1 and said == "internal/cosmic/bell.d.tl:2 internal.cosmic.bell  0 internal.cosmic.drum\n" ..
+      "internal/cosmic/drum.d.tl:5 internal.cosmic.drum hit 1 cosmic/low.tl:5", said)
+end
+
 --- Each path adds its modules, a directory all below it, and a path of no module is refused by name.
 local function test_paths(tmp: string)
   local db = docs_fixture.database(tmp, FILES)

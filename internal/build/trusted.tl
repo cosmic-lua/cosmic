@@ -20,7 +20,7 @@ local record trusted
   --- A declaration of the C code's that the modules use.
   record Declared
     --- The module of the declarations ([`internal.cosmic.hash`]), and the member ([`Hasher.digest`]), "" for the module in
-    --- whole: one required with no use of a member seen.
+    --- whole: one required with no use of a member recorded.
     module: string
     symbol: string
     --- Where it is declared, "" and 0 where no database says.
@@ -57,49 +57,73 @@ local record trusted
   reach: function(sources: {Source}, paths: {string}): Reach?, string
 end
 
---- A row found of a module: the database it is in, and its first column.
-local record Found
+--- The database and the file of each module that `sources` hold, from the first that has it: the file is "" for a
+--- declaration of C functions, which is a module of no code.
+local record Holding
   source: trusted.Source
-  value: string
+  file: string
 end
 
---- The first of `sources` where `statement`, given `module`, finds a row, as a list of that one row, empty where none does.
---- Nil and why where one cannot be read.
-local function holder(sources: {trusted.Source}, statement: string, module: string): {Found}?, string
+--- Each module of `sources`, by its name. Nil and why where a database cannot be read.
+local function holdings(sources: {trusted.Source}): {string: Holding}?, string
+  local out: mut {string: Holding} = {}
   for _, source in ipairs(sources) do
-    local rows, trouble = source.handle:rows(statement, { text(module) })
+    local rows, trouble = source.handle:rows("SELECT path, file FROM modules UNION ALL SELECT path, '' FROM decls", {})
     if rows == nil then return nil, tostring(trouble) end
-    local row = rows[1]
-    if row ~= nil then return { { source = source, value = row:text(1) } }, "" end
-  end
-  return {}, ""
-end
-
---- Adds to `out` the uses of the members of `module`, a declaration of C functions, that `from` (in `file`) makes.
-local function add_uses(source: trusted.Source, module: string, from: string, file: string,
-                        out: mut {string: trusted.Declared}): boolean, string
-  local rows, trouble = source.handle:rows(
-    "SELECT symbol, line FROM uses WHERE module = ?1 AND from_module = ?2 ORDER BY symbol, line",
-    { text(module), text(from) })
-  if rows == nil then return false, tostring(trouble) end
-  if #rows == 0 then
-    local key = module .. " "
-    if out[key] == nil then
-      out[key] = { module = module, symbol = "", file = "", line = 0, uses = 0, first = file }
+    for _, row in ipairs(rows) do
+      local module = row:text(1)
+      if out[module] == nil then out[module] = { source = source, file = row:text(2) } end
     end
   end
-  for _, row in ipairs(rows) do
-    local symbol = row:text(1)
-    local key = module .. " " .. symbol
+  return out, ""
+end
+
+--- A line that uses a member of a declaration of C functions.
+local record Use
+  module: string
+  symbol: string
+  line: integer
+end
+
+--- The uses that each module of `holding` makes of the declarations of C functions, whether it requires the declarations
+--- itself or has the value from a module that does. Asked once for all modules, since no index of `uses` begins with the
+--- module that uses. Nil and why where a database cannot be read.
+local function uses_by_module(sources: {trusted.Source}, holding: {string: Holding}): {string: {Use}}?, string
+  local names: mut {string} = {}
+  for module, by in pairs(holding) do
+    if by.file == "" then names[#names + 1] = module end
+  end
+  local out: mut {string: mut {Use}} = {}
+  for _, source in ipairs(sources) do
+    local rows, trouble = source.handle:rows("SELECT from_module, module, symbol, line FROM uses " ..
+        "WHERE module IN carray(?1) ORDER BY from_module, module, symbol, line", { { texts = names } })
+    if rows == nil then return nil, tostring(trouble) end
+    for _, row in ipairs(rows) do
+      local from = row:text(1)
+      local by = holding[from]
+      if by ~= nil and by.source == source then
+        local list = out[from] or {}
+        out[from] = list
+        local use: Use = { module = row:text(2), symbol = row:text(3), line = row:integer(4) }
+        list[#list + 1] = use
+      end
+    end
+  end
+  return out, ""
+end
+
+--- Adds to `out`, by module and symbol, the `uses` that `file` makes.
+local function add_uses(uses: {Use}, file: string, out: mut {string: trusted.Declared})
+  for _, use in ipairs(uses) do
+    local key = use.module .. " " .. use.symbol
     local found = out[key]
     if found == nil then
-      out[key] = { module = module, symbol = symbol, file = "", line = 0, uses = 1,
-        first = file .. ":" .. tostring(row:integer(2)) }
+      out[key] = { module = use.module, symbol = use.symbol, file = "", line = 0, uses = 1,
+        first = file .. ":" .. tostring(use.line) }
     else
       found.uses = found.uses + 1
     end
   end
-  return true, ""
 end
 
 --- Finds where each of `declared` is, in the first of `sources` whose docs say.
@@ -121,19 +145,22 @@ local function place(sources: {trusted.Source}, declared: {trusted.Declared}): b
 end
 
 function trusted.reach(sources: {trusted.Source}, paths: {string}): trusted.Reach?, string
-  -- A module's edges are those the checker follows (`decl_imports`), which alone name the declarations of C functions.
-  local own = sources[1]
-  if own == nil then return nil, "no database to read" end
-  local rows, trouble = own.handle:rows("SELECT path, file FROM modules ORDER BY path", {})
-  if rows == nil then return nil, tostring(trouble) end
+  local holding, trouble = holdings(sources)
+  if holding == nil then return nil, trouble end
+  local uses, uses_trouble = uses_by_module(sources, holding)
+  if uses == nil then return nil, uses_trouble end
+  local names: mut {string} = {}
+  for module, by in pairs(holding) do
+    if by.source == sources[1] and by.file ~= "" then names[#names + 1] = module end
+  end
+  table.sort(names)
   local queue: mut {string} = {}
   local seen: mut {string: boolean} = {}
   for _, path in ipairs(paths) do
     local any = false
-    for _, row in ipairs(rows) do
-      if narrow.holds({ path }, row:text(2)) then
+    for _, module in ipairs(names) do
+      if narrow.holds({ path }, holding[module]!.file) then
         any = true
-        local module = row:text(1)
         if seen[module] ~= true then
           seen[module] = true
           queue[#queue + 1] = module
@@ -143,6 +170,8 @@ function trusted.reach(sources: {trusted.Source}, paths: {string}): trusted.Reac
     if not any then return nil, path .. ": no module of the tree's build" end
   end
   local by_name: mut {string: trusted.Declared} = {}
+  -- The file that first requires each module of declarations.
+  local required_by: mut {string: string} = {}
   local held: mut {trusted.Held} = {}
   local modules = 0
   local at = 1
@@ -150,14 +179,13 @@ function trusted.reach(sources: {trusted.Source}, paths: {string}): trusted.Reac
     local module = queue[at]
     if module == nil then break end
     at = at + 1
-    local holds, holds_trouble = holder(sources, "SELECT file FROM modules WHERE path = ?1", module)
-    if holds == nil then return nil, holds_trouble end
-    local held_by = holds[1]
-    if held_by ~= nil then
-      local source, file = held_by.source, held_by.value
+    local by = holding[module]
+    if by == nil then return nil, module .. ": no build holds it" end
+    local handle, file = by.source.handle, by.file
+    if file ~= "" then
       modules = modules + 1
-      if source.marked then
-        local read, read_trouble = source.handle:rows(
+      if by.source.marked then
+        local read, read_trouble = handle:rows(
           "SELECT CAST(inflate(source) AS TEXT) FROM modules WHERE path = ?1 AND length(source) > 0", { text(module) })
         if read == nil then return nil, tostring(read_trouble) end
         local row = read[1]
@@ -171,21 +199,28 @@ function trusted.reach(sources: {trusted.Source}, paths: {string}): trusted.Reac
           end
         end
       end
-      local edges, edge_trouble = source.handle:rows(
-        "SELECT requires FROM decl_imports WHERE path = ?1 AND requires <> '' ORDER BY requires", { text(module) })
-      if edges == nil then return nil, tostring(edge_trouble) end
-      for _, edge in ipairs(edges) do
-        local required = edge:text(1)
-        local declares, declares_trouble = holder(sources, "SELECT path FROM decls WHERE path = ?1", required)
-        if declares == nil then return nil, declares_trouble end
-        if #declares > 0 then
-          local added, add_trouble = add_uses(source, required, module, file, by_name)
-          if not added then return nil, add_trouble end
-        elseif seen[required] ~= true then
-          seen[required] = true
-          queue[#queue + 1] = required
-        end
+      add_uses(uses[module] or {}, file, by_name)
+    end
+    -- What the checker follows, which `imports` is not: that holds no declaration of C functions.
+    local edges, edge_trouble = handle:rows(
+      "SELECT requires FROM decl_imports WHERE path = ?1 AND requires <> '' ORDER BY requires", { text(module) })
+    if edges == nil then return nil, tostring(edge_trouble) end
+    for _, edge in ipairs(edges) do
+      local required = edge:text(1)
+      if seen[required] ~= true then
+        seen[required] = true
+        queue[#queue + 1] = required
+        required_by[required] = if file == "" then module else file end
       end
+    end
+  end
+  local used: mut {string: boolean} = {}
+  for _, one in pairs(by_name) do
+    used[one.module] = true
+  end
+  for module, file in pairs(required_by) do
+    if holding[module]!.file == "" and used[module] ~= true then
+      by_name[module] = { module = module, symbol = "", file = "", line = 0, uses = 0, first = file }
     end
   end
   local declared: mut {trusted.Declared} = {}

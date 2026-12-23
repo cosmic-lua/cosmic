@@ -23,14 +23,14 @@
 --- name too.
 ---
 --- `--trusted` checks nothing: it lists what the checker takes on trust in
---- the files named and in each module they require, a `file:line` each.
---- These are the declarations of C functions, with how many lines use
---- each, and the markers that hold a finding in place (`-- checked: any_use`),
---- `cast_refused` for a cast. The declarations of Lua's own library are
---- trusted by every file, and only its summary says so. It builds the
---- tree first, as `uses` does. In a tree that is not cosmic's own, the
---- program does not record which members the standard library uses, so
---- it lists the declarations of those by module.
+--- the files named and in each module they require. These are the
+--- declarations of C functions, with how many lines use each, and the
+--- findings that a marker holds in place (`-- checked: any_use`),
+--- `cast_refused` for a cast. The summary names the declarations of Lua's
+--- own library, which every file trusts. It builds the tree first, as
+--- `uses` does. In a tree that is not cosmic's own it lists some
+--- declarations that only the standard library uses by module: the
+--- program does not record which members of them it uses.
 ---
 --- `cosmic help fix` says which files a tree's check reads.
 --- @public
