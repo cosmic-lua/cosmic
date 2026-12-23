@@ -1537,15 +1537,17 @@ function rules.backing_files(block: string): mut {string}
     local at, _ = sys.realpath(named)
     if at ~= nil and seen[at] == nil then
       seen[at] = true
-      local backing, _ = Fs.read(at .. "/loop/backing_file")
-      if backing == nil then backing, _ = Fs.read(at .. "/../loop/backing_file") end
-      if backing ~= nil then
-        local file = backing:gsub("\n$", "")
-        out[#out + 1] = file
-      end
-      local slaves, _ = sys.readdir(at .. "/slaves")
-      for name in pairs(slaves or {}) do
-        pending[#pending + 1] = at .. "/slaves/" .. name
+      -- A partition's directory lies in its device's.
+      for _, dir in ipairs({ at, Fs.dirname(at) }) do
+        local backing, _ = Fs.read(dir .. "/loop/backing_file")
+        if backing ~= nil then
+          local file = backing:gsub("\n$", "")
+          out[#out + 1] = file
+        end
+        local slaves, _ = sys.readdir(dir .. "/slaves")
+        for name in pairs(slaves or {}) do
+          pending[#pending + 1] = dir .. "/slaves/" .. name
+        end
       end
     end
   end
@@ -1604,8 +1606,9 @@ local function sources_of(kind: string, source: string, dev: string, options: st
 end
 
 -- TODO: a loop device whose backing file /sys cannot tell (no /sys in this
--- root) is not told; waits on a caller that needs caps where /sys is not
--- mounted.
+-- root, or a directory of it that cannot be read), or one that btrfs
+-- joins to the device it was mounted by, is not told; waits on a caller
+-- that needs caps where /sys is not mounted.
 
 --- This process's mounts, but for those another hides, which show nothing:
 --- one mounted at or above a mount's point that is not among the mounts it
@@ -1672,15 +1675,101 @@ local function joined(outer: string, rest: string): string
   return outer .. rest
 end
 
---- A name [`cap_aliases`] found, and the mounts (by id) whose sources led
---- to it, so that mounts that show each other end.
-local record Alias
-  path: string
-  through: {string:boolean}
+--- A directory or file of a file system: the device it is on and its path
+--- there. Mounts nested in each other, or shown twice, name one place.
+local record Place
+  dev: string
+  file: string
 end
 
---- The other names, as absolute paths, by which `mounts` reach the files
---- the cap at `at` (a real path) holds, or some of them:
+--- A place that holds files of a cap ([`cap_aliases`]): the file systems
+--- passed on the way to it (`through`), so that none is passed twice;
+--- whether it is behind the cap (a source of what the cap shows);
+--- whether a write there leaves the cap's files as they are (`copied`);
+--- and whether a FUSE mount led to it by a name (`crossed`).
+local record Holding
+  place: Place
+  through: {string:boolean}
+  behind: boolean
+  copied: boolean
+  crossed: boolean
+end
+
+--- Another name of a cap ([`cap_aliases`]), and whether a write there is
+--- copied, and so leaves the cap's files as they are.
+local record Alias
+  path: string
+  copied: boolean
+end
+
+--- A host path a file system shows ([`Mount`]'s `sources`), and the place
+--- it is.
+local record Source
+  dev: string
+  kind: string
+  path: string
+  place: Place
+  written: boolean
+end
+
+--- The mounts as [`cap_aliases`] asks them: by device, by point, and what
+--- each file system shows.
+local record Shown
+  by_dev: {string:mut {Mount}}
+  by_point: {string:mut {Mount}}
+  sources: {Source}
+end
+
+--- The place `path` is, or nil where no mount shows it. A mount of the
+--- device `besides` is passed over: a mount over its own source hides it.
+local function place_of(path: string, by_point: {string:mut {Mount}}, besides?: string): Place?
+  local at = path
+  while true do
+    local here = by_point[at] or {}
+    for i = #here, 1, -1 do
+      local mount = here[i]!
+      if mount.dev ~= besides then
+        return { dev = mount.dev, file = joined(mount.root, tail_of(path, mount.point)) }
+      end
+    end
+    if at == "/" or at == "." then return nil end
+    at = Fs.dirname(at)
+  end
+end
+
+--- `mounts` as [`cap_aliases`] asks them.
+local function shown_by(mounts: {Mount}): Shown
+  local by_dev: mut {string:mut {Mount}} = {}
+  local by_point: mut {string:mut {Mount}} = {}
+  for _, mount in ipairs(mounts) do
+    local same: mut {Mount} = by_dev[mount.dev] or {}
+    same[#same + 1] = mount
+    by_dev[mount.dev] = same
+    local here: mut {Mount} = by_point[mount.point] or {}
+    here[#here + 1] = mount
+    by_point[mount.point] = here
+  end
+  local sources: mut {Source} = {}
+  for dev, same in pairs(by_dev) do
+    -- Each mount of a file system shows the same sources.
+    local first = same[1]!
+    for _, path in ipairs(first.sources) do
+      local place = place_of(path, by_point, dev)
+      if place ~= nil then
+        local written = false
+        for _, one in ipairs(first.written) do
+          written = written or one == path
+        end
+        sources[#sources + 1] = { dev = dev, kind = first.kind, path = path, place = place,
+          written = written or first.kind ~= "overlay" }
+      end
+    end
+  end
+  return { by_dev = by_dev, by_point = by_point, sources = sources }
+end
+
+--- The other names, as absolute paths, by which the mounts `shown` reach
+--- the files the cap at `at` (a real path) holds, or some of them:
 ---
 --- - Each mount of the device the cap's directory is on, or a mount
 ---   beneath it, whose root holds what the cap does there, or lies beneath
@@ -1688,74 +1777,88 @@ end
 ---   what it holds).
 --- - A cap on a mount that shows host paths ([`Mount`]'s `sources`) holds
 ---   what they hold at its place: an overlay's directories, a loop
----   device's file.
+---   device's file. Such a place is `behind` the cap.
 --- - A mount that shows a host path beneath the cap, or holding it, shows
 ---   the cap's files at its point: an overlay whose upper directory lies
----   beneath it, a bindfs of it, a loop mount of a file beneath it.
+---   beneath it, a bindfs of it, a loop mount of a file beneath it. An
+---   overlay that shares a directory behind the cap shows the same files,
+---   but copies one written there, unless the directory is its upper one.
 ---
---- Each name found is looked for in turn. The sources of a mount that only
---- shows part of the cap are not the cap's: what an overlay's other
---- directories hold is no file of it.
-local function cap_aliases(at: string, mounts: {Mount}): {string}
+--- Each place found is followed in turn, by the file it is; a FUSE mount
+--- shows what its source's names lead to, mounts beneath it too, so it is
+--- followed by name as well, once on a way.
+local function cap_aliases(at: string, shown: Shown): {Alias}
   if at == "/" then return {} end
-  local found: mut {Alias} = { { path = at, through = {} } }
-  local known: mut {string:boolean} = { [at] = true }
-  local out: mut {string} = {}
-  local function add(path: string, from: Alias, through?: Mount)
-    if known[path] ~= nil then return end
-    known[path] = true
-    local ids = from.through
-    if through ~= nil then
-      local more: mut {string:boolean} = { [through.id] = true }
-      for id in pairs(from.through) do
-        more[id] = true
-      end
-      ids = more
-    end
-    found[#found + 1] = { path = path, through = ids }
-    if not within(path, at) then out[#out + 1] = path end
+  local found: mut {Holding} = {}
+  local known: mut {string:boolean} = {}
+  local function add(more: Holding)
+    local key = more.place.dev .. " " .. more.place.file
+    -- A place whose writes are copied on one way may be written on another.
+    if known[key] == false or (known[key] == true and more.copied) then return end
+    known[key] = more.copied
+    found[#found + 1] = more
   end
-  -- The mount that shows `path`.
-  local function shown_by(path: string): Mount?
-    local own: Mount? = nil
-    for _, mount in ipairs(mounts) do
-      if within(path, mount.point) and (own == nil or #mount.point >= #own.point) then
-        own = mount
+  local function names(place: Place): {string}
+    local out: mut {string} = {}
+    for _, mount in ipairs(shown.by_dev[place.dev] or {}) do
+      if within(place.file, mount.root) then
+        local name = joined(mount.point, tail_of(place.file, mount.root))
+        out[#out + 1] = name
+      elseif within(mount.root, place.file) then
+        out[#out + 1] = mount.point
       end
     end
-    return own
+    return out
   end
-  local function binds(name: Alias)
-    local own = shown_by(name.path)
-    if own == nil then return end
-    local file = joined(own.root, tail_of(name.path, own.point))
-    for _, mount in ipairs(mounts) do
-      if mount.dev == own.dev then
-        if within(file, mount.root) then
-          add(joined(mount.point, tail_of(file, mount.root)), name)
-        elseif within(mount.root, file) then
-          add(mount.point, name)
-        end
+  local function follow(from: Holding, source: Source, file: string, by_name: boolean)
+    local through: mut {string:boolean} = { [source.dev] = true }
+    for dev in pairs(from.through) do
+      through[dev] = true
+    end
+    add({ place = { dev = source.dev, file = file }, through = through, behind = from.behind,
+      copied = from.copied or (from.behind and not source.written), crossed = from.crossed or by_name })
+  end
+  -- What a cap holds, it holds in the mounts beneath it as well, but for a device's node, such as /dev/null over a
+  -- file kept from reading.
+  local own = place_of(at, shown.by_point)
+  if own ~= nil then
+    add({ place = own, through = {}, behind = false, copied = false, crossed = false })
+  end
+  for point, here in pairs(shown.by_point) do
+    if point ~= at and within(point, at) then
+      local st, _ = sys.lstat(point)
+      if st == nil or st.kind == "dir" or st.kind == "file" then
+        local mount = here[#here]!
+        add({ place = { dev = mount.dev, file = mount.root }, through = {}, behind = false, copied = false,
+          crossed = false })
       end
     end
-  end
-  -- What a cap holds, it holds in the mounts beneath it as well.
-  for _, mount in ipairs(mounts) do
-    if within(mount.point, at) then add(mount.point, found[1]!) end
   end
   local i = 1
   while i <= #found do
-    local name = found[i]!
-    binds(name)
-    local own = shown_by(name.path)
-    if own ~= nil and name.through[own.id] == nil then
-      local file = joined(own.root, tail_of(name.path, own.point))
-      for _, source in ipairs(own.sources) do
-        local st, _ = sys.lstat(source)
+    local from = found[i]!
+    for _, source in ipairs(shown.sources) do
+      if source.dev == from.place.dev and from.through[source.place.dev] == nil then
+        local st, _ = sys.lstat(source.path)
+        local file: string? = nil
         if st ~= nil and st.kind == "dir" then
-          add(joined(source, tail_of(file, "/")), name, own)
+          local tail = tail_of(from.place.file, "/")
+          file = joined(source.place.file, tail)
+          if source.kind ~= "overlay" then
+            -- One that keeps a file by another name than it shows (an encrypted one) holds it somewhere there.
+            local there, _ = sys.lstat(joined(source.path, tail))
+            if there == nil then file = source.place.file end
+          end
         elseif st ~= nil and st.kind == "file" then
-          add(source, name, own)
+          file = source.place.file
+        end
+        if file ~= nil then
+          local through: mut {string:boolean} = { [from.place.dev] = true }
+          for dev in pairs(from.through) do
+            through[dev] = true
+          end
+          add({ place = { dev = source.place.dev, file = file }, through = through, behind = true, copied = false,
+            crossed = false })
         end
       end
     end
@@ -1763,28 +1866,42 @@ local function cap_aliases(at: string, mounts: {Mount}): {string}
   end
   i = 1
   while i <= #found do
-    local name = found[i]!
-    binds(name)
-    for _, mount in ipairs(mounts) do
-      if name.through[mount.id] == nil then
-        for _, source in ipairs(mount.sources) do
-          if within(source, name.path) then
-            add(mount.point, name, mount)
-          elseif within(name.path, source) then
-            add(joined(mount.point, tail_of(name.path, source)), name, mount)
+    local from = found[i]!
+    for _, source in ipairs(shown.sources) do
+      if source.dev ~= from.place.dev and from.through[source.dev] == nil then
+        if source.place.dev == from.place.dev and within(source.place.file, from.place.file) then
+          follow(from, source, "/", false)
+        elseif source.place.dev == from.place.dev and within(from.place.file, source.place.file) then
+          follow(from, source, joined("/", tail_of(from.place.file, source.place.file)), false)
+        elseif source.kind:sub(1, 4) == "fuse" and not from.crossed then
+          for _, name in ipairs(names(from.place)) do
+            if within(source.path, name) then
+              follow(from, source, "/", true)
+            elseif within(name, source.path) then
+              follow(from, source, joined("/", tail_of(name, source.path)), true)
+            end
           end
         end
       end
     end
     i = i + 1
   end
+  local out: mut {Alias} = {}
+  for _, each in ipairs(found) do
+    for _, name in ipairs(names(each.place)) do
+      if not within(name, at) then out[#out + 1] = { path = name, copied = each.copied } end
+    end
+  end
   return out
 end
 
---- Whether `grant` gives a letter `cap` leaves out.
-local function gives_more(grant: rules.Path, cap: rules.Cap): boolean
+--- Whether `grant` gives a letter `cap` leaves out, but for `w` and `c`
+--- where what is written is `copied` ([`Alias`]).
+local function gives_more(grant: rules.Path, cap: rules.Cap, copied: boolean): boolean
   for letter in grant.letters:gmatch(".") do
-    if not cap.letters:find(letter, 1, true) then return true end
+    if not cap.letters:find(letter, 1, true) and not (copied and (letter == "w" or letter == "c")) then
+      return true
+    end
   end
   return false
 end
@@ -2118,11 +2235,11 @@ end
 
 --- Why another grant that gives more than a cap reaches the directory a
 --- grant shows from elsewhere (`from`) at the cap's name or beneath it, by
---- its own name or another mount's (`mounts`), or nil: the cap holds that
+--- its own name or another mount's (`shown`), or nil: the cap holds that
 --- directory only where the first grant shows it. A cap of the name reached
 --- that gives no more holds it there too.
 local function shown_source_meets_cap(grants: {rules.Path}, names: {string}, reals: {string}, caps: {rules.Cap},
-                                      mounts: {Mount}, named: function(string): string): string?
+                                      shown: Shown, named: function(string): string): string?
   for i, path in ipairs(names) do
     if reals[i] ~= path then
       for _, cap in ipairs(caps) do
@@ -2134,14 +2251,15 @@ local function shown_source_meets_cap(grants: {rules.Path}, names: {string}, rea
           source = reals[i]
         end
         if source ~= nil then
-          local places: mut {string} = { source }
-          for _, alias in ipairs(cap_aliases(source, mounts)) do
+          local places: mut {Alias} = { { path = source, copied = false } }
+          for _, alias in ipairs(cap_aliases(source, shown)) do
             places[#places + 1] = alias
           end
-          for _, place in ipairs(places) do
+          for _, alias in ipairs(places) do
+            local place = alias.path
             local covered = false
             for _, other in ipairs(caps) do
-              if within(place, named(other.at_most)) and not gives_more({ path = place, letters = other.letters }, cap) then
+              if within(place, named(other.at_most)) and not gives_more({ path = place, letters = other.letters }, cap, alias.copied) then
                 covered = true
               end
             end
@@ -2150,7 +2268,7 @@ local function shown_source_meets_cap(grants: {rules.Path}, names: {string}, rea
               -- A grant that shows it at the cap's name too is cut there, by the merge or by the cap's bind.
               local cut = within(names[k]!, at) or
                 (within(at, names[k]!) and joined(reals[k]!, tail_of(at, names[k]!)) == place)
-              if meets and not covered and not cut and gives_more(grant, cap) then
+              if meets and not covered and not cut and gives_more(grant, cap, alias.copied) then
                 return "grant \"" .. grant.path .. "\" reaches " .. place .. ", which grant \"" .. grants[i]!.path ..
                   "\" shows where cap \"" .. cap.at_most .. "\" holds it: a cap meets a grant by name; cap " .. place ..
                   " too, or give the grant no letter the cap leaves out"
@@ -2222,18 +2340,20 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
     return "cap \"" .. caps[1]!.at_most .. "\": /proc/self/mountinfo cannot be read, so whether another mount " ..
       "shows what the cap holds at a name it does not meet cannot be told; mount /proc"
   end
+  local shown = shown_by(mounts)
   for _, cap in ipairs(caps) do
     local at = named(cap.at_most)
-    for _, alias in ipairs(cap_aliases(at, mounts)) do
+    for _, other_name in ipairs(cap_aliases(at, shown)) do
+      local alias, copied = other_name.path, other_name.copied
       local covered = false
       for _, other in ipairs(caps) do
-        if within(alias, named(other.at_most)) and not gives_more({ path = alias, letters = other.letters }, cap) then
+        if within(alias, named(other.at_most)) and not gives_more({ path = alias, letters = other.letters }, cap, copied) then
           covered = true
         end
       end
       for i, grant in ipairs(grants) do
         local path, real = names[i]!, reals[i]!
-        if not covered and gives_more(grant, cap) and (within(alias, path) or within(path, alias) or
+        if not covered and gives_more(grant, cap, copied) and (within(alias, path) or within(path, alias) or
             within(alias, real) or within(real, alias)) then
           return "grant \"" .. grant.path .. "\" reaches " .. alias .. ", which a mount makes another name of cap \"" ..
             cap.at_most .. "\" or of what it holds, and which the cap does not meet: a cap meets " ..
@@ -2262,7 +2382,7 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
       end
     end
   end
-  local shown_why = shown_source_meets_cap(grants, names, reals, caps, mounts, named)
+  local shown_why = shown_source_meets_cap(grants, names, reals, caps, shown, named)
   if shown_why ~= nil then return shown_why end
   return linked_name_meets_cap(grants, names, reals, caps, mounts, named)
 end
