@@ -48,6 +48,9 @@ local record Narrowed
   --- the values of the members the read is of (all of a member's, where its enum has several).
   tag: string?
   tags: {string}?
+  --- Where the read is of members of a union of records that no tag tells apart: for each member the read is of, the
+  --- field it alone requires ([`Declarations.presence_field`]). A table there has one of them. Nil where it says no more.
+  present: {string}?
 end
 
 local enum Role

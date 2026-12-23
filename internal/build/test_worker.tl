@@ -872,7 +872,8 @@ end
 -- raises as the fork's "n" check does, since the checker's own conclusion
 -- was wrong there: a kind `taken` names (joined by ","; no kind is part of
 -- another's name), a string that is no member of `strings`, a table of another
--- metatable than the `classes`', a table whose field `tag` is none of `tags`.
+-- metatable than the `classes`', a table whose field `tag` is none of `tags`, or, where `tag` is "", one that has none
+-- of the fields `tags` names.
 -- `at` is the place of the read; a call that gives none is placed by the frame
 -- that made it.
 local tag_sets: mut {string: {string: boolean}} = {}
@@ -894,6 +895,16 @@ local function among_joined(tags: string, field: any): boolean
   return set[field] == true
 end
 
+--- Whether the table `v` has one of the fields joined by "," in `names`.
+local function has_one(v: {string:any}, names: string): boolean
+  -- Most often one: a union narrowed to a member.
+  if lua_find(names, ",", 1, true) == nil then return v[names] ~= nil end
+  for name in gmatch(names, "[^,]+") do
+    if v[name] ~= nil then return true end
+  end
+  return false
+end
+
 local function fact(v: any, taken?: string, name: string, strings?: {string}, classes?: {any}, tag?: string,
                     tags?: {string} | string, at?: string): any
   if taken == nil then return v end
@@ -913,7 +924,12 @@ local function fact(v: any, taken?: string, name: string, strings?: {string}, cl
     if classes ~= nil and not of_class(v, classes) then
       fact_broken(at or raw_errors.where(2) or "?", name, "a table of one of its classes", "a table of another class")
     end
-    if tag ~= nil and tags ~= nil then
+    if tag == "" and tags is string then
+      if not has_one(v, tags) then
+        fact_broken(at or raw_errors.where(2) or "?", name, "a table that has " .. (lua_gsub(tags, ",", " or ")),
+          "a table that has none")
+      end
+    elseif tag ~= nil and tags ~= nil then
       local field = v[tag]
       if tags is string then
         if not among_joined(tags, field) then

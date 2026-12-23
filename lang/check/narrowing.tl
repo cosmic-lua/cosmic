@@ -107,6 +107,7 @@ function Narrowing.note_narrowed(ctx: Ctx, node: Ast.Node, declared: Type, narro
   local classes: {string}? = nil
   local tag: string? = nil
   local tags: {string}? = nil
+  local present: {string}? = nil
   local now = Tests.table_members(ctx, narrowed)
   local old = Tests.table_members(ctx, declared)
   if now ~= nil and #now > 0 and (old == nil or #old > #now) then
@@ -131,9 +132,27 @@ function Narrowing.note_narrowed(ctx: Ctx, node: Ast.Node, declared: Type, narro
           end
         end
       end
+      -- "" says to the hook that the fields are given, not a tag's values, so a tag of that name is not told.
+      if tag == "" then tag, tags = nil, nil end
+      if tag == nil then
+        local fields: mut {string} = {}
+        for _, m in ipairs(now) do
+          -- The field of a record with type arguments may be nil by one of them, which its declaration does not say.
+          local field = if m.tag == "named" and #m.args == 0 then Tests.presence_field(ctx, old, m) else nil end
+          -- The hook is given the fields as one text, joined by commas, which can hold neither of these.
+          if field ~= nil and field ~= "" and field:find(",", 1, true) == nil then
+            fields[#fields + 1] = field
+          end
+        end
+        if #fields == #now then
+          -- The members of a union stand in no order a source gives.
+          table.sort(fields)
+          present = fields
+        end
+      end
     end
   end
-  if #taken == 0 and strings == nil and classes == nil and tag == nil then
+  if #taken == 0 and strings == nil and classes == nil and tag == nil and present == nil then
     return
   end
   local b = base_of(node)
@@ -144,6 +163,7 @@ function Narrowing.note_narrowed(ctx: Ctx, node: Ast.Node, declared: Type, narro
     id = b.id, offset = start, y = Lexer.y(tokens, first), x = Lexer.x(tokens, first),
     length = math.max(0, Lexer.stop(tokens, last) - start), text = text_of(ctx, node),
     taken = taken, strings = strings, classes = classes, tag = tag, tags = tags,
+    present = present,
   }
 end
 
