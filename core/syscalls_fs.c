@@ -713,6 +713,8 @@ COSMIC_SYSCALL(write, 4) {
     luaL_argcheck(L, most >= 0, 4, "count is negative");
     if ((lua_Unsigned)most < left) left = (size_t)most;
   }
+  /* The checked core's fault point fails a write as a full disk would. */
+  if (COSMIC_FAULT("write")) return cosmic_fail(L, ENOSPC);
   ssize_t put;
   COSMIC_RETRY(put, write(fd, data + start, left));
   if (put < 0) {
@@ -1102,8 +1104,6 @@ COSMIC_SYSCALL(openat, 4) {
    * ([`artifact_through_descriptor`]). Asked before the open, since
    * asking may raise. */
   const struct cosmic_artifact *artifact = cosmic_store_artifact(L);
-  /* The checked core's fault point fails a creation as a full disk would. */
-  if ((flags & O_CREAT) != 0 && COSMIC_FAULT("openat_create")) return cosmic_fail(L, ENOSPC);
   int fd;
   COSMIC_RETRY(fd, openat(dir, name, flags | O_NOFOLLOW | O_CLOEXEC, (mode_t)mode));
   if (fd < 0) return cosmic_fail(L, errno);

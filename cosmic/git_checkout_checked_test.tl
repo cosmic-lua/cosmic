@@ -1,6 +1,6 @@
 --- cosmic.git's checkout against I/O failures the checked core's fault
---- points make: a file made or renamed as on a full disk, while the
---- writes are staged and after. Another core has no fault points, so
+--- points make: a write or a rename that fails as on a full
+--- disk, while the writes are staged and after. Another core has no fault points, so
 --- this module requires `checked`.
 
 local Codec = require("cosmic.codec")
@@ -53,14 +53,14 @@ local function two_commits(tmp: string): (Git.Repo, string, string, string)
   return repo, root, first, later
 end
 
---- A file that cannot be made while the writes are staged (each staged
---- write makes one) changes nothing: what was staged before it, and the
+--- A write that fails while the files are staged (each is one write)
+--- changes nothing: what was staged before it, and the
 --- directory made for d/e.txt, are taken out, a.txt keeps its text, the
 --- removal never runs, and HEAD and the index stay.
 local function test_a_failure_while_staging_changes_nothing(tmp: string)
   local repo, root, first, later = two_commits(tmp)
   for skip = 0, 2 do
-    testing.fail_at("openat_create", skip)
+    testing.fail_at("write", skip)
     local got, why = repo:fast_forward(later, WHO)
     assert(not testing.fail_at(), "staged write " .. tostring(skip) .. " was never made")
     assert(got == nil, "the fast-forward did not fail at staged write " .. tostring(skip))
@@ -99,8 +99,8 @@ local function no_staged_name(root: string)
 end
 
 --- A file that becomes a directory (f to f/b.txt and f/c/d.txt, g to
---- g/y) has the directory staged whole beside it: a file that cannot be
---- made while staging changes nothing, and a rename that fails later, as a
+--- g/y) has the directory staged whole beside it: a write that fails
+--- while staging changes nothing, and a rename that fails later, as a
 --- staged write or directory takes its place, leaves no staged name,
 --- and HEAD where it was.
 local function test_a_file_that_becomes_a_directory_is_staged(tmp: string)
@@ -121,7 +121,7 @@ local function test_a_file_that_becomes_a_directory_is_staged(tmp: string)
     { "40000", "g", g } }, first)
   -- Four staged writes: a.txt, f/b.txt, f/c/d.txt and g/y.
   for skip = 0, 3 do
-    testing.fail_at("openat_create", skip)
+    testing.fail_at("write", skip)
     local got, _ = repo:fast_forward(later, WHO)
     assert(not testing.fail_at(), "staged write " .. tostring(skip) .. " was never made")
     assert(got == nil and repo:head() == first, "the fast-forward did not fail at staged write " .. tostring(skip))
@@ -130,7 +130,7 @@ local function test_a_file_that_becomes_a_directory_is_staged(tmp: string)
   end
   -- Four swaps (the first and those into staged directories), then each
   -- staged directory's: f's, then g's.
-  for _, skip in ipairs({ 0, 1, 2, 4, 5 }) do
+  for _, skip in ipairs({ 0, 1, 2, 3, 4, 5 }) do
     testing.fail_at("renameat", skip)
     local got, _ = repo:fast_forward(later, WHO)
     assert(not testing.fail_at(), "rename " .. tostring(skip) .. " was never made")
