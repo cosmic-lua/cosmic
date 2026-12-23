@@ -13,6 +13,7 @@
 --- of o/cosmic.db and the program's own database give.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -70,6 +71,40 @@ local function test_closure_runs_a_script_on_the_modules_it_requires(tmp: string
   assert(#left_over() == 0, table.concat(left_over(), " "))
   local again = cosmic(tmp, { "sandbox", "--closure", "--", program, "run.tl" })
   assert(again.code == 3 and again.out:find("main\tnil", 1, true) ~= nil, again.out .. again.err)
+end
+
+--- A signal that comes while a run seals its program ends the run by that signal, and leaves neither the directory the
+--- program is sealed in nor the one it is built in.
+local function test_a_signal_while_a_program_is_sealed_leaves_no_directory(tmp: string)
+  local top = assert(sys.realpath(tmp)) .. "/top"
+  assert(Fs.mkdirs(top))
+  searchable.open(tmp)
+  local env: mut {string:string} = {}
+  for name, value in pairs(Test.environment()) do
+    env[name] = value
+  end
+  env["TMPDIR"] = top
+  local program = assert(Proc.executable())
+  for _, words in ipairs({ { "sandbox", "--closure", "--", program, "run.tl" },
+      { "sandbox", "--modules", "cosmic.json", "--", program } }) do
+    assert(Fs.write(tmp .. "/run.tl", SCRIPT))
+    searchable.share(tmp .. "/run.tl")
+    for _, signal in ipairs({ sys.SIGTERM, sys.SIGINT }) do
+      local started = Test.cosmic(words, {
+        cwd = tmp, env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
+      })
+      local run <close> = assert(Child.start(started.argv, started.options))
+      while #assert(Fs.list(top)) == 0 do
+        assert(not assert(run:try_wait()).finished, "the run ended before it made a directory")
+      end
+      assert(sys.kill(run.pid, signal))
+      local ended = assert(run:wait())
+      assert(ended.signal == signal, tostring(ended.code) .. ": " .. (ended.stderr or ""))
+      assert(ended.stdout == "", "the program ran: " .. tostring(ended.stdout))
+      local left = assert(Fs.list(top))
+      assert(#left == 0, table.concat(left, " "))
+    end
+  end
 end
 
 --- A script in the new grammar (`mut`) is compiled by the new checker, and the modules it requires are read from its syntax

@@ -93,6 +93,7 @@ local connect_client = require("internal.build.sandbox_connect")
 local plural = require("internal.build.plural")
 local standalone = require("internal.build.standalone")
 local HeldRun = require("cosmic.sandbox.held_run")
+local Signal = require("cosmic.signal")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic sandbox` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -458,6 +459,11 @@ local record Scratch
   mut dir?: string
   mut fd?: integer
   mut file?: integer
+  --- Holds the signals that end this process from before the directory is made until the program's start, which holds
+  --- them itself: one that comes while the program is sealed ends this run once its directories are removed.
+  mut guard?: Signal.Guard
+  --- The signal to die of once they are, 0 for none.
+  mut caught: integer
 end
 
 --- Removes the file, or the empty directory, that `fd` holds by the name it has now, `path` being the one it was made by.
@@ -518,6 +524,9 @@ end
 --- its own) read it ([`Child.Options.own_database`]).
 local function scratch(held: Scratch): string?, string
   if held.dir ~= nil then return held.dir, "" end
+  -- A process with no descriptor left for a guard seals without one.
+  local guard, _ = Signal.guard()
+  held.guard = guard
   local dir, why = Fs.mkdtemp("sandbox-")
   if dir == nil then return nil, tostring(why) end
   held.dir = dir
@@ -898,6 +907,14 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
       route_failed = failed,
     })
   end
+  local guard = held.guard
+  if guard ~= nil then
+    -- TODO: remove the directory where a signal comes between this and the guard the start takes; waits on a run that
+    -- takes over a guard its caller holds (cosmic/sandbox/held_run.tl).
+    local caught, _ = guard:release()
+    held.caught = caught or 0
+    if held.caught ~= 0 then return 128 + held.caught end
+  end
   local result: Child.Result?
   local started: string
   local state = request.tailnet_node
@@ -941,8 +958,14 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   -- The directory a sealed database was written in, removed whatever the
   -- run's end.
-  local held: Scratch = {}
-  local _ <close> = Defer.new(function() remove_scratch(held) end)
+  local held: Scratch = { caught = 0 }
+  local _ <close> = Defer.new(function()
+    remove_scratch(held)
+    -- What a guard still open caught, or gave back, ends this process now.
+    local guard = held.guard
+    if guard ~= nil then local _, _ = guard:close() end
+    if held.caught ~= 0 then local _, _ = sys.kill(sys.getpid(), held.caught) end
+  end)
   return execute(argv, io, held)
 end
 
