@@ -75,8 +75,8 @@ local function test_a_link_reached_through_a_bind_of_a_writable_grants_subdirect
     local out = result.stdout or ""
     assert(result.code == 0, tostring(result.code) .. ": " .. out)
     local skip = out:match("skip=([^\n]*)")
-    if skip ~= nil then Test.skip(skip) end
-    if out:find("Landlock is not available", 1, true) ~= nil then Test.skip(out) end
+    if skip ~= nil then Test.skip(skip, "userns") end
+    if out:find("Landlock is not available", 1, true) ~= nil then Test.skip(out, "landlock") end
     return out
   end
   local tools = said("tools")
