@@ -65,6 +65,7 @@ local Oauth = require("cosmic.oauth")
 local Poll = require("cosmic.poll")
 local Url = require("cosmic.url")
 local process = require("internal.cosmic.process")
+local Waits = require("internal.cosmic.waits")
 local wire = require("cosmic.mcp.wire")
 
 local record McpOAuth
@@ -395,18 +396,20 @@ end
 --- The most connections to the listener read at once: a browser opens a few. One more ends the oldest.
 local READ_MOST <const> = 32
 
---- How long a wait outside a task goes on before it asks whether a [`Signal.guard`] caught a signal.
+--- How long a wait in a run of [`callback`]'s own goes on before it asks whether a [`Signal.guard`] caught a signal.
 local SIGNAL_SLICE_NS <const> = Clock.ms(100)
 
 --- The code of the redirect to `listener` that carries `state`, taken before `deadline_ns`. Each connection is read in
---- a task of its own: one a browser opens ahead and leaves silent holds no other back. Closes `listener`.
+--- a task of its own, so that one a browser opens ahead and leaves silent holds no other back; where the caller is in
+--- a run but cannot let other tasks go on (under a C call, in a coroutine of its own), one after another. Closes
+--- `listener`.
 local function callback(listener: Net.Listener, deadline_ns: integer, state: string, server: Issuer):
     (string) | (nil, Failure)
+  local _closed <close> = listener
   local got: SignIn = {}
-  -- In a run of its own, a wait does not end at a signal a guard caught, as one that holds the thread does.
-  local slices = not Poll.in_task()
-  -- A connection accepted takes the listener's limit for each of its reads.
-  listener:set_timeout(HEAD_NS)
+  -- No signal a guard caught ends a wait in a run, where it ends one that holds the thread.
+  local own_run = assert(Waits.run)() == 0
+  local in_turn = not own_run and not assert(Waits.parks)()
   local why: Failure? = nil
   Poll.within(function()
     local reading: mut {Poll.Task} = {}
@@ -423,26 +426,40 @@ local function callback(listener: Net.Listener, deadline_ns: integer, state: str
         why = Failure.timeout("mcp: oauth: no sign-in came back in time")
         break
       end
-      local conn, refused = listener:accept(if slices then math.min(left, SIGNAL_SLICE_NS) else left end)
-      if conn ~= nil then
-        for i = #reading, 1, -1 do
-          if Array.at(reading, i):has_ended() then table.remove(reading, i) end
+      if own_run and process.child_signal_caught() then
+        why = Failure.cancelled("mcp: oauth: the sign-in was cancelled")
+        break
+      end
+      -- A connection accepted takes the listener's limit for each of its reads.
+      listener:set_timeout(math.min(left, HEAD_NS))
+      local conn, refused = listener:accept(if own_run then math.min(left, SIGNAL_SLICE_NS) else left end)
+      if conn == nil then
+        if refused.kind == "cancelled" then
+          why = Failure.cancelled("mcp: oauth: the sign-in was cancelled")
+        elseif refused.kind ~= "timeout" then
+          why = Failure.new("mcp: oauth: waiting for the sign-in: " .. tostring(refused))
         end
-        if #reading >= READ_MOST then table.remove(reading, 1)!:cancel() end
+      elseif in_turn then
+        local held <close> = conn
+        if receive(held, state, server, got) then break end
+      else
         local reader = Poll.spawn(function()
           local held <close> = conn
           -- Closing the listener ends the wait above.
           if receive(held, state, server, got) then local _, _ = listener:close() end
         end)
         reading[#reading + 1] = reader
-      elseif refused.kind == "cancelled" or (slices and process.child_signal_caught()) then
-        why = Failure.cancelled("mcp: oauth: the sign-in was cancelled")
-      elseif refused.kind ~= "timeout" then
-        why = Failure.new("mcp: oauth: waiting for the sign-in: " .. tostring(refused))
+        -- The reader takes what has come before another connection is accepted, so the one ended below has sent no
+        -- whole request.
+        local waited, _ = Clock.sleep(0)
+        if not waited then why = Failure.cancelled("mcp: oauth: the sign-in was cancelled") end
+        for i = #reading, 1, -1 do
+          if Array.at(reading, i):has_ended() then table.remove(reading, i) end
+        end
+        if #reading >= READ_MOST then table.remove(reading, 1)!:cancel() end
       end
     end
   end)
-  local _, _ = listener:close()
   if got.code ~= nil then return got.code! end
   return nil, got.trouble or why or Failure.new("mcp: oauth: the sign-in ended with no answer")
 end

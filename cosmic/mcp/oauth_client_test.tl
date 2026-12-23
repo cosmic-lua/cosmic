@@ -234,6 +234,70 @@ local function client(resource: string, opened: mut {integer}, tamper?: function
     end } })
 end
 
+--- A redirect that came is read though more silent connections than the listener reads at once came just behind it,
+--- while `open` ran; and of two redirects read at once, one alone is told it signed in.
+local function test_a_redirect_is_read_among_many_connections()
+  local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
+  local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
+    no_s256 = false, refuse_refreshed = false }
+  local troubles = assert(HttpServer.serving({
+    handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    handle = serving(base, seen)
+    local conns: mut {Net.Conn} = {}
+    local function connect(port: integer): Net.Conn
+      local conn = assert(Net.connect(Net.tcp("127.0.0.1", port)))
+      conns[#conns + 1] = conn
+      return conn
+    end
+    local function signs_in(redirected: function(port: integer, target: string))
+      local session = Client.http(base .. "/mcp", { timeout_ns = WAIT, oauth = { client_id = "test-client",
+        timeout_ns = WAIT, wait_ns = WAIT, open = function(url: string): (true) | (nil, Failure)
+          local got = assert(Http.request("GET", url, { timeout_ns = WAIT, follow = false }))
+          local port, target = assert(got.headers["location"]):match("^http://127%.0%.0%.1:(%d+)(/.*)$")
+          redirected(assert(math.tointeger(tonumber(port))), assert(target))
+          return true
+        end } })
+      local said = assert(session:call("read", {}))
+      assert(assert(said.content[1]).text == "read for ada")
+    end
+    local rest = " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+    signs_in(function(port: integer, target: string)
+      assert(connect(port):write("GET " .. target .. rest))
+      for _ = 1, 40 do
+        local _ = connect(port)
+      end
+    end)
+    local settled = 0
+    signs_in(function(port: integer, target: string)
+      Poll.spawn(function()
+        local first, second = connect(port), connect(port)
+        assert(first:write("GET "))
+        assert(second:write("GET "))
+        -- Its response says that both were accepted before it.
+        local stray = assert(Http.request("GET", "http://127.0.0.1:" .. tostring(port) .. "/", { timeout_ns = WAIT }))
+        assert(stray.status == 404)
+        assert(first:write(target .. rest))
+        assert(second:write(target .. rest))
+        for _, conn in ipairs({ first, second }) do
+          conn:set_timeout(WAIT)
+          local said, _ = Stream.read_up_to(conn, 65536)
+          if (said or ""):find("Signed in", 1, true) ~= nil then settled = settled + 1 end
+        end
+      end)
+    end)
+    -- The responses are read by a task beside the sign-in.
+    while settled == 0 do assert(Clock.sleep(0)) end
+    assert(Clock.sleep(0))
+    assert(settled == 1, tostring(settled))
+    for _, conn in ipairs(conns) do
+      local _, _ = conn:close()
+    end
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
 local function test_a_client_signs_in_refreshes_and_steps_up()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
