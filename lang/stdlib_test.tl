@@ -334,6 +334,23 @@ local function test_a_gsub_function_of_a_computed_pattern_may_be_given_nil_after
   end
 end
 
+local function test_a_nil_that_a_function_given_meets_is_told_where_it_is()
+  local function told(source: string, msg: string, fix: string)
+    local r = run(source)
+    local e = assert(r.errors[1], source)
+    assert(#r.errors == 1 and e.code == "nil_not_allowed" and e.msg:find(msg, 1, true) ~= nil and e.fix:find(fix, 1, true) ~= nil,
+      e.code .. ": " .. e.msg .. ": " .. e.fix)
+  end
+  -- a function named, held to the overload of as many parameters
+  told("local p = \"a\" .. tostring(1)\nlocal function swap(c: string, d: string): string\n  return d .. c\nend\n" ..
+      "print((\"abc\"):gsub(p, swap))\n", "may be called with nil as its argument 2", "declare that parameter `string?`")
+  told("local function each(f: function(string?): string)\n  print(f(nil))\nend\neach(string.upper)\n",
+    "may be called with nil as its argument 1", "pass a function of your own")
+  -- a nil deeper in the parameter is not the parameter's own
+  told("local function each(f: function(function(): string?))\n  f(function(): string? return nil end)\nend\n" ..
+      "each(function(get: function(): string) print(get()) end)\n", "a value in it that may be nil", "give a value of type")
+end
+
 local function test_a_metatable_read_back_may_hold_none_of_its_fields()
   local _ = lines_have({
     { source = "local meta = assert(getmetatable(\"text\"))", codes = "" },
@@ -349,6 +366,9 @@ local function test_next_reads_a_map_and_no_array_nor_record()
   assert(Programs.codes(run(head .. "print(next(row, 1))\n")) ~= "", "a record's named fields are not its elements")
   local array = run(head .. "if next(xs) == nil then print(1) end\n")
   assert(Programs.codes(array) == "not_assignable", Programs.codes(array))
+  local walked = run(head .. "for i, v in next, xs do print(i, v) end\nfor i, v in next, row do print(i, v) end\n")
+  assert(Programs.codes(walked) == "not_assignable record_as_map", Programs.codes(walked))
+  assert(assert(walked.errors[1]).fix:find("ipairs(xs)", 1, true) ~= nil, assert(walked.errors[1]).fix)
   assert(assert(array.errors[1]).fix:find("test an array with `#xs == 0`", 1, true) ~= nil, assert(array.errors[1]).fix)
 end
 

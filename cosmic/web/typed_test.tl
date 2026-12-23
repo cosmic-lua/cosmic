@@ -42,8 +42,8 @@ local record Problem
 end
 local PROBLEM <const> = Shape.record_of("Problem")
 
---- Takes a table with no entry alone.
-local EMPTY <const> = Shape.map(Shape.one_of("no value"))
+--- Takes a table with no entry: a text no value here is stands for none.
+local EMPTY <const> = Shape.map(Shape.one_of("\0"))
 
 --- The error a refused request got, as a test needs to read it.
 local function problem(reply: Web.TestResponse): Problem

@@ -2249,6 +2249,17 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
   local before = #ctx.errors
   local generic_iterator: Fn? = nil
   local solved: Instance? = nil
+  local stepped, walking = s.iterators[1], vals.types[2]
+  local by_next = if stepped ~= nil then peel(stepped) else nil end
+  if by_next ~= nil and by_next.kind == "Name" and by_next.binding == nil and by_next.text == "next" and walking ~= nil and
+      (walking.tag == "array" or walking.tag == "named") then
+    local walked = s.iterators[2] or by_next
+    report(ctx, if walking.tag == "array" then "not_assignable" else "record_as_map" end, walked, subject(ctx, walked) .. " is " ..
+        tq(ctx, walking) .. ", and `next` walks a map",
+      if walking.tag == "array" then "walk an array with `for i, v in ipairs(" .. text_of(ctx, walked) .. ") do`" else
+        "walk its elements with `ipairs`, where it has an array part, and read its fields by name" end, { show(ctx, walking) })
+    iterator = ctx.invalid
+  end
   if iterator ~= nil and (iterator.tag == "fn") and #iterator.tparams > 0 then
     -- An iterator that is a generic function is called with the state and the control value.
     local known: mut {integer: Type} = {}

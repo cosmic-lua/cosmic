@@ -300,9 +300,10 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
   local argument = ctx.argument
   local library = argument ~= nil and Naming.fixed(ctx, argument.module)
   if code == "nil" then
-    -- A function given may be called with nil where it takes none: `r` begins at the parameter.
-    local first = r.path[1]
-    local parameter = if first ~= nil and first.kind == "parameter" then first.index else nil end
+    -- A function given may be called with nil where it takes none: `r` is of the parameter alone.
+    local first, second = r.path[1], r.path[2]
+    local whole = second == nil or (second.kind == "nil" and #r.path == 2)
+    local parameter = if first ~= nil and first.kind == "parameter" and whole then first.index else nil end
     if got.tag == "nil" and library then
       report(ctx, "nil_not_allowed", node, "nil is given" .. where .. ", where " .. quoted(wm) .. " is wanted",
         "give a value of type " .. quoted(w), shown)
@@ -321,7 +322,15 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     elseif got.tag == "fn" and parameter ~= nil then
       report(ctx, "nil_not_allowed", node, s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) .. " is wanted" .. where ..
           ": it may be called with nil as its argument " .. tostring(parameter) .. ", which it takes as " .. quoted(disp(r.super)),
-        "declare that parameter `" .. show(ctx, ctx.store:optional(r.super)) .. "`, and test it for nil in the function", shown)
+        if peel(node).kind == "FunctionLit" or (e.kind == "Name" and e.binding ~= nil) then
+          "declare that parameter `" .. show(ctx, ctx.store:optional(r.super)) .. "`, and test it for nil in the function"
+          else
+          "pass a function of your own that tests its argument for nil and calls " .. s
+          end, shown)
+    elseif got.tag ~= "nil" and not nilable(got) then
+      report(ctx, "nil_not_allowed", node, s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) .. " is wanted" .. where ..
+          ": a value in it that may be nil stands where " .. quoted(disp(r.super)) .. " is wanted",
+        "give a value of type " .. quoted(w) .. (if library then "" else ", or change the declaration to " .. quoted(g) end), shown)
     else
       report(ctx, "nil_not_allowed", node, s .. " is " .. quoted(gm) .. ", so it may be nil, where " .. quoted(wm) ..
           " is wanted" .. where, nil_fix(ctx, node, got), shown)

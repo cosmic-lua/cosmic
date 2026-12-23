@@ -337,13 +337,14 @@ local record Change<T>
   change: function(T)
 end
 
---- Takes a table with no entry alone.
-local EMPTY <const> = Shape.map(Shape.one_of("no value"))
+--- Each takes a table with no entry: a text no value here is stands for none.
+local EMPTY <const> = Shape.map(Shape.one_of("\0"))
+local EMPTY_LIST <const> = Shape.list(Shape.one_of("\0"))
 
 --- Whether `value` holds something: not nil, false, "" or empty.
 local function populated(value: any): boolean
   if value == nil or value == false or value == "" then return false end
-  return Shape.into(value, EMPTY) == nil
+  return Shape.into(value, EMPTY) == nil and Shape.into(value, EMPTY_LIST) == nil
 end
 
 --- Every field `fields` lists, of the record `holder` finds in a value,

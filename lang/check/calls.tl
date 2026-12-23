@@ -1794,6 +1794,25 @@ function Calls.refine_overloads(ctx: Ctx, call: Literals.Call, list: {Type}): {T
   return out
 end
 
+--- The overload of `list`, those of `gsub`, that takes a function of as many parameters as the local function `given` has:
+--- the call is held to it, and not to each of them. `list` where `given` is no such name, or none takes so many.
+function Calls.of_callback(ctx: Ctx, given: Ast.Exp?, list: {Type}): {Type}
+  local at = if given ~= nil then peel(given) else nil end
+  local bound = if at ~= nil and at.kind == "Name" then at.binding else nil end
+  local held = if bound ~= nil then ctx.vars[bound] else nil end
+  if held == nil or held.tag ~= "fn" or held.rest ~= nil then
+    return list
+  end
+  for _, each in ipairs(list) do
+    local third = if each.tag == "fn" then each.params[3] else nil end
+    local callback = if third ~= nil then third.type else nil end
+    if callback ~= nil and callback.tag == "fn" and #callback.params == #held.params then
+      return { each }
+    end
+  end
+  return list
+end
+
 --- The literal arguments of a call of the string library, written `string.f(...)`, `s:f(...)` on text, or `f(...)` of a local
 --- that was given `string.f` and is never assigned, or nil. A string literal is an argument that is one, or a name given one
 --- and never assigned (`local P <const> = "%b("`). A library function that is passed on or stored in a field is not read.
@@ -2177,7 +2196,11 @@ function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee:
     if #list == 1 and (first.tag == "fn") then
       refined = Calls.refine(ctx, library, first)
     else
-      list = Calls.refine_overloads(ctx, library, list)
+      if library.fn == "gsub" and library.literals[2] == nil then
+        list = Calls.of_callback(ctx, args[if recv ~= nil then 2 else 3 end], list)
+      else
+        list = Calls.refine_overloads(ctx, library, list)
+      end
       first = list[1] or first
     end
   end
