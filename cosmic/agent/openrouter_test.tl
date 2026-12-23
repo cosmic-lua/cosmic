@@ -642,7 +642,7 @@ local function test_a_model_that_takes_less_than_is_said_is_summed_up_once_it_re
   local ok, why = s:prompt(string.rep("word ", 8000))
   assert(ok, why)
   -- So is a session that a new process goes on with, whose summary is refused first.
-  local late, late_sent = session_on({}, 128000, { agent_fixture.SAY }, agent_fixture.history(27, 6000),
+  local late, late_sent = session_on({}, 128000, { agent_fixture.SAY }, agent_fixture.history(5, 24000),
     strict(64000, 0, "done"))
   local late_ok, late_why = late:prompt("go on")
   assert(late_ok, late_why)
