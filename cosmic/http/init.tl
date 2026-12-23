@@ -331,10 +331,10 @@ local record Http
   --- gave: each connection, a redirect's too, goes to a public address or
   --- fails the request, as [`Net.DialOptions.public_only`] says. The check
   --- is of the address dialed, not of a lookup before it. `private_hosts`
-  --- names the hosts that may be at any address, as the URL writes them:
-  --- with `public_only` a request to an internal service, and one no
-  --- redirect leads astray, is one that lists that service. A proxy the
-  --- environment names makes the connection itself, so a request that would go
+  --- names the hosts it does not hold for, which may be at any address: a
+  --- request to an internal service lists that service, and no redirect
+  --- leads it to another. A proxy the environment names makes the
+  --- connection itself, so a request to any other host that would go
   --- through one fails; `dial` and `via` say themselves where the request
   --- goes, so either with `public_only` raises. A connection made without
   --- the check is never reused for a request that needs it.
@@ -519,7 +519,8 @@ local record Http
     --- too: see above. False by default.
     public_only?: boolean
     --- The hosts a request with `public_only` may reach at any address,
-    --- each a name or an address, at any port. Only with `public_only`.
+    --- each a name or an address, which holds for every port; one with a
+    --- port raises. Only with `public_only`.
     private_hosts?: {string}
     --- The HTTP version: "1.1", the default; or "2",
     --- through [`cosmic.http.h2`]: TLS that must choose
