@@ -380,6 +380,9 @@ local record Agent
     output: number
     --- USD a million tokens read from the cache.
     cache_read: number
+    --- The prices of a whole request whose prompt is over 100,000 tokens, those read from and written to the cache
+    --- included: nil where a long prompt costs no more a token.
+    long?: Agent.Price
   end
 
   --- An agent: one conversation, how it calls the API, and how it is
@@ -524,7 +527,7 @@ local record Agent
     settle: function(Session): boolean, string
     --- Sends the conversation as the last request sent it, to the user's
     --- last word, asking for no reply: the cache keeps it 5 minutes more,
-    --- for 0.05x of its input price, where writing it again costs 1.25x.
+    --- for 0.05x of its input price (0.1x on Haiku), where writing it again costs 1.25x.
     --- Call it while the user is idle, before 5 minutes pass from
     --- `sent_ns`: true, or false and why. Nothing is sent, and true
     --- comes back, where `sent_ns` is nil.
@@ -575,7 +578,7 @@ Agent.BUDGET_SPENT = "the turn's budget is spent"
 local RESTARTS <const> = 5
 --- Why a turn ended, where the user stopped it.
 local STOPPED <const> = "stopped by the user"
--- The list prices, 2026-11 (`cosmic docs cosmic.agent.sessions` says how a request's cost is kept),
+-- The list prices, 2026-12 (`cosmic docs cosmic.agent.sessions` says how a request's cost is kept),
 -- with the models `fallbacks = "default"` can serve in their place: Opus 5
 -- and Opus 4.8 for Opus 5.5, Sonnet 5 for Sonnet 5.5.
 --- The prices, by the model as the API names it.
@@ -585,8 +588,11 @@ local PRICES <const>: {string: Agent.Price} = {
   ["claude-opus-5"] = { input = 5, output = 25, cache_read = 0.5 },
   ["claude-opus-4-8"] = { input = 5, output = 25, cache_read = 0.5 },
   ["claude-sonnet-5"] = { input = 2, output = 10, cache_read = 0.2 },
-  ["claude-haiku-5-5"] = { input = 0.1, output = 0.5, cache_read = 0.01 },
+  ["claude-haiku-5-5"] = { input = 0.1, output = 0.5, cache_read = 0.01,
+    long = { input = 0.5, output = 2.5, cache_read = 0.05 } },
 }
+--- The most tokens a prompt may hold before [`Agent.Price`]'s `long` prices apply.
+local SHORT_PROMPT <const> = 100000
 
 local MAX_TOKENS <const> = 32000
 --- The most a summary of the conversation may be, where the provider's server compacts none.
@@ -1117,8 +1123,8 @@ end
 
 --- What `usage` costs on `model`, in USD: nil for a model with no price.
 function Agent.cost(model: string, usage: {string: Json.Value}): number?
-  local p = PRICES[model]
-  if p == nil then return nil end
+  local listed = PRICES[model]
+  if listed == nil then return nil end
   local function n(v?: Json.Value): number return if v is number then v else 0 end end
   local input, output, read = n(usage["input_tokens"]), n(usage["output_tokens"]), n(usage["cache_read_input_tokens"])
   local five, hour = n(usage["cache_creation_input_tokens"]), 0.0
@@ -1126,14 +1132,16 @@ function Agent.cost(model: string, usage: {string: Json.Value}): number?
   if split ~= nil then
     five, hour = n(split["ephemeral_5m_input_tokens"]), n(split["ephemeral_1h_input_tokens"])
   end
+  local p = if input + read + five + hour > SHORT_PROMPT then listed.long or listed else listed end
   return (input * p.input + output * p.output + read * p.cache_read + five * 1.25 * p.input + hour * 2 * p.input) / 1e6
 end
 
 --- What a reply's `usage` costs, in USD, where `model` sent it:
 --- after a fallback, each attempt of `usage.iterations` at its own
 --- model's price, the declined ones too (an upper bound: some declines
---- before any output are not billed). Nil where an attempt's model has
---- no price.
+--- before any output are not billed). An attempt's prompt is taken as a
+--- request's own, where a long prompt costs more ([`Agent.Price`]'s
+--- `long`). Nil where an attempt's model has no price.
 function Agent.billed(model: string, usage: {string: Json.Value}): number?
   local attempts, _ = Json.to_array(usage["iterations"])
   if attempts == nil or #attempts == 0 then return Agent.cost(model, usage) end
