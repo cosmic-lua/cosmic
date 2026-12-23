@@ -980,7 +980,8 @@ static int open_database (lua_State *L, bool result) {
   /* SQLite opens any file, and refuses one that is no database at its first
    * read. The read is made here for a file that looks like none, with no
    * busy handler yet, so it waits at no lock; what else it meets is left
-   * for the caller's own first statement. */
+   * for the caller's own first statement. It is not made for every file: it
+   * takes a lock, and in WAL mode makes a -shm file. */
   if (rc == SQLITE_OK && foreign_header(h->db) &&
       sqlite3_exec(h->db, "PRAGMA schema_version", NULL, NULL, NULL) == SQLITE_NOTADB)
     rc = SQLITE_NOTADB;

@@ -713,7 +713,7 @@ local tzdata: refresh.Dataset = {
     end
     local entries, trouble = Archive.list(path)
     if entries == nil then
-      return nil, path .. ": " .. tostring(trouble)
+      return nil, path .. ": " .. trouble.message
     end
     -- The sdist's one top directory names its version.
     local version: string? = nil

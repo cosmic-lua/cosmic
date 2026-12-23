@@ -127,9 +127,9 @@ end
 
 --- A failure of `message` that a library returned with its own `code`,
 --- and `extended_code` where it gives one, about `path` when one is
---- given: what [`cosmic.sqlite`] returns. Its kind is `kind` where given: "cancelled" for a call a
---- caught signal stopped, "timeout" for one past its time limit; else
---- "library". Its errno is 0.
+--- given: what [`cosmic.sqlite`] returns. Its kind is `kind` where
+--- given: "cancelled" for a call a caught signal stopped, "timeout" for
+--- one past its time limit; else "library". Its errno is 0.
 function Failure.coded(message: string, code: integer, extended_code?: integer, kind?: Failure.Kind, path?: string): Failure
   return { kind = kind or "library", message = message, path = path, errno = 0,
     line = nil, column = nil, code = code, extended_code = extended_code }

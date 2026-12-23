@@ -340,7 +340,7 @@ end
 --- A partial traversal never produces a fallback byte digest.
 local function feed_rows(hasher: Hash.Hasher, path: string, guard: Signal.Guard): boolean, string
   local opened, open_why = Sqlite.open(path, { writable = true, create = false })
-  if opened == nil then return false, tostring(open_why) end
+  if opened == nil then return false, open_why.message end
   local database <close> = owned(opened)
   local db = opened
   db:busy_timeout(Clock.seconds(10))

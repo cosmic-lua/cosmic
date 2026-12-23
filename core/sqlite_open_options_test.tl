@@ -183,7 +183,7 @@ local function test_a_file_that_is_no_database_is_refused_at_open(tmp: string)
   end
   assert(Fs.write(tmp .. "/empty", ""))
   local empty <close> = assert(Sqlite.open(tmp .. "/empty"))
-  assert(answer(empty, "SELECT count(*) FROM sqlite_schema") == "0")
+  assert(figure(empty, "SELECT count(*) FROM sqlite_schema") == 0)
 end
 
 --- A new database whose first page its writer has not written yet is no foreign file: the open does not wait at
@@ -199,7 +199,7 @@ local function test_a_database_in_its_first_transaction_opens(tmp: string)
   local reader = assert(Sqlite.open(path))
   assert(Clock.monotonic_ns() - started < Clock.seconds(5), "the open waited at the lock")
   assert(writer:exec("COMMIT"))
-  assert(answer(reader, "SELECT count(*) FROM t") == "200")
+  assert(figure(reader, "SELECT count(*) FROM t") == 200)
   assert(reader:close())
   assert(writer:close())
 end
@@ -209,11 +209,15 @@ local function test_a_missing_file_is_named_with_what_makes_it(tmp: string)
   local path = tmp .. "/new.db"
   local read, read_why = Sqlite.open(path)
   assert(read == nil and read_why.code == 14 and read_why.path == path, tostring(read_why))
-  assert(tostring(read_why):find("pass writable = true", 1, true) ~= nil, tostring(read_why))
+  assert(tostring(read_why):find("only an open with writable = true makes one", 1, true) ~= nil, tostring(read_why))
   local kept, kept_why = Sqlite.open(path, { writable = true, create = false })
   assert(kept == nil and tostring(kept_why):find("create = false makes none", 1, true) ~= nil, tostring(kept_why))
   local below, below_why = Sqlite.open(tmp .. "/none/new.db", { writable = true })
   assert(below == nil and tostring(below_why):find("/none/new.db: ", 1, true) ~= nil, tostring(below_why))
-  assert(tostring(below_why):find("the directory it goes in is not there", 1, true) ~= nil, tostring(below_why))
+  assert(tostring(below_why):find("nor the directory it would be in", 1, true) ~= nil, tostring(below_why))
   assert(not assert(Fs.status(path)).exists)
+  -- Where the directory is there, the words do not say it is missing: here a link leads into one that is not.
+  assert(sys.symlink(tmp .. "/none/new.db", tmp .. "/link.db"))
+  local refused, refused_why = Sqlite.open(tmp .. "/link.db", { writable = true })
+  assert(refused == nil and tostring(refused_why):find("it could not be made", 1, true) ~= nil, tostring(refused_why))
 end
