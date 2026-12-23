@@ -184,9 +184,8 @@ last candidate, for a fixture edit. It remakes the product and the runtime, so r
 and `cosmic check` and still fail this fixture.
 
 Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
-caller sets it, so `fixtures` skips the fixed-point regression. Gating CI
-skips it as its slowest fixture; on a host of four CPUs its compiles also
-outlast the 340 s per-test bound. Any other value, such as `run`, runs it.
+caller sets it, so `fixtures` skips the fixed-point regression, its
+slowest fixture. Any other value, such as `run`, runs it.
 
 The `sandbox` phase writes what spawn's sandbox can hold on this machine
 (`internal/build/sandbox_probe.tl`) to its log and the summary, and fails only when
