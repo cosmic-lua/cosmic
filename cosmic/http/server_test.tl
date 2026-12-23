@@ -705,8 +705,8 @@ local function test_serving_in_a_task_says_how_to_reach_the_server_from_one_prog
   end)
 end
 
---- [`Server.serving`] refuses the fields it sets itself, and serves by every other: a bad `listen` reaches the
---- listener, which refuses it.
+--- [`Server.serving`] refuses the fields it sets itself, and serves by every other: a bad `listen` reaches
+--- [`Net.serve`], which refuses it.
 local function test_serving_refuses_the_fields_it_sets_and_takes_the_rest()
   local function run(spec: Server.ServeSpec)
     local _, _ = Server.serving(spec, function(_: Net.Address) end)

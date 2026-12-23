@@ -428,7 +428,8 @@ local REPLY_FIELDS <const>: {string:boolean} = {
   upgrade = true,
 }
 
---- Raises for the spec's `field`, at the caller of [`Server.serve`].
+--- Raises for the spec's `field`, at the caller of [`Server.serve`] or
+--- [`Server.serving`].
 local function spec_error(field: string, wanted: string): never
   error("http: spec." .. field .. " must be " .. wanted, 4)
 end
@@ -438,7 +439,7 @@ end
 --- server can run. `serving` where it is
 --- [`Server.serving`]'s, which sets the fields of an [`Ends`] itself.
 local function checked_spec(spec: any, serving: boolean)
-  if not spec is {any: any} then error("http: serve takes a spec table", 3) end -- declared: key_type
+  if not spec is {any: any} then error("http: " .. (if serving then "serving" else "serve" end) .. " takes a spec table", 3) end -- declared: key_type
   local listening = false
   for key, value in pairs(spec) do -- checked: any_use
     if not (key is string and SPEC_FIELDS[key] == true) then
@@ -1763,7 +1764,8 @@ end
 
 --- Serves `spec` on the loopback, at a port the kernel chooses, while `fn` runs with the address it listens on, and
 --- stops when `fn` returns: for a test, or a program that answers requests of its own making. `spec`'s `listeners`,
---- [`on_ready`] and `on_error` are this call's own: a `spec` that gives one raises. What `fn` raises ends the
+--- [`on_ready`] and `on_error` are this call's own: a `spec` that gives one raises,
+--- as does a call in a task of a [`Poll.run`]. What `fn` raises ends the
 --- server at once, as a raise in [`on_ready`] does, and is raised again; a string raised has what had gone to
 --- `on_error` added, which is often its cause.
 ---
@@ -1774,7 +1776,7 @@ end
 ---       assert(got.body == "hi")
 ---     end))
 ---     assert(#said == 0)
---- @param spec the server, as [`Server.serve`] takes it
+--- @param spec the server, as [`Server.serve`] takes it but for those three fields
 --- @param fn what runs, in a task of the server's run, once it listens
 --- @return what the server passed to `on_error`, in order; nil and a failure where it could not serve
 function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Address)): ({string}) | (nil, Failure)
