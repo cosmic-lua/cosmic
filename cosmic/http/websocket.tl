@@ -1212,7 +1212,7 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   end
   -- As HTTP/2's path: where a proxy is set, whatever `no_proxy` says,
   -- only this machine is reached direct.
-  local local_only = Url.loopback(parts.host, true)
+  local local_only = Url.loopback(parts.host, { browser = true })
   if not local_only then
     local variable = require("cosmic.http.proxy").variable(if parts.scheme == "wss" then "https" else "http" end)
     if variable ~= nil then

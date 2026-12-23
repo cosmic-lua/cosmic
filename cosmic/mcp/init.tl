@@ -171,6 +171,12 @@ local record Mcp
     icons?: {Icon}
   end
 
+  --- What [`Mcp.result`] says of the call.
+  record ResultOptions
+    --- The tool ran and failed.
+    failed?: boolean
+  end
+
   --- The result of a call of a tool. A tool that ran and failed says so
   --- here, `isError` true, for the model to read; a call the server
   --- could not make at all fails as the request.
@@ -467,14 +473,14 @@ function Mcp.embedded(contents: Mcp.ResourceContents): Mcp.Content
 end
 
 --- A tool's result of `content`: text blocks for strings, the rest as
---- given; with `failed`, a tool that ran and failed.
-function Mcp.result(content: {string | Mcp.Content}, failed?: boolean): Mcp.ToolResult
+--- given; with `opts.failed`, a tool that ran and failed.
+function Mcp.result(content: {string | Mcp.Content}, opts?: Mcp.ResultOptions): Mcp.ToolResult
   local blocks: mut {Mcp.Content} = {}
   for _, item in ipairs(content) do
     local block = if item is string then Mcp.text(item) else item end
     blocks[#blocks + 1] = block
   end
-  return { content = blocks, isError = if failed == true then true else nil end }
+  return { content = blocks, isError = if opts ~= nil and opts.failed == true then true else nil end }
 end
 
 --- A tool's result of `value`, as its `structuredContent` and as one

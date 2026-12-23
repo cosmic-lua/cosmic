@@ -22,6 +22,7 @@ local tree_common = require("internal.build.tree_checks.common")
 local tree_declares = require("internal.build.tree_checks.declares")
 local tree_docs = require("internal.build.tree_checks.docs")
 local tree_failures = require("internal.build.tree_checks.failures")
+local tree_flags = require("internal.build.tree_checks.flags")
 local tree_readers = require("internal.build.tree_checks.readers")
 local tree_tests = require("internal.build.tree_checks.tests")
 local writer = require("internal.build.writer")
@@ -421,6 +422,27 @@ local function test_a_public_failure_in_words_is_refused(dir: string)
   assert(support.nth(found, 2):find("^cosmic/thing%.tl:9: cosmic%.thing read answers a failure") ~= nil, found[2])
   found = tree_failures.worded(db, { "cosmic.thing Part.bytes", "cosmic.thing read", "cosmic.thing open" })
   assert(#found == 1 and found[1]:find("^cosmic%.thing open is listed") ~= nil, table.concat(found, "\n"))
+end
+
+--- Only an optional boolean taken by its place is a flag: not one of a record, a callback's, or a required one.
+local function test_which_signatures_take_a_flag()
+  for _, signature in ipairs({
+      "function T.f(a: string, plain?: boolean): string",
+      "function T:f<T>(x: {string: T}, force?: boolean)",
+      "f: function(self: T, path: string, force?: boolean): (true) | (nil, Failure)",
+      "mut f?: (function(browser?: boolean): boolean)?",
+  }) do
+    assert(#tree_flags.positional(signature) == 1, signature)
+  end
+  for _, signature in ipairs({
+      "function T.f(opts?: T.Options): boolean",
+      "function T.f(fn: function(flag?: boolean): string)",
+      "function T.f(value: boolean): T.Value",
+      "function T.f(a: string): (true) | (nil, Failure)",
+      "plain?: boolean",
+  }) do
+    assert(#tree_flags.positional(signature) == 0, signature)
+  end
 end
 
 --- What a signature answers a failure as: words beside nil, a value that may be nil, or a boolean.

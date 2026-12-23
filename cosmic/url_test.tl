@@ -484,7 +484,7 @@ end
 
 local function test_secure_is_https_or_http_to_this_machine()
   local function secure(text: string, browser?: boolean): boolean
-    return Url.secure(assert(Url.parse(text)), browser)
+    return Url.secure(assert(Url.parse(text)), { browser = browser })
   end
   for _, text in ipairs({ "https://example.com/", "http://127.0.0.1:8080/cb", "http://127.1.2.3/",
       "http://[::1]/", "http://[0:0:0:0:0:0:0:1]/", "http://[::ffff:127.0.0.1]/" }) do
@@ -502,13 +502,13 @@ end
 local function test_loopback_reads_a_host_with_or_without_brackets()
   for _, host in ipairs({ "127.0.0.1", "127.9.9.9", "::1", "[::1]", "[0:0:0:0:0:0:0:1]", "[::ffff:127.0.0.1]",
       "::ffff:7f00:1" }) do
-    assert(Url.loopback(host) and Url.loopback(host, true), host)
+    assert(Url.loopback(host) and Url.loopback(host, { browser = true }), host)
   end
   for _, host in ipairs({ "localhost", "LOCALHOST.", "app.localhost" }) do
-    assert(not Url.loopback(host) and Url.loopback(host, true), host)
+    assert(not Url.loopback(host) and Url.loopback(host, { browser = true }), host)
   end
   for _, host in ipairs({ "[localhost]", "[127.0.0.1]", "[::2]", "10.0.0.1", "localhost.example", "127.0.0.1.example",
       "127.1", "0177.0.0.1", "" }) do
-    assert(not Url.loopback(host, true), host)
+    assert(not Url.loopback(host, { browser = true }), host)
   end
 end
