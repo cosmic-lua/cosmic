@@ -393,6 +393,12 @@ local function test_the_end_of_a_2xx_waits_for_the_requests_body()
     { status = "200", after = "resets", said = "false" },
     { status = "200", after = "closes", said = "h2: " },
     { status = "200", after = "nothing", fails = "the disk went away", said = "the disk went away" },
+    { status = "200", after = "drains", said = "false" },
+    { status = "200", after = "reads and closes", said = "false" },
+    { status = "200", after = "reads and resets", said = "false" },
+    { status = "200", after = "reads and breaks", said = "INTERNAL_ERROR" },
+    { status = "200", after = "reads and stalls", said = "low_speed" },
+    { status = "413", after = "reads and stalls", said = "false" },
     { status = "200", after = "breaks", said = "INTERNAL_ERROR" },
     { status = "200", after = "leaves", said = "the stream was not processed" },
     { status = "413", after = "breaks", said = "false" },
@@ -408,6 +414,24 @@ local function test_the_end_of_a_2xx_waits_for_the_requests_body()
       if case.after == "reads" then
         open = true
         assert(read_body(p, f.stream, function(_: integer) end) == "late")
+      elseif case.after == "drains" or case.after:sub(1, 5) == "reads" then
+        if case.after == "drains" then
+          send(p, H2.GOAWAY, 0, 0, string.pack(">I4I4", f.stream, H2.NO_ERROR))
+        end
+        open = true
+        assert(read_body(p, f.stream) == "late")
+        if case.after == "reads and stalls" then
+          while next_frame(p).type ~= H2.GOAWAY do end
+          return
+        end
+        local ping = next_of(p, H2.PING)
+        if case.after == "drains" then
+          send(p, H2.PING, H2.ACK, 0, ping.payload)
+        elseif case.after ~= "reads and closes" then
+          send(p, H2.RST_STREAM, 0, f.stream,
+            string.pack(">I4", if case.after == "reads and resets" then H2.NO_ERROR else H2.INTERNAL_ERROR end))
+        end
+        return
       elseif case.after == "resets" then
         send(p, H2.RST_STREAM, 0, f.stream, string.pack(">I4", H2.NO_ERROR))
       elseif case.after == "breaks" then
@@ -424,13 +448,16 @@ local function test_the_end_of_a_2xx_waits_for_the_requests_body()
       next_of(p, H2.GOAWAY)
     end, function(client: H2.Client)
       local body: Gated = { opened = function(): boolean return open end, fails = case.fails, given = false, skip = nil }
-      local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
+      local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body,
+        low_speed_bytes = if case.after == "reads and stalls" then 1000 else nil end, low_speed_ns = Clock.ms(300) }))
       -- What the server did last has come, and has cancelled the body.
-      if case.after == "resets" or case.after == "breaks" then assert(Clock.sleep(Clock.ms(50))) end
+      if case.after == "resets" or case.after == "breaks" or case.status == "413" then
+        assert(Clock.sleep(Clock.ms(50)))
+      end
       local got, why = response:read()
       local said = if got == nil then tostring(why) else tostring(got) end
       assert(said:find(case.said, 1, true) ~= nil, tostring(i) .. ": " .. said)
-      assert(body.given == (case.after == "reads" or case.fails ~= nil), tostring(i))
+      assert(body.given == (case.after == "drains" or case.after:sub(1, 5) == "reads" or case.fails ~= nil), tostring(i))
     end)
   end
 end
