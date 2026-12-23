@@ -1088,6 +1088,39 @@ local function test_a_set_dns_that_fails_is_tried_again(tmp: string)
   end)
 end
 
+--- A certificate asked for while the node has no connection to control
+--- waits for the node to reconnect, rather than fail and leave the
+--- renewal to a backoff that may last an hour.
+local function test_a_certificate_waits_for_control_to_come_back(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(_domain: string, _token: string): string return "valid" end
+  local wiki = Tailnet.new(options(world, "wiki", 1))
+  local certs = wiki:certs({
+    dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory", request = ca.request,
+    pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
+  })
+  Poll.run(function()
+    assert(wiki:up(WAIT))
+    world.failed_connects = 1
+    for _, p in ipairs(world.pollers) do
+      p.closed = true
+      p.notifier:notify_all()
+    end
+    local function away(): boolean
+      return table.concat(assert(wiki:status()).health, ","):find("not connected to control", 1, true) ~= nil
+    end
+    while not away() do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(certs:load())
+    assert(world.failed_connects == 0 and not away(), "the certificate came before control was back")
+    wiki:close()
+  end)
+end
+
 --- A name the map does not list yet, as a Service's before control
 --- names the node its host, is asked for again.
 local function test_a_name_not_yet_listed_is_tried_again(tmp: string)

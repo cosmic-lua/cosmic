@@ -157,6 +157,10 @@ local FOLLOWUP_WAIT_NS <const> = Clock.seconds(60)
 --- takes about 30 s. Go gives the whole issuance 10
 --- minutes (issuanceTimeout in tailscale's feature/acme).
 local SET_DNS_NS <const> = Clock.minutes(5)
+--- How long a set-dns waits for a node that is reconnecting to control
+--- to have a connection: past the longest wait between two tries
+--- (RETRY_MOST_NS) and a login (LOGIN_WAIT_NS).
+local RECONNECT_WAIT_NS <const> = Clock.minutes(2)
 --- The capability under which control gives a service host each of its
 --- services' addresses (Go's `tailcfg.NodeAttrServiceHost`).
 local SERVICE_HOST <const> = "service-host"
@@ -1009,6 +1013,7 @@ local class Node is WebTailnet.Node
       if ok == nil then return ended(why3) end
     end
     self.client = conn
+    self.ready:wake()
     return true
   end
 
@@ -1220,6 +1225,22 @@ local class Node is WebTailnet.Node
         wait = math.min(wait * 2, RETRY_MOST_NS)
       end
     end
+  end
+
+  --- Internal: the connection to control, waited for at most
+  --- RECONNECT_WAIT_NS while [`polling`] makes a new one; nil and a
+  --- [`Failure`] where none comes, or the node closes.
+  function connected(self): (Control.Client) | (nil, Failure)
+    local deadline = Clock.monotonic_ns() + RECONNECT_WAIT_NS
+    while not self.closed do
+      local client = self.client
+      if client ~= nil then return client end
+      local ok, why = self.ready:wait(Clock.left(deadline))
+      if ok == nil then
+        return nil, Failure.within(why, "tailnet: waiting to reconnect to control")
+      end
+    end
+    return nil, self.failure or Failure.new("tailnet: the node is closed")
   end
 
   --- Internal: owes control a report of the endpoints, home region and
@@ -1985,11 +2006,10 @@ local class Node is WebTailnet.Node
           domain = domain, dir = dir, settle_ns = o.settle_ns, directory = o.directory, classical = o.ca_classical,
           key = o.key, request = o.request, pause = o.pause,
           set_dns = function(name: string, value: string): (true) | (nil, Failure)
-            local client, node = self.client, self.node_key
-            if client == nil or node == nil then
-              return nil, Failure.new("tailnet: the node has no connection to control to publish " .. name ..
-                  " (it is reconnecting); the next try may")
-            end
+            local client, unconnected = self:connected()
+            if client == nil then return nil, unconnected end
+            -- Read after the wait: a login may have renewed the key.
+            local node = assert(self.node_key)
             self.log("certs: publishing " .. name)
             local set, why = client:set_dns(node.public, name, "TXT", value, SET_DNS_NS)
             if set == nil then return nil, why end
