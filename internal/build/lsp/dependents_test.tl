@@ -188,6 +188,27 @@ local function test_a_change_reverted_as_it_closes_checks_its_dependents_again()
   assert(told_main(ran) == CHECKED_AGAIN, told_main(ran))
 end
 
+--- A module opened after a document that requires it, with another text
+--- than its file's (an editor that restores its buffers), checks that
+--- document again; one that differs from its file in a comment alone, or
+--- not at all, checks none.
+local function test_a_module_opened_late_with_an_unsaved_text_checks_its_dependents()
+  local root = helped({ "main" })
+  local main = assert(Fs.read(root .. "/main.tl"))
+  local function between(_after: integer) end
+  local function late(helper: string): session_fixture.Ran
+    return served_between(root, { { initialize(root), open(root, "main.tl", main) }, { open(root, "helper.tl", helper) } },
+      between)
+  end
+  local ran = late(text)
+  assert(ran.dependents == 1 and CHECKED_AGAIN:find(told_main(ran), 1, true) == 1 and #told_main(ran) > #"[][]",
+    tostring(ran.dependents) .. " " .. told_main(ran))
+  for _, same in ipairs({ integer, integer .. "-- Unsaved.\n" }) do
+    local quiet = late(same)
+    assert(quiet.dependents == 0 and told_main(quiet) == "[]", tostring(quiet.dependents) .. " " .. told_main(quiet))
+  end
+end
+
 --- An edit that moves where a module's types are, and nothing else,
 --- checks its dependents again, and what they are told is what a session
 --- started after the edit tells them. (No message of the checker names a

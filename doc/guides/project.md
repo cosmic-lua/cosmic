@@ -651,7 +651,8 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 
-assert(Fs.write(tmp .. "/note.tl", table.concat({
+local dir = assert(Fs.mkdtemp("note-"))
+assert(Fs.write(dir .. "/note.tl", table.concat({
   "--- The title of a note.",
   "--- @computes",
   "local Fs = require(\"cosmic.fs\")",
@@ -668,7 +669,7 @@ local relaunch = assert(Proc.relaunch())
 local argv = { table.unpack(relaunch.argv) }
 argv[#argv + 1] = "check"
 argv[#argv + 1] = "note.tl"
-local said = assert(Child.run(argv, { fds = relaunch.fds, cwd = tmp,
+local said = assert(Child.run(argv, { fds = relaunch.fds, cwd = dir,
   stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120) }))
 print(((said.stdout or "") .. (said.stderr or "")):match("note.tl:[^\n]*"))
 ```
@@ -726,10 +727,13 @@ item as given to `any` itself, and its items need no common type: `Json.encode_a
 arguments, a nested literal's shape), and an item that may be nil is still refused (`array_of_optional`), except
 one typed `any`. A literal of mixed items given to `any` anywhere else is `any_use`, as any other value is.
 
+[`cosmic.cbor`]: ../../cosmic/cbor.tl
 [`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.failure`]: ../../cosmic/failure.tl
 [`cosmic.flags`]: ../../cosmic/flags.tl
+[`cosmic.html`]: ../../cosmic/html.tl
 [`cosmic.log`]: ../../cosmic/log.tl
+[`cosmic.sandbox`]: ../../cosmic/sandbox/init.tl
 [`cosmic.template`]: ../../cosmic/template/init.tl
 [`Flags.Command`]: ../../cosmic/flags.tl
 [`Flags.dispatch`]: ../../cosmic/flags.tl

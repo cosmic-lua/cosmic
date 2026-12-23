@@ -62,13 +62,35 @@ local record symbol_index
     under: {string: {Row}}
     bound: mut {string: string}
     kept: mut {string: boolean}
+    --- Adds the rows a name is looked up in just before it is, where the
+    --- caller did not add every row first.
+    source: Source?
+    --- Why `source` could not read rows, once it could not: what the index
+    --- finds is then no answer.
+    mut trouble?: string
+  end
+
+  --- What adds a module's rows to an index as they are asked for, all of
+  --- them the first time and none after, or answers why it could not read them.
+  record Source
+    module: function(index: symbol_index.Index, module: string): string?
+    --- Those of each module that holds a row shown whose symbol or source
+    --- symbol is `query`, or whose symbol ends in it after a `.` or a `:`,
+    --- its own `:` read as `.` too.
+    named: function(index: symbol_index.Index, query: string): string?
   end
 end
 
---- An index of no rows.
-function symbol_index.new(): symbol_index.Index
+--- An index of no rows, or of those `source` adds as they are asked for.
+function symbol_index.new(source?: symbol_index.Source): symbol_index.Index
   return { modules = {}, exact = {}, named = {}, members = {}, first = {}, values = {},
-    types = {}, exported = {}, under = {}, bound = {}, kept = {} }
+    types = {}, exported = {}, under = {}, bound = {}, kept = {}, source = source }
+end
+
+--- Has `index` hold every row of `module`.
+local function need(index: symbol_index.Index, module: string)
+  local source = index.source
+  if source ~= nil then index.trouble = source.module(index, module) or index.trouble end
 end
 
 --- Adds `row` to the list `map` keeps under `key`.
@@ -222,6 +244,7 @@ end
 --- named `_...` that is no metamethod, as [`cosmic.doc`] reads them: those of the first
 --- database that declares any, in its order.
 local function members_under(index: symbol_index.Index, target: symbol_index.Row): {symbol_index.Row}
+  need(index, target.module)
   local rows = index.under[target.module .. "\n" .. target.source_symbol] or {}
   local first: integer? = nil
   for _, row in ipairs(rows) do
@@ -240,9 +263,11 @@ end
 local function source_of(index: symbol_index.Index): alias_members.Source<symbol_index.Row>
   return {
     declared = function(module: string, name: string): symbol_index.Row?, string
+      need(index, module)
       return index.types[module .. "\n" .. name], ""
     end,
     exported = function(module: string, name: string): symbol_index.Row?, string
+      need(index, module)
       return index.exported[module .. "\n" .. name], ""
     end,
     bound = function(module: string, name: string): string?, string
@@ -265,7 +290,7 @@ end
 --- The members named `name` of the types `owners` stand for.
 local function through(index: symbol_index.Index, owners: {symbol_index.Row},
                        name: string): {symbol_index.Row}
-  -- Rows held in memory are always read: no result is nil.
+  -- A read that fails is told in `index.trouble`: no result is nil.
   local found, _ = alias_members.named(source_of(index), owners, name)
   return once_each({ found or {} })
 end
@@ -278,6 +303,7 @@ end
 local function members_of(index: symbol_index.Index, module: string,
                           name: string): {symbol_index.Row}
   local dotted = name:gsub(":", ".")
+  need(index, module)
   local found = once_each({ index.members[module .. "\n" .. dotted] or {} })
   local record = index.values[module]
   if #found == 0 and record ~= nil then
@@ -305,8 +331,26 @@ end
 --- The rows `query` names as declared or by its last few names, or a
 --- module's own row, as [`cosmic.doc`]'s `named` finds them.
 local function named_rows(index: symbol_index.Index, query: string): mut {{symbol_index.Row}}
-  return { index.exact[query] or {}, index.named[query] or {},
-    index.named[(query:gsub(":", "."))] or {} }
+  local source = index.source
+  if source == nil then
+    return { index.exact[query] or {}, index.named[query] or {}, index.named[(query:gsub(":", "."))] or {} }
+  end
+  if index.modules[query] == true then need(index, query) end
+  index.trouble = source.named(index, query) or index.trouble
+  --- The rows of `list` in the order an index of every row holds them, not that in which their modules were asked for.
+  local function in_order(list: {symbol_index.Row}?): {symbol_index.Row}
+    local out: mut {symbol_index.Row} = {}
+    for _, row in ipairs(list or {}) do
+      out[#out + 1] = row
+    end
+    table.sort(out, function(a: symbol_index.Row, b: symbol_index.Row): boolean
+      if a.database ~= b.database then return a.database < b.database end
+      if a.module ~= b.module then return a.module < b.module end
+      return a.id < b.id
+    end)
+    return out
+  end
+  return { in_order(index.exact[query]), in_order(index.named[query]), in_order(index.named[(query:gsub(":", "."))]) }
 end
 
 --- The symbols `query`, a name with a `.` or a `:`, names: a private
@@ -325,6 +369,7 @@ function symbol_index.named(index: symbol_index.Index, query: string): {link_res
     if dot == nil then break end
     local module = query:sub(1, dot - 1)
     if index.modules[module] == true then
+      need(index, module)
       modules[#modules + 1] = module
       table.insert(lists, index.members[module .. "\n" .. (query:sub(dot + 1):gsub(":", "."))] or {})
     end
