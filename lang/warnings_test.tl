@@ -50,7 +50,7 @@ local function test_a_name_assigned_and_never_read_is_unread_and_not_unused()
   same(found(source), { "unread 1:7", "unread 3:18" }, source)
   local run = Programs.run(source)
   local first = run.result.warnings[1]
-  assert(first ~= nil and first.kind == "unread" and first.msg == "variable x (of type integer) is never read", first and first.msg or "")
+  assert(first ~= nil and first.kind == "unread" and first.msg == "variable x (of type integer) is never read", (first and first.msg) or "")
 end
 
 local function test_a_function_only_its_own_body_calls_is_unused()
@@ -105,7 +105,7 @@ local function test_a_method_called_with_a_dot_and_its_receiver_is_a_hint()
   same(found(source), { "method_dot 11:11", "method_dot 12:11" }, source)
   local run = Programs.run(source)
   local w = run.result.warnings[2]
-  assert(w ~= nil and w.kind == "hint" and w.fix == "write `r:twice(3)` and pass the receiver once", w and w.fix or "")
+  assert(w ~= nil and w.kind == "hint" and w.fix == "write `r:twice(3)` and pass the receiver once", (w and w.fix) or "")
 end
 
 local function test_a_method_given_another_receiver_or_none_is_no_hint_and_a_declaration_value_is_not_a_receiver()

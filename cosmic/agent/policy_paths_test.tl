@@ -326,9 +326,54 @@ local function test_a_grant_through_a_link_out_of_what_is_granted_is_refused()
       end
       grants[#grants + 1] = { path = open .. "/up2", letters = "rwc" }
     end
+    -- A link of the person's own is followed a link at a time.
+    for _, over in ipairs({ dir .. "/out", home .. "/out" }) do
+      local own = assert(Fs.absolute(scratch())) .. "/own"
+      assert(Fs.symlink(over, own))
+      for _, path in ipairs({ own, own .. "/in" }) do
+        local p, why = asked(mode, path)
+        assert(p == nil and why:find("/out\", which leads out of", 1, true) ~= nil, mode .. " " .. path .. ": " .. why)
+      end
+    end
+    local own = assert(Fs.absolute(scratch())) .. "/own"
+    assert(Fs.symlink(open .. "/inner", own))
+    assert(allows(assert(asked(mode, own, "rwc")), open .. "/in/f", "rw"))
     -- Granted alone, the link is beneath no grant: a name of the person's own.
     local alone = assert(asked(mode, open .. "/out/in"))
     assert(allows(alone, away .. "/in/f", "rw") and not allows(alone, away .. "/f", "r"))
+  end
+end
+
+--- What PATH and SSL_CERT_FILE name is granted by its real path, and not
+--- through a link of the working directory that leads out of it.
+local function test_a_path_entry_or_cert_through_a_link_out_of_the_tree_is_left_out()
+  local dir, away = assert(Fs.absolute(scratch())), assert(Fs.absolute(scratch()))
+  assert(Fs.mkdirs(dir .. "/real/bin"))
+  assert(Fs.write(away .. "/f", "x"))
+  assert(Fs.symlink(away, dir .. "/tools"))
+  assert(Fs.symlink("real", dir .. "/venv"))
+  assert(Fs.symlink(away .. "/f", dir .. "/ca.pem"))
+  local own = assert(Fs.absolute(scratch())) .. "/own"
+  assert(Fs.symlink(away, own))
+  -- A grant named bin brings its prefix by its own name alone.
+  local tools = assert(Fs.absolute(scratch())) .. "/tools"
+  assert(Fs.mkdirs(tools .. "/bin"))
+  assert(Fs.write(tools .. "/f", "x"))
+  assert(Fs.symlink(".", tools .. "/bin/latest"))
+  for name, brings in pairs({ ["/bin"] = true, ["/bin/latest"] = false }) do
+    local made = assert(Policy.of(dir, { mode = "write", network = false, path = tools .. name, user_home = own,
+      grants = { { path = tools .. "/bin", letters = "rwxc" } } }))
+    assert(allows(made, tools .. "/f", "r") == brings, name)
+  end
+  for _, mode in ipairs({ "write", "read" }) do
+    local function of(path: string, cert?: string): Sandbox.Policy
+      local made = assert(Policy.of(dir, { mode = mode, network = true, grants = {}, path = path, cert_file = cert }))
+      return made
+    end
+    assert(not allows(of(dir .. "/tools:" .. dir .. "/venv/bin"), away .. "/f", "r"), mode)
+    assert(allows(of(own), away .. "/f", "r"), mode)
+    assert(not allows(of("", dir .. "/ca.pem"), away .. "/f", "r"), mode)
+    assert(allows(of("", away .. "/f"), away .. "/f", "r"), mode)
   end
 end
 

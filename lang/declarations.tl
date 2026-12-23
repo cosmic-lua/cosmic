@@ -1032,7 +1032,7 @@ local function parameter_list(e: Entry, count: integer): string
   for i = 1, count do
     local held = body ~= nil and body.tparams[i] or nil
     local from_alias = alias ~= nil and alias.tparams[i] or nil -- checked: and_ternary
-    names[#names + 1] = held ~= nil and held.name or from_alias ~= nil and from_alias.name or (if count == 1 then "T" else "T" .. tostring(i) end)
+    names[#names + 1] = (held ~= nil and held.name) or (from_alias ~= nil and from_alias.name) or (if count == 1 then "T" else "T" .. tostring(i) end)
   end
   return "<" .. table.concat(names, ", ") .. ">"
 end
@@ -2376,7 +2376,7 @@ local function collect_statics(ctx: Ctx)
     if (stat.kind == "Function") and #stat.path == 2 then
       local binding = assert(stat.path[1]).binding
       local entry = binding ~= nil and ctx.by_binding[binding] or nil -- checked: and_ternary
-      local decl = entry ~= nil and entry.decl or nil
+      local decl = (entry ~= nil and entry.decl) or nil
       if decl ~= nil and (decl.kind == "record" or decl.kind == "class" or decl.kind == "userdata") then
         local list = ctx.statics[decl] or {}
         list[#list + 1] = stat -- checked: view_written
@@ -3637,9 +3637,9 @@ local function declare_values(ctx: Ctx, node: Ast.Local)
         binding = head.binding
       end
       local entry = binding ~= nil and ctx.by_binding[binding] or nil -- checked: and_ternary
-      local decl = entry ~= nil and entry.decl or nil
-      local body = decl ~= nil and decl.body or nil
-      for _, f in ipairs(body ~= nil and body.fields or {}) do -- checked: literal_needs_type
+      local decl = (entry ~= nil and entry.decl) or nil
+      local body = (decl ~= nil and decl.body) or nil
+      for _, f in ipairs((body ~= nil and body.fields) or {}) do -- checked: literal_needs_type
         if f.name == value.name then
           found[#found + 1] = f.type
         end

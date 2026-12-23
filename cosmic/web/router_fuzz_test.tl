@@ -205,7 +205,7 @@ local function fuzz_a_path_and_its_reescaped_spelling_reach_the_same_outcome(): 
       end
       table.sort(params)
       local route = req.route
-      local line = ("%s|%s|%s"):format(req.path, route and route.pattern or "-", table.concat(params, "&"))
+      local line = ("%s|%s|%s"):format(req.path, (route and route.pattern) or "-", table.concat(params, "&"))
       seen[#seen + 1] = line
       return inner(req)
     end

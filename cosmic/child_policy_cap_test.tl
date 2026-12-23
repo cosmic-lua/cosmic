@@ -119,6 +119,65 @@ local function test_a_cap_holds_against_moving_its_directory(tmp: string)
   assert(beside.code == 0, tostring(beside.code) .. ": " .. beside.said)
 end
 
+--- A grant beneath one that gives more is held to its letters by a mount
+--- too, so no directory between the two may be moved from under it: with
+--- no cap, through a link to the way there, and under `nest` or not. One
+--- that gives as much holds nothing, and its directory moves.
+local function test_a_lesser_grant_holds_against_moving_its_directory(tmp: string)
+  local at = placed(tmp)
+  assert(Fs.mkdirs(at.work .. "/sub/deeper/kept"))
+  assert(Fs.write(at.work .. "/sub/deeper/kept/pin", "kept\n"))
+  for _, dir in ipairs({ "/sub", "/sub/deeper", "/sub/deeper/kept" }) do
+    assert(sys.chmod(at.work .. dir, 0x1ff))
+  end
+  local real = assert(sys.realpath(at.work))
+  local link = assert(sys.realpath(tmp)) .. "/way"
+  assert(sys.symlink(real .. "/sub/deeper", link))
+  local held: {string} = { at.work .. "/sub/deeper/kept", link .. "/kept" }
+  for _, path in ipairs(held) do
+    for _, nests in ipairs({ true, false }) do
+      local grants: mut {Sandbox.Grant} = { { path = at.probe, letters = "rx" }, { path = at.work, letters = "rwxc" },
+        { path = path, letters = "r" } }
+      if nests then grants[#grants + 1] = { calls = "nest" } end
+      local policy: Sandbox.Policy = { isolate = { "file" }, grants = grants }
+      local wrote = ChildPolicy.under(at.probe, policy, at.work, { "append", "sub/deeper/kept/pin", "x" })
+      assert(wrote.code ~= 0, path .. ": " .. wrote.said)
+      for _, case in ipairs({ { "move-aside", "sub", "x", "f", "evil" },
+          { "move-aside", "sub/deeper", "sub/y", "f", "evil" } }) do
+        local moved = ChildPolicy.under(at.probe, policy, at.work, case)
+        assert(moved.code ~= 0 and moved.said:find("busy", 1, true) ~= nil,
+          path .. " " .. table.concat(case, " ") .. ": " .. moved.said)
+        assert(Fs.read(at.work .. "/sub/deeper/kept/pin")! == "kept\n", path .. " " .. table.concat(case, " "))
+      end
+    end
+  end
+  -- Shown at other names, and through a link on the host.
+  assert(sys.symlink(real, link .. "s"))
+  local shown = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = {
+    { path = at.probe, letters = "rx" }, { path = "/view", from = link .. "s", letters = "rwxc" },
+    { path = "/view/sub/deeper/kept", from = real .. "/sub/deeper/kept", letters = "r" } } }, "/",
+    { "move-aside", "/view/sub", "/view/x", "f", "evil" })
+  assert(shown.code ~= 0 and shown.said:find("busy", 1, true) ~= nil, tostring(shown.code) .. ": " .. shown.said)
+  -- Beneath a writable path shown from elsewhere, itself beneath a writable one.
+  local other = assert(sys.realpath(tmp)) .. "/other"
+  assert(Fs.mkdirs(other .. "/kept"))
+  local lesser: {Sandbox.Grant} = { { path = at.work .. "/sub/deeper/kept", letters = "r" },
+    { at_most = at.work .. "/sub/deeper/kept", letters = "r" } }
+  for i, grant in ipairs(lesser) do
+    for _, letters in ipairs(if i == 1 then { "rwxc", "r" } else { "rwxc" } end) do
+      local above = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = {
+        { path = at.probe, letters = "rx" }, { path = at.work, letters = "rwxc" },
+        { path = at.work .. "/sub/deeper", from = other, letters = letters }, grant } }, at.work,
+        { "move-aside", "sub", "x", "f", "evil" })
+      assert(above.code ~= 0 and above.said:find("busy", 1, true) ~= nil, tostring(i) .. letters .. ": " .. above.said)
+    end
+  end
+  local same = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = {
+    { path = at.probe, letters = "rx" }, { path = at.work, letters = "rwxc" },
+    { path = at.work .. "/sub/deeper/kept", letters = "rwxc" } } }, at.work, { "move-aside", "sub", "x", "f", "y" })
+  assert(same.code == 0, tostring(same.code) .. ": " .. same.said)
+end
+
 local function test_a_cap_holds_a_sandbox_the_program_starts(tmp: string)
   local at = placed(tmp)
   local scratch = assert(sys.realpath(tmp)) .. "/scratch"

@@ -414,8 +414,9 @@ print(count("[1, 2, 3]"))
 `xs[i]` is `T?`: Lua gives nil for an index out of range. Write `xs[i] or 0` and an out-of-range read becomes a zero that
 nothing reports. Four ways to read that name the case instead (`index_may_be_nil`, `cosmic docs index_may_be_nil`).
 
-A loop `for i = 1, #xs do` counts the keys of `xs`, and in its body `xs[i]` is a `T`. It holds when the loop starts at a
-literal of 1 or more, steps by 1 or not at all, and runs to `#xs` of a local `xs`, and the body cannot change `xs`. Where other code may name `xs`, that means:
+A loop `for i = 1, #xs do` counts the keys of `xs`, and in its body `xs[i]` is a `T`. So does a loop that
+counts down, `for i = #xs, 1, -1 do`. It holds when the loop runs between a literal of 1 or more and `#xs` of a local
+`xs`, its step is a literal or left out, and the body cannot change `xs`. Where other code may name `xs`, that last means:
 
 - It calls only functions that run no code of the program. `assert` and `type` run none, whatever they are given.
   `print`, `tostring`, `tonumber`, `select`, `rawlen`, `string.*`, `math.*`, `utf8.*`, `table.concat`,
@@ -439,7 +440,7 @@ shorten `xs`, and its line.
 A function made in the body may run later, when `xs` is shorter, so a read inside one is still `T?`. `xs` is a name,
 not a field: `r.items` is not counted, so copy it to a local. `ipairs` gives a `T` as well.
 
-The loop holds the keys beside its index too. In `for i = a, #xs - b do`, with `a` and `b` literals, `xs[i - c]` and
+The loop holds the keys beside its index too. In `for i = a, #xs - b do` or `for i = #xs - b, a, -1 do`, with `a` and `b` literals, `xs[i - c]` and
 `xs[i + c]` are a `T` for a literal `c` where the bounds of the loop keep the key inside the array: for `xs[i - c]`, `a - c`
 is 1 or more; for `xs[i + c]`, `c` is at most `b`. So `for i = 2, #xs - 1 do` reads `xs[i - 1]`, `xs[i]` and `xs[i + 1]`.
 
@@ -549,6 +550,35 @@ print(math.floor(total))
 ```output
 3.75
 3
+```
+
+## operators that mix need parentheses
+
+Lua has an order for all its operators, and few readers know the whole of it. C has another: `flags & 2 == 2` tests
+`flags & 2` here and `2 == 2` there. So an expression that mixes operators shows its order with parentheses, or is refused
+(`mixed_operators`, `cosmic docs mixed_operators`). `cosmic fix` writes the parentheses that Lua reads, so the meaning
+stays. These orders need none:
+
+- a comparison, a `not` or an `is` under `and` or `or`: `x ~= nil and not done`
+- arithmetic or `..` in a comparison: `a + 1 < b`
+- `*`, `/`, `//` and `%` under `+` and `-`, and `^` in other arithmetic: `a + b * c ^ 2`
+- a chain of `+` and `-`, or of one of `*`, `..`, `and`, `or`, `&`, `|` and `~`: `a - b + c`
+- a sign, `#` or `~` before one operand: `-a * b`, `#xs + 1`
+- a `not` before an `is`, which is read first, or before another `not`: `not v is string`
+
+So `(p and q) or r`, `(a * b) / c`, `-(a ^ b)` and `(not p) == q` are written with theirs. So is a chain of `/`, `//`,
+`%`, `^`, `<<` or `>>`, where the grouping changes the result: `(a / b) / c`. A chunk of `cosmic -e` is held to none of
+this.
+
+```teal
+local flags = 6
+if (flags & 2) == 2 and flags + 1 > 3 then
+  print((flags * 10) // 4)
+end
+```
+
+```output
+15
 ```
 
 ## discarding a result on purpose

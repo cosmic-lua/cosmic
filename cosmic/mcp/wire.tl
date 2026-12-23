@@ -4,6 +4,7 @@
 --- sent as. [`cosmic.mcp.json`] builds the values sent, as a
 --- [`Json.Value`] field by field, so an empty list goes out as `[]` and an
 --- empty object as `{}`.
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")

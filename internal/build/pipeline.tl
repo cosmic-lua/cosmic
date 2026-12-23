@@ -22,6 +22,8 @@
 --- checked against is in that identity too, by the runtime basis.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ceilings = require("internal.build.ceilings")
+local Computes = require("internal.build.computes")
+local ComputesList = require("internal.build.computes_list")
 local Markers = require("internal.build.markers")
 local CheckerDeclarations = require("internal.build.checker_declarations")
 local CompileGrammar = require("internal.build.compile_grammar")
@@ -93,8 +95,8 @@ local record Pipeline
     --- are told.
     mut lax?: boolean
     --- Whether the text is a chunk of `cosmic -e` (or `cosmic -`), run once and read by no one after: a
-    --- `c and x or y` (and_ternary) is let pass in it too. An agent's snippet is not one: it is told the rewrite, so the
-    --- model learns it.
+    --- `c and x or y` (and_ternary) and operators that mix without parentheses (mixed_operators) are let pass in it
+    --- too. An agent's snippet is not one: it is told the rewrite, so the model learns it.
     mut throwaway?: boolean
     --- The modules of the working directory's tree that the checked text requires, by module, each its file and its
     --- text: what `standard` read of the tree ([`internal.build.chunk_requires`]), and so what the text is checked with and what runs
@@ -147,6 +149,9 @@ local record Pipeline
     --- retires what its module requires as it lowers it, but these. Nil where the caller does not say, and what a module
     --- requires is then held.
     mut rest?: {string: boolean}
+    --- The text of a module as it is written, nil of one that is not the tree's: given where the index does not hold the
+    --- tree (the language server's), whose modules the build has as the stubs they serve.
+    text_of?: function(name: string): string?
   end
 
   --- The options for the tree at `root`, `own` when it is cosmic's own ([`internal.build.tree`]): the declarations and the
@@ -651,6 +656,25 @@ local function filed(file: string, result: Driver.Outcome, found: {Driver.Proble
   return told
 end
 
+--- What `result`, the outcome of the file `file`, is refused for where it says that it only computes and does more
+--- ([`internal.build.computes`]). `text_of` gives the text of a module beside it in its tree, nil of any other, which the
+--- running binary is asked for.
+local function overreach(file: string, result: Driver.Outcome, text_of: function(name: string): string?): {Driver.Told}
+  local text = result.source.text
+  -- The build asks this of every module, and few say the line.
+  if text:find("@compute", 1, true) == nil then return {} end
+  local receivers: mut {integer: string} = {}
+  local checked = result.checked
+  if checked ~= nil then
+    for id, decl in pairs(checked.receivers) do
+      if decl.module ~= result.module then receivers[id] = decl.module end
+    end
+  end
+  return filed(file, result, Computes.places(result.chunk, result.scoped, text, function(name: string): boolean
+    return ComputesList.says(name, text_of(name) or standard_text.source(name))
+  end, receivers))
+end
+
 --- The breaches of the error-slot discipline in a module `m` that is refused already, with `result` its outcome: what a
 --- compile of it would say once the refusals are fixed, so that one run tells both. Only the breaches that rest on typed
 --- code are told ([`SyntaxContracts.check`]'s `errors`), and none where the declarations of the module do not stand
@@ -814,6 +838,16 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
       for _, line in ipairs(filed(m.file, result, ProjectRefusals.places(result.chunk, result.scoped))) do
         told[#told + 1] = line
       end
+    end
+    for _, line in ipairs(overreach(m.file, result, function(name: string): string?
+      local written = built.text_of
+      if written ~= nil then return written(name) end
+      local source = built.index.by_module[name]
+      if source == nil then return nil end
+      -- A declaration says nothing of the C it declares.
+      return if source.dialect == "decl" then "" else source.text end
+    end)) do
+      told[#told + 1] = line
     end
   end
   if #told > 0 then
@@ -1216,7 +1250,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
   -- What a chunk of `cosmic -e` returns is its exit code, which nothing requires and so no declaration needs to
   -- describe: the one error it is allowed, at every `return`, whatever it returns. A file is held as its tree holds it.
   local allowed: {string} = if declared_return == true then {}
-    elseif options.throwaway == true then { "export_not_declared", "and_ternary" }
+    elseif options.throwaway == true then { "export_not_declared", "and_ternary", "mixed_operators" }
     else { "export_not_declared" } end
   for _, line in ipairs(build:held(result, false, { checked = allowed })) do
     told[#told + 1] = line
@@ -1233,6 +1267,16 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
       for _, line in ipairs(filed(file, result, ProjectRefusals.places(result.chunk, result.scoped, Pipeline.kept))) do
         told[#told + 1] = line
       end
+    end
+  end
+  local function beside(name: string): string?
+    local near = options.nearby
+    if near == nil or near[name] == nil then return nil end
+    return near[name]!.text
+  end
+  if not result.broken then
+    for _, line in ipairs(overreach(file, result, beside)) do
+      told[#told + 1] = line
     end
   end
   -- A module of the tree the text reached is checked as the text is, and its errors told under its own file.
@@ -1258,6 +1302,9 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
           for _, line in ipairs(filed(near_file, near, read.problems)) do
             told[#told + 1] = line
           end
+        end
+        for _, line in ipairs(overreach(near_file, near, beside)) do
+          told[#told + 1] = line
         end
         if options.project == true then
           for _, line in ipairs(filed(near_file, near, ProjectRefusals.places(near.chunk, near.scoped, Pipeline.kept))) do

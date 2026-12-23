@@ -135,7 +135,7 @@ local lettered = Hold.lettered
 local make_tmp = Hold.make_tmp
 local mapped_user = Hold.mapped_user
 local named = Hold.named
-local nest_descriptors = Hold.nest_descriptors
+local refused_descriptor = Hold.refused_descriptor
 local nest_unheld = Hold.nest_unheld
 local process_limit = Hold.process_limit
 local reached_by = Hold.reached_by
@@ -181,9 +181,10 @@ local record Result
   --- grants) died while the child ran, and the child was ended with SIGKILL
   --- for it, since its connections had no way out left; nil otherwise.
   relay_died?: boolean
-  --- Why the file that is this process's standard output did not take all
-  --- that the child wrote, where [`cosmic.sandbox.held_run`] copied it (a
-  --- full disk); nil otherwise. The child may have exited 0 all the same,
+  --- Which of this process's standard output and standard error is a file
+  --- that did not take all that the child wrote, and why, where
+  --- [`cosmic.sandbox.held_run`] copied it (a full disk, the policy's
+  --- `limits.file_bytes`); nil otherwise. The child may have exited 0 all the same,
   --- since its own writes went into a pipe.
   lost_output?: string
 end
@@ -286,13 +287,13 @@ local record Options
   --- (3 to 255): a descriptor of this process, or "capture". Every other
   --- descriptor above 2 is closed in the child.
   ---
-  --- On Linux these, and 0 to 2, give more than their open flags say. A
-  --- file handed open for writing can be emptied and overwritten, one
-  --- opened with O_APPEND too (`nest` is handed such a file only where it is
-  --- open for reading too). A program that runs as the user who made a
-  --- pipe can open the pipe's other end through /proc/self/fd/N. Give a
-  --- program a pipe that no other process shares, and copy a log it may only
-  --- add to from that pipe.
+  --- Under a policy, a file open for appending is refused, here and as 0 to
+  --- 2: the program could empty it, or clear O_APPEND and overwrite it. Give
+  --- the program a pipe and copy the log from that, as
+  --- [`cosmic.sandbox.held_run`] does. On Linux a program that runs as the
+  --- user who made a pipe can open the pipe's other end through
+  --- /proc/self/fd/N: give it a pipe that no other process shares, or run it
+  --- with [`cosmic.sandbox.held_run`], which relays a standard stream.
   fds?: {integer:integer | string}
   --- How many bytes of each captured stream are kept, the newest ones,
   --- and how many unread bytes of each streamed one are held before the
@@ -1039,7 +1040,7 @@ local function exited(self: Handle, block?: boolean): raw_process.ChildStatus?, 
     -- rest of that exit, where looking again would spin through the
     -- wait, so a [`try_wait`] made after the watch fired reports the exit.
     local polled, _ = look_now({ self._exit_fd }, { sys.POLLIN }, 0)
-    if polled ~= nil and (polled[1] or 0) & sys.POLLIN ~= 0 then
+    if polled ~= nil and ((polled[1] or 0) & sys.POLLIN) ~= 0 then
       local waited, wait_trouble = raw.waitpid(self.pid, false)
       if waited == nil then
         unwatch(self)
@@ -3032,7 +3033,7 @@ end
 --- opened here ([`Hold.database_fd`]), never from the path again: what
 --- the child opens there is the file this process holds, and hashed.
 --- A portable artifact hands its artifact and core as descriptors, which
---- [`nest_descriptors`] must refuse: a file open for reading alone may be
+--- [`refused_descriptor`] must refuse: a file open for reading alone may be
 --- opened again for writing through /proc/self/fd where its owner may.
 --- Under `nest` it is handed none, and its startup opens the artifact by
 --- its path and the core by itself (core/startup.c's [`by_path`]), in the
@@ -3097,7 +3098,7 @@ local function share_database(path: string, user: MappedUser): string
   local own = sys.geteuid()
   local st, dir_trouble = sys.lstat(dir)
   if st == nil then return dir_trouble end
-  if st.kind ~= "dir" or st.uid ~= own or st.mode & 7 ~= 0 then
+  if st.kind ~= "dir" or st.uid ~= own or (st.mode & 7) ~= 0 then
     return "own_database needs a directory of this process's user that no other may search, which " .. dir .. " is not"
   end
   local at, file_trouble = sys.lstat(file)
@@ -3202,9 +3203,11 @@ end
 --- The root [`held_to`] builds under `isolate` file, binding the database
 --- from `database_bound` where it is given: false with no `isolate`
 --- file, nil and why where the root cannot hold what `merged` grants.
+--- `asked` holds the paths the policy itself grants: the others are the
+--- start's own.
 local function held_root(merged: Rules.Policy, base?: string, idmap: {integer: boolean}, nest: boolean,
                          tmp_exec: boolean, file: boolean, database_bound: integer?,
-                         relaunch: Proc.Relaunch?): (raw_process.Unveil | false) | (nil, Failure)
+                         relaunch: Proc.Relaunch?, asked: {string:boolean}): (raw_process.Unveil | false) | (nil, Failure)
   if not file then
     -- [`unmet`] refuses `nest` without `isolate` file, which alone holds a nested child.
     assert(not nest, "nest needs isolate file")
@@ -3223,7 +3226,11 @@ local function held_root(merged: Rules.Policy, base?: string, idmap: {integer: b
   if database_bound ~= nil and relaunch ~= nil then
     held = { [assert(relaunch.argv[3])] = database_bound }
   end
-  local made, root_trouble = root_of(merged, here, idmap, nest, tmp_exec, held)
+  local own: mut {string:boolean} = {}
+  for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
+    if asked[grant.path] == nil then own[grant.path] = true end
+  end
+  local made, root_trouble = root_of(merged, here, idmap, nest, tmp_exec, held, own)
   if made == nil then return unplanned(root_trouble) end
   -- The hash below is of that descriptor, so the root must bind from it.
   if database_bound ~= nil then
@@ -3397,6 +3404,13 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local relaunch: Proc.Relaunch?
   local named_database = setup_of(merged).database
   local database = if named_database ~= nil then named_database.path else nil end
+  local asked: mut {string:boolean} = {}
+  for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
+    asked[grant.path] = true
+  end
+  for _, cap in ipairs(require("cosmic.sandbox").caps(merged)) do
+    asked[cap.at_most] = true
+  end
   local core, relaunch_trouble = core_of(argv, opts, merged, user, base, require("cosmic.sandbox").paths(merged))
   if core == nil then return nil, relaunch_trouble end
   local found: Proc.Relaunch? = if core ~= false then core else nil end
@@ -3491,7 +3505,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
       drop = user
     end
   end
-  local made_root, root_trouble = held_root(merged, base, idmap, nest, tmp_exec, file, database_bound, relaunch)
+  local made_root, root_trouble = held_root(merged, base, idmap, nest, tmp_exec, file, database_bound, relaunch, asked)
   if made_root == nil then return nil, root_trouble end
   local root: raw_process.Unveil? = if made_root ~= false then made_root else nil end
   -- Under `isolate` file the program runs from where the host has it, so
@@ -3633,7 +3647,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   end
   -- The pty's slave, where stdin is on it, is the child's controlling
   -- terminal, which the profile grants and /dev/tty with it.
-  local terminal = pty ~= nil and pty.streams[0] and pty.name or nil -- checked: or_mix
+  local terminal = (pty ~= nil and pty.streams[0] and pty.name) or nil -- checked: or_mix
   -- This program, granted, and a program on a `database` run as their
   -- core, as Linux's start has them ([`core_of`]): the launcher would fork
   -- and unpack a core into a cache the profile does not grant. The profile
@@ -4323,7 +4337,8 @@ end
 --- The descriptors past stdio that [`start`] hands the child, from
 --- `slots` and `held`'s relaunch, once it has refused a terminal on any
 --- the child would hold under a policy (which may inject input, TIOCSTI,
---- into the caller's session) and a descriptor `nest` may not take. Nil
+--- into the caller's session), a file open for appending, and a descriptor
+--- `nest` may not take. Nil
 --- and why where it refuses.
 local function held_slots(held: Held?, slots: {integer:integer}, pty?: Pty): {integer:integer}?, string
   if held ~= nil then
@@ -4346,8 +4361,8 @@ local function held_slots(held: Held?, slots: {integer:integer}, pty?: Pty): {in
       end
     end
   end
-  if held ~= nil and held.nests then
-    local why = nest_descriptors(slots)
+  if held ~= nil then
+    local why = refused_descriptor(slots, held.nests)
     if why ~= "" then
       return nil, why
     end

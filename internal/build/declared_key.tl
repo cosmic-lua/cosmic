@@ -1042,7 +1042,7 @@ local function entry(digests: declared_key.Digests, path: string, follow: boolea
   local st, _ = (if follow then sys.stat else sys.lstat end)(path)
   if st == nil then return "missing", "missing" end
   if st.kind == "file" then
-    local runnable = st.mode & 73 ~= 0 -- 0o111
+    local runnable = (st.mode & 73) ~= 0 -- 0o111
     return "file", (if runnable then "file+x " else "file " end) ..
       (if programs == true and rest == true then ("program rest " .. program_rest(digests, path, st))
         elseif programs == true then ("program " .. program(digests, path, st)) else contents(digests, path, st) end)
@@ -1167,7 +1167,7 @@ end
 local function projection(digests: declared_key.Digests, path: string): string
   local st, _ = sys.stat(path)
   if st == nil or st.kind ~= "file" then return tree(digests, path) end
-  local runnable = st.mode & 73 ~= 0 -- 0o111
+  local runnable = (st.mode & 73) ~= 0 -- 0o111
   return (if runnable then "file+x " else "file " end) ..
     remembered(digests, "projection-v3\0" .. path, st, function(data: string): string
       local carried, _ = carried_digest(data, held_meta)
@@ -1418,8 +1418,8 @@ end
 --- `avx512*`, `bmi1`, `bmi2`, `movbe`, `pclmulqdq`, `sha_ni`, `vaes` and
 --- `vpclmulqdq`; on aarch64 `aes`, `pmull`, `sha1`, `sha2`, `sha3` and
 --- `sha512`, with the Neoverse and Apple models it also tells, which no
---- code reads); xz's crc_x86_clmul.h (`pclmulqdq`, `ssse3`, `sse4_1`) and
---- crc32_arm64.h (`crc32`), and the core's own int8 dot product in
+--- code reads); Wuffs' checksums and image decoders (`avx2`,
+--- `pclmulqdq`), and the core's own int8 dot product in
 --- core/vector.c, which takes VNNI where the CPU has it (`avx512f`,
 --- `avx512vl`, `avx512_vnni`, `avx_vnni`). AWS-LC and core/vector.c both
 --- keep an AVX or AVX-512 bit only where the system saves that state:
@@ -1441,9 +1441,8 @@ end
 --- code, are not keyed either. The whole list would split GitHub's
 --- hosted runners of one leg on flags nothing reads (the other
 --- avx512* bits, a hypervisor's bits, md_clear). A vendored library that
---- comes to dispatch on another feature adds it here, to what
---- [`sys.cpu_features`] returns (core/syscalls.c) and to
---- ci/host_id.tl alike. A machine not named here, whose cores
+--- comes to dispatch on another feature adds it here and to what
+--- [`sys.cpu_features`] returns (core/syscalls.c) alike. A machine not named here, whose cores
 --- no audit has read, keys its whole list.
 local dispatched: {string:{string:boolean}} = {
   x86_64 = { adx = true, aes = true, avx = true, avx2 = true, avx512_vbmi2 = true,
@@ -1451,7 +1450,7 @@ local dispatched: {string:{string:boolean}} = {
     avx512f = true, avx512ifma = true, avx512vl = true, avx_vnni = true, bmi1 = true, bmi2 = true, movbe = true,
     genuine_intel = true, osxsave = true, pclmulqdq = true, sha_ni = true, ssse3 = true, sse4_1 = true, vaes = true,
     vpclmulqdq = true, xcr0_ymm = true, xcr0_zmm = true, xsave = true },
-  aarch64 = { asimd = true, aes = true, pmull = true, crc32 = true, sha1 = true, sha2 = true,
+  aarch64 = { asimd = true, aes = true, pmull = true, sha1 = true, sha2 = true,
     sha3 = true, sha512 = true },
 }
 

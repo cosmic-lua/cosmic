@@ -13,8 +13,19 @@ static uint64_t rotl (uint64_t x, int k) {
   return (x << k) | (x >> (64 - k));
 }
 
-/* The next 64 bits of xoshiro256**, as rand.tl's `next64`. */
-static uint64_t next64 (struct cosmic_rand *g) {
+struct cosmic_rand cosmic_rand_seed (uint64_t seed) {
+  struct cosmic_rand g;
+  for (int word = 0; word < 4; word++) {
+    seed += 0x9e3779b97f4a7c15;
+    uint64_t z = seed;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb;
+    g.s[word] = z ^ (z >> 31);
+  }
+  return g;
+}
+
+uint64_t cosmic_rand_bits (struct cosmic_rand *g) {
   uint64_t *s = g->s;
   uint64_t result = rotl(s[1] * 5, 7) * 9;
   uint64_t t = s[1] << 17;
@@ -29,7 +40,7 @@ static uint64_t next64 (struct cosmic_rand *g) {
 
 /* A float on [0, 1), a multiple of 2^-53, as rand.tl's `unit`. */
 static double unit (struct cosmic_rand *g) {
-  return (double)(next64(g) >> 11) * (1.0 / 9007199254740992.0);
+  return (double)(cosmic_rand_bits(g) >> 11) * (1.0 / 9007199254740992.0);
 }
 
 /* As rand.tl's [`standard_normal`]: the polar method, the second value of

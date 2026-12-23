@@ -155,7 +155,7 @@ function Example.data_dir()
   local cache = assert(Fs.program_cache_dir("ledger", { environment = { HOME = home } }))
   print(data:sub(#home + 1), cache:sub(#home + 1))
   assert(data == home .. "/.local/share/ledger" and cache == home .. "/.cache/ledger")
-  assert(assert(Fs.stat(data)).mode & 0x3f == 0)
+  assert((assert(Fs.stat(data)).mode & 0x3f) == 0)
   assert(Fs.remove_tree(home))
 end
 

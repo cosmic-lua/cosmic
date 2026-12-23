@@ -96,7 +96,7 @@ local function test_the_sandbox_holds_the_tools()
   -- Held to its owner, and read alone under --sandbox read.
   assert(assert(Fs.chmod(home, 0x1ff)))
   local looked = assert(Policy.of(dir, { mode = "read", network = false, grants = {}, home = home }))
-  assert(assert(Fs.stat(home)).mode & 0x3f == 0)
+  assert((assert(Fs.stat(home)).mode & 0x3f) == 0)
   r = bash("cat ~/x; echo no > ~/x", dir, looked)
   assert(r.text:find("kept", 1, true) ~= nil and r.text:find("Read-only", 1, true) ~= nil, r.text)
   assert(slurp(home .. "/x") == "kept\n")

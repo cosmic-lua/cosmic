@@ -50,6 +50,7 @@
 --- Json.null`. Decoded without it, a member that is `null` is absent, and is checked so, as the code that reads the
 --- value then sees it.
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -185,7 +186,7 @@ local function names_an_integer(text: string): boolean
   -- An exponent past 2^53 is far past any count of digits, and held
   -- there so the sum below cannot wrap.
   local shift = math.tointeger(tonumber(if exponent ~= "" then exponent else "0" end))
-  if shift == nil or shift > 2 ^ 53 or shift < -2 ^ 53 then
+  if shift == nil or shift > 2 ^ 53 or shift < -(2 ^ 53) then
     shift = if exponent:sub(1, 1) == "-" then -(1 << 53) else 1 << 53 end
   end
   return shift - #fraction + (#digits - #trimmed) >= 0
@@ -204,7 +205,7 @@ local function read(v: Json.Value): string, {Json.Value}?, {string: Json.Value}?
   if v is string then return "string", nil, nil end
   if v is boolean then return "boolean", nil, nil end
   if v is number then
-    if math.type(v) == "integer" or (v > -2 ^ 63 and v < 2 ^ 63 and v == math.floor(v)) then
+    if math.type(v) == "integer" or (v > -(2 ^ 63) and v < 2 ^ 63 and v == math.floor(v)) then
       return "integer", nil, nil
     end
     return "number", nil, nil
@@ -834,7 +835,7 @@ local MOST_MEMBERS <const> = 16
 --- `text` cut at the end of a character to `most` bytes, or up to three fewer.
 local function cut(text: string, most: integer): string
   local last = most
-  while last > most - 3 and (text:byte(last + 1) or 0) & 0xC0 == 0x80 do last = last - 1 end
+  while last > most - 3 and ((text:byte(last + 1) or 0) & 0xC0) == 0x80 do last = last - 1 end
   return text:sub(1, last)
 end
 

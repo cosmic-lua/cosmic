@@ -47,7 +47,7 @@ local text = bind.text
 --- its absent fields left out, with `stale` true on each where `stale` is set. Nil and a [`Failure`] where a database
 --- cannot be read or an entry cannot be encoded; `said` is empty.
 function docs.record_lines(view: Doc.View, words: {string}, stale?: boolean): (Doc.Answer) | (nil, Failure)
-  local records, trouble = Doc.records(view, words, stale)
+  local records, trouble = Doc.records(view, words, { stale = stale })
   if records == nil then return nil, trouble end
   local lines: mut {string} = {}
   for _, entry in ipairs(records.entries) do

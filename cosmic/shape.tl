@@ -92,6 +92,7 @@
 ---       tags: {Tag}?
 ---     end
 ---     local ARTIST <const> = Shape.record_of("Artist"):lenient()
+--- @computes
 
 local Failure = require("cosmic.failure")
 local FieldPath = require("internal.cosmic.field_path")
@@ -555,13 +556,15 @@ local record Listed
   count: integer
 end
 
+local GAPS <const>: Json.MembersOptions = { gaps = true }
+
 --- The list `value`, before any element is looked at.
 local function listed(value: any): (true, Listed) | (false, Shape.Miss)
   if absent(value) then return false, missing() end
   local t = as_table(value)
   if t == nil then return false, mismatch("type", "list", value) end
   -- A key the list refuses fails it where it stands, and no element is looked at.
-  local members = Json.members(t, true)
+  local members = Json.members(t, GAPS)
   if members.layout == "mixed" or (members.layout == "object" and #members.keys > 0) then
     return false, refusal("list", least_refused(t, is_index))
   end

@@ -2161,7 +2161,7 @@ local function sealing_for(rec: Recording): Sealing?, string
     local above = Fs.dirname(path)
     while above ~= "/" and above ~= "." do
       local there, _ = sys.stat(above)
-      if there ~= nil and there.mode & 1 == 0 then
+      if there ~= nil and (there.mode & 1) == 0 then
         return above .. " is not searchable by other users (mode " ..
           string.format("%o", there.mode & 0x1ff) .. "), so the user a worker runs as " ..
           "cannot reach its sealed database below it: open it, or set TMPDIR to a " ..
@@ -2784,7 +2784,7 @@ local function verify_sample(rec: Recording): boolean
       local other = stores_directory(rec.root) .. "/" .. (if rec.store_bases[address] == true then -- checked: nil_not_allowed
         base_name(address) else address .. ".db" end) -- checked: nil_not_allowed*2
       local there, _ = sys.stat(other)
-      mismatched(rec, address, path, digest, kept, there ~= nil and other or -- checked: nil_not_allowed*2
+      mismatched(rec, address, path, digest, kept, (there ~= nil and other) or -- checked: nil_not_allowed*2
           "the store this run keyed its tests by", true)
     end
   end

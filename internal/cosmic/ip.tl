@@ -14,6 +14,7 @@
 ---     local Ip = require("internal.cosmic.ip")
 ---     assert(Ip.loopback4("127.0.0.1") and not Ip.loopback4("127.0.0.01"))
 ---     assert(#Ip.address("::ffff:192.0.2.7") == 16)
+--- @computes
 
 local record Ip
   --- An IP prefix: an address's bytes (4 or 16, a byte string as
@@ -171,7 +172,7 @@ function Ip.ipv6_text(bytes: {integer}): string
     if high == nil or low == nil then
       error("ip: ipv6_text takes the sixteen bytes of an address, not " .. tostring(#bytes), 2)
     end
-    all[#all + 1] = high << 8 | low
+    all[#all + 1] = (high << 8) | low
   end
   local best_at, best_len, at = 0, 1, 1
   while at <= 8 do

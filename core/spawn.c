@@ -924,6 +924,8 @@ struct spawn_options {
   int *unveiled_writable;
   int *unveiled_noexec;
   int *unveiled_idmap;
+  int *unveiled_over;
+  int *unveiled_movable;
   /* Each path's descriptor, which the root binds in place of the path
    * resolved again, or -1 (a bind's `fd`). */
   int *unveiled_fd;
@@ -1009,19 +1011,21 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
   lua_Integer wanted = (lua_Integer)lua_rawlen(L, -1);
   if (wanted > UNVEIL_MAX) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
   size_t room = (size_t)wanted + 1;
-  char *block = lua_newuserdatauv(L, room * (2 * sizeof(char *) + 4 * sizeof(int)), 0);
+  char *block = lua_newuserdatauv(L, room * (2 * sizeof(char *) + 6 * sizeof(int)), 0);
   lua_replace(L, o->unveil_anchor);
   o->unveiled = (const char **)block;
   o->unveiled_at = o->unveiled + room;
   o->unveiled_writable = (int *)(o->unveiled_at + room);
   o->unveiled_noexec = o->unveiled_writable + room;
   o->unveiled_idmap = o->unveiled_noexec + room;
-  o->unveiled_fd = o->unveiled_idmap + room;
+  o->unveiled_over = o->unveiled_idmap + room;
+  o->unveiled_movable = o->unveiled_over + room;
+  o->unveiled_fd = o->unveiled_movable + room;
   o->unveil_room = (int)room;
   for (lua_Integer i = 1; i <= wanted; i++) {
     lua_rawgeti(L, -1, i);
     if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: a bind is a table");
-    static const char *const bind_known[] = { "path", "at", "writable", "noexec", "fd", "idmap" };
+    static const char *const bind_known[] = { "path", "at", "writable", "noexec", "fd", "idmap", "over", "movable" };
     refuse_unknown_keys(L, -1, bind_known, sizeof bind_known / sizeof bind_known[0], "sandbox: a bind");
     if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
     lua_pushliteral(L, "path");
@@ -1046,12 +1050,20 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
     lua_rawget(L, -6);
     o->unveiled_idmap[at] = lua_toboolean(L, -1);
     if (o->unveiled_idmap[at]) o->idmapping = 1;
+    lua_pushliteral(L, "over");
+    lua_rawget(L, -7);
+    o->unveiled_over[at] = lua_toboolean(L, -1);
+    if (o->unveiled_over[at] && o->unveiled_idmap[at])
+      luaL_argerror(L, 1, "sandbox: a bind with over is mapped as what it is over, not idmapped");
+    lua_pushliteral(L, "movable");
+    lua_rawget(L, -8);
+    o->unveiled_movable[at] = lua_toboolean(L, -1);
     /* A descriptor this process holds on the file: the root binds the
      * file it holds, which this process may have checked, and fails
      * the start where the path names another by the time the child
      * binds it ([`resolve_unveiled`]). */
     lua_pushliteral(L, "fd");
-    lua_rawget(L, -7);
+    lua_rawget(L, -9);
     o->unveiled_fd[at] = -1;
     if (!lua_isnil(L, -1)) {
       if (!lua_isinteger(L, -1)) luaL_argerror(L, 1, "sandbox: a bind's fd must be a descriptor");
@@ -1061,6 +1073,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
       int bind_fd = (int)given;
       if (fcntl(bind_fd, F_GETFD) < 0) luaL_argerror(L, 1, "sandbox: a bind's fd must be open");
       if (o->unveiled_idmap[at]) luaL_argerror(L, 1, "sandbox: a bind with an fd cannot be idmapped");
+      if (o->unveiled_over[at]) luaL_argerror(L, 1, "sandbox: a bind with an fd is not over another");
 #if !defined(__linux__)
       luaL_argerror(L, 1, "sandbox: a bind's fd is Linux's alone");
 #endif
@@ -1069,7 +1082,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
     o->unveiled[at] = bind_path;
     o->unveiled_at[at] = bind_at;
     o->unveil_count++;
-    lua_pop(L, 7);
+    lua_pop(L, 9);
   }
   lua_pop(L, 1);
   lua_pushliteral(L, "tmp");
@@ -1663,7 +1676,15 @@ static bool shows (const char *from, const char *at, const char *path, const cha
  * itself, or a directory above it (`/` holds every name) -- is dropped:
  * the path shows the host's own there already (core/sandbox_root.c's
  * `build_root`). And a path whose name another placed above it shows it at
- * already ([`shows`]) is marked (core/sandbox.h's `shown`). Returns 0 or ENOMEM. */
+ * already ([`shows`]) is marked (core/sandbox.h's `shown`). So is one
+ * that a writable path placed above it gives more than its own bind does
+ * (`held`), a cap's bind among them: the directories between the two are
+ * made mount points (core/sandbox_root.c's `hold_way`), and so are those
+ * above the upper path, where another writable one is above it. One of
+ * some other directory, placed there, is not held: what the upper path
+ * has at that name on the host is the upper path's to give. Nor is one
+ * flagged `movable`. Returns 0
+ * or ENOMEM. */
 static int settle_names (const struct spawn_options *o, struct spawn_root *r) {
   struct placed_name *placed = cosmic_malloc((size_t)o->unveil_count * sizeof *placed);
   if (placed == NULL) return ENOMEM;
@@ -1679,6 +1700,22 @@ static int settle_names (const struct spawn_options *o, struct spawn_root *r) {
       by >= 0 && shows(r->resolved_paths[by],
                        o->unveiled_at[by] != NULL ? o->unveiled_at[by] : r->resolved_paths[by],
                        r->resolved_paths[i], name);
+    r->resolved_ids[i].by = by;
+    r->resolved_ids[i].held = r->resolved_ids[i].holds = false;
+  }
+  /* A path is placed after the one above it, so each is met here once every
+   * path beneath it has been. */
+  for (int i = o->unveil_count; i-- > 0;) {
+    struct sandbox_file_id *id = &r->resolved_ids[i];
+    if (id->by < 0) continue;
+    bool less = !o->unveiled_writable[i] || (o->unveiled_noexec[i] && !o->unveiled_noexec[id->by]);
+    /* At its own name, or where the upper path shows it. */
+    bool own = o->unveiled_at[i] == NULL || id->shown || o->unveiled_over[i];
+    id->held = id->holds || (less && own && !o->unveiled_movable[i]);
+    if (id->held) r->resolved_ids[id->by].holds = true;
+    /* Nothing is moved in a path that is not writable, though it may be with
+     * one that is above it. */
+    if (!o->unveiled_writable[id->by]) id->held = false;
   }
   int kept = 0;
   for (int i = 0; i < r->link_count; i++) {
@@ -1852,6 +1889,8 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
   permute(o->unveiled_writable, sizeof *o->unveiled_writable, order, count, scratch);
   permute(o->unveiled_noexec, sizeof *o->unveiled_noexec, order, count, scratch);
   permute(o->unveiled_idmap, sizeof *o->unveiled_idmap, order, count, scratch);
+  permute(o->unveiled_over, sizeof *o->unveiled_over, order, count, scratch);
+  permute(o->unveiled_movable, sizeof *o->unveiled_movable, order, count, scratch);
   permute(o->unveiled_fd, sizeof *o->unveiled_fd, order, count, scratch);
   cosmic_free(order);
   cosmic_free(scratch);
@@ -2489,7 +2528,7 @@ COSMIC_SYSCALL(spawn, 1) {
     .proc_only = o.proc_only, .tmp_bytes = o.tmp_bytes, .tmp_exec = o.tmp_exec, .unix_guard = unix_guard,
     .unveiled_unix = unveiled_unix,
     .sockets = o.sockets,
-    .unveiled_noexec = o.unveiled_noexec, .root_dir = root.root_dir,
+    .unveiled_noexec = o.unveiled_noexec, .unveiled_over = o.unveiled_over, .root_dir = root.root_dir,
     .resolved_paths = resolved_paths, .given_names = given_names, .link_places = root.link_places,
     .link_targets = root.link_targets, .link_count = root.link_count, .bound_at = o.unveiled_at,
     .unveiled_writable = o.unveiled_writable, .unveil_count = o.unveil_count,

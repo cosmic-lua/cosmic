@@ -1055,6 +1055,9 @@ COSMIC_SYSCALL(rename_new, 2) {
   if (from == NULL) return cosmic_fail_effect(L, EINVAL);
   const char *to = cosmic_path(L, 2);
   if (to == NULL) return cosmic_fail_effect(L, EINVAL);
+  /* The checked core's fault point is a file system with no such move and
+   * no hard link to stand for it. */
+  if (COSMIC_FAULT("rename_new_no_link")) return cosmic_fail_effect(L, EOPNOTSUPP);
   int number = renamed_new(from, to);
   if (number == 0) return cosmic_ok(L);
   /* EINVAL is Linux's answer for a file system without the move (NFS),

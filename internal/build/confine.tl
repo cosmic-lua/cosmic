@@ -681,7 +681,7 @@ function confine.call(fn: function(...: any): (any...), argument?: any, own?: {s
   local ok, produced: boolean, any = pcall(fn, argument)
   local refused = leave()
   if refused ~= nil then
-    produced = ok and refused or refused .. "; and then: " .. tostring(produced) -- checked: and_ternary
+    produced = ok and refused or (refused .. "; and then: " .. tostring(produced)) -- checked: and_ternary
     ok = false
   end
   return { ok = ok, produced = produced, unseen = heard }

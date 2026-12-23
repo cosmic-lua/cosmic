@@ -173,17 +173,30 @@
 --- chooses a user, and gets the same one each run, instead of a fresh one
 --- of its own for each run. Any other caller may name only itself.
 ---
---- The program's standard streams are this program's own. It gets no
---- other descriptor except those that `--fd` names.
+--- The program gets this program's standard streams, some of them
+--- relayed, as said below. It gets no other descriptor except those that
+--- `--fd` names.
 ---
---- On Linux, the program can empty and overwrite a file that it gets open
---- for writing, also one opened to append to (`>> log`). To protect a log,
---- use `| cat >> log` (with `--promise nest`, a standard stream sent
---- to `>> log` is relayed so already). The program can also open the other end of a pipe that the same
---- user made, to read what others write to it or to write to its readers.
+--- A standard stream opened to append to (`>> log`) is relayed: the
+--- program can add to the log, and cannot empty or overwrite it. `--fd`
+--- refuses such a file. A file opened to write to in another way
+--- (`> out.txt`) is the program's to empty and overwrite.
+---
+--- On Linux, a standard stream that is a pipe is relayed too: the program
+--- cannot open the pipe's other end, to read what others write to it or to
+--- write to its readers. The relay reads ahead of the program, so the next
+--- reader of the same pipe misses what was read. In a loop that reads its
+--- lines from a pipe, start the program with `</dev/null`. A pipe that
+--- `--fd` names is not relayed: hand one that no other process shares.
+---
+--- A process that the program leaves behind with a relayed output keeps
+--- `cosmic sandbox` from returning, until `--timeout` is over (a
+--- second at least) or a signal ends it. A run whose output still waits
+--- for a slow reader at that time exits 124, as one whose program ran on
+--- does.
 ---
 --- Each standard stream that is a terminal is given to the program as a terminal of
---- its own, a pty (a pipe or a file is given as it is):
+--- its own, a pty (any other file is as said above):
 ---
 --- - What the program writes reaches the terminal as text and as the
 ---   sequences that draw a screen (colors, cursor movement, erasing, the

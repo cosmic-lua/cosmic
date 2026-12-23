@@ -569,9 +569,9 @@ function Fixture.targets(path: string): {Fixture.Target}
   for line in contents:gmatch("[^\n]+") do
     local id_text, configuration_text, kind, name, uname_os, uname_arch =
       line:match("^(%d+)\t(%d+)\t([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]+)$")
-    local id = id_text and math.tointeger(tonumber(id_text)) or nil
-    local configuration = configuration_text and
-      math.tointeger(tonumber(configuration_text)) or nil
+    local id = (id_text and math.tointeger(tonumber(id_text))) or nil
+    local configuration = (configuration_text and
+      math.tointeger(tonumber(configuration_text))) or nil
     assert(id and configuration and kind and name and uname_os and uname_arch,
       "invalid generated target record: " .. line)
     local pair = tostring(id) .. ":" .. tostring(configuration)
@@ -658,7 +658,7 @@ end
 
 function Fixture.assert_executable(path: string)
   local st = assert(Fs.stat(path))
-  assert(st.kind == "file" and st.mode & 0x49 == 0x49,
+  assert(st.kind == "file" and (st.mode & 0x49) == 0x49,
     "executable mode is missing: " .. path)
 end
 

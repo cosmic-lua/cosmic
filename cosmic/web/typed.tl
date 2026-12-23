@@ -238,7 +238,7 @@ function Typed.typed<P is Some, Q is Some, B is Some>(input: Types.Input<P,Q,B>,
     return { handler = handler, input = {
       path = if has_path then Input.described(input.path.spec) else nil end, query = if has_query then Input.described(input.query.spec) else nil end,
       body_kind = kind, body = if kind ~= "none" then Input.described(input.body.typed.spec) else nil end,
-      max_bytes = options and options.max_bytes or
+      max_bytes = (options and options.max_bytes) or
         (if kind == "multipart" then Input.DEFAULT_MULTIPART_MAX else Input.DEFAULT_MAX end),
     } }
   end

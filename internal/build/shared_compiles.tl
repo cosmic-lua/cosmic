@@ -263,7 +263,7 @@ local function private(path: string, kind: sys.Kind): boolean, string
     return false, path .. ": not a " .. (if kind == "dir" then "directory" else kind end)
   end
   if st.uid ~= sys.getuid() then return false, path .. ": owned by another user" end
-  if st.mode & 0x12 ~= 0 then return false, path .. ": writable by its group or others" end
+  if (st.mode & 0x12) ~= 0 then return false, path .. ": writable by its group or others" end
   return true, ""
 end
 

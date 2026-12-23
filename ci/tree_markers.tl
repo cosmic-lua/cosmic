@@ -38,7 +38,7 @@ local record Markers
     path: string
     inserts: {Insert}
   end
-  --- cmd/cosmic/test.tl requires cosmic.sys and checks the argv and environment of its re-entry.
+  --- cmd/cosmic/test.tl requires cosmic.sys and checks the line and environment of its re-entry.
   step8: Edit
   --- cmd/cosmic/docs.tl's verb says a line, so a self-rebuilt `docs` can be told from the stale tool's own.
   docs_marker: Edit
@@ -55,9 +55,9 @@ local record Markers
 end
 
 local test_clock: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "local Clock = require(\"cosmic.clock\")" }
-local test_run: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "function verb.run(argv: {string}): integer" }
-local docs_run: Markers.Marker = { path = "cmd/cosmic/docs.tl", line = "local function run(argv: {string}): integer" }
-local fix_run: Markers.Marker = { path = "internal/build/fix/init.tl", line = "local function collected(argv: {string}, checking: boolean): integer" }
+local test_run: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "function verb.run(read: verb_spec.Read): integer" }
+local docs_run: Markers.Marker = { path = "cmd/cosmic/docs.tl", line = "local function run(read: verb_spec.Read): integer" }
+local fix_run: Markers.Marker = { path = "internal/build/fix/init.tl", line = "local function collected(asked: fix.Asked, checking: boolean): integer" }
 local basis_pins: Markers.Marker = { path = "internal/build/identity.tl", line = "  \"ORDER BY path) FROM tool WHERE path = 'vendor/lua/PIN' \" .." }
 local stamper_walk: Markers.Marker = { path = "internal/build/identity.tl", line = "    return reach({ \"internal.build.stamps\" }, requires)" }
 local tool_files_zon: Markers.Marker = { path = "internal/build/identity.tl", line = "  [\"build.zig.zon\"] = true," }
@@ -69,10 +69,10 @@ local step8: Markers.Edit = {
     {
       marker = test_run,
       lines = {
-        "  assert(argv[1] == \"test\")",
-        "  assert(argv[2] == \"internal/build/embed_test.tl\")",
-        "  assert(argv[3] == \"argument with spaces\")",
-        "  assert(argv[4] == nil)",
+        "  assert(read.argv[1] == \"test\")",
+        "  assert(read.argv[2] == \"internal/build/embed_test.tl\")",
+        "  assert(read.argv[3] == \"argument with spaces\")",
+        "  assert(read.argv[4] == nil)",
         "  assert(step8_sys.getenv(\"COSMIC_STEP8_REENTRY\") == \"kept with spaces\")",
       },
     },

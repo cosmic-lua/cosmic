@@ -486,7 +486,7 @@ end
 local function test_standard_output_is_non_blocking_for_the_run_and_restored()
   local ends = assert(sys.pipe())
   local function nonblocking(fd: integer): boolean
-    return assert(sys.fd_status(fd)) & sys.O_NONBLOCK ~= 0
+    return (assert(sys.fd_status(fd)) & sys.O_NONBLOCK) ~= 0
   end
   assert(not nonblocking(ends.writer))
   local io = connect.standard_io(ends.reader, ends.writer)
@@ -511,7 +511,7 @@ end
 local function test_run_restores_the_output_where_it_returns_or_raises()
   local ends = assert(sys.pipe())
   local function nonblocking(): boolean
-    return assert(sys.fd_status(ends.writer)) & sys.O_NONBLOCK ~= 0
+    return (assert(sys.fd_status(ends.writer)) & sys.O_NONBLOCK) ~= 0
   end
   local raising = connect.standard_io(ends.reader, ends.writer)
   assert(nonblocking())

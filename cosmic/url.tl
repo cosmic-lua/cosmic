@@ -20,6 +20,7 @@
 ---
 --- Nothing here raises on its text: a function that fails returns `nil`
 --- and why, under the module's name.
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
@@ -27,6 +28,12 @@ local raw = require("internal.cosmic.text")
 local String = require("cosmic.string")
 
 local record Url
+  --- What [`Url.secure`] and [`Url.loopback`] count as this machine.
+  record HostOptions
+    --- Count `localhost` and a name under `.localhost`, as a browser does.
+    browser?: boolean
+  end
+
   --- An absolute URL's parts, as [`Url.parse`] reads them. The scheme
   --- and host are lowercased; the user info, path, query and fragment
   --- are as written, still escaped.
@@ -152,7 +159,7 @@ function Url.segments(path: string): ({string}) | (nil, Failure)
   local out: mut {string} = {}
   local at = 2
   while at <= #path do
-    local slash = path:find("/", at, true) or #path + 1
+    local slash = path:find("/", at, true) or (#path + 1)
     if slash > at then
       local piece, why = unescape(path:sub(at, slash - 1), at - 1)
       if piece == nil then
@@ -192,7 +199,7 @@ end
 --- @return Query | nil The pairs, in order and by name
 --- @return Failure | nil Why it was refused
 function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | (nil, Failure)
-  local max_pairs = opts and opts.max_pairs or 1000
+  local max_pairs = (opts and opts.max_pairs) or 1000
   local max_bytes = opts and opts.max_bytes
   local lenient = opts ~= nil and opts.lenient == true
   local check_utf8 = opts == nil or opts.utf8 ~= false
@@ -307,8 +314,8 @@ local function read_host(text: string, first: integer, plain: integer, last: int
     host, colon = inner, last - #tail + 1
   else
     if colon <= last then
-      colon = math.min(text:find(":", colon, true) or last + 1, last + 1)
-      if (text:find(":", colon + 1, true) or last + 1) <= last then
+      colon = math.min(text:find(":", colon, true) or (last + 1), last + 1)
+      if (text:find(":", colon + 1, true) or (last + 1)) <= last then
         return refuse("the host holds more than one ':'; an IPv6 address goes in brackets, as http://[::1]/")
       end
     end
@@ -497,40 +504,40 @@ end
 --- Whether `parts` name a URL whose bytes no one between may read or
 --- change: https, or http to this machine. This machine is a loopback
 --- address in any numeric spelling (127/8, `::1`, `0:0:0:0:0:0:0:1`,
---- `::ffff:127.0.0.1`). Where `browser`, it is also `localhost` and a
+--- `::ffff:127.0.0.1`). With `opts.browser`, it is also `localhost` and a
 --- name under `.localhost`, as a browser counts them (it never asks DNS
 --- for them): for a URL a browser goes to, a redirect or an origin. A
---- URL this program fetches itself leaves `browser` off, as a name could
+--- URL this program fetches itself leaves it off, as a name could
 --- be resolved anywhere. The one rule of login, OAuth and passkey code.
 ---
 ---     assert(Url.secure(assert(Url.parse("http://127.0.0.1:8080/cb"))))
 ---     assert(not Url.secure(assert(Url.parse("http://localhost/cb"))))
----     assert(Url.secure(assert(Url.parse("http://localhost/cb")), true))
+---     assert(Url.secure(assert(Url.parse("http://localhost/cb")), { browser = true }))
 --- @param parts Parts The URL's parts, from [`Url.parse`]
---- @param browser boolean | nil Whether `localhost` counts
+--- @param opts HostOptions | nil Whether `localhost` counts
 --- @return boolean Whether it is https or http to this machine
-function Url.secure(parts: Url.Parts, browser?: boolean): boolean
+function Url.secure(parts: Url.Parts, opts?: Url.HostOptions): boolean
   if parts.scheme == "https" then return true end
   if parts.scheme ~= "http" then return false end
-  return Url.loopback(parts.host, browser)
+  return Url.loopback(parts.host, opts)
 end
 
 --- Whether `host` names this machine, by [`Url.secure`]'s rule: a
 --- loopback address in any numeric spelling, with or without the
---- brackets of a URL or a Host header (`[::1]`), and where `browser`,
+--- brackets of a URL or a Host header (`[::1]`), and with `opts.browser`,
 --- `localhost` and a name under `.localhost`. The one loopback rule of
 --- URLs and of Host-header checks.
 ---
 ---     assert(Url.loopback("127.0.0.2") and Url.loopback("[::ffff:127.0.0.1]"))
----     assert(not Url.loopback("localhost") and Url.loopback("localhost", true))
+---     assert(not Url.loopback("localhost") and Url.loopback("localhost", { browser = true }))
 --- @param host string A host: a name, an address, or an IPv6 address in brackets
---- @param browser boolean | nil Whether `localhost` counts
+--- @param opts HostOptions | nil Whether `localhost` counts
 --- @return boolean Whether it names this machine
-function Url.loopback(host: string, browser?: boolean): boolean
+function Url.loopback(host: string, opts?: Url.HostOptions): boolean
   -- Brackets hold only an IPv6 address (`[127.0.0.1]` is no host).
   local inner = host:match("^%[(.*:.*)%]$")
   if Ip.loopback(inner or host) then return true end
-  if browser ~= true or host:find("[%[%]:]") ~= nil then return false end
+  if opts == nil or opts.browser ~= true or host:find("[%[%]:]") ~= nil then return false end
   local name = (host:lower():gsub("%.$", ""))
   return name == "localhost" or name:sub(-10) == ".localhost"
 end
@@ -567,7 +574,7 @@ function Url.parse(text: string): (Url.Parts) | (nil, Failure)
     if authority:find("\\", 1, true) then
       return refuse("the authority holds a '\\', which a browser reads as '/'; escape it with Url.escape")
     end
-    if after_user ~= 0 and (text:find("@", after_user, true) or authority_end + 1) <= authority_end then
+    if after_user ~= 0 and (text:find("@", after_user, true) or (authority_end + 1)) <= authority_end then
       return refuse("the authority holds more than one '@'; escape the user info with Url.escape")
     end
   end

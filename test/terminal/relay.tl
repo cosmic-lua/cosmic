@@ -327,7 +327,7 @@ do
       "the terminal took no output: " .. tostring(result.signal) .. "/" .. tostring(result.code))
   assert(Clock.monotonic_ns() - waited < Clock.seconds(10))
   assert(restored(caller), termios_note(caller, "the caller's termios was not restored"))
-  assert((assert(sys.fd_status(caller.slave))) & sys.O_NONBLOCK == blocking_before,
+  assert(((assert(sys.fd_status(caller.slave))) & sys.O_NONBLOCK) == blocking_before,
     "the terminal's blocking mode was not put back")
   assert(Fs.remove_tree(dir))
   finish(caller)
