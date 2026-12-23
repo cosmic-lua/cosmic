@@ -779,8 +779,9 @@ local record Signals
 end
 
 --- The parent of each process of this host, by pid: Linux's /proc, and
---- what `ps` lists elsewhere. Empty where neither can be read.
-local function parents(): {integer:integer}
+--- what `ps` lists elsewhere. nil where neither can be read, as where a
+--- signal this process was sent ended the `ps`.
+local function parents(): {integer:integer}?
   local found: mut {integer:integer} = {}
   local names, _ = Fs.list("/proc")
   for _, name in ipairs(names or {}) do
@@ -796,7 +797,7 @@ local function parents(): {integer:integer}
   if next(found) ~= nil then return found end
   local listed, _ = Child.run({ "/bin/ps", "-axo", "pid=,ppid=" }, { stdout = "capture", stderr = "null",
     timeout_ns = Clock.seconds(5) })
-  if listed == nil then return found end
+  if listed == nil or not listed.ok then return nil end
   for own, above in (listed.stdout or ""):gmatch("(%d+)[ \t]+(%d+)") do
     local pid, parent = math.tointeger(tonumber(own)), math.tointeger(tonumber(above))
     if pid ~= nil and parent ~= nil then found[pid] = parent end
@@ -804,7 +805,8 @@ local function parents(): {integer:integer}
   return found
 end
 
---- SIGSTOP and SIGCONT on Linux, which [`cosmic.sys`] does not name; macOS numbers them 17 and 19.
+--- SIGSTOP and SIGCONT on Linux; macOS numbers them 17 and 19.
+-- TODO: take both from [`cosmic.sys`], which names neither yet, once ci/cosmic-driver.pin names a release that does.
 local SIGSTOP <const> = 19
 local SIGCONT <const> = 18
 
@@ -815,8 +817,9 @@ local SIGCONT <const> = 18
 --- stopped before its children are looked for, so it starts none that is
 --- missed, and goes on once the signal is with all of them. The rest of
 --- this process group, a pipeline's `tee` or the script that ran this, is
---- sent nothing. Where the processes cannot be listed the child alone is
---- signalled.
+--- sent nothing. Where the processes cannot be listed, asked
+--- three times, those found by then are signalled. This process ended by
+--- SIGKILL in the middle leaves the ones it stopped as they are.
 function Zig.signal_tree(pid: integer, signal: integer)
   local name, _ = sys.uname()
   local darwin = name ~= nil and name.sysname == "Darwin"
@@ -824,12 +827,14 @@ function Zig.signal_tree(pid: integer, signal: integer)
   local held: mut {integer} = { pid }
   local _, _ = sys.kill(pid, stop)
   local seen: mut {integer:boolean} = { [pid] = true }
-  while true do
+  local failed = 0
+  while failed < 3 do
     local above = parents()
-    local grew = false
+    if above == nil then failed = failed + 1 end
+    local grew = above == nil
     -- Each pass takes the children of what is held; a grandchild waits
     -- for the pass after its parent's.
-    for child, parent in pairs(above) do
+    for child, parent in pairs(above or {}) do
       if seen[parent] == true and seen[child] ~= true then
         seen[child] = true
         held[#held + 1] = child
@@ -886,7 +891,8 @@ function Zig.run(argv: {string}, env?: {string:string}): integer
     while true do
       local state, wait_trouble = h:try_wait()
       if state == nil then
-        -- End the child rather than leave it running unsupervised.
+        -- End the child, and what it started, rather than leave them running unsupervised.
+        Zig.signal_tree(h.pid, sys.SIGTERM)
         local _, _ = h:close()
         return nil, tostring(wait_trouble)
       end

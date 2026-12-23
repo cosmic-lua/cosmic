@@ -156,13 +156,16 @@ local function test_run_reraises_a_signal_its_child_never_got(tmp: string)
 end
 
 --- A SIGINT sent to [`bin/zig`] alone ends what its child started too: the
---- fake zig dies of it, as zig's maker does, and the compile it left running hears of it. The test itself, of the same
---- process group, is sent nothing.
+--- fake zig dies of it, as zig's maker does, and the compile it left
+--- running hears of it, as does the clang that one started. The test
+--- itself, of the same process group, is sent nothing.
 local function test_a_signal_passed_on_reaches_what_the_child_started(tmp: string)
   local script = bare_root(tmp)
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.tool_fake"))
+  assert(Fake.place(probe, tmp .. "/clang", assert(Json.encode_any({ trap = 0, sleep_ms = 20000,
+    started = tmp .. "/compiling", trapped = tmp .. "/clang-ended" }))))
   assert(Fake.place(probe, tmp .. "/compile", assert(Json.encode_any({ trap = 0, sleep_ms = 20000,
-    started = tmp .. "/compiling", trapped = tmp .. "/ended" }))))
+    starts = tmp .. "/clang", trapped = tmp .. "/ended" }))))
   assert(Fake.place(probe, tmp .. "/zig-for-test", assert(Json.encode_any({
     starts = tmp .. "/compile", sleep_ms = 20000 }))))
   local started = Test.cosmic({ "--standalone", script, "build" }, { timeout_ns = Child.FOREVER,
@@ -175,6 +178,7 @@ local function test_a_signal_passed_on_reaches_what_the_child_started(tmp: strin
   local result = assert(h:wait(Clock.seconds(20)))
   assert(result.signal == sys.SIGINT, tostring(result.code) .. " " .. tostring(result.stderr))
   assert(appears(tmp .. "/ended"), "the compile outlived the build")
+  assert(appears(tmp .. "/clang-ended"), "what the compile started outlived the build")
 end
 
 --- A build of the boot step holds the checkout's rebuild lock while zig
