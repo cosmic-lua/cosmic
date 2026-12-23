@@ -683,8 +683,8 @@ function shared_compiles.settle(cache: shared_compiles.Cache, owed: shared_compi
   return true, ""
 end
 
---- What a copy that compiles cosmic's own tree holds at its most, with room to spare: 390 MB of its own measured, of a cold
---- `cosmic check .` in two copies. A host is given no more copies than it has memory for
+--- What a copy that compiles cosmic's own tree holds at its most, with room to spare: 450 MB measured, of a cold
+--- `cosmic check .` in two copies; one that parses, 200 MB. A host is given no more copies than it has memory for
 --- ([`fanout.copies`]).
 local copy_bytes <const> = 768 * 1024 * 1024
 
