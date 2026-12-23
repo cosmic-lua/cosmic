@@ -117,6 +117,10 @@ local function test_a_lean_tool_that_is_not_built_again_answers_help(tmp: string
     local verb_code, verb_out, verb_err = invoke(own, checkout, tmp, { "test", asked })
     assert(verb_code == 0 and verb_out == out, "test " .. asked .. ": exit " .. tostring(verb_code) .. "\n" .. verb_err)
   end
+  for _, line in ipairs({ { "run", "--help" }, { "-e", "-h" } }) do
+    local page_code, page_out, page_err = invoke(own, checkout, tmp, line)
+    assert(page_code == 0 and page_out ~= "", line[1]! .. " " .. line[2]! .. ": exit " .. tostring(page_code) .. "\n" .. page_err)
+  end
   local refused, refused_out, refused_err = invoke(own, checkout, tmp, { "docs" })
   assert(refused == 3 and refused_out == "", tostring(refused) .. "\n" .. refused_out .. refused_err)
 end
