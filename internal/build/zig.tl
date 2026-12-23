@@ -665,8 +665,11 @@ function Zig.exec_status(number: integer): integer
   return 126
 end
 
---- The top-level files a build reads: CI's cache key names these.
+--- The files outside the trees below that a build reads: CI's cache key
+--- names some, and a boot reads the pinned release's name and fetcher.
 local watched_files: {string:boolean} = {
+  ["bin/cosmic-bootstrap"] = true,
+  ["ci/cosmic-driver.pin"] = true,
   ["bin/zig.pin"] = true,
   ["build.zig"] = true,
   ["build.zig.zon"] = true,
