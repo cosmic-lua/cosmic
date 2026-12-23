@@ -61,12 +61,12 @@ end
 
 local function test_a_grade_or_a_build_gets_no_credential()
   local host: {string: string} = { PATH = "/bin", HOME = "/root", ANTHROPIC_API_KEY = "k", OPENROUTER_API_KEY = "o",
-    HTTPS_PROXY = "http://p", SSL_CERT_FILE = "/ca", GITHUB_TOKEN = "g" }
+    HTTPS_PROXY = "http://p", SSL_CERT_FILE = "/ca", SERVICE_TOKEN = "g" }
   local plain = Tree.environment(host, "/h")
   assert(plain["HOME"] == "/h" and plain["PATH"] == "/bin" and plain["HTTPS_PROXY"] == "http://p" and plain["SSL_CERT_FILE"] == "/ca")
-  assert(plain["ANTHROPIC_API_KEY"] == nil and plain["OPENROUTER_API_KEY"] == nil and plain["GITHUB_TOKEN"] == nil)
+  assert(plain["ANTHROPIC_API_KEY"] == nil and plain["OPENROUTER_API_KEY"] == nil and plain["SERVICE_TOKEN"] == nil)
   local signed = Tree.environment(host, "/h", "ANTHROPIC")
-  assert(signed["ANTHROPIC_API_KEY"] == "k" and signed["OPENROUTER_API_KEY"] == nil and signed["GITHUB_TOKEN"] == nil)
+  assert(signed["ANTHROPIC_API_KEY"] == "k" and signed["OPENROUTER_API_KEY"] == nil and signed["SERVICE_TOKEN"] == nil)
 end
 
 local function test_the_agent_is_held_to_the_runs_budget()
