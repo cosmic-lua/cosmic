@@ -1479,10 +1479,7 @@ end
 -- so failing closed on one would refuse every grant); nor are the sources
 -- of aufs (branches in /sys/fs/aufs), NFS of this host, and a FUSE mount
 -- whose source is no path (fuse-overlayfs, mergerfs, which shortens its
--- branches' names); nor is a branch of a FUSE union named with its mode
--- (`/a=RW`), a source shown by a mount that is itself a source, or a
--- write to an overlay's upper directory where the cap names the overlay,
--- nor a hard link of a loop mount's backing file.
+-- branches' names); nor is a hard link of a loop mount's backing file.
 -- Waits on a way to ask the kernel which directory a mount shows
 -- (overlayfs and FUSE show theirs only by name).
 
@@ -1527,11 +1524,39 @@ local function overlay_dirs(options: string): mut {string}
   return out
 end
 
+--- The files behind the block device whose directory in /sys is `block`,
+--- as the kernel names them: a loop device's, a partition of one's, and
+--- those of the devices it is made of (a device-mapper target's or an
+--- array's `slaves`), whatever they are made of in turn.
+function rules.backing_files(block: string): mut {string}
+  local out: mut {string} = {}
+  local seen: mut {string:boolean} = {}
+  local pending: mut {string} = { block }
+  while #pending > 0 do
+    local named = assert(table.remove(pending), "pending is not empty inside the loop")
+    local at, _ = sys.realpath(named)
+    if at ~= nil and seen[at] == nil then
+      seen[at] = true
+      local backing, _ = Fs.read(at .. "/loop/backing_file")
+      if backing == nil then backing, _ = Fs.read(at .. "/../loop/backing_file") end
+      if backing ~= nil then
+        local file = backing:gsub("\n$", "")
+        out[#out + 1] = file
+      end
+      local slaves, _ = sys.readdir(at .. "/slaves")
+      for name in pairs(slaves or {}) do
+        pending[#pending + 1] = at .. "/slaves/" .. name
+      end
+    end
+  end
+  return out
+end
+
 --- The host paths a mount of type `kind` from `source` (mountinfo's field)
 --- of device `dev` with super options `options` shows besides its device's
---- ([`Mount`]). A loop device, or a partition of one, is told by its
---- device number, whatever name it was mounted by. The second list is the
---- mount's `written`.
+--- ([`Mount`]). A block device is told by its number, whatever name it was
+--- mounted by, and by its name where the file system has a number of its
+--- own (btrfs). The second list is the mount's `written`.
 local function sources_of(kind: string, source: string, dev: string, options: string): ({string}, {string})
   local named: mut {string} = {}
   local in_place = true
@@ -1548,19 +1573,25 @@ local function sources_of(kind: string, source: string, dev: string, options: st
     named = { mount_field(source) }
   elseif kind == "fuse" or kind:sub(1, 5) == "fuse." then
     -- Whole, since a name may hold a `:`, and apart at each where it starts as a path: `host:/dir` is another host's.
+    -- A union names a branch's mode past its path (`/dir=RW`), which a directory's own name may hold as well.
     local whole = mount_field(source)
     named = { whole }
-    if whole:sub(1, 1) == "/" and whole:find(":", 1, true) ~= nil then
+    if whole:sub(1, 1) == "/" then
       for branch in whole:gmatch("[^:]+") do
         named[#named + 1] = branch
+        local plain = branch:match("^(.*)=[^/=]*$")
+        if plain ~= nil then named[#named + 1] = plain end
       end
     end
   else
     in_place = false
     local block = "/sys/dev/block/" .. dev
-    local backing, _ = Fs.read(block .. "/loop/backing_file")
-    if backing == nil then backing, _ = Fs.read(block .. "/../loop/backing_file") end
-    if backing ~= nil then named = { (backing:gsub("\n$", "")) } end
+    if dev:sub(1, 2) == "0:" then
+      local name = mount_field(source)
+      local device, _ = sys.realpath(if name:sub(1, 5) == "/dev/" then name else "" end)
+      if device ~= nil then block = "/sys/class/block/" .. Fs.basename(device) end
+    end
+    named = rules.backing_files(block)
   end
   local out: mut {string} = {}
   for _, path in ipairs(named) do
@@ -1573,8 +1604,8 @@ local function sources_of(kind: string, source: string, dev: string, options: st
 end
 
 -- TODO: a loop device whose backing file /sys cannot tell (no /sys in this
--- root), or one beneath a device-mapper target, is not told; waits on a
--- caller that needs caps where /sys is not mounted.
+-- root) is not told; waits on a caller that needs caps where /sys is not
+-- mounted.
 
 --- This process's mounts, but for those another hides, which show nothing:
 --- one mounted at or above a mount's point that is not among the mounts it
@@ -1588,7 +1619,7 @@ local function mounts_of(): {Mount}?
   local at_point: mut {string:mut {Mount}} = {}
   for line in text:gmatch("[^\n]+") do
     local id, parent, dev, root, point, flags = line:match("^(%S+) (%S+) (%S+) (%S+) (%S+) (%S+)")
-    local kind, source, options = line:match(" %- (%S+) (%S+) (%S*)$")
+    local kind, source, options = line:match(" %- (%S+) (%S*) (%S*)$")
     if id ~= nil and parent ~= nil and dev ~= nil and root ~= nil and point ~= nil then
       local sources: {string} = {}
       local written: {string} = {}
@@ -1641,51 +1672,111 @@ local function joined(outer: string, rest: string): string
   return outer .. rest
 end
 
---- The other names, as absolute paths, by which `mounts` show the cap at
---- `at` (a real path) or a directory or file beneath it: each mount of the
---- cap's device whose root holds the cap's directory there shows the cap
---- at its point and the rest of the path (a bind of the cap, or of one
---- above it), and each whose root lies beneath it shows part of the cap at
---- its point (a bind of what the cap holds). So does a mount that shows a
---- host path beneath the cap or holding it ([`Mount`]'s `sources`): an
---- overlay whose upper directory lies beneath it, a bindfs of it, a loop
---- mount of a file beneath it.
+--- A name [`cap_aliases`] found, and the mounts (by id) whose sources led
+--- to it, so that mounts that show each other end.
+local record Alias
+  path: string
+  through: {string:boolean}
+end
+
+--- The other names, as absolute paths, by which `mounts` reach the files
+--- the cap at `at` (a real path) holds, or some of them:
+---
+--- - Each mount of the device the cap's directory is on, or a mount
+---   beneath it, whose root holds what the cap does there, or lies beneath
+---   it, shows it at its point (a bind of the cap, of one above it, or of
+---   what it holds).
+--- - A cap on a mount that shows host paths ([`Mount`]'s `sources`) holds
+---   what they hold at its place: an overlay's directories, a loop
+---   device's file.
+--- - A mount that shows a host path beneath the cap, or holding it, shows
+---   the cap's files at its point: an overlay whose upper directory lies
+---   beneath it, a bindfs of it, a loop mount of a file beneath it.
+---
+--- Each name found is looked for in turn. The sources of a mount that only
+--- shows part of the cap are not the cap's: what an overlay's other
+--- directories hold is no file of it.
 local function cap_aliases(at: string, mounts: {Mount}): {string}
-  local own: Mount? = nil
-  for _, mount in ipairs(mounts) do
-    if within(at, mount.point) and (own == nil or #mount.point >= #own.point) then own = mount end
-  end
-  if own == nil then return {} end
-  local file = joined(own.root, tail_of(at, own.point))
+  if at == "/" then return {} end
+  local found: mut {Alias} = { { path = at, through = {} } }
+  local known: mut {string:boolean} = { [at] = true }
   local out: mut {string} = {}
-  for _, mount in ipairs(mounts) do
-    if mount.dev == own.dev then
-      local alias: string? = nil
-      if within(file, mount.root) then
-        alias = joined(mount.point, tail_of(file, mount.root))
-      elseif within(mount.root, file) then
-        alias = mount.point
+  local function add(path: string, from: Alias, through?: Mount)
+    if known[path] ~= nil then return end
+    known[path] = true
+    local ids = from.through
+    if through ~= nil then
+      local more: mut {string:boolean} = { [through.id] = true }
+      for id in pairs(from.through) do
+        more[id] = true
       end
-      if alias ~= nil and alias ~= at and not within(alias, at) then out[#out + 1] = alias end
+      ids = more
     end
+    found[#found + 1] = { path = path, through = ids }
+    if not within(path, at) then out[#out + 1] = path end
   end
-  -- A source names the cap at its own path or at one of the names above.
-  local names: mut {string} = { at }
-  for _, alias in ipairs(out) do
-    names[#names + 1] = alias
+  -- The mount that shows `path`.
+  local function shown_by(path: string): Mount?
+    local own: Mount? = nil
+    for _, mount in ipairs(mounts) do
+      if within(path, mount.point) and (own == nil or #mount.point >= #own.point) then
+        own = mount
+      end
+    end
+    return own
   end
-  for _, mount in ipairs(mounts) do
-    for _, source in ipairs(mount.sources) do
-      for _, name in ipairs(names) do
-        local alias: string? = nil
-        if within(source, name) then
-          alias = mount.point
-        elseif within(name, source) then
-          alias = joined(mount.point, tail_of(name, source))
+  local function binds(name: Alias)
+    local own = shown_by(name.path)
+    if own == nil then return end
+    local file = joined(own.root, tail_of(name.path, own.point))
+    for _, mount in ipairs(mounts) do
+      if mount.dev == own.dev then
+        if within(file, mount.root) then
+          add(joined(mount.point, tail_of(file, mount.root)), name)
+        elseif within(mount.root, file) then
+          add(mount.point, name)
         end
-        if alias ~= nil and alias ~= at and not within(alias, at) then out[#out + 1] = alias end
       end
     end
+  end
+  -- What a cap holds, it holds in the mounts beneath it as well.
+  for _, mount in ipairs(mounts) do
+    if within(mount.point, at) then add(mount.point, found[1]!) end
+  end
+  local i = 1
+  while i <= #found do
+    local name = found[i]!
+    binds(name)
+    local own = shown_by(name.path)
+    if own ~= nil and name.through[own.id] == nil then
+      local file = joined(own.root, tail_of(name.path, own.point))
+      for _, source in ipairs(own.sources) do
+        local st, _ = sys.lstat(source)
+        if st ~= nil and st.kind == "dir" then
+          add(joined(source, tail_of(file, "/")), name, own)
+        elseif st ~= nil and st.kind == "file" then
+          add(source, name, own)
+        end
+      end
+    end
+    i = i + 1
+  end
+  i = 1
+  while i <= #found do
+    local name = found[i]!
+    binds(name)
+    for _, mount in ipairs(mounts) do
+      if name.through[mount.id] == nil then
+        for _, source in ipairs(mount.sources) do
+          if within(source, name.path) then
+            add(mount.point, name, mount)
+          elseif within(name.path, source) then
+            add(joined(mount.point, tail_of(name.path, source)), name, mount)
+          end
+        end
+      end
+    end
+    i = i + 1
   end
   return out
 end
@@ -2144,8 +2235,8 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
         local path, real = names[i]!, reals[i]!
         if not covered and gives_more(grant, cap) and (within(alias, path) or within(path, alias) or
             within(alias, real) or within(real, alias)) then
-          return "grant \"" .. grant.path .. "\" reaches " .. alias .. ", a mount that shows cap \"" ..
-            cap.at_most .. "\" or what it holds at another name, which the cap does not meet: a cap meets " ..
+          return "grant \"" .. grant.path .. "\" reaches " .. alias .. ", which a mount makes another name of cap \"" ..
+            cap.at_most .. "\" or of what it holds, and which the cap does not meet: a cap meets " ..
             "a grant by name; cap " .. alias .. " too, grant no path that holds or lies beneath it, or give the " ..
             "grant no letter the cap leaves out"
         end
