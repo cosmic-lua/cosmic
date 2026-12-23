@@ -1480,17 +1480,31 @@ end
 
 --- A module of a project whose functions say what the database a worker runs on holds: whether it has a module, and how
 --- many rows a table of data has. It reads that file itself, since a closure that requires [`cosmic.store`] is given the
---- whole library.
+--- whole library; and through the descriptor the worker's core has it open on, since a sandbox may give no such path.
 local held_module = [[
+local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 
 local record held
 end
 
 local function count(sql: string, value: string): integer
-  local own = assert(assert(Proc.relaunch()).database, "this worker runs on no sealed database")
-  local db = assert(Sqlite.open(own))
+  local relaunch = assert(Proc.relaunch())
+  assert(relaunch.database ~= nil, "this worker runs on no sealed database")
+  local _, fd = next(relaunch.fds)
+  local parts: mut {string} = {}
+  local offset = 0
+  while true do
+    local part = assert(sys.pread(assert(fd), 1 << 20, offset))
+    if part == "" then break end
+    parts[#parts + 1] = part
+    offset = offset + #part
+  end
+  local copy = assert(Fs.mkdtemp("held-")) .. "/held.db"
+  assert(Fs.write(copy, table.concat(parts)))
+  local db = assert(Sqlite.open(copy))
   local row = assert(db:one(sql, { { text = value } }))
   assert(db:close())
   return row:integer(1)
