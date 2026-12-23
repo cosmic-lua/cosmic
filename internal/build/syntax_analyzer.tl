@@ -1678,9 +1678,9 @@ local POLICY_FIX <const> = "correct the policy: `cosmic docs Test.Policy` lists 
 --- is held to the rules its own fields are ([`Test.needs_of`]'s), and read as the declaration it stands for.
 local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, SourceParse.Problem)
   local tokens = chunk.tokens
-  --- The line a call's arguments start on: where a call is placed.
-  local function args_line(call: Ast.Call): integer
-    return token_at(tokens, Node.base(call.callee).last + 1).y
+  --- Where a call stands.
+  local function place_of(call: Ast.Call): Lexer.Place
+    return Lexer.span(tokens, Node.base(call).first, Node.base(call).last)
   end
   --- The refusal of the policy for `why`, at the tokens of `node`.
   local function refusal(node: Ast.Node, why: string, fix: string): SourceParse.Problem
@@ -1689,7 +1689,6 @@ local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, Sou
   end
   local names: mut {string: boolean} = {}
   local found: Ast.Call? = nil
-  local found_line = 0
   local callees: mut {integer: boolean} = {}
   for _, stat in ipairs(chunk.body.stats) do
     if (stat.kind == "Local") then
@@ -1702,11 +1701,10 @@ local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, Sou
       local call = stat.call
       if (call.kind == "Call") and names_policy(call.callee, names) then
         if found ~= nil then
-          return nil, refusal(call, "a module declares its policy once; line " .. tostring(found_line) .. " did already",
+          return nil, refusal(call, "a module declares its policy once; line " .. tostring(place_of(found).y) .. " did already",
             "put both in one call")
         end
         found = call
-        found_line = args_line(call)
         callees[Node.base(call.callee).id] = true
       end
     end
@@ -1745,7 +1743,7 @@ local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, Sou
   if data == nil then
     return nil, refused_for(why)
   end
-  local declared, trouble = PolicyRules.declared(data, found_line)
+  local declared, trouble = PolicyRules.declared(data, place_of(found))
   if declared == nil then
     return nil, refused_for(trouble)
   end

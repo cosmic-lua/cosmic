@@ -7,10 +7,11 @@
 --- - It requires, each by `require("m")`, only modules that say `--- @computes` too, and the raw bindings of
 ---   [`ComputesList.raw`]. A type import (`local type M = require("m")`) may name any module where the name is used as a
 ---   type alone, which loads nothing; used as a value it is a require.
---- - It calls a method of a record (`r:text()`) only where the record's module is one it may require: a record's value
+--- - It calls a method of a record (`r:text()`) only where it requires the record's module: a record's value
 ---   holds no function, so the compiler has the call reach the module's table.
 --- - It uses only the globals of [`Computes.globals`]: `print`, `load`, `collectgarbage`, `package`, `_G`, `_ENV` and
----   whatever else a global names are refused, and so is `math.randomseed`, which reads the clock.
+---   whatever else a global names are refused, and so is `math.randomseed`, which sets the random
+---   state of the whole program, from the clock where it is given no seed.
 ---
 --- So the claim holds of every module it reaches, with no walk of the graph. It is a claim about code and not a wall:
 ---
@@ -60,21 +61,21 @@ Computes.globals = set({
   "_VERSION",
 })
 
---- The refusal of each comment of `chunk` that is the tag, or is it but for its spelling (`---@computes`, a space after
---- it, `@compute`), in a module whose opening comment does not hold it: read as no tag, it would hold the module to nothing
+--- The refusal of each comment of `chunk` that is the tag, or is it but for its spelling (`---@computes`, a word or a
+--- space after it, `@compute`, a capital), in a module whose opening comment does not hold it: read as no tag, it would hold the module to nothing
 --- without a word.
 local function misplaced(chunk: Ast.Chunk): {SourceParse.Problem}
   local out: mut {SourceParse.Problem} = {}
   for at = 1, #chunk.tokens.text do
     for _, comment in ipairs(chunk.tokens.comments[at] or {}) do
       local line = comment.text:gsub("\r$", "")
-      if line:find("^%-%-+%s*@computes?%s*$") ~= nil then
+      if line:lower():find("^%-%-+%s*@computes?%f[^%w_]") ~= nil then
         out[#out + 1] = {
           kind = "error", stage = "build", code = "more_than_computes",
           msg = if line == tag_line then tag .. " stands outside the comment that opens the module, where it holds the " ..
               "module to nothing" else "this line is not " .. tag .. ", so it holds the module to nothing" end,
           fix = if line == tag_line then "move the line to the comment at the top of the file" else
-            "write " .. tag .. ", with nothing after it" end,
+            "write " .. tag .. ", with nothing after it, in the comment that opens the module" end,
           y = comment.y, x = comment.x, offset = comment.offset, length = comment.length, removed = false,
         }
       end
@@ -85,7 +86,7 @@ end
 
 function Computes.places(chunk: Ast.Chunk, scoped: Scopes.Scoped, text: string,
                          computes: function(name: string): boolean, receivers: {integer: string}): {SourceParse.Problem}
-  if text:find("@compute", 1, true) == nil then
+  if text:find("@[Cc][Oo][Mm][Pp][Uu][Tt][Ee]") == nil then
     return {}
   end
   if not AnalysisSchema.declares_computes(text) then
@@ -146,14 +147,14 @@ function Computes.places(chunk: Ast.Chunk, scoped: Scopes.Scoped, text: string,
         if direct[home] == true then
           required(node, home)
         else
-          say(node, "`" .. node.name .. "` is a function of `" .. home .. "`, which it does not require", "require `" .. home ..
-              "`, where it only computes too, or take the value as a parameter of a type with the method")
+          say(node, "`" .. node.name .. "` is a function of `" .. home .. "`, which it does not require", "where `" .. home ..
+              "` only computes too, require it and give the value a local of its type, or call the function by the module's name")
         end
       end
     elseif node.kind == "Field" and node.object.kind == "Name" and used[node.object.id] == "math" then
       reached[node.object.id] = true
       if node.name == "randomseed" then
-        say(node, "`math.randomseed` reads the clock", "take the random numbers, or the seed, as a parameter")
+        say(node, "`math.randomseed` sets the random state of the whole program, from the clock where no seed is given", "take the random numbers, or the seed, as a parameter")
       end
     elseif node.kind == "Name" then
       local name = used[node.id]

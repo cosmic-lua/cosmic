@@ -352,7 +352,8 @@ end
 
 --- The doc block that opens `text`: its first lines up to the first one that does not begin with `--`, a blank line
 --- among them, each ended by a line feed, whatever line ends the file has. A tag outside it (in a string, a function's
---- doc, the code) says nothing. [`FILE_BLOCK`] is the same cut in SQL.
+--- doc, the code) says nothing. A `#!` line before the block is passed over. [`FILE_BLOCK`] is the same cut in SQL but
+--- for that line, which a declaration, the one file it is read of, does not have.
 local function leading_block(text: string): string
   local out: mut {string} = {}
   local at = 1

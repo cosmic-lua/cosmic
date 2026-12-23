@@ -1,7 +1,8 @@
 --- The codes of what the build refuses beside the checker, and the rule behind each: the error-slot discipline
 --- ([`internal.build.syntax_contracts`]), what a project's program may not say ([`internal.build.project_refusals`]),
 --- the calls the build completes ([`internal.build.syntax_record_calls`]), the policy of a test module
---- ([`internal.build.syntax_analyzer`]) and what a module that only computes may use ([`internal.build.computes`]).
+--- ([`internal.build.syntax_analyzer`], and [`internal.build.plans`] for one that stands in another module) and what a module
+--- that only computes may use ([`internal.build.computes`]).
 ---
 --- A refusal is a problem as an error of the checker is ([`internal.build.source_parse`]'s `Problem`): a place, a code, what is
 --- wrong and the change that fixes it. `cosmic docs <code>` shows the row ([`internal.build.error_catalog`]).
@@ -25,7 +26,7 @@ local record BuildCodes
     "project_refusal"
     -- a call the build completes from a declaration, and cannot
     "call_not_completed"
-    -- a policy the build reads as data, and cannot
+    -- a policy the build cannot read as data, or one outside a test or example
     "policy_unread"
     -- a module that says it only computes, and does more
     "more_than_computes"
@@ -38,6 +39,9 @@ local record BuildCodes
     why: string
     fix: string
   end
+
+  --- The refusal `code` at the place `at`: `msg` says what is wrong and `fix` what to write.
+  placed: function(code: Code, at: Lexer.Place, msg: string, fix: string): SourceParse.Problem
 
   --- The refusal `code` at the tokens `first` to `last` of `tokens`: `msg` says what is wrong and `fix` what to write.
   problem: function(code: Code, tokens: Lexer.Tokens, first: integer, last: integer, msg: string, fix: string): SourceParse.Problem
@@ -131,27 +135,32 @@ BuildCodes.catalog = {
       "`Schema.enum_of(\"Name\", { value = 1 })`, with a declaration that the module can name",
   },
   {
-    code = "policy_unread", rule = "a test module declares its policy once, as one table written out as a literal, whose fields are " ..
-      "those of `Test.Policy`",
+    code = "policy_unread", rule = "a test or example module, and no other, declares its policy once, as one table written out as a " ..
+      "literal, whose fields are those of `Test.Policy`",
     why = "the build reads the policy as data, before the module runs, to key its tests and to hold them to it",
-    fix = "write `Test.policy { ... }` as a statement at the module's top level, each field a literal",
+    fix = "write `Test.policy { ... }` as a statement at the module's top level, each field a literal; a module that is no test has none, " ..
+      "and each test module that requires it declares what it reads",
   },
   {
-    code = "more_than_computes", rule = "a module that says `--- @computes` requires only modules that say it too, and uses no " ..
-      "global that prints, loads code or reaches the loaded modules",
+    code = "more_than_computes", rule = "a module that says `--- @computes` requires only modules that say it too, calls a " ..
+      "method of a record only where it requires the record's module, and uses no global that prints, loads code, reaches the " ..
+      "loaded modules or seeds the random numbers",
     why = "a reader of untrusted bytes that can only compute has no file, process or network to misuse, and that holds only " ..
       "where everything it reaches is held to it",
     fix = "take the value or the function as a parameter, or move the code that does more to a module of its own",
   },
 }
 
+function BuildCodes.placed(code: BuildCodes.Code, at: Lexer.Place, msg: string, fix: string): SourceParse.Problem
+  return {
+    kind = "error", stage = "build", code = tostring(code), msg = msg, fix = fix, y = at.y, x = at.x,
+    offset = at.offset, length = at.length, removed = false,
+  }
+end
+
 function BuildCodes.problem(code: BuildCodes.Code, tokens: Lexer.Tokens, first: integer, last: integer, msg: string,
                             fix: string): SourceParse.Problem
-  local offset = Lexer.offset(tokens, first)
-  return {
-    kind = "error", stage = "build", code = tostring(code), msg = msg, fix = fix, y = Lexer.y(tokens, first), x = Lexer.x(tokens, first),
-    offset = offset, length = math.max(Lexer.stop(tokens, last) - offset, 0), removed = false,
-  }
+  return BuildCodes.placed(code, Lexer.span(tokens, first, last), msg, fix)
 end
 
 local codes: mut {BuildCodes.Code} = {}

@@ -1215,6 +1215,59 @@ local function test_an_undone_move_leaves_what_another_extraction_added(tmp: str
   assert(assert(Fs.read(dest .. "/b/x.txt")) == "theirs")
 end
 
+--- A directory the destination holds has its time back after a move that fails inside it, and one above it that the move
+--- changed nothing in keeps the time another process gave it since.
+local function test_a_move_that_fails_in_a_directory_gives_its_time_back(tmp: string)
+  local dest = tmp .. "/dest"
+  local sub = dest .. "/top/sub"
+  assert(Fs.mkdirs(sub))
+  assert(Fs.set_mtime(sub, 1000000000))
+  assert(Fs.set_mtime(dest .. "/top", 1100000000))
+  local ran = run_moving(tmp, { file_member("top/sub/a.txt", "a"), file_member("top/sub/b.txt", "b") }, dest,
+    "top/sub/b.txt", function()
+      assert(Fs.set_mtime(dest .. "/top", 1200000000))
+      assert(Fs.mkdirs(sub .. "/b.txt"))
+      assert(Fs.write(sub .. "/b.txt/theirs", "theirs"))
+    end)
+  assert(ran.code == 5, ran.err)
+  assert(table.concat(tree_of(dest), ",") == "top,top/sub,top/sub/b.txt,top/sub/b.txt/theirs", table.concat(tree_of(dest), ","))
+  local st = assert(sys.lstat(sub))
+  assert(st.mtime == 1000000000, tostring(st.mtime))
+  local above = assert(sys.lstat(dest .. "/top"))
+  assert(above.mtime == 1200000000, tostring(above.mtime))
+end
+
+--- A directory the destination holds, whose first file could not be moved in, keeps the time another process gave it since.
+local function test_a_move_that_changed_nothing_in_a_directory_leaves_its_time(tmp: string)
+  local dest = tmp .. "/dest"
+  assert(Fs.mkdirs(dest .. "/sub"))
+  local ran = run_moving(tmp, { file_member("sub/a.txt", "a") }, dest, "sub/a.txt", function()
+    assert(Fs.mkdirs(dest .. "/sub/a.txt"))
+    assert(Fs.set_mtime(dest .. "/sub", 1200000000))
+  end)
+  assert(ran.code == 5, ran.err)
+  assert(assert(sys.lstat(dest .. "/sub")).mtime == 1200000000)
+end
+
+--- Where the disk takes two spellings for one directory, an undone move takes out what came under either,
+--- in a directory it moved or in one the destination holds.
+local function test_an_undone_move_takes_out_the_files_of_both_spellings(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/case"))
+  if not assert(Fs.status(tmp .. "/CASE")).exists then
+    Test.skip("this disk tells names apart by case")
+    return
+  end
+  for _, held in ipairs({ false, true }) do
+    local dest = tmp .. "/" .. tostring(held)
+    if held then assert(Fs.mkdirs(dest .. "/a")) end
+    local ran = run_moving(tmp, { file_member("a/x.txt", "x"), file_member("A/y.txt", "y"), file_member("b.txt", "b") },
+      dest, "b.txt", function() assert(Fs.mkdirs(dest .. "/b.txt")) end)
+    assert(ran.code == 5, ran.err)
+    local left = table.concat(tree_of(dest), ",")
+    assert(left == (if held then "a,b.txt" else "b.txt" end), left)
+  end
+end
+
 --- A replaced file that can be neither replaced nor put back is kept in the stage, which the complaint names.
 local function test_a_file_that_cannot_be_put_back_is_kept(tmp: string)
   local bytes = assert(Fs.read(make_tar(tmp .. "/k.tar", { file_member("f.txt", "new") })))
