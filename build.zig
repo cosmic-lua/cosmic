@@ -340,7 +340,7 @@ const Own = struct {
         const source = own.text(path).?;
         const out = b.allocator.alloc(u8, source.len) catch @panic("OOM");
         if (!under(b.fmt("#line 1 \"{s}\"\n", .{path}), source, out))
-            fail(path, 1, "begin this file with a comment, longer than its path, that says what it is (build.zig's Own.under)");
+            fail(path, 1, "begin this file with a comment that says what it is, at least 12 characters longer than its path (build.zig's Own.under)");
         return out;
     }
 
