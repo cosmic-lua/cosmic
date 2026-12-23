@@ -80,6 +80,20 @@ local function held_open(path: string, statements: {string},
   return waited, trouble
 end
 
+--- An open that fails names the statement that did and SQLite's code of it, which tells one failure from another of the
+--- same words: here the open of a file that is no database, and the switch to write-ahead mode of one that is locked.
+local function test_a_failed_open_names_its_statement_and_code(tmp: string)
+  local path = tmp .. "/cache.db"
+  assert(Fs.write(path, string.rep("\xff", 8192)))
+  local db, trouble = shared_sqlite.open(path, prepare)
+  assert(db == nil and String.starts_with(trouble, path .. ": open: "), trouble)
+  assert(String.ends_with(trouble, " (SQLite " .. tostring(Sqlite.NOTADB) .. ")"), trouble)
+  local locked = tmp .. "/locked.db"
+  local _, held = held_open(locked, { "BEGIN EXCLUSIVE" }, Clock.ms(20))
+  assert(String.starts_with(held, locked .. ": switch to write-ahead mode: "), held)
+  assert(String.ends_with(held, " (SQLite " .. tostring(Sqlite.BUSY) .. ")"), held)
+end
+
 --- Far past what an open given a wait of a tenth of a second takes, and
 --- short of the ten seconds it waits when given none or a try sits out
 --- the connection's minute-long busy timeout: an open that took this

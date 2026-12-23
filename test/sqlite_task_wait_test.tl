@@ -82,6 +82,38 @@ local function test_a_query_parks_at_a_read_lock(tmp: string)
   assert(waiter:close())
 end
 
+--- A write that has yielded a row does not park at its commit, even where its first step met the lock and went on: here
+--- SQLite tries to spill its small cache to the file, which the reader refuses, and keeps the pages. Parked, the write
+--- would run again from its start.
+local function test_rows_already_read_are_not_read_again_at_a_lock(tmp: string)
+  local path = tmp .. "/spill.db"
+  local writer = assert(Sqlite.open(path, { writable = true, wait = Clock.ms(50) }))
+  assert(writer:exec("PRAGMA cache_size = 5; PRAGMA cache_spill = 5; CREATE TABLE t (x BLOB); INSERT INTO t VALUES (1), (2)"))
+  local reader = assert(Sqlite.open(path))
+  local reading = assert(reader:query("SELECT x FROM t"))
+  local first, trouble = reading:read()
+  assert(first ~= nil and first ~= false, tostring(trouble))
+  local returned, ran_beside = false, false
+  Poll.run(function()
+    local writing = Poll.spawn(function()
+      local rows, why = writer:rows(
+        "INSERT INTO t SELECT randomblob(3000) FROM generate_series(1, 300) RETURNING rowid")
+      assert(rows == nil and why.code == Sqlite.BUSY, tostring(why))
+      returned = true
+    end)
+    for _ = 1, 3 do
+      assert(Clock.sleep(0))
+      if not returned then ran_beside = true end
+    end
+    assert(writing:join())
+  end)
+  assert(not ran_beside, "the write parked after its first row")
+  assert(reading:close())
+  assert(assert(writer:one("SELECT count(*) FROM t")):integer(1) == 2)
+  assert(reader:close())
+  assert(writer:close())
+end
+
 local function test_a_prepare_parks_at_a_schema_read(tmp: string)
   local path = tmp .. "/schema.db"
   local holder, waiter = held(path, "BEGIN EXCLUSIVE")

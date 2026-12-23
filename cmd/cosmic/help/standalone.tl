@@ -9,6 +9,7 @@
 --- with a record's `main` field standing for a returned function. A run
 --- lets a name the file never uses pass.
 --- It prints the checker's refusals of a file that does not compile,
+--- or, for one that requires a module of its project, that alone,
 --- and exits 4, and 5 when it cannot read the file. `cosmic check
 --- --standalone <file.tl>` checks the file and does not run it.
 --- COSMIC_STANDALONE=1 makes `cosmic <file.tl>` run so.

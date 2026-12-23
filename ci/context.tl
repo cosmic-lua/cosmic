@@ -4,14 +4,13 @@ local StepEnv = require("ci.step_env")
 local State = require("ci.state")
 
 -- Every driver subcommand reads its context from the environment, not from
--- positional arguments: the workflow sets GITHUB_WORKSPACE, GITHUB_RUN_ID,
--- GITHUB_RUN_ATTEMPT, RUNNER_TEMP and COSMIC_WORKER once per job (TARGET
--- once per `platform` job), rather than on every step.
+-- positional arguments: the workflow sets GITHUB_WORKSPACE, RUNNER_TEMP
+-- and COSMIC_WORKER once per job (TARGET once per `platform` job), rather
+-- than on every step.
 local record Context
-  db: string
+  --- The driver's own directory ([`Context.directory`]).
+  state: string
   root: string
-  run: string
-  attempt: string
   worker: string
   work: string
   products: string
@@ -21,8 +20,6 @@ local record Context
   --- [`Env.Name`]'s: that enum is the library's, and the driver runs on the
   --- pinned release's, which holds a name added there only once the pin moves.
   enum Variable
-    --- `I/N`, the share of the checked suite this job runs.
-    "COSMIC_CI_CHECKED_SHARD"
     --- "skip" leaves the checked suite to another leg.
     "COSMIC_CI_CHECKED_SUITE"
     --- "skip" leaves the fixed-point regression out.
@@ -33,8 +30,6 @@ local record Context
     "COSMIC_CI_FORMAT_CHANGED"
     --- The test modules `platform named-suite` runs, with spaces between.
     "COSMIC_CI_NAMED_TESTS"
-    --- `I/N`, the share of the checked narrowing run this job runs.
-    "COSMIC_CI_NARROWING_SHARD"
     --- "1" keys a leg's unsandboxed workers by what their tests declare.
     "COSMIC_CI_DECLARED_KEYS"
     --- The run's event, as its suites take it (ci.orchestration's `stands`).
@@ -45,6 +40,8 @@ local record Context
     "COSMIC_CI_REQUIRE_SANDBOX"
     --- "skip" leaves out the product's boot of the tree.
     "COSMIC_CI_SELF_BOOT"
+    --- `I/N`, the share of its suite this job runs, "" for all of it.
+    "COSMIC_CI_SHARD"
     --- For the driver's own tests: "true" fails the replay of a log.
     "COSMIC_CI_SELFTEST_REPLAY_FAILURE"
     --- What `platform named-suite` gives `cosmic test`, with spaces between, where COSMIC_CI_NAMED_TESTS names nothing.
@@ -57,8 +54,6 @@ local record Context
     "COSMIC_ZIG_GLOBAL_CACHE"
     --- The name of the leg, or of the job that is no leg.
     "COSMIC_WORKER"
-    "GITHUB_RUN_ATTEMPT"
-    "GITHUB_RUN_ID"
     "GITHUB_SHA"
     "GITHUB_WORKSPACE"
     "RUNNER_TEMP"
@@ -89,14 +84,14 @@ function Context.required(name: Context.Variable): string
 end
 local required = Context.required
 
--- All driver state lives under $RUNNER_TEMP/cosmic-ci/: the operations
--- database, the platform work directory, and the provenance products
+-- All driver state lives under $RUNNER_TEMP/cosmic-ci/: what its commands
+-- said, the platform work directory, and the provenance products
 -- directory. `read` resolves the scratch directory as an external path
 -- (outside the candidate, symlinks rejected) before creating anything
 -- there, so a RUNNER_TEMP inside the candidate is refused without leaving
 -- anything behind. The parent it checks against is RUNNER_TEMP itself,
 -- which always exists in CI.
-local function scratch_path(): string
+function Context.directory(): string
   return required("RUNNER_TEMP") .. "/cosmic-ci"
 end
 
@@ -106,29 +101,19 @@ function Context.read(): Context
   local root = State.canonical_directory(required("GITHUB_WORKSPACE"))
   local agents_exists = assert(Fs.status(root .. "/AGENTS.md")).exists
   assert(agents_exists, "GITHUB_WORKSPACE is not a candidate checkout root")
-  local scratch = State.external_path(scratch_path(), root)
-  assert(Fs.mkdirs(scratch))
+  local state = State.external_path(Context.directory(), root)
+  assert(Fs.mkdirs(state))
   return {
-    db = State.external_path(scratch .. "/operations.db", root),
+    state = state,
     root = root,
-    run = required("GITHUB_RUN_ID"),
-    attempt = required("GITHUB_RUN_ATTEMPT"),
     worker = required("COSMIC_WORKER"),
-    work = State.external_path(scratch .. "/platform", root),
-    products = scratch .. "/products",
+    work = State.external_path(state .. "/platform", root),
+    products = state .. "/products",
   }
 end
 
 function Context.target(): string
   return required("TARGET")
-end
-
--- `summarize` runs whenever the driver bootstrapped (`if: always()`),
--- including after a failed self-check, so it must not depend on the full
--- candidate/worker contract Context.read() enforces -- it only reads the
--- operations database, so it needs nothing but RUNNER_TEMP.
-function Context.database(): string
-  return scratch_path() .. "/operations.db"
 end
 
 --- Appends `text` to the run's summary page ([`StepEnv.summary`]), or

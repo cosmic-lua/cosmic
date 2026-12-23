@@ -227,7 +227,8 @@ local record Counts
 end
 
 --- A TCP connection of a stack, which carries the [`Net.Conn`] the
---- stack hands out ([`Connection.over`]).
+--- stack hands out ([`Connection.over`]). Its caller is that
+--- connection, which has checked the arguments.
 local class Conn is Connection.Carrier
   --- Internal: the stack.
   stack: Stack
@@ -250,7 +251,6 @@ local class Conn is Connection.Carrier
   --- nil for no limit. A peer that sends segments with nothing to read
   --- in them does not hold a read past it.
   function set_timeout(self, wait_ns: integer?)
-    Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
     self.limit = wait_ns
   end
 
@@ -260,9 +260,6 @@ local class Conn is Connection.Carrier
   --- later read may succeed; a cancelled task's fails so even where
   --- something has arrived. A reset is every read's after.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    if max_bytes ~= nil and max_bytes <= 0 then
-      error("netstack: read's max_bytes must be positive", 2)
-    end
     local tcb = self.tcb
     local limit = self.limit
     local deadline: integer? = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
@@ -348,7 +345,6 @@ local class Conn is Connection.Carrier
 
   --- Waits until [`gone`], at most `timeout_ns`.
   function wait_gone(self, timeout_ns?: integer): (true) | (nil, Failure)
-    Poll.checked_ns(timeout_ns, "netstack", "timeout_ns", 2)
     while not self:gone() do
       local ok, why = self.tcb.waiters:wait(timeout_ns)
       if ok == nil then return nil, why end

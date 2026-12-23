@@ -137,11 +137,11 @@ end
 -- hold as nil). A text row is one whose every cell is text. Only the
 -- accessors below look inside. A stored row has the accessors of
 -- [`Sqlite.Row`] but is not declared to implement it: the release that
--- compiles this module takes no interface beside an array part, so the
--- rows are cast where they are made.
+-- compiles this module takes no interface beside an array part, so
+-- [`row_mt`] is typed as a [`Sqlite.Row`]'s metatable. Nothing checks that
+-- [`Stored`] has each of a row's methods.
 -- TODO: once ci/cosmic-driver.pin names a release whose grammar takes an array part beside an interface
--- (`record Stored is {any}, Row`), delete the cast in [`cells_of`] (and its entry in internal/build/contract_rules.tl's casts)
--- and list [`Sqlite.Row`] on [`Stored`].
+-- (`record Stored is {any}, Row`), list [`Sqlite.Row`] on [`Stored`] and type [`row_mt`] by it.
 local record Stored is {any}
   count: function(Stored): integer
   kind: function(Stored, integer): Kind
@@ -157,7 +157,8 @@ local record Stored is {any}
   value: function(Stored, integer): raw_sqlite.Value
 end
 
-local stored_mt: metatable<Stored> = { __index = Stored }
+--- The metatable of every row the core makes.
+local row_mt <const>: metatable<Row> = { __index = Stored }
 
 --- What a cell of kind `kind` is called in a failure.
 local function described(kind: Kind): string
@@ -283,15 +284,6 @@ function Stored.value(self: Stored, index: integer): raw_sqlite.Value
   return {}
 end
 
---- The row `statement` was just stepped to, as typed cells in column
---- order. Its columns are asked after each step: a schema change
---- re-prepares the statement, and its columns with it.
-local function cells_of(statement: raw_sqlite.Statement): Row
-  -- The core builds the whole row in one call ([`raw_sqlite.Statement.row`]), as the loop over its columns here did.
-  local row: Stored = statement:row(stored_mt)
-  return row as Row -- checked: cast_refused
-end
-
 --- The failure SQLite returned as `outcome`, its codes kept.
 local function failed(outcome: raw_sqlite.Outcome): Failure
   local reason = if outcome.reason ~= "" then outcome.reason else "sqlite: the call failed" end
@@ -356,37 +348,64 @@ end
 
 local CANCELLED_WAIT <const> = "sqlite: the task was cancelled while it waited at a lock"
 
---- `statement` stepped once, as [`raw_sqlite.Statement.step_result`] does.
---- In a task of [`Poll.run`], a step that meets another connection's
---- lock before the run's first row waits by parking the task, so the
---- others run, and steps again, for as long as the handle waits
---- ([`Handle.busy_timeout`]); anywhere else the core waits, holding the thread.
-local function stepped(statement: raw_sqlite.Statement): string | raw_sqlite.ExecResult
-  local state = statement:step_result()
-  if state is string or state.parked ~= true then return state end
+--- `again` run until it no longer parks: a call of `statement` that
+--- parked with `first`, waited out by parking the task, so the others
+--- run, for as long as the handle waits ([`Handle.busy_timeout`]).
+--- `again` takes whether the core is to wait itself, holding the thread.
+local function waited<T>(statement: raw_sqlite.Statement, first: raw_sqlite.ExecResult,
+                         again: function(boolean): (string | raw_sqlite.ExecResult, T?)):
+    string | raw_sqlite.ExecResult, T?
   local pause = pause_for(statement:wait_ns())
   while true do
     local turn = paused(pause)
-    if turn == "spent" then return state end
+    if turn == "spent" then return first, nil end
     if turn == "cancelled" then
-      return { code = BUSY, extended_code = BUSY, reason = CANCELLED_WAIT, cancelled = true }
+      return { code = BUSY, extended_code = BUSY, reason = CANCELLED_WAIT, cancelled = true }, nil
     end
-    state = statement:step_result(turn == "blocks")
-    if state is string or state.parked ~= true then return state end
+    local state, made = again(turn == "blocks")
+    if state is string or state.parked ~= true then return state, made end
   end
 end
 
---- Steps `statement` once and gives `project` the row it stands on: the
---- projection, or `nil` and nil when the statement is done, or `nil` and
---- why when the step failed. [`Handle.rows`], [`Handle.map`] and
---- [`Handle.query`] all step through it, so they agree
---- on what a failure says.
-local function step_row<T>(statement: raw_sqlite.Statement,
-                           project: function(raw_sqlite.Statement): T): T?, Failure?
-  local state = stepped(statement)
-  if state is raw_sqlite.ExecResult then return nil, failed(state) end
-  if state == "done" then return nil, nil end
-  return project(statement), nil
+--- `statement` stepped once, as [`raw_sqlite.Statement.step_result`] does.
+--- In a task of [`Poll.run`], a step that meets another connection's lock
+--- before the run's first row waits as [`waited`] does; anywhere else the
+--- core waits, holding the thread.
+local function stepped(statement: raw_sqlite.Statement): string | raw_sqlite.ExecResult
+  local state = statement:step_result()
+  if state is string or state.parked ~= true then return state end
+  local after, _ = waited(statement, state, function(blocks: boolean): string | raw_sqlite.ExecResult, Row?
+    return statement:step_result(blocks), nil
+  end)
+  return after
+end
+
+--- Steps `statement` once, waiting at a lock as [`stepped`] does: the row
+--- it stands on, nil and nil when the statement is done, or nil and why
+--- when the step failed.
+local function step_row(statement: raw_sqlite.Statement): Row?, Failure?
+  local state, row = statement:step_row(false, row_mt)
+  if state is string then return row, nil end
+  if state.parked ~= true then return nil, failed(state) end
+  local after, late = waited(statement, state, function(blocks: boolean): string | raw_sqlite.ExecResult, Row?
+    return statement:step_row(blocks, row_mt)
+  end)
+  if after is string then return late, nil end
+  return nil, failed(after)
+end
+
+--- Every row of `statement`, which has yielded none yet, read in one call
+--- of the core, which waits at a lock as [`stepped`] does: the rows, or
+--- nil and why a step failed.
+local function all_rows(statement: raw_sqlite.Statement): ({Row}) | (nil, Failure)
+  local state, rows = statement:rows_result(false, row_mt)
+  if state is string then return assert(rows) end
+  if state.parked ~= true then return nil, failed(state) end
+  local after, late = waited(statement, state, function(blocks: boolean): string | raw_sqlite.ExecResult, {Row}?
+    return statement:rows_result(blocks, row_mt)
+  end)
+  if after is string then return assert(late) end
+  return nil, failed(after)
 end
 
 -- How an object of this module is made: see the note on objects in
@@ -518,7 +537,7 @@ local class Query
       finish(self)
       return nil, closed
     end
-    local row, failure = step_row(self.statement, cells_of)
+    local row, failure = step_row(self.statement)
     if row ~= nil then return row end
     if failure == nil then
       self.ended = true
@@ -640,22 +659,6 @@ local function executed(handle: raw_sqlite.Handle, sql: string): Failure?
   return nil
 end
 
---- Every row of `statement` as `project` gives it, and the statement
---- released ([`raw_sqlite.Statement.release`]): the rows, or `nil` and why a step failed.
-local function each_row<T>(statement: raw_sqlite.Statement,
-                           project: function(raw_sqlite.Statement): T): ({T}) | (nil, Failure)
-  local out: mut {T} = {}
-  while true do
-    local row, failure = step_row(statement, project)
-    if row == nil then
-      statement:release()
-      if failure ~= nil then return nil, failure end
-      return out
-    end
-    out[#out + 1] = row
-  end
-end
-
 --- `values` bound to `statement`, which a [`Statement`] holds, or why
 --- not: nil where every value is bound. A refusal rewinds the statement,
 --- its bindings cleared; a value of no shape a parameter takes raises at
@@ -738,16 +741,10 @@ local class Statement
     local statement = self.statement
     local trouble = bound_to(statement, values)
     if trouble ~= nil then return nil, trouble end
-    local out: mut {Row} = {}
-    while true do
-      local row, failure = step_row(statement, cells_of)
-      if row == nil then
-        local _, _ = statement:reset()
-        if failure ~= nil then return nil, failure end
-        return out
-      end
-      out[#out + 1] = row
-    end
+    local out, failure = all_rows(statement)
+    local _, _ = statement:reset()
+    if out == nil then return nil, failure end
+    return out
   end
 
   --- The first row the statement yields, as [`Handle.one`] reads it: the
@@ -758,7 +755,7 @@ local class Statement
     local statement = self.statement
     local trouble = bound_to(statement, values)
     if trouble ~= nil then return nil, trouble end
-    local row, failure = step_row(statement, cells_of)
+    local row, failure = step_row(statement)
     local ended = rewound(statement, row ~= nil)
     if ended ~= nil then return nil, ended end
     if row ~= nil then return row end
@@ -881,7 +878,7 @@ local class Handle
   function one(self, sql: string, values?: {raw_sqlite.Param}): (Row) | (nil, Failure?)
     local statement, trouble = prepared(self.connection, sql, values, false, true)
     if statement == nil then return nil, trouble end
-    local row, failure = step_row(statement, cells_of)
+    local row, failure = step_row(statement)
     if row ~= nil then
       -- Stopped before its end, so in autocommit the statement commits at
       -- this reset, which returns a failure of the commit.
@@ -900,7 +897,10 @@ local class Handle
   function rows(self, sql: string, values?: {raw_sqlite.Param}): ({Row}) | (nil, Failure)
     local statement, trouble = prepared(self.connection, sql, values, false, true)
     if statement == nil then return nil, trouble end
-    return each_row(statement, cells_of)
+    local out, failure = all_rows(statement)
+    statement:release()
+    if out == nil then return nil, failure end
+    return out
   end
 
   --- Every row a query yields as `project` makes it: the list of what
@@ -928,16 +928,13 @@ local class Handle
     if statement == nil then return nil, trouble end
     local out: mut {T} = {}
     while true do
-      local state = stepped(statement)
-      if state is raw_sqlite.ExecResult then
+      local row, failure = step_row(statement)
+      if row == nil then
         statement:release()
-        return nil, failed(state)
-      end
-      if state == "done" then
-        statement:release()
+        if failure ~= nil then return nil, failure end
         return out
       end
-      local called, made = pcall(project, cells_of(statement))
+      local called, made = pcall(project, row)
       if not called then
         statement:release()
         error(made, 0)
@@ -1314,7 +1311,9 @@ local class Handle
   --- Stops each later call that runs past `limit_ns` from its start,
   --- checked every 1000 of SQLite's steps, and within a long step of a
   --- `csv` table: the call returns a failure
-  --- of kind "timeout" with code [`Sqlite.INTERRUPT`]. While a limit is
+  --- of kind "timeout" with code [`Sqlite.INTERRUPT`]. `rows`, of the
+  --- handle or a [`Statement`], reads all its rows under one limit;
+  --- [`Handle.map`] and a query have one for each row. While a limit is
   --- set, a signal the innermost guard catches stops a call too, of
   --- kind "cancelled". An interrupted write rolls back its transaction;
   --- a read leaves it open. Nil removes the limit, and a signal still
@@ -1594,15 +1593,48 @@ local function same_columns(a: {Column}, b: {Column}): boolean
   return true
 end
 
---- The tables a schema's DDL creates: their names in order, and each
---- one's columns.
+--- The tables a schema's DDL creates: their names in order, and the
+--- statement that made each, by its name in lower case, as SQLite keeps it.
 local record SchemaTables
-  mut names: mut {string}
-  mut columns: mut {string: {Column}}
+  names: {string}
+  made: {string: string}
+  --- Each table's columns, by its name in lower case: nil until a file with another statement asks for them.
+  mut columns?: {string: {Column}}
 end
 
 --- What each schema value's DDL creates, read once per value.
 local declared_tables: mut {Schema: SchemaTables} = setmetatable({}, { __mode = "k" })
+
+--- The user tables of `handle`'s main database, as [`SchemaTables`]. It reads no table's columns, which costs
+--- SQLite many times as much.
+local function tables_made(handle: Handle): (SchemaTables) | (nil, Failure)
+  local rows, why = handle:rows("SELECT name, ifnull(sql, '') FROM main.sqlite_schema " ..
+      "WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")
+  if rows == nil then return nil, why end
+  local names: mut {string} = {}
+  local made: mut {string: string} = {}
+  for _, row in ipairs(rows) do
+    local name = row:text(1)
+    names[#names + 1] = name
+    made[name:lower()] = row:text(2)
+  end
+  return { names = names, made = made }
+end
+
+--- A memory database `schema`'s DDL was run in: raises, naming why, when SQLite refuses it.
+local function run_ddl(schema: Schema): Handle
+  local opened = sqlite.open_result(":memory:", true, nil, nil, true)
+  if opened.code ~= OK then error("sqlite: schema: " .. tostring(failed(opened)), 0) end
+  local handle = handle_of(opened.handle)
+  -- Nothing but this memory database is written: an `ATTACH` fails.
+  local _ = handle:limit("attached", 0)
+  local ran, why = handle:exec(schema.ddl)
+  if not ran then
+    local _, _ = handle:close()
+    error("sqlite: schema: the DDL fails: " .. tostring(why), 0)
+  end
+  return handle
+end
 
 --- What `schema`'s DDL creates, read by running it in a memory
 --- database the first time: raises, naming why, when SQLite refuses it
@@ -1610,19 +1642,8 @@ local declared_tables: mut {Schema: SchemaTables} = setmetatable({}, { __mode = 
 local function declared(schema: Schema): SchemaTables
   local known = declared_tables[schema]
   if known ~= nil then return known end
-  local opened = sqlite.open_result(":memory:", true, nil, nil, true)
-  if opened.code ~= OK then error("sqlite: schema: " .. tostring(failed(opened)), 0) end
-  local handle <close> = handle_of(opened.handle)
-  -- Nothing but this memory database is written: an `ATTACH` fails.
-  local _ = handle:limit("attached", 0)
-  local ran, why = handle:exec(schema.ddl)
-  if not ran then error("sqlite: schema: the DDL fails: " .. tostring(why), 0) end
-  local names, columns = assert(tables_of(handle))
-  local found: SchemaTables = { names = {}, columns = {} }
-  for _, name in ipairs(names) do
-    found.names[#found.names + 1] = name
-    found.columns[name] = assert(columns[name:lower()])
-  end
+  local handle <close> = run_ddl(schema)
+  local found = assert(tables_made(handle))
   if #found.names == 0 then error("sqlite: schema: the DDL creates no table", 0) end
   declared_tables[schema] = found
   return found
@@ -1660,12 +1681,27 @@ local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (
       if not made then return nil, made_why end
     end
   end
+  -- A table made by the same statement has the same columns, so they are read only where one differs.
+  local there, there_why = tables_made(handle)
+  if there == nil then return nil, there_why end
+  local same = true
+  for _, name in ipairs(wanted.names) do
+    if there.made[name:lower()] ~= wanted.made[name:lower()] then same = false end
+  end
+  if same then return true end
   local listed, held = tables_of(handle, wanted.names)
   if listed == nil then return nil, held end
+  local columns = wanted.columns
+  if columns == nil then
+    local model <close> = run_ddl(schema)
+    local _, read = assert(tables_of(model))
+    columns = read
+    wanted.columns = read
+  end
   local differences: mut {string} = {}
   for _, name in ipairs(wanted.names) do
     local has = held[name:lower()] or {}
-    local want = assert(wanted.columns[name])
+    local want = assert(columns[name:lower()])
     if #has == 0 then
       differences[#differences + 1] = ("no table %s %s"):format(name, column_list(want))
     elseif not same_columns(has, want) then
@@ -2111,7 +2147,7 @@ end
 --- state: to bring an old file to it, open the file without the schema
 --- and [`Handle.migrate`] it.
 ---
---- The first open or [`Sqlite.hold`] of a schema runs its DDL once in
+--- The first open or [`Sqlite.hold`] of a schema runs its DDL in
 --- a memory database, to read the tables, and raises when SQLite
 --- refuses it or it creates no table, as [`Sqlite.schema`] does at once.
 --- So the DDL creates and does nothing else: an `ATTACH` in it fails

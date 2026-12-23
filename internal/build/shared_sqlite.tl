@@ -55,6 +55,13 @@ function shared_sqlite.while_locked(attempt: function(): (true) | (nil, Failure)
   end
 end
 
+--- What to say of the statement that was to do `what` and failed for `why`: SQLite's extended code too, which tells
+--- apart what the words of `disk I/O error` do not (a read, a write, a sync, a temporary file that could not be made).
+function shared_sqlite.unsettled(what: string, why: Failure): string
+  local code = why.extended_code or why.code
+  return what .. ": " .. why.message .. (if code ~= nil then " (SQLite " .. tostring(code) .. ")" else "" end)
+end
+
 --- Puts `db` in write-ahead mode, so a run's reads never wait on
 --- another's write. The switch is one statement that reads the file's
 --- header, then writes it. When another connection holds the write lock
@@ -68,7 +75,11 @@ end
 local function to_wal(db: Sqlite.Handle, wait_ns: integer): boolean, string
   return shared_sqlite.while_locked(function(): (true) | (nil, Failure)
     local rows, why = db:rows("PRAGMA journal_mode = WAL")
-    if rows == nil then return nil, why end
+    if rows == nil then
+      -- With SQLite's code still, which says whether to try again.
+      return nil, Failure.coded(shared_sqlite.unsettled("switch to write-ahead mode", why), why.code or Sqlite.ERROR,
+        why.extended_code, why.kind)
+    end
     local mode = if rows[1] ~= nil then rows[1]:text(1) else "" end
     if mode ~= "wal" then return nil, Failure.new("journal mode is " .. mode .. ", not wal") end
     return true
@@ -86,7 +97,7 @@ function shared_sqlite.open(path: string, prepare: function(Sqlite.Handle): (boo
                             wait_ns?: integer): Sqlite.Handle?, string
   wait_ns = wait_ns or busy_ns
   local opened, trouble = Sqlite.open(path, { writable = true })
-  if opened == nil then return nil, tostring(trouble) end
+  if opened == nil then return nil, path .. ": " .. shared_sqlite.unsettled("open", trouble) end
   local db: Sqlite.Handle = opened
   local function fail(why: string): Sqlite.Handle?, string
     local _, _ = db:close()
@@ -96,7 +107,7 @@ function shared_sqlite.open(path: string, prepare: function(Sqlite.Handle): (boo
   local journal, journal_trouble = to_wal(db, wait_ns)
   if not journal then return fail(journal_trouble) end
   local timed, time_trouble = db:exec("PRAGMA busy_timeout = " .. tostring(-(-wait_ns // MS)))
-  if not timed then return fail(tostring(time_trouble)) end
+  if not timed then return fail(shared_sqlite.unsettled("set the busy timeout", time_trouble)) end
   local prepared, prepare_trouble = prepare(db)
   if not prepared then return fail(prepare_trouble) end
   return db, ""
