@@ -1084,7 +1084,8 @@ checker takes to run without one.
 Those properties run it with the hook the tool's worker defines
 ([`internal.build.test_worker`]'s `install_checks`). That hook is `__fact`.
 [`lang.fact_wraps`] gives a read a call of it, which passes the place,
-the kinds, the enum strings, the classes and the tag. A narrowing is
+the kinds, the enum strings, the classes and the tag, or, for records
+no tag tells apart, the field each alone requires. A narrowing is
 checked once ([`FactWraps.once`]): the reads of the same narrowing of the
 same place that follow a checked one, in a region it dominates, with no
 call, write or loop between, carry no call.
