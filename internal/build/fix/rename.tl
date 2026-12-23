@@ -615,11 +615,16 @@ local function block_lines(root: string, old: string, owners: {string}): ({strin
 end
 
 --- What a link to the member `entry`, whose own name is `last`, may write, in a file that binds its module to each of
---- `bound`: with the module, through the record, or through one of those names.
-local function link_names(entry: Doc.Entry, last: string, bound: {string: boolean}): mut {string: boolean}
+--- `bound`: with the module, through the record, or through one of those names. A form of `shared` names a member of
+--- another type too, so it is none of them without the module or such a name.
+local function link_names(entry: Doc.Entry, last: string, bound: {string: boolean},
+                          shared: {string: boolean}): mut {string: boolean}
   local names: mut {string: boolean} = {
-    [dotted(entry.module .. "." .. entry.symbol)] = true, [dotted(entry.symbol)] = true,
-    [dotted(entry.source_symbol)] = true, [dotted(entry.module .. "." .. entry.source_symbol)] = true }
+    [dotted(entry.module .. "." .. entry.symbol)] = true,
+    [dotted(entry.module .. "." .. entry.source_symbol)] = true }
+  for _, bare in ipairs({ entry.symbol, entry.source_symbol }) do
+    if shared[bare] ~= true then names[dotted(bare)] = true end
+  end
   local rest = entry.symbol:sub(1, #entry.symbol - #last)
   for alias in pairs(bound) do
     names[dotted(alias .. "." .. rest .. last)] = true
@@ -630,50 +635,48 @@ end
 --- The member of a type below the renamed one's interface.
 local record Below
   member: Doc.Entry
-  --- Whether no other member of the tree is written as this one is without its module.
-  alone: boolean
-end
-
---- Whether each member that `written` (`Dot.name`) names, its module aside, is `member`.
-local function written_alone(view: Doc.View, written: string, member: Doc.Entry): (boolean) | (nil, string)
-  local found, trouble = Doc.exact(view, written)
-  if found == nil then return nil, tostring(trouble) end
-  for _, other in ipairs(found) do
-    if other.module ~= member.module or other.symbol ~= member.symbol then return false end
-  end
-  return true
+  --- The forms of it, its module aside, that a member the rename leaves is written as too.
+  shared: {string: boolean}
 end
 
 --- Adds to `places` the links to the member `last` of each type below `record`, one it declares or has from the
 --- interface, and returns those members.
 local function links_below(view: Doc.View, built: Pipeline.Built, entry: Doc.Entry, record: string, last: string,
                            places: function(file: string): Places): (mut {Below}) | (nil, string)
-  local out: mut {Below} = {}
+  local members: mut {Doc.Entry} = {}
+  -- Each member the rename covers, as `module` and symbol.
+  local renamed: mut {string: boolean} = { [identity(entry.module, entry.symbol)] = true }
   local types = covered(built.build, module_of(built, entry.file), record)
   for decl in pairs(types.decls) do
     local written = decl.name .. "." .. last
     local found, trouble = Doc.exact(view, decl.module .. "." .. written)
     if found == nil then return nil, tostring(trouble) end
     for _, one in ipairs(found) do
-      if one.module ~= decl.module or dotted(one.source_symbol) ~= written or
-          (one.module == entry.module and one.symbol == entry.symbol) then
-        continue
+      local key = identity(one.module, one.symbol)
+      if one.module == decl.module and dotted(one.source_symbol) == written and renamed[key] ~= true then
+        renamed[key] = true
+        members[#members + 1] = one
       end
-      local uses, uses_trouble = Doc.uses(view, one.module .. "." .. one.symbol)
-      if uses == nil then return nil, tostring(uses_trouble) end
-      for _, use in ipairs(uses) do
-        if use.link and use.module == one.module and use.symbol == one.symbol then
-          places(use.from_file).links[use.line] = true
-        end
-      end
-      local alone = true
-      for _, form in ipairs({ one.symbol, one.source_symbol }) do
-        local only, alone_trouble = written_alone(view, form, one)
-        if only == nil then return nil, alone_trouble end
-        alone = alone and only
-      end
-      out[#out + 1] = { member = one, alone = alone }
     end
+  end
+  local out: mut {Below} = {}
+  for _, one in ipairs(members) do
+    local uses, uses_trouble = Doc.uses(view, one.module .. "." .. one.symbol)
+    if uses == nil then return nil, tostring(uses_trouble) end
+    for _, use in ipairs(uses) do
+      if use.link and use.module == one.module and use.symbol == one.symbol then
+        places(use.from_file).links[use.line] = true
+      end
+    end
+    local shared: mut {string: boolean} = {}
+    for _, form in ipairs({ one.symbol, one.source_symbol }) do
+      local others, others_trouble = Doc.exact(view, form)
+      if others == nil then return nil, tostring(others_trouble) end
+      for _, other in ipairs(others) do
+        if renamed[identity(other.module, other.symbol)] ~= true then shared[form] = true end
+      end
+    end
+    out[#out + 1] = { member = one, shared = shared }
   end
   return out
 end
@@ -804,16 +807,12 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       linked[#linked + 1] = y
     end
     table.sort(linked)
-    local names = link_names(entry, last, owners)
+    local names = link_names(entry, last, owners, {})
     for _, one in ipairs(below) do
       local member = one.member
-      local mine = link_names(member, last, aliases(source, member.module))
-      -- Two types may share a name: there, a link with no module names this one only in its own file.
-      if not one.alone and file ~= member.file then
-        mine[dotted(member.symbol)] = nil
-        mine[dotted(member.source_symbol)] = nil
-      end
-      for name in pairs(mine) do
+      -- In its own file a shared form names this member.
+      local shared: {string: boolean} = if file == member.file then {} else one.shared end
+      for name in pairs(link_names(member, last, aliases(source, member.module), shared)) do
         names[name] = true
       end
     end

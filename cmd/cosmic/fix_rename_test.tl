@@ -269,7 +269,7 @@ local function test_a_rename_tells_types_of_one_name_apart(tmp: string)
     "--- B.\nlocal record B\n  --- No shape.\n  record Dot\n    kind: \"other\"\n    name: string\n  end\nend\n\n" ..
       "return B\n"))
   assert(Fs.write(project .. "/c.tl",
-    "--- [`a.Dot.name`] and its own [`Dot.name`].\nlocal A = require(\"a\")\nlocal B = require(\"b\")\n\n" ..
+    "--- [`a.Dot.name`] and its own [`Dot.name`].\n--- Through the record: [`A.Dot.name`].\nlocal A = require(\"a\")\nlocal B = require(\"b\")\n\n" ..
       "--- A dot.\nlocal record Dot\n  name: string\nend\n\n--- Reads either.\n" ..
       "local function read(d: A.Line | B.Dot, own: Dot): string\n  return d.name .. own.name\nend\n\nreturn read\n"))
   local result = cosmic(project, { "fix", "--rename", "a.A.Named.name=label" })
@@ -279,6 +279,7 @@ local function test_a_rename_tells_types_of_one_name_apart(tmp: string)
   assert(c:find("return d.name .. own.name", 1, true), c .. said)
   assert(c:find("its own [`Dot.name`]", 1, true), c .. said)
   assert(c:find("--- [`a.Dot.label`]", 1, true), c .. said)
+  assert(c:find("record: [`A.Dot.label`]", 1, true), c .. said)
   -- A.Line has label now, and B.Dot does not: the build names the read for a hand.
   assert(result.code ~= 0 and said:find("c.tl:", 1, true) ~= nil, said)
 end
