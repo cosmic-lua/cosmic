@@ -783,6 +783,9 @@ end
 local MS <const> = Clock.ms(1)
 local POLL_NS <const> = Clock.ms(20)
 local PASS_ON_NS <const> = Clock.ms(250)
+--- When a build first says what it is at, and how long after that it says so again.
+local FIRST_NOTE_NS <const> = Clock.seconds(30)
+local NOTE_NS <const> = Clock.minutes(1)
 
 --- What [`Zig.run`] shares with the function that watches its child.
 local record Signals
@@ -813,6 +816,50 @@ local function parents(): {integer:integer}?
   for own, above in (listed.stdout or ""):gmatch("(%d+)[ \t]+(%d+)") do
     local pid, parent = math.tointeger(tonumber(own)), math.tointeger(tonumber(above))
     if pid ~= nil and parent ~= nil then found[pid] = parent end
+  end
+  return found
+end
+
+--- What the command lines `commands`, a build's processes, are at, most telling first, for a person who waits: nil for
+--- none it knows. zig shows its steps on a terminal alone, and names none that is not finished.
+function Zig.doing(commands: {string}): string?
+  local at: mut {string} = {}
+  local function add(what: string, pattern: string)
+    for _, command in ipairs(commands) do
+      if (command .. " "):find(pattern) ~= nil then
+        at[#at + 1] = what
+        return
+      end
+    end
+  end
+  add("linking the vendored libraries (a minute or two)", "zig ld%.lld ")
+  add("compiling the tree's Teal (a minute or two)", "cosmic%-core .*%-%-boot ")
+  add("analyzing C", "zig clang .*%-%-?analyze ")
+  add("compiling C", "zig clang .*%-emit%-")
+  if #at == 0 then return nil end
+  return table.concat(at, ", ")
+end
+
+--- The command line of each process descended from `pid`, its words joined by spaces.
+function Zig.descended(pid: integer): {string}
+  local above = parents() or {}
+  local found: mut {string} = {}
+  for each in pairs(above) do
+    -- The steps up to `pid` are bounded: a pid used again while the list was read could make a circle of parents.
+    local at: integer? = each
+    for _ = 1, 32 do
+      at = if at ~= nil then above[at] else nil end
+      if at == pid then
+        local text, _ = Fs.read("/proc/" .. tostring(each) .. "/cmdline")
+        if text == nil then
+          local listed, _ = Child.run({ "/bin/ps", "-o", "command=", "-p", tostring(each) }, { stdout = "capture",
+            stderr = "null", timeout_ns = Clock.seconds(5) })
+          text = if listed ~= nil then listed.stdout else nil end
+        end
+        found[#found + 1] = ((text or ""):gsub("[%z\n]", " "))
+        break
+      end
+    end
   end
   return found
 end
@@ -884,7 +931,10 @@ end
 --- too, and one it caught cleanly within the quarter second looks here
 --- just like a SIGINT sent to this process alone. A terminal never sends
 --- SIGTERM.
-function Zig.run(argv: {string}, env?: {string:string}): integer
+---
+--- With `noted`, a run that goes on says what it is at ([`Zig.doing`]) after half a minute and each minute from then:
+--- the link of the vendored libraries alone is over a minute in which zig says nothing.
+function Zig.run(argv: {string}, env?: {string:string}, noted?: boolean): integer
   local opened, guard_trouble = Signal.guard()
   if opened == nil then
     log:complain("signal guard: " .. tostring(guard_trouble))
@@ -900,6 +950,8 @@ function Zig.run(argv: {string}, env?: {string:string}): integer
       return nil, tostring(trouble)
     end
     local pass_on_at = 0
+    local started = Clock.monotonic_ns()
+    local note_at = started + FIRST_NOTE_NS
     while true do
       local state, wait_trouble = h:try_wait()
       if state == nil then
@@ -922,6 +974,12 @@ function Zig.run(argv: {string}, env?: {string:string}): integer
       if signals.pending ~= 0 and now >= pass_on_at then
         Zig.signal_tree(h.pid, signals.pending)
         signals.pending = 0
+      end
+      if noted == true and now >= note_at then
+        note_at = now + NOTE_NS
+        local what = Zig.doing(Zig.descended(h.pid))
+        log:complain("still building after " .. tostring((now - started) // Clock.seconds(1)) .. " s" ..
+            (if what ~= nil then ": " .. what else "" end))
       end
       local _, _ = sys.nanosleep(POLL_NS)
     end
@@ -1485,7 +1543,8 @@ function Zig.enter(argv: {string}, script: string): integer
             given, Proc.cpu_count(), options)) do
           build_argv[#build_argv + 1] = a
         end
-        return Zig.run(build_argv, zig_env)
+        -- On a terminal zig shows its steps itself.
+        return Zig.run(build_argv, zig_env, not Proc.is_tty(2))
       end)
       -- Nor is a refusal of a tree that has moved since one of the tree as it stands.
       if built.moved and Zig.boots(given) then local _, _ = Fs.remove(output .. refused_name) end
