@@ -623,7 +623,8 @@
         },
         # A train's, for main's push to save under the names given here, which
         # end in the commit: main's own suites, which add next to nothing to
-        # them, do not save them again (below). Only a green train's are taken
+        # them, do not save them again (below). A scheduled run of the commit
+        # does: a test that fails there takes its verdict out. Only a green train's are taken
         # (ci/carry.tl), and one that cannot be uploaded costs main's push
         # time, never the train.
         {
@@ -655,7 +656,7 @@
         # match no other run.
         {
           name: "save test verdicts",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event.schedule == '41 3 * * 0' && env.COSMIC_CI_DECLARED_KEYS == '1') && !endsWith(steps.verdicts.outputs.matched-key, github.sha) && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event.schedule == '41 3 * * 0' && env.COSMIC_CI_DECLARED_KEYS == '1') && !(github.event_name == 'push' && endsWith(steps.verdicts.outputs.matched-key, github.sha)) && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
@@ -666,7 +667,7 @@
         # stopped short would leave the next only what it reached.
         {
           name: "save compiles and parses",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && !endsWith(steps.compiles-restore.outputs.cache-matched-key, github.sha) && steps.compiles-restore.outputs.cache-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && !(github.event_name == 'push' && endsWith(steps.compiles-restore.outputs.cache-matched-key, github.sha)) && steps.compiles-restore.outputs.cache-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/build-cache",

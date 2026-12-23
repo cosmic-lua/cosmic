@@ -484,8 +484,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   failed one does keep them waiting, as main may be at fault, and so does a train made by hand on the failed one while that may still pass.
 - **a push to main** runs what fills the caches: a pull request's `linux-x86_64` and `check`
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
-  saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
-  the tree checks. Each suite job also assembles, so a train's `product`
+  saves its leg's zig outputs, and its verdicts and compiles where `carry` saved
+  none of the train's, and `check` the memo of the tree checks. Each suite job also assembles, so a train's `product`
   and checked jobs and the daily run find their cores built. What it runs that
   the train did not is those two legs' assemble. It publishes nothing.
 - **the daily scheduled run** and **a manual run** of main (or one with

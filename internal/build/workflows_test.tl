@@ -2543,21 +2543,24 @@ local function test_mains_push_takes_what_its_train_left()
   local laid = step_named(carry.steps, "lay the train's caches out where the legs restore them")
   assert(String.starts_with(laid.run or "", 'mv "$RUNNER_TEMP/carry/verdicts" "$RUNNER_TEMP/carry/build-cache" "$RUNNER_TEMP/" && '),
     "carry lays out more than the caches")
+  local _, laid_at = step_named(carry.steps, "lay the train's caches out where the legs restore them")
+  assert(step_with_id(carry.steps, "keys").run ==
+      'cosmic-ci carry-keys "${{ matrix.leg }}" "${{ github.sha }}" "$RUNNER_TEMP/carry/carry-keys"', "carry reads other names")
   local restored = param(step_with_id(local_action(LEG_VERDICTS).runs.steps, "verdicts-restore"), "path")
   local compiles = param(step_with_id(platform.steps, "compiles-restore"), "path")
   assert(param(upload, "name") == "carry-${{ matrix.leg }}" and
       param(upload, "path") == "${{ runner.temp }}/carry-keys\n" .. restored .. "\n" .. compiles .. "\n",
     "the train uploads other paths than the legs restore")
   for kind, path in pairs({ verdicts = restored, compiles = compiles }) do
-    local save = step_named(carry.steps, "save the train's " .. kind .. " as main's")
-    assert(param(save, "path") == path and param(save, "key") == "${{ steps.keys.outputs." .. kind .. " }}",
+    local save, saved_at = step_named(carry.steps, "save the train's " .. kind .. " as main's")
+    assert(laid_at < saved_at and param(save, "path") == path and param(save, "key") == "${{ steps.keys.outputs." .. kind .. " }}",
       "carry saves the " .. kind .. " otherwise")
     -- Under the name main's own suite would save it, its save's `key`, and the commit, by which that suite knows it.
     local own = step_named(platform.steps, if kind == "verdicts" then "save test verdicts" else "save compiles and parses" end)
     local named = map_of(step_with_id(platform.steps, "carry").env)
     local matched = if kind == "verdicts" then "steps.verdicts.outputs.matched-key" else "steps.compiles-restore.outputs.cache-matched-key" end
-    assert((own["if"] or ""):find(" && !endsWith(" .. matched .. ", github.sha) && ", 1, true) ~= nil,
-      "main saves the " .. kind .. " its train left again")
+    assert((own["if"] or ""):find(" && !(github.event_name == 'push' && endsWith(" .. matched .. ", github.sha)) && ", 1, true) ~= nil,
+      "main's push saves the " .. kind .. " its train left again, or a scheduled run saves none")
     assert(named[kind:upper()] == param(own, "key") .. "-${{ github.sha }}", "the train names its " .. kind .. " otherwise than main")
   end
   -- The trims run where the upload does: on a train's suites, and on what saves.
