@@ -180,6 +180,11 @@ local record Result
   --- grants) died while the child ran, and the child was ended with SIGKILL
   --- for it, since its connections had no way out left; nil otherwise.
   relay_died?: boolean
+  --- Why the file that is this process's standard output did not take all
+  --- that the child wrote, where [`cosmic.sandbox.held_run`] copied it (a
+  --- full disk); nil otherwise. The child may have exited 0 all the same,
+  --- since its own writes went into a pipe.
+  lost_output?: string
 end
 
 --- Where a child's stdin comes from, beside a descriptor number.
