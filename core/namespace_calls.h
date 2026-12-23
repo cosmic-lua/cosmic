@@ -1,6 +1,6 @@
 /*
- * The raw calls a sandbox's own setup makes -- mount, umount2, unshare,
- * setns, chroot -- as members of [`internal.cosmic.testing`], so a test
+ * The raw calls a sandbox's own setup makes -- mount, umount2,
+ * pivot_root, unshare, setns, chroot -- as members of [`internal.cosmic.testing`], so a test
  * can ask whether a program inside a sandbox is refused them; and a
  * listen and a connect at an abstract unix name, so a test can play a
  * host service there and ask whether such a program reaches it;

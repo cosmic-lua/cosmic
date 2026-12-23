@@ -377,10 +377,18 @@ static const struct grant basics[] = {
  * - mount, chroot, and open_tree, move_mount and mount_setattr, which a
  *   mount of an idmapped tree and a flag change are made with, the
  *   first two with the flags a start gives them alone
- *   (RULE_OPEN_TREE, RULE_MOVE_MOUNT). Not umount2 or pivot_root: the
- *   root this start built, and what it mounted there, stay where they
- *   are in every namespace the program makes. A start of its own puts its
- *   root over the old one (core/sandbox_root.c's `enter_root`).
+ *   (RULE_OPEN_TREE, RULE_MOVE_MOUNT). Not umount2 or pivot_root, for
+ *   any flags: the mounts over parts of a grant are what hold them (a cap,
+ *   a directory on the way to one, a read-only grant beneath a writable
+ *   one: cosmic/child/hold.tl's `root_of` and `with_caps`), and the kernel holds a
+ *   mount point's name only against a process whose own mount namespace
+ *   has the mount. Elsewhere the name is renamed, or removed and the mount
+ *   with it in every namespace. A namespace made here copies the one it is
+ *   made in whole, its copied mounts are locked in place, and no other
+ *   call granted takes one out of it or moves the root beneath a name that
+ *   can be removed. So each has every mount the program was given. A start
+ *   of its own puts its root over the old one (core/sandbox_root.c's
+ *   `enter_root`).
  * - clone into those namespaces, and with CLONE_PARENT, as a start from
  *   a sandbox of its own makes its init: only beside `fork`, which is
  *   what makes a process.

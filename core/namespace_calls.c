@@ -32,6 +32,7 @@
 #include <sys/inotify.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/xattr.h>
 #include <netinet/in.h>
@@ -75,6 +76,20 @@ static int namespace_umount2 (lua_State *L) {
 #else
   (void)target;
   (void)flags;
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
+/* pivot_root(new_root, put_old), which no libc declares. */
+static int namespace_pivot_root (lua_State *L) {
+  const char *new_root = luaL_checkstring(L, 1);
+  const char *put_old = luaL_checkstring(L, 2);
+#if defined(__linux__)
+  if (syscall(SYS_pivot_root, new_root, put_old) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+#else
+  (void)new_root;
+  (void)put_old;
   return cosmic_fail_effect(L, ENOSYS);
 #endif
 }
@@ -325,6 +340,7 @@ static int sysv_remove (lua_State *L) {
 static const luaL_Reg calls[] = {
   {"mount", namespace_mount},
   {"umount2", namespace_umount2},
+  {"pivot_root", namespace_pivot_root},
   {"unshare", namespace_unshare},
   {"setns", namespace_setns},
   {"chroot", namespace_chroot},

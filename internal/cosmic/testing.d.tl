@@ -2,7 +2,7 @@
 --- core has every member, but only the checked core's instruments
 --- instrument: in any other, each raises "only the checked core has
 --- test instruments". The exceptions are the raw calls a sandbox's own
---- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`), the
+--- setup makes (`mount`, `umount2`, [`pivot_root`], `unshare`, `setns`, `chroot`), the
 --- socket calls ([`abstract_listen`], [`abstract_connect`],
 --- [`unbound_socket`], [`path_connect`], [`loopback_reach`]), [`path_attribute`], [`path_watch`],
 --- [`sysv_make`], [`sysv_remove`],
@@ -177,6 +177,10 @@ local record testing
 
   --- umount2(2), with Linux's MNT_* and UMOUNT_* `flags`.
   umount2: function(target: string, flags: integer): (true) | (false, string, integer)
+
+  --- pivot_root(2): `new_root` becomes the root of the mount namespace,
+  --- and the old one is mounted at `put_old`, beneath it.
+  pivot_root: function(new_root: string, put_old: string): (true) | (false, string, integer)
 
   --- unshare(2), with Linux's CLONE_* `flags`.
   unshare: function(flags: integer): (true) | (false, string, integer)
