@@ -18,7 +18,16 @@
 ---
 --- The starter answers that line on the end it received, with `ok\n` once
 --- its connection is made, after which each side's bytes are the other
---- side's, or `no <why>\n`, and the end is closed. `<why>` is one of a
+--- side's, or `no <why>\n`, and the end is closed.
+---
+--- The same channel carries the relay's question about a target no grant
+--- matches ([`Child.Options.ask_connect`]), a line answered `once\n`,
+--- `run\n` or `no <why>\n`, whose end is then closed; the relay makes
+--- the connection itself, held to the same address checks:
+---
+---     ask <host> <port> <timeout_ns>\n
+---
+--- `<why>` is one of a
 --- few fixed texts, never a failure's own words: the relay passes it on to
 --- the sandboxed program, which must not read there what the starter knows
 --- of its own network; the starter is told those in its own process
@@ -40,6 +49,7 @@
 --- connection of the socket [`Route.ask`] returns.
 
 local Clock = require("cosmic.clock")
+local Grant = require("cosmic.relay.grant")
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
@@ -63,6 +73,20 @@ local record Route
   --- chose both, so `host` is any bytes but white space. What it raises is
   --- dropped.
   type Failed = function(host: string, port: integer, failure: Failure)
+
+  --- What a yes to a target no grant matches opens: "once" the one
+  --- connection asked about, "run" every connection to that host and port
+  --- until the relay ends.
+  enum Approval
+    "once"
+    "run"
+  end
+
+  --- Says whether the program may connect to `host` (a name in lower case,
+  --- or a numeric address without brackets) at `port`: nil for no. Runs in a task of the
+  --- starter's run, one for each question, and is cancelled where the relay
+  --- ends, takes the question back or has waited its most. What it raises is a no.
+  type Decide = function(host: string, port: integer): Approval?
 end
 
 --- The most bytes of a request or an answer line.
@@ -71,6 +95,10 @@ local MOST_LINE <const> = 512
 --- The longest the starter waits for a request line, and the longest it
 --- lets a dial last, whatever the relay asked.
 local MOST_WAIT_NS <const> = Clock.seconds(30)
+
+--- The longest a question about a target waits for its answer, which may be
+--- a person's.
+local MOST_ASK_NS <const> = Clock.minutes(5)
 
 --- How many bytes a read takes at most.
 local CHUNK <const> = 65536
@@ -191,31 +219,30 @@ local function one_word(text: string): boolean
   return text ~= "" and not text:find("[%c ]")
 end
 
---- Asks the starter at the far end of `channel` (a descriptor) for a
---- connection to `host` at `port`, as [`Route.Dial`] says. The
---- connection, which carries the target's bytes once the starter has
---- answered, or nil and why. In a task of [`Poll.run`].
---- @param channel integer The relay's end of the channel
---- @param host string The target's host: a name or a numeric address
---- @param port integer The target's port
---- @param timeout_ns integer The longest the whole ask may take
---- @return raw.Socket|nil The relay's end, nonblocking, to make a connection of
---- @return string Why there is none, "" otherwise
-function Route.ask(channel: integer, host: string, port: integer, timeout_ns: integer): raw.Socket?, string
+--- The starter's answer to one line, and the relay's end of the pair it came
+--- on, still open.
+local record Asked
+  conn: Ends
+  answer: string
+end
+
+--- Sends the starter at the far end of `channel` one line, `verb` (which is
+--- empty or ends in a space), `host`, `port` and what is left until
+--- `deadline`, and reads its answer, or nil and why.
+local function asked(channel: integer, verb: string, host: string, port: integer, deadline: integer): Asked?, string
   if not one_word(host) then return nil, "route: the host is no single word" end
   if #host > MOST_LINE - 32 then
     return nil, "route: the host is longer than a request line holds"
   end
-  local deadline = Clock.monotonic_ns() + timeout_ns
   -- The channel is nonblocking: a full one is waited on, within the ask's time.
   local passed, pass_why = Handoff.pass(channel, deadline)
   if passed == nil then return nil, "route: the starter's channel: " .. pass_why end
   local mine, sent = passed.mine, passed.sent
   local conn = ends_of(mine, math.max(1, deadline - Clock.monotonic_ns()))
-  -- The dial gets what is left of the ask's time, less a margin for the
+  -- The starter gets what is left of the ask's time, less a margin for the
   -- answer, so that a slow dial's own failure is what the relay reads.
-  local dial_ns = math.max(1, deadline - Clock.monotonic_ns() - Clock.ms(100))
-  local wrote, write_failure = conn:write(("%s %d %d\n"):format(host, port, dial_ns))
+  local left_ns = math.max(1, deadline - Clock.monotonic_ns() - Clock.ms(100))
+  local wrote, write_failure = conn:write(("%s%s %d %d\n"):format(verb, host, port, left_ns))
   if wrote == nil then
     sent:release()
     local _, _ = conn:close()
@@ -230,12 +257,51 @@ function Route.ask(channel: integer, host: string, port: integer, timeout_ns: in
     local _, _ = conn:close()
     return nil, "route: the starter's answer: " .. answer_why
   end
-  if answer ~= "ok" then
-    local _, _ = conn:close()
-    local said = answer:match("^no (.*)$")
-    return nil, said or ("route: the starter answered " .. answer)
+  return { conn = conn, answer = answer }, ""
+end
+
+--- Why the starter's `answer` is a refusal.
+local function said_no(answer: string): string
+  return answer:match("^no (.*)$") or ("route: the starter answered " .. answer)
+end
+
+--- Asks the starter at the far end of `channel` (a descriptor) for a
+--- connection to `host` at `port`, as [`Route.Dial`] says. The
+--- connection, which carries the target's bytes once the starter has
+--- answered, or nil and why. In a task of [`Poll.run`].
+--- @param channel integer The relay's end of the channel
+--- @param host string The target's host: a name or a numeric address
+--- @param port integer The target's port
+--- @param timeout_ns integer The longest the whole ask may take
+--- @return raw.Socket|nil The relay's end, nonblocking, to make a connection of
+--- @return string Why there is none, "" otherwise
+function Route.ask(channel: integer, host: string, port: integer, timeout_ns: integer): raw.Socket?, string
+  local told, why = asked(channel, "", host, port, Clock.monotonic_ns() + timeout_ns)
+  if told == nil then return nil, why end
+  if told.answer ~= "ok" then
+    local _, _ = told.conn:close()
+    return nil, said_no(told.answer)
   end
-  return mine, ""
+  return told.conn.socket, ""
+end
+
+--- Asks the starter at the far end of `channel` (a descriptor) whether the
+--- program may connect to `host` at `port`, which no grant matches, as
+--- [`Route.Decide`] says. In a task of [`Poll.run`], whose cancel ends the
+--- wait.
+--- @param channel integer The relay's end of the channel
+--- @param host string The target's host: a name or a numeric address
+--- @param port integer The target's port
+--- @param timeout_ns integer|nil The longest to wait for the answer; nil for the most a starter lets one take, five minutes
+--- @return Route.Approval|nil What the yes opens, nil for a no and where no answer came
+--- @return string Why there is none, "" otherwise
+function Route.approval(channel: integer, host: string, port: integer, timeout_ns?: integer): Route.Approval?, string
+  local told, why = asked(channel, "ask ", host, port, Clock.monotonic_ns() + (timeout_ns or MOST_ASK_NS))
+  if told == nil then return nil, why end
+  local _, _ = told.conn:close()
+  local answer = told.answer
+  if answer == "once" or answer == "run" then return answer, "" end
+  return nil, said_no(answer)
 end
 
 --- Carries bytes both ways between `a` and `b` until both directions have
@@ -276,20 +342,68 @@ local record Missed
   failure: Failure
 end
 
+--- What the starter says of `host` at `port` by `decide`, in the words of an
+--- answer line. It is waited for in a task of its own, which is cancelled
+--- once `timeout_ns` is over, `asking` is ended, or the relay closes its end
+--- of `conn`, the question's.
+local function decision(conn: Ends, decide: Route.Decide?, asking: mut {Poll.Task: boolean}, host: string, port: integer,
+                        timeout_ns: integer): string
+  if decide == nil then return "no route: nothing is asked here" end
+  -- The relay's word is not taken for what a person may read: one host and
+  -- port, as a grant of them is written.
+  local target = (if host:find(":", 1, true) then "[" .. host .. "]" else host end) .. ":" .. tostring(port)
+  local parsed, _ = Grant.parse(target)
+  if parsed == nil or parsed.kind == "any" or parsed.text ~= target then
+    return "no route: the target is no host and port"
+  end
+  local said = "no refused"
+  local task = Poll.spawn(function()
+    local ran, approval = pcall(decide, host, port)
+    if not ran then
+      said = "no the question failed"
+    elseif approval ~= nil then
+      said = approval
+    end
+  end)
+  asking[task] = true
+  -- The relay says nothing past its question, so its end is what comes next.
+  -- The serving may have ended, and closed `conn`, before this first runs.
+  local watch = Poll.spawn(function()
+    if not conn.open then return end
+    if Poll.readable(conn.socket:fd()) then task:cancel() end
+  end)
+  local ended, _ = task:join(timeout_ns)
+  watch:cancel()
+  asking[task] = nil
+  if not ended then
+    task:cancel()
+    return "no " .. Poll.TIMEOUT
+  end
+  return said
+end
+
 --- Answers one request, on the end `conn` the relay sent: the target's
---- connection once `ok` is written, or nil once a refusal is (both ends
---- then closed), `missed` told of a dial that failed or raised.
-local function answered(conn: Stream.Duplex, dial: Route.Dial, missed: function(Missed)): Stream.Duplex?
+--- connection once `ok` is written, or nil once a refusal is, or what
+--- `decided` says of a question (both ends then closed), `missed` told of a
+--- dial that failed or raised.
+local function answered(conn: Ends, dial: Route.Dial,
+                        decided: function(Ends, string, integer, integer): string, missed: function(Missed)): Stream.Duplex?
   local line, _ = line_of(conn, Clock.monotonic_ns() + MOST_WAIT_NS)
   if line == nil then
     local _, _ = conn:close()
     return nil
   end
-  local host, port_text, timeout_text = line:match("^(%S+) (%d+) (%d+)$")
+  local question = line:match("^ask (%S+ %d+ %d+)$")
+  local host, port_text, timeout_text = (question or line):match("^(%S+) (%d+) (%d+)$")
   local port = math.tointeger(tonumber(port_text))
   local timeout_ns = math.tointeger(tonumber(timeout_text))
   if host == nil or port == nil or port < 1 or port > 65535 or timeout_ns == nil then
     local _, _ = conn:write("no route: the request is malformed\n")
+    local _, _ = conn:close()
+    return nil
+  end
+  if question ~= nil then
+    local _, _ = conn:write(decided(conn, host, port, math.max(1, math.min(timeout_ns, MOST_ASK_NS))) .. "\n")
     local _, _ = conn:close()
     return nil
   end
@@ -329,13 +443,16 @@ end
 --- byte either way for `idle_ns`. At most 64 requests are answered (read
 --- and dialled) at once; the connections made are not counted. `failed`
 --- holds none of those requests back: while 64 calls of it wait, a further
---- failure is not told, and none is once the channel has ended. In a task
---- of [`Poll.run`].
+--- failure is not told, and none is once the channel has ended. A question
+--- about a target no grant matches counts as a request while `decide` thinks,
+--- which is cancelled when the serving ends. In a task of [`Poll.run`].
 --- @param channel integer The starter's end of the channel
 --- @param dial Route.Dial What makes each connection
 --- @param idle_ns integer|nil How long a connection may pass no byte either way; nil for five minutes
 --- @param failed Route.Failed|nil Told why each dial that made no connection did not
-function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, failed?: Route.Failed)
+--- @param decide Route.Decide|nil Answers the relay's questions; nil to refuse each
+function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, failed?: Route.Failed,
+                     decide?: Route.Decide)
   local busy = 0
   -- Told of each request answered.
   local freed = Poll.notifier()
@@ -343,6 +460,11 @@ function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, fail
   local telling = 0
   local over = false
   local live: mut {Stream.Duplex: boolean} = {}
+  --- The questions waiting on `decide`.
+  local asking: mut {Poll.Task: boolean} = {}
+  local function decided(conn: Ends, host: string, port: integer, timeout_ns: integer): string
+    return decision(conn, decide, asking, host, port, timeout_ns)
+  end
   local function take(socket: raw.Socket)
     local checked, _ = raw.unix_stream(socket:fd())
     if not checked then
@@ -354,7 +476,9 @@ function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, fail
     live[conn] = true
     Poll.spawn(function()
       local lost: Missed? = nil
-      local made, far = pcall(answered, conn, dial, function(missed: Missed) lost = missed end)
+      local made, far = pcall(answered, conn, dial, decided, function(missed: Missed)
+        lost = missed
+      end)
       busy = busy - 1
       freed:notify_all()
       if not made or far == nil then
@@ -404,7 +528,10 @@ function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, fail
     end
   end
   over = true
-  -- The relay is gone: nothing it carried may hold the run.
+  -- The relay is gone: nothing it carried or asked may hold the run.
+  for task in pairs(asking) do
+    task:cancel()
+  end
   for conn in pairs(live) do
     local _, _ = conn:close()
   end
