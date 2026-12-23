@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs the test modules of a root caller's sandbox paths as root, in a run
 # that does not sandbox its workers (`COSMIC_TEST_SANDBOX=0`): a sandboxed
-# worker is never root, so the full suite skips them. A second run sandboxes
+# worker is never root, so the full suite skips them, or runs them as another
+# user alone. A second run sandboxes
 # its workers and tests what holds them. The tool is the one the
 # build step made for the unprivileged runner (ci.yml's COSMIC_ROOT_TOOL);
 # root keeps its caches apart, so it re-owns nothing of the runner's.
@@ -27,6 +28,7 @@ timeout 900 "$tool" test cosmic/child_policy_cosmic_test.tl cosmic/child_policy_
   cosmic/child_policy_root_user_test.tl cosmic/child_policy_isolate_test.tl \
   cosmic/child_policy_grants_test.tl cosmic/child_policy_overflow_link_test.tl \
   cmd/cosmic/sandbox_seal_tool_test.tl cmd/cosmic/sandbox_nest_tool_test.tl \
+  cmd/cosmic/sandbox_test.tl:test_explain_prints_the_layers_and_starts_nothing \
   ci/bootstrap_test.tl:test_a_stamp_another_user_owns_is_not_taken \
   internal/build/entrypoint_test.tl:test_a_kept_answer_another_user_owns_is_not_taken \
   internal/build/host_requires_test.tl:test_root_and_proc_follow_the_host || status=$?

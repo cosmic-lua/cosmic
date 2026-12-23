@@ -1057,7 +1057,7 @@ local function test_a_serve_says_how_to_turn_https_certificates_on()
   assert(ok == nil and why.message:find("HTTPS Certificates", 1, true) ~= nil, tostring(why))
   -- A node not up says to bring it up first.
   local loaded, unloaded = Tailnet.new(options(world, "idle", 1)):certs({ dir = "/nowhere", ca_classical = true }):load()
-  assert(not loaded and unloaded:find("node:up()", 1, true) ~= nil, unloaded)
+  assert(not loaded and tostring(unloaded):find("node:up()", 1, true) ~= nil, unloaded)
 end
 
 --- A set-dns control fails may succeed later, so a server's first load is
@@ -1079,7 +1079,7 @@ local function test_a_set_dns_that_fails_is_tried_again(tmp: string)
     assert(wiki:up(WAIT))
     world.no_dns = true
     local loaded, why = certs:load()
-    assert(not loaded and why:find("set-dns", 1, true) ~= nil, why)
+    assert(not loaded and tostring(why):find("set-dns", 1, true) ~= nil, why)
     assert(certs:tries_again(), "a set-dns that failed was not asked again")
     world.no_dns = false
     assert(certs:load())
@@ -1133,7 +1133,7 @@ local function test_a_certificate_waits_for_control_to_come_back(tmp: string)
     local began = Clock.monotonic_ns()
     local loaded, why = certs:load()
     local waited = Clock.monotonic_ns() - began
-    assert(not loaded and why:find("waiting to reconnect to control", 1, true) ~= nil, why)
+    assert(not loaded and tostring(why):find("waiting to reconnect to control", 1, true) ~= nil, why)
     assert(waited >= Clock.minutes(3) and waited < Clock.minutes(4), tostring(waited))
     world.failed_connects = 1
     assert(certs:load())
@@ -1145,7 +1145,7 @@ local function test_a_certificate_waits_for_control_to_come_back(tmp: string)
       wiki:close()
     end)
     loaded, why = certs:load()
-    assert(not loaded and why:find("the node is closed", 1, true) ~= nil, why)
+    assert(not loaded and tostring(why):find("the node is closed", 1, true) ~= nil, why)
     assert(closer:join())
   end)
 end
@@ -1220,7 +1220,7 @@ local function test_a_load_of_two_names_waits_for_control_once(tmp: string)
     local began = Clock.monotonic_ns()
     local loaded, why = certs:load()
     local waited = Clock.monotonic_ns() - began
-    assert(not loaded and select(2, why:gsub("waiting to reconnect to control", "")) == 2, why)
+    assert(not loaded and select(2, tostring(why):gsub("waiting to reconnect to control", "")) == 2, why)
     assert(waited >= Clock.minutes(3) and waited < Clock.minutes(4), tostring(waited))
     host:close()
   end)
@@ -1239,7 +1239,7 @@ local function test_a_name_not_yet_listed_is_tried_again(tmp: string)
   Poll.run(function()
     assert(wiki:up(WAIT))
     local loaded, why = certs:load()
-    assert(not loaded and why:find("none of the node's names", 1, true) ~= nil, why)
+    assert(not loaded and tostring(why):find("none of the node's names", 1, true) ~= nil, why)
     assert(certs:tries_again(), "a name not yet listed was not asked again")
     wiki:close()
   end)
@@ -2939,7 +2939,7 @@ local function test_a_node_hosting_two_services_gets_a_certificate_for_each(tmp:
   Poll.run(function()
     -- Not up: a later load gets no further.
     local early, early_why = certs:load()
-    assert(not early and early_why:find("not up", 1, true) ~= nil, early_why)
+    assert(not early and tostring(early_why):find("not up", 1, true) ~= nil, early_why)
     assert(not certs:tries_again())
     assert(host:up(WAIT))
     eventually(function(): boolean
@@ -2996,7 +2996,7 @@ local function test_a_node_hosting_two_services_gets_a_certificate_for_each(tmp:
     end, "tv no longer listed")
     local bare = made()
     local none, none_why = bare:load()
-    assert(not none and none_why:find("; tv.", 1, true) ~= nil, none_why)
+    assert(not none and tostring(none_why):find("; tv.", 1, true) ~= nil, none_why)
     assert(bare:tries_again())
     host:close()
   end)

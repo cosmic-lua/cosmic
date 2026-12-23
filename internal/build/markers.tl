@@ -61,8 +61,9 @@ local record Markers
     open: mut {integer: boolean}
   end
 
-  --- The markers of `text`, a file named `name`. A text without a marker's words is not lexed.
-  read: function(text: string, name: string): Read
+  --- The markers of `text`, a file named `name`. A text without a marker's words is not lexed, nor is one given
+  --- with its `tokens` ([`Lexer.lex`]), which must be its own: what is read is kept by the text.
+  read: function(text: string, name: string, tokens?: Lexer.Tokens): Read
 
   --- The findings that `text` marks of each code of each stage, in all: the count the ratchet holds a file to, by `<stage>
   --- <code>`.
@@ -198,9 +199,8 @@ local function in_comment(text: string, alone: boolean): string, {Markers.Segmen
   return prefix, segments
 end
 
---- Lexes `text` and fills `out`: its open lines, and its markers if it has any.
-local function scan(text: string, name: string, out: Markers.Read)
-  local tokens = Lexer.lex(text, name).tokens
+--- Fills `out` from the `tokens` of a text: its open lines, and its markers if it has any.
+local function scan(tokens: Lexer.Tokens, out: Markers.Read)
   for i = 1, Lexer.count(tokens) do
     local y, yend = Lexer.y(tokens, i), Lexer.yend(tokens, i)
     if yend > y then
@@ -243,7 +243,7 @@ end
 local lately: mut {string: Markers.Read} = {}
 local lately_count = 0
 
-function Markers.read(text: string, name: string): Markers.Read
+function Markers.read(text: string, name: string, tokens?: Lexer.Tokens): Markers.Read
   local out: Markers.Read = { marks = {}, open = {} }
   if not Markers.mentions(text) then
     return out
@@ -252,7 +252,7 @@ function Markers.read(text: string, name: string): Markers.Read
   if again ~= nil then
     return again
   end
-  scan(text, name, out)
+  scan(tokens or Lexer.lex(text, name).tokens, out)
   -- Bounded, so that a long run over many trees does not keep every text it saw.
   if lately_count >= 4096 then
     lately = {}

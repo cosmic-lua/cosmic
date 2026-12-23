@@ -3,7 +3,8 @@
 --- with the 101 that [`cosmic.http.server`] (and so [`cosmic.web`]) hands
 --- the connection over with; [`WebSocket.connect`] dials a `ws://` or
 --- `wss://` URL, and [`WebSocket.client`] does the client's handshake
---- over a connection already open (a tailnet node's). Either end then
+--- over a connection already open (a tailnet node's). [`WebSocket.over`]
+--- takes a stream whose handshake is done. Either end then
 --- holds a [`Socket`] that sends and receives whole messages, text or
 --- binary, and answers pings and the close handshake itself.
 ---
@@ -40,6 +41,7 @@ local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
+local type Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Clock = require("cosmic.clock")
 local type Server = require("cosmic.http.server")
@@ -83,6 +85,9 @@ local CLOSE <const> = 0x8
 local PING <const> = 0x9
 local PONG <const> = 0xA
 
+--- What a length written in more bytes than it needs is refused with (RFC 6455 5.2).
+local LONG_FORM <const> = "a frame's length is not in its shortest form"
+
 --- A [`Socket`]'s failure with close code `code`.
 local function failed(words: string, code: integer): Failure
   return Failure.coded("websocket: " .. words, code)
@@ -96,7 +101,8 @@ local function sendable_code(code: integer): boolean
 end
 
 --- One end of a WebSocket connection, made by [`WebSocket.accept`]'s
---- handler, [`WebSocket.connect`] or [`WebSocket.client`]. One task may
+--- handler, [`WebSocket.connect`], [`WebSocket.client`] or
+--- [`WebSocket.over`]. One task may
 --- receive while others send: sends wait their turn, and each message
 --- goes out whole.
 local class Socket
@@ -104,7 +110,7 @@ local class Socket
   --- for none.
   protocol: string
   --- Internal: the connection.
-  conn: Net.Conn
+  conn: Stream.Duplex
   --- Internal: whether this end is the client, which masks what it sends.
   client: boolean
   --- Internal: bytes read and not yet taken, from `at`.
@@ -331,11 +337,13 @@ local class Socket
       local more, more_why = self:take(2)
       if more == nil then return nil, more_why end
       size = string.unpack(">I2", more)
+      if size < 126 then return nil, failed(LONG_FORM, 1002) end
     elseif size == 127 then
       local more, more_why = self:take(8)
       if more == nil then return nil, more_why end
       size = string.unpack(">i8", more)
       if size < 0 then return nil, failed("a frame's length sets the top bit", 1002) end
+      if size < 0x10000 then return nil, failed(LONG_FORM, 1002) end
     end
     if opcode < CLOSE and size > room then
       return nil, failed("a message is longer than the " .. String.counted(self.max_bytes, "byte") .. " taken", 1009)
@@ -567,6 +575,27 @@ local record DialOptions
   tls?: Tls.Client
 end
 
+--- Which end of a connection a [`Socket`] is: a client masks what it
+--- sends, and a server refuses what comes unmasked.
+local enum End
+  "client"
+  "server"
+end
+
+--- What [`WebSocket.over`] takes, besides [`SocketOptions`]' fields.
+local record OverOptions
+  --- As [`SocketOptions.max_message_bytes`].
+  max_message_bytes?: integer
+  --- As [`SocketOptions.timeout_ns`].
+  timeout_ns?: integer
+  --- The subprotocol the handshake agreed on, for the socket's
+  --- `protocol`; "" when nil.
+  protocol?: string
+  --- What was read past the handshake: the peer's first frames, read
+  --- before any from the stream.
+  buffered?: string
+end
+
 local record WebSocket
   type Kind = Kind
   type Message = Received
@@ -574,6 +603,8 @@ local record WebSocket
   type SocketOptions = SocketOptions
   type AcceptOptions = AcceptOptions
   type DialOptions = DialOptions
+  type End = End
+  type OverOptions = OverOptions
 end
 
 --- Raises, at the caller of the function at `level`, for `max_message_bytes`
@@ -586,7 +617,7 @@ local function check_options(max_message_bytes: integer?, timeout_ns: integer?, 
 end
 
 --- A socket over `conn`, reading `buffered` first.
-local function socket_over(conn: Net.Conn, buffered: string, client: boolean, protocol: string,
+local function socket_over(conn: Stream.Duplex, buffered: string, client: boolean, protocol: string,
                            opts: SocketOptions): Socket
   local timeout_ns = opts.timeout_ns or Clock.seconds(30)
   conn:set_timeout(timeout_ns)
@@ -597,6 +628,22 @@ local function socket_over(conn: Net.Conn, buffered: string, client: boolean, pr
     closed = false, ended = nil,
   }
   return ws
+end
+
+--- A [`Socket`] over `conn`, a stream whose handshake is done: one another
+--- program did, or none, between two programs that agree to speak
+--- WebSocket's frames. `side` is the end this one is. The socket holds
+--- `conn` from here, sets its timeout and closes it. `conn` keeps to the
+--- timeout, and can be read again after a read that failed with kind
+--- "timeout", as a [`Net.Conn`] can: the socket tries again after one.
+---
+---     local ws = WebSocket.over(stream, "client")
+---     assert(ws:send("hello"))
+function WebSocket.over(conn: Stream.Duplex, side: End, opts?: OverOptions): Socket
+  opts = opts or {}
+  check_options(opts.max_message_bytes, opts.timeout_ns, 2)
+  return socket_over(conn, opts.buffered or "", side == "client", opts.protocol or "",
+    { max_message_bytes = opts.max_message_bytes, timeout_ns = opts.timeout_ns })
 end
 
 --- Whether the comma-separated `value` lists `token`, in any case.
@@ -771,7 +818,7 @@ local OWN_HEADERS <const>: {string:boolean} = {
 --- [`Failure`] saying why the server did not agree (the status it
 --- answered with, or the header it got wrong); `conn` is closed then.
 --- A header of `opts.headers` the handshake writes itself raises.
-function WebSocket.client(conn: Net.Conn, host: string, target: string, opts?: DialOptions): (Socket) | (nil, Failure)
+function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opts?: DialOptions): (Socket) | (nil, Failure)
   opts = opts or {}
   check_options(opts.max_message_bytes, opts.timeout_ns, 2)
   local headers: mut {string: string | {string}} = {}
