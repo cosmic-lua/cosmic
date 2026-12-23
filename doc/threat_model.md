@@ -94,13 +94,14 @@ parts of a policy that a running process can take on. `cosmic run` and
   it wrote, through a memfd mapped twice. it gains no path, system call
   or host by that.
 - **`nest` gives up Landlock.** the program's own root alone holds its
-  paths.
+  paths. the start refuses to hand it a socket that can still connect or
+  send to a new address.
 - **abstract socket names are shared.** a program with no network
   namespace may bind a free one before a host service does.
 - **an older kernel holds less.** below Landlock ABI 10 the seccomp
   filter stands in for some rights. a socket handed to the program may
   then go ungoverned, and the start does not fail unless `setup.whole`
-  asks for that.
+  asks for that, or the program has `nest`.
 - **a newer kernel may add rights** that the ruleset does not name, and
   so leaves allowed (the `TODO:` on `grants_handled` in
   [`core/sandbox_rules.c`]).

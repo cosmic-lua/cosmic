@@ -409,9 +409,12 @@ local record Options
   ---     a directory, or a regular file not open for reading and writing:
   ---     /proc/self/fd/N would open what is beneath and above the one, or
   ---     reopen the other for what it was not opened for, which Landlock
-  ---     stopped. Pipes, sockets and devices are handed as ever.
-  ---   - Not held: Landlock's scoping (ABI 6) of abstract unix sockets; the
-  ---     size of a tmpfs the program mounts itself, which counts as its
+  ---     stopped. So is a socket, but for a unix stream or seqpacket one
+  ---     that is connected or listening: it stays in the network it was made
+  ---     in, so the program could connect or send with it to the host's
+  ---     services, an abstract unix name's among them. Pipes and devices
+  ---     are handed as ever.
+  ---   - Not held: the size of a tmpfs the program mounts itself, which counts as its
   ---     memory does, not as `tmp`'s; and a procfs it mounts in a pid
   ---     namespace of its own, which shows what the host's /proc shows a
   ---     user (cpuinfo, meminfo, version, the sysctls it may read; writes

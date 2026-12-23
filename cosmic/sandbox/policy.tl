@@ -200,7 +200,9 @@ local record rules
     --- the host's socket files. The rest of a hold has a stand-in on an
     --- older kernel (the promises filter holds truncation, device ioctls
     --- and signals; a `u` grant is refused), so the default, false, starts
-    --- the program held as well as the kernel can. It is checked at the
+    --- the program held as well as the kernel can. A program with the `nest`
+    --- calls grant, which gives Landlock up, is refused such a socket
+    --- whatever this says ([`Child.start`]). It is checked at the
     --- start: a socket a connected unix socket passes in later is not.
     --- Two policies join to true where either is. Seatbelt holds a socket
     --- by its profile, so macOS checks nothing more.
