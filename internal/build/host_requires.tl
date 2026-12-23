@@ -118,7 +118,6 @@ local host_names = require("internal.build.host_names")
 
 local find_program, status = Proc.find, Fs.status
 local relaunch, getuid, realpath, getenv = Proc.relaunch, sys.getuid, Fs.absolute, sys.getenv
-local NO_ARTIFACT <const> = Proc.NO_ARTIFACT
 local sandbox_platform, may_map_ids = confine.sandbox_platform, confine.may_map_ids
 local own_proc_given, landlock_abi = confine.own_proc_given, confine.landlock_abi
 local unix_socket_available, seccomp_available = confine.unix_socket_available, confine.seccomp_available
@@ -645,7 +644,7 @@ local table_of: {string:Entry} = {
     -- A native start never has a program to start again; what has one and
     -- fails to reopen it gets to the probe, which raises.
     local found, trouble = (host.context.relaunch or relaunch)()
-    return found ~= nil or trouble.message ~= NO_ARTIFACT
+    return found ~= nil or trouble.errno ~= sys.ENOSYS
   end,
     probe = function(_: string, host: host_requires.Host): Found
       local found, trouble = (host.context.relaunch or relaunch)()

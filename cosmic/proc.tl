@@ -138,7 +138,7 @@ end
 local function started(): (Proc.Relaunch) | (nil, Failure)
   local found, _, errno = raw.relaunch(ARTIFACT_FD, CORE_FD)
   if found == nil then
-    if errno == sys.ENOSYS then return nil, Failure.new(Proc.NO_ARTIFACT) end
+    if errno == sys.ENOSYS then return nil, Failure.system(errno, nil, Proc.NO_ARTIFACT) end
     return nil, Failure.system(errno)
   end
   local database = found.database
@@ -181,10 +181,10 @@ end
 --- child's own arguments to `argv`, add `env` to its environment, and
 --- pass `fds` to [`Child.start`]; [`Proc.relaunch_command`] does all of
 --- that. Returns nil and a [`Failure`] when this process cannot start
---- again: [`Proc.NO_ARTIFACT`] for a native start, a
---- core run with no artifact, which a caller may take for the absence it
---- is, and one of kind "system" where its executable or core cannot be
---- reopened, which is a defect.
+--- again: one of errno `ENOSYS`, worded [`Proc.NO_ARTIFACT`], for a native
+--- start, a core run with no artifact, which a caller may take for the
+--- absence it is, and one of another errno where its executable or core
+--- cannot be reopened, which is a defect.
 ---
 --- Under a source run (`cosmic <file.tl>`) the program is cosmic: `argv`
 --- starts cosmic, as a script that drives cosmic's verbs needs, and

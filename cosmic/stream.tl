@@ -95,10 +95,12 @@ local record Stream
     --- ([`sys.POLLIN`] or [`sys.POLLOUT`]) and the time left in
     --- nanoseconds, nil for no limit, and returns true once the
     --- descriptor may be ready (the read or write tries again, and
-    --- waits again if it was not), or nil and a [`Failure`]: one in the
-    --- words [`Poll.TIMEOUT`], [`Poll.CANCELLED`] or [`Poll.INTERRUPTED`] ends the call and
-    --- leaves the stream usable, any other ends the stream for good,
-    --- each returned as it is.
+    --- waits again if it was not), or nil and a [`Failure`]: one of kind
+    --- "timeout" or "cancelled" that no system call gave
+    --- ([`Failure.timeout`], [`Failure.cancelled`],
+    --- [`Failure.of_words`] of a wait's words) ends the call and leaves
+    --- the stream usable, any other ends the stream for good, each
+    --- returned as it is.
     wait?: function(integer, integer, integer?): (true) | (nil, Failure)
   end
 
@@ -486,7 +488,7 @@ end
 --- cancelled task or a caught signal took nothing, so the call may be
 --- made again.
 local function resumable(why: Failure): boolean
-  return why.message == Poll.TIMEOUT or why.message == Poll.CANCELLED or why.message == Poll.INTERRUPTED
+  return why.errno == 0 and (why.kind == "timeout" or why.kind == "cancelled")
 end
 
 -- Closes the descriptor the Reader owns, once.

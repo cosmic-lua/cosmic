@@ -812,7 +812,7 @@ end
 function Test.relaunch(): Proc.Relaunch
   local found, trouble = Proc.relaunch()
   if found ~= nil then return found end
-  if trouble.message ~= Proc.NO_ARTIFACT then
+  if trouble.errno ~= sys.ENOSYS then
     error("test: relaunch: " .. tostring(trouble), 2)
   end
   local reason = "this process has nothing to relaunch: " .. tostring(trouble)

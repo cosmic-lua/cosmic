@@ -244,6 +244,31 @@ local function test_a_reason_is_never_read_for_what_it_says()
   assert(#problems_of(nested, exempting("parsing", { "x.tl:f.g" })) == 0)
 end
 
+--- The words of a [`cosmic.failure`] record are a reason wherever the record came from: a call, a parameter, a field.
+local function test_the_message_of_a_failure_is_never_read_for_what_it_says()
+  local modules = { ["cosmic.log"] = Fixture.LOG,
+    ["cosmic.failure"] = "local class Failure\n  kind: string\n  message: string\nend\nreturn Failure\n" }
+  local bound = "local Failure = require('cosmic.failure')\nlocal record Other\n  message: string\nend\n" ..
+    "local record Kept\n  why?: Failure\nend\n" ..
+    "local function f(why: Failure, maybe: Failure | string, other: Other, kept: Kept)\n"
+  for _, body in ipairs({
+      "use(why.message:find('x'))", "use(why.message == 'x')", "use(why['message']:match('x'))",
+      "local words = why.message\n  use(words:sub(1, 2))", "local given = kept.why\n  if given ~= nil then use(given.message:find('x')) end",
+      "use(kept.why!.message:find('x'))", "if maybe is Failure then use(maybe.message:find('x')) end",
+  }) do
+    local found = problems_of(bound .. "  " .. body .. "\nend\nuse(f)", nil, modules)
+    assert(#found == 1 and found[1]:find("a failure's reason is read for what it says", 1, true) ~= nil,
+      body .. ": " .. table.concat(found, "\n"))
+  end
+  for _, body in ipairs({
+      "use('get: ' .. why.message, why.message == '')", "use(why.kind == 'timeout', why.kind:find('x'))",
+      "use(other.message:find('x'))", "use(kept.why ~= nil and kept.why.message == why.message)",
+  }) do
+    local found = problems_of(bound .. "  " .. body .. "\nend\nuse(f)", nil, modules)
+    assert(#found == 0, body .. ": " .. table.concat(found, "\n"))
+  end
+end
+
 local function test_a_cast_is_flagged_where_no_function_may_cast()
   local cast = "a cast tells the checker what it could not prove"
   breaches("f: " .. cast, { "local function f(v: any): integer return v as integer end\nuse(f)",

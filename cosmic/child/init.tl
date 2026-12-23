@@ -1650,13 +1650,24 @@ local class FeedWriter is Stream.Writer
   --- from the one the handle holds once it has been closed.
   fd: integer
   mut closed: boolean
-  mut into?: Stream.Writer
+  mut into?: Stream.FdWriter
+  --- The failure of a write that went in part: no later write goes after a part of one.
+  mut failed?: Failure
 
   function write(self, data: string): (true) | (nil, Failure)
     if self.closed then return refuse(closed_writer) end
     -- Only a settled child's stdin is closed from under its writer.
     if self.child._feed_fd ~= self.fd then return refuse(EXITED) end
-    return assert(self.into):write(data)
+    local failed = self.failed
+    if failed ~= nil then return nil, failed end
+    local into = assert(self.into)
+    local before = into:written()
+    local ok, why = into:write(data)
+    if not ok then
+      if into:written() > before then self.failed = why end
+      return nil, why
+    end
+    return true
   end
 
   function close(self): (true) | (nil, Failure)
@@ -1676,7 +1687,7 @@ local class FeedWriter is Stream.Writer
 end
 
 local function feed_writer(self: Handle, fd: integer): Stream.Writer
-  local w: FeedWriter = { child = self, fd = fd, closed = false, into = nil }
+  local w: FeedWriter = { child = self, fd = fd, closed = false, into = nil, failed = nil }
   -- A closure, for [`Stream.FdOptions.wait`] is called with no Writer.
   local function room(_fd: integer, _events: integer, _left: integer?): (true) | (nil, Failure)
     local why = interrupted(self)
@@ -1872,7 +1883,8 @@ local class Handle
   --- See `stdout_stream`.
   stderr_stream: Stream.Reader?
   --- A Writer to stdin, when it was "stream": [`Stream.to_fd`] over the
-  --- pipe, so a write goes out whole and a failure is sticky; its `close`
+  --- pipe, so a write goes out whole, and none goes after one that failed
+  --- with a part of it written; its `close`
   --- (or `abort`) closes the child's stdin, so the child reads end of
   --- file. A write fails once the child has closed its stdin, or has
   --- exited and nothing else holds it, and after a wait. A write the

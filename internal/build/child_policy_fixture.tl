@@ -98,8 +98,8 @@ function child_policy_fixture.refused(program: string, policy: Sandbox.Policy, c
     local _, _ = handle:wait()
     return ""
   end
-  -- A refusal of the policy itself is the result; the host's is a skip.
-  if child_policy_fixture.unsandboxable(tostring(why)) and not why.message:find("^child: start: sandbox: ") then
+  -- A refusal of the policy itself, which no system call gave, is the result; the host's is a skip.
+  if why.errno ~= 0 and child_policy_fixture.unsandboxable(tostring(why)) then
     Test.skip(tostring(why))
   end
   return tostring(why)

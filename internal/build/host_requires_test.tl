@@ -458,7 +458,7 @@ local function test_relaunch_follows_proc_relaunch()
     assert(answer.kind == "present" and answer.key == "relaunch", answer.kind .. ": " .. answer.why)
   end
   local function native(): (Proc.Relaunch) | (nil, Failure)
-    return nil, Failure.new(Proc.NO_ARTIFACT)
+    return nil, Failure.system(sys.ENOSYS, nil, Proc.NO_ARTIFACT)
   end
   assert(ask(host_requires.new({ relaunch = native }), "relaunch").kind == "na")
   local function lost(): (Proc.Relaunch) | (nil, Failure)
