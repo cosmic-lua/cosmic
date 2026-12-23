@@ -201,7 +201,7 @@ end
 
 --- A client of `resource` whose `open` follows the authorization URL to its redirect, as a browser would, with
 --- `tamper` changing the redirect first where given; `opened` counts the sign-ins shown. With `disturbed`, requests that
---- are not the redirect come before the first one. That takes 5 s, half of a test's time: one test asks for it.
+--- are not the redirect come before the first one.
 local function client(resource: string, opened: mut {integer}, tamper?: function(string): string,
                       disturbed?: boolean): Client.Session
   return Client.http(resource, { timeout_ns = WAIT, oauth = { client_id = "test-client", timeout_ns = WAIT, wait_ns = WAIT,
@@ -211,7 +211,7 @@ local function client(resource: string, opened: mut {integer}, tamper?: function
         local got = assert(Http.request("GET", url, { timeout_ns = WAIT, follow = false }))
         local location = assert(got.headers["location"], got.body)
         if tamper ~= nil then location = tamper(location) end
-        -- Before the first redirect: a connection that sends nothing (held 5 s), a request at another path, and one with a forged
+        -- Before the first redirect: a connection that sends nothing, a request at another path, and one with a forged
         -- state; the listener responds to each and keeps waiting for the real one.
         if disturbed ~= true or opened[1] ~= 1 then
           local _, _ = Http.request("GET", location, { timeout_ns = WAIT })
@@ -223,8 +223,12 @@ local function client(resource: string, opened: mut {integer}, tamper?: function
         assert(stray.status == 404)
         local forged = assert(Http.request("GET", (location:gsub("state=[^&]*", "state=forged")), { timeout_ns = WAIT }))
         assert(forged.status == 400)
-        local _, _ = idle:close()
+        -- The silent connection held neither back: its 5 s are not up, so the listener has not closed it.
+        idle:set_timeout(0)
+        local _, open_why = idle:read(1)
+        assert(open_why ~= nil and open_why.kind == "timeout", tostring(open_why))
         local _, _ = Http.request("GET", location, { timeout_ns = WAIT })
+        local _, _ = idle:close()
       end)
       return true
     end } })
