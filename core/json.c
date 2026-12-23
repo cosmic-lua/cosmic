@@ -1245,7 +1245,9 @@ static bool push_in_pieces (struct pieces *p, const char **from, int depth) {
   bool held = false;
   lua_Integer count = 0;
   do {
-    at++;
+    /* yyjson reads a text that opens on white space with a reader for
+     * indented text, which is slower on any other. */
+    at = skip_space(at + 1, p->end);
     size_t passed = 0;
     const char *cut = find_cut(at, close + 1, PIECE_ENOUGH, PIECE_MOST, &passed);
     if (cut != NULL) {
