@@ -41,6 +41,9 @@ local record paths
     directory: string
     --- The projection, `cosmic.db`: a pure function of the tree.
     projection: string
+    --- The last good documentation of the modules the projection has no rows of ([`internal.build.left_rows`]),
+    --- `cosmic.db.left`; none where it lacks none.
+    left: string
     --- The working database, `build.db` ([`internal.build.work`]).
     working: string
     --- The projection less the tree's tests and examples, which the
@@ -105,6 +108,7 @@ function paths.under(directory: string): paths.Layout
   return {
     directory = directory,
     projection = directory .. "/cosmic.db",
+    left = directory .. "/cosmic.db.left",
     working = directory .. "/build.db",
     carried = directory .. "/carried.db",
     refused = directory .. "/carried.db.refused",

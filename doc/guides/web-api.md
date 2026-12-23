@@ -14,7 +14,7 @@ routes it uses.
 An API is routes under a prefix, here `Web.mount("/api", ...)` returned by
 `Api.mount`. Its routes are typed routes: `json_body` reads and checks the
 body, and a refusal is an `application/problem+json` with each error's JSON
-Pointer (a JSON body reports its first failure). A JSON body is read up to
+Pointer: one for each value that does not fit, up to 100. A JSON body is read up to
 64 KiB unless the route's `input_options` say more. A handler that wants an
 error calls [`Web.abort`]; a client that asks for JSON (an `Accept` header)
 gets a problem body and a browser gets a page. An empty Lua table encodes as

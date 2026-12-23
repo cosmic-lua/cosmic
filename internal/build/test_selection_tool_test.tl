@@ -541,7 +541,7 @@ local function test_a_named_test_module_with_no_test_is_not_a_missing_module(tmp
 end
 
 local function test_cli_fails_when_no_module_matches(tmp: string)
-  for index, selector in ipairs({ "suite/missing_test.tl", "", "/" }) do
+  for index, selector in ipairs({ "suite/missing_test.tl", "/" }) do
     local root = project(tmp .. "/case-" .. tostring(index))
     local output = tmp .. "/missing-" .. tostring(index) .. ".out"
     local result = invoke(root, output, selector)

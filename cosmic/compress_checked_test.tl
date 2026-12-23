@@ -32,6 +32,32 @@ local function test_a_decoder_that_stops_consuming_fails_the_ratio_check()
   assert(out == nil and tostring(trouble):find("more output than deflate codes", 1, true) ~= nil, tostring(trouble))
 end
 
+--- A deflate call miniz refuses fails the stream, in `update` and in
+--- `finish`: a `finish` that answered with what it had would give out a
+--- stream with no final block.
+local function test_a_deflate_call_that_miniz_refuses_fails_the_stream()
+  local formats: {Compress.Format} = { "raw", "zlib", "gzip" }
+  for _, format in ipairs(formats) do
+    for _, call in ipairs({ "update", "finish" }) do
+      local enc = assert(Compress.encoder(format))
+      assert(enc:update("hello, cosmic!"))
+      testing.fail_at("tdefl_compress")
+      local out, trouble: string?, Failure?
+      if call == "update" then
+        out, trouble = enc:update("more")
+      else
+        out, trouble = enc:finish()
+      end
+      local at = format .. ":" .. call
+      assert(not testing.fail_at(), at .. ": the fault fired")
+      assert(out == nil and tostring(trouble):find("compress: the deflate encoder failed", 1, true) ~= nil,
+        at .. ": " .. tostring(trouble))
+      local again, why = pcall(function() local _, _ = enc:finish() end)
+      assert(not again and tostring(why):find("finished", 1, true) ~= nil, at .. ": " .. tostring(why))
+    end
+  end
+end
+
 local function test_a_raise_inside_update_leaves_the_stream_finished()
   local input = string.rep("the quick brown fox ", 5000)
   local enc = assert(Compress.encoder("gzip"))

@@ -274,7 +274,7 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   for _, text in ipairs(list("--set-env")) do
     local name, value = text:match("^([^=]+)=(.*)$")
     if name == nil or value == nil then
-      return nil, "--set-env takes NAME=VALUE, as LANG=C, not " .. text
+      return nil, "--set-env takes NAME=VALUE, as LANG=C, not " .. bare.shown(text)
     end
     if set_env[name] ~= nil and set_env[name] ~= value then
       return nil, "--set-env " .. name .. " is given two values"
@@ -300,7 +300,7 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
     local user = if uid ~= nil then whole(uid, 1, 4294967294) else nil end
     local group = if gid ~= nil then whole(gid, 1, 4294967294) else nil end
     if user == nil or (gid ~= nil and group == nil) then
-      return nil, "--user takes UID or UID:GID, whole numbers from 1 to 4294967294, not " .. given_user
+      return nil, "--user takes UID or UID:GID, whole numbers from 1 to 4294967294, not " .. bare.shown(given_user)
     end
     setup.user, setup.group = user, group
   end
@@ -336,6 +336,7 @@ local function request_of(argv: {string}): Request?, string
   }
   local databases = parsed.all["--database"] or {}
   if #databases > 1 then return nil, "--database is given more than once" end
+  if databases[1] == "" then return nil, "--database: " .. bare.empty_file end
   request.database = databases[1]
   local listed = parsed.all["--modules"] or {}
   if #listed > 1 then return nil, "--modules is given more than once" end
@@ -346,7 +347,7 @@ local function request_of(argv: {string}): Request?, string
     for name in (listed_modules .. ","):gmatch("([^,]*),") do
       if name == "" then
         return nil, "--modules takes module names separated by commas, as cosmic.json,cosmic.fs, " ..
-          "not " .. listed_modules
+          "not " .. bare.shown(listed_modules)
       end
       if seen[name] ~= true then
         seen[name] = true
@@ -391,6 +392,7 @@ local function request_of(argv: {string}): Request?, string
   if timeout ~= nil then request.timeout_ns = timeout * 1000000000 end
   local cwd = parsed.all["--cwd"] or {}
   if #cwd > 1 then return nil, "--cwd is given more than once" end
+  if cwd[1] == "" then return nil, "--cwd takes a directory, not " .. bare.shown("") end
   request.cwd = cwd[1]
   local nodes = parsed.all["--tailnet-node"] or {}
   if #nodes > 1 then return nil, "--tailnet-node is given more than once" end
@@ -406,6 +408,7 @@ local function request_of(argv: {string}): Request?, string
     request.tailnet_node = node
   end
   if at ~= nil then
+    if argv[at] == "" then return nil, "the program's name is empty" end
     for slot, word in ipairs(argv) do
       if slot >= at then request.argv[#request.argv + 1] = word end
     end
