@@ -415,12 +415,6 @@ local function absolute(path: string, cwd: string?): string?, string
   return real, ""
 end
 
---- Whether this is macOS.
-local function on_macos(): boolean
-  local host, _ = sys.uname()
-  return host ~= nil and host.sysname == "Darwin"
-end
-
 --- The directory a run seals its program in ([`scratch`]), nil where it made none, and a descriptor of it: a policy may
 --- let the program move the directory, or swap one above it for a link, so its path is not where it is after the run.
 local record Scratch
@@ -428,43 +422,45 @@ local record Scratch
   mut fd?: integer
 end
 
---- Removes the empty directory `fd` holds by the name it has now, `through` being its name in /proc. The name is removed
---- from the directory above, itself held by a descriptor, and only where it is still this directory: what a process
---- still running puts on the way there, or in its place, is not followed.
-local function remove_held(fd: integer, through: string)
-  local at, _ = sys.readlink(through)
-  local own, _ = sys.fstat(fd)
-  local above, _ = sys.open(through .. "/..", sys.O_RDONLY)
-  if above == nil then return end
-  if at ~= nil and own ~= nil then
-    local name = Fs.basename(at)
-    local found, _ = sys.fstatat(above, name)
-    if found ~= nil and found.ino == own.ino and found.dev == own.dev then
-      local _, _ = sys.rmdirat(above, name)
-    end
-  end
-  local _, _ = sys.close(above)
-end
+--- The sealed program's file in a run's directory ([`scratch`]), the one thing the run puts there.
+local SEALED <const> = "program.db"
 
---- Removes what `held` names, wherever the program moved it: what the directory holds through the descriptor, which
---- follows no name the program chose, then the empty directory ([`remove_held`]). One moved out of the mount TMPDIR is
---- on has no name here, and stays, empty.
+--- Removes the program's file and then its directory, wherever the program moved them. Each is removed as a name in a
+--- directory held by a descriptor, so no link put on the way is followed; and the directory goes only empty, since what
+--- else is in it the program moved there, and this run, which may be root's, must not remove what the program could not.
+--- A directory moved out of the mount TMPDIR is on has no name here, and stays, empty.
 local function remove_scratch(held: Scratch)
   local dir, fd = held.dir, held.fd
   if dir == nil then return end
-  if fd == nil or on_macos() then
-    -- TODO: remove it wherever it is on macOS too, where a grant may let the program move it; waits on a binding of
-    -- fcntl's F_GETPATH, as no /proc there names what a descriptor holds.
-    local _, _ = Fs.remove_tree(dir)
-  else
-    local through = "/proc/self/fd/" .. tostring(fd)
-    local names, _ = Fs.list(through)
-    for _, name in ipairs(names or {}) do
-      local _, _ = Fs.remove_tree(through .. "/" .. name)
-    end
-    remove_held(fd, through)
+  if fd == nil then
+    local _, _ = sys.rmdir(dir)
+    return
   end
-  if fd ~= nil then local _, _ = sys.close(fd) end
+  local through = "/proc/self/fd/" .. tostring(fd)
+  -- The program may have shut its directory, which this run, where it is no root's, then could not write.
+  local _, _ = sys.fchmod(fd, 448)
+  local _, _ = sys.unlinkat(fd, SEALED)
+  -- TODO: find it where the program moved it on macOS too, which has no /proc to name what a descriptor holds; waits on
+  -- a binding of fcntl's F_GETPATH.
+  local at, _ = sys.readlink(through)
+  if at == nil then
+    local real, _ = sys.realpath(dir)
+    at = real
+  end
+  local own, _ = sys.fstat(fd)
+  if at ~= nil and own ~= nil then
+    -- A real path, so a link met on it was put there since: `open_dir` refuses one.
+    local above, _ = sys.open_dir(Fs.dirname(at))
+    if above ~= nil then
+      local name = Fs.basename(at)
+      local found, _ = sys.fstatat(above, name)
+      if found ~= nil and found.ino == own.ino and found.dev == own.dev then
+        local _, _ = sys.rmdirat(above, name)
+      end
+      local _, _ = sys.close(above)
+    end
+  end
+  local _, _ = sys.close(fd)
 end
 
 --- A directory of this run's own, which `held` keeps to be removed after the
@@ -526,7 +522,7 @@ local function spooled(stdin: bare.Stdin, held: Scratch): Sealing
   if bytes == nil then return { why = "--database -: " .. why, refused = true } end
   local dir, dir_why = scratch(held)
   if dir == nil then return { why = dir_why, refused = false } end
-  local path = dir .. "/program.db"
+  local path = dir .. "/" .. SEALED
   local wrote, write_why = Fs.write(path, bytes)
   if not wrote then return { why = tostring(write_why), refused = false } end
   return { path = path, why = "", refused = false }
@@ -539,7 +535,7 @@ end
 local function sealed(names: {string}, opts: Store.SealOptions, held: Scratch): Sealing
   local dir, dir_why = scratch(held)
   if dir == nil then return { why = dir_why, refused = false } end
-  local path = dir .. "/program.db"
+  local path = dir .. "/" .. SEALED
   local digest: string?
   local why = ""
   local ok, raised = pcall(function()
