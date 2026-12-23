@@ -106,3 +106,17 @@ local function test_write_is_linear()
   end, 6)
   assert(ok, "four times the rows cost more than six times as much: " .. why)
 end
+
+--- A name finds its namespace's prefix without a walk through the elements that hold it.
+local function test_write_is_linear_in_depth()
+  local function nested(depth: integer): {Xml.Event}
+    return assert(Xml.events('<r xmlns="urn:d">' .. ("<a>"):rep(depth) .. ("</a>"):rep(depth) .. "</r>", { namespaces = true }))
+  end
+  local small, large = nested(2000), nested(8000)
+  local ok, why = Speed.within(function()
+    assert(Xml.write(small))
+  end, function()
+    assert(Xml.write(large))
+  end, WHOLE_LIMIT)
+  assert(ok, "four times the depth cost more than " .. tostring(WHOLE_LIMIT) .. " times the time: " .. why)
+end
