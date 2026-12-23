@@ -24,8 +24,8 @@
 --- processor even where it runs no kernel.
 ---
 --- Entering a vendored library's dispatched code is not enforced
---- (AWS-LC's AES, SHA and carry-less multiply instructions, xz's
---- carry-less CRCs):
+--- (AWS-LC's AES, SHA and carry-less multiply instructions, Wuffs'
+--- carry-less CRC-32):
 --- those paths compute the same output as the portable ones, so a test that
 --- hashes or compresses incidentally does not depend on the processor,
 --- and enforcing them put half the suite under a processor key. A module
@@ -135,17 +135,6 @@ local sites: {string:dispatch_sites.Site} = {
   ["vendor/aws-lc/include/openssl/arm_arch.h"] = { lines = "51435500f249d9f9", reads = {} },
   ["vendor/aws-lc/include/openssl/crypto.h"] = { lines = "e9a2b97bc74907be", reads = {} },
   ["vendor/aws-lc/ssl/crypto_policy.cc"] = { lines = "9ddc95052144f31c", reads = {} },
-  -- xz's CRC32 and CRC64 by carry-less multiply: cpuid leaf 1, ECX
-  -- bits 1, 9 and 19.
-  ["vendor/xz/src/liblzma/check/crc_x86_clmul.h"] = { lines = "3df82a3bd7e3826c",
-    reads = { x86_64 = { "pclmulqdq", "ssse3", "sse4_1" } } },
-  -- xz's CRC32: HWCAP_CRC32.
-  ["vendor/xz/src/liblzma/check/crc32_arm64.h"] = { lines = "82240c4bfa8815ab",
-    reads = { aarch64 = { "crc32" } } },
-  -- Whether xz compiles crc32_arm64.h's check in, and the configuration
-  -- that says it may: neither reads a feature.
-  ["vendor/xz/src/liblzma/check/crc_common.h"] = { lines = "02b9a4dfc40599e0", reads = {} },
-  ["core/xz_config/config.h"] = { lines = "6696e76730b82c2d", reads = {} },
   -- zstd's cpuid, and the one that calls it for BMI1 and BMI2: every
   -- choice made by what it returns is under `#if DYNAMIC_BMI2`, which
   -- vendor_libs.zig sets to 0, so it chooses no code.
@@ -175,7 +164,7 @@ local sites: {string:dispatch_sites.Site} = {
   -- test starts asks the processor for its key, so any module that runs
   -- the tool hits the function, and holding them would put all of those
   -- under a processor key.
-  ["core/syscalls.c"] = { lines = "57d2de372eb72c24", reads = {} },
+  ["core/syscalls.c"] = { lines = "094ef6ce08069aa2", reads = {} },
   ["core/syscalls.h"] = { lines = "bf998e448530b50b", reads = {} },
   ["core/cpu_features_test.tl"] = { lines = "17a552f0f9cb7cb8", reads = {} },
   -- The int8 dot product of [`Vector.corpus`]: VNNI in its AVX-512 (256-bit
@@ -191,6 +180,14 @@ local sites: {string:dispatch_sites.Site} = {
   ["core/socket.c"] = { lines = "498e232ee4b8742e", reads = {} },
   -- The processor count on Apple (sysctlbyname("hw.ncpu")): no feature.
   ["vendor/sqlite/sqlite3.c"] = { lines = "7b27815aae63deac", reads = {} },
+  -- Wuffs' detectors, by which its checksums and its image decoders take
+  -- their vector code. Each asks for PCLMULQDQ, POPCNT and SSE4.2, and one
+  -- for AVX2 too, by cpuid. All but PCLMULQDQ the core's own target
+  -- promises (x86-64-v3), as it does BMI2, which clang then answers
+  -- without asking; POPCNT and SSE4.2 are therefore not keyed. On Arm it
+  -- takes NEON and CRC32 by the target alone.
+  ["patch/wuffs/02-processor-asked-once.txt"] = { lines = "8ec6e9e2cc621c61", reads = { x86_64 = { "avx2", "pclmulqdq" } } },
+  ["vendor/wuffs/release/c/wuffs-v0.4.c"] = { lines = "1c9e0ad3f440e711", reads = { x86_64 = { "avx2", "pclmulqdq" } } },
   ["vendor/simdutf/simdutf.h"] = { lines = "5b13bdd26894de2a",
     reads = { x86_64 = { "avx2", "avx512_vbmi2", "avx512_vpopcntdq", "avx512bw", "avx512cd",
       "avx512vl", "bmi1", "bmi2" } } },

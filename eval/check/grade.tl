@@ -994,7 +994,7 @@ local function pack(g: Grade)
   expect(g, want_list, { "list", "data.bin" })
   refuses(g, { "create", "out.rar", "src" })
   -- An archive cosmic itself can write, and a name the task leaves out.
-  refuses(g, { "create", "out.tar.xz", "src" })
+  refuses(g, { "create", "out.tar.zst", "src" })
   refuses(g, { "list", "src/a.txt" })
   refuses(g, { "list", "missing.tar" })
 

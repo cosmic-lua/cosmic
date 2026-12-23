@@ -218,7 +218,6 @@ const cares_sources = [_][]const u8{
 /// compiles when it changes.
 pub const ConfigHeaders = struct {
     ares: std.Build.LazyPath,
-    xz: std.Build.LazyPath,
     expat: std.Build.LazyPath,
     darwin_compat: std.Build.LazyPath,
     /// The checked core's libc headers on Linux (see [`harden`]).
@@ -228,7 +227,6 @@ pub const ConfigHeaders = struct {
 fn configHeaders(b: *std.Build) ConfigHeaders {
     return .{
         .ares = configFile(b, "core/ares_config.h"),
-        .xz = configFile(b, "core/xz_config/config.h"),
         .expat = configFile(b, "core/expat_config.h"),
         .darwin_compat = darwinCompat(b).path(b, "darwin-compat"),
         .checked_libc = checkedLibc(b).path(b, "checked-libc"),
@@ -275,8 +273,7 @@ pub const Sources = struct {
     sqlite_ext: std.Build.LazyPath,
     miniz: std.Build.LazyPath,
     nanopb: std.Build.LazyPath,
-    bzip2: std.Build.LazyPath,
-    xz: std.Build.LazyPath,
+    wuffs: std.Build.LazyPath,
     zstd: std.Build.LazyPath,
     cares: std.Build.LazyPath,
     yyjson: std.Build.LazyPath,
@@ -303,8 +300,7 @@ pub fn sourcesOf(b: *std.Build, trees: []const u8) Sources {
         .sqlite_ext = patched(b, trees, "sqlite-ext"),
         .miniz = patched(b, trees, "miniz"),
         .nanopb = patched(b, trees, "nanopb"),
-        .bzip2 = patched(b, trees, "bzip2"),
-        .xz = patched(b, trees, "xz"),
+        .wuffs = patched(b, trees, "wuffs"),
         .zstd = patched(b, trees, "zstd"),
         .cares = patched(b, trees, "cares"),
         .yyjson = patched(b, trees, "yyjson"),
@@ -395,8 +391,7 @@ pub fn vendorLibraries(
     const sqlite_ext = sources.sqlite_ext;
     const miniz = sources.miniz;
     const nanopb = sources.nanopb;
-    const bzip2 = sources.bzip2;
-    const xz = sources.xz;
+    const wuffs = sources.wuffs;
     const zstd = sources.zstd;
     const cares = sources.cares;
     const yyjson = sources.yyjson;
@@ -633,6 +628,7 @@ pub fn vendorLibraries(
         .flags = lua_flags,
     });
 
+    // miniz writes deflate; Wuffs reads it, so its decoder is compiled out.
     // miniz reaches for fseeko/ftello, which are POSIX rather than C11.
     // Its zlib-compatible aliases are off: the core calls the mz_ names,
     // and the aliases are static wrappers every including file warns on.
@@ -644,6 +640,7 @@ pub fn vendorLibraries(
             debug_dir,
             "-D_XOPEN_SOURCE=700",
             "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
+            "-DMINIZ_NO_INFLATE_APIS",
         },
     });
 
@@ -666,94 +663,25 @@ pub fn vendorLibraries(
         .flags = &.{ "-std=c11", debug_dir },
     });
 
-    // bzip2 is a true push-streaming API (bz_stream's next_in/avail_in/
-    // next_out), which is what the Compress.Stream contract needs, both
-    // ways: BZ2_bzDecompress* reads .bz2 and BZ2_bzCompress* writes it.
-    // BZ_NO_STDIO keeps its file-handle helpers, which this core never
-    // calls, from pulling in FILE*. The K&R-flavored source predates
-    // -Wall/-Wextra/-Werror by a wide margin, so it gets its own quiet
-    // flag set rather than the core's.
-    vendorPart(b, &libraries, configuration, target, "bzip2", &.{bzip2}).addCSourceFiles(.{
-        .root = bzip2,
-        .files = &.{
-            "bzlib.c",   "blocksort.c", "compress.c",  "decompress.c",
-            "huffman.c", "crctable.c",  "randtable.c",
-        },
-        .flags = &.{ "-std=c11", debug_dir, "-DBZ_NO_STDIO" },
-    });
-
-    // xz's liblzma, a subset: the decoders (LZMA1/LZMA2, the delta and
-    // x86/arm64 BCJ filters, and the CRC-32/CRC-64/SHA-256 checks) and
-    // the .xz encoder with LZMA2 alone (match finders hc3, hc4, bt4) --
-    // see core/xz_config for why: the tree vendors no config.h of its
-    // own, autoconf's usual job, so core/xz_config/config.h stands in
-    // for it, on an include path of this library's alone.
-    const xz_src = xz.path(b, "src");
-    vendorPart(b, &libraries, configuration, target, "xz", &.{
-        config.xz,
-        xz_src.path(b, "common"),
-        xz_src.path(b, "liblzma/api"),
-        xz_src.path(b, "liblzma/common"),
-        xz_src.path(b, "liblzma/check"),
-        xz_src.path(b, "liblzma/lzma"),
-        xz_src.path(b, "liblzma/lz"),
-        xz_src.path(b, "liblzma/rangecoder"),
-        xz_src.path(b, "liblzma/delta"),
-        xz_src.path(b, "liblzma/simple"),
-    }).addCSourceFiles(.{
-        .root = xz_src,
-        .files = &.{
-            "liblzma/check/check.c",
-            "liblzma/check/crc32_fast.c",
-            "liblzma/check/crc64_fast.c",
-            "liblzma/check/sha256.c",
-            "liblzma/common/block_decoder.c",
-            "liblzma/common/block_encoder.c",
-            "liblzma/common/block_header_decoder.c",
-            "liblzma/common/block_header_encoder.c",
-            "liblzma/common/block_util.c",
-            "liblzma/common/common.c",
-            "liblzma/common/easy_encoder.c",
-            "liblzma/common/easy_preset.c",
-            "liblzma/common/filter_common.c",
-            "liblzma/common/filter_decoder.c",
-            "liblzma/common/filter_encoder.c",
-            "liblzma/common/filter_flags_decoder.c",
-            "liblzma/common/filter_flags_encoder.c",
-            "liblzma/common/index.c",
-            "liblzma/common/index_encoder.c",
-            "liblzma/common/index_hash.c",
-            "liblzma/common/stream_decoder.c",
-            "liblzma/common/stream_encoder.c",
-            "liblzma/common/stream_flags_common.c",
-            "liblzma/common/stream_flags_decoder.c",
-            "liblzma/common/stream_flags_encoder.c",
-            "liblzma/common/vli_decoder.c",
-            "liblzma/common/vli_encoder.c",
-            "liblzma/common/vli_size.c",
-            "liblzma/delta/delta_common.c",
-            "liblzma/delta/delta_decoder.c",
-            "liblzma/lz/lz_decoder.c",
-            "liblzma/lz/lz_encoder.c",
-            "liblzma/lz/lz_encoder_mf.c",
-            "liblzma/lzma/fastpos_table.c",
-            "liblzma/lzma/lzma2_decoder.c",
-            "liblzma/lzma/lzma2_encoder.c",
-            "liblzma/lzma/lzma_decoder.c",
-            "liblzma/lzma/lzma_encoder.c",
-            "liblzma/lzma/lzma_encoder_optimum_fast.c",
-            "liblzma/lzma/lzma_encoder_optimum_normal.c",
-            "liblzma/lzma/lzma_encoder_presets.c",
-            "liblzma/rangecoder/price_table.c",
-            "liblzma/simple/arm64.c",
-            "liblzma/simple/simple_coder.c",
-            "liblzma/simple/simple_decoder.c",
-            "liblzma/simple/x86.c",
-        },
+    // Wuffs reads deflate, zlib, xz and bzip2 for cosmic.compress, and
+    // hashes CRC-32. Its C is generated from a language whose compiler
+    // proves that no index leaves its bounds and no sum overflows. It is one
+    // file, compiled with only the modules those formats need. It takes its
+    // vector kernels where the target's features allow them, and asks an
+    // x86 processor for PCLMULQDQ, which x86-64-v3 does not promise
+    // (internal/build/dispatch_sites.tl).
+    const wuffs_src = wuffs.path(b, "release/c");
+    vendorPart(b, &libraries, configuration, target, "wuffs", &.{wuffs_src}).addCSourceFiles(.{
+        .root = wuffs_src,
+        .files = &.{"wuffs-v0.4.c"},
         .flags = &.{
-            "-std=c11",            debug_dir,
-            "-D_XOPEN_SOURCE=700", "-D_DEFAULT_SOURCE",
-            "-DHAVE_CONFIG_H",
+            "-std=c11",                        debug_dir,
+            "-DWUFFS_IMPLEMENTATION",          "-DWUFFS_CONFIG__MODULES",
+            "-DWUFFS_CONFIG__MODULE__BASE",    "-DWUFFS_CONFIG__MODULE__ADLER32",
+            "-DWUFFS_CONFIG__MODULE__BZIP2",   "-DWUFFS_CONFIG__MODULE__CRC32",
+            "-DWUFFS_CONFIG__MODULE__CRC64",   "-DWUFFS_CONFIG__MODULE__DEFLATE",
+            "-DWUFFS_CONFIG__MODULE__LZMA",    "-DWUFFS_CONFIG__MODULE__SHA256",
+            "-DWUFFS_CONFIG__MODULE__XZ",      "-DWUFFS_CONFIG__MODULE__ZLIB",
         },
     });
 
@@ -997,8 +925,7 @@ pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const
 /// prerelease publishes (internal/build/vendor_libs.tl).
 pub const vendor_library_names = [_][]const u8{
     "sqlite",   "sqlite-ext", "yyjson", "simdutf", "expat", "lua",        "miniz",         "sha1dc",
-    "nanopb",   "bzip2",      "xz",     "zstd",    "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm",
-    "mimalloc",
+    "nanopb",   "wuffs",      "zstd",   "cares",   "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc",
 };
 
 /// Hardens every C and C++ file a release core's module compiles, the
