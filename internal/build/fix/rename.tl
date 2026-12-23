@@ -9,10 +9,12 @@
 --- that declares it, after the member's own record. A line with more than one and none of those is left as it was. Once those are written, each place the checker
 --- refuses because the record or class has nothing of the old name is renamed too: a key of a table literal, a read, a
 --- write, or a call of a class's method. A line left before is told where none of its places was renamed so. A place on a
---- union is not renamed, because the name is that of its other members too: the build after names it.
+--- union is renamed where every member has the field from the renamed one's interface. Elsewhere it is not, because the
+--- name is that of the other members too: the build after names it.
 ---
 --- A type that lists the interface of a renamed field, itself or through another interface, has the field too: it is
---- renamed where such a type declares it, writes it as a method or defines it (`function M.old`), and at its places. Where
+--- renamed where such a type declares it, writes it as a method or defines it (`function M.old`), at its places and at each
+--- link to it. Where
 --- such a type has the new name, or has the old one from another interface as well, the rename is refused before it writes.
 ---
 --- A Teal code block of a Markdown file is not changed: each line of one with `.old` or `:old` is told, in the files that
@@ -203,6 +205,16 @@ local record Places
   code: mut {integer: boolean}
   links: mut {integer: boolean}
   mut declared: integer
+end
+
+--- Whether every member of the union `members` (`Dot | Line`, as a message of the checker writes one) is a type of
+--- `names`, its type arguments aside: each has the renamed member from the one interface.
+local function all_covered(members: string, names: {string: boolean}): boolean
+  for member in (members:gsub("%b<>", "") .. "|"):gmatch("([^|]*)|") do
+    local name = member:match("^%s*(.-)%s*$")!
+    if name ~= "nil" and names[name] ~= true then return false end
+  end
+  return true
 end
 
 --- The offset of the name of each read or call of `old` in `text` (`p.old`, `p:old()`), by the span of the whole of it:
@@ -418,8 +430,9 @@ end
 --- Renames `old` to `new` at each key of a table literal, each read, each write and each call of a method that the
 --- checker refuses, once the first edits are written, because `record` (`Invoice.Line`) has no field `old`: in each Teal
 --- file of the tree at `root` whose text names `old`. No row of `uses` gives these places as
---- [`Rename.run`] reads them. A place on a union is passed over, for the build after to name. Before that it renames each
---- declaration of `old` left in `record`, which `declared` declares, and in each type that lists it ([`covered`]).
+--- [`Rename.run`] reads them. A place on a union is passed over, for the build after to name, unless every member is a
+--- type of [`covered`]. Before that it renames each declaration of `old` left in `record`, which `declared` declares, and
+--- in each type that lists it ([`covered`]).
 ---
 --- The files are checked over `built`, the build the run staged, with the texts as they now stand, and a file that is changed is
 --- checked again: of `p:old():old()` the checker refuses the first call alone until it is renamed.
@@ -494,12 +507,12 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
         local code, msg = tostring(problem.code), problem.msg
         local at: integer? = nil
         -- The checker words the refusal of a union so: `open` is not a field of `Pot`, a member of `Jar | Pot`.
-        local union = msg:find(", a member of `", 1, true) ~= nil
+        local union = msg:match(", a member of `([^`]*)`")
         local ours = false
         for name in msg:gmatch("`([^`]*)`") do
           if types.names[name] == true then ours = true end
         end
-        if not union and ours and msg:find(field, 1, true) ~= nil then
+        if (union == nil or all_covered(union, types.names)) and ours and msg:find(field, 1, true) ~= nil then
           if code == "literal_unknown" then
             -- A key of a table literal is where the error is.
             if text:find("^" .. old .. "%f[^%w_]", problem.offset) ~= nil then
@@ -569,6 +582,47 @@ local function block_lines(root: string, old: string, owners: {string}): ({strin
   return out
 end
 
+--- What a link to the member `entry`, whose own name is `last`, may write, in a file that binds its module to each of
+--- `bound`: with the module, through the record, or through one of those names.
+local function link_names(entry: Doc.Entry, last: string, bound: {string: boolean}): mut {string: boolean}
+  local names: mut {string: boolean} = {
+    [dotted(entry.module .. "." .. entry.symbol)] = true, [dotted(entry.symbol)] = true,
+    [dotted(entry.source_symbol)] = true, [dotted(entry.module .. "." .. entry.source_symbol)] = true }
+  local rest = entry.symbol:sub(1, #entry.symbol - #last)
+  for alias in pairs(bound) do
+    names[dotted(alias .. "." .. rest .. last)] = true
+  end
+  return names
+end
+
+--- Adds to `places` the links to the member `last` of each type below `record` that declares it itself, and returns
+--- that member of each. A type that only inherits it has no member a link can name.
+local function links_below(view: Doc.View, built: Pipeline.Built, entry: Doc.Entry, record: string, last: string,
+                           places: function(file: string): Places): (mut {Doc.Entry}) | (nil, string)
+  local out: mut {Doc.Entry} = {}
+  local types = covered(built.build, module_of(built, entry.file), record)
+  for decl in pairs(types.decls) do
+    local written = decl.name .. "." .. last
+    local found, trouble = Doc.exact(view, decl.module .. "." .. written)
+    if found == nil then return nil, tostring(trouble) end
+    for _, one in ipairs(found) do
+      if one.module ~= decl.module or dotted(one.source_symbol) ~= written or
+          (one.module == entry.module and one.symbol == entry.symbol) then
+        continue
+      end
+      local uses, uses_trouble = Doc.uses(view, one.module .. "." .. one.symbol)
+      if uses == nil then return nil, tostring(uses_trouble) end
+      for _, use in ipairs(uses) do
+        if use.link and use.module == one.module and use.symbol == one.symbol then
+          places(use.from_file).links[use.line] = true
+        end
+      end
+      out[#out + 1] = one
+    end
+  end
+  return out
+end
+
 --- Renames `old` (as `cosmic uses` takes it) to `new` in the tree at `root` (its standing `own`), from the last build's
 --- uses.
 function Rename.run(root: string, own: boolean, old: string, new: string): (Rename.Done) | (nil, string)
@@ -630,15 +684,14 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       if use.link then p.links[use.line] = true else p.code[use.line] = true end
     end
   end
-  table.sort(order)
   -- A use through the member's own record in its file: `Money` of `Money.format`. In another file that name may be of
   -- another record.
   local owner = entry.source_symbol:match("^([%a_][%w_]*)[.:]") or ""
-  -- What a link to the member may write, before its last part: the module, the record, or an alias of the module.
-  local rest = entry.symbol:sub(1, #entry.symbol - #last)
   local record_name = entry.source_symbol:match("^(.+)[.:][%a_][%w_]*$")
   local built_tree: Pipeline.Built? = nil
   local tree_trouble = ""
+  -- The member of each type that lists the renamed one's interface and declares it itself.
+  local below: mut {Doc.Entry} = {}
   if record_name ~= nil then
     local opened, trouble = staged(root, own)
     if opened == nil then
@@ -647,8 +700,12 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       built_tree = opened
       local why = unfit(opened, entry.file, record_name, last, new)
       if why ~= nil then return nil, why end
+      local found_below, below_trouble = links_below(view, opened, entry, record_name, last, places)
+      if found_below == nil then return nil, below_trouble end
+      below = found_below
     end
   end
+  table.sort(order)
   -- Each type a Markdown file may name the member through: the module, its record, and the types that list that.
   local type_names: mut {string} = { entry.module }
   if record_name ~= nil then type_names[#type_names + 1] = record_name end
@@ -692,11 +749,11 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       linked[#linked + 1] = y
     end
     table.sort(linked)
-    local names: mut {string: boolean} = {
-      [dotted(entry.module .. "." .. entry.symbol)] = true, [dotted(entry.symbol)] = true,
-      [dotted(entry.source_symbol)] = true, [dotted(entry.module .. "." .. entry.source_symbol)] = true }
-    for alias in pairs(owners) do
-      names[dotted(alias .. "." .. rest .. last)] = true
+    local names = link_names(entry, last, owners)
+    for _, one in ipairs(below) do
+      for name in pairs(link_names(one, last, aliases(source, one.module))) do
+        names[name] = true
+      end
     end
     for _, y in ipairs(linked) do
       tell(y, link_splices(source, y, last, new, names, splices))
