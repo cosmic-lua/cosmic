@@ -126,7 +126,7 @@ local function test_an_optional_certificate_is_checked_no_further_than_its_first
     local said = answer(port, presenting(TlsFixture.pair("explicit")))
     assert(said:find("^failed: ") ~= nil, said)
   end)
-  assert(#failures == 1, table.concat(failures, "; "))
+  assert(#failures == 1 and Array.at(failures, 1):find("explicit ECC parameters", 1, true) ~= nil, table.concat(failures, "; "))
   served(asking({ ca = TlsFixture.read("ca.pem"), required = false }), failures, function(port: integer)
     local said = answer(port, presenting(TlsFixture.pair("explicit")))
     assert(said == "CN=cosmic test explicit client - - false\n", said)

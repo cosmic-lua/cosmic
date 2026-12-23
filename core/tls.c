@@ -173,9 +173,6 @@ struct config {
   bool client;
   /* Whether the peer's certificate is verified against the roots. */
   bool verify;
-  /* On a server's that verifies: whether a client must present a
-   * certificate that verifies. */
-  bool required;
   /* Whether it takes a classical key exchange and TLS 1.2
    * ([`tls_policy`]). */
   bool classical;
@@ -548,7 +545,6 @@ static int config_new (lua_State *L, bool client, int pairs_arg, int count,
   c->ctx = NULL;
   c->client = client;
   c->verify = false;
-  c->required = false;
   c->classical = classical;
   c->alpn_size = 0;
   for (int i = 0; i < count; i++) {
@@ -702,7 +698,6 @@ static int tls_config (lua_State *L) {
   if (pushed != 1) return pushed;
   SSL_CTX_set_cert_cb(c->ctx, chosen, NULL);
   if (clients != NULL) {
-    c->required = required;
     pushed = roots_set(L, c, clients, clients_size,
                        required ? SSL_VERIFY_PEER |
                                       SSL_VERIFY_FAIL_IF_NO_PEER_CERT
