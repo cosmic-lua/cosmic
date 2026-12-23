@@ -197,7 +197,7 @@ local function test_a_bad_response_changes_nothing()
     '{"PeersChangedPatch":[{"NodeID":2,"Endpoints":"x"}],"PeersRemoved":[5]}',
     '{"Node":{"ID":1}}',
     '{"PeersChanged":[' .. peer(9, 9):gsub("100%.64%.0%.9/32", "100.64.0/32") .. '],"PeersRemoved":[2]}',
-    '{"DERPMap":{"Regions":{"1":{"RegionID":2}}},"PeersRemoved":[2]}',
+    '{"DERPMap":{"Regions":{"one":{"RegionID":1}}},"PeersRemoved":[2]}',
     '{"Domain":7}',
     '{"ControlTime":7}',
     '{"OnlineChange":{"2":"yes"}}',

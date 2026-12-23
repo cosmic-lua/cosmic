@@ -26,8 +26,8 @@
 --- Nothing here does I/O: [`cosmic.tailnet.control`] reads the
 --- responses off the wire and hands each to a session. The control
 --- server is trusted to describe the tailnet, but a value of the wrong
---- type (in its DERP map too), a key that does not parse, or a node
---- with no ID fails the response rather than raise. A peer with no node key is kept, as Go
+--- type (in its DERP map too), a key or an address that does not parse,
+--- or a node with no ID fails the response rather than raise. A peer with no node key is kept, as Go
 --- keeps it, but left out of [`ControlMap.NetMap`]'s `peers` until a
 --- change gives it one: WireGuard has no way to reach it.
 --- @public
