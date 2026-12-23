@@ -61,7 +61,7 @@ end
 
 --- `math` whole would hand out the function that seeds it, which reads the clock.
 local function test_the_seed_of_math_is_refused()
-  refused("return math.randomseed()\n", 1, "`math.randomseed` reads the clock")
+  refused("return math.randomseed()\n", 1, "`math.randomseed` sets the random state")
   refused("local m = math\nreturn m.randomseed()\n", 1, "`math` is used other than as")
   refused("return math[\"randomseed\"]\n", 1, "`math` is used other than as")
   accepted("return math.random(1, 6)\n")
@@ -69,7 +69,8 @@ end
 
 --- A line that is nearly the tag is told, since it would hold the module to nothing without a word.
 local function test_a_line_that_is_nearly_the_tag_is_told()
-  for _, line in ipairs({ "--- @computes ", "---@computes", "-- @computes", "--- @compute" }) do
+  for _, line in ipairs({ "--- @computes ", "---@computes", "-- @computes", "--- @compute", "--- @computes only",
+      "--- @computes.", "--- @Computes" }) do
     local found = told("--- A module.\n" .. line .. "\nprint(1)\n")
     assert(#found == 1 and found[1]!:find("p.tl:2:1: this line is not `--- @computes`", 1, true) == 1, table.concat(found, "\n"))
   end

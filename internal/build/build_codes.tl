@@ -137,8 +137,9 @@ BuildCodes.catalog = {
     fix = "write `Test.policy { ... }` as a statement at the module's top level, each field a literal",
   },
   {
-    code = "more_than_computes", rule = "a module that says `--- @computes` requires only modules that say it too, and uses no " ..
-      "global that prints, loads code or reaches the loaded modules",
+    code = "more_than_computes", rule = "a module that says `--- @computes` requires only modules that say it too, calls a " ..
+      "method of a record only where it requires the record's module, and uses no global that prints, loads code, reaches the " ..
+      "loaded modules or seeds the random numbers",
     why = "a reader of untrusted bytes that can only compute has no file, process or network to misuse, and that holds only " ..
       "where everything it reaches is held to it",
     fix = "take the value or the function as a parameter, or move the code that does more to a module of its own",
