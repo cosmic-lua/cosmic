@@ -21,11 +21,20 @@ local Defer = require("cosmic.defer")
 local Share = require("internal.cosmic.web_share")
 local Types = require("cosmic.web.types")
 
---- What a request's handler returned, where the closer of its bodies can
---- read it: the closer is a function, and a function may write a field of
---- what it holds but not assign a local of the code around it.
-local record Answered
-  mut reply?: Types.Response
+--- Closes what the request `req` opened where its handler answered nothing: in a `<close>` variable of its serving.
+local class Answering
+  req: Types.Request
+  mut answered: boolean
+
+  function __close(self)
+    if self.answered then return end
+    for _, body in ipairs(self.req.bodies) do
+      local _, _ = body:close()
+    end
+    for _, cleanup in ipairs(self.req.cleanups) do
+      local _, _ = cleanup:close()
+    end
+  end
 end
 
 local record App
@@ -287,22 +296,13 @@ function App.new(spec: Types.AppSpec): Types.App
       end
     end
     req.outcome = outcome
-    local answered: Answered = {}
     -- A `<close>` variable, not code after the call: a task killed where
     -- its handler waits (a client that went away mid-upload) runs the
     -- pending closes of its coroutine and nothing after them. Stream
     -- bodies the reply does not carry close when the handler returns; a
     -- reply that streams a Reader carries the cleanups, which close after
     -- it, the server's to close once it has written the reply.
-    local _closing <close> = Defer.new(function()
-      if answered.reply ~= nil then return end
-      for _, body in ipairs(req.bodies) do
-        local _, _ = body:close()
-      end
-      for _, cleanup in ipairs(req.cleanups) do
-        local _, _ = cleanup:close()
-      end
-    end)
+    local answering <close>: Answering = { req = req, answered = false }
     local ok, reply = pcall(stack, req)
     if not ok then error(reply, 0) end
     local sent = reply
@@ -319,7 +319,7 @@ function App.new(spec: Types.AppSpec): Types.App
         local _, _ = cleanup:close()
       end
     end
-    answered.reply = sent
+    answering.answered = true
     return sent
   end
   return app
