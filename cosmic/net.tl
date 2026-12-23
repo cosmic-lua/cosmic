@@ -1384,12 +1384,6 @@ end
 --- to close. The child sends both in one message before it runs its
 --- program, so a channel whose start has returned holds them already and
 --- this does not wait; a `timeout_ns` no wait can last raises.
--- TODO: receive the pair in the process that started the child, and hand
--- the relay's process the listeners as descriptors of their own, once
--- Child.start binds the listeners itself (cosmic.child can require
--- internal.cosmic.socket now that the raw tables are plain modules): until
--- then the relay's process receives them itself, so that Child only moves
--- the channel.
 --
 -- Net.receive_listeners, its failure in words.
 local function receive_listeners_text(channel: integer, opts?: Net.ListenOptions): {Net.Listener}?, string

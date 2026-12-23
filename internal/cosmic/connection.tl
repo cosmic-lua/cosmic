@@ -378,13 +378,6 @@ local class SocketConn is Duplex
     if carrier ~= nil then carrier:set_timeout(wait_ns) end
   end
 
-  -- TODO: make a Conn's `read` and `write` the Reader and Writer
-  -- Stream.from_fd and Stream.to_fd return over the socket
-  -- ({ nonblocking = true, timeout_ns }), collapsing the write loop here
-  -- into theirs, once Stream.to_fd can send through raw.send, which never
-  -- raises SIGPIPE where sys.write may, and read a timeout that
-  -- [`set_timeout`] changes on every call, which an option fixes when the
-  -- object is made.
   --- What has arrived, at most `max_bytes` bytes (64 KiB by default), once
   --- something has; `false` once the peer has ended what it sends. Nil
   --- and a [`Failure`] of kind "timeout" or "cancelled" (a caught signal,
