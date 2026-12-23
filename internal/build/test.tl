@@ -2060,13 +2060,10 @@ local function checks_wanted(ctx: Run): importer.Wanted?
   return function(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
     local testy = testable(ctx, modules)
     local selectors = TestSelection.by_name(asked, modules, testy, {}, assert(ctx.root)) or asked
+    local index = TestSelection.index(selectors)
     local chosen: mut {Module} = {}
     for _, m in ipairs(testy) do
-      local matched = false
-      for _, selector in ipairs(selectors) do
-        if TestSelection.matches(selector, m.path, m.file) then matched = true end
-      end
-      if matched then chosen[#chosen + 1] = m end
+      if #TestSelection.matching(index, m.path, m.file) > 0 then chosen[#chosen + 1] = m end
     end
     return checked_reach.of(db, modules, chosen)
   end
@@ -2130,26 +2127,22 @@ local function select_tests(ctx: Run): integer?
   local found: mut {string:boolean} = {}
   -- The module each selector matched, for a named test it lacks.
   local module_of: mut {string:Module} = {}
+  local index = TestSelection.index(selectors)
   for _, m in ipairs(testy) do
-    if #m.tests == 0 then
+    local matching = TestSelection.matching(index, m.path, m.file)
+    for _, one in ipairs(matching) do
+      matched[one.selector] = true
+      module_of[one.selector] = m
       -- A test module with no test, once named, matches and has nothing to run: it is not a missing module.
-      for _, selector in ipairs(selectors) do
-        if TestSelection.matches(selector, m.path, m.file) then
-          matched[selector] = true
-          found[selector] = true
-        end
-      end
-    else
+      if #m.tests == 0 then found[one.selector] = true end
+    end
+    if #m.tests > 0 then
       local chosen: mut {string} = {}
       for _, name in ipairs(m.tests) do
         local wanted = #selectors == 0
-        for _, selector in ipairs(selectors) do
-          if TestSelection.matches(selector, m.path, m.file) then
-            matched[selector] = true
-            module_of[selector] = m
-          end
-          if TestSelection.selects(selector, m.path, m.file, name) then
-            found[selector] = true
+        for _, one in ipairs(matching) do
+          if one.test == nil or one.test == name then
+            found[one.selector] = true
             wanted = true
           end
         end
@@ -3329,7 +3322,7 @@ local function list_tests(ctx: Run): integer
 end
 
 --- Builds the tree at `options.root` and runs every test it
---- discovered that its selectors choose ([`internal.build.test_selection`]'s `selects`), printing its
+--- discovered that its selectors choose ([`internal.build.test_selection`]'s `matching`), printing its
 --- summary and returning the exit code: 0
 --- when every test passed. Each phase above does one part, in order,
 --- and the first to return an exit code ends the run.
