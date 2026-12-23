@@ -144,8 +144,7 @@ end
 
 --- The context the job's environment `env` gives.
 function ReleasePromote.context(env: {string:string}): ReleasePromote.Context
-  local repository = env["REPOSITORY"] or ""
-  assert(repository ~= "", "REPOSITORY is not set")
+  local repository = StepEnv.required(env, "REPOSITORY")
   local dry = env["DRY_RUN"] or ""
   assert(dry == "" or dry == "true" or dry == "false", "DRY_RUN is " .. dry .. ", not true or false")
   return { client = assert(GithubApi.live(env)), repository = repository, dry_run = dry == "true" }

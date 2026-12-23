@@ -105,10 +105,8 @@ end
 
 --- The context the job's environment `env` gives.
 function ZigMirrors.context(env: {string:string}): ZigMirrors.Context
-  local path = env["ZIG_FETCH"] or ""
-  assert(path ~= "", "ZIG_FETCH is not set")
   return {
-    source = assert(Fs.read(path)),
+    source = assert(Fs.read(StepEnv.required(env, "ZIG_FETCH"))),
     fetch = function(url: string): string?, string
       -- As internal/build/zig_fetch.tl fetches from ziglang.org: its
       -- server may offer no hybrid ML-KEM key exchange, and the list is
