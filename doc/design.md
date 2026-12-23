@@ -1537,7 +1537,8 @@ the rules the checker holds, each with its own codes, are these.
 - the error-slot discipline of the third principle
   ([`internal/build/syntax_contracts.tl`]) holds the tree's functions that
   return `T?, string`, or a failure record as one of their lists
-  (`(T) | (nil, Failure)`), to the checks on their callers.
+  (`(T) | (nil, Failure)`), to the checks on their callers. a statement
+  may not drop a `Failure?` that a function returns alone.
 
 an error carries a `code`, and the places and values it is about. its
 message is written from them. each code has a row in the catalog
