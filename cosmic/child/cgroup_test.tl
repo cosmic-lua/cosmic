@@ -19,12 +19,17 @@ local function test_beside_refuses_what_is_not_delegated()
 end
 
 local function test_reached_is_a_write_at_above_or_beneath_the_cgroups()
-  for _, path in ipairs({ "/", "/sys", "/sys/fs/cgroup", "/sys/fs/cgroup/a" }) do
-    assert(Cgroup.reached(path):find("grant to write " .. path, 1, true) ~= nil, path)
+  local points = Cgroup.mounts("24 1 0:22 / /sys rw - sysfs sysfs rw\n" ..
+      "30 24 0:26 / /sys/fs/cgroup rw,nosuid shared:4 - cgroup2 cgroup2 rw,nsdelegate\n" ..
+      "31 24 0:27 / /old rw shared:5 - cgroup cgroup rw,cpu\n" ..
+      "90 1 0:26 /a /nowhere/a\\040copy rw - cgroup2 cgroup2 rw\n")
+  for _, path in ipairs({ "/", "/sys", "/sys/fs/cgroup", "/sys/fs/cgroup/a", "/nowhere", "/nowhere/a copy", "/nowhere/a copy/b" }) do
+    assert(Cgroup.reached(path, points):find("grant to write " .. path, 1, true) ~= nil, path)
   end
-  for _, path in ipairs({ "/tmp", "/sys/fs/cgroups", "/sys/fs/c", "/system" }) do
-    assert(Cgroup.reached(path) == "", path)
+  for _, path in ipairs({ "/tmp", "/sys/fs/cgroups", "/sys/fs/c", "/system", "/old", "/nowhere/a", "/nowhere/a copy2" }) do
+    assert(Cgroup.reached(path, points) == "", path)
   end
+  assert(Cgroup.reached("/sys", Cgroup.mounts("")) ~= "")
 end
 
 local function test_controllers_are_what_the_limits_need()

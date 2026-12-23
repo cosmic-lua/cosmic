@@ -30,14 +30,34 @@ function Cgroup.controllers(limits?: Sandbox.Limits): {string}
   return needed
 end
 
+--- Where the cgroups of version 2 are mounted, in the text of
+--- /proc/self/mountinfo: [`ROOT`], and each other place, since one bound
+--- elsewhere shows the same files.
+function Cgroup.mounts(mountinfo: string): {string}
+  local points: mut {string} = { ROOT }
+  for line in mountinfo:gmatch("[^\n]+") do
+    local point = line:match("^%S+ %S+ %S+ %S+ (%S+) .* %- cgroup2 ")
+    if point ~= nil then
+      points[#points + 1] = point:gsub("\\(%d%d%d)", function(octal: string): string
+        return string.char(tonumber(octal, 8)!)
+      end)
+    end
+  end
+  return points
+end
+
 --- Why a grant to write the host's `path` cannot stand beside a cgroup, or
---- "": a program that may write the cgroups' files may raise its own limit.
-function Cgroup.reached(path: string): string
+--- "": a program that may write the cgroups' files, which are at `points`,
+--- may raise its own limit.
+function Cgroup.reached(path: string, points: {string}): string
   local real, _ = sys.realpath(path)
-  local at = real or path
-  if at == "/" or at == ROOT or (ROOT .. "/"):sub(1, #at + 1) == at .. "/" or at:sub(1, #ROOT + 1) == ROOT .. "/" then
-    return "a grant to write " .. path .. " reaches " .. ROOT .. ", where the program could raise its own " ..
-      "limits.memory_bytes or limits.cpu_percent: grant less than that directory"
+  local at = (real or path):gsub("/+$", "") .. "/"
+  for _, point in ipairs(points) do
+    local held = point .. "/"
+    if held:sub(1, #at) == at or at:sub(1, #held) == held then
+      return "a grant to write " .. path .. " reaches the cgroups at " .. point .. ", where the program could " ..
+        "raise its own limits.memory_bytes or limits.cpu_percent: grant less than that directory"
+    end
   end
   return ""
 end
@@ -100,9 +120,11 @@ local function enable(dir: string, needed: {string}): string
   return ""
 end
 
---- Ends every process in the cgroup `path` with SIGKILL.
+--- Ends every process in the cgroup `path` with SIGKILL, and lifts its CPU
+--- limit, which would hold up their ending.
 function Cgroup.kill(path: string)
   local _ = put(path .. "/cgroup.kill", "1")
+  if there(path .. "/cpu.max") then local _ = put(path .. "/cpu.max", "max 100000") end
 end
 
 --- Removes the cgroup `path`: "" once it is gone, or why it is still there,
@@ -113,17 +135,41 @@ function Cgroup.remove(path: string): string
   return why
 end
 
---- Sets the limits of the new cgroup `path`, or why not.
-local function limit(path: string, limits: Sandbox.Limits): string
+--- The least memory a cgroup allows while its child starts. Until the child
+--- executes its program it shares this process's memory, so the kernel, which
+--- ends every process that shares a victim's, would end this one with it.
+local STARTING <const> = 256 << 20
+
+--- Readies the new cgroup `path` for a start under `limits`, or why not:
+--- [`Cgroup.hold`] sets the limits themselves.
+local function ready(path: string, limits: Sandbox.Limits): string
+  local memory = limits.memory_bytes
+  if memory == nil then return "" end
+  local why = put(path .. "/memory.max", tostring(math.max(memory, STARTING)))
+  if why ~= "" then return why end
+  -- Swap would hold what is past the limit.
+  if there(path .. "/memory.swap.max") then
+    why = put(path .. "/memory.swap.max", "0")
+  elseif there("/proc/swaps") then
+    -- Its first line is a header.
+    local swaps, swaps_why = Fs.read("/proc/swaps")
+    if swaps == nil then return tostring(swaps_why) end
+    if swaps:find("\n[^\n]") ~= nil then
+      why = "the kernel has no memory.swap.max, and this host swaps"
+    end
+  end
+  if why ~= "" then return why end
+  -- Past the limit the sandbox ends whole, not one process of it.
+  return put(path .. "/memory.oom.group", "1")
+end
+
+--- Holds the cgroup `path` to `limits`, or why not, once its child has
+--- executed its program. What it uses past them by then is taken back, or
+--- ends it.
+function Cgroup.hold(path: string, limits: Sandbox.Limits): string
   local memory, cpu = limits.memory_bytes, limits.cpu_percent
   if memory ~= nil then
     local why = put(path .. "/memory.max", tostring(memory))
-    -- Swap would hold what is past the limit. A kernel with none has no such file.
-    if why == "" and there(path .. "/memory.swap.max") then
-      why = put(path .. "/memory.swap.max", "0")
-    end
-    -- Past the limit the sandbox ends whole, not one process of it.
-    if why == "" then why = put(path .. "/memory.oom.group", "1") end
     if why ~= "" then return why end
   end
   if cpu ~= nil then return put(path .. "/cpu.max", tostring(cpu * 1000) .. " 100000") end
@@ -133,7 +179,7 @@ end
 --- How many cgroups this process has made, which names the next.
 local made = 0
 
---- Makes the cgroup that holds a start to `limits`, or nil and why this
+--- Makes the cgroup that [`Cgroup.hold`] holds to `limits`, or nil and why this
 --- process cannot: `limits.memory_bytes: ...`.
 function Cgroup.make(limits: Sandbox.Limits): Made?, string
   local function refused(why: string): nil, string
@@ -160,7 +206,7 @@ function Cgroup.make(limits: Sandbox.Limits): Made?, string
     local placed, why, errno = sys.mkdir(path, 0x1ed)
     if not placed and errno ~= sys.EEXIST then return refused(path .. ": " .. why) end
   until placed
-  trouble = limit(path, limits)
+  trouble = ready(path, limits)
   if trouble == "" and not there(path .. "/cgroup.kill") then
     trouble = "the kernel has no cgroup.kill"
   end

@@ -239,7 +239,7 @@ local function test_from_needs_isolate_file_and_what_is_not_met_stays_refused(tm
   assert(says({ limits = { tmp_bytes = 4096 }, isolate = { "file" } }):find("limits.tmp_bytes", 1, true))
   -- What could raise a cgroup's limit is refused before a cgroup is made.
   assert(says({ limits = { memory_bytes = 1 << 30 }, grants = { { path = "/", letters = "rwxc" } } })
-      :find("a grant to write / reaches /sys/fs/cgroup", 1, true))
+      :find("a grant to write / reaches the cgroups at /sys/fs/cgroup", 1, true))
   -- /tmp is the sandbox's own where tmp asks for it.
   local clash = says({ isolate = { "file" }, setup = { tmp = true }, grants = {
     { path = probe, letters = "rx" }, { path = "/tmp", letters = "r" } } })

@@ -164,9 +164,10 @@ local record rules
     --- process of the sandbox is ended by SIGKILL. A child's, on Linux, held
     --- by a cgroup, which this process must be allowed to make
     --- ([`Child.Options.policy`] says where it is); a start that cannot fails.
+    --- While it starts, before the start returns, up to 256 MiB is allowed.
     mut memory_bytes?: integer
     --- The most CPU time the whole sandbox may use, as a percentage of one
-    --- processor's (at least 1): 50 is half of one, 200 is two whole. Past
+    --- processor's (from 1 to 1,000,000): 50 is half of one, 200 is two whole. Past
     --- it the sandbox waits. Held as `memory_bytes` is.
     mut cpu_percent?: integer
   end
@@ -679,6 +680,10 @@ local function invalid_limits(limits: rules.Limits): string
       below("cpu_percent", limits.cpu_percent, 1),
   }) do
     if why ~= "" then return why end
+  end
+  -- 10,000 processors: more than Linux has, and what the kernel takes.
+  if (limits.cpu_percent or 1) > 1000000 then
+    return "$.limits.cpu_percent: a limit is at most 1000000"
   end
   return ""
 end

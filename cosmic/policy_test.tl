@@ -95,6 +95,7 @@ local function test_decode_refusals_name_the_field()
     { text = '{"limits": {"tmp_bytes": 0}}', path = "$.limits.tmp_bytes" },
     { text = '{"limits": {"memory_bytes": 0}}', path = "$.limits.memory_bytes" },
     { text = '{"limits": {"cpu_percent": 0}}', path = "$.limits.cpu_percent" },
+    { text = '{"limits": {"cpu_percent": 1000001}}', path = "$.limits.cpu_percent" },
     { text = '{"limits": {"open_files": "many"}}', path = "$.limits.open_files" },
     { text = '{"limits": {"bogus": 1}}', path = "$.limits.bogus" },
     { text = '[]', path = "want record" },

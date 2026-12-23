@@ -34,13 +34,16 @@ trees=$(dirname "$tree")
 chmod go+x "$tree" "$trees" "$(dirname "$trees")"
 # The cgroup tests need the container's processes in a cgroup beside which more
 # can be made: one with processes in it gives no controller to those beneath it.
-# Docker mounts the container's own cgroups read-only.
-mount -o remount,bind,rw /sys/fs/cgroup
-mkdir -p /sys/fs/cgroup/cosmic-tests
-while read -r pid; do
-  # One that has ended since the read is left out.
-  echo "$pid" > /sys/fs/cgroup/cosmic-tests/cgroup.procs || true
-done < /sys/fs/cgroup/cgroup.procs
+# Docker mounts the container's own cgroups read-only. On a host whose
+# services have cgroups nothing is moved, and those tests fail for want of it.
+if grep -qx '0::/' /proc/self/cgroup; then
+  mount -o remount,bind,rw /sys/fs/cgroup
+  mkdir -p /sys/fs/cgroup/cosmic-tests
+  while read -r pid; do
+    # One that has ended since the read is left out.
+    echo "$pid" > /sys/fs/cgroup/cosmic-tests/cgroup.procs || true
+  done < /sys/fs/cgroup/cgroup.procs
+fi
 status=0
 # The leg whose promises (ci/capabilities.json's list, which
 # internal/build/workflows_test.tl holds this one to) fail a test that skips

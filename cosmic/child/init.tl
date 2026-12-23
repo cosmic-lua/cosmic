@@ -471,14 +471,16 @@ local record Options
   ---   process's hard limit allows.
   --- - `limits.memory_bytes` and `limits.cpu_percent` hold every process of the
   ---   child together, on Linux, by a cgroup of its own: the program is in it
-  ---   before it runs, all of it is ended by SIGKILL past the memory limit, with no
-  ---   swap to go to, and the settle ends whatever is left in it, a process
-  ---   that left the group too. The cgroup is made beside this process's own,
+  ---   before it runs, and held to the limits before the start returns. All of
+  ---   it is ended by SIGKILL past the memory limit, with no swap to go to,
+  ---   and the settle ends whatever is left in it, a process that left the
+  ---   group too. The relay that serves `connect` is this process's own, and
+  ---   outside both limits. The cgroup is made beside this process's own,
   ---   so this process must be in one beneath a cgroup it may write that no
   ---   other program manages, as systemd's `Delegate=yes` with
   ---   `DelegateSubgroup=` gives a service, and most containers do not. The
   ---   start fails where it cannot be made, and where a grant to write
-  ---   reaches /sys/fs/cgroup.
+  ---   reaches a mount of the cgroups, as /sys/fs/cgroup is.
   --- - On Linux the child's OOM score is raised above this process's where
   ---   its /proc lets it be, so where memory runs out the kernel prefers to end
   ---   a process of the sandbox, unless this one holds far more memory.
@@ -1409,18 +1411,30 @@ local function remove_tmp(self: Handle): string
   return ""
 end
 
+--- Ends the child with SIGKILL, and with it its group and its cgroup where
+--- it has them.
+local function kill_whole(self: Handle)
+  local _, _ = sys.kill(target(self), sys.SIGKILL)
+  local cgroup = self._cgroup
+  if cgroup ~= nil then require("cosmic.child.cgroup").kill(cgroup) end
+end
+
 --- Ends every process left in the child's cgroup and removes it: "" for
 --- none, and once it is gone, or why it is still there.
 local function end_cgroup(self: Handle): string
   local path = self._cgroup
   if path == nil then return "" end
-  self._cgroup = nil
   local Cgroups = require("cosmic.child.cgroup")
   Cgroups.kill(path)
-  local until_ns = now() + STRAYS_NS
+  local until_ns = now() + KILLED_NS
   while true do
     local why = Cgroups.remove(path)
-    if why == "" then return "" end
+    if why == "" then
+      -- Only now: this waits, and another task that settles the handle
+      -- meanwhile must wait for the end as well.
+      self._cgroup = nil
+      return ""
+    end
     if now() >= until_ns then return "child: the cgroup " .. path .. " was not removed: " .. why end
     collect()
     local _, _ = pump(watching({ self }), POLL_NS)
@@ -1501,7 +1515,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
       else
         -- Only a child that ignored TERM gets here; the group's
         -- stragglers, if the leader honored it, are ended below.
-        local _, _ = sys.kill(target(self), sys.SIGKILL)
+        kill_whole(self)
         killed, deadline = true, now() + KILLED_NS
       end
     end
@@ -1515,7 +1529,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
       cleared = group_gone(self, now() + self._grace)
     end
     if not cleared then
-      local _, _ = sys.kill(-self.pid, sys.SIGKILL)
+      kill_whole(self)
       cleared = group_gone(self, now() + STRAYS_NS)
     end
   end
@@ -1827,9 +1841,7 @@ local function end_or_kill(self: Handle): (Result) | (nil, Failure)
     if r ~= nil then return r end
     return nil, why or Failure.new("child: the child could not be ended")
   end
-  local _, _ = sys.kill(target(self), sys.SIGKILL)
-  local cgroup = self._cgroup
-  if cgroup ~= nil then require("cosmic.child.cgroup").kill(cgroup) end
+  kill_whole(self)
   for _ = 1, 100 do
     local status, _ = exited(self)
     if status ~= nil then break end
@@ -3583,9 +3595,14 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local cgrouped = false
   if merged.limits ~= nil and (merged.limits.memory_bytes ~= nil or merged.limits.cpu_percent ~= nil) then
     cgrouped = true
+    local mountinfo, mounts_why = Fs.read("/proc/self/mountinfo")
+    if mountinfo == nil then
+      return unplanned("where the cgroups are mounted: " .. tostring(mounts_why))
+    end
+    local points = require("cosmic.child.cgroup").mounts(mountinfo)
     for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
       if grant.letters:find("[wc]") ~= nil then
-        local reached = require("cosmic.child.cgroup").reached(named(grant.from or grant.path, base or "."))
+        local reached = require("cosmic.child.cgroup").reached(named(grant.from or grant.path, base or "."), points)
         if reached ~= "" then return unplanned(reached) end
       end
     end
@@ -4497,6 +4514,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   local channel: {integer}?
   local early: RelayLaunch?
   local cgroup: Cgroup.Made?
+  local cgroup_limits = if held ~= nil then held.cgroup_limits else nil end
   if held ~= nil then
     path, env, sandbox = held.path, held.env, held.sandbox
     local drop = held.drop
@@ -4513,7 +4531,8 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       sandbox.relay = { fd = channel[1], ports = { require("internal.cosmic.relay_config").http_port, require("internal.cosmic.relay_config").socks_port } } -- checked: field_fixed, index_may_be_nil
     end
     local why = if held.wants_tmp then make_tmp(held) else "" end
-    local cgroup_limits = held.cgroup_limits
+    local layer = held.layer
+    if why == "" and layer ~= nil then held.env["COSMIC_SANDBOX_LAYER"] = layer_text(layer) end
     if why == "" and cgroup_limits ~= nil then
       cgroup, why = require("cosmic.child.cgroup").make(cgroup_limits)
       if cgroup ~= nil then sandbox = { ...sandbox, cgroup = cgroup.procs } end
@@ -4525,8 +4544,6 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       unmake(held, nil)
       return refuse("start: sandbox: " .. why)
     end
-    local layer = held.layer
-    if layer ~= nil then held.env["COSMIC_SANDBOX_LAYER"] = layer_text(layer) end
   end
   -- Nothing but the spawn lies between the directory's making and its
   -- owner, the handle: a spawn that raises (an argument it refuses) must
@@ -4598,6 +4615,15 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   local watch, _ = raw.exit_watch(pid)
   if watch ~= nil then h._exit_fd = watch end
   if early ~= nil then h._relay = early.handle end
+  if cgroup ~= nil and cgroup_limits ~= nil then
+    local why = require("cosmic.child.cgroup").hold(cgroup.path, cgroup_limits)
+    if why ~= "" then
+      if early ~= nil then kill_relay(early.handle) end
+      kill_whole(h)
+      local _, _ = end_or_kill(h)
+      return refuse("start: sandbox: " .. why)
+    end
+  end
   if channel ~= nil then
     -- A channel is made with the relay it serves and the preparation it
     -- was started from.
