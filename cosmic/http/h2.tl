@@ -198,6 +198,19 @@ local record H2
     meter: Meter.Gauge
   end
 
+  --- Internal: a piece of a body in the queue. No caller reads or
+  --- writes it.
+  record Load
+    --- The meter of its stream.
+    meter: Meter.Gauge
+    --- How many of the queue's bytes go before it.
+    from: integer
+    --- Its size.
+    bytes: integer
+    --- How much of it `meter` was told went.
+    mut counted: integer
+  end
+
   --- The 24 bytes a client sends first.
   PREFACE: string
 
@@ -424,18 +437,6 @@ end
 --- The client's steps, defined after the classes whose methods call them.
 local record Steps end
 
---- A piece of a body in the queue.
-local record Load
-  --- The meter of its stream.
-  meter: Meter.Gauge
-  --- How many of the queue's bytes go before it.
-  from: integer
-  --- Its size.
-  bytes: integer
-  --- How much of it `meter` was told went.
-  mut counted: integer
-end
-
 local class Connection
   --- Internal: what the server sends. No caller reads or writes this or
   --- any field below.
@@ -471,7 +472,7 @@ local class Connection
   --- Internal: the size of `queue`.
   mut queued: integer
   --- Internal: the pieces of bodies in `queue`, in order.
-  mut loaded: mut {Load}
+  mut loaded: mut {H2.Load}
   --- Internal: wakes the writer task.
   wake_writer: Poll.Notifier
   --- Internal: woken when a window grows, the queue drains, a stream
@@ -1185,7 +1186,7 @@ end
 --- Counts, to the meters of `loaded` from the one numbered `first`, what
 --- the server took of a queue once its first `to` bytes are written;
 --- the first one not whole yet.
-local function credit(loaded: {Load}, first: integer, to: integer): integer
+local function credit(loaded: {H2.Load}, first: integer, to: integer): integer
   local i = first
   while i <= #loaded do
     local part = loaded[i]!
