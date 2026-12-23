@@ -18,6 +18,7 @@ end
 local function test_lines_keep_tabs_newlines_and_wide_letters()
   local plain = "a\tb\nc\u{E9}\n"
   assert(TerminalText.lines(plain) == plain)
+  assert(TerminalText.lines("a\u{2060}b\u{E0041}") == "a\\xE2\\x81\\xA0b\\xF3\\xA0\\x81\\x81")
   assert(TerminalText.lines("a\27[31m\r\n\xFF") == "a\\x1B[31m\\x0D\n\\xFF")
   local once = TerminalText.lines(HOSTILE)
   harmless(once)

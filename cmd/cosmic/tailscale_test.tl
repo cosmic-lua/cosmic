@@ -347,6 +347,11 @@ local function test_file_names_a_peer_chose_are_escaped(tmp: string)
   assert(listed.out == "1  a\\xC2\\x9B.txt\n2  b\\xE2\\x80\\xAEfdp.exe\n", listed.out)
   local json = run(tmp, { "file", "list", "--json" }, nil, false, two)
   assert(json.out == '{"name":"a\\u009b.txt","size":1}\n{"name":"b\\u202efdp.exe","size":2}\n', json.out)
+  -- A tag is past U+FFFF, so JSON writes it as a surrogate pair.
+  local tagged = run(tmp, { "file", "list", "--json" }, nil, false, function(ran: Ran)
+    ran.waiting["a\u{E0041}"] = "x"
+  end)
+  assert(tagged.out == '{"name":"a\\udb40\\udc41","size":1}\n', tagged.out)
   local none = run(tmp, { "file", "list", "--json" })
   assert(none.code == 0 and none.out == "", none.out .. none.err)
   local got = run(tmp, { "file", "get", "/in" }, nil, false, function(ran: Ran)
