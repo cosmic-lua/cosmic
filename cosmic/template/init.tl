@@ -36,8 +36,9 @@
 --- itself, as a `.d.tl` or `local record M ... end return M` does: one that
 --- returns a value is refused on the `{{type}}`'s line, saying so.
 ---
---- A stage is a function by import path, whose module the generated
---- source requires; composing one template in another is a stage naming
+--- A stage is a function by import path, whose module the source generated
+--- from a `.tmpl` requires (a file that gives [`Template.text`] a template
+--- requires it itself); composing one template in another is a stage naming
 --- its `render`. A stage returns exactly one value, wherever it stands:
 --- one declared to return a fixed number of values above one is a type
 --- error on the template's line, so a function that can fail (`nil,
@@ -260,7 +261,9 @@ end
 --- a build lowers the call ([`Template.inline`]) to one given what [`Template.fill`] makes of it and the value, which
 --- the checker types from `data`, so a field the value does not have is a type error at the call, as it is in a
 --- `.tmpl`. Called where nothing lowered it (a template that is no literal, or a chunk no build read), it gives `src`
---- as it is where `src` has no `{{`, and raises otherwise.
+--- as it is where `src` has no `{{`, and raises otherwise. A build follows the `require`s a file is written with, so the
+--- file requires the module of each stage of the template: with `local _ = require("site.fmt")`, where nothing else
+--- reads it.
 --- @param src Template.Source The template, a string literal
 --- @param data? any The value the template reads, as dot and as `$`; none where the template has no slot
 --- @return string The text
@@ -290,10 +293,11 @@ end
 --- @param src string The template
 --- @param name string What its reasons are headed with: the file and the line of the call
 --- @param mode? string `text` or `html`
+--- @param modules? {string: boolean} The modules a stage may name, where not any: those the call's file requires
 --- @return string|nil The function literal
 --- @return Failure The reason, as `name:line:col: ...`, when the template is refused
-function Template.inline(src: string, name: string, mode?: string): (string) | (nil, Failure)
-  local template, why = parse.inline(src, name, mode)
+function Template.inline(src: string, name: string, mode?: string, modules?: {string: boolean}): (string) | (nil, Failure)
+  local template, why = parse.inline(src, name, mode, modules)
   if template == nil then
     return nil, why
   end

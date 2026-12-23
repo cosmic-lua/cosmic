@@ -870,29 +870,38 @@ local function refused_after(name: string, texts: {string: string}, file: string
   return warm
 end
 
---- A stage of a template written in a call names a function by its import path, which the source need not require.
+--- A stage of a template written in a call names a function by its import path, and the source only its module.
 local function test_a_stage_whose_function_changed_type_is_compiled_again()
   local m = "local record M\nend\nfunction M.f(s: string): string\n  return s\nend\nreturn M\n"
   local why = refused_after("stage-of-a-template", {
     ["m.tl"] = m,
-    ["user.tl"] = "local Template = require(\"cosmic.template\")\nlocal function show(b: string): string\n" ..
+    ["user.tl"] = "local Template = require(\"cosmic.template\")\nlocal _ = require(\"m\")\nlocal function show(b: string): string\n" ..
       "  return Template.text(\"{{.b | m.f}}\", { b = b })\nend\nreturn show\n",
   }, "m.tl", (m:gsub("s: string%): string\n  return s", "n: integer): string\n  return tostring(n)")))
   assert(why:find("user.tl", 1, true) ~= nil and why:find("not_assignable", 1, true) ~= nil, why)
 end
 
---- Where modules lead to one another, which alias of one another names first decides which of its aliases reaches itself.
-local function test_a_module_of_a_circle_is_compiled_again_with_any_other()
-  local function a(named: string): string
-    return "local type M = require(\"m\")\nlocal record A\n  t?: M." .. named .. "\nend\n" ..
-      "function A.f(s: string): string\n  return s\nend\nreturn A\n"
-  end
-  local why = refused_after("circle-of-a-stage", {
-    ["a.tl"] = a("J"),
-    ["m.tl"] = "local Template = require(\"cosmic.template\")\nlocal record M\n  type J = string | {string: function(): K}\n  type K = J?\nend\n" ..
-      "function M.g(b: string): string\n  return Template.text(\"{{.b | a.f}}\", { b = b })\nend\nreturn M\n",
-  }, "a.tl", a("K"))
-  assert(why:find("alias_cycle", 1, true) ~= nil, why)
+--- A stage's module is one the source requires, so a circle through a stage is refused as any other is.
+local function test_a_cycle_through_a_stage_is_refused()
+  local a = "local record A\nend\nfunction A.f(s: string): string\n  return s\nend\nreturn A\n"
+  local m = "local Template = require(\"cosmic.template\")\nlocal _ = require(\"a\")\nlocal record M\nend\n" ..
+    "function M.g(b: string): string\n  return Template.text(\"{{.b | a.f}}\", { b = b })\nend\nreturn M\n"
+  local back = "local M = require(\"m\")\n" .. (a:gsub("return s\n", "return M.g(s)\n"))
+  local why = refused_after("circle-of-a-stage", { ["a.tl"] = a, ["m.tl"] = m }, "a.tl", back)
+  assert(why:find("a cycle of imports reaches a", 1, true) ~= nil, why)
+  -- Without the `require` the stage is refused, so the circle is not reached another way.
+  why = refused_after("stage-not-required", { ["a.tl"] = a, ["m.tl"] = m }, "m.tl", (m:gsub("local _ = [^\n]*\n", "")))
+  assert(why:find("m.tl:5:32: the stage 'a.f' calls a module that this file does not require: add " ..
+      "`local _ = require(\"a\")` at the top of the file", 1, true) ~= nil, why)
+end
+
+--- A stage may name a function of the module the template is written in, which cannot require itself.
+local function test_a_stage_of_the_module_itself_is_no_other_module()
+  local text = "local Template = require(\"cosmic.template\")\nlocal record Own\nend\n" ..
+    "function Own.up(s: string): string\n  return s:upper()\nend\n" ..
+    "function Own.to(s: string): string\n  return Template.text(\"{{.s | site.own.up}}\", { s = s })\nend\nreturn Own\n"
+  assert(importer_fixture.compile_fixture((assert(write_fixture("stage-of-itself", { ["site/own.tl"] = text })))))
+  assert(importer_fixture.compile_fixture((assert(write_fixture("stage-of-its-init", { ["site/own/init.tl"] = text })))))
 end
 
 --- Mutually recursive declaration types are valid input to the checker. A
