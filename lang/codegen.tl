@@ -215,9 +215,12 @@ local record State
   mut lists: {integer: boolean}
   --- The Lua that reaches the table of the record a method call calls a function of, by the id of the call.
   mut receivers: {integer: string}
-  --- The locals of a loop over an array that hold it and, where the program names none, the index: no name of the chunk.
-  mut held_list: string
-  mut held_index: string
+  --- What the names of the variables the generator adds around the program's own code begin with, such that none is a name
+  --- of the chunk ([`Scopes.unused_name`]): `__cosmic_`, `__m` for the value of a `match`, and `__v` for the parameter that
+  --- holds the value of an `is`.
+  mut hidden: string
+  mut held_match: string
+  mut held_value: string
 end
 
 local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
@@ -227,7 +230,7 @@ local G: State = {
   indent = 0, saved = {}, errors = {}, loops = {}, declarations = nil, matches = 0, body = nil,
   truthy = Truthy.never_false, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
   checks = {}, returns = {}, fields = {}, spreads = {}, lists = {}, receivers = {},
-  held_list = "", held_index = "",
+  hidden = "", held_match = "", held_value = "",
 }
 
 local base_of <const> = Ast.base
@@ -928,7 +931,7 @@ local function type_test(declared: Ast.Type, value: Output, y: integer, operand?
     if operand ~= nil and operand.kind == "Name" then
       return text(line_of(operand.first), operand.text)
     end
-    return text(y, held or "__v")
+    return text(y, held or G.held_value)
   end
   local tag = G.tags[declared.id]
   if tag ~= nil then
@@ -1026,8 +1029,8 @@ local function is_test(node: Ast.IsTest, value: Output): Output
   if members == nil and rereads and not ((value_node.kind == "Name")) then
     -- The test of a tag field or for an enum reads the value more than once: it is held in the parameter of a function called on the spot.
     local held_out = new(line_of(node.value.last + 1))
-    put(held_out, "(function(__v) return ")
-    add_child(held_out, type_test(node.type, text(value.y, "__v"), value.y), "", G.indent)
+    put(held_out, "(function(" .. G.held_value .. ") return ")
+    add_child(held_out, type_test(node.type, text(value.y, G.held_value), value.y), "", G.indent)
     put(held_out, " end)(")
     add_child(held_out, value, "", G.indent)
     put(held_out, ")")
@@ -1039,7 +1042,7 @@ local function is_test(node: Ast.IsTest, value: Output): Output
   local out = new(line_of(node.value.last + 1))
   local held = not ((value_node.kind == "Name"))
   if held then
-    put(out, "(function(__v) return ")
+    put(out, "(function(" .. G.held_value .. ") return ")
   end
   for i, member in ipairs(members) do
     if i > 1 then
@@ -1047,7 +1050,7 @@ local function is_test(node: Ast.IsTest, value: Output): Output
     end
     local operand: Output
     if held then
-      operand = text(y, "__v")
+      operand = text(y, G.held_value)
     elseif i == 1 then
       operand = value
     else
@@ -1293,7 +1296,7 @@ local function checked_return(s: Ast.Return, returned: BoundaryChecks.Bound, hoi
   local out = new(line_of(s.first))
   local names: mut {string} = {}
   for position = 1, returned.count do
-    names[position] = "__cosmic_r" .. tostring(position)
+    names[position] = G.hidden .. "r" .. tostring(position)
   end
   local bound = table.concat(names, ", ")
   if hoisted ~= nil then
@@ -1686,17 +1689,18 @@ local function assign_statement(s: Ast.Assign): Output
     local targets: mut {string} = {}
     for position, each in ipairs(s.targets) do
       local n = tostring(position)
-      names[#names + 1] = "__cosmic_f" .. n
+      names[#names + 1] = G.hidden .. "f" .. n
+      local object, key = G.hidden .. "o" .. n, G.hidden .. "k" .. n
       if (each.kind == "Field") then
-        put(out, " local __cosmic_o" .. n .. " =")
+        put(out, " local " .. object .. " =")
         add_child(out, exp(each.object), " ")
-        targets[#targets + 1] = "__cosmic_o" .. n .. "[" .. string.format("%q", each.name) .. "]"
+        targets[#targets + 1] = object .. "[" .. string.format("%q", each.name) .. "]"
       elseif (each.kind == "Index") then
-        put(out, " local __cosmic_o" .. n .. ", __cosmic_k" .. n .. " =")
+        put(out, " local " .. object .. ", " .. key .. " =")
         add_child(out, exp(each.object), " ")
         put(out, ",")
         add_child(out, exp(each.key), " ")
-        targets[#targets + 1] = "__cosmic_o" .. n .. "[__cosmic_k" .. n .. "]"
+        targets[#targets + 1] = object .. "[" .. key .. "]"
       else
         -- A name: nothing to evaluate first.
         targets[#targets + 1] = (flatten(exp(each)):gsub("^%s+", ""))
@@ -1836,17 +1840,18 @@ local function list_loop(s: Ast.ForIn, items: Ast.Exp): Output
   local body_y = line_of(s.body.first)
   indent_in(y, body_y)
   local out = new(y)
-  put(out, "do local " .. G.held_list .. " =")
+  local held_list = G.hidden .. "list"
+  put(out, "do local " .. held_list .. " =")
   add_child(out, exp(items), " ")
   -- The grammar of a `for` has a name.
   local head = assert(s.vars[1], "a for statement without a name")
   -- A list loop binds the value alone; `ipairs` gives the index first, and the value to a second name.
   local index, value = head.name, s.vars[2]
   if G.lists[s.id] == true then
-    index, value = G.held_index, head
+    index, value = G.hidden .. "i", head
   end
   put(out, " for " .. index .. " = 1, " .. LAST_INDEX .. " do")
-  local read = G.held_list .. "[" .. index .. "]"
+  local read = held_list .. "[" .. index .. "]"
   if value ~= nil then
     put(out, " local " .. value.name .. " = " .. read)
     read = value.name
@@ -1907,7 +1912,7 @@ local function match_statement(s: Ast.Match): Output
   G.matches = G.matches + 1
   local y = line_of(s.first)
   local out = new(y)
-  local held = "__m" .. tostring(G.matches)
+  local held = G.held_match .. tostring(G.matches)
   put(out, "do local " .. held .. " =")
   add_child(out, exp(s.scrutinee), " ")
   local pieces: mut {Output} = {}
@@ -2146,7 +2151,8 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
   G.fields = fields or {}
   G.spreads = spreads or {}
   G.lists = lists or {}
-  G.held_list, G.held_index = unused_name(scoped, "__cosmic_list"), unused_name(scoped, "__cosmic_i")
+  G.hidden = Scopes.unused_name(scoped, "__cosmic_")
+  G.held_match, G.held_value = Scopes.unused_name(scoped, "__m"), Scopes.unused_name(scoped, "__v")
   G.served = served == true
   G.truthy = truthy or Truthy.never_false
   G.classes = classes or {}
