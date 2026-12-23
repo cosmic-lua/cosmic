@@ -30,6 +30,8 @@
 -- taken from it. A row's Lua runs, so the file is trusted only as [`Fs.cache_dir`] and [`shared_compiles.open`] trust
 -- theirs: owned by this user and writable by no one else, as is its directory, and the file never a link. A row whose
 -- digest fails is a miss and is deleted. Every other failure to read or write the file is a miss too, and says nothing.
+--
+-- One row holds every module, so an edit to one `.tl` compiles them all again: about 9 s of a boot that takes 30 s.
 local root = ...
 local sys = require('cosmic.sys')
 
@@ -490,7 +492,8 @@ end
 -- The key of the compiler's row and the base of the modules' rows: the digests of the seed's Lua and of the sources of
 -- each file of `list` (`seed` and `sources`, by path), each with its path and in the order of the list, and of this file. The seed's Lua is what
 -- stage one runs, so the key names the compiler that made the row, not the release it came from. Nil when one cannot
--- be read or when the cache is off.
+-- be read or when the cache is off. This file is read a second time here, after core/boot.c loaded it: an edit in the
+-- milliseconds between them would key the rows to a text that is not the one running, which is not worth handing the text on.
 local function make_compiler_key(list, seed, sources, variables)
   if not location(variables) then
     return nil

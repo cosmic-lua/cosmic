@@ -219,6 +219,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
       return Code.rows(sources_of(root, indexed.all))
     end, root)
   end
+  -- A tool whose core alone is stale boots here too, though nothing of it runs: one rule for every verb.
   local code = reboot.stale_exit(argv, true, root, seen)
   if code ~= nil then
     return code

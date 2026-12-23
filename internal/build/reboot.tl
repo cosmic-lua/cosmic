@@ -1651,6 +1651,8 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     end
   end
   if not fresh then
+    -- What tells a stale tool is the staged rows, so a stale reader writes them even where another run holds the rebuild
+    -- lock, which `serialize` finds only after it.
     local staged, stage_trouble = work.stage(handle, standing)
     if staged == nil then
       log:complain(closing(handle, stage_trouble))
