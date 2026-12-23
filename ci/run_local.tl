@@ -569,7 +569,9 @@ local function execute(argv: {string}, program: string): integer
       (present(zig_unfinished) or tree_bytes(zig_kept) > zig_kept_limit) then
     say("removing the candidates' zig cache " .. zig_kept .. ": " ..
         (if present(zig_unfinished) then "the last boot on it did not end well" else "it is past its limit" end))
-    successful(probe("local F = require('cosmic.fs') assert(F.remove_tree(" .. string.format("%q", zig_kept) ..
+    -- Marked first, so that a removal cut off is made again, and what it left is not built on.
+    successful(probe("local F = require('cosmic.fs') assert(F.write(" .. string.format("%q", zig_unfinished) ..
+        ", '')) assert(F.remove_tree(" .. string.format("%q", zig_kept) ..
         ")) assert(F.remove_tree(" .. string.format("%q", zig_unfinished) .. "))"), "zig cache removal")
   end
   -- Only the start of that cache ([`ci.orchestration`]'s `boot`) reads the seed, and its copy below.

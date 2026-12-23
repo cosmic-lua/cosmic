@@ -177,10 +177,11 @@ is a fresh one. The state keeps the candidates' compiles, their zig cache
 (`zig-build/`) and the suites' verdicts (`cache/verdicts/`). So a suite runs
 only the tests that an edit since then reaches, as a pull request's does on
 main's verdicts (`COSMIC_CI_EVENT=local`, [`ci/orchestration.tl`]'s `stands`);
-the unsandboxed fixtures run each time. On a host that can sandbox no test (macOS, or
-a Linux that refuses namespaces) nothing holds a test to what it declares, and
-every test runs. The zig cache starts again after a boot
-that failed or was cut off, and past 4 GB.
+the unsandboxed fixtures run each time. On a host that
+can sandbox no test (macOS, or a Linux that refuses namespaces) nothing holds
+a test to what it declares, and every test runs on a new candidate. A `build`
+starts the zig cache again after a boot that was cut off or failed (a tree the
+compiler refuses is no such failure), and past 4 GB.
 `COSMIC_CI_EVENT= ci/run-local` runs every test. On four cores TIMES.
 
 `ci/run-local build self-rebuild` runs only the self-rebuild regression
