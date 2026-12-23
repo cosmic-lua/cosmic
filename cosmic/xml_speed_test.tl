@@ -7,7 +7,8 @@
 --- parser fails the long token's at about fourteen times), and a run of text
 --- held back in a buffer that grew by a fixed step. The rest hold the reader
 --- whole, subtrees and the writer to linear as they change. The reader is C, so its CPU
---- time is held ([`lang.cpu_time`]); subtrees and the writer are held to a count ([`lang.speed`]).
+--- time is held ([`lang.cpu_time`]); subtrees and the writer are held to a
+--- count ([`lang.speed`]), at most six times.
 local CpuTime = require("lang.cpu_time")
 local Speed = require("lang.speed")
 local Test = require("cosmic.test")
@@ -68,7 +69,7 @@ local function test_a_long_token_in_small_chunks_reads_in_linear_time()
   end, function()
     assert(feed(large, 64) == 2)
   end, 8)
-  assert(ok, "four times the token cost more than six times as much: " .. why)
+  assert(ok, "four times the token cost more than eight times the time: " .. why)
 end
 
 --- A run of text fed in small chunks is held back whole, in a buffer that
@@ -81,7 +82,7 @@ local function test_a_long_text_run_in_small_chunks_reads_in_linear_time()
   end, function()
     assert(feed(large, 64) == 3)
   end, 8)
-  assert(ok, "four times the text cost more than six times as much: " .. why)
+  assert(ok, "four times the text cost more than eight times the time: " .. why)
 end
 
 local function test_subtrees_read_in_linear_time()
@@ -92,7 +93,7 @@ local function test_subtrees_read_in_linear_time()
   end, function()
     assert(#Xml.subtrees("table/row"):take(large) == 2000)
   end, 6)
-  assert(ok, "four times the rows cost more than " .. tostring(6) .. " times the time: " .. why)
+  assert(ok, "four times the rows cost more than six times as much: " .. why)
 end
 
 local function test_write_is_linear()
@@ -103,5 +104,5 @@ local function test_write_is_linear()
   end, function()
     assert(Xml.write(large))
   end, 6)
-  assert(ok, "four times the rows cost more than " .. tostring(6) .. " times the time: " .. why)
+  assert(ok, "four times the rows cost more than six times as much: " .. why)
 end

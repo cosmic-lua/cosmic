@@ -92,17 +92,23 @@ static void dispatch (lua_State *L, lua_Debug *ar) {
   cosmic_coverage_count(L);
 }
 
-void cosmic_hook_set (lua_State *L, int lines, int budget) {
+/* Blocks the profiler's tick and its SIGTERM (core/profile.c), which each
+ * arm the hook, and keeps the mask before in `was`. False where no profile
+ * is taken, and nothing is blocked. */
+static bool hold_arms (sigset_t *was) {
   int signal_number = cosmic_profile_signal();
-  sigset_t held, was;
-  if (signal_number) {
-    /* The profiler's tick and its SIGTERM (core/profile.c) each
-     * arm the hook. */
-    sigemptyset(&held);
-    sigaddset(&held, signal_number);
-    sigaddset(&held, SIGTERM);
-    pthread_sigmask(SIG_BLOCK, &held, &was);
-  }
+  if (!signal_number) return false;
+  sigset_t held;
+  sigemptyset(&held);
+  sigaddset(&held, signal_number);
+  sigaddset(&held, SIGTERM);
+  pthread_sigmask(SIG_BLOCK, &held, was);
+  return true;
+}
+
+void cosmic_hook_set (lua_State *L, int lines, int budget) {
+  sigset_t was;
+  bool holding = hold_arms(&was);
   want_lines = lines;
   want_budget = budget > 0 ? budget : 0;
   generation++;
@@ -116,7 +122,7 @@ void cosmic_hook_set (lua_State *L, int lines, int budget) {
   } else {
     install(L, wanted_mask(), wanted_count(), 0);
   }
-  if (signal_number) pthread_sigmask(SIG_SETMASK, &was, NULL);
+  if (holding) pthread_sigmask(SIG_SETMASK, &was, NULL);
 }
 
 void cosmic_steps_start (lua_State *L) {
@@ -127,8 +133,12 @@ void cosmic_steps_start (lua_State *L) {
 
 int64_t cosmic_steps_stop (lua_State *L) {
   /* What `L` ran since its last event. Where a sample is armed, its count
-   * is the one to be given back. */
+   * is the one to be given back, or 0 for a count that starts anew. */
+  sigset_t was;
+  bool holding = hold_arms(&was);
   int left = armed == L ? armed_left : L->hookcount;
+  if (left == 0) left = STEPS_AN_EVENT;
+  if (holding) pthread_sigmask(SIG_SETMASK, &was, NULL);
   int64_t counted = steps + (STEPS_AN_EVENT - left);
   counting = false;
   cosmic_hook_set(L, want_lines, 0);

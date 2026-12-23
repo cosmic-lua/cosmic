@@ -569,8 +569,8 @@ static void install_hook (lua_State *L, Collector *collector);
 
 /* The budget ran out: disarm it before raising, so nothing the unwinding
  * runs is counted against it again. A coroutine made while it was armed
- * keeps its inherited count after a disarm; its later counts find the
- * budget unarmed and do nothing. */
+ * keeps its inherited count after a disarm, until its next count event takes
+ * it away (core/hook.c's `dispatch`). */
 void cosmic_coverage_count (lua_State *L) {
   Collector *collector = current_collector(L);
   if (!collector || collector->budget == 0) return;

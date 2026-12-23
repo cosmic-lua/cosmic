@@ -27,7 +27,8 @@ void cosmic_hook_set (lua_State *L, int lines, int budget);
 void cosmic_steps_start (lua_State *L);
 
 /* Ends the count `L` started and returns it: exact for `L`, and short of
- * up to 1,000 instructions for each thread it made. */
+ * up to 1,000 instructions for each thread it made and each time coverage
+ * starts or stops meanwhile. A thread made before the count is not counted. */
 int64_t cosmic_steps_stop (lua_State *L);
 
 /* Whether a count is running. */

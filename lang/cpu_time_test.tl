@@ -3,32 +3,11 @@
 local Clock = require("cosmic.clock")
 local CpuTime = require("lang.cpu_time")
 local Test = require("cosmic.test")
+local Work = require("lang.speed_fixture")
 
 Test.policy{}
 
---- Work that costs about `n` steps.
-local function linear(n: integer): function()
-  return function()
-    local sum = 0
-    for i = 1, n do
-      sum = sum + i % 7
-    end
-    assert(sum >= 0)
-  end
-end
-
---- Work that costs about `n` squared steps.
-local function quadratic(n: integer): function()
-  return function()
-    local sum = 0
-    for i = 1, n do
-      for j = 1, n do
-        sum = sum + (i + j) % 7
-      end
-    end
-    assert(sum >= 0)
-  end
-end
+local linear, quadratic = Work.linear, Work.quadratic
 
 local function test_four_times_the_linear_work_is_within_ten_times()
   local ok, why = CpuTime.within(linear(2000), linear(8000), 10)

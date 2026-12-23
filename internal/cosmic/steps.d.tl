@@ -4,7 +4,8 @@
 
 local record steps
   --- Calls `work` and returns the VM instructions it ran, those of the
-  --- coroutines it made with them (short of up to 1,000 for each), and the
+  --- coroutines it made with them (short of up to 1,000 for each, and
+  --- none for a coroutine made before), and the
   --- bytes Lua's allocator gave it: the whole of each block made or made
   --- larger. The garbage collector stands still meanwhile. Work inside a C
   --- function that allocates nothing is not counted. Raises what `work`
