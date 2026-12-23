@@ -163,7 +163,7 @@ kernel                               Linux; macOS
     sqlite3, its ext/misc functions  vendored, patched (patch/)
     yyjson, wuffs                    vendored, patched (patch/)
     c-ares, expat, aws-lc            vendored, patched (patch/)
-    miniz, zstd, nanopb, sha1dc      vendored pristine
+    miniz, zstd, sha1dc              vendored pristine
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
@@ -265,8 +265,7 @@ native, per target:
 - AWS-LC, which serves TLS and also hashing, HMAC, authenticated
   encryption, X25519, ML-KEM, big-integer arithmetic, and Ed25519,
   P-256 ECDSA, RSA and ML-DSA signatures.
-- nanopb for the Protocol Buffers wire format, and sha1dc for SHA-1
-  with collision detection, as git names objects.
+- sha1dc for SHA-1 with collision detection, as git names objects.
 - Wuffs to read deflate, zlib, xz and bzip2 and to hash CRC-32. its C
   is generated from a language whose compiler proves that no index
   leaves its bounds. it has no encoders, so miniz writes deflate, and
@@ -373,14 +372,11 @@ exists.
 - The Protocol Buffers wire format moved to C on both halves. take an
   845-byte message of a hundred fields. a decoder written by hand on
   the Teal reader took 180 µs, and takes 35 µs on the core's. the same
-  message written field by field took 75 µs, and takes 25 µs. nanopb,
-  which is fuzzed upstream (OSS-Fuzz), reads. the writer is the core's
-  own C, a varint and a copy for each field, held to the bytes the
-  reference implementation writes. nanopb reads each key, varint and
-  length. the core's own C indexes the fields and returns each by its
-  number and type ([`cosmic.protobuf`]). nanopb's generated structures
-  are not used. A varint whose tenth byte holds more than the 64th bit
-  is refused, as nanopb refuses it.
+  message written field by field took 75 µs, and takes 25 µs. the core's
+  own C reads and writes: it indexes the fields and returns each by its
+  number and type ([`cosmic.protobuf`]), and what it writes is held to the
+  bytes the reference implementation writes. A varint whose tenth byte
+  holds more than the 64th bit is refused.
 - XML starts in C on the same half. expat is fuzzed upstream
   (OSS-Fuzz) and bounds entity expansion. it reads no external entity
   unless a handler asks, and the core sets no such handler. expat
@@ -1194,8 +1190,7 @@ goes:
   narrows none of it.
 
 the processor is keyed, for good, by the features a core chooses code
-by, alone (`dispatched` in [`internal/build/declared_key.tl`], which
-[`ci/host_id.tl`] mirrors). they are AWS-LC's AES, SHA and
+by, alone (`dispatched` in [`internal/build/declared_key.tl`]). they are AWS-LC's AES, SHA and
 carry-less multiply instructions, Wuffs' vector checksums, and the VNNI instructions of the core's own int8
 vector search. no Linux core links a libm that dispatches. every one,
 the checked core too, is static musl. the rest of /proc/cpuinfo's
@@ -1304,7 +1299,7 @@ file once for all of them. a record whose anchor does not match fails
 the build by name.
 
 vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
-extensions, miniz, Wuffs, zstd, c-ares, yyjson, expat, nanopb, sha1dc,
+extensions, miniz, Wuffs, zstd, c-ares, yyjson, expat, sha1dc,
 mimalloc, AWS-LC, Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads. a library that needs a
@@ -2029,7 +2024,8 @@ target. a name marked intended is no module yet.
   of these, `html` is built ([`cosmic.html`]).
 
 a module for a file format names a function that reads it by what the
-function takes. `read` takes a path ([`Csv.read`]). `decode` takes the
+function takes. `read` takes a path ([`CsvFile.read`]), and stands in a
+module of its own, so that the decoder only computes. `decode` takes the
 text or bytes themselves ([`Csv.decode`], [`X509.decode`]). `parse` is for
 a syntax rather than a file's format: a URL, a date, a diff.
 
@@ -2091,7 +2087,6 @@ with the status `proposed`.
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`internal/build/zig_fetch.tl`]: ../internal/build/zig_fetch.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/host_id.tl`]: ../ci/host_id.tl
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
 [`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
@@ -2203,7 +2198,7 @@ with the status `proposed`.
 [`cosmic/sandbox/init.tl`]: ../cosmic/sandbox/init.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
 [`Csv.decode`]: ../cosmic/csv.tl
-[`Csv.read`]: ../cosmic/csv.tl
+[`CsvFile.read`]: ../cosmic/csv/file.tl
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl

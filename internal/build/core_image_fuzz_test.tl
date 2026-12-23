@@ -56,7 +56,7 @@ end
 local function elf_fields(bytes: string): {{integer}}
   local fields: mut {{integer}} = { { 33, 8 }, { 41, 8 }, { 55, 2 }, { 57, 2 }, { 59, 2 },
     { 61, 2 }, { 63, 2 }, { 73, 8 }, { 97, 8 } }
-  local shoff = if #bytes >= 48 then (string.unpack("<i8", bytes, 41)) else 0 end
+  local shoff = if #bytes >= 48 then math.min((string.unpack("<i8", bytes, 41)), #bytes) else 0 end
   for index = 0, 3 do
     local at = shoff + index * 64 + 1
     for _, f in ipairs({ { 0, 4 }, { 4, 4 }, { 24, 8 }, { 32, 8 } }) do

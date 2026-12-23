@@ -64,6 +64,7 @@
 --- The limits hold what is read, not what is then written. A string that stands in many places is one
 --- object in the binary form and is written at each place in the XML form, so the XML of a value can be far
 --- larger than the binary it was read from: `max_bytes` bounds what [`Plist.encode`] writes.
+--- @computes
 
 local raw = require("internal.cosmic.xml")
 local Codec = require("cosmic.codec")

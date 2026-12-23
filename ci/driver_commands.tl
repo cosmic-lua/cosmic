@@ -72,7 +72,7 @@ local commands: {string:Command} = {
     usage = "", handler = ZigRestat.restat_command },
   ["ceilings-base"] = { about = "name the merge base of this commit with main, which the format check holds the markers to",
     usage = "", handler = CeilingsBase.ceilings_base_command },
-  ["leg-host-id"] = { about = "name the leg's host, and its verdict cache, from its container or runner and its processor features",
+  ["leg-host-id"] = { about = "name the leg's host, and its verdict cache, from its container or runner and its kernel",
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",
     usage = "", handler = ChangedPaths.command },

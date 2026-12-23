@@ -39,6 +39,7 @@
 --- Code generator, whose algorithm it follows, given the text as one
 --- byte segment at the same level, without raising the level, and with
 --- the same mask or none named.
+--- @computes
 
 local raw_xml = require("internal.cosmic.xml")
 local Failure = require("cosmic.failure")

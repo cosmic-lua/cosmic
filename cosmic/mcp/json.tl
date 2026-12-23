@@ -6,6 +6,7 @@
 ---     local tools = assert(session:tools())
 ---     print(assert(Json.encode(McpJson.list(tools, McpJson.tool))))
 --- @public
+--- @computes
 
 local Json = require("cosmic.json")
 local Mcp = require("cosmic.mcp")

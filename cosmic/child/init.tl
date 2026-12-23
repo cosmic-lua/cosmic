@@ -292,7 +292,8 @@ local record Options
   --- the program a pipe and copy the log from that, as
   --- [`cosmic.sandbox.held_run`] does. On Linux a program that runs as the
   --- user who made a pipe can open the pipe's other end through
-  --- /proc/self/fd/N: give it a pipe that no other process shares.
+  --- /proc/self/fd/N: give it a pipe that no other process shares, or run it
+  --- with [`cosmic.sandbox.held_run`], which relays a standard stream.
   fds?: {integer:integer | string}
   --- How many bytes of each captured stream are kept, the newest ones,
   --- and how many unread bytes of each streamed one are held before the

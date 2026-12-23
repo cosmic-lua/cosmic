@@ -1110,6 +1110,7 @@ end
 --- Docs that hold [`cosmic.csv`] and the tools' own [`cosmic.store`], as a binary's would.
 local CSV_DOCS <const>: StandardMeant.Docs = {
   index = { { module = "cosmic.csv", text = "CSV reading and writing.", closed = "" },
+    { module = "cosmic.csv.file", text = "CSV files.", closed = "" },
     { module = "cosmic.store", text = "The tools' own store.", closed = "" } },
   exact = function(_: string): {{string}} return {} end,
   takes = function(_: string): {{string}} return {} end,
@@ -1140,6 +1141,8 @@ local function test_a_name_not_declared_that_names_a_cosmic_module_is_told_the_r
       "local d = Store.open()\nCsv = 1\nreturn a + b + c + d\n")
   local said = fixes["`Csv` is not declared"]
   assert(said == "require its module above this use: `local Csv = require(\"cosmic.csv\")`", said)
+  said = undeclared_fixes("local a = CsvFile.read(\"x\")\nreturn a\n")["`CsvFile` is not declared"]
+  assert(said == "require its module above this use: `local CsvFile = require(\"cosmic.csv.file\")`", said)
   -- A name in lower case is a variable more often, a name no module answers to and one of the tools' own module keep
   -- the general fix, as does a name assigned with no declaration.
   for _, name in ipairs({ "csv", "Nosuch", "Store" }) do
