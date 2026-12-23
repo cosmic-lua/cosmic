@@ -10,7 +10,6 @@ local Doc = require("cosmic.doc")
 local Lexer = require("lang.lexer")
 local String = require("cosmic.string")
 local _ = require("internal.build.reads.all")
-local tree_common = require("internal.build.tree_checks.common")
 local type build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
 
@@ -385,7 +384,7 @@ local packagers: {string: string} = {
 --- Each read of `package` in `text`, that of the file `file` of the tree, unless it is one of `files` (by default [`packagers`]), as
 --- `<file>:<line>: reads \`package\`...`: a name `package` that is no field (`t.package`, `s:package()`, `{ package = 1 }`, a field `package: T` declared),
 --- so that an alias (`local p = package`), an index (`package["searchers"]`) and each field are all found.
-function tree_readers.package_readers_in(file: string, text: string, files?: {string: string}): {string}
+function tree_readers.package_readers(file: string, text: string, files?: {string: string}): {string}
   local permitted = files or packagers
   local out: mut {string} = {}
   -- A test is exempt: the worker holds it to its closure, so a test that reads `package` can load nothing the build
@@ -407,13 +406,6 @@ function tree_readers.package_readers_in(file: string, text: string, files?: {st
     end
   end
   return out
-end
-
---- [`tree_readers.package_readers_in`] of every file of the tree under `root`.
-function tree_readers.package_readers(root: string, files?: {string: string}): {string}
-  return tree_common.each_source(root, function(file: string, text: string): {string}
-    return tree_readers.package_readers_in(file, text, files)
-  end)
 end
 
 --- The files that turn text into a chunk, tests apart: `load` and the names of its family, which build a function from
@@ -439,7 +431,7 @@ local loaders: {string: string} = {
 --- Each use of `load`, `loadfile`, `dofile` or `loadstring` as a name in `text`, that of the file `file` of the tree,
 --- unless it is one of `files` (by default [`loaders`]) or a test, as `<file>:<line>: ...`: a name that is no field (`t.load`, `s:load()`, a field
 --- `load: T` declared) and no function being defined, so that a call, an alias and an argument are all found.
-function tree_readers.text_loaders_in(file: string, text: string, files?: {string: string}): {string}
+function tree_readers.text_loaders(file: string, text: string, files?: {string: string}): {string}
   local permitted = files or loaders
   local named: {string: boolean} = { load = true, loadfile = true, dofile = true, loadstring = true }
   local out: mut {string} = {}
@@ -476,13 +468,6 @@ function tree_readers.text_loaders_in(file: string, text: string, files?: {strin
   return out
 end
 
---- [`tree_readers.text_loaders_in`] of every file of the tree under `root`.
-function tree_readers.text_loaders(root: string, files?: {string: string}): {string}
-  return tree_common.each_source(root, function(file: string, text: string): {string}
-    return tree_readers.text_loaders_in(file, text, files)
-  end)
-end
-
 --- The one file that sends descriptors, tests apart, and why.
 local senders: {string: string} = {
   ["internal/cosmic/handoff.tl"] = "holds each socket it sends until the receiver has it, as macOS needs",
@@ -490,7 +475,7 @@ local senders: {string: string} = {
 
 --- Each use of `sendfds` as a field in `text`, that of the file `file` of the tree, unless it is one of `files` (by default
 --- [`senders`]) or a test, as `<file>:<line>: ...`: the call and the function taken as a value alike, whatever name holds the module.
-function tree_readers.descriptor_senders_in(file: string, text: string, files?: {string: string}): {string}
+function tree_readers.descriptor_senders(file: string, text: string, files?: {string: string}): {string}
   local permitted = files or senders
   local out: mut {string} = {}
   if permitted[file] == nil and file:match("_test%.tl$") == nil and
@@ -507,13 +492,6 @@ function tree_readers.descriptor_senders_in(file: string, text: string, files?: 
     end
   end
   return out
-end
-
---- [`tree_readers.descriptor_senders_in`] of every file of the tree under `root`.
-function tree_readers.descriptor_senders(root: string, files?: {string: string}): {string}
-  return tree_common.each_source(root, function(file: string, text: string): {string}
-    return tree_readers.descriptor_senders_in(file, text, files)
-  end)
 end
 
 return tree_readers

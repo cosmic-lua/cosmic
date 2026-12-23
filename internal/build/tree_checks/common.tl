@@ -82,22 +82,6 @@ function tree_common.sources_of(root: string, keep?: function(file: string): boo
   return out, ""
 end
 
---- What `check` says of each file of the tree under `root` ([`tree_common.sources_of`]), of its path and its text, in the
---- order of the files.
-function tree_common.each_source(root: string, check: function(file: string, text: string): {string}): {string}
-  local sources, trouble = tree_common.sources_of(root)
-  if sources == nil then
-    return { "reading the sources: " .. trouble }
-  end
-  local out: mut {string} = {}
-  for _, entry in ipairs(sources) do
-    for _, line in ipairs(check(tree_common.nth(entry, 1), tree_common.nth(entry, 2))) do
-      out[#out + 1] = line
-    end
-  end
-  return out
-end
-
 --- The modules a source requires by a literal name, as `require("m")` or `pcall(require, "m")`: the parser's own
 --- reading of the file `file`. A file that does not parse is read by its text, a name in a comment or a string counting
 --- too, which costs a key that moves for no reason and never a missed edge.

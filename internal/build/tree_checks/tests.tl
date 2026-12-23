@@ -14,7 +14,7 @@ end
 --- Each early return of a test in `text`, that of the file `file` of the tree, where that is a `*_test.tl` ([`TestReturns`]), as `<file>:<line>:
 --- <test> returns early ...`. A test that cannot check its subject here declares `requires` or calls `Test.skip(reason)`
 --- (doc/testing.md, "skipping"); a `return` passes having checked nothing.
-function tree_tests.test_returns_in(file: string, text: string): {string}
+function tree_tests.test_returns(file: string, text: string): {string}
   local out: mut {string} = {}
   -- A fixture of the CI driver runs in the fixture project the driver places it in, by that project's rules.
   if file:match("_test%.tl$") ~= nil and text:find("return", 1, true) ~= nil and
@@ -39,11 +39,6 @@ function tree_tests.test_returns_in(file: string, text: string): {string}
   return out
 end
 
---- [`tree_tests.test_returns_in`] of every file of the tree under `root`.
-function tree_tests.test_returns(root: string): {string}
-  return tree_common.each_source(root, tree_tests.test_returns_in)
-end
-
 --- The fewest tokens a helper has for [`test_clones`] to compare it. Below about 30, a wrapper that two files write
 --- alike is no copy of the other.
 local CLONE_TOKENS = 30
@@ -55,26 +50,18 @@ local record CloneSite
   name: string
 end
 
---- Each top-level `local function` that is no test, of a `*_test.tl` or `*_fixture.tl` file under `root`, written
---- token for token as one in another such file ([`TestClones`]), as `<file>:<line>: <name> is ...`, one for each
---- set of copies. A copy is fixed in one place: a helper goes into a shared fixture (internal/build/test_support_fixture.tl,
---- internal/build/test_sandbox_fixture.tl, internal/build/child_policy_fixture.tl ...), and each file requires it.
-function tree_tests.test_clones(root: string, threshold?: integer): {string}
-  local sources, trouble = tree_common.sources_of(root)
-  if sources == nil then
-    return { "reading the sources: " .. trouble }
-  end
-  return tree_tests.clones_among(sources, threshold)
-end
-
---- Whether [`tree_tests.clones_among`] looks for helpers in the file `file`, whose text is `text`.
+--- Whether [`tree_tests.test_clones`] looks for helpers in the file `file`, whose text is `text`.
 function tree_tests.holds_helpers(file: string, text: string): boolean
   return text:find("local function", 1, true) ~= nil and
     (file:match("_test%.tl$") ~= nil or file:match("_fixture%.tl$") ~= nil)
 end
 
---- [`tree_tests.test_clones`] over `sources`, pairs of a file's path and its text.
-function tree_tests.clones_among(sources: {{string}}, threshold?: integer): {string}
+--- Each top-level `local function` that is no test, of a `*_test.tl` or `*_fixture.tl` file among `sources`, pairs of a
+--- path and a text, written token for token as one in another such file ([`TestClones`]), as
+--- `<file>:<line>: <name> is ...`, one for each set of copies. A copy is fixed in one place: a helper goes into a shared
+--- fixture (internal/build/test_support_fixture.tl, internal/build/test_sandbox_fixture.tl,
+--- internal/build/child_policy_fixture.tl ...), and each file requires it.
+function tree_tests.test_clones(sources: {{string}}, threshold?: integer): {string}
   local least = threshold or CLONE_TOKENS
   local out: mut {string} = {}
   -- Only the files that are tests or fixtures take part, on both sides of a pair. A helper is read only where its head
@@ -205,8 +192,8 @@ local PROGRAM_EXEMPT: {string: string} = {
 --- Each `Proc.find("<program>")` in `text`, that of the file `file` of the tree, where that is a `*_test.tl`, that names a program neither in
 --- the baseline (`sh`, `cat`, `env`), nor declared as `"program:<name>"` in the same file, nor exempt, as `<file>:<line>:
 --- looks for <program> ...`. A test that needs a program declares `requires = { "program:<name>" }` so a leg that
---- promises it fails when it is absent. ci/ is a tree of its own, which `sources_of` does not read.
-function tree_tests.undeclared_programs_in(file: string, text: string): {string}
+--- promises it fails when it is absent.
+function tree_tests.undeclared_programs(file: string, text: string): {string}
   local out: mut {string} = {}
   local watched = file:match("_test%.tl$") ~= nil
   if watched and text:find("Proc.find(", 1, true) ~= nil then
@@ -224,11 +211,6 @@ function tree_tests.undeclared_programs_in(file: string, text: string): {string}
     end
   end
   return out
-end
-
---- [`tree_tests.undeclared_programs_in`] of every file of the tree under `root`.
-function tree_tests.undeclared_programs(root: string): {string}
-  return tree_common.each_source(root, tree_tests.undeclared_programs_in)
 end
 
 return tree_tests

@@ -1,6 +1,8 @@
---- The checks of the tree that each read its sources as text, one file at a time, run together: over sources read once,
---- with what each said of a file kept in the check memo ([`internal.build.check_memo`]) by the file's path and text. So a
---- run of `cosmic check .` lexes and parses only the files that changed since the last.
+--- The checks of the tree that read its sources as text, run together over sources read once, with what they said kept in
+--- the check memo ([`internal.build.check_memo`]). What the checks of one file at a time said is kept by the file's path and
+--- text, so a run lexes and parses for them only the files that changed. Two are kept whole: the copied helpers, looked
+--- for again in every test and fixture once one of those changed, and the Teal under `ci/testdata`, all compiled again once
+--- a file of it changed.
 local type Sqlite = require("cosmic.sqlite")
 local _ = require("internal.build.reads.all")
 local check_memo = require("internal.build.check_memo")
@@ -21,16 +23,16 @@ end
 --- Each check of one file's text, in the order their findings are told.
 local FILE_CHECKS: {FileCheck} = {
   { word = "package", of = function(file: string, text: string): {string}
-    return tree_readers.package_readers_in(file, text)
+    return tree_readers.package_readers(file, text)
   end },
   { word = "loaders", of = function(file: string, text: string): {string}
-    return tree_readers.text_loaders_in(file, text)
+    return tree_readers.text_loaders(file, text)
   end },
   { word = "sent descriptors", of = function(file: string, text: string): {string}
-    return tree_readers.descriptor_senders_in(file, text)
+    return tree_readers.descriptor_senders(file, text)
   end },
-  { word = "early returns", of = tree_tests.test_returns_in },
-  { word = "programs", of = tree_tests.undeclared_programs_in },
+  { word = "early returns", of = tree_tests.test_returns },
+  { word = "programs", of = tree_tests.undeclared_programs },
 }
 
 --- The kind of row that holds what the checks said.
@@ -50,8 +52,6 @@ end
 --- in `memo` where it is given. `declared` names what the standard library declares, which the Teal under `ci/testdata` is
 --- compiled against; without it, that Teal is compiled each run.
 function tree_scans.run(root: string, memo?: Sqlite.Handle, declared?: string): {string}
-  local sources, trouble = tree_common.sources_of(root)
-  if sources == nil then return { "reading the sources: " .. trouble } end
   local kept: Sqlite.Handle? = nil
   local salt = ""
   if memo ~= nil then
@@ -62,15 +62,22 @@ function tree_scans.run(root: string, memo?: Sqlite.Handle, declared?: string): 
     end
   end
   local out: mut {string} = {}
+  local testdata = tree_ci.testdata_of(root)
   local ci_memo = if declared ~= nil then kept else nil end
-  local ci_key = check_memo.key(salt, "ci testdata", (declared or "") .. "\0" .. tree_ci.testdata_key(root))
+  local ci_key = check_memo.key(salt, "ci testdata", (declared or "") .. "\0" .. tree_ci.testdata_key(testdata))
   if ci_memo == nil or check_memo.get(ci_memo, KIND, ci_key) == nil then
-    local found = tree_ci.ci_testdata(root)
+    local found = tree_ci.ci_testdata(root, testdata)
     for _, line in ipairs(found) do
       out[#out + 1] = "ci testdata: " .. line
     end
     -- Only a pass is kept: a finding can be of the tool, one that carries no declarations, and not of the files.
     if ci_memo ~= nil and #found == 0 then check_memo.put(ci_memo, KIND, ci_key, "") end
+  end
+  local sources, trouble = tree_common.sources_of(root)
+  if sources == nil then
+    if kept ~= nil then check_memo.finish(kept, KIND, nil, true) end
+    out[#out + 1] = "reading the sources: " .. trouble
+    return out
   end
   local by_check: mut {string: mut {string}} = {}
   -- The helpers of one file are compared with every other's, so what is found of them is kept for all these files at once.
@@ -106,7 +113,7 @@ function tree_scans.run(root: string, memo?: Sqlite.Handle, declared?: string): 
   for _, row in ipairs(kept_lines(kept, check_memo.key(salt, "copied helpers", table.concat(helper_keys, "\0")),
       function(): {{string}}
         local rows: mut {{string}} = {}
-        for _, line in ipairs(tree_tests.clones_among(with_helpers)) do
+        for _, line in ipairs(tree_tests.test_clones(with_helpers)) do
           rows[#rows + 1] = { line }
         end
         return rows
