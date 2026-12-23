@@ -170,6 +170,7 @@ local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local PlantedLink = require("internal.cosmic.planted_link")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 
@@ -190,7 +191,11 @@ local record Policy
     --- ([`cosmic.child`]'s `ask_connect`): the tools are then given
     --- `cert_file`, as with `network`.
     asks?: boolean
-    --- More paths, each with its letters of "rwxc".
+    --- More paths, each with its letters of "rwxc", relative to the working
+    --- directory or absolute. Each is granted by its real path, and refused
+    --- where it is reached through a link a snippet of an earlier run may
+    --- have planted: one beneath the working directory, the kept home or
+    --- another of these that leads out of it.
     grants: {Sandbox.Path}
     --- On macOS, the mark that finds the processes of the run's commands
     --- at its end ([`Sandbox.mark`]).
@@ -1269,6 +1274,34 @@ local function connect_of(config: Policy.Config): {string}
   return out
 end
 
+--- The grants of `config` in the working directory `root`, each by its real
+--- path, or nil and why one is refused. The start of a sandbox refuses a
+--- planted link too, and would meet none in a real path: so each is walked
+--- here, by the name it was given.
+local function opened_by(root: string, config: Policy.Config): {Sandbox.Path}?, string
+  local roots: mut {PlantedLink.Root} = { { real = root, writes = config.mode == "write" } }
+  if config.home ~= nil then
+    roots[#roots + 1] = { real = reached(config.home), writes = config.mode == "write" }
+  end
+  local function whole(path: string): string
+    return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
+  end
+  for _, g in ipairs(config.grants) do
+    local real, _ = Fs.absolute(whole(g.path))
+    if real ~= nil then
+      roots[#roots + 1] = { real = real, writes = g.letters:find("[wc]") ~= nil }
+    end
+  end
+  local out: mut {Sandbox.Path} = {}
+  for _, g in ipairs(config.grants) do
+    local walked = PlantedLink.walk(whole(g.path), roots)
+    if walked.refused ~= "" then return nil, "--grant " .. g.path .. ": " .. walked.refused end
+    -- One that is not there keeps its name, which the start refuses.
+    out[#out + 1] = { path = walked.real or whole(g.path), letters = g.letters }
+  end
+  return out, ""
+end
+
 --- The policy `config` asks for in `cwd`: nil and "" for mode off, or
 --- nil and why where it cannot be made.
 function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
@@ -1280,6 +1313,8 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   -- Each by its real name, which Seatbelt matches (macOS's /etc is /private/etc).
   local root, root_why = Fs.absolute(cwd)
   if root == nil then return nil, tostring(root_why) end
+  local opened, opened_why = opened_by(root, config)
+  if opened == nil then return nil, opened_why end
   local uncapped, uncapped_why = uncapped_in(root, config.uncapped)
   if uncapped == nil then return nil, uncapped_why end
   -- The working directory is granted whole, so one that holds what is kept
@@ -1327,7 +1362,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     -- Where a command may write: the working directory, its kept home and what a grant opens to writes.
     local writable: mut {string} = { root }
     if config.home ~= nil then writable[#writable + 1] = reached(config.home) end
-    for _, g in ipairs(config.grants) do
+    for _, g in ipairs(opened) do
       if g.letters:find("[wc]") ~= nil then writable[#writable + 1] = reached(g.path) end
     end
     local unheld, unread = linked_caps(root .. "/.git", root, repository)
@@ -1429,7 +1464,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
       for _, dir in ipairs(repository) do
         if Fs.within(real, reached(dir)) then held = true end
       end
-      for _, g in ipairs(config.grants) do
+      for _, g in ipairs(opened) do
         local at = reached(g.path)
         if g.letters:find("[wc]") ~= nil and not held then
           if Fs.within(real, at) then
@@ -1456,7 +1491,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     local real, _ = Fs.absolute(path)
     if real ~= nil then grants[#grants + 1] = { path = real, letters = "r" } end
   end
-  for _, g in ipairs(config.grants) do
+  for _, g in ipairs(opened) do
     for _, kept in ipairs(config.kept_out or {}) do
       local real, _ = Fs.absolute(kept)
       local held = real or kept
@@ -1509,7 +1544,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
       local at = root .. "/" .. name
       local status, _ = Fs.status(at)
       local writes: mut {string} = {}
-      for _, g in ipairs(config.grants) do
+      for _, g in ipairs(opened) do
         local real, _ = Fs.absolute(g.path)
         if g.letters:find("[wc]") ~= nil then writes[#writes + 1] = real or g.path end
       end

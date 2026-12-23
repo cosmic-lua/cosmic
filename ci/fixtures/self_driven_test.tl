@@ -81,8 +81,8 @@ Test.policy{
 -- self-driven bounds say the runs), so its bound is 360 s.
 local boot_timeout_ns <const> = Clock.seconds(360)
 
--- An install is one download of about 55 MB, from a few mirrors in turn and then ziglang.org. The bound leaves room for
--- two mirrors that trickle to their own limit of 180 s (internal/build/zig_fetch.tl).
+-- An install is one download of about 55 MB, from this project's copy, then a few mirrors in turn, then ziglang.org.
+-- The bound leaves room for two of them that trickle to their own limit of 180 s (internal/build/zig_fetch.tl).
 local install_timeout_ns <const> = Clock.seconds(420)
 
 --- `product` as a tool built from the tree at `tree`, which it runs a file of: the product is built from the checkout

@@ -24,7 +24,10 @@
 --- fails, so the report names a small case rather than the first one
 --- found. The report gives the seed, the iteration, the input's own
 --- case (`FUZZ_CASE`, which checks that one input alone), and the input
---- in hex, and keeps the input in a file. A check that fails an input
+--- in hex, and keeps the input in a file. Shrinking stops after 3 seconds,
+--- or once the property's `FUZZ_SECONDS` are over where that is later, and the smallest input so far is
+--- reported, so that a slow check's failure is told before the test's
+--- deadline. A check that fails an input
 --- and then holds for it is reported flaky rather than shrunk.
 ---
 --- Crash containment is the test runner's: every test runs in a worker
@@ -143,6 +146,11 @@ local read_hook = assert(load("return __cosmic_tc", "=fuzz", "t", Globals.table(
 --- smallest failing one found so far.
 local SHRINK_TRIES <const> = 2000
 
+--- How many seconds it may take over them, unless the property's seconds
+--- to draw in leave more: well under a test's deadline (10 s by default),
+--- since a test ended there reports no input at all.
+local SHRINK_SECONDS <const> = 3
+
 --- The most bytes of a failing input a report spells out in hex; the
 --- file it is kept in holds all of it.
 local SHOWN_BYTES <const> = 512
@@ -174,6 +182,10 @@ local record Fuzz
     int: function(Source, min: integer, max: integer): integer
   end
 
+  --- What a property that did not hold says of why, for a person to read. It is a verdict on the input, not the
+  --- failure of a call, so it is words and no [`cosmic.failure`].
+  type Reason = string
+
   --- One property to fuzz.
   record Property
     --- Names the property in every report and in its kept input's file.
@@ -183,7 +195,7 @@ local record Fuzz
     gen: function(Source): string
     --- True when the property holds for `input`, or false and what
     --- failed. A raise fails it the same way.
-    check: function(input: string): boolean, string
+    check: function(input: string): boolean, Reason
     --- The directory the input under test is kept in: a test's own
     --- temporary directory. Nothing is kept without one.
     dir?: string
@@ -810,7 +822,14 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
         local candidate_verdict = attempt_all(p, candidate, budget, starve)
         return not candidate_verdict.held and candidate_verdict.by_starving, used
       end
-      local shrunk = shrink.shrink(draws, fails, SHRINK_TRIES)
+      -- What the seconds to draw in leave, where that is longer: together they stay within the deadline that a
+      -- run given FUZZ_SECONDS has where none is named, ten times those.
+      local shrink_began = Clock.monotonic_ns()
+      local shrink_until = math.max(shrink_began + Clock.seconds(SHRINK_SECONDS), began_ns + Clock.seconds(seconds))
+      local shrunk = shrink.shrink(draws, fails, SHRINK_TRIES, function(): boolean
+        return Clock.monotonic_ns() >= shrink_until
+      end)
+      local stopped = if shrunk.reason == "time" then (", stopped after %d s"):format((shrink_until - shrink_began) // Clock.seconds(1)) else "" end
       local smallest, tries = shrunk.draws, shrunk.tries
       local small = build(p.gen, shrink.values_of(smallest))
       local small_verdict = attempt_all(p, small, budget, starve)
@@ -827,10 +846,10 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
       if kept ~= nil then local _, _ = Fs.write(kept, small) end
       local keep = corpus_of(p) .. "/" .. corpus_name(small)
       error(("fuzz %s: %s: %s\n" ..
-        "  shrunk in %s from %s and %s to %s and %s; input (hex): %s%s\n" ..
+        "  shrunk in %s%s from %s and %s to %s and %s; input (hex): %s%s\n" ..
         "  %s\n  reproduce: %s\n" ..
         "  once fixed, keep it as a regression case: %s"):
-          format(p.name, where, reason, String.counted(tries, "try", "tries"), String.counted(#draws, "draw"),
+          format(p.name, where, reason, String.counted(tries, "try", "tries"), stopped, String.counted(#draws, "draw"),
             String.counted(#input, "byte"), String.counted(#smallest, "draw"), String.counted(#small, "byte"),
             shown(small, shown_most), flaky, where_kept(), reproduce, keep_hint(small, keep)), 0)
       return false -- checked: unreachable
@@ -987,8 +1006,8 @@ end
 --- @param p Property The property; its generator is not used
 --- @param input string The input to check
 --- @return boolean True when the property held
---- @return string What failed, when it did not
-function Fuzz.replay(p: Fuzz.Property, input: string): boolean, string
+--- @return Reason What failed, when it did not
+function Fuzz.replay(p: Fuzz.Property, input: string): boolean, Fuzz.Reason
   return attempt(p.check, input, p.budget or DEFAULT_BUDGET)
 end
 

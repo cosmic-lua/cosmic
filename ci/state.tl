@@ -24,7 +24,7 @@ local record State
     sandbox?: string
     parts?: {string:string}
     --- What its verdict cache held as it began, as its census line
-    --- said it ([`SuiteOutput.held`] reads it); nil where it said none.
+    --- said it; nil where it said none.
     held?: string
   end
   --- A key part: the name `cosmic test` says it by and its column.

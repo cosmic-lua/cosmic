@@ -576,7 +576,11 @@ local MUST <const> = "local must = function(...) local v, why = ... if select('#
 local function generated(run: Programs.Run, wraps: {integer: string}, kind_only: boolean?): string
   local inputs = Codegen.inputs_of(run.result, run.lowered)
   if kind_only == true then
-    inputs.enums = nil
+    local types: mut {integer: Types.Type} = {}
+    for id, t in pairs(run.lowered.types) do
+      types[id] = if (t.tag == "named") and t.decl.kind == "enum" then run.program.store.string else t end
+    end
+    inputs.types = types
   end
   -- A method call of a record's function: a record of the program, reached by its name; one of a module, by a `require` of it.
   local receivers: mut {integer: string} = {}

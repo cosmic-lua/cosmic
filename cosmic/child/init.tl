@@ -876,6 +876,8 @@ end
 --- Why a start with routes and no relay fails: nothing would ask for them.
 local UNRELAYED_ROUTES <const> = "routes are given, but the policy grants no connect, so no relay asks for them: " ..
   "grant each routed target"
+--- The same of a start with [`ask_connect`].
+local UNRELAYED_ASK <const> = "ask_connect is given, but the policy grants no connect, so no relay asks: grant a target"
 
 local function unfit(why: string): nil, Failure
   return nil, Failure.new("sandbox: policy: " .. why)
@@ -3344,6 +3346,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
+  if not relayed and opts.ask_connect ~= nil then return unfit(UNRELAYED_ASK) end
   local file = isolates(merged, "file")
   local proc = isolates(merged, "proc")
   local nest = require("cosmic.sandbox").nests(merged)
@@ -3607,6 +3610,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
+  if not relayed and opts.ask_connect ~= nil then return unfit(UNRELAYED_ASK) end
   -- The child leads a session of its own, so that it has no controlling
   -- terminal (the caller's would let it push input into the caller's
   -- session): a session is a group of its own too, so a start that wants

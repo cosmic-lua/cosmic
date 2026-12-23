@@ -108,6 +108,14 @@ function relay_wire_fixture.records(message: string, sizes?: {integer}, version?
   return table.concat(out)
 end
 
+--- A MongoDB message (OP_MSG) of `size` bytes in all, whose request id is
+--- `request`: a protocol that is not TLS, whose first bytes may look like a
+--- ClientHello's record.
+function relay_wire_fixture.mongodb(size: integer, request: integer): string
+  local head = string.pack("<I4I4I4I4", size, request, 0, 2013)
+  return head .. ("\0"):rep(size - #head)
+end
+
 --- A CONNECT request for `target`, with `headers` (whole lines, no CRLF).
 function relay_wire_fixture.connect(target: string, headers?: {string}, version?: string): string
   local lines = { "CONNECT " .. target .. " " .. (version or "HTTP/1.1") }

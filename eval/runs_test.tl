@@ -13,7 +13,7 @@ local function spent(refused: integer): Runs.Spent
   return { requests = 3, input = 10, output = 20, cache_read = 30, cache_write = 40, cost = 0.5, seconds = 2.5,
     tools = 4, runs = 3, refused = refused, codes = { field_unknown = refused }, causes = { ["lang: x"] = refused },
     layers = { lang = refused }, guesses = { ["Json.nope (field_unknown)"] = 1 }, resends = 1, sorts = 0,
-    helpers = { sed = 2 }, first_read = 5 }
+    helpers = { sed = 2 }, printed = { files = 7 }, first_read = 5, start = 80, subagents = 0.125 }
 end
 
 local function result(tool: string, task: string, rep: integer, grade: string, refused: integer): Runs.Result
@@ -42,7 +42,7 @@ local function test_a_run_put_is_found_again_with_what_it_spent()
   assert(got.grade == "pass" and got.wall == 12.5 and got.tool == "a")
   local s = assert(got.spent)
   assert(s.requests == 3 and s.refused == 2 and s.cost == 0.5 and s.codes["field_unknown"] == 2 and s.helpers["sed"] == 2)
-  assert(s.layers["lang"] == 2 and s.first_read == 5 and s.resends == 1)
+  assert(s.layers["lang"] == 2 and s.first_read == 5 and s.start == 80 and s.subagents == 0.125 and s.resends == 1)
   -- A second put of the same run replaces it.
   assert(Runs.put(db, "r1", arm, "m", result("a", "t", 1, "fail", 0)))
   assert(assert(known(db)).grade == "fail")

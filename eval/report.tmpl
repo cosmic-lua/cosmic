@@ -16,6 +16,22 @@ Model {{.model}}; runs of each task with each tool: {{.reps}}; fixture {{.fixtur
 {{range .totals -}}
 - {{.tool}}: {{.passed}} of {{.n}} passed{{with .unfit}} ({{.}} unfit on this fixture, left out){{end}}{{with .broken}} ({{.}} broken, left out: the agent ended before a request was answered){{end}}; ${{.cost | eval.report_data.fixed4}}, {{.cache_read | eval.report_data.fixed0}} cache read, {{.cache_write | eval.report_data.fixed0}} cache write, {{.output | eval.report_data.fixed0}} out a run; ${{.total | eval.report_data.fixed3}} in all
 {{end}}
+{{- with .solved}}
+## dollars for each solved task
+
+The cost of every graded run, the failed ones too, over the runs that passed, each task weighed alike. The interval is from drawing each task's runs anew.
+
+{{range . -}}
+- {{.tool}}: ${{.cost | eval.report_data.fixed4}}{{with .against}}; {{.}}{{end}}{{with .start}}; a run starts at {{. | eval.report_data.fixed0}} tokens{{end}}{{with .subagents}}; its subagents cost ${{. | eval.report_data.fixed4}} of it{{end}}
+{{end}}{{end}}
+{{- with .printed}}
+## what the tools printed
+
+About how many tokens of a run each source printed (bytes over 4), read off the snippets by eval/printed.tl. A snippet with two sources counts half for each.
+
+{{range . -}}
+- {{.tool}}: {{.sources}}
+{{end}}{{end}}
 {{- with .sets}}
 ## tuned and held-out tasks
 

@@ -71,8 +71,10 @@
 --- may start 30 a minute, have 10 fail or be refused in a minute and have
 --- 10 under way, and all clients together may have 600 fail or be refused
 --- in a minute. Past that the callback responds 429, and the login under
---- way can come back to it. Behind a proxy, every client has the proxy's
---- address unless the app sets `trusted_proxy`.
+--- way can come back to it. An IPv6 client counts by its /64, which one
+--- host commonly holds whole; someone with 60 of them, or 60 IPv4
+--- addresses, can still use up the limit of all. Behind a proxy, every
+--- client has the proxy's address unless the app sets `trusted_proxy`.
 ---
 --- A login under way is kept in the session too: its `state`, `nonce`
 --- and PKCE verifier. The signed cookie store
@@ -108,6 +110,7 @@ local Response = require("cosmic.web.response")
 local Session = require("cosmic.web.session")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
+local Share = require("internal.cosmic.web_share")
 
 local record Oidc
   --- Who logged in: see [`cosmic.web.identity.Oidc`].
@@ -665,7 +668,8 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     -- Refused before the state is spent, so the browser can come back to it.
     -- Nothing waits between asking and counting, and an address counts its
     -- trades under way, so that trades waiting on the provider count too.
-    local address = if req.client ~= nil then req.client.host else "-" end
+    -- An IPv6 client counts by its /64, or one host has an address for each trade.
+    local address = Share.client_key(req) or (if req.client ~= nil then req.client.host else "-" end)
     local wait_ns = math.max(by_address:wait_ns(address), failed_by_address:wait_ns(address),
       everyone:wait_ns(""))
     if wait_ns == 0 and (trading[address] or 0) >= FAILURES_PER_ADDRESS then
@@ -699,7 +703,6 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       held["id_token"], held["client"] = granted.id_token, opts.client_id
     end
     session:set(KEPT, held)
-    session:bind_subject(assert(Json.string_of(granted.claims["sub"])))
     return Response.redirect(Response.safe_next(Json.string_of(entry["next"]), "/"))
   end
 

@@ -456,21 +456,29 @@ local function kept_out(r: Run, named?: string): {string}
   return out
 end
 
+--- The grant `text` of a --grant names, `~` as the home and its path absolute,
+--- its links not followed: [`Policy.of`] does, and refuses a planted one.
+local function grant_of(r: Run, text: string, here: string): Sandbox.Path
+  local given = Sandbox.split_grant(text)
+  local named = given.path
+  if named == "~" or named:sub(1, 2) == "~/" then
+    named = (r.io.env("HOME") or "") .. named:sub(2)
+  end
+  return { path = if named:sub(1, 1) == "/" then named else here .. "/" .. named end, letters = given.letters }
+end
+
 --- The policy the options of `got` ask for in `here`: nil and "" for
 --- --sandbox off, or nil and why.
 local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Policy?, string
   local grants: mut {Sandbox.Path} = {}
   for _, given_grant in ipairs(got.all["--grant"] or {}) do
-    local given = Sandbox.split_grant(given_grant)
-    local named, letters = given.path, given.letters
-    if letters:match("^[rwxc]+$") == nil then
+    local given = grant_of(r, given_grant, here)
+    if given.letters:match("^[rwxc]+$") == nil then
       return nil, "--grant " .. given_grant .. ": the letters are of rwxc"
     end
-    local home = r.io.env("HOME") or ""
-    if named == "~" or named:sub(1, 2) == "~/" then named = home .. named:sub(2) end
-    local real, real_why = Fs.absolute(if named:sub(1, 1) == "/" then named else here .. "/" .. named end)
-    if real == nil then return nil, "--grant " .. given_grant .. ": " .. tostring(real_why) end
-    grants[#grants + 1] = { path = real, letters = letters }
+    local there, there_why = Fs.absolute(given.path)
+    if there == nil then return nil, "--grant " .. given_grant .. ": " .. tostring(there_why) end
+    grants[#grants + 1] = given
   end
   local connect: mut {string} = {}
   for _, target in ipairs(got.all["--connect"] or {}) do
@@ -1490,10 +1498,10 @@ local record Holding
   unheld: boolean
 end
 
---- `argv` with each image and clip it names, for the session to read, by its real name, and those names: the session's
---- root need then hold no link that leads to one. `-` is standard input, and a file that is not there is told of by the
+--- `argv` with each image and clip it names, for the session to read, and each --grant by its real name, and the names of
+--- the images and clips: the session's root need then hold no link that leads to one. `-` is standard input, and a file that is not there is told of by the
 --- session, which reads it: both stay as given.
-local function with_real_media(argv: {string}, here: string): {string}, {string}
+local function with_real_names(r: Run, argv: {string}, here: string, tools: Sandbox.Policy): {string}, {string}
   local words: mut {string} = {}
   local files: mut {string} = {}
   local function real(file: string): string
@@ -1503,19 +1511,31 @@ local function with_real_media(argv: {string}, here: string): {string}, {string}
     files[#files + 1] = found
     return found
   end
-  local valued, options = false, true
+  local function real_of(flag: string, value: string): string
+    if flag ~= "--grant" then return real(value) end
+    local grant = grant_of(r, value, here)
+    local found, _ = Fs.absolute(grant.path)
+    -- Only as `tools` grants it: a link swapped since keeps its name, which the session walks and refuses itself.
+    for _, given in ipairs(Sandbox.paths(tools)) do
+      if given.path == found then return given.path .. ":" .. grant.letters end
+    end
+    return grant.path .. ":" .. grant.letters
+  end
+  local names_file: {string: boolean} = { ["--image"] = true, ["--audio"] = true, ["--grant"] = true }
+  -- The option the next word is the value of, or "".
+  local valued, options = "", true
   for _, word in ipairs(argv) do
     local flag, file = word:match("^(%-%-%l+)=(.*)$")
-    if valued then
-      words[#words + 1] = real(word)
-    elseif options and file ~= nil and (flag == "--image" or flag == "--audio") then
-      words[#words + 1] = flag .. "=" .. real(file)
+    if valued ~= "" then
+      words[#words + 1] = real_of(valued, word)
+    elseif options and flag ~= nil and file ~= nil and names_file[flag] == true then
+      words[#words + 1] = flag .. "=" .. real_of(flag, file)
     else
       words[#words + 1] = word
     end
     -- What follows `--` is the prompt's.
-    if not valued and word == "--" then options = false end
-    valued = options and not valued and (word == "--image" or word == "--audio")
+    if valued == "" and word == "--" then options = false end
+    valued = if options and valued == "" and names_file[word] == true then word else "" end
   end
   return words, files
 end
@@ -1640,7 +1660,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain(name .. ": " .. servers_why)
     return bare.undone
   end
-  local words, media = with_real_media(argv, here)
+  local words, media = with_real_names(r, argv, here, tools)
   local holding = session_policy(r, got, here, tools, servers, media)
   local held_to = holding.policy
   if held_to == nil then
@@ -1916,9 +1936,9 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
   end
   local opened: mut {string} = {}
   for _, given in ipairs(got.all["--grant"] or {}) do
-    local grant = Sandbox.split_grant(given)
+    local grant = grant_of(r, given, cwd(r))
     -- One that is not there is refused where the policy is made.
-    local real, _ = Fs.absolute(if grant.path:sub(1, 1) == "/" then grant.path else cwd(r) .. "/" .. grant.path end)
+    local real, _ = Fs.absolute(grant.path)
     if real ~= nil and grant.letters:find("[wc]") ~= nil then opened[#opened + 1] = real end
   end
   -- `policy` runs no command, so it opens nothing to the runs live here.
