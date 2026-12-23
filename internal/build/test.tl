@@ -1492,18 +1492,13 @@ local function serve(run: JobRun)
     -- of its own, whose init ends when it does, ending everything
       -- left there, before `wait` returns for it. Nothing adopts them
     -- here, since no worker was started with a group.
-    -- TODO: a stray still writing into a passing test's directory
-    -- (or, on a cancelled run, an ended worker's, below) can race
-    -- its removal: end_strays is a no-op on macOS and on
-    -- Linux gives up on a stray that outlives it by a second. Remove
-    -- the directory only once no stray is left, once end_strays can
-    -- end or wait for strays on macOS and report the ones it gave up on.
-    -- TODO: spare an orphan of a running worker that is outside its
-    -- group too -- in a group a descendant started, a [`Child.start`]
-    -- in a process that ended first, or a session it began (setsid)
-    -- -- by the worker's session, once a worker can be started in a
-    -- session of its own ([`Child.Options`] taking one); setsid's
-    -- orphan would still escape.
+    -- Two limits stand. A stray this process cannot end -- any on macOS,
+    -- where none is adopted, and on Linux one that outlives SIGKILL by a
+    -- second -- may write into a directory as it is removed: a removal
+    -- that fails is an error of the run, naming the directory (`sweep`).
+    -- And an orphan of a running worker that this process adopted, in a
+    -- group or a session a descendant of the worker started, is ended
+    -- with the strays.
     if not rec.sandbox then
       local groups: mut {integer} = {}
       for _, job in ipairs(still) do
@@ -1555,8 +1550,7 @@ local function end_left(run: JobRun)
   if not rec.sandbox then Child.end_strays() end
   -- Only a cancelled run ends here with workers running, none of them
   -- collected, so nothing reports on what is in their directories. A
-  -- stray can race this removal as it can the one above (see the TODO
-  -- there).
+  -- stray can race this removal as it can the one above.
   sweep(rec, running, true)
 end
 
