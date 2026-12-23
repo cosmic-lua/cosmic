@@ -794,9 +794,10 @@ local record Signals
 end
 
 --- The parent of each process of this host, by pid: Linux's /proc, and
---- what `ps` lists elsewhere. nil where neither can be read, as where a
---- signal this process was sent ended the `ps`.
-local function parents(): {integer:integer}?
+--- what `ps` lists elsewhere, with each one's command line. nil where
+--- neither can be read, as where a signal this process was sent ended the
+--- `ps`.
+local function parents(): {integer:integer}?, {integer:string}?
   local found: mut {integer:integer} = {}
   local names, _ = Fs.list("/proc")
   for _, name in ipairs(names or {}) do
@@ -809,15 +810,19 @@ local function parents(): {integer:integer}?
       if parent ~= nil then found[pid] = parent end
     end
   end
-  if next(found) ~= nil then return found end
-  local listed, _ = Child.run({ "/bin/ps", "-axo", "pid=,ppid=" }, { stdout = "capture", stderr = "null",
+  if next(found) ~= nil then return found, nil end
+  local listed, _ = Child.run({ "/bin/ps", "-axww", "-o", "pid=,ppid=,command=" }, { stdout = "capture", stderr = "null",
     timeout_ns = Clock.seconds(5) })
-  if listed == nil or not listed.ok then return nil end
-  for own, above in (listed.stdout or ""):gmatch("(%d+)[ \t]+(%d+)") do
+  if listed == nil or not listed.ok then return nil, nil end
+  local commands: mut {integer:string} = {}
+  for own, above, command in (listed.stdout or ""):gmatch("[ \t]*(%d+)[ \t]+(%d+)([^\n]*)") do
     local pid, parent = math.tointeger(tonumber(own)), math.tointeger(tonumber(above))
-    if pid ~= nil and parent ~= nil then found[pid] = parent end
+    if pid ~= nil and parent ~= nil then
+      found[pid] = parent
+      commands[pid] = command
+    end
   end
-  return found
+  return found, commands
 end
 
 --- What the command lines `commands`, a build's processes, are at, most telling first, for a person who waits: nil for
@@ -832,31 +837,30 @@ function Zig.doing(commands: {string}): string?
       end
     end
   end
-  add("linking the vendored libraries (a minute or two)", "zig ld%.lld ")
+  add("linking the vendored libraries (a minute or two)", "zig ld%.lld .*%-%-lto%-obj%-path=")
   add("compiling the tree's Teal (a minute or two)", "cosmic%-core .*%-%-boot ")
-  add("analyzing C", "zig clang .*%-%-?analyze ")
-  add("compiling C", "zig clang .*%-emit%-")
+  add("compiling C", "zig clang .* %-c ")
   if #at == 0 then return nil end
   return table.concat(at, ", ")
 end
 
 --- The command line of each process descended from `pid`, its words joined by spaces.
 function Zig.descended(pid: integer): {string}
-  local above = parents() or {}
+  local above, listed = parents()
   local found: mut {string} = {}
+  if above == nil then return found end
   for each in pairs(above) do
     -- The steps up to `pid` are bounded: a pid used again while the list was read could make a circle of parents.
     local at: integer? = each
     for _ = 1, 32 do
       at = if at ~= nil then above[at] else nil end
       if at == pid then
-        local text, _ = Fs.read("/proc/" .. tostring(each) .. "/cmdline")
-        if text == nil then
-          local listed, _ = Child.run({ "/bin/ps", "-o", "command=", "-p", tostring(each) }, { stdout = "capture",
-            stderr = "null", timeout_ns = Clock.seconds(5) })
-          text = if listed ~= nil then listed.stdout else nil end
+        -- nil for a process that has ended since.
+        local command = if listed ~= nil then listed[each] else (Fs.read("/proc/" .. tostring(each) .. "/cmdline")) end
+        if command ~= nil then
+          local words = command:gsub("[%z\n]", " ")
+          found[#found + 1] = words
         end
-        found[#found + 1] = ((text or ""):gsub("[%z\n]", " "))
         break
       end
     end
