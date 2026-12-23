@@ -769,7 +769,7 @@ local function whole(fn: function())
 end
 
 --- Writes `text` as one line on `link`, whole, after any other task's line; it is shielded from a cancel once it
---- begins. One that fails, or whose task is killed, may have gone in part, so no line follows it.
+--- begins. One whose write fails, raises or is killed may have gone in part, so no line follows it.
 local function write_line(link: Link, text: string): (true) | (nil, Failure)
   local ok, cancel = link.output:acquire()
   if not ok then return nil, cancel end
@@ -927,8 +927,8 @@ local function link_send(link: Link, req: Request): (wire.Message) | (nil, Failu
   if in_task then wake = Poll.notifier() end
   local w: Waiter = { req = req, wake = wake, notices = {}, parked = false }
   link.waiting[req.id] = w
-  -- Called as soon as the request is over, before a notice of its cancel, whose write may wait, holds the others;
-  -- and by the close however else this ends.
+  -- Called as soon as the request is over: the notice of a cancel, written after, may wait, and must not hold the
+  -- others. The close calls it where the function ends another way.
   local function put_away()
     if link.waiting[req.id] == nil then return end
     link.waiting[req.id] = nil
