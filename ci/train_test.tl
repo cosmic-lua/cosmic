@@ -900,6 +900,7 @@ local function search(fails: {string:boolean}, attempt: integer): World
   w.get["git/matching-refs/heads/find/"] = '[{"ref":"refs/heads/find/5-1","object":{"sha":"' .. ASKS .. '"}}]'
   w.git["log -1 --format=%B " .. ASKS] = (ASKED:gsub("mainsha", "ab"))
   w.get[SEARCH_RUN] = '{"workflow_runs":[{"id":6,"status":"completed","conclusion":"failure","run_attempt":1}]}'
+  w.get["actions/runs/3/attempts/1"] = '{"id":3,"status":"completed","conclusion":"cancelled","run_attempt":1}'
   local jobs: mut {string} = {}
   for i, name in ipairs({ "0 main", "1 #1", "2 #2", "3 #3" }) do
     local bad = fails[name] == true
@@ -1095,6 +1096,75 @@ local function test_a_search_that_finds_no_change()
   w.get["check-runs/9/annotations?per_page=100"] = assert(w.get["check-runs/8/annotations?per_page=100"])
   said = step(w)
   assert(said:find("its failed jobs run again", 1, true) ~= nil and at(w.api, "POST actions/runs/3/rerun-failed-jobs") == 1, said)
+end
+
+--- Where a search cut the first attempt short, and the second fails a test that it did not ask about, a second search
+--- asks about that alone before anyone is halved. What it names is put off; where it names nobody, or the first attempt
+--- ran whole, so that it passed the test, the train is halved.
+local function test_what_the_second_attempt_fails_besides_is_asked_too()
+  local again <const> = "find/5-1-again"
+  local function failed_more(attempt: integer): World
+    local w = search({}, attempt)
+    failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no", "test: FAIL  a.d_test test_e: no" })
+    return w
+  end
+  local function leaves(w: World)
+    w.get["pulls/1"] = pull(1):gsub('"draft":false', '"draft":true')
+    w.get["pulls?state=open&base=main&sort=created&direction=asc&per_page=100"] = "[" .. w.get["pulls/1"]! .. "," .. pull(2) .. "," .. pull(3) .. "]"
+  end
+  local w = failed_more(2)
+  local said = step(w)
+  assert(said:find("train/run-5-1 failed: " .. again .. " tests each of its changes", 1, true) == 1, said)
+  local wanted = ASKED:gsub("a.b_test test_c", "a.d_test test_e")
+  local made = assert(w.ran[assert(at(w.ran, "commit --no-verify --quiet --allow-empty"))])
+  assert(made:sub(-#wanted) == wanted, made)
+  assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/" .. again .. ": " .. TO .. "HEAD:refs/heads/" .. again) ~= nil and
+      #w.api == 0 and #w.pushes == 1, table.concat(w.ran, "\n"))
+  for _, case in ipairs({ "waits", "found", "none", "main", "waits, left", "none, left" }) do
+    local waits = case:find("waits", 1, true) == 1
+    w = failed_more(2)
+    if case:find("left", 1, true) ~= nil then leaves(w) end
+    w.get["git/matching-refs/heads/" .. again] = '[{"ref":"refs/heads/' .. again .. '","object":{"sha":"a5a"}}]'
+    w.get["git/matching-refs/heads/find/"] = '[{"ref":"refs/heads/find/5-1","object":{"sha":"' .. ASKS .. '"}},' ..
+      '{"ref":"refs/heads/' .. again .. '","object":{"sha":"a5a"}}]'
+    w.git["log -1 --format=%B a5a"] = wanted:gsub("mainsha", "ab")
+    w.get["actions/workflows/find.yml/runs?event=push&branch=" .. again .. "&head_sha=a5a&per_page=1"] =
+      '{"workflow_runs":[{"id":7,"status":"' .. (if waits then "in_progress" else "completed" end) .. '","conclusion":null,"run_attempt":1}]}'
+    local bad = if case == "found" or case == "main" then "failure" else "success" end
+    local first = if case == "main" then "failure" else "success" end
+    w.get["actions/runs/7/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":71,"name":"0 main","conclusion":"' .. first .. '"},' ..
+      '{"id":72,"name":"1 #1","conclusion":"' .. first .. '"},{"id":73,"name":"2 #2","conclusion":"' .. bad .. '"},' ..
+      '{"id":74,"name":"3 #3","conclusion":"' .. bad .. '"}]}'
+    for _, id in ipairs({ "71", "72", "73", "74" }) do
+      w.get["check-runs/" .. id .. "/annotations?per_page=100"] =
+        '[{"annotation_level":"failure","message":"test: FAIL  a.d_test test_e: no"}]'
+    end
+    said = step(w)
+    local says <const>: {string:string} = { main = "train/main-77-1 runs main alone first", waits = "are tested in the run 7: in_progress",
+      found = "put off, since the tests fail from it on: #2", none = "suspects (3)",
+      ["waits, left"] = "are tested in the run 7: in_progress", ["none, left"] = "is built again: #1 was closed or made a draft" }
+    assert(said:find(assert(says[case]), 1, true) ~= nil, case .. ": " .. said)
+    -- Both searches end with their train, not before.
+    for name, sha in pairs({ ["find/5-1"] = ASKS, [again] = "a5a" }) do
+      local ends = PUSH .. "--force-with-lease=refs/heads/" .. name .. ":" .. sha .. " " .. TO .. ":refs/heads/" .. name
+      assert((at(w.ran, ends) ~= nil) == (not waits and case ~= "main"), case .. ": " .. table.concat(w.ran, "\n"))
+    end
+  end
+  -- One that a pull request left starts no second search.
+  w = failed_more(2)
+  leaves(w)
+  said = step(w)
+  assert(said:find("train/run-5-1 is built again: #1 was closed or made a draft", 1, true) == 1 and
+      at(w.ran, "commit --no-verify --quiet --allow-empty") == nil, said)
+  w = failed_more(2)
+  w.get["actions/runs/3/attempts/1"] = '{"id":3,"status":"completed","conclusion":"failure","run_attempt":1}'
+  said = step(w)
+  assert(said:find("suspects (3)", 1, true) ~= nil, said)
+  -- A first attempt runs again as before.
+  w = failed_more(1)
+  w.get["actions/runs/3/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":8,"name":"linux-x86_64","conclusion":"failure"}]}'
+  said = step(w)
+  assert(said:find("its failed jobs run again", 1, true) ~= nil, said)
 end
 
 --- Suspects are halved with no search, which could not tell them apart before.

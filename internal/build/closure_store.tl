@@ -534,7 +534,7 @@ end
 --- every row of it.
 local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, string
   local opened, trouble = Sqlite.open(whole)
-  if opened == nil then return nil, whole .. ": " .. tostring(trouble) end
+  if opened == nil then return nil, tostring(trouble) end
   local db: Sqlite.Handle = opened
   local function read(): closure_store.Basis?, string
     local rows, rows_trouble = db:rows(

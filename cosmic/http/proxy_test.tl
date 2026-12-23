@@ -1,10 +1,8 @@
---- The proxy that the environment names for a request, in the client in
---- Teal and in curl: which hosts go through it, what it is sent, and
+--- The proxy that the environment names for a request: which hosts go through it, what it is sent, and
 --- what a request makes of its refusals. The proxies here are the test's
 --- own, on this machine, and the TLS fixtures are testdata/tls's.
 
 local Clock = require("cosmic.clock")
-local Client = require("internal.cosmic.http_client")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
@@ -162,35 +160,30 @@ local function serve(conn: Net.Conn, asked: Asked)
   end
 end
 
---- Runs `call` once through each client, with the ports of a server that
+--- Runs `call` with the ports of a server that
 --- is every kind of proxy and the origin behind them, one in the clear
 --- and one over TLS, and what the proxies saw.
 local function served(call: function(clear: integer, secure: integer, asked: Asked))
-  for _, teal in ipairs({ true, false }) do
-    local asked: Asked? = nil
-    local said: mut {string} = {}
-    assert(Net.serve({
-      listeners = { Net.tcp("127.0.0.1", 0) },
-      clear = { Net.tcp("127.0.0.1", 0) },
-      tls = certs(),
-      serve = function(conn: Net.Conn) serve(conn, asked!) end,
-      grace_ns = 0,
-      on_error = function(trouble: string) said[#said + 1] = trouble end,
-      on_ready = function(addresses: {Net.Address}, server: Net.Server)
-        local secure, clear = assert(addresses[1]!.port), assert(addresses[2]!.port)
-        local made: Asked = { origin = secure, clear = clear, refusal = nil, login = nil, code = nil, seen = {} }
-        asked = made
-        Poll.spawn(function()
-          local before = Client.teal
-          Client.teal = teal
-          local ok, why = pcall(call, clear, secure, made)
-          Client.teal = before
-          server:stop()
-          assert(ok, (if teal then "teal: " else "curl: " end) .. tostring(why) .. "\n" .. table.concat(said, "\n"))
-        end)
-      end,
-    }))
-  end
+  local asked: Asked? = nil
+  local said: mut {string} = {}
+  assert(Net.serve({
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    clear = { Net.tcp("127.0.0.1", 0) },
+    tls = certs(),
+    serve = function(conn: Net.Conn) serve(conn, asked!) end,
+    grace_ns = 0,
+    on_error = function(trouble: string) said[#said + 1] = trouble end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local secure, clear = assert(addresses[1]!.port), assert(addresses[2]!.port)
+      local made: Asked = { origin = secure, clear = clear, refusal = nil, login = nil, code = nil, seen = {} }
+      asked = made
+      Poll.spawn(function()
+        local ok, why = pcall(call, clear, secure, made)
+        server:stop()
+        assert(ok, tostring(why) .. "\n" .. table.concat(said, "\n"))
+      end)
+    end,
+  }))
 end
 
 --- Gets `url`, trusting the fixtures' CA.
@@ -284,8 +277,7 @@ local function test_a_socks5_proxy_carries_both_schemes_and_is_given_the_name()
         local got = assert(get("http://localhost/"))
         assert(got.body == "origin localhost nil", got.body)
       end)
-      -- curl may choose the other address of this machine.
-      assert(asked.seen[3] == "127.0.0.1 80" or (not Client.teal and asked.seen[3] == "::1 80"), asked.seen[3])
+      assert(asked.seen[3] == "127.0.0.1 80", asked.seen[3])
     end
     with({ all_proxy = "socks5h://user:hunter2@127.0.0.1:" .. tostring(port) }, function()
       local got, why = get("https://other.a.test/")
@@ -345,7 +337,7 @@ local function chosen(set: {string:string}, scheme: string, host: string): strin
   return out
 end
 
-local function test_the_environment_chooses_as_for_curl()
+local function test_the_environment_chooses_as_curl_does()
   local set = { http_proxy = "p.test", HTTPS_PROXY = "https://q.test", all_proxy = "socks5://r.test:9" }
   assert(chosen(set, "http", "a.test") == "http_proxy http 1080", chosen(set, "http", "a.test"))
   assert(chosen(set, "https", "a.test") == "HTTPS_PROXY https 443", chosen(set, "https", "a.test"))
@@ -383,15 +375,6 @@ local function test_no_proxy_names_hosts_and_networks()
   assert(through(",", "a.test"))
   assert(not through("::ffff:10.0.0.1", "10.0.0.1"))
   assert(not through("::ffff:10.0.0.1", "::ffff:10.0.0.1"))
-end
-
---- What the client in Teal makes of `call`.
-local function teal(call: function())
-  local before = Client.teal
-  Client.teal = true
-  local ok, why = pcall(call)
-  Client.teal = before
-  assert(ok, tostring(why))
 end
 
 --- A server that drops the connection in the TLS handshake costs the
@@ -476,7 +459,6 @@ end
 
 local function test_bytes_a_proxy_sends_after_its_answer_are_not_the_origins()
   served(function(clear: integer, _: integer, asked: Asked)
-    if not Client.teal then return end
     asked.refusal = "HTTP/1.1 200 OK\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nevil"
     with({ https_proxy = "http://127.0.0.1:" .. tostring(clear) }, function()
       local got, why = get("https://node.a.test/")
@@ -493,7 +475,6 @@ end
 --- The way of each hop is its own host's.
 local function test_a_redirect_from_this_machine_goes_through_the_proxy()
   served(function(clear: integer, _: integer, _: Asked)
-    if not Client.teal then return end
     with({ http_proxy = "http://192.0.2.1:9" }, function()
       local got, why = Http.get("http://127.0.0.1:" .. tostring(clear) .. "/to?http://node.a.test/",
         { timeout_ns = Clock.seconds(5) })
@@ -504,10 +485,8 @@ local function test_a_redirect_from_this_machine_goes_through_the_proxy()
 end
 
 local function test_port_0_fails_a_redirects_too()
-  teal(function()
-    local got, why = Http.get("http://127.0.0.1:0/", { timeout_ns = Clock.seconds(20) })
-    assert(got == nil and tostring(why):find("port 0", 1, true) ~= nil, tostring(why))
-  end)
+  local none, why = Http.get("http://127.0.0.1:0/", { timeout_ns = Clock.seconds(20) })
+  assert(none == nil and tostring(why):find("port 0", 1, true) ~= nil, tostring(why))
   served(function(clear: integer, _: integer, _: Asked)
     local got, _ = get("http://127.0.0.1:" .. tostring(clear) .. "/to?http://127.0.0.1:0/")
     assert(got == nil)

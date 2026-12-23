@@ -43,12 +43,11 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
-local Both = require("internal.build.http_both_fixture")
 local Slots = require("cosmic.template.slots")
 local raw_html = require("internal.cosmic.html")
 local Http = require("cosmic.http")
 -- The raw trust store, whose loading the roots walk refuses.
-local raw_http = require("internal.cosmic.http")
+local raw_x509 = require("internal.cosmic.x509")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -435,6 +434,62 @@ local function test_net_in_a_run_leaves_no_descriptor_whenever_an_allocation_fai
   assert(ended > 0, "connecting in a run allocates")
   local after = AllocationFixture.next_descriptor(tmp)
   assert(after == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
+end
+
+--- A run's epoll instance is numbered past what `next_descriptor` sees, so every descriptor is counted: a refusal as the
+--- run makes its set, or makes it again where the instance took a number that is waited on, leaves none open.
+local function test_a_runs_epoll_set_leaves_no_descriptor_whenever_an_allocation_fails()
+  local ends = assert(sys.pipe())
+  -- What the run's first instance is numbered, as nothing else is opened there.
+  local taken, _, _ = sys.epoll_create()
+  if taken ~= nil then local _, _ = sys.close(taken) end
+  local before = testing.open_descriptors()
+  local ended = AllocationFixture.under_every_failure(function()
+    Poll.run(function()
+      -- Both in the first poll, so the number is waited on as the instance is made.
+      assert(Poll.wait_any({ ends.writer, taken or ends.writer }, { sys.POLLOUT, sys.POLLOUT }, Clock.seconds(5)))
+    end)
+  end)
+  local after = testing.open_descriptors()
+  assert(sys.close(ends.reader))
+  assert(sys.close(ends.writer))
+  assert(ended > 0, "a run allocates")
+  assert(after == before, "a refused allocation left a descriptor open")
+end
+
+--- A run makes its set again after an event of a file it no longer knows: one closed under a wait, and open elsewhere.
+--- The new instance most often takes the old one's number, and a refusal leaves neither open.
+local function test_a_set_made_again_leaves_no_descriptor_whenever_an_allocation_fails()
+  local ends = assert(sys.pipe())
+  assert(sys.set_nonblocking(ends.reader, true))
+  local before = testing.open_descriptors()
+  local copy = -1
+  local ended = AllocationFixture.under_every_failure(function()
+    local _, _ = sys.read(ends.reader, 4096)
+    Poll.run(function()
+      copy = assert(sys.dup(ends.reader))
+      local waiter = Poll.spawn(function() local _, _ = Poll.readable(copy, Clock.seconds(5)) end)
+      assert(Clock.sleep(0))
+      assert(Clock.sleep(0))
+      local _, _ = sys.close(copy)
+      copy = -1
+      assert(sys.write(ends.writer, "x") == 1)
+      assert(waiter:join())
+      -- One wait hears of the copy's file, and the next makes the set again.
+      for _ = 1, 3 do
+        assert(Poll.readable(ends.reader, Clock.seconds(5)))
+      end
+    end)
+  end, function()
+    -- The copy is the test's own to close, which a refusal may have kept it from.
+    if copy >= 0 then assert(sys.close(copy)) end
+    copy = -1
+  end)
+  local after = testing.open_descriptors()
+  assert(sys.close(ends.reader))
+  assert(sys.close(ends.writer))
+  assert(ended > 0, "a run allocates")
+  assert(after == before, "a refused allocation left a descriptor open")
 end
 
 local assert_c_heap = AllocationFixture.assert_c_heap
@@ -1306,6 +1361,18 @@ local function test_json_reads_a_large_text_without_a_document_of_it()
   end
 end
 
+--- A fault armed at a point no call passes stays armed, and disarming
+--- says so; arming a new one replaces it.
+local function test_fail_at_reports_a_fault_left_unfired()
+  assert(not testing.fail_at(), "nothing armed")
+  testing.fail_at("nowhere")
+  assert(testing.fail_at("json_malloc", 3), "the unfired fault is reported")
+  assert(testing.fail_at(), "the replacement is armed")
+  assert(not testing.fail_at(), "and disarmed")
+  Test.raises(function() testing.fail_at("") end) -- an empty point is refused
+  Test.raises(function() testing.fail_at("json_malloc", -1) end) -- a negative skip is refused
+end
+
 --- yyjson refusing its document alone -- which an allocation walk,
 --- refusing every allocation after, cannot arrange -- fails with "out of
 --- memory", and a JSON Lines record's names its line.
@@ -1352,7 +1419,7 @@ local record Exchange
 end
 
 --- Each shape of scripted exchange a request walks: a Content-Length
---- body, a chunked one, a redirect curl follows, an interim 100
+--- body, a chunked one, a redirect followed, an interim 100
 --- Continue, and a POST with a body and a header.
 local exchanges: {Exchange} = {
   { name = "a Content-Length body", options = { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", hello) } } },
@@ -1390,39 +1457,27 @@ end
 
 --- `open`, `read` to the end and `close`, over each exchange, whenever
 --- an allocation fails -- Lua's or a C buffer's: nothing is left behind,
---- no descriptor, no transfer, no block, and the run with nothing
---- refused reads the whole body. The client in Teal has no socket here:
+--- no descriptor, no block, and the run with nothing refused reads the
+--- whole body. A script has no socket:
 --- core/allocation_http_test.tl walks it over one.
-local function http_leaves_nothing(tmp: string)
-  -- The first request makes the process-wide state -- curl's global
-  -- init, the trust store, the multi handle and its wakeup pair -- which
-  -- is made once and kept, so it is made before anything is counted.
+local function test_http_leaves_nothing_whenever_an_allocation_fails(tmp: string)
+  -- The first request loads modules and makes state that is kept, so it
+  -- is made before anything is counted.
   local first = assert(exchanges[1], "the exchanges include a first request")
   assert(exchange(first.options) == hello)
   collectgarbage("collect")
   local before = AllocationFixture.next_descriptor(tmp)
   local bytes, blocks = testing.c_heap()
-  assert(testing.live_transfers() == 0, "no transfer outlives its close")
   local ended = 0
   for _, case in ipairs(exchanges) do
     ended = ended + AllocationFixture.under_every_failure(function()
       assert(exchange(case.options) == hello, case.name .. " reads the whole body")
     end)
-    assert(testing.live_transfers() == 0, case.name .. " left a transfer alive")
     assert_c_heap(bytes, blocks, case.name .. " under refusal")
     local after = AllocationFixture.next_descriptor(tmp)
     assert(after == before, case.name .. " left descriptor " .. tostring(before) .. " open")
   end
   assert(ended > 0, "a request allocates")
-end
-
-local function test_http_leaves_nothing_whenever_an_allocation_fails(tmp: string)
-  http_leaves_nothing(tmp)
-end
-
--- TODO: remove this test with curl.
-local function test_http_through_curl_leaves_nothing_whenever_an_allocation_fails(tmp: string)
-  Both.by_curl(function() http_leaves_nothing(tmp) end)
 end
 
 --- The DER of each root the binary carries: the rows load_roots reads.
@@ -1447,7 +1502,7 @@ local function test_check_certificate_tells_no_memory_from_no_certificate()
   local der = assert(carried_der()[1], "the binary carries a root")
   local wrong: string? = nil
   local function read(bytes: string, want: boolean)
-    local ran, ok, why = pcall(raw_http.check_certificate, bytes)
+    local ran, ok, why = pcall(raw_x509.check_certificate, bytes)
     if not ran then
       if not tostring(ok):find("no memory", 1, true) and not tostring(ok):find("not enough memory", 1, true) then
         wrong = "a read raised other than for memory: " .. tostring(ok)
@@ -1486,7 +1541,7 @@ local function test_verify_chain_tells_no_memory_from_a_bad_chain()
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
-    local ran, ok, why = pcall(raw_http.verify_chain, chain, anchors, at, "leaf.example", false)
+    local ran, ok, why = pcall(raw_x509.verify_chain, chain, anchors, at, "leaf.example", false)
     if not ran then
       if not tostring(ok):find("no memory", 1, true) and not tostring(ok):find("not enough memory", 1, true) then
         wrong = "a check raised other than for memory: " .. tostring(ok)
@@ -1494,10 +1549,10 @@ local function test_verify_chain_tells_no_memory_from_a_bad_chain()
       error(ok, 0)
     end
     if ok ~= true then wrong = "a good chain was refused: " .. tostring(why) end
-    if not raw_http.verify_signature(made.leaf.der, "sha256", "message", signature) then
+    if not raw_x509.verify_signature(made.leaf.der, "sha256", "message", signature) then
       wrong = "a good signature was refused"
     end
-    if raw_http.verify_signature(made.leaf.der, "sha256", "massage", signature) then
+    if raw_x509.verify_signature(made.leaf.der, "sha256", "massage", signature) then
       wrong = "a signature of another message was taken"
     end
   end)
@@ -1533,7 +1588,7 @@ local function test_load_roots_drops_no_root_whenever_an_allocation_fails()
   -- this is asserted after each run.
   local wrong: string? = nil
   local function load_store()
-    local roots, why = raw_http.roots()
+    local roots, why = raw_x509.roots()
     if roots == nil then
       if not tostring(why):find("no memory for the CA roots", 1, true) and
           not tostring(why):find("no CA roots: ", 1, true) then

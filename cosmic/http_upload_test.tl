@@ -206,8 +206,7 @@ local function test_a_body_found_longer_only_after_its_length_fails_the_request(
   assert(#took == 0, "the server took a body of " .. tostring(took[1] and took[1]!.bytes))
 end
 
---- Each read waits, so curl finds nothing to send between chunks and
---- pauses, and is resumed as each chunk comes.
+--- Each read waits, so there is nothing to send between chunks.
 local function test_a_slow_body_arrives_whole()
   for _, length in ipairs({ 500, -1 }) do
     local body = made(5, 100)

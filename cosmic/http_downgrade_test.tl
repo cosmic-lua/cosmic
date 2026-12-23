@@ -19,11 +19,9 @@ local function redirecting(location: string, body: function(base: string))
   end, body)
 end
 
---- Whether `why` says that the redirect's scheme is not allowed, in
---- curl's words or the Teal client's.
+--- Whether `why` says that the redirect's scheme is not allowed.
 local function refused(why: any): boolean
-  return tostring(why):find("disabled (in redirect)", 1, true) ~= nil or
-    tostring(why):find("a scheme opts.redirect_protocols does not allow", 1, true) ~= nil
+  return tostring(why):find("a scheme opts.redirect_protocols does not allow", 1, true) ~= nil
 end
 
 local function test_an_https_request_refuses_a_redirect_to_http_by_default()

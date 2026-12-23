@@ -2434,6 +2434,45 @@ local function test_a_loss_a_probe_fills_halves_the_window()
   end
 end
 
+--- A segment lost takes little of the window, and one whose resend is
+--- lost too takes half (RFC 5681 4.3).
+local function test_a_lost_resend_halves_the_window()
+  local w = wire({ delay_ns = Clock.ms(5) })
+  local client, server = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  local block = payload(16 * 1024, 81)
+  -- Sends for `ms`, the next segment of data lost `times` times: `cwnd`
+  -- before it and once recovered.
+  local function lose(times: integer, ms: integer): integer, integer
+    local at: integer? = nil
+    local before = tcb.cwnd
+    w.faults.drop = function(from_a: boolean, bytes: string): boolean
+      if not from_a or times == 0 then return false end
+      local offset = offset_of(tcb, bytes)
+      if at == nil then at = offset end
+      if offset ~= at then return false end
+      times = times - 1
+      return true
+    end
+    local stop = w.clock[1]! + Clock.ms(ms)
+    local after = 0
+    assert(pump(w, function(): boolean
+      while tcb:room() >= #block do client:write(block)! end
+      while server:read() is string do end
+      if tcb.recovering then after = tcb.cwnd end
+      return w.clock[1]! >= stop
+    end))
+    assert(times == 0 and tcb.retries == 0, "the losses came, and no timeout")
+    return before, after
+  end
+  local _, _ = lose(0, 100)
+  local _, _ = lose(1, 200)
+  local before, after = lose(1, 200)
+  assert(after > before * 7 // 8, ("%d of %d"):format(after, before))
+  before, after = lose(2, 200)
+  assert(after < before * 5 // 8, ("%d of %d"):format(after, before))
+end
+
 --- A path that delivers some segments late is not taken for one that
 --- loses them, once it has been seen to.
 local function test_segments_that_come_late_are_not_taken_for_lost()
@@ -2552,6 +2591,54 @@ local function test_bursts_of_loss_do_not_stall_a_transfer()
     local took = w.clock[1]! - start
     assert(took < Clock.seconds(30), ("seed %d took %d ms"):format(seed, took // Clock.ms(1)))
   end
+end
+
+--- 1% of packets lost by chance, no link full, does not hold a transfer
+--- to NewReno's 1.5 MiB/s at a 10 ms round trip.
+local function test_chance_losses_leave_the_window_open()
+  local w = wire({ delay_ns = Clock.ms(5), loss = 0.01 })
+  local client, server = connected(w, B4, 80)
+  local data = payload(4 * 1024 * 1024, 79)
+  local start = w.clock[1]!
+  assert(transfer(w, client, w.a, server, data) == data)
+  local took = w.clock[1]! - start
+  assert(took < Clock.ms(1200), ("%d ms"):format(took // Clock.ms(1)))
+end
+
+--- A link that drops from 4 MiB/s to 0.2, its queue 20 packets long, is
+--- not flooded: the window falls to what it carries.
+local function test_a_link_that_grows_slow_is_not_flooded()
+  local w = wire({}, { receive_bytes = 1024 * 1024, send_bytes = 1024 * 1024 })
+  local client, server = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  local slow_at = w.clock[1]! + Clock.seconds(4)
+  local free_at, sent, dropped = 0, 0, 0
+  local waits = 0
+  -- The link takes one packet at a time, and drops those past its queue.
+  w.faults.drop = function(from_a: boolean, bytes: string): boolean
+    if not from_a then return false end
+    local now = w.clock[1]!
+    local takes = #bytes * Clock.seconds(1) // (if now < slow_at then 4 * 1024 * 1024 else 200 * 1024 end)
+    sent = sent + 1
+    if free_at - now > 20 * takes then
+      dropped = dropped + 1
+      return true
+    end
+    free_at = math.max(free_at, now) + takes
+    waits = free_at - now
+    return false
+  end
+  w.faults.late = function(from_a: boolean, _bytes: string): integer
+    return Clock.ms(10) + (if from_a then waits else 0 end)
+  end
+  local block = payload(16 * 1024, 80)
+  local stop = slow_at + Clock.seconds(10)
+  assert(pump(w, function(): boolean
+    while tcb:room() >= #block do client:write(block)! end
+    while server:read() is string do end
+    return w.clock[1]! >= stop
+  end))
+  assert(dropped * 20 < sent, ("%d of %d dropped"):format(dropped, sent))
 end
 
 local function test_a_partial_ack_in_sack_recovery_sends_the_next_hole_before_the_timer()

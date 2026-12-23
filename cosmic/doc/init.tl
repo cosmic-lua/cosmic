@@ -156,7 +156,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
   if #held == 0 then return db, "" end
   -- Opened by its path, as the store attached it: a build that replaced the file since is read in its place.
   local opened, open_trouble = Sqlite.open(projection)
-  if opened == nil then return nil, projection .. ": " .. tostring(open_trouble) end
+  if opened == nil then return nil, tostring(open_trouble) end
   local function failed(trouble: string): Sqlite.Handle?, string
     local _, _ = opened:close()
     return nil, trouble

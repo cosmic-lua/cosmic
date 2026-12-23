@@ -3,7 +3,6 @@
 --- trees it installs, which build.zig writes where zig boots the tree.
 
 local Fs = require("cosmic.fs")
-local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
 local SeededBoot = require("internal.build.seeded_boot")
 local TrainSuites = require("ci.train_suites")
@@ -75,50 +74,18 @@ local function test_two_listings_of_one_tree_are_the_same()
   assert(SeededBoot.listed("") == "")
 end
 
---- Unasked, a boot tries the pinned release alone; `newest` tries the
---- newest one after it; `pin` keeps it to the pinned release, whose digest
---- the checkout names, and asks the network nothing. `0` is no seeded
---- boot, and any other value is refused.
-local function test_each_mode_plans_its_releases()
-  -- Unset tries no release but the pinned one: nothing but the newest
-  -- release's own SHA256SUMS vouches for it (security estimate D025).
-  local unset = assert(SeededBoot.plan(""))
-  assert(not unset.newest and not unset.offline)
-  local newest = assert(SeededBoot.plan("newest"))
-  assert(newest.newest and not newest.offline)
-  local pin = assert(SeededBoot.plan("pin"))
-  assert(not pin.newest and pin.offline)
+--- Unasked, a boot may ask the network for the pinned release's commit;
+--- `pin` asks it nothing. `0` is no seeded boot, and any other value is
+--- refused.
+local function test_each_mode_plans_what_it_asks_of_the_network()
+  assert(not assert(SeededBoot.plan("")).offline)
+  assert(assert(SeededBoot.plan("pin")).offline)
   local off, off_why = SeededBoot.plan("0")
   assert(off == nil and off_why == "", off_why)
-  for _, other in ipairs({ "1", "yes", "NEWEST", "PIN", "pin " }) do
+  for _, other in ipairs({ "1", "yes", "newest", "PIN", "pin " }) do
     local refused, why = SeededBoot.plan(other)
     assert(refused == nil and why:find("COSMIC_BOOT_SEED is " .. other .. ":", 1, true) == 1, why)
   end
-end
-
---- A release kept in the cache under its digest's name is hashed again
---- before it runs, against a stale or poisoned cache: one whose bytes are
---- not that digest's is not taken, and is removed so that it is fetched
---- again, and so is a link there, even to the right bytes.
-local function test_a_kept_release_is_hashed_before_it_runs(tmp: string)
-  local good = "the release's bytes"
-  local digest = Hash.hex_sha256(good)
-  local path = tmp .. "/cosmic-" .. digest
-  local kept, why = SeededBoot.cached(tmp, digest)
-  assert(kept == nil and why == "it is not there", why)
-  assert(Fs.write(path, good, 0x1ed))
-  kept, why = SeededBoot.cached(tmp, digest)
-  assert(kept == path and why == "", why)
-  assert(Fs.write(path, "other bytes", 0x1ed))
-  kept, why = SeededBoot.cached(tmp, digest)
-  assert(kept == nil and why == "its bytes are not its digest's", why)
-  assert(not assert(Fs.status(path)).exists, "a release with other bytes was kept")
-  assert(Fs.write(tmp .. "/elsewhere", good, 0x1ed))
-  assert(Fs.symlink(tmp .. "/elsewhere", path))
-  kept, why = SeededBoot.cached(tmp, digest)
-  assert(kept == nil and why == "a link stood there", why)
-  local link, _ = Fs.readlink(path)
-  assert(link == nil and not assert(Fs.status(path)).exists, "a link in the cache was kept")
 end
 
 --- A train that changes any of what the core is built from runs the whole checked suite (ci/train_suites.tl).

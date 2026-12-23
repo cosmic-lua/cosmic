@@ -48,7 +48,6 @@
 #include "fault.h"
 #include "fail.h"
 #include "executable.h"
-#include "http.h"
 #include "crypto.h"
 #include "lauxlib.h"
 #include "memory.h"
@@ -247,7 +246,7 @@ void *OPENSSL_memory_realloc (void *block, size_t size) {
 
 /* c-ares allocates through three functions a program may set. Set before
  * main, so no block is made by one heap and freed by the other, and never
- * reset: curl's own init and cleanup are counted within this one. As with
+ * reset. As with
  * AWS-LC, a walk of `fail_allocations` then refuses the library's
  * allocations, and c_heap counts them. */
 __attribute__((constructor))
@@ -468,12 +467,6 @@ static int testing_fail_at (lua_State *L) {
   return 1;
 }
 
-/* live_transfers(): how many HTTP transfers hold curl state. */
-static int testing_live_transfers (lua_State *L) {
-  lua_pushinteger(L, cosmic_http_live_transfers);
-  return 1;
-}
-
 /* chosen_reads(): how many stores of chosen roots were read. */
 static int testing_chosen_reads (lua_State *L) {
   lua_pushinteger(L, cosmic_trust_chosen_reads);
@@ -486,7 +479,7 @@ static int testing_chosen_reads (lua_State *L) {
 static int testing_chosen_store (lua_State *L) {
   size_t len;
   const char *pem = luaL_checklstring(L, 1, &len);
-  X509_STORE *store = cosmic_trust_chosen_store(pem, len, true);
+  X509_STORE *store = cosmic_trust_chosen_store(pem, len);
   if (store == NULL) {
     lua_pushnil(L);
     return 1;
@@ -540,7 +533,6 @@ static const luaL_Reg instruments[] = {
   {"c_heap", testing_c_heap},
   {"fail_at", testing_fail_at},
   {"heap_peak", testing_heap_peak},
-  {"live_transfers", testing_live_transfers},
   {"chosen_reads", testing_chosen_reads},
   {"chosen_store", testing_chosen_store},
   {"executable_path", testing_executable_path},

@@ -578,6 +578,7 @@ pub const used = [_][]const u8{
     "sqlite3_errstr",
     "sqlite3_exec",
     "sqlite3_extended_errcode",
+    "sqlite3_file_control",
     "sqlite3_finalize",
     "sqlite3_free",
     "sqlite3_get_autocommit",

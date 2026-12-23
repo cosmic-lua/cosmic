@@ -119,7 +119,7 @@ local record compile_grammar
   --- what [`lang.codegen`] writes of its syntax tree given what the checker concluded (the classes its table literals
   --- make, the values of the enums it tests, the kinds its type names resolved to, and with `facts` the wraps of the
   --- reads a test narrowed), and the tests it cannot write. The generator is told what the syntax of the text shows
-  --- ([`Driver.Outcome.never_false`]) and, for a module the checker kept the types of and found no error in, what the type
+  --- ([`Truthy.never_false`]) and, for a module the checker kept the types of and found no error in, what the type
   --- report shows ([`Truthy.typed`]): an `if` expression whose values are a name, a call, a field or an index that can be
   --- neither false nor nil is then `c and a or b`. With `counted` the test of a record, an interface or a userdata is written as the fork
   --- writes it, the test for a table (for userdata): the tree's own, which the `checked` markers hold as the checker's
@@ -295,7 +295,7 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
     end
   end
   -- The type report is as true as the check: a module with an error, even one a marker holds, takes the syntax alone.
-  local truthy = result.never_false
+  local truthy = Truthy.never_false
   if #result.errors == 0 and next(checked.types) ~= nil then
     truthy = Truthy.typed(checked.types)
   end

@@ -410,7 +410,7 @@ local function database(src: source.View): Sqlite.Handle?, string
   if identity == "" then return nil, "" end
   local opened, trouble = Sqlite.open(path)
   if opened == nil then
-    src.err("cosmic: lsp: " .. path .. ": " .. tostring(trouble))
+    src.err("cosmic: lsp: " .. tostring(trouble))
     return nil, ""
   end
   opened:busy_timeout(0)
