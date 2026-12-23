@@ -18,23 +18,26 @@ end
 --- nothing about two messages being related ("Not a directory" shares
 --- "not" with anything that says "is not available"). Deliberately
 --- short: the English function words cosmic's own messages use, not a
---- general-purpose list. The words any comparison is reported with stand
---- beside them: `x: want 1, got 2` is anyone's message, and a row that
---- shares only those with it says nothing of it.
+--- general-purpose list.
 local stopwords: mut {string:boolean} = {}
 for _, word in ipairs({
     "a", "an", "the", "is", "are", "was", "were", "be",
     "to", "of", "in", "on", "at", "for", "and", "or",
     "not", "no", "this", "that", "it", "its", "as", "by",
     "with", "from", "own",
-    "want", "wants", "wanted", "expected", "got", "gave",
 }) do
   stopwords[word] = true
 end
 
+--- The words any comparison is reported with. A row that shares only these
+--- with a message says nothing of it: `x: want 1, got 2` is anyone's.
+local comparison: {string:boolean} = {
+  want = true, wants = true, wanted = true, expected = true, got = true, gave = true,
+}
+
 --- The significant words of `text`, in order: its runs of ASCII letters
 --- and digits, lowercased, less `stopwords`.
-local function significant(text: string): {string}
+local function significant(text: string): mut {string}
   local found: mut {string} = {}
   for word in text:gmatch("[%w]+") do
     local lower = word:lower()
@@ -53,7 +56,8 @@ end
 --- message is a literal prefix of a real one, so it is the message's
 --- words that are sought in the row's, and `bm25` ranks a row sharing
 --- more, or rarer, words first. At most sixteen words, and under 1024 bytes.
-local function catalog_query(message: string): string?
+--- `every` asks for the rows that hold all of the words instead.
+local function catalog_query(message: string, every?: boolean): string?
   local terms: mut {string} = {}
   local used = #"message: ()"
   for _, word in ipairs(significant(message)) do
@@ -61,7 +65,7 @@ local function catalog_query(message: string): string?
       break
     end
     local term = '"' .. word .. '"'
-    local needed = #term + (if #terms > 0 then 4 else 0 end)
+    local needed = #term + (if #terms > 0 then 5 else 0 end)
     if used + needed >= 1024 then
       break
     end
@@ -71,7 +75,7 @@ local function catalog_query(message: string): string?
   if #terms == 0 then
     return nil
   end
-  return "message: (" .. table.concat(terms, " OR ") .. ")"
+  return "message: (" .. table.concat(terms, if every == true then " AND " else " OR " end) .. ")"
 end
 
 --- Whether the catalog row message `candidate` fits the error's
@@ -85,7 +89,7 @@ end
 --- to a dynamic part (`n .. "s found"`) makes a word the message does not
 --- hold. A number or a single letter is no evidence ("listeners is not
 --- 1 or 2" is no match for a message at "line 1, column 2"), so neither
---- is counted. Distinct and whole, because a word said three times is one word, and
+--- is counted, and one shared word at least is none of `comparison`. Distinct and whole, because a word said three times is one word, and
 --- "os" is not in "cosmic".
 local function fits(message: string, candidate: string): boolean
   local present: mut {string:boolean} = {}
@@ -93,17 +97,20 @@ local function fits(message: string, candidate: string): boolean
     present[word:lower()] = true
   end
   local counted: mut {string:boolean} = {}
-  local words, shared = 0, 0
+  local words, shared, telling = 0, 0, 0
   for _, word in ipairs(significant(candidate)) do
     if #word > 1 and word:find("^%d+$") == nil and counted[word] ~= true then
       counted[word] = true
       words = words + 1
       if present[word] == true then
         shared = shared + 1
+        if comparison[word] ~= true then
+          telling = telling + 1
+        end
       end
     end
   end
-  return shared >= 2 and (words - shared <= 1 or shared * 4 >= words * 3)
+  return shared >= 2 and telling >= 1 and (words - shared <= 1 or shared * 4 >= words * 3)
 end
 
 --- The lines printed for a catalog row's guidance `text`: the first
@@ -143,6 +150,48 @@ local function place(symbol: string, file: string, line: integer): string
   return symbol .. " (" .. file .. ")"
 end
 
+--- What two row messages share where only their punctuation, their common
+--- words or the order of their words differ, which no message matched to
+--- one tells apart.
+local function wording(message: string): string
+  local words = significant(message)
+  table.sort(words)
+  return table.concat(words, " ")
+end
+
+--- The functions of the rows without guidance of their own that word a
+--- failure as the row message `message` does, in the catalog's order, each
+--- once, as `place` names them. `within` is the end of the query's WHERE,
+--- which reads `values` from slot 2 on.
+local function alike(handle: Sqlite.Handle, message: string, within: string, values: {Sqlite.Value}): {string}
+  local named: mut {string} = {}
+  local query = catalog_query(message, true)
+  if query == nil then
+    return named
+  end
+  local asked: mut {Sqlite.Value} = { { text = query } }
+  for slot = 2, #values do
+    local value = assert(values[slot])
+    asked[#asked + 1] = value
+  end
+  local rows, _ = handle:rows(
+    "SELECT ifnull(catalog.message, ''), ifnull(catalog.symbol, ''), catalog.file, catalog.line " ..
+      "FROM main.catalog_fts JOIN main.catalog ON catalog.id = catalog_fts.rowid " ..
+      "WHERE catalog_fts MATCH ?1 AND catalog.text IS NULL" .. within .. " ORDER BY catalog.id",
+    asked)
+  local wanted = wording(message)
+  local seen: mut {string:boolean} = {}
+  for _, row in ipairs(rows or {}) do
+    local symbol, file = row:text(2), row:text(3)
+    local key = file .. "\0" .. symbol
+    if seen[key] ~= true and wording(row:text(1)) == wanted then
+      seen[key] = true
+      named[#named + 1] = place(symbol, file, row:integer(4))
+    end
+  end
+  return named
+end
+
 --- Whether the first line of `message`, less a `chunk:line: ` location,
 --- is one of the runtime messages the Lua VM and its argument checks write:
 --- `attempt to ...`, `module '...' not found` or `bad argument #n to ...`
@@ -170,8 +219,7 @@ end
 --- its own gets one line, naming its function and `cosmic docs`: the
 --- function's whole doc comment describes its use, not this failure, and
 --- would bury the message. Where functions word a failure alike, that line
---- names each of them, up to three; where more do, the message tells none
---- of them from the rest, and there is no guidance. A message Lua itself wrote
+--- names the first three and how many more there are. A message Lua itself wrote
 --- (`attempt to ...`, `module '...' not found`, `bad argument #n to ...`),
 --- or the core's `must` (`e!` of a nil `e`), has none: the catalog is for the messages cosmic's own code raises.
 --- [`Errors.guidance`] asks each database the store holds in turn. A program run from its source
@@ -240,23 +288,12 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   end
   local head = place(symbol, file, row:integer(5))
   if not has_text then
-    values[1] = { text = row:text(2) }
-    local alike, _ = handle:rows(
-      "SELECT ifnull(catalog.symbol, ''), catalog.file, min(catalog.line) FROM main.catalog " ..
-        "WHERE catalog.message = ?1 AND catalog.text IS NULL" .. carried ..
-        " GROUP BY catalog.module, catalog.symbol ORDER BY min(catalog.id) LIMIT 4",
-      values)
-    if alike == nil or #alike < 2 then
+    local named = alike(handle, row:text(2), carried, values)
+    if #named < 2 then
       return "cosmic: from " .. head .. "; cosmic docs " .. symbol .. "\n"
     end
-    if #alike > 3 then
-      return nil
-    end
-    local named: mut {string} = {}
-    for _, other in ipairs(alike) do
-      named[#named + 1] = place(other:text(1), other:text(2), other:integer(3))
-    end
-    return "cosmic: from " .. table.concat(named, " or ") .. "; `cosmic docs <name>` says more of each\n"
+    local more = if #named > 3 then " or " .. tostring(#named - 3) .. " more" else "" end
+    return "cosmic: from " .. table.concat(named, " or ", 1, math.min(#named, 3)) .. more .. "\n"
   end
   return guidance_lines(head, text)
 end
@@ -280,7 +317,7 @@ function Errors.hint(message: string): string?
   end
   return "'" .. method .. "' is nil on that value: either it was made as a table literal that no class " ..
     "types, which gets no methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
-    "or R declares '" .. method .. "' and nothing defines `function R:" .. method .. "`"
+    "or R declares '" .. method .. "' and does not define it (`function " .. method .. "(self, ...)` inside the class)"
 end
 
 --- What cosmic says beneath an uncaught error's `message`, one

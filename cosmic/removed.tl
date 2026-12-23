@@ -136,7 +136,7 @@ local replacements: {string:string} = {
     "and there is no way past that field",
   ["debug.setmetatable"] = "there is no replacement: declare a `class` with the " ..
     "methods, whose metatable the compiler writes and gives each value typed as the " ..
-    "class; no other value's metatable can be set",
+    "class; setmetatable makes a weak table and nothing else",
   ["debug.gethook"] = "there is no replacement: a program installs no hook",
   ["debug.sethook"] = "there is no replacement: a program installs no hook",
   ["debug.getlocal"] = "there is no replacement: a running function's locals " ..

@@ -107,29 +107,35 @@ local function test_a_row_with_words_the_message_lacks_is_passed_over()
   assert(most ~= nil and most:find("Stray.", 1, true) ~= nil, "five of six words fit: " .. tostring(most))
 end
 
---- The words of any comparison are no evidence: a row that has only those to share, or those and one word the message
---- lacks, is no match, and one that shares two others beside them is.
+--- A row that shares only the words of a comparison with a message is no match, and those words still tell one row from
+--- another where a word beside them is shared too.
 local function test_the_words_of_a_comparison_are_not_enough()
-  local db = catalog({ row(": want , got ", "Bare."), row(" zorblax: want , got ", "One.", 13),
+  local db = catalog({ row(" zorblax: want , got ", "One."), row("zorb: truncated: skipping ", "Skipping.", 13),
     row("zorb: truncated: wanted , got ", "Truncated.", 14) })
   assert(Errors.guidance_in(db, "x: want 1, got 2") == nil)
-  assert(Errors.guidance_in(db, "wanted 3, got 4 as expected") == nil)
+  assert(Errors.guidance_in(catalog({ row(": want , got ", "Bare.") }), "x: want 1, got 2") == nil)
+  local one = Errors.guidance_in(db, "quuxifier zorblax: want 1, got 2")
+  assert(one ~= nil and one:find("One.", 1, true) ~= nil, tostring(one))
   local truncated = Errors.guidance_in(db, "zorb: truncated: wanted 8, got 3")
   assert(truncated ~= nil and truncated:find("Truncated.", 1, true) ~= nil, tostring(truncated))
 end
 
---- Where functions word a failure alike, each is named, one said twice once; where more than three do, none is.
+--- Where functions word a failure alike, punctuation and common words aside, each is named, one with two such rows once,
+--- and past three their number is told.
 local function test_functions_that_share_a_message_are_each_named()
-  local function from(module: string, symbol: string, line: integer): Row
-    return { message = "the zorblax is zero", text = nil, module = module, symbol = symbol, file = module .. ".tl", line = line }
+  local function from(module: string, symbol: string, line: integer, words?: string): Row
+    return { message = words or "the zorblax is zero", text = nil, module = module, symbol = symbol,
+      file = module .. ".tl", line = line }
   end
   local message = "zorb: the zorblax is zero"
-  local prove, verify = from("zorb", "Zorb.prove", 48), from("zorb", "Zorb.verify", 53)
-  local said = Errors.guidance_in(catalog({ prove, verify, from("zorb", "Zorb.prove", 60) }), message)
-  assert(said == "cosmic: from Zorb.prove (zorb.tl:48) or Zorb.verify (zorb.tl:53); `cosmic docs <name>` says more of each\n",
-    tostring(said))
-  local four = catalog({ prove, verify, from("quux", "Quux.a", 1), from("quux", "Quux.b", 2) })
-  assert(Errors.guidance_in(four, message) == nil, "four functions are too many to name")
+  local prove, verify = from("zorb", "Zorb.prove", 48), from("zorb", "Zorb.verify", 53, ": zorblax zero")
+  local other = from("zorb", "Zorb.other", 70, "the zorblax quuxifier is zero")
+  local said = Errors.guidance_in(catalog({ prove, verify, from("zorb", "Zorb.prove", 60), other }), message)
+  assert(said == "cosmic: from Zorb.prove (zorb.tl:48) or Zorb.verify (zorb.tl:53)\n", tostring(said))
+  local many = Errors.guidance_in(catalog({ prove, verify, from("quux", "Quux.a", 1), from("quux", "Quux.b", 2),
+    from("quux", "Quux.c", 3) }), message)
+  assert(many == "cosmic: from Zorb.prove (zorb.tl:48) or Zorb.verify (zorb.tl:53) or Quux.a (quux.tl:1) or 2 more\n",
+    tostring(many))
 end
 
 --- A row with no guidance of its own prints one line naming its
