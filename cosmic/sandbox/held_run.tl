@@ -72,7 +72,7 @@ local function copied(fd: integer, nests: boolean): boolean
   if st == nil or st.kind ~= "file" then return false end
   local found, _ = sys.fd_status(fd)
   local flags = found or 0
-  return (flags & sys.O_APPEND ~= 0 and flags & 3 ~= 0) or (nests and flags & 3 ~= 2)
+  return ((flags & sys.O_APPEND) ~= 0 and (flags & 3) ~= 0) or (nests and (flags & 3) ~= 2)
 end
 
 --- Whether [`HeldRun.run`] relays one of this process's standard streams to a program held to `policy`, rather than
@@ -122,7 +122,7 @@ end
 local function opening(number: integer): integer?
   local found, _ = sys.fd_status(number)
   local mode = if number == 0 then sys.O_RDONLY else sys.O_WRONLY end
-  if found == nil or (found & 3 ~= mode and found & 3 ~= sys.O_RDWR) then return nil end
+  if found == nil or ((found & 3) ~= mode and (found & 3) ~= sys.O_RDWR) then return nil end
   local fd, _ = sys.open("/proc/self/fd/" .. tostring(number), mode | sys.O_NONBLOCK)
   return fd
 end
@@ -140,7 +140,7 @@ end
 --- counts from the file's end where it is open for appending, and from its offset otherwise.
 local function room(fd: integer, most: integer): integer
   local found, _ = sys.fd_status(fd)
-  if (found or 0) & sys.O_APPEND ~= 0 then
+  if ((found or 0) & sys.O_APPEND) ~= 0 then
     local st, _ = sys.fstat(fd)
     return if st ~= nil then most - st.size else 0 end
   end

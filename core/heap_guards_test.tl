@@ -37,12 +37,12 @@ local function guards(ranges: {{integer}}): integer
   assert(sys.dumpable(1))
   local fd = assert(sys.open("/proc/self/pagemap", sys.O_RDONLY))
   for _, range in ipairs(ranges) do
-    local at, stop = range[1]! // page * 8, range[2]! // page * 8
+    local at, stop = (range[1]! // page) * 8, (range[2]! // page) * 8
     while at < stop do
       local data = assert(sys.pread(fd, math.min(stop - at, 65536), at))
       if #data == 0 then break end
       for i = 1, #data - 7, 8 do
-        if string.unpack("<I8", data, i) >> 58 & 1 == 1 then found = found + 1 end
+        if ((string.unpack("<I8", data, i) >> 58) & 1) == 1 then found = found + 1 end
       end
       at = at + #data
     end

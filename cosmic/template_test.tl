@@ -1355,7 +1355,7 @@ local function cuts(src: string): {string}
   local at = 1
   while at <= #src do
     local open, close = src:find("{{.-}}", at)
-    for i = at, (open or #src + 1) - 1 do
+    for i = at, (open or (#src + 1)) - 1 do
       literal[i] = not src:sub(i, i):find("[{}]")
     end
     at = (close or #src) + 1

@@ -467,7 +467,7 @@ local function fuzz_text_decodes_to_the_same_type_in_its_store_and_in_another():
       local text = Types.encode(t)
       local back, why = w.store:decode(text)
       if back ~= t then
-        return false, "decoding " .. text .. " in its store gives " .. (back and Types.display(back) or why)
+        return false, "decoding " .. text .. " in its store gives " .. ((back and Types.display(back)) or why)
       end
       local other = crowded(w.store, draws)
       local there, reason = other:decode(text)

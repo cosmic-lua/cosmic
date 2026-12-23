@@ -179,7 +179,7 @@ end
 --- The header of a pack's entry of kind `code` whose bytes, inflated, are `size` (under 2048).
 local function entry_header(code: integer, size: integer): string
   assert(size < 2048)
-  return if size < 16 then string.char(code << 4 | size) else string.char(0x80 | code << 4 | size & 15, size >> 4) end
+  return if size < 16 then string.char((code << 4) | size) else string.char(0x80 | (code << 4) | (size & 15), size >> 4) end
 end
 
 --- A delta that copies the first `keep` bytes (under 128) of `base` (as short) and adds `more`.
@@ -195,7 +195,7 @@ local function stored_stream(data: string): string
     a = (a + data:byte(i)!) % 65521
     b = (b + a) % 65521
   end
-  return "\x78\x01\x01" .. string.pack("<I2I2", #data, ~#data & 0xffff) .. data .. string.pack(">I4", b << 16 | a)
+  return "\x78\x01\x01" .. string.pack("<I2I2", #data, ~#data & 0xffff) .. data .. string.pack(">I4", (b << 16) | a)
 end
 
 --- What a pack stores goes out as it is stored: a whole entry's stream, and a delta where its base goes too, naming the

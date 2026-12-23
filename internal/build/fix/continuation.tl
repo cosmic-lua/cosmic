@@ -415,7 +415,7 @@ function Continuation.column(cursor: Continuation.Cursor, t: integer): integer
   if plan.closes[t] == true or plan.mids[t] == true then
     return top.indent + (if top.arms then STEP else 0 end)
   end
-  local base = top.align or top.indent + top.step
+  local base = top.align or (top.indent + top.step)
   if plan.entries[t] == true or top.single then
     return base
   end

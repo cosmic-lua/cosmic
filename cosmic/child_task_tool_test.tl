@@ -247,7 +247,7 @@ local function test_a_child_that_exited_before_its_watch_was_asked_for_is_waited
       local fd, _, _ = watch(pid)
       if fd ~= nil then
         -- [`sys.poll`] returns the events of each descriptor it was given: one.
-        assert(Array.at(assert(sys.poll({ fd }, { sys.POLLIN }, 30000)), 1) & sys.POLLIN ~= 0,
+        assert((Array.at(assert(sys.poll({ fd }, { sys.POLLIN }, 30000)), 1) & sys.POLLIN) ~= 0,
           "the child did not exit")
         assert(sys.close(fd))
       end

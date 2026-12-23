@@ -28,6 +28,8 @@ local record Host
   last?: string
   --- Whether the command is in a `run`.
   inside?: boolean
+  --- What the node complains of once it runs.
+  peer_says?: string
 end
 
 --- A run of `argv` with `files` to read: its exit code, the plan it
@@ -45,18 +47,21 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
     end,
     data_dir = function(): string?, string return "/home/u/.local/share/cosmic", "" end,
     last = function(): string? return h.last end,
-    launch = function(node: shared.Node, words: {string}, _: function(line: string)): integer
+    launch = function(node: shared.Node, words: {string}, err: function(line: string)): integer
+      if h.peer_says ~= nil then err(h.peer_says) end
       local line = "launch " .. node.hostname .. " " .. table.concat(words, "|")
       said[#said + 1] = line
       return 7
     end,
     inside = function(): boolean return h.inside == true end,
-    join = function(state: string?, to: string, port: integer, _: function(line: string)): integer
+    join = function(state: string?, to: string, port: integer, err: function(line: string)): integer
+      if h.peer_says ~= nil then err(h.peer_says) end
       local line = ("join %s %s %d"):format(state or "inside", to, port)
       said[#said + 1] = line
       return bare.ok
     end,
-    forward = function(node: shared.Node, routes: {shared.Route}, _: function(line: string)): integer
+    forward = function(node: shared.Node, routes: {shared.Route}, err: function(line: string)): integer
+      if h.peer_says ~= nil then err(h.peer_says) end
       local line = "forward " .. node.hostname
       for _, r in ipairs(routes) do
         line = line .. (" %d=%s %d"):format(r.at, r.host, r.port)
@@ -64,8 +69,9 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
       said[#said + 1] = line
       return bare.ok
     end,
-    serve = function(plan: tailnet.Plan, _: function(line: string)): integer
+    serve = function(plan: tailnet.Plan, err: function(line: string)): integer
       served = plan
+      if h.peer_says ~= nil then err(h.peer_says) end
       return bare.ok
     end,
     secret = function(path: string): string?, string
@@ -97,6 +103,15 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
   end,
     function(_: string) end, io.err)
   return code, served, table.concat(said, "\n")
+end
+
+--- A node's complaint may repeat a peer's words, which reach the terminal escaped.
+local function test_a_running_node_s_complaint_holds_nothing_a_terminal_acts_on()
+  for _, words in ipairs({ { "proxy" }, { "run", "sh" }, { "connect", "a", "22" }, { "forward", "8080=a:80" } }) do
+    local _, _, said = run({ "tailscale", table.unpack(words) }, nil,
+      { peer_says = "cosmic: tailscale: a\27[2Kb", programs = { "/bin/sh" }, last = "node" })
+    assert(said:find("a\\x1B[2Kb", 1, true) ~= nil and said:find("\27", 1, true) == nil, words[1]! .. (": %q"):format(said))
+  end
 end
 
 local function test_defaults()
@@ -416,7 +431,7 @@ local function test_the_browser_is_opened_and_its_failure_told()
   local text = assert(Fs.read(out, 1 << 20))
   assert(text:find("--user-data-dir=" .. root .. "/browser\n--proxy-pac-url=http://127.0.0.1:1080/proxy.pac\n", 1, true) == 1, text)
   assert(text:find("\nhttp://laptop/\n", 1, true) ~= nil and not text:find("tskey-secret", 1, true), text)
-  assert(assert(Fs.stat(root .. "/browser")).mode & 0x1ff == 448)
+  assert((assert(Fs.stat(root .. "/browser")).mode & 0x1ff) == 448)
   tailnet.show(shell_plan(root, "exit 3", "127.0.0.1:1080"), "http://laptop/", err)
   assert(#said == 1 and said[1]!:find("exit 3", 1, true) ~= nil, table.concat(said, "; "))
   assert(Fs.remove_tree(root))
@@ -470,8 +485,8 @@ local function test_the_kept_password()
   local secret = assert(tailnet.standard.secret)
   local made, why = secret(path)
   assert(made ~= nil and made:find("^" .. ("%x"):rep(48) .. "\n$") ~= nil, why)
-  assert(assert(Fs.stat(path)).mode & 0x1ff == 384)
-  assert(assert(Fs.stat(root .. "/state")).mode & 0x1ff == 448)
+  assert((assert(Fs.stat(path)).mode & 0x1ff) == 384)
+  assert((assert(Fs.stat(root .. "/state")).mode & 0x1ff) == 448)
   local again, _ = secret(path)
   assert(again == made, "a second run keeps the first's")
   assert(Fs.chmod(path, 420))

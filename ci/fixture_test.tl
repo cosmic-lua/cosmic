@@ -96,7 +96,7 @@ local function test_a_driver_project_leaves_out_the_namespaces_tests(tmp: string
       "testdata/sub/case_test.tl" }) do
     assert(assert(Fs.status(tmp .. "/project/ci/" .. kept)).exists, kept .. " was not copied")
   end
-  assert(assert(Fs.stat(tmp .. "/project/ci/run-local")).mode & 0x40 ~= 0, "run-local lost its mode")
+  assert((assert(Fs.stat(tmp .. "/project/ci/run-local")).mode & 0x40) ~= 0, "run-local lost its mode")
   assert(assert(Fs.status(tmp .. "/project/ci/driver_test.tl")).exists ~= true, "the namespace's test was copied")
 end
 

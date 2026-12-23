@@ -352,8 +352,8 @@ local function block(p: Parser, open: types.Item): (types.Node) | (nil, Failure)
     return nil, why
   end
   local index_token, element_token = bound.index, bound.element
-  local index = index_token and index_token.value:sub(2) or ""
-  local element = element_token and element_token.value:sub(2) or ""
+  local index = (index_token and index_token.value:sub(2)) or ""
+  local element = (element_token and element_token.value:sub(2)) or ""
   local kind: types.Kind = "if"
   if word == "range" then
     kind = "range"

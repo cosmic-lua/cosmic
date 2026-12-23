@@ -111,8 +111,8 @@ local function test_a_compressed_payload_is_decoded_published_and_run(tmp: strin
   outcome_ok(run(ctx, "cold", cache, { PORTABLE_PAYLOAD_MARKER = marker }), "cold packed launch")
   assert(Fixture.read(marker) == "ran\n", "the decoded payload did not run")
   local core = only_core(cache)
-  assert(assert(Fs.stat(core)).mode & 0x1ff == 0x140, "the decoded core is not 0500")
-  assert(assert(Fs.stat(cache)).mode & 0x1ff == 0x1c0, "the cache leaf is not 0700")
+  assert((assert(Fs.stat(core)).mode & 0x1ff) == 0x140, "the decoded core is not 0500")
+  assert((assert(Fs.stat(cache)).mode & 0x1ff) == 0x1c0, "the cache leaf is not 0700")
   -- Only the core is kept: the stub and the stage are gone.
   for _, name in ipairs((assert(Fs.list(cache)))) do
     assert(not String.starts_with(name, "."), "cache kept " .. name)
@@ -225,7 +225,7 @@ local function test_concurrent_cold_starts_and_signals_while_the_stub_is_staged(
     for _, name in ipairs((assert(Fs.list(race)))) do
       if String.starts_with(name, ".stub.") then
         stubs[#stubs + 1] = name
-        assert(assert(Fs.stat(race .. "/" .. name)).mode & 0x1ff == 0x140, "a staged stub is not 0500")
+        assert((assert(Fs.stat(race .. "/" .. name)).mode & 0x1ff) == 0x140, "a staged stub is not 0500")
       end
     end
     assert(#stubs == 2, "expected two staged stubs, found " .. tostring(#stubs))

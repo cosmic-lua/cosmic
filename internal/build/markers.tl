@@ -187,7 +187,7 @@ local function in_comment(text: string, alone: boolean): string, {Markers.Segmen
   local segments: mut {Markers.Segment} = {}
   for i, start in ipairs(starts) do
     local stage = assert(stage_at[start])
-    local stop = (starts[i + 1] or #text + 2) - 1
+    local stop = (starts[i + 1] or (#text + 2)) - 1
     local codes, counts = codes_of(stage, sub(text, start + #key_of(stage), stop - 1))
     if codes == nil then
       return "", nil

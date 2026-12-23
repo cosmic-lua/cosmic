@@ -197,6 +197,7 @@ verb.spec = {
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
   fresh = true,
+  own_line = true,
   reads = true,
 }
 

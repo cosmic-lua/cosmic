@@ -121,7 +121,7 @@ local function plain_frame(text: string, at: integer, from_client: boolean, room
   local b1, b2 = text:byte(at)!, text:byte(at + 1)!
   local opcode, size = b1 & 15, b2 & 127
   local control = opcode >= 8
-  if b1 & (if packed == true then 0x30 else 0x70 end) ~= 0 or opcode > 10 or (opcode > 2 and opcode < 8) or (b2 >= 128) ~= from_client or
+  if (b1 & (if packed == true then 0x30 else 0x70 end)) ~= 0 or opcode > 10 or (opcode > 2 and opcode < 8) or (b2 >= 128) ~= from_client or
       (control and (b1 < 128 or size > 125)) then
     return nil, 1002, at + 1
   end
@@ -131,7 +131,7 @@ local function plain_frame(text: string, at: integer, from_client: boolean, room
     if past + wide - 1 > #text then return nil, 1006, #text + 1 end
     size = 0
     for i = past, past + wide - 1 do
-      size = size << 8 | text:byte(i)!
+      size = (size << 8) | text:byte(i)!
     end
     past = past + wide
     -- The shortest form alone, so a length of eight bytes sets no top bit.

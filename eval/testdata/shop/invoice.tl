@@ -53,7 +53,7 @@ end
 function Invoice.discount(inv: Invoice, percent: integer): Invoice
   local out = Invoice.new(inv.customer)
   for _, line in ipairs(inv.lines) do
-    local each = Cash.of(line.each.cents * (100 - percent) // 100)
+    local each = Cash.of((line.each.cents * (100 - percent)) // 100)
     out.lines[#out.lines + 1] = { name = line.name, qty = line.qty, each = each }
   end
   return out

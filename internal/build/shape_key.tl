@@ -256,7 +256,7 @@ local function scopes_of(chunk: Ast.Chunk): {Scope}
     local called: string? = nil
     if node.kind == "Record" or node.kind == "Class" or node.kind == "Interface" then
       called = node.name.name
-    elseif node.kind == "Fn" or node.kind == "Block" and node ~= chunk.body then
+    elseif node.kind == "Fn" or (node.kind == "Block" and node ~= chunk.body) then
       called = node.kind
     end
     if called ~= nil then
@@ -424,7 +424,7 @@ function ShapeKey.reads(chunk: Ast.Chunk): string
   end
   local completed = false
   for i = 1, count do
-    completed = completed or Lexer.kind(tokens, i) == "identifier" and COMPLETED[Lexer.text(tokens, i)] == true
+    completed = completed or (Lexer.kind(tokens, i) == "identifier" and COMPLETED[Lexer.text(tokens, i)] == true)
   end
   if completed then
     for _, r in ipairs(chunk.requires) do

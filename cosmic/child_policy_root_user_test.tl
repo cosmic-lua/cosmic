@@ -267,7 +267,7 @@ local function test_a_root_caller_s_closed_grant_where_nothing_is_idmapped_fails
   local file: string? = nil
   for _, path in ipairs({ "/proc/vmallocinfo", "/proc/kpageflags", "/proc/slabinfo", "/proc/timer_list" }) do
     local st = sys.stat(path)
-    if st ~= nil and st.kind == "file" and st.uid == 0 and st.mode & octal("77") == 0 then
+    if st ~= nil and st.kind == "file" and st.uid == 0 and (st.mode & octal("77")) == 0 then
       file = path
       break
     end

@@ -18,8 +18,8 @@ local byte_at = String.byte_at
 local function frame_header(frame: string): FrameHeader
   assert(frame:sub(1, 4) == "\40\181\47\253", "a zstd frame starts with its magic")
   local descriptor = byte_at(frame, 5)
-  local single = descriptor & 0x20 ~= 0
-  assert(descriptor & 0x03 == 0, "no dictionary id")
+  local single = (descriptor & 0x20) ~= 0
+  assert((descriptor & 0x03) == 0, "no dictionary id")
   local at = 6
   local window = 0
   if not single then
@@ -44,7 +44,7 @@ local function frame_header(frame: string): FrameHeader
     content_size = if flag == 1 then value + 256 else value end
   end
   if single then window = assert(content_size) end
-  return { checksum = descriptor & 0x04 ~= 0, content_size = content_size, window = window }
+  return { checksum = (descriptor & 0x04) ~= 0, content_size = content_size, window = window }
 end
 
 local function decode(frame: string): string
@@ -57,7 +57,7 @@ local function test_zstd_declares_its_size_and_keeps_its_window(_: string)
   local frame = assert(Compress.encode("zstd", small, { level = 19 }))
   local header = frame_header(frame)
   assert(header.content_size == #small and header.checksum, "a small frame names its size and checksum")
-  assert(header.window <= 1 << 23)
+  assert(header.window <= (1 << 23))
   assert(decode(frame) == small)
   assert(assert(Compress.encode("zstd", small, { level = 19 })) == frame, "the same bytes every run")
 
@@ -70,7 +70,7 @@ local function test_zstd_declares_its_size_and_keeps_its_window(_: string)
   local big = assert(Compress.encode("zstd", large, { level = 1 }))
   local big_header = frame_header(big)
   assert(big_header.content_size == #large and big_header.checksum)
-  assert(big_header.window == 1 << 23, "the window is the shared constant: " .. tostring(big_header.window))
+  assert(big_header.window == (1 << 23), "the window is the shared constant: " .. tostring(big_header.window))
   assert(decode(big) == large)
 end
 

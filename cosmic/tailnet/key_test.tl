@@ -59,8 +59,8 @@ local function test_generate_clamps()
   for _ = 1, 8 do
     local secret = TailKey.generate()
     local bytes = secret.secret
-    assert(bytes:byte(1)! & 7 == 0)
-    assert(bytes:byte(32)! & 0xc0 == 0x40)
+    assert((bytes:byte(1)! & 7) == 0)
+    assert((bytes:byte(32)! & 0xc0) == 0x40)
     assert(assert(TailKey.parse_private(TailKey.private_text(secret))).public.bytes == secret.public.bytes)
   end
 end

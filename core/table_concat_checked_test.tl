@@ -18,7 +18,7 @@ local function test_concat_peaks_at_its_result()
   testing.heap_peak(true)
   local joined = table.concat(parts)
   local peak = testing.heap_peak()
-  assert(#joined == 56 << 16)
+  assert(#joined == (56 << 16))
   assert(peak < (56 << 16) + (16 << 10), "the join peaked at " .. tostring(peak) .. " bytes for a " ..
     tostring(#joined) .. "-byte result")
 end

@@ -412,7 +412,7 @@ local function test_a_dial_that_crosses_the_peers_syn_connects()
     assert(syn.flags == tcp.SYN)
     w.a:input(segment_to_a(80, syn.source_port, 1000, 0, tcp.SYN, ""))
     local answer = sent_by(w.a)[1]!
-    assert(answer.flags == tcp.SYN | tcp.ACK and answer.seq == syn.seq and answer.ack == 1001)
+    assert(answer.flags == (tcp.SYN | tcp.ACK) and answer.seq == syn.seq and answer.ack == 1001)
     local next_seq = (syn.seq + 1) & 0xffffffff
     w.a:input(segment_to_a(80, syn.source_port, 1001, next_seq, tcp.ACK, ""))
     assert(only_tcb(w.a).state == "ESTABLISHED")
@@ -445,7 +445,7 @@ local function test_a_crossed_syn_then_close_ends()
     if by == "handshake" then
       w.a:input(segment_to_a(80, syn.source_port, 1001, next_seq, tcp.ACK, ""))
       local fin = sent_by(w.a)[1]!
-      assert(fin.flags == tcp.FIN | tcp.ACK and fin.seq == next_seq)
+      assert(fin.flags == (tcp.FIN | tcp.ACK) and fin.seq == next_seq)
       w.a:input(segment_to_a(80, syn.source_port, 1001, (next_seq + 1) & 0xffffffff, tcp.FIN | tcp.ACK, ""))
     elseif by == "stale ack" then
       w.a:input(segment_to_a(80, syn.source_port, 1001, syn.seq, tcp.ACK, ""))
@@ -709,7 +709,7 @@ local function test_three_duplicate_acks_retransmit_before_the_timer()
     if from_a and not lost and #bytes > 1000 then
       local seq = string.unpack(">I4", bytes, 25)
       local tcb = only_tcb(w.a)
-      if seq == (tcb.iss + 1 + 4 * tcb.snd_mss) & 0xffffffff then
+      if seq == ((tcb.iss + 1 + 4 * tcb.snd_mss) & 0xffffffff) then
         lost = true
         return true
       end
@@ -902,7 +902,7 @@ local function handshaken(receive_bytes?: integer, clock?: function(): integer):
   local options = string.pack(">BBI2BBBB", 2, 4, 1460, 1, 3, 3, 7)
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, "", options))
   local synack = segments(b:packets())[1]!
-  assert(synack.flags == tcp.SYN | tcp.ACK)
+  assert(synack.flags == (tcp.SYN | tcp.ACK))
   b:input(raw(A4, B4, 5000, 80, 1001, synack.seq + 1, tcp.ACK, 65535, ""))
   local conn = assert(listener:accept(0))
   conn:set_timeout(0)
@@ -1097,7 +1097,7 @@ local function test_a_packet_from_no_peers_address_is_dropped()
   local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2 }))
   assert(b:listen(80))
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-  assert(segments(b:packets())[1]!.flags == tcp.SYN | tcp.ACK)
+  assert(segments(b:packets())[1]!.flags == (tcp.SYN | tcp.ACK))
 end
 
 local function test_an_ack_older_than_the_window_moves_nothing()
@@ -1157,7 +1157,7 @@ local function test_congestion_avoidance_counts_bytes_not_acks()
       local flight = (tcb.snd_max - una) & 0xffffffff
       assert(flight > cwnd - mss, "the window is full")
       for i = 1, per_window do
-        b:input(raw(A4, B4, 5000, 80, seq, una + flight * i // per_window, tcp.ACK, 65535, ""))
+        b:input(raw(A4, B4, 5000, 80, seq, una + (flight * i) // per_window, tcp.ACK, 65535, ""))
       end
       local _ = b:packets()
     end
@@ -1205,7 +1205,7 @@ local function test_a_window_sent_up_to_cwnd_counts_to_its_end()
   tcb.ssthresh = tcb.cwnd
   local mss, began, una = tcb.snd_mss, tcb.cwnd, tcb.snd_una
   assert(conn:write(payload(began + mss, 20)))
-  assert(tcb.snd_max == (una + began) & 0xffffffff, "a window is sent")
+  assert(tcb.snd_max == ((una + began) & 0xffffffff), "a window is sent")
   for i = 1, began // mss do
     b:input(raw(A4, B4, 5000, 80, seq, una + i * mss, tcp.ACK, 65535, ""))
   end
@@ -1301,10 +1301,10 @@ local function test_a_syn_sent_again_does_not_hold_a_half_open_connection()
   end }))
   local listener = assert(b:listen(80, { backlog = 1 }))
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-  assert(segments(b:packets())[1]!.flags == tcp.SYN | tcp.ACK)
+  assert(segments(b:packets())[1]!.flags == (tcp.SYN | tcp.ACK))
   -- The peer sends its SYN again: the SYN-ACK goes again too.
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-  assert(segments(b:packets())[1]!.flags == tcp.SYN | tcp.ACK)
+  assert(segments(b:packets())[1]!.flags == (tcp.SYN | tcp.ACK))
   -- Re-sent every 0.9 s, faster than the timer: the timer still counts,
   -- so the half-open connection ends after MAX_SYNS, as with no re-sends.
   for _ = 1, 100 do
@@ -1461,7 +1461,7 @@ local function test_a_reset_inside_the_window_in_syn_received_draws_an_ack()
   local listener = assert(b:listen(80))
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
   local synack = segments(b:packets())[1]!
-  assert(synack.flags == tcp.SYN | tcp.ACK)
+  assert(synack.flags == (tcp.SYN | tcp.ACK))
   -- RFC 5961 3.2: a reset in the window but not at its edge is answered
   -- with an ACK; the half-open connection stays.
   b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
@@ -1491,7 +1491,7 @@ local function test_challenge_acks_are_rate_limited()
     b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
   end
   local synacks = segments(b:packets())
-  assert(#synacks == 1 and synacks[1]!.flags == tcp.SYN | tcp.ACK, tostring(#synacks))
+  assert(#synacks == 1 and synacks[1]!.flags == (tcp.SYN | tcp.ACK), tostring(#synacks))
   now[1] = now[1]! + 500000000
   for _ = 1, 1000 do
     b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
@@ -1842,7 +1842,7 @@ local function test_crossed_closes_whose_acks_are_lost_end_clean()
   local lost_a, lost_b = false, false
   w.faults.drop = function(from_a: boolean, bytes: string): boolean
     local s = assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes)))))
-    if s.flags & tcp.FIN ~= 0 or (if from_a then lost_a else lost_b end) then return false end
+    if (s.flags & tcp.FIN) ~= 0 or (if from_a then lost_a else lost_b end) then return false end
     if from_a then lost_a = true else lost_b = true end
     return true
   end
@@ -1980,7 +1980,7 @@ local function test_a_segment_with_no_data_goes_no_further_than_the_window()
     b:input(raw(A4, B4, 5000, 80, first, (una + 1000) & 0xffffffff, tcp.ACK, 1536 >> tcb.snd_scale, ""))
     assert(tcb.snd_wnd == 1536, tostring(tcb.snd_wnd))
     local s = bare()
-    assert(s.seq == (una + 2536) & 0xffffffff, how .. ": " .. tostring(s.seq - una))
+    assert(s.seq == ((una + 2536) & 0xffffffff), how .. ": " .. tostring(s.seq - una))
     if how == "ack" then
       -- A FIN queued now waits for the window too.
       assert(conn:shutdown("write"))
@@ -2119,7 +2119,7 @@ local function silence_b(w: Wire): {integer}
   w.faults.drop = function(from_a: boolean, bytes: string): boolean
     if from_a then
       local s = assert(tcp.parse(bytes:sub(21)))
-      if #tcp.data(s) == 0 and s.flags & 0x07 == 0 then probes[1] = probes[1]! + 1 end
+      if #tcp.data(s) == 0 and (s.flags & 0x07) == 0 then probes[1] = probes[1]! + 1 end
     end
     return not from_a
   end
@@ -2538,9 +2538,9 @@ local function test_a_lost_resend_halves_the_window()
   local _, _ = lose(0, 100)
   local _, _ = lose(1, 200)
   local before, after = lose(1, 200)
-  assert(after > before * 7 // 8, ("%d of %d"):format(after, before))
+  assert(after > (before * 7) // 8, ("%d of %d"):format(after, before))
   before, after = lose(2, 200)
-  assert(after < before * 5 // 8, ("%d of %d"):format(after, before))
+  assert(after < (before * 5) // 8, ("%d of %d"):format(after, before))
 end
 
 --- A path that delivers some segments late is not taken for one that
@@ -2653,7 +2653,7 @@ local function test_bursts_of_loss_do_not_stall_a_transfer()
     local draw = Rand.new(seed)
     local w = wire({ delay_ns = Clock.ms(25) }, { receive_bytes = 2 << 20, send_bytes = 2 << 20 })
     w.faults.drop = function(_from_a: boolean, _bytes: string): boolean
-      return w.clock[1]! // Clock.ms(1) % 400 < 60 and draw:float() < 0.3
+      return (w.clock[1]! // Clock.ms(1)) % 400 < 60 and draw:float() < 0.3
     end
     local client, server = connected(w, B4, 80)
     local start = w.clock[1]!
@@ -2688,7 +2688,7 @@ local function test_a_link_that_grows_slow_is_not_flooded()
   w.faults.drop = function(from_a: boolean, bytes: string): boolean
     if not from_a then return false end
     local now = w.clock[1]!
-    local takes = #bytes * Clock.seconds(1) // (if now < slow_at then 4 * 1024 * 1024 else 200 * 1024 end)
+    local takes = (#bytes * Clock.seconds(1)) // (if now < slow_at then 4 * 1024 * 1024 else 200 * 1024 end)
     sent = sent + 1
     if free_at - now > 20 * takes then
       dropped = dropped + 1
@@ -2768,7 +2768,7 @@ local function test_a_short_hole_is_sent_again_no_further_than_what_was_sent()
     assert(conn:write(payload(128, i)))
   end
   assert(conn:write(payload(5000, 4)))
-  assert(tcb.snd_max == (una + 384) & 0xffffffff, "the window holds the rest")
+  assert(tcb.snd_max == ((una + 384) & 0xffffffff), "the window holds the rest")
   local _ = b:packets()
   for i = 1, 3 do
     b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK, 384 >> tcb.snd_scale, "",

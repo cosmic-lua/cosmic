@@ -7,6 +7,7 @@
 --- bits (512 bytes); the library writes none of 8, so it declines that. A
 --- client offers to be asked for none, and every other window is 32 KiB,
 --- deflate's largest.
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")

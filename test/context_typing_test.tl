@@ -221,7 +221,7 @@ local function test_an_optional_callback_takes_its_function_type(tmp: string)
   local ok, trouble = compiles(tmp, "optional", [[
 local type Measure = function(string): integer
 local function run(f: Measure?, g?: Measure): integer
-   return (f and f("ab") or 0) + (g and g("c") or 0)
+   return ((f and f("ab")) or 0) + ((g and g("c")) or 0)
 end
 print(run(function(s) return #s:upper() end, function(s) return #s:lower() end))
 ]])
@@ -236,7 +236,7 @@ local record Handlers
 end
 local h: Handlers = { on = function(n) return tostring(n // 2) end }
 h.on = function(n) return tostring(n // 3) end
-local double: function(integer): integer = function(n) return n // 1 * 2 end
+local double: function(integer): integer = function(n) return (n // 1) * 2 end
 local function make(): function(string): integer
    return function(s) return #s:upper() end
 end

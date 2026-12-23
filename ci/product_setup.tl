@@ -109,7 +109,7 @@ function ProductSetup.changed(product: string, recorded: string): string?
       return name
     end
     local program = name == "cosmic" or name:sub(1, 5) == "apps/"
-    if program and st.mode & 0x49 ~= 0x49 then return name end
+    if program and (st.mode & 0x49) ~= 0x49 then return name end
   end
   return nil
 end

@@ -59,7 +59,7 @@ local function answered(): {string:boolean}
     local rows = assert(handle:rows(sql))
     for _, row in ipairs(rows) do
       local name = row:text(1):lower()
-      names[name:find("^pragma_") and PRAGMAS or name] = true
+      names[(name:find("^pragma_") and PRAGMAS) or name] = true
     end
   end
   local rows = assert(handle:rows("SELECT name FROM pragma_collation_list"))
