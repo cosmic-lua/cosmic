@@ -169,7 +169,6 @@ uses_verb.spec = {
   run = run_uses,
   bare = false,
   reads = true,
-  takes = "paths after its symbol",
 }
 
 return uses_verb

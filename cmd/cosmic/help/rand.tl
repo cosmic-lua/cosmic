@@ -33,11 +33,6 @@
 --- replay it. Seeded output is NOT secret, and `--seed` is refused with
 --- uuid and token. A program draws from other distributions with
 --- [`Rand.normal`] and [`Rand.gamma`].
----
---- Its standard output is data, and it prints no summary. It exits 0 when
---- it printed. It exits 2 for a command line that it refuses, and 5 for a
---- file it cannot read, a request it cannot meet, a failed write to
---- standard output or an entropy source that failed.
 --- @public
 
 local Flags = require("cosmic.flags")

@@ -25,9 +25,7 @@
 --- refusals (`package`, `_G`); all are listed and
 --- counted as type errors, and none stops the Lua. After a
 --- non-zero exit do not use the `-o` directory: it may hold files of an
---- earlier run. It prints no summary; exits 0 when the Lua is written,
---- 2 for a command line it refuses, 4 for a syntax error or a `.d.tl`
---- whose text a build refuses, and 5 for a file it cannot read or write.
+--- earlier run.
 --- @public
 
 local Flags = require("cosmic.flags")

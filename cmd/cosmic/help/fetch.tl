@@ -58,13 +58,6 @@
 ---   ([`Http.public_key_pin`]).
 --- - A value of the wrong shape exits 2 before any request, and a
 ---   `--cacert` file it cannot read exits 5.
----
---- It prints no summary: its output is the body that a pipe reads. It
---- exits 0 when the body was delivered. It exits 1 when the server said no
---- (a status outside 2xx) or a digest does not match. It exits 2 for a
---- command line or a URL that it refuses. It exits 5 when the fetch could
---- not be done: no connection, a body that broke off, or an `-o` write or
---- a write to standard output that failed.
 --- @public
 
 local Flags = require("cosmic.flags")

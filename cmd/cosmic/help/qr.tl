@@ -37,12 +37,6 @@
 --- level allows. It reads those drawings only, not photos or other
 --- programs' images. A program draws and reads its own codes with
 --- [`cosmic.qr`].
----
---- Its standard output is the code, or the text that it read, and it
---- prints no summary. It exits 0 when it printed or wrote. It exits 1
---- when the text is too large for a code at the level, or when a drawing holds no code that it can read. It exits 2
---- for a command line that it refuses, and 5 for an input it cannot read
---- or a failed write.
 --- @public
 
 local Flags = require("cosmic.flags")

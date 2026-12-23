@@ -135,12 +135,10 @@ local function test_help_of_a_verb_is_that_verb_alone(tmp: string)
   local e = verbs_fixture.expect(tmp, "help", { "help", "-e" }, 0).stdout
   assert(e:find("`cosmic -e", 1, true), e)
   assert(not e:find("`cosmic test ", 1, true), e)
-  -- Every verb's text opens with its usage line, then what it takes and
-  -- how it ends.
+  -- Every verb's text opens with its usage line.
   for _, verb in ipairs(Cli.order) do
     local out = verbs_fixture.expect(tmp, "help", { "help", verb }, 0).stdout
     assert(out:sub(1, 14) == "usage: cosmic ", verb .. ": " .. out)
-    assert(out:find("\n\nTakes ", 1, true) or out:find("\n\nPrints only", 1, true), verb .. ": " .. out)
   end
 end
 
@@ -328,16 +326,17 @@ local function test_help_of_test_leads_with_writing_one(tmp: string)
 end
 
 --- What each verb's spec says of it (cmd/cosmic/verb_spec.tl) is what `cosmic
---- help <verb>` prints: what it takes, and how a bare verb exits.
+--- help <verb>` prints: how a bare verb exits, told once on its page.
 local function test_help_prints_what_each_spec_says(tmp: string)
   for _, spec in ipairs(verb_list.specs()) do
     local out = verbs_fixture.expect(tmp, "help", { "help", spec.name }, 0).stdout
     -- Help wraps what the specs say, so it is read with its lines joined.
     local joined = " " .. out:gsub("%s+", " ") .. " "
-    assert(joined:find(". Takes " .. spec.takes .. ".", 1, true), spec.name .. ": takes, after a whole sentence")
     local exits = spec.exits
     if exits ~= nil then
       assert(joined:find(exits, 1, true), spec.name .. ": exits")
+      -- A page of its own says no second time that it prints no summary.
+      assert(not joined:find("prints no summary", 1, true), spec.name .. ": a second passage on its exit codes")
       -- `help exit` prints another verb's after it.
       assert(exits:sub(-1) == ".", spec.name .. ": exits is no whole sentence")
     end
