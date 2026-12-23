@@ -48,18 +48,22 @@ local record alias_members
   end
 end
 
---- The types `declared` stands for, each as its module spelled it: one
+--- The types `declared` stands for, each as its module spelled it less
+--- its type arguments (`Holds` for `Holds<string>`): one
 --- for an alias, the bases of a record or interface that extends any
---- (comma separated), none otherwise.
+--- (comma separated), less an array part among them, none otherwise.
+--- [`internal.cosmic.symbols`]'s `named_types` reads the same in SQL.
 function alias_members.references(declared: alias_members.Declared): {string}
   local out: mut {string} = {}
-  local alias = declared.signature:match("^type [%w_]+ = ([%w_%.]+)$")
+  local signature = declared.signature:gsub("%b<>", ""):gsub("%b{}", "")
+  local alias = signature:match("^type [%w_]+ = ([%w_%.]+)$")
   if alias ~= nil then
     out[1] = alias
     return out
   end
-  local bases = declared.signature:match("^[%a ]*record [%w_]+ is ([%w_%.,%s]+)$") or
-    declared.signature:match("^[%a ]*interface [%w_]+ is ([%w_%.,%s]+)$")
+  -- One written on one line is given whole, so the list is the declaration's own only right after its name.
+  local keyword, bases = signature:gsub("^local ", ""):gsub("^global ", ""):match("^(%a+) [%w_]+ is ([%w_%.,%s]+)$")
+  if keyword ~= "record" and keyword ~= "interface" then return out end
   if bases ~= nil then
     for base in bases:gmatch("[%w_%.]+") do
       out[#out + 1] = base
