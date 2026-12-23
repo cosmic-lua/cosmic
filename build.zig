@@ -113,6 +113,7 @@ const core_sources = [_][]const u8{
     "executable.c",
     "hash.c",
     "html.c",
+    "image.c",
     "json.c",
     "lexer.c",
     "xml.c",

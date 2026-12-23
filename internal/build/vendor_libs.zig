@@ -663,8 +663,8 @@ pub fn vendorLibraries(
         .flags = &.{ "-std=c11", debug_dir },
     });
 
-    // Wuffs reads deflate, zlib, xz and bzip2 for cosmic.compress, and
-    // hashes CRC-32. Its C is generated from a language whose compiler
+    // Wuffs reads deflate, zlib, xz and bzip2 for cosmic.compress, PNG and
+    // JPEG for cosmic.image, and hashes CRC-32. Its C is generated from a language whose compiler
     // proves that no index leaves its bounds and no sum overflows. It is one
     // file, compiled with only the modules those formats need. It takes its
     // vector kernels where the target's features allow them, and asks an
@@ -682,6 +682,10 @@ pub fn vendorLibraries(
             "-DWUFFS_CONFIG__MODULE__CRC64",   "-DWUFFS_CONFIG__MODULE__DEFLATE",
             "-DWUFFS_CONFIG__MODULE__LZMA",    "-DWUFFS_CONFIG__MODULE__SHA256",
             "-DWUFFS_CONFIG__MODULE__XZ",      "-DWUFFS_CONFIG__MODULE__ZLIB",
+            "-DWUFFS_CONFIG__MODULE__PNG",     "-DWUFFS_CONFIG__MODULE__JPEG",
+            // cosmic.image asks for no other layout of a pixel.
+            "-DWUFFS_CONFIG__DST_PIXEL_FORMAT__ENABLE_ALLOWLIST",
+            "-DWUFFS_CONFIG__DST_PIXEL_FORMAT__ALLOW_RGBA_NONPREMUL",
         },
     });
 
