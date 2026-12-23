@@ -38,11 +38,12 @@
  * root (one each, far below `fs.mount-max`). The largest closure of the tree
  * held 476 paths when this was raised from 512 to 4096. macOS holds a
  * policy's grants by Seatbelt parameters instead, [`SEATBELT_PARAMETER_MAX`],
- * one a grant, which a pipe of their own carries, so the most is the same. */
+ * at most one a grant, which a pipe of their own carries, so the most is the
+ * same. */
 #define UNVEIL_MAX 4096
 
 /* The most parameters a Seatbelt profile takes (`Seatbelt`'s
- * `parameters`): a grant's path is one each, and a start hands them to the
+ * `parameters`): a grant's path is at most one each, and a start hands them to the
  * child over a pipe of their own ([`cosmic_trampoline`]), so none is
  * bounded by argv. It is [`UNVEIL_MAX`], the most grants a start takes, and
  * 8 more for what the profile adds beside them: ROOT, the terminal's TTY

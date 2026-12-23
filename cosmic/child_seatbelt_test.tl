@@ -266,9 +266,9 @@ end
 
 --- A start takes thousands of grants, more than argv once held (512), in
 --- a few seconds. The files share patterns (cosmic/sandbox/seatbelt.tl's
---- `patterns`), which match a name whole and take its "." for itself, and
---- a cap still holds a file that one names. A name no pattern takes, and
---- an ungranted file, are each held as in a small policy.
+--- `patterns`), which match a name whole and take its "." and "+" for
+--- themselves. A name no pattern takes keeps a rule of its own, and a
+--- capped file is not written beside files that are.
 local function test_a_start_takes_thousands_of_grants_and_holds_each(tmp: string)
   SeatbeltFixture.macos_only()
   local real = assert(sys.realpath(tmp))
@@ -283,15 +283,18 @@ local function test_a_start_takes_thousands_of_grants_and_holds_each(tmp: string
     if i == 1 then first = last end
     grants[#grants + 1] = { path = last, letters = "r" }
   end
+  local plus = file("plus+@~ .txt", "plus")
+  grants[#grants + 1] = { path = plus, letters = "r" }
   local odd = file("od(d) |caf\u{e9}", "odd")
   grants[#grants + 1] = { path = odd, letters = "r" }
   local started = Clock.monotonic_ns()
-  local result = run({ CAT, first, last, odd }, { grants = grants })
+  local result = run({ CAT, first, last, plus, odd }, { grants = grants })
   local took = Clock.monotonic_ns() - started
-  expect(result.ok and result.stdout == "bytes-1bytes-4000odd", result)
+  expect(result.ok and result.stdout == "bytes-1bytes-4000plusodd", result)
   assert(took < Clock.seconds(5), "a start under 4000 grants took " .. tostring(took // 1000000) .. " ms")
-  -- Each is a name a pattern would match if it were not anchored, or took "." for any byte.
-  for _, name in ipairs({ "many-1xtxt", "many-1.txt2", "many-4001.txt", "od" }) do
+  -- A pattern that took "." for any byte or "+" for a repeat, that was not
+  -- anchored, or whose end matched before a last newline, would match these.
+  for _, name in ipairs({ "many-1xtxt", "many-1.txt2", "many-1.txt\n", "pluss@~ .txt", "plus@~ .txt", "many-4001.txt" }) do
     local refused = run({ CAT, file(name, "secret") }, { grants = grants })
     expect(not refused.ok and refused.stdout == "" and
         (refused.stderr or ""):find("Operation not permitted", 1, true) ~= nil, refused)

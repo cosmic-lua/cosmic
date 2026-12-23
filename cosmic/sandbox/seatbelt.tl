@@ -75,7 +75,8 @@ local record Seatbelt
   record Profile
     --- SBPL containing generated parameter names and no path values.
     text: string
-    --- Opaque path values, passed separately to the Seatbelt API.
+    --- Path values, and patterns of many, passed separately to the
+    --- Seatbelt API.
     parameters: {string:string}
     --- rlimit names and values to apply before exec or restriction.
     rlimits: {string:integer}
@@ -188,8 +189,8 @@ end
 --- together: below it a rule each costs a few milliseconds in all.
 local PATTERN_LEAST <const> = 32
 
---- The most bytes of one pattern of [`patterns`]: the system's compiler
---- takes longer than in proportion to a pattern's length.
+--- How many bytes of paths one pattern of [`patterns`] stops growing at:
+--- the system's compiler takes longer than in proportion to its length.
 local PATTERN_BYTES <const> = 4096
 
 --- `files`, absolute paths, as anchored regular expressions that match them
@@ -206,7 +207,7 @@ local function patterns(files: {string}): {string}
     names, bytes = {}, 0
   end
   for _, path in ipairs(files) do
-    local name = path:gsub("%.", "\\.")
+    local name = path:gsub("[.+]", "\\%0")
     if bytes + #name > PATTERN_BYTES then close() end
     names[#names + 1] = name
     bytes = bytes + #name + 1
@@ -216,9 +217,10 @@ local function patterns(files: {string}): {string}
 end
 
 --- Whether `path` holds only bytes a regular expression takes as they are,
---- and ".", which [`patterns`] escapes: any other path keeps a literal rule.
+--- and "." and "+", which [`patterns`] escapes. Any other path keeps a
+--- literal rule, so thousands of those still start slowly.
 local function plain(path: string): boolean
-  return path:find("[^A-Za-z0-9/_. -]") == nil
+  return path:find("[^A-Za-z0-9/_.+@~ -]") == nil
 end
 
 --- Produces a default-deny profile without reading the host. `options`
