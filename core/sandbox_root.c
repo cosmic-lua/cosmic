@@ -368,10 +368,12 @@ void staged_message (int stage, int number, const char *path, char *message,
   if (stage == STAGE_IDMAP) {
     snprintf(message, room,
              "an idmapped mount of %s was refused (%s): the sandbox's user must write or read "
-             "what its owner alone may, which needs a Linux kernel from 5.12, a file system that "
-             "supports idmapped mounts (ext4, xfs, btrfs and tmpfs do; an overlay or network file "
-             "system may not) and CAP_SYS_ADMIN here: make the path's mode readable and "
-             "writable by every user instead", path != NULL ? path : "a grant", what);
+             "what its owner alone may, which needs CAP_SYS_ADMIN, Linux 5.12 and a file system "
+             "that supports idmapped mounts (ext4, xfs, btrfs and tmpfs do; an overlay, as a "
+             "container's root is, does not): start as the files' owner, not as root (env HOME=DIR "
+             "setpriv --reuid=1000 --regid=1000 --clear-groups cosmic ...), or keep them on a "
+             "volume (docker run -v NAME:DIR ...)",
+             path != NULL ? path : "a grant", what);
   } else if (stage == STAGE_KIND) {
     snprintf(message, room,
              "a path this sandbox binds changed kind between the start's check and the bind (it "

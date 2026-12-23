@@ -287,7 +287,9 @@ local function test_a_root_caller_s_closed_grant_where_nothing_is_idmapped_fails
     return
   end
   assert(why:find("an idmapped mount of " .. file .. " was refused", 1, true) ~= nil and
-      why:find("a file system that supports idmapped mounts", 1, true) ~= nil, why)
+      why:find("a file system that supports idmapped mounts", 1, true) ~= nil and
+      why:find("setpriv --reuid=1000 --regid=1000 --clear-groups cosmic", 1, true) ~= nil and
+      why:find("docker run -v NAME:DIR", 1, true) ~= nil, why)
 end
 
 local function test_a_root_caller_s_closed_grant_fails_naming_it_without_isolate_file(tmp: string)

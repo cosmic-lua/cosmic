@@ -709,6 +709,28 @@ entrypoint before `setpriv`. Or run the session with `--sandbox off`,
 which makes the container the only boundary: the agent's commands can
 then read and change all of `/work`, the key too.
 
+In Docker, `serve`, `ask` and `chat` start with the two options below.
+The first unmasks `/proc`; the second lets a user namespace be made
+and given a root, which Docker's own profile refuses. It drops the
+rest of that profile too, so a profile that adds only `unshare`,
+`mount`, `umount2`, `mount_setattr`, `open_tree`, `move_mount` and
+`pivot_root` is better:
+
+```text
+docker run --security-opt systempaths=unconfined \
+  --security-opt seccomp=unconfined ... \
+  sh -c 'chown -R 1000:1000 /repo /home/agent && cd /repo &&
+    exec env HOME=/home/agent setpriv --reuid=1000 --regid=1000 \
+      --clear-groups cosmic agent ask "what is here?"'
+```
+
+The agent starts as an ordinary user there, not as root. As root its
+commands run as another user, never root, who reaches root's files
+only through an idmapped mount. The container's own file system (an
+overlay) refuses that mount, and so does the start. To start as root,
+add `--cap-add SYS_ADMIN`, and keep both the checkout and root's home
+on volumes: `-v repo:/repo -v home:/root`.
+
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl
