@@ -67,6 +67,7 @@ local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
 local SyntaxCodes = require("lang.syntax_codes")
+local Truthy = require("lang.truthy")
 
 local record Codegen
   --- What a refusal is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.GeneratorCode`], whose rows say the
@@ -95,10 +96,10 @@ local record Codegen
   --- Writes `chunk`, a parse of a program that has no errors and is scoped as `scoped`
   --- ([`lang.scopes`]'s `build`), as Lua. `truthy` says of an expression whether it can be neither false nor nil;
   --- an `if` expression whose values all are is `c and a or b`, and any other is a function called on the spot, which
-  --- is right for a value that is false or nil. By default only what the syntax shows is truthy (a literal other
-  --- than `false` and `nil`, a table, a function, an arithmetic or a concatenation). `classes` names the class of each
-  --- table literal that makes a value of one, by the id of its node: [`lang.check`]'s [`Checked.literals`] with the
-  --- name of each class. `enums` gives the values of the enum a type node stands for, by the id of the node, and `v is E`
+  --- is right for a value that is false or nil. By default only what the syntax shows is truthy
+  --- ([`Truthy.never_false`]). `classes` names the class of each table literal that makes a value of one, by the id of
+  --- its node: [`lang.check`]'s [`Checked.literals`] with the name of each class.
+  --- `enums` gives the values of the enum a type node stands for, by the id of the node, and `v is E`
   --- is then a test of membership, `({["a"] = true, ...})[v] == true`, not for the kind (`type(v) ==
   --- "string"`): a string is no member of an enum for being a string, and a program that is told otherwise is wrong.
   --- `wraps` names, by the id of an expression, the arguments after its value of a call of `__fact` that wraps it:
@@ -217,7 +218,7 @@ local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 local G: State = {
   tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
   indent = 0, saved = {}, errors = {}, loops = {}, declarations = nil, matches = 0, body = nil,
-  truthy = function(_e: Ast.Exp): boolean return false end, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
+  truthy = Truthy.never_false, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
   checks = {}, returns = {}, fields = {}, spreads = {}, lists = {}, receivers = {},
 }
 
@@ -357,30 +358,6 @@ end
 local RESERVED_FIELDS <const>: mut {string: boolean} = {}
 for _, word in ipairs(Lexer.lua_words) do
   RESERVED_FIELDS[word] = true
-end
-
---- Whether the syntax of `e` shows it is neither false nor nil: a literal that is no `false` or `nil`, a table, a
---- function, an arithmetic or a concatenation (the language has no metamethod to make one give false), or
---- a parenthesized or cast one. A comparison and a `not` give false, and a name or a call can give anything.
-local function syntactically_truthy(e: Ast.Exp): boolean
-  local cur: Ast.Exp = e
-  while true do
-    if (cur.kind == "Paren") then
-      cur = cur.inner
-    elseif (cur.kind == "Cast") then
-      cur = cur.value
-    elseif (cur.kind == "Binary") then
-      local op = cur.op
-      return op ~= "or" and op ~= "and" and op ~= "<" and op ~= ">" and op ~= "<=" and op ~= ">=" and op ~= "~=" and
-        op ~= "=="
-    elseif (cur.kind == "Unary") then
-      return cur.op ~= "not"
-    elseif (cur.kind == "Boolean") then
-      return cur.value
-    else
-      return (cur.kind == "String") or (cur.kind == "Integer") or (cur.kind == "Float") or (cur.kind == "Table") or (cur.kind == "FunctionLit")
-    end
-  end
 end
 
 -- Types -------------------------------------------------------------------------------------------------------------
@@ -2031,7 +2008,7 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
   G.spreads = spreads or {}
   G.lists = lists or {}
   G.served = served == true
-  G.truthy = truthy or syntactically_truthy
+  G.truthy = truthy or Truthy.never_false
   G.classes = classes or {}
   G.enums, G.wraps, G.kinds = enums or {}, wraps or {}, kinds or {}
   G.guarded = nil
