@@ -463,7 +463,8 @@ local function apply_call(ctx: Ctx, node: Ast.Call, ft: Type, expected: Type?): 
   end
   ctx.cands, ctx.cand_node = nil, nil
   -- The read of a field callee was the last member read, and left its declaration's module.
-  local module = if ctx.member_node == callee then ctx.member_module else "" end
+  local module = if ctx.member_node == callee then ctx.member_module elseif callee.kind == "Name" and
+      callee.binding == nil then Naming.GLOBALS else "" end
   local callee_text = text_of(ctx, callee)
   if (callee.kind == "Name") and callee.binding == nil then
     local mode = if callee.text == "setmetatable" then Calls.weak_mode(node.args) else nil end
@@ -521,6 +522,7 @@ local function apply_method(ctx: Ctx, node: Ast.MethodCall, object: Type, expect
       return unknown_lists(ctx)
     end
     ft, cands = common, overloads
+    module = Naming.library_member(ctx, t.members) or ""
   else
     if node.name == "sub" and (t.tag == "string") then ctx.string_subs[node.id] = true end
     ft = member_read(ctx, node, t, node.name)
