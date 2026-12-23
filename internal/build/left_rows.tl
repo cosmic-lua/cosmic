@@ -83,10 +83,11 @@ local function fill(db: Build, sources: {string}, pending: link_index.Pending): 
           from .. "." .. one.table .. " WHERE " .. one.module .. " IN (SELECT path FROM temp.left_out) ORDER BY " ..
           (if one.columns:find("^NULL") ~= nil then "id" else one.module end)
       end
-      -- A module that breaks after one it links to: the projection replaced had no such link, and the older rows do.
+      -- A module that breaks after one it links to, which may be whole again: the projection replaced had no such link,
+      -- and the older rows do.
       statements[#statements + 1] = "INSERT OR IGNORE INTO kept.links SELECT * FROM " .. from .. ".links WHERE " ..
-        "from_module IN (SELECT path FROM kept.modules) AND module IN (SELECT path FROM kept.modules) " ..
-        "ORDER BY 1, 2, 3, 4, 5, 6, 7"
+        "from_module IN (SELECT path FROM kept.modules) AND module IN " ..
+        "(SELECT path FROM kept.modules UNION SELECT path FROM out.modules) ORDER BY 1, 2, 3, 4, 5, 6, 7"
       made, trouble = each(statements)
       if not made then return false, trouble end
     end
@@ -113,8 +114,8 @@ local function written(db: Build, sources: {string}, pending: link_index.Pending
 end
 
 --- Writes beside the projection of the build directory `layout`, which a write is about to replace with the one
---- attached to `db` as `out`, the rows of the modules `out` leaves out: as the projection replaced has them, or as the rows kept beside it
---- do. `db` is the working database, in no transaction, whose `files` name the tree's and whose links are `pending`;
+--- attached to `db` as `out`, the rows of the modules `out` leaves out: as the projection replaced has them, or as the rows
+--- kept beside it do. `db` is the working database, in no transaction, whose `files` name the tree's and whose links are `pending`;
 --- the caller holds the rebuild lock.
 function LeftRows.keep(db: Build, layout: build_paths.Layout, pending: link_index.Pending): boolean, string
   local at = layout.left
@@ -136,7 +137,8 @@ function LeftRows.keep(db: Build, layout: build_paths.Layout, pending: link_inde
   return true, ""
 end
 
---- Whether the rows beside the projection of the build directory `layout` hold a module whose file the tree no longer has.
+--- Whether the rows beside the projection of the build directory `layout` hold a module whose file the
+--- tree no longer has.
 function LeftRows.outdated(db: Sqlite.Handle, layout: build_paths.Layout): boolean
   local at = layout.left
   local there, _ = Fs.status(at)

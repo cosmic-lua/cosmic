@@ -599,7 +599,13 @@ local function test_a_left_out_module_keeps_its_last_good_documentation(tmp: str
   assert(run_in(root, "main.tl").code == 0)
   expect({ "docs", "leans.three" }, "Answers of three.", false)
   expect({ "docs", "bad.two" }, "Answers of two.", true)
+  -- One that breaks as the module it links to is whole again keeps the link too.
+  assert(Fs.write(root .. "/late.tl", lib("six", "-- See [`bad.two`].\n", "6")))
+  assert(run_in(root, "main.tl").code == 0)
   assert(Fs.write(root .. "/bad.tl", lib("two", bad, "Good.one()")))
+  assert(Fs.write(root .. "/late.tl", lib("six", "-- See [`bad.two`].\n", '6 + "x"')))
+  assert(run_in(root, "main.tl").code == 0)
+  expect({ "uses", "bad.two" }, "\nlate.tl:2: link bad two\n", true)
   assert(Fs.write(root .. "/late.tl", lib("six", "-- See [`bad.two`].\n", "6")))
   assert(run_in(root, "main.tl").code == 0)
   assert(not assert(Fs.status(left)).exists, "a whole build left the kept rows behind")

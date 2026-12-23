@@ -1100,7 +1100,8 @@ end
 --- Writes to the `links` of the database under `kept` each of `pending`'s links that names a symbol of a module whose
 --- rows that database holds, and the projection under `qualifier` lacks ([`internal.build.left_rows`]). Only a link
 --- that the projection takes for no symbol can: one it does not resolve, and one to the file of such a module, whose
---- label may name a symbol of it. A link that such a module makes is among its own rows.
+--- label may name a symbol of it. One that names a symbol of each stays the projection's. A link that such a
+--- module makes is among its own rows.
 function link_index.fill_kept(db: Database, pending: link_index.Pending, qualifier: string,
                               kept: string): boolean, string
   local modules, modules_trouble = db:rows("SELECT path, file FROM " .. kept .. "modules")
