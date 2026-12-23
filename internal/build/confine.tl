@@ -347,27 +347,40 @@ end
 --- the name [`internal.build.host_requires`] checks is the pair. A refusal
 --- means absent (EPERM or EACCES, or EAFNOSUPPORT, EPROTONOSUPPORT or
 --- ENOSYS, as a filter of address families gives), as does a network
---- namespace with no loopback address up (EADDRNOTAVAIL). Any other
+--- namespace with no loopback address up (EADDRNOTAVAIL), unless
+--- `own_namespace`. Any other
 --- failure cannot tell whether loopback is permitted, so it raises.
-function confine.loopback_available(): boolean, string
+--- @param own_namespace whether what would use loopback is a child of this
+--- process in a network namespace of its own, whose loopback is up: this
+--- process's namespace then says nothing, and only what a child
+--- inherits (a seccomp filter, a security module, a Landlock ruleset) may
+--- refuse it
+function confine.loopback_available(own_namespace?: boolean): boolean, string
+  local function none_up(errno: integer): boolean
+    return sys.errno_name(errno) == "EADDRNOTAVAIL"
+  end
   local function absent(errno: integer): boolean
     return errno == sys.EPERM or errno == sys.EACCES or errno == sys.EAFNOSUPPORT or
-      errno == sys.EPROTONOSUPPORT or errno == sys.ENOSYS or sys.errno_name(errno) == "EADDRNOTAVAIL"
+      errno == sys.EPROTONOSUPPORT or errno == sys.ENOSYS or none_up(errno)
   end
   local listener, why, errno = listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 1)
-  if listener == nil then
-    if not absent(errno) then error("the loopback TCP probe failed: " .. why, 0) end
+  if listener ~= nil then
+    local closed, close_trouble = listener:close()
+    if not closed then error("closing the loopback TCP probe: " .. close_trouble, 0) end
+  elseif not absent(errno) then
+    error("the loopback TCP probe failed: " .. why, 0)
+  elseif own_namespace ~= true or not none_up(errno) then
     return false, "TCP " .. why
   end
-  local closed, close_trouble = listener:close()
-  if not closed then error("closing the loopback TCP probe: " .. close_trouble, 0) end
   local udp, udp_why, udp_errno = datagram({ kind = "udp", host = "127.0.0.1", port = 0 })
-  if udp == nil then
-    if not absent(udp_errno) then error("the loopback UDP probe failed: " .. udp_why, 0) end
+  if udp ~= nil then
+    local udp_closed, udp_close_trouble = udp:close()
+    if not udp_closed then error("closing the loopback UDP probe: " .. udp_close_trouble, 0) end
+  elseif not absent(udp_errno) then
+    error("the loopback UDP probe failed: " .. udp_why, 0)
+  elseif own_namespace ~= true or not none_up(udp_errno) then
     return false, "UDP " .. udp_why
   end
-  local udp_closed, udp_close_trouble = udp:close()
-  if not udp_closed then error("closing the loopback UDP probe: " .. udp_close_trouble, 0) end
   return true, ""
 end
 
