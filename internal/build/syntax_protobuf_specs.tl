@@ -37,8 +37,9 @@ local record ProtobufSpecs
 
   --- What a compile splices into `source`, the text `module` of `build` was read from: each call's functions, put
   --- after the call's table. None for a source with no such call, or that the compiler would refuse anyway. Where a
-  --- call cannot be resolved, none, and the refusal and the call's line.
-  splices: function(build: Driver.Build, module: string, file: string, source: string): Found
+  --- call cannot be resolved, none, and the refusal and the call's line. A text that does not parse has none, but with
+  --- `recovered`, for the calls in what the parser recovers of it.
+  splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): Found
 end
 
 local type Type = Types.Type
@@ -769,7 +770,8 @@ local function calls_of(chunk: Ast.Chunk, schema: string, pattern: string): {Mat
   return calls, ""
 end
 
-function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string, source: string): ProtobufSpecs.Found
+function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string, source: string,
+                               recovered?: boolean): ProtobufSpecs.Found
   local none: {RecordCalls.Splice} = {}
   local nothing: ProtobufSpecs.Found = { splices = none, refusal = "", line = 0 }
   if not ProtobufSpecs.mentions(source) then return nothing end
@@ -798,7 +800,7 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
   end
   build:lower({ module })
   local outcome = build:result(module, false)
-  if outcome == nil or outcome.broken then return nothing end
+  if outcome == nil or (outcome.broken and recovered ~= true) then return nothing end
   local chunk = outcome.chunk
   local aliases = RecordCalls.required(chunk)
   local schema = aliases[SCHEMA]

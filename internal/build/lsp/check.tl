@@ -580,13 +580,13 @@ local function checked_of(checker: Checker, document: Document): Checked
   -- program sets its names' bindings again.
   local parse: SourceParse.Reading = if kept ~= nil and kept.text == text then kept else { text = text, parsed = Node.parsed(text, document.name) } end
   if document.probe == true then
-    local sites: mut {plan.Site} = {}
-    for _, site in ipairs(Node.require_sites(parse.parsed.chunk)) do
-      sites[#sites + 1] = { name = site.name, line = site.y, column = site.x }
-    end
-    remember(checker, document, sites, false)
     local probed = program_with(checker, document, path, kind, text, parse)
-    return checked({}, text, none, probed.build:result(path, true, true), probed.build.program)
+    -- A call no record is found for is left as it is written.
+    local found = syntax_read.splices(probed.build, document.name, text, path, function() end, true)
+    local splices = if found.refusal == "" then found.splices else none end
+    local spliced = syntax_read.applied(text, splices)
+    if #splices > 0 then held.respell(probed, spliced) end
+    return checked({}, spliced, splices, probed.build:result(path, true, true), probed.build.program)
   end
   local planned = syntax_read.plan_of(document.name, text, path, kind, own_tree, generated, parse)
   remember(checker, document, planned.requires, planned.parsed and not generated, planned.chunk, planned.known)
@@ -661,7 +661,7 @@ local function requires_of_open(other: Document, keep?: boolean): {string}
   local names: mut {string} = {}
   local parsed = Node.parsed(text, other.name)
   if keep == true then other.reading = { text = text, parsed = parsed } end
-  if #parsed.errors == 0 then
+  if #parsed.errors == 0 or other.probe == true then
     for _, site in ipairs(Node.require_sites(parsed.chunk)) do
       names[#names + 1] = site.name
     end
@@ -887,7 +887,6 @@ function check.probe(checker: Checker, document: Document, text: string): check.
     probe.probe = true
     checker.probed = probe
   end
-  probe.requires = document.requires
   local checks, ran = checker.checks[document.name], checker.ran[document.name]
   local reading = check.read(checker, probe)
   if checks == nil then

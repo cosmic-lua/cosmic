@@ -1412,9 +1412,9 @@ function Driver.new(options: Driver.Options): Driver.Build
     local result = entry.result
     local source = result.source
     local lowered = result.lowered
-    if bodies and not entry.bodies then
+    if bodies and not entry.bodies and (not result.broken or recovered == true) then
       entry.bodies = true
-      if source.dialect == "tl" and source.checked and (not result.broken or recovered == true) and lowered ~= nil then
+      if source.dialect == "tl" and source.checked and lowered ~= nil then
         local started = Clock.monotonic_ns()
         local checked = Check.check(build.program, entry.input, lowered, options.types)
         timing.check = timing.check + Clock.monotonic_ns() - started

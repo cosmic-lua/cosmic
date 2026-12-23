@@ -253,7 +253,8 @@ end
 
 --- Whether `name` starts with what was typed, in either case.
 local function matches(name: string, prefix: string): boolean
-  return name:sub(1, #prefix):lower() == prefix:lower()
+  -- A declaration the word names (`local function f|`) declares the placeholder.
+  return name ~= PLACEHOLDER and name:sub(1, #prefix):lower() == prefix:lower()
 end
 
 --- The token of `tokens` that holds byte `at` of the text, else the first after it, else the last.
