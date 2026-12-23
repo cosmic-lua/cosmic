@@ -1008,23 +1008,6 @@
           env: {COSMIC_CI_PRODUCTS: "${{ needs.jobs.outputs.products }}"},
           run: "cosmic-ci provenance",
         },
-        {
-          name: "summarize provenance operations",
-          if: "always() && (steps.driver.outcome == 'success' || steps.driver-fetch.outcome == 'success')",
-          "working-directory": "ci",
-          run: "cosmic-ci summarize",
-        },
-        {
-          name: "preserve provenance operations",
-          if: "always() && github.event_name != 'pull_request'",
-          "continue-on-error": true,
-          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
-          with: {
-            name: "provenance-operations",
-            path: "${{ runner.temp }}/cosmic-ci/operations.db",
-            "if-no-files-found": "ignore",
-          },
-        },
       ],
     },
   },

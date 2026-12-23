@@ -345,7 +345,7 @@ function Orchestration.suite_env(name: string, work: string, env: {string:string
   return out
 end
 
---- `words`, a suite's `cosmic test` line, with `--census` after `test`, for the key parts its row says.
+--- `words`, a suite's `cosmic test` line, with `--census` after `test`, for the key parts the log says.
 local function with_census(words: {string}): {string}
   local out: mut {string} = {}
   for at, word in ipairs(words) do
@@ -381,22 +381,16 @@ function Orchestration.with_share(words: {string}, share?: string): {string}
 end
 
 local record Context
-  db: string
+  --- The driver's own directory ([`ci.context.directory`]).
+  state: string
   worker: string
-  run: string
-  attempt: string
   root: string
   driver: string
-  --- The platform phase running (`platform`'s PHASE), which a suite's
-  --- row names; nil outside a platform phase.
-  phase?: string
 end
 
 local function request_for(c: Context, command: {string}, timeout: integer,
                            cwd?: string, env?: {string:string}, output?: string,
-                           error_output?: string): Runner.Context, Runner.Request
-  local runner: Runner.Context = { database = c.db, worker = c.worker,
-    run = c.run, attempt = c.attempt, candidate = c.root }
+                           error_output?: string): Runner.Request
   local child_environment: mut {string:string} = {}
   for name, value in pairs(env or environment()) do
     child_environment[name] = value
@@ -418,7 +412,7 @@ local function request_for(c: Context, command: {string}, timeout: integer,
   if not child_environment["COSMIC_AUTO_BOOT"] then
     child_environment["COSMIC_AUTO_BOOT"] = "0"
   end
-  return runner, { argv = command, cwd = cwd or c.root,
+  return { argv = command, cwd = cwd or c.root,
     env = child_environment, timeout_ns = timeout,
     output = output, error = error_output }
 end
@@ -426,8 +420,8 @@ end
 local function operation(c: Context, phase: string, command: {string},
                          timeout: integer, cwd?: string, env?: {string:string}, output?: string,
                          error_output?: string): integer
-  local runner, request = request_for(c, command, timeout, cwd, env, output, error_output)
-  return Runner.operation(runner, phase, request).code
+  local request = request_for(c, command, timeout, cwd, env, output, error_output)
+  return Runner.operation(phase, request).code
 end
 
 --- What a failed command's own output may not say: that it timed out,
@@ -440,12 +434,9 @@ function Orchestration.ended_line(phase: string, outcome: Runner.Outcome): strin
 end
 local ended_line = Orchestration.ended_line
 
--- Work done in this process, recorded as an operation as a command is.
-local function step(c: Context, phase: string,
-                    work: function(): boolean, string): integer
-  local runner: Runner.Context = { database = c.db, worker = c.worker,
-    run = c.run, attempt = c.attempt, candidate = c.root }
-  return Runner.step(runner, phase, work).code
+-- Work done in this process, as an operation as a command is.
+local function step(phase: string, work: function(): boolean, string): integer
+  return Runner.step(phase, work).code
 end
 
 --- Says a retained log whole, stdout then stderr, as `logged` does after
@@ -519,19 +510,18 @@ end
 
 --- Runs `request` as `phase` ([`Runner.operation`]), named as running
 --- while it does ([`Failures.during`]): its output goes to `out` and `err`.
-local function named_operation(runner: Runner.Context, phase: string, request: Runner.Request, out: string,
-                               err: string): Runner.Outcome
+local function named_operation(phase: string, request: Runner.Request, out: string, err: string): Runner.Outcome
   local outcome: Runner.Outcome? = nil
   Failures.during(phase, out, err, function()
-    outcome = Runner.operation(runner, phase, request)
+    outcome = Runner.operation(phase, request)
   end)
   return assert(outcome)
 end
 
 local function logged(c: Context, phase: string, command: {string}, out: string,
                       err: string, timeout: integer, cwd?: string, env?: {string:string}): integer
-  local runner, request = request_for(c, command, timeout, cwd, env, out, err)
-  local outcome = named_operation(runner, phase, request, out, err)
+  local request = request_for(c, command, timeout, cwd, env, out, err)
+  local outcome = named_operation(phase, request, out, err)
   local replay_ok = replay(out, err)
   if outcome.code ~= 0 then
     Failures.keep(phase, read_or_empty(out) .. "\n" .. read_or_empty(err) .. ended_line(phase, outcome))
@@ -552,18 +542,18 @@ local said_files: SaidFiles = { count = 0 }
 --- this project cannot require), or the pinned release's refused internal/build/zig.tl: a tree that does not build.
 local TREE_REFUSED <const> = 4
 
---- Runs `command`, its output kept in files beside the operations
---- database and said whole when it ends, as `logged` says a suite's, so a
+--- Runs `command`, its output kept in files of the driver's own
+--- directory and said whole when it ends, as `logged` says a suite's, so a
 --- failure's lines that say why are said again (Failures.keep).
 local function watched(c: Context, phase: string, command: {string},
                        timeout: integer, cwd?: string, env?: {string:string}): integer
-  local directory = (c.db:gsub("/[^/]*$", "")) .. "/said"
+  local directory = c.state .. "/said"
   mkdir(directory)
   said_files.count = said_files.count + 1
   local stem = directory .. "/" .. tostring(said_files.count)
   local out, err = stem .. ".out", stem .. ".err"
-  local runner, request = request_for(c, command, timeout, cwd, env, out, err)
-  local outcome = named_operation(runner, phase, request, out, err)
+  local request = request_for(c, command, timeout, cwd, env, out, err)
+  local outcome = named_operation(phase, request, out, err)
   -- What the log could not be given fails nothing: the command's own
   -- status decides the step.
   local _ = replay(out, err)
@@ -579,31 +569,16 @@ local function checked(c: Context, phase: string, command: {string},
   return watched(c, phase, command, timeout or 0, cwd, env)
 end
 
---- Records the suite `name`'s row (State.suite): how it ended, `code`,
---- and what its stdout, the file `out`, said of it (SuiteOutput). A row
---- that cannot be written is said on stderr and fails nothing: the
---- suite's own status decides the leg.
-local function record_suite(c: Context, name: string, code: integer, out: string)
-  local called, trouble = pcall(function(): boolean
-    local said = read_or_empty(out)
-    local reading = SuiteOutput.read(said, code)
-    local figures, status = reading.figures, reading.status
-    State.suite(State.external_path(c.db, c.root), {
-      worker = c.worker, run = c.run, attempt = c.attempt,
-      phase = c.phase or "", suite = name,
-      status = status, exit_code = code,
-      tests = figures.tests, modules = figures.modules, ran = figures.ran,
-      stood = figures.stood, every = figures.every,
-      shared = figures.shared, failed = figures.failed,
-      elapsed_ms = figures.elapsed_ms, sandbox = figures.sandbox,
-      parts = figures.parts, held = figures.held })
-    -- The skips go to the job's summary page, and fail nothing.
-    local skips = SuiteOutput.skip_report(name, said)
+--- Puts the tests the suite `name` skipped, as its stdout, the file `out`,
+--- names them, on the job's summary page. A page that cannot be written is
+--- said on stderr and fails nothing: the suite's own status decides the leg.
+local function report_skips(name: string, out: string)
+  local called, trouble = pcall(function()
+    local skips = SuiteOutput.skip_report(name, read_or_empty(out))
     if skips ~= "" then ContextEnv.summarize(skips) end
-    return true
   end)
   if not called then
-    local _, _ = Fs.put(Fs.stderr, name .. " suite: row not recorded: " .. tostring(trouble) .. "\n")
+    local _, _ = Fs.put(Fs.stderr, name .. " suite: skipped tests not reported: " .. tostring(trouble) .. "\n")
   end
 end
 
@@ -1061,7 +1036,7 @@ local function fixture_run_spec(c: Context, work: string, spec: FixtureSpec): in
     prepared.out, prepared.err, spec.timeout_ns, prepared.project, prepared.env)
   say_bound(spec.name, started_ns, spec.timeout_ns)
   Orchestration.say_figures(spec.name, prepared.figures)
-  record_suite(c, "fixture " .. spec.name, status, prepared.out)
+  report_skips("fixture " .. spec.name, prepared.out)
   return status
 end
 
@@ -1262,7 +1237,7 @@ local function checked_suite(c: Context, target: string, work: string,
   s = logged(c, "checked suite", Orchestration.with_share(checked_argv, share),
     diagnostics .. "/checked-test.out", diagnostics .. "/checked-test.err",
     checked_suite_timeout_ns, c.root, checked_env)
-  record_suite(c, "checked", s, diagnostics .. "/checked-test.out")
+  report_skips("checked", diagnostics .. "/checked-test.out")
   write(diagnostics .. "/checked-test.status", tostring(s) .. "\n")
   -- The suite's per-test times and verdicts (its `runs` rows), which
   -- the workflow uploads with the diagnostics when the leg fails: what
@@ -1376,7 +1351,7 @@ local function suite(c: Context, name: string, executable: string,
   local err = diagnostics .. "/" .. name .. "-test.err"
   local run = Orchestration.suite_run(env)
   local values = if name == "portable" then Orchestration.portable_promise(run.env) else run.env end
-  -- Its key parts said, as the checked suite's are, for its row.
+  -- Its key parts said, as the checked suite's are.
   local words = with_census(run.words)
   local argv: mut {string} = { executable }
   for _, word in ipairs(words) do
@@ -1389,7 +1364,7 @@ local function suite(c: Context, name: string, executable: string,
     suite_timeout_ns, c.root, Orchestration.deadlined(values, suite_timeout_ns, suite_margin_ns))
   local wrote = tree_written(c.root, name, before, before_trouble)
   say_bound(name, began, suite_timeout_ns, "suite")
-  record_suite(c, name, status, out)
+  report_skips(name, out)
   write(diagnostics .. "/" .. name .. "-test.status", tostring(status) .. "\n")
   local snapped: Snapped = { status = 1 }
   local snap_called, snap_answer = pcall(function()
@@ -1418,7 +1393,7 @@ local function archive(c: Context, destination: string): integer
   local status = checked(c, "tracked source archive",
     { "/usr/bin/env", "git", "-C", c.root, "archive", "--output", tar, "HEAD" })
   if status ~= 0 then return status end
-  status = step(c, "tracked source extract", function(): boolean, string
+  status = step("tracked source extract", function(): boolean, string
     local written, trouble = Archive.extract(tar, destination,
       { links = "create", filter = function(_path: string): boolean return true end })
     if written == nil then return false, tostring(trouble) end
@@ -1469,7 +1444,7 @@ local function boot(p: PlatformContext): integer
       assert(Fs.status(from)).is_dir then
     local source: string = from
     local kept: string = seed
-    local copied = step(c, "start zig-cache", function(): boolean, string
+    local copied = step("start zig-cache", function(): boolean, string
       -- Named only once whole: a copy cut off would hold manifests of outputs it lacks, which fail a build.
       local partial = kept .. "/zig-cache.partial"
       local cleared, unclear = Fs.remove_tree(partial)
@@ -1569,8 +1544,7 @@ function Orchestration.native_ran_every(text: string, code: integer): boolean
 end
 
 --- The darwin suite ([`darwin_words`]), on the macOS leg alone, on the
---- tree `boot` built, in the native suite's environment, with a row of
---- its own, "darwin", which says the listed modules ran -- or nothing,
+--- tree `boot` built, in the native suite's environment -- or nothing,
 --- said on stderr, where the native suite ran every test already
 --- ([`native_ran_every`]). A phase of its
 --- own, after the native suite's.
@@ -1610,7 +1584,7 @@ local function phase_darwin_suite(p: PlatformContext): integer
     Orchestration.deadlined(values, suite_timeout_ns, suite_margin_ns))
   local wrote = tree_written(c.root, "darwin", before, before_trouble)
   say_bound("darwin", began, suite_timeout_ns, "suite")
-  record_suite(c, "darwin", status, out)
+  report_skips("darwin", out)
   if status == 124 then
     local _, _ = Fs.put(Fs.stderr, suite_timed_out("darwin"))
   elseif status ~= 0 then
@@ -1880,7 +1854,7 @@ local function phase_checked_build(p: PlatformContext): integer
   assert(not assert(Fs.status(decoder)).exists, "format decoder already exists: " .. decoder)
   mkdir(format)
   write(decoder, read(BuildPaths.directory(root) .. "/portable-fixture/format/format-test-" .. p.target))
-  return step(c, "format decoder mode", function(): boolean, string
+  return step("format decoder mode", function(): boolean, string
     return chmodded(decoder, 0x1ed)
   end)
 end
@@ -1982,7 +1956,7 @@ end
 --- or by hand, on the same work directory: each of its setups refuses an output that is there. The build directory of
 --- the unpacked source ([`PlatformContext`]'s `fresh`) goes with the source.
 local function clear(p: PlatformContext, phase: string, names: {string}): integer
-  return step(p.operation, phase .. " clear", function(): boolean, string
+  return step(phase .. " clear", function(): boolean, string
     for _, name in ipairs(names) do
       local path = p.work .. "/" .. name
       if path == p.fresh then
@@ -2070,7 +2044,7 @@ local function phase_assemble(p: PlatformContext): integer
   -- in, so the tool is put there as one built from `fresh` (the product but for that row; [`phase_attest`] holds it).
   write(portable_d .. "/cosmic-portable", ArtifactRow.with(read(product .. "/cosmic"),
     portable_d .. "/retarget.db", (assert(sys.realpath(fresh)))))
-  s = step(c, "portable executable mode", function(): boolean, string
+  s = step("portable executable mode", function(): boolean, string
     return chmodded(portable_d .. "/cosmic-portable", 0x1ed)
   end)
   if s ~= 0 then return s end
@@ -2081,12 +2055,12 @@ end
 --- The portable artifact starts on a cache of cores it cannot write, the
 --- one its suite filled.
 local function read_only_cache_run(c: Context, executable: string, cache: string): integer
-  local locked = step(c, "portable cache read-only mode",
+  local locked = step("portable cache read-only mode",
     function(): boolean, string return chmodded(cache, 0x140) end)
   if locked ~= 0 then return locked end
   local help = checked(c, "read-only cache execution",
     { executable, "help" }, Clock.seconds(30), c.root, environment({ COSMIC_PORTABLE_CACHE = cache }))
-  local restored = step(c, "portable cache restore mode",
+  local restored = step("portable cache restore mode",
     function(): boolean, string return chmodded(cache, 0x1c0) end)
   if help ~= 0 then return help end
   return restored
@@ -2097,8 +2071,7 @@ local function phase_portable(p: PlatformContext): integer
   local portable_d = p.portable_diagnostics
   local fresh = p.fresh
   local executable = portable_d .. "/cosmic-portable"
-  local portable_context: Context = { db = c.db, worker = c.worker, run = c.run,
-    attempt = c.attempt, root = fresh, driver = c.driver, phase = c.phase }
+  local portable_context: Context = { state = c.state, worker = c.worker, root = fresh, driver = c.driver }
   -- The suite reruns the local suite's tests under the portable build,
   -- or, where it stands on verdicts, those whose key holds the artifact
   -- they ran under (below); the artifact carries the cores the tree's
@@ -2139,7 +2112,7 @@ end
 --- (COSMIC_FIXTURE_SOURCE, [`Fixture.source_tree`]), the one the product
 --- was booted from.
 local function fixture_source(p: PlatformContext, destination: string): integer
-  return step(p.operation, "fixture source extract", function(): boolean, string
+  return step("fixture source extract", function(): boolean, string
     assert(Fs.remove_tree(destination))
     mkdir(destination)
     local written, trouble = Archive.extract(p.fresh .. ".tar", destination,
@@ -2224,7 +2197,7 @@ local function self_rebuild_fixture(p: PlatformContext, source: string): integer
   local work = p.work
   local runtime = p.runtime
   local compiles = work .. "/self-rebuild-compiles.db"
-  local s = step(c, "self-rebuild compiles seed", function(): boolean, string
+  local s = step("self-rebuild compiles seed", function(): boolean, string
     if assert(Fs.status(compiles)).exists then assert(Fs.remove(compiles)) end
     return Orchestration.seed_compiles(Env.all(), compiles)
   end)
@@ -2264,7 +2237,7 @@ local function phase_fixtures(p: PlatformContext): integer
     -- The leg's compiles, which its rebuilds take back but where a case compiles cold (fixtures/fixed_point_test.tl's
     -- `seeded_compiles`).
     local seed = work .. "/fixed-point-seed.db"
-    s = step(c, "fixed-point compiles seed", function(): boolean, string
+    s = step("fixed-point compiles seed", function(): boolean, string
       if assert(Fs.status(seed)).exists then assert(Fs.remove(seed)) end
       return Orchestration.seed_compiles(Env.all(), seed)
     end)
@@ -2460,7 +2433,7 @@ end
 --- Compares the bytes every `portable-product-<leg>` directory of
 --- `products` says it executed, of which there must be `expected` (the
 --- run's legs: ci.yml names how many, COSMIC_CI_PRODUCTS).
-local function provenance_impl(c: Context, products: string, expected: integer): integer
+local function provenance_impl(products: string, expected: integer): integer
   local entries = assert(Fs.list(products))
   local count = 0
   local baseline: string? = nil
@@ -2494,42 +2467,32 @@ local function provenance_impl(c: Context, products: string, expected: integer):
   end
   assert(count > 0, "no product to compare")
   assert(count == expected, "expected " .. String.counted(expected, "product") .. ", found " .. tostring(count))
-  return step(c, "provenance comparison", function(): boolean, string
-    return true, ""
-  end)
-end
-
-local function run_phase(c: Context, name: string, action: function(): integer): integer
-  return Runner.phase({ database = c.db, worker = c.worker, run = c.run,
-    attempt = c.attempt, candidate = c.root }, name, action)
+  return 0
 end
 
 function Orchestration.platform(a: {string}): integer
   local phase = assert(a[1], "usage: driver.tl platform PHASE")
   local ctx = ContextEnv.read()
   local target = ContextEnv.target()
-  local c: Context = { db = ctx.db, worker = ctx.worker, run = ctx.run,
-    attempt = ctx.attempt, root = ctx.root, driver = assert(Fs.absolute(assert(Launch.driver()))),
-    phase = phase }
+  local c: Context = { state = ctx.state, worker = ctx.worker, root = ctx.root,
+    driver = assert(Fs.absolute(assert(Launch.driver()))) }
   local p: PlatformContext = { operation = c, root = ctx.root,
     target = target, work = ctx.work, product = ctx.work .. "/product",
     contract = ctx.work .. "/contract", runtime = ctx.work .. "/runtime",
     local_diagnostics = ctx.work .. "/local-diagnostics",
     portable_diagnostics = ctx.work .. "/portable-diagnostics",
     fresh = ctx.work .. "/portable-source" }
-  return run_phase(c, "platform: " .. phase, function(): integer
+  return Runner.phase(function(): integer
     return platform_impl(phase, p)
   end)
 end
 
 function Orchestration.provenance(_a: {string}): integer
   local ctx = ContextEnv.read()
-  local c: Context = { db = ctx.db, worker = ctx.worker, run = ctx.run,
-    attempt = ctx.attempt, root = ctx.root, driver = assert(Fs.absolute(assert(Launch.driver()))) }
-  return run_phase(c, "provenance", function(): integer
+  return Runner.phase(function(): integer
     local expected = math.tointeger(tonumber(named("COSMIC_CI_PRODUCTS") or ""))
     assert(expected ~= nil and expected > 0, "invalid COSMIC_CI_PRODUCTS")
-    return provenance_impl(c, ctx.products, expected)
+    return provenance_impl(ctx.products, expected)
   end)
 end
 

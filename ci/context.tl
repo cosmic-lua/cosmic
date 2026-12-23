@@ -4,14 +4,13 @@ local StepEnv = require("ci.step_env")
 local State = require("ci.state")
 
 -- Every driver subcommand reads its context from the environment, not from
--- positional arguments: the workflow sets GITHUB_WORKSPACE, GITHUB_RUN_ID,
--- GITHUB_RUN_ATTEMPT, RUNNER_TEMP and COSMIC_WORKER once per job (TARGET
--- once per `platform` job), rather than on every step.
+-- positional arguments: the workflow sets GITHUB_WORKSPACE, RUNNER_TEMP
+-- and COSMIC_WORKER once per job (TARGET once per `platform` job), rather
+-- than on every step.
 local record Context
-  db: string
+  --- The driver's own directory ([`Context.directory`]).
+  state: string
   root: string
-  run: string
-  attempt: string
   worker: string
   work: string
   products: string
@@ -57,8 +56,6 @@ local record Context
     "COSMIC_ZIG_GLOBAL_CACHE"
     --- The name of the leg, or of the job that is no leg.
     "COSMIC_WORKER"
-    "GITHUB_RUN_ATTEMPT"
-    "GITHUB_RUN_ID"
     "GITHUB_SHA"
     "GITHUB_WORKSPACE"
     "RUNNER_TEMP"
@@ -89,14 +86,14 @@ function Context.required(name: Context.Variable): string
 end
 local required = Context.required
 
--- All driver state lives under $RUNNER_TEMP/cosmic-ci/: the operations
--- database, the platform work directory, and the provenance products
+-- All driver state lives under $RUNNER_TEMP/cosmic-ci/: what its commands
+-- said, the platform work directory, and the provenance products
 -- directory. `read` resolves the scratch directory as an external path
 -- (outside the candidate, symlinks rejected) before creating anything
 -- there, so a RUNNER_TEMP inside the candidate is refused without leaving
 -- anything behind. The parent it checks against is RUNNER_TEMP itself,
 -- which always exists in CI.
-local function scratch_path(): string
+function Context.directory(): string
   return required("RUNNER_TEMP") .. "/cosmic-ci"
 end
 
@@ -106,29 +103,19 @@ function Context.read(): Context
   local root = State.canonical_directory(required("GITHUB_WORKSPACE"))
   local agents_exists = assert(Fs.status(root .. "/AGENTS.md")).exists
   assert(agents_exists, "GITHUB_WORKSPACE is not a candidate checkout root")
-  local scratch = State.external_path(scratch_path(), root)
-  assert(Fs.mkdirs(scratch))
+  local state = State.external_path(Context.directory(), root)
+  assert(Fs.mkdirs(state))
   return {
-    db = State.external_path(scratch .. "/operations.db", root),
+    state = state,
     root = root,
-    run = required("GITHUB_RUN_ID"),
-    attempt = required("GITHUB_RUN_ATTEMPT"),
     worker = required("COSMIC_WORKER"),
-    work = State.external_path(scratch .. "/platform", root),
-    products = scratch .. "/products",
+    work = State.external_path(state .. "/platform", root),
+    products = state .. "/products",
   }
 end
 
 function Context.target(): string
   return required("TARGET")
-end
-
--- `summarize` runs whenever the driver bootstrapped (`if: always()`),
--- including after a failed self-check, so it must not depend on the full
--- candidate/worker contract Context.read() enforces -- it only reads the
--- operations database, so it needs nothing but RUNNER_TEMP.
-function Context.database(): string
-  return scratch_path() .. "/operations.db"
 end
 
 --- Appends `text` to the run's summary page ([`StepEnv.summary`]), or
