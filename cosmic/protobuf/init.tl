@@ -266,14 +266,6 @@ local function number_trouble(number: integer): string
   return ("protobuf: %s is no field number (1 to %d)"):format(tostring(number), MAX_NUMBER)
 end
 
---- The 4 bytes of `value`, or nil and why it is past them.
-local function fixed32_bytes(number: integer, value: integer): string?, string
-  if value < -0x80000000 or value > 0xffffffff then
-    return nil, ("protobuf: field %d: %d does not fit 32 bits"):format(number, value)
-  end
-  return string.pack("<I4", value & 0xffffffff), ""
-end
-
 --- A writer of a message with no fields yet.
 function Protobuf.writer(): Protobuf.Writer
   return Raw.writer()
@@ -283,34 +275,32 @@ end
 --- wire type that is none of the four, or a value that is not what its wire type holds. What
 --- [`Protobuf.decode`]'s `fields` lists is written as the same fields, each varint in the fewest bytes.
 function Protobuf.encode(fields: {Protobuf.Field}): (string) | (nil, Failure)
-  local out: mut {string} = {}
+  -- The core's writer takes each field as it is checked, so no string is built for a field in Lua.
+  local writer = Raw.writer()
   for _, field in ipairs(fields) do
     local number, wire, value = field.number, field.wire, field.value
     local why = number_trouble(number)
     if why ~= "" then return nil, Failure.new(why) end
-    local body: string
     if value is string then
       if wire ~= LEN then
         return nil, Failure.new(("protobuf: field %d: wire type %s holds no bytes"):format(number, tostring(wire)))
       end
-      body = varint_bytes(#value) .. value
+      writer:bytes(number, value)
     elseif wire == VARINT then
-      body = varint_bytes(value)
+      writer:int(number, value)
     elseif wire == FIXED64 then
-      body = string.pack("<i8", value)
+      writer:fixed64(number, value)
     elseif wire == FIXED32 then
-      local four, four_why = fixed32_bytes(number, value)
-      if four == nil then return nil, Failure.new(four_why) end
-      body = four
+      writer:fixed32(number, value)
     elseif wire == LEN then
       return nil, Failure.new(("protobuf: field %d: a length-delimited field holds bytes, not an integer"):format(number))
     else
       return nil, Failure.new(("protobuf: field %d: %s is no wire type"):format(number, tostring(wire)))
     end
-    out[#out + 1] = varint_bytes(number << 3 | wire)
-    out[#out + 1] = body
   end
-  return table.concat(out)
+  local bytes, trouble = writer:encode()
+  if bytes == nil then return nil, Failure.new(trouble) end
+  return bytes
 end
 
 --- Whether `data` reads as text: UTF-8 with no control character (C0, DEL or C1) but a tab, a line feed or a
