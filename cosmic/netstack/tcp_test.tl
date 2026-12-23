@@ -2554,6 +2554,18 @@ local function test_bursts_of_loss_do_not_stall_a_transfer()
   end
 end
 
+--- 1% of packets lost by chance, no link full, does not hold a transfer
+--- to NewReno's 1.5 MiB/s at a 10 ms round trip.
+local function test_chance_losses_leave_the_window_open()
+  local w = wire({ delay_ns = Clock.ms(5), loss = 0.01 })
+  local client, server = connected(w, B4, 80)
+  local data = payload(4 * 1024 * 1024, 79)
+  local start = w.clock[1]!
+  assert(transfer(w, client, w.a, server, data) == data)
+  local took = w.clock[1]! - start
+  assert(took < Clock.ms(1300), ("%d ms"):format(took // Clock.ms(1)))
+end
+
 local function test_a_partial_ack_in_sack_recovery_sends_the_next_hole_before_the_timer()
   -- A hole, three segments the peer holds, then a tail of holes past
   -- which nothing draws SACKs: the partial ACK of the first hole sent
