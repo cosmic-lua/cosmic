@@ -74,15 +74,15 @@ function TestReached.decode(text: string): {TestReached.Test}?
   return out
 end
 
---- The lines of `text`, a module's, that hold the word `fork` outside a comment. A test that ran one may have made a
---- copy of its process, whose hits no run is told.
+--- The lines of `text`, a module's, that take a `.fork` of something. A test that ran one may have made a copy of its
+--- process, whose hits no run is told.
 function TestReached.fork_lines(text: string): {integer}
   local out: mut {integer} = {}
   if text:find("fork", 1, true) == nil then return out end
   local at = 0
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
     at = at + 1
-    if line:gsub("%-%-.*$", ""):find("%f[%w_]fork%f[^%w_]") ~= nil then out[#out + 1] = at end
+    if line:find("%.fork%f[^%w_]") ~= nil then out[#out + 1] = at end
   end
   return out
 end
@@ -98,30 +98,23 @@ function TestReached.of_lines(tests: {TestReached.Test}, first: integer, last: i
   local function file_of(one: TestReached.Test): string
     return one.selector:match("^(.+):[%a_][%w_]*$") or one.selector
   end
-  -- First which files a test of theirs is left out of.
-  for _, one in ipairs(tests) do
+  local function reached(one: TestReached.Test): boolean
     local lines = one.lines
-    local reached = lines == nil
-    if lines ~= nil then
-      for line = first, last do
-        reached = reached or lines[line] == true
-      end
+    if lines == nil then return true end
+    for line = first, last do
+      if lines[line] == true then return true end
     end
-    if not reached then files[file_of(one)] = nil end
+    return false
+  end
+  for _, one in ipairs(tests) do
+    if not reached(one) then files[file_of(one)] = nil end
   end
   local out: mut {string} = {}
   local seen: mut {string:boolean} = {}
   for _, one in ipairs(tests) do
-    local lines = one.lines
-    local reached = lines == nil
-    if lines ~= nil then
-      for line = first, last do
-        reached = reached or lines[line] == true
-      end
-    end
     local file = file_of(one)
     local selector = if files[file] == true then file else one.selector end
-    if reached and seen[selector] ~= true then
+    if reached(one) and seen[selector] ~= true then
       seen[selector] = true
       out[#out + 1] = selector
     end

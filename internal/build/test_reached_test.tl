@@ -50,9 +50,9 @@ local function test_a_file_stands_for_its_tests_where_all_reached_the_lines()
       "a_test.tl b_test.tl:test_x")
 end
 
---- The lines that may copy the process are those that name `fork` outside a comment.
+--- The lines that may copy the process are those that take a `.fork`.
 local function test_the_lines_that_may_copy_the_process_are_found()
-  local text = "-- fork\nlocal pid = process.fork(false) -- twice\nlocal forked = 1\nlocal copy = process.fork\n"
+  local text = "local calls = \"fork\"\nlocal pid = process.fork(false)\nlocal forked = a.forked\nlocal copy = process.fork\n"
   local lines = TestReached.fork_lines(text)
   assert(#lines == 2 and lines[1] == 2 and lines[2] == 4)
   assert(#TestReached.fork_lines("local x = 1\n") == 0)
