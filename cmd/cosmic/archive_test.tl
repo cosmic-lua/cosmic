@@ -1172,6 +1172,39 @@ local function test_a_move_goes_into_a_directory_that_appeared_since(tmp: string
   assert(assert(Fs.read(held .. "/proj/x.txt")) == "mine")
 end
 
+--- A move that fails takes out its own files alone: a directory it moved in keeps what another extraction added.
+local function test_an_undone_move_leaves_what_another_extraction_added(tmp: string)
+  local dest = tmp .. "/dest"
+  local ran = run_moving(tmp, { file_member("a/1/f.txt", "1"), file_member("a/top.txt", "t"),
+    file_member("b/x.txt", "ours"), file_member("only/y.txt", "y") }, dest, "b", function()
+      assert(Fs.mkdirs(dest .. "/b"))
+      assert(Fs.write(dest .. "/b/x.txt", "theirs"))
+      assert(Fs.mkdirs(dest .. "/a/2"))
+      assert(Fs.write(dest .. "/a/2/f.txt", "2"))
+    end)
+  assert(ran.code == 1, ran.err)
+  assert(ran.err == "cosmic: archive: would overwrite 1 existing path under " .. dest ..
+      " (b/x.txt); nothing written, use --force to replace\n", ran.err)
+  assert(table.concat(tree_of(dest), ",") == "a,a/2,a/2/f.txt,b,b/x.txt", table.concat(tree_of(dest), ","))
+  assert(assert(Fs.read(dest .. "/b/x.txt")) == "theirs")
+end
+
+--- A destination that is there and takes nothing is refused, not tried for ever.
+local function test_a_destination_that_takes_no_directory_is_refused(tmp: string)
+  local bytes = assert(Fs.read(make_tar(tmp .. "/g.tar", SAMPLE)))
+  local gone = tmp .. "/gone"
+  assert(Fs.mkdirs(gone))
+  local here = assert(Fs.absolute("."))
+  assert(sys.chdir(gone))
+  assert(sys.rmdir(gone))
+  local ok, why = pcall(function()
+    local ran = run({ "extract", "-" }, bytes)
+    assert(ran.code == 5 and ran.err ~= "", tostring(ran.code) .. ran.err)
+  end)
+  assert(sys.chdir(here))
+  assert(ok, tostring(why))
+end
+
 --- A new directory that the extraction which made it removes again, as it fails, is made anew.
 local function test_a_new_directory_removed_before_it_is_used_is_made_again(tmp: string)
   local bytes = assert(Fs.read(make_tar(tmp .. "/g.tar", SAMPLE)))

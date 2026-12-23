@@ -416,24 +416,65 @@ local function plan_move(tree: string, dest: string, force: boolean, rel: string
   return nil
 end
 
---- How a move ended: `why` is "" when it was done, else what failed,
---- and `code` the exit code for it;
+--- How a move ended: `outcome` holds a complaint when it failed, and
 --- `whole` is false when a failed move could not be entirely undone.
 local record Moved
-  code: integer
-  why: string
+  outcome: Outcome
   whole: boolean
+end
+
+--- Takes what a failed move put in place at new paths (`moved`) out of
+--- `dest`: the paths of `written` at or under one of them, and their
+--- directories. A directory that also holds what another extraction put
+--- there stays, with that. Returns whether all else went.
+local function take_out(dest: string, moved: {string: boolean}, written: {string}): boolean
+  local ours: mut {string: boolean} = {}
+  for _, name in ipairs(written) do
+    -- `name` and the directories above it, up to the path that was moved.
+    local above: mut {string} = {}
+    local at: string? = name
+    while at ~= nil do
+      above[#above + 1] = at
+      if moved[at] == true then
+        for _, path in ipairs(above) do
+          ours[path] = true
+        end
+        break
+      end
+      at = at:match("^(.*)/")
+    end
+  end
+  local paths: mut {string} = {}
+  for path in pairs(ours) do
+    paths[#paths + 1] = path
+  end
+  -- What is in a directory goes before it.
+  table.sort(paths, function(a: string, b: string): boolean return a > b end)
+  local whole = true
+  for _, path in ipairs(paths) do
+    local full = dest .. "/" .. path
+    local st, _ = sys.lstat(full)
+    if st ~= nil and st.kind == "dir" then
+      local gone, _, errno = sys.rmdir(full)
+      whole = whole and (gone == true or errno == sys.ENOTEMPTY or errno == sys.EEXIST)
+    elseif st ~= nil then
+      local gone, _ = sys.unlink(full)
+      whole = whole and gone == true
+    end
+  end
+  return whole
 end
 
 --- Does `steps`, moving each staged path from `tree` to `dest`, an
 --- existing file or link it replaces going aside under `aside` first.
 --- A directory that appeared at a target since it was planned, as from
 --- another extraction, is moved into: `plan` appends the steps for that
---- path anew. On a failure every step done is undone, in reverse.
-local function apply_steps(tree: string, dest: string, aside: string, steps: mut {Step},
-                           plan: function(string, mut {Step}): Outcome?): Moved
+--- path anew. On a failure every step done is undone: `written` names
+--- what was unpacked, for [`take_out`].
+local function apply_steps(tree: string, dest: string, aside: string, steps: mut {Step}, written: {string},
+                           plan: function(string, mut {Step}): Outcome?, why_of: function(string): string): Moved
   local done = 0
-  local code, trouble = bare.undone, ""
+  local trouble: Outcome?
   while done < #steps do
     local slot = done + 1
     local step = assert(steps[slot], "a slot up to #steps holds a step")
@@ -446,7 +487,8 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
         step.backup = aside .. "/" .. tostring(slot)
         local moved, why = Fs.rename(target, step.backup)
         if not moved then
-          trouble = tostring(why)
+          -- A rename names the staged path it moved from: read as `dest`'s.
+          trouble = fail(bare.undone, why_of(tostring(why)))
           break
         end
       end
@@ -455,7 +497,7 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
         local anew: mut {Step} = {}
         local refused = plan(step.rel, anew)
         if refused ~= nil then
-          code, trouble = refused.code, refused.why
+          trouble = refused
           break
         end
         table.remove(steps, slot)
@@ -465,30 +507,33 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
         continue
       end
       if not moved then
-        trouble = tostring(why)
+        trouble = fail(bare.undone, why_of(tostring(why)))
         if step.replace then local _, _ = Fs.rename(step.backup, target) end
         break
       end
     end
     done = slot
   end
-  if trouble == "" then return { code = bare.ok, why = "", whole = true } end
-  local whole = true
-  for slot = done, 1, -1 do
+  if trouble == nil then return { outcome = fail(bare.ok, ""), whole = true } end
+  local moved: mut {string: boolean} = {}
+  for slot = 1, done do
     local step = assert(steps[slot], "a step was made for each slot done")
-    local target = dest .. "/" .. step.rel
-    if step.keep then
-      local _, _ = Fs.set_mtime(target, step.before)
-    else
-      local back, _ = Fs.rename(target, tree .. "/" .. step.rel)
-      if step.replace then
-        local restored, _ = Fs.rename(step.backup, target)
-        back = back and restored
-      end
-      whole = whole and back == true
+    if not step.keep and not step.replace then moved[step.rel] = true end
+  end
+  local whole = take_out(dest, moved, written)
+  for slot = 1, done do
+    local step = assert(steps[slot], "a step was made for each slot done")
+    if step.replace then
+      local restored, _ = Fs.rename(step.backup, dest .. "/" .. step.rel)
+      whole = whole and restored == true
     end
   end
-  return { code = code, why = trouble, whole = whole }
+  -- Last, since each path put back or taken out changes its directory's time.
+  for slot = 1, done do
+    local step = assert(steps[slot], "a step was made for each slot done")
+    if step.keep then local _, _ = Fs.set_mtime(dest .. "/" .. step.rel, step.before) end
+  end
+  return { outcome = trouble, whole = whole }
 end
 
 --- The caps `extract` passes to [`Archive.extract`]: `--max-bytes` and `--max-entry-bytes`, or its defaults
@@ -500,7 +545,8 @@ end
 
 --- Makes the directory `dest` and says whether this process did: it did not
 --- where something is there, or where it cannot be made, which is for the
---- caller to meet and say. The directories above it may be made even so.
+--- caller to meet and say. The directories above it may be made even so:
+--- all of `n/.` is, as mkdir takes no name that ends in a dot.
 local function made_new(dest: string): boolean
   local there, _, errno = sys.lstat(dest)
   if there ~= nil or errno ~= sys.ENOENT then return false end
@@ -520,8 +566,7 @@ end
 --- be about to use them.
 ---
 --- What stays non-atomic: the move is one rename per path, and
---- a move that fails partway is undone (with what another extraction has
---- put in a directory this one moved in), but a process killed in the
+--- a move that fails partway is undone, but a process killed in the
 --- middle of one leaves the paths moved so far, and a staging directory
 --- named `.cosmic-extract-*` to remove. The kernel has no rename of many
 --- paths at once, and journalling the move would cost more than a kill
@@ -540,7 +585,9 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
     if made then local _, _ = sys.rmdir(dest) end
   end
   local found_stage: string?
+  local tries = 0
   while found_stage == nil do
+    tries = tries + 1
     made = made_new(dest)
     local dest_made, dest_why = Fs.mkdirs(dest)
     if not dest_made then
@@ -549,8 +596,9 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
     end
     local made_stage, stage_why, errno = sys.mkdtemp(dest .. "/.cosmic-extract-XXXXXX")
     -- Gone again: the extraction that made it failed, and removed it. It
-    -- is made anew.
-    if made_stage == nil and errno ~= sys.ENOENT then
+    -- is made anew. The tries end, for a directory that is there and takes
+    -- nothing says ENOENT too (/proc, a working directory that was removed).
+    if made_stage == nil and (errno ~= sys.ENOENT or tries == 100) then
       local _, _ = inner:close()
       undo_made()
       return fail(bare.undone, trouble_of(file, file, dest .. ": " .. stage_why))
@@ -651,14 +699,13 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   end
   local trouble = plan("", steps)
   if trouble ~= nil then return give_up(trouble) end
-  local moved = apply_steps(tree, dest, stage .. "/aside", steps, plan)
-  if moved.why ~= "" then
+  local moved = apply_steps(tree, dest, stage .. "/aside", steps, written, plan, why_of)
+  if moved.outcome.why ~= "" then
     if not moved.whole then
-      return fail(bare.undone, why_of(moved.why .. "; the paths it had moved could not all be put back, " ..
-          "and are under " .. stage))
+      return fail(bare.undone, moved.outcome.why .. "; the move could not be entirely undone, and what is left of it " ..
+          "is in " .. dest .. " and " .. stage)
     end
-    -- A rename names the staged path it moved from: read as `dest`'s.
-    return give_up(fail(moved.code, why_of(moved.why)))
+    return give_up(moved.outcome)
   end
   local _, _ = Fs.remove_tree(stage)
   return print_written(written, to)
