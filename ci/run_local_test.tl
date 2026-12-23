@@ -491,9 +491,9 @@ local function test_phases_that_would_stop_part_way_are_refused_first(tmp: strin
   assert(Local.missing_phase({ "build", "boot", "assemble" }) == "")
   assert(Local.missing_phase({ "local-boundary", "build", "assemble" }) ~= "")
   assert(Local.missing_phase({ "build", "local-boundary", "build", "assemble" }) ~= "", "a second build kept the boundary")
-  assert(Local.missing_phase({ "build", "darwin-suite", "sandbox", "assemble" }) ~= "")
+  assert(Local.missing_phase({ "build", "darwin-suite", "assemble" }) ~= "")
   assert(Local.missing_phase({ "local-suite", "format" }) ~= "")
-  assert(Local.missing_phase({ "build", "local-boundary", "darwin-suite", "sandbox", "assemble", "fixtures", "portable",
+  assert(Local.missing_phase({ "build", "local-boundary", "darwin-suite", "assemble", "fixtures", "portable",
     "portable-boundary" }) == "", "the default order was refused")
   assert(Local.missing_phase({ "build", "local-boundary", "assemble", "build", "fixtures" }) == "")
 end
@@ -523,7 +523,7 @@ local function test_default_phases_keep_the_workflow_order(tmp: string)
   local root, env = checkout(tmp)
   assert(invoke(root, env, {}) == 0)
   assert(assert(Fs.read(assert(env["TRACE"]))) ==
-      "build\nlocal-boundary\ndarwin-suite\nsandbox\nassemble\nfixtures\nportable\nportable-boundary\n")
+      "build\nlocal-boundary\ndarwin-suite\nassemble\nfixtures\nportable\nportable-boundary\n")
 end
 
 local function test_fixed_point_is_skipped_unless_the_caller_runs_it(tmp: string)

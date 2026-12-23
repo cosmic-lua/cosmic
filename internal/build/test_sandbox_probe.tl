@@ -1,7 +1,6 @@
 --- Whether this host can run a test worker sandboxed (`available`).
 --- `cosmic test` asks once a run, before it starts a worker
---- ([`internal.build.test`]'s `sandbox_here`). This is not internal/build/sandbox_probe.tl,
---- CI's report of what spawn's sandbox can hold a child to on a host.
+--- ([`internal.build.test`]'s `sandbox_here`).
 ---
 --- A failure is one of two kinds, which `available` tells apart: a limit of
 --- the host (no sandbox on this platform, a root that cannot map a user, a

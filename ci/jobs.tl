@@ -44,8 +44,7 @@ local MACOS <const>: Leg = { name = "macos-aarch64", runner = "macos-15", target
 
 --- One job of the platform matrix, as JSON. `leg` is the host it is (its
 --- caches, its verdicts, COSMIC_WORKER), `part` what of the leg it runs:
---- `all`, `suite` (the native suite, its boundary, the sandbox probe and the
---- credential proofs), `check` (the format check and the root caller's
+--- `all`, `suite` (the native suite, its boundary and the credential proofs), `check` (the format check and the root caller's
 --- tests) or `product` (assemble and the regressions, and a pull request's
 --- `changed-core`).
 local function part_of(leg: Leg, part: string): string
