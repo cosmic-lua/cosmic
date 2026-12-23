@@ -202,6 +202,24 @@ end
 --- why the process must not be replaced.
 local entering: (function(): {string:string}?, string)? = nil
 
+--- A rebuild that failed in a process that goes on ([`reboot.recheck`]): the checkout it read ([`staged_state`]), and
+--- when it had failed, on the monotonic clock.
+local record Attempt
+  state: string
+  at_ns: integer
+end
+
+--- Whether [`reboot.recheck`] makes the check under way.
+local rechecking = false
+
+--- The checkout the rebuild the check under way started reads, and the last that failed.
+local attempted: string? = nil
+local failed_attempt: Attempt? = nil
+
+--- How long a rebuild that failed stands for a checkout that has not changed: what failed it may be outside the checkout,
+--- or in what [`staged_state`] does not see.
+local RETRY_NS <const> = Clock.seconds(120)
+
 --- Replaces this process with `program` running `argv`, in
 --- `environment`, after the hook of [`reboot.recheck`], if one is set,
 --- has said it may and added its entries. Returns only when it cannot,
@@ -237,6 +255,17 @@ local function state_of(handle: work.Handle, seen?: reboot.Seen): reboot.State?,
   return "core", ""
 end
 
+--- A digest of every file a stage of `handle` hashed: a rebuild may be refused for one the tool does not carry, a program
+--- under `ci/` or [`bin/cosmic-bootstrap`] say, which its fingerprint leaves out. The sources under `vendor/` and the modes
+--- of files are not in it, so a checkout mended there waits for `RETRY_NS`.
+local function staged_state(handle: work.Handle): string?, string
+  local rows, trouble = handle.db:rows("SELECT lower(hex(sha256(group_concat(path || ' ' || sha256, char(10) " ..
+      "ORDER BY path)))) FROM (SELECT path, sha256 FROM files UNION SELECT path, sha256 FROM tool " ..
+      "UNION SELECT path, sha256 FROM scanned)")
+  if rows == nil then return nil, tostring(trouble) end
+  return assert(rows[1], "a hash query answers one row"):text(1), ""
+end
+
 --- Closes `handle`, which the caller is giving up, and returns `trouble`.
 local function closing(handle: work.Handle, trouble: string): string
   local _, _ = work.close(handle)
@@ -257,11 +286,15 @@ local function not_built(handle: work.Handle, trouble: string, plain?: string): 
 end
 
 --- A copy of this process's environment, for a boot and the tool it enters
---- to run in.
+--- to run in, without the `marker` this process let go of
+--- ([`reboot.release_entry`]).
 local function running_in(): mut {string:string}
   local run_in: mut {string:string} = {}
   for name, value in pairs(sys.environ()) do
     run_in[name] = value
+  end
+  if released then
+    run_in[marker], run_in[marker_tool] = nil, nil
   end
   return run_in
 end
@@ -752,7 +785,12 @@ end
 --- return. Returns nil where the tool is the tree's or the check was
 --- deferred, and otherwise the exit code of a check or a rebuild that
 --- failed, having said why on stderr: the tree is then left unchecked,
---- as nothing this tool derives of it can be trusted. `before_enter`,
+--- as nothing this tool derives of it can be trusted. Where `root` is a
+--- project, the tool is held to the checkout it was built from, as
+--- [`reboot.stale_exit`] says: that is what is checked and rebuilt, and a
+--- check deferred leaves the project staged by the tool as it is. With a
+--- lean tool ([`reboot.lean_exit`]) that is told on stderr, and 3 returned. A rebuild that failed is
+--- not made again, nor its reason said again, while the checkout has not changed, for two minutes. `before_enter`,
 --- when given, is asked only once the rebuild has succeeded,
 --- immediately before the exec, and nothing is written for the
 --- successor earlier: it returns the environment entries the successor
@@ -767,10 +805,22 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   local directory, _ = build_paths.optional(root)
   if directory ~= nil then unchecked_trees[directory] = nil end
   checkout_held = false
-  entering = before_enter
+  entering, rechecking, attempted = before_enter, true, nil
   local code = reboot.stale_exit(argv, true, root, seen)
-  entering = nil
-  if code ~= nil then leave_unchecked(root) end
+  entering, rechecking = nil, false
+  local attempt = attempted
+  if attempt ~= nil then failed_attempt = { state = attempt, at_ns = Clock.monotonic_ns() } end
+  -- A root that can have no build directory (one the build home is in) stages nothing, so it needs no mark.
+  if code ~= nil and directory ~= nil then unchecked_trees[directory] = true end
+  -- A run that failed exits, which lets go of the rebuild lock it took; this process goes on.
+  if code ~= nil then rebuild_lock.release() end
+  -- A check that is made replaces a lean tool, so this one was not. What the tool lacks is no code, so the project is
+  -- staged by it as it is.
+  if code == nil and meta_of(writer.lean_key, seen) ~= nil then
+    log:complain("this tool is a lean one, without the docs among others, and is not built again yet: another run may hold " ..
+        "the checkout it was built from, or that checkout may be gone")
+    return 3
+  end
   return code
 end
 
@@ -847,7 +897,7 @@ end
 
 --- Closes `handle` and replaces this process with the tool at `out`,
 --- running `argv` again in this process's environment, its `marker`
---- as it was. Returns the exit code when it cannot.
+--- as it was, or gone where it was let go of ([`running_in`]). Returns the exit code when it cannot.
 local function reenter(handle: work.Handle, out: string,
                        argv: {string}): integer
   local closed, close_trouble = work.close(handle)
@@ -855,7 +905,7 @@ local function reenter(handle: work.Handle, out: string,
     log:complain(close_trouble)
     return 5
   end
-  log:complain(enter(out, argv, sys.environ()))
+  log:complain(enter(out, argv, running_in()))
   return 3
 end
 
@@ -875,7 +925,7 @@ end
 --- there is no longer the one it runs (`replaced`) re-enters that
 --- tool too, rather than rebuild from an older one.
 ---
---- A re-entered run keeps `marker` as it was: a run a reboot entered
+--- A re-entered run keeps `marker` as it was, unless it let go of it: a run a reboot entered
 --- that waits on a rebuild that failed refuses rather than rebuild, so
 --- runs never rebuild one after another for good. The caller makes the
 --- `marker` refusal (`refusal`) before it comes here, so a run that
@@ -902,6 +952,19 @@ local function serialize(handle: work.Handle, root: string,
   end
   if taken == "held" then
     if not replaced(root, out) then
+      if rechecking then
+        local state, state_trouble = staged_state(handle)
+        if state == nil then
+          log:complain(closing(handle, state_trouble))
+          return 5
+        end
+        local last = failed_attempt
+        if last ~= nil and last.state == state and Clock.monotonic_ns() - last.at_ns < RETRY_NS then
+          local _, _ = work.close(handle)
+          return 3
+        end
+        attempted = state
+      end
       return nil
     end
     -- Another run's rebuild landed before this one took the lock: enter
@@ -927,7 +990,7 @@ local function serialize(handle: work.Handle, root: string,
   end
   -- Released at once: the run entered below takes it again if it must.
   rebuild_lock.release()
-  log:complain(enter(out, argv, sys.environ()))
+  log:complain(enter(out, argv, running_in()))
   return 3
 end
 
@@ -1135,8 +1198,8 @@ function reboot.guard(handle: work.Handle, root: string,
       return 3
     end
     -- A lean tool ([`writer.lean_key`]) holds none of what a reader asks for: a reader waits for the run that
-    -- builds it again rather than read on with it.
-    local waited = serialize(handle, root, argv, reads == true and meta_of(writer.lean_key, seen) == nil)
+    -- builds it again rather than read on with it, but an editor's session, which cannot wait, goes on.
+    local waited = serialize(handle, root, argv, reads == true and (rechecking or meta_of(writer.lean_key, seen) == nil))
     if waited == read_on then
       return read_on_fresh
     end
@@ -1144,6 +1207,8 @@ function reboot.guard(handle: work.Handle, root: string,
       return waited
     end
     if only_unstamped(seen) then
+      -- This builds nothing, so a failure is not held against the checkout.
+      attempted = nil
       log:complain(restamp(handle, argv))
       return 3
     end
@@ -1248,6 +1313,8 @@ end
 --- it holds none of what a reader or a program asks for (docs, links, CA roots, notices), so no path that goes on
 --- unchecked, a run in a project or one that finds the working database busy among them, may run with it. Waits
 --- for the rebuild lock and settles in the checkout the tool was built from ([`reboot.guard`]), re-entering `argv`.
+--- A `cosmic lsp` that goes on with a session is not brought here: it settles before the first message it was handed, by
+--- [`reboot.recheck`], and where that check is not made it tells the person and serves with what the tool has.
 --- Nil for a tool that is not lean, or for `--version`, which reads only the file the tool runs from and so runs on
 --- a lean tool whose settle the tree refuses; else the exit code, having said why.
 function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
@@ -1281,7 +1348,7 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
         "run `bin/zig build boot` there"))
     return 3
   end
-  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`.
+  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`, and a session.
   log:complain("this lean tool runs nothing but `--version` until it is built again: fix what failed above, or run " ..
       "`bin/zig build boot` in " .. home)
   return code
