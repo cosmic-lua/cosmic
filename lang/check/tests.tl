@@ -67,6 +67,9 @@ local record Tests
   --- element that a test shows to be there: `t[i], t[j] = t[j], t[i]` in the block of `if t[i] ~= nil and t[j] ~= nil`. The
   --- statement must call no code of the program, which may shorten the array once the key is computed.
   overwrites: function(ctx: Ctx, target: Ast.Index, base: Type, written: Type?): boolean
+  --- Whether `if t[i] ~= nil then` would show the element that `target`, an index of `base`, writes: the flow keeps facts of
+  --- the array, none of its elements is nil, and the scope of no `<close>` local is open.
+  element_shown: function(ctx: Ctx, target: Ast.Index, base: Type): boolean
   --- Whether a call of `callee` runs no code of the program whatever it is given: `assert` and `type` of the standard library.
   quiet_callee: function(callee: Ast.Exp?): boolean
   --- Whether `t` holds no value that code of the program can run through a function of the standard library: scalars, enums,
@@ -533,6 +536,10 @@ end
 function Tests.overwrites(ctx: Ctx, target: Ast.Index, base: Type, written: Type?): boolean
   return written ~= nil and Writes.present(written) and base.tag == "array" and Tests.dense(ctx, base.element) and
     Tests.length_proves(ctx, target.object, target.key)
+end
+
+function Tests.element_shown(ctx: Ctx, target: Ast.Index, base: Type): boolean
+  return ctx.closers == 0 and base.tag == "array" and Tests.dense(ctx, base.element) and place_of(ctx, ctx.flow, target.object) ~= nil
 end
 
 function Tests.quiet_callee(callee: Ast.Exp?): boolean

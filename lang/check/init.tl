@@ -1626,7 +1626,7 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
         { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end)
     end
     if not leaves_no_hole(p) then
-      Writes.report_hole(ctx, vals, p, p.base.tag == "array" and Tests.dense(ctx, p.base.element))
+      Writes.report_hole(ctx, vals, p, Tests.element_shown(ctx, p.target, p.base))
     end
   end
   local counted = check_counts(ctx, s, #s.targets, vals, s.values, "target")

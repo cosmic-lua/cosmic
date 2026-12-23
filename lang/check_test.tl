@@ -2048,6 +2048,10 @@ end
 local function test_the_fix_of_a_write_that_may_leave_a_hole_shows_a_test_of_its_index()
   local said = first_error("local xs: mut {integer} = {}\nlocal function put(id: integer)\n  xs[id] = 1\nend\n", "array_hole")
   assert(has(said.fix, "overwrite an element inside `if xs[id] ~= nil then`, with no call that may shorten `xs`"), said.fix)
+  -- a local that a function assigns keeps no fact of its elements, so the test is of the range
+  local reset = first_error("local xs: mut {integer} = {}\nlocal function reset()\n  xs = {}\nend\nreset()\n" ..
+      "local function put(id: integer)\n  xs[id] = 1\nend\nput(1)\n", "array_hole")
+  assert(has(reset.fix, "`if id >= 1 and id <= #xs then`"), reset.fix)
   -- a nil element says nothing of the key, so the test is of the range
   local e = first_error("local xs: mut {any} = {}\nlocal function put(id: integer)\n  xs[id] = 1\nend\n", "array_hole")
   assert(has(e.fix, "overwrite an element inside `if id >= 1 and id <= #xs then`"), e.fix)

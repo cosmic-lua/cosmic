@@ -1005,8 +1005,8 @@ end
 --- The `array_hole` error of a write at an index that may leave a hole in an array, whether the array is `mut` or a view
 --- (a view's write is also a `view_written`, so one run names both). The statement has the values `vals`. The fix offers a
 --- test only where it would let the write stand: a value that is not nil written to a local at an integer local, by a test
---- of the element where `dense` says no element is nil ([`Tests.dense`]), else by the range test of [`Writes.ranges_of`].
-function Writes.report_hole(ctx: Ctx, vals: Values, p: Pending, dense: boolean)
+--- of the element where `shown` says that it shows one ([`Tests.element_shown`]), else by the range test of [`Writes.ranges_of`].
+function Writes.report_hole(ctx: Ctx, vals: Values, p: Pending, shown: boolean)
   local target = p.target
   if Writes.is_append(target) then
     report(ctx, "array_hole", target, subject(ctx, target) .. " is written by a statement that calls a function, which " ..
@@ -1020,7 +1020,7 @@ function Writes.report_hole(ctx: Ctx, vals: Values, p: Pending, dense: boolean)
     if key.kind == "Name" and key.binding ~= nil and object.kind == "Name" and object.binding ~= nil and p.integral and
         written ~= nil and Writes.present(written) then
       local i = key.text
-      guard = if dense then "overwrite an element inside `if " .. t .. "[" .. i .. "] ~= nil then`, with no call that may shorten `" ..
+      guard = if shown then "overwrite an element inside `if " .. t .. "[" .. i .. "] ~= nil then`, with no call that may shorten `" ..
           t .. "` between the test and the write, " else "overwrite an element inside `if " .. i .. " >= 1 and " .. i .. " <= #" .. t .. " then` (a block that " ..
           "calls no function but `math`'s, writes nil to no table, writes `" .. t .. "` at no other key and assigns " ..
           "neither `" .. i .. "` nor `" .. t .. "`), " end

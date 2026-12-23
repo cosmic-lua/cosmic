@@ -352,7 +352,7 @@ Codes.catalog = {
       "the block of an `if` whose condition holds `i >= 1 and i <= #t` (either side of each comparison, `i > 0` or " ..
       "`i < #t` too) overwrites an element, where the condition and the block call no function but `math`'s, write no nil, write `t` at " ..
       "no other key and assign neither `t` nor `i`, and the write is not in a function the block makes. A value that is " ..
-      "not nil written at `t[i]` where a test shows an element (`if t[i] ~= nil then`) overwrites it, while no call that may " ..
+      "not nil written at `t[i]` where a test shows an element (`if t[i] ~= nil then`) of an array with no nil in it overwrites it, while no call that may " ..
       "shorten `t` comes between, so `t[i], t[j] = t[j], t[i]` swaps two elements that were tested. " ..
       "`table.move(a, f, e, t, b)` is the same write for a range of elements: it copies only " ..
       "elements `a` has when `f` is a literal of 1 or more and `e` is at most `#a`, and writes them at `1` or `#b + 1`",

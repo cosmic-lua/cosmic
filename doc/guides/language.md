@@ -460,7 +460,7 @@ local `i`. The condition and the block are held to the rule of the loop's body: 
 code of the program, shorten nothing, and assign neither `xs` nor `i`.
 
 A test that finds an element (`if xs[i] ~= nil then`) says that `xs[i]` may be written too, until a call or a removal that
-may shorten `xs`: `xs[i], xs[j] = xs[j], xs[i]` swaps two elements that were tested.
+may shorten `xs`, where the elements have no nil in their type and no function made before the test assigns `xs`: `xs[i], xs[j] = xs[j], xs[i]` swaps two elements that were tested.
 
 ```teal
 local heights = { 1.0, 4.0, 1.0, 4.0 }
