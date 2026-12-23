@@ -1010,12 +1010,12 @@ local function test_into_answers_the_records_type_and_no_annotation_can_say_anot
       "  s: string",
       "end",
       'local S = Shape.record_of("R")',
-      "local got, err: " .. annotation .. "?, string = S:into({ n = 1 })",
+      "local got, err: " .. annotation .. "?, string? = S:into({ n = 1 })",
       'local other: Other = { s = "x" }',
       "local function show(a: R?, b: string, c: Other): string",
       "  return tostring(a) .. b .. c.s",
       "end",
-      "return show(got, err, other) -- " .. EXPORT,
+      "return show(got, tostring(err), other) -- " .. EXPORT,
       "",
     }, "\n")
   end

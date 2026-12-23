@@ -253,6 +253,12 @@ local record rules
     --- text holds what the database is and not only where; merging keeps
     --- it.
     database?: rules.Database
+    --- The name that finds the program and all it starts on macOS once the
+    --- run that started them is over ([`Sandbox.mark`]): its profile lets
+    --- it look up the Mach service of that name, which no one serves, so
+    --- it gains nothing, and no other grant gives that right. Two
+    --- different marks do not merge. Elsewhere it does nothing.
+    mark?: string
   end
 
   --- A database a policy names: its absolute `path`, and the SHA-256 of
@@ -562,6 +568,14 @@ local function invalid_grant(grant: rules.Grant, i: integer, exact: boolean, fou
   return ""
 end
 
+--- Whether `name` is of the form [`Sandbox.mark`] makes, "cosmic.mark." and
+--- 32 lowercase hex digits. No other name is a mark: a policy would let
+--- its program reach a real service of that name, and
+--- [`Sandbox.end_marked`] would end every process that may.
+function rules.is_mark(name: string): boolean
+  return #name == 44 and name:find("^cosmic%.mark%.[0-9a-f]+$") ~= nil
+end
+
 --- The first thing wrong in a policy's `setup`, or "", as [`invalid`]
 --- says it.
 local function invalid_setup(setup: rules.Setup): string
@@ -591,6 +605,10 @@ local function invalid_setup(setup: rules.Setup): string
       return refused_at({ "setup", field }, tostring(id) .. " is the overflow id, which the kernel shows for an id " ..
           "a namespace does not map: name another")
     end
+  end
+  local mark = setup.mark
+  if mark ~= nil and not rules.is_mark(mark) then
+    return refused_at({ "setup", "mark" }, "a mark is a name Sandbox.mark made")
   end
   if setup.group ~= nil and setup.user == nil then
     return refused_at({ "setup", "group" }, "a group is given with a user")
@@ -937,6 +955,7 @@ local record MergedSetup
   mut user?: integer
   mut group?: integer
   mut database?: rules.Database
+  mut mark?: string
 end
 
 --- Joins `setup` into `into`, or why the two hold different values of
@@ -979,7 +998,11 @@ local function merge_setup(into: MergedSetup, setup: rules.Setup): string
   if p_group ~= nil and group ~= nil and p_group ~= group then
     return path_of({ "setup", "group" }) .. ": given two values, " .. tostring(group) .. " and " .. tostring(p_group)
   end
-  into.user, into.group = p_user or user, p_group or group
+  local p_mark, mark = setup.mark, into.mark
+  if p_mark ~= nil and mark ~= nil and p_mark ~= mark then
+    return path_of({ "setup", "mark" }) .. ": given two values, " .. mark .. " and " .. p_mark
+  end
+  into.user, into.group, into.mark = p_user or user, p_group or group, p_mark or mark
   return ""
 end
 
@@ -1151,7 +1174,7 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
     setup = {
       set_env = setup.set_env, set_env_digests = setup.digests, tmp = setup.tmp,
       whole = if setup.whole then true else nil end,
-      user = setup.user, group = setup.group, database = setup.database,
+      user = setup.user, group = setup.group, database = setup.database, mark = setup.mark,
     },
   }
   return result
@@ -1306,6 +1329,7 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
   if why == "" then
     why = setup_conflict("database", path_of_database(sa.database), path_of_database(sb.database))
   end
+  if why == "" then why = setup_conflict("mark", sa.mark, sb.mark) end
   if why ~= "" then return refuse(why) end
   local la, lb = a.limits or {}, b.limits or {}
   local limits: rules.Limits = {
@@ -1316,7 +1340,7 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
     cpu_seconds = lower(la.cpu_seconds, lb.cpu_seconds), processes = lower(la.processes, lb.processes),
   }
   -- What is not a right joins as a merge joins it: the variables set, and
-  -- one user, group and database, refused where the two disagree.
+  -- one user, group, database and mark, refused where the two disagree.
   local result: rules.Policy = {
     grants = grants, isolate = sorted_set(a.isolate or {}, b.isolate or {}),
     limits = limits,
@@ -1324,6 +1348,7 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
       set_env = sa.set_env, set_env_digests = sa.set_env_digests, tmp = sa.tmp == true and sb.tmp == true,
       whole = if sa.whole == true or sb.whole == true then true else nil end,
       user = sa.user or sb.user, group = sa.group or sb.group, database = sa.database or sb.database,
+      mark = sa.mark or sb.mark,
     },
   }
   local other: rules.Policy = {

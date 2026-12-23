@@ -289,7 +289,7 @@ function wire.message(text: string): (wire.Message) | (nil, Failure)
   local decoded = unnulled(read, if top ~= nil and top["method"] == "tools/call" then KEEPS_NULLS_CALL else KEEPS_NULLS end)
   local envelope, invalid = ENVELOPE:into(decoded)
   if envelope == nil then
-    return nil, Failure.coded("not a JSON-RPC message: " .. invalid, Mcp.INVALID_REQUEST)
+    return nil, Failure.coded("not a JSON-RPC message: " .. tostring(invalid), Mcp.INVALID_REQUEST)
   end
   if envelope.jsonrpc ~= "2.0" then
     return nil, Failure.coded('not a JSON-RPC 2.0 message: it has no "jsonrpc": "2.0"', Mcp.INVALID_REQUEST)
@@ -307,7 +307,7 @@ function wire.message(text: string): (wire.Message) | (nil, Failure)
   if envelope.error ~= nil then
     local said, why = ERROR:into(envelope.error)
     if said == nil then
-      return nil, Failure.coded("an error that is not a JSON-RPC error: " .. why, Mcp.INVALID_REQUEST)
+      return nil, Failure.coded("an error that is not a JSON-RPC error: " .. tostring(why), Mcp.INVALID_REQUEST)
     end
     err = said
   end
@@ -507,7 +507,7 @@ end
 --- capability for) or names a kind no revision defines.
 function wire.complete(result: any): (true) | (nil, Failure)
   local kind, why = KIND:into(result)
-  if kind == nil then return nil, bad("a result that is not an object: " .. why) end
+  if kind == nil then return nil, bad("a result that is not an object: " .. tostring(why)) end
   local said = kind.resultType
   if said == nil or said == "complete" then return true end
   if said == "input_required" then
@@ -520,7 +520,9 @@ end
 --- its state, and no more than 16 requests.
 function wire.needs_of(result: any): (wire.Needs) | (nil, Failure)
   local r, why = INPUT_REQUIRED:into(result)
-  if r == nil then return nil, bad("a result that needs input that does not fit: " .. why) end
+  if r == nil then
+    return nil, bad("a result that needs input that does not fit: " .. tostring(why))
+  end
   local requests: mut {string: wire.InputRequest} = {}
   local count = 0
   if r.inputRequests ~= nil then
@@ -551,7 +553,9 @@ end
 --- The elicitation the params of `elicitation/create` ask for, or nil and why they do not fit.
 function wire.elicitation_of(params: {string: Json.Value}): (Mcp.Elicitation) | (nil, Failure)
   local p, why = ELICIT_PARAMS:into(params)
-  if p == nil then return nil, bad("elicitation/create params that do not fit: " .. why) end
+  if p == nil then
+    return nil, bad("elicitation/create params that do not fit: " .. tostring(why))
+  end
   local mode = p.mode or "form"
   if mode == "form" then
     local schema, _ = Json.to_object(p.requestedSchema)
@@ -592,7 +596,9 @@ local ACTIONS <const>: {string: Mcp.ElicitAction} = { accept = "accept", decline
 --- The response to an elicitation `value` holds, from a client, or nil and why it does not fit.
 function wire.elicited_of(value: any): (Mcp.Elicited) | (nil, Failure)
   local r, why = ELICIT_RESULT:into(value)
-  if r == nil then return nil, Failure.new("an elicitation answer that does not fit: " .. why) end
+  if r == nil then
+    return nil, Failure.new("an elicitation answer that does not fit: " .. tostring(why))
+  end
   local action = ACTIONS[r.action]
   if action == nil then
     return nil, Failure.new("an elicitation answer of the action " .. Json.quote(r.action))
@@ -609,7 +615,7 @@ end
 --- one.
 function wire.tool_of(value: any): (Mcp.Tool) | (nil, Failure)
   local t, why = TOOL:into(value)
-  if t == nil then return nil, bad("a tool that does not fit: " .. why) end
+  if t == nil then return nil, bad("a tool that does not fit: " .. tostring(why)) end
   local input, iwhy = Json.to_object(t.inputSchema)
   if input == nil then
     return nil, bad("tool " .. Json.quote(t.name) .. " with an inputSchema that is no object: " .. tostring(iwhy))
@@ -630,14 +636,14 @@ end
 --- the next.
 function wire.tools(result: any): (wire.Tools) | (nil, Failure)
   local page, why = TOOLS:into(result)
-  if page == nil then return nil, bad("a tool list that does not fit: " .. why) end
+  if page == nil then return nil, bad("a tool list that does not fit: " .. tostring(why)) end
   return page
 end
 
 --- A tool's result, from a server.
 function wire.tool_result_of(result: any): (Mcp.ToolResult) | (nil, Failure)
   local r, why = TOOL_RESULT:into(result)
-  if r == nil then return nil, bad("a tool result that does not fit: " .. why) end
+  if r == nil then return nil, bad("a tool result that does not fit: " .. tostring(why)) end
   local structured: Json.Value? = nil
   if r.structuredContent ~= nil then
     local v, vwhy = Json.to_value(r.structuredContent)
@@ -660,7 +666,7 @@ end
 --- The result of `server/discover`, from a server.
 function wire.discovery(result: any): (Mcp.Discovery) | (nil, Failure)
   local d, why = DISCOVER:into(result)
-  if d == nil then return nil, bad("a discovery that does not fit: " .. why) end
+  if d == nil then return nil, bad("a discovery that does not fit: " .. tostring(why)) end
   local info: Mcp.Implementation? = nil
   if d._meta ~= nil then
     local meta, _ = Json.to_object(d._meta)
@@ -676,7 +682,7 @@ end
 --- next.
 function wire.resources(result: any): (wire.Resources) | (nil, Failure)
   local page, why = RESOURCES:into(result)
-  if page == nil then return nil, bad("a resource list that does not fit: " .. why) end
+  if page == nil then return nil, bad("a resource list that does not fit: " .. tostring(why)) end
   return page
 end
 
@@ -684,28 +690,28 @@ end
 --- the cursor of the next.
 function wire.templates(result: any): (wire.Templates) | (nil, Failure)
   local page, why = TEMPLATES:into(result)
-  if page == nil then return nil, bad("a template list that does not fit: " .. why) end
+  if page == nil then return nil, bad("a template list that does not fit: " .. tostring(why)) end
   return page
 end
 
 --- A page of `prompts/list`: its prompts and the cursor of the next.
 function wire.prompts(result: any): (wire.Prompts) | (nil, Failure)
   local page, why = PROMPTS:into(result)
-  if page == nil then return nil, bad("a prompt list that does not fit: " .. why) end
+  if page == nil then return nil, bad("a prompt list that does not fit: " .. tostring(why)) end
   return page
 end
 
 --- The contents of a `resources/read` result, from a server.
 function wire.read(result: any): ({Mcp.ResourceContents}) | (nil, Failure)
   local r, why = READ:into(result)
-  if r == nil then return nil, bad("resource contents that do not fit: " .. why) end
+  if r == nil then return nil, bad("resource contents that do not fit: " .. tostring(why)) end
   return r.contents
 end
 
 --- The result of `prompts/get`, from a server.
 function wire.prompt_result_of(result: any): (Mcp.PromptResult) | (nil, Failure)
   local r, why = PROMPT_RESULT:into(result)
-  if r == nil then return nil, bad("a prompt that does not fit: " .. why) end
+  if r == nil then return nil, bad("a prompt that does not fit: " .. tostring(why)) end
   return { description = r.description, messages = r.messages }
 end
 
@@ -756,7 +762,7 @@ end
 --- do not fit: words for an invalid params refusal.
 function wire.completing_of(params: any): (Mcp.Completing) | (nil, string)
   local p, why = COMPLETE_PARAMS:into(params)
-  if p == nil then return nil, "completion/complete: " .. why end
+  if p == nil then return nil, "completion/complete: " .. tostring(why) end
   local ref = p.ref
   local context = if p.context ~= nil then assert(p.context).arguments else nil end
   local prompt, template: string?, string? = nil, nil
@@ -795,7 +801,7 @@ end
 --- The completion a server sent, or why it does not fit.
 function wire.completion_of(result: any): (Mcp.Completion) | (nil, Failure)
   local r, why = COMPLETE_RESULT:into(result)
-  if r == nil then return nil, bad("a completion that does not fit: " .. why) end
+  if r == nil then return nil, bad("a completion that does not fit: " .. tostring(why)) end
   local c = r.completion
   if #c.values > Mcp.MAX_COMPLETIONS then
     return nil, bad("more than " .. String.counted(Mcp.MAX_COMPLETIONS, "completion"))

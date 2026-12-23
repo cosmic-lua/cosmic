@@ -490,7 +490,7 @@ local function test_a_closure_store_is_the_same_bytes_each_time_it_is_written(tm
       "MATCH 'world'), (SELECT count(*) FROM examples_fts WHERE examples_fts MATCH 'greets'), " ..
       "(SELECT count(*) FROM uses)"))
   assert(db:close())
-  assert(table.concat(support.nth(counts, 1):as_texts(), " ") == "1 1 1 2", table.concat(support.nth(counts, 1):as_texts(), " "))
+  assert(table.concat(support.nth(counts, 1):as_texts(), " ") == "1 1 1 3", table.concat(support.nth(counts, 1):as_texts(), " "))
 end
 
 --- The key of a test given a closure store holds the store by its bytes,

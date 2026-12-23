@@ -239,6 +239,16 @@ function verb.parse_input(text: string, zone?: Time.Zone, how?: Time.Disambiguat
   return zoned, ""
 end
 
+--- Whether `text` is a date or a local time, which [`verb.parse_input`] reads on a zone's calendar.
+local function is_local(text: string): boolean
+  return text:find("^%d%d%d%d%-%d%d%-%d%d[^Zz+%-]*$") ~= nil
+end
+
+--- Whether `text` is RFC 3339 text, which names its own zone or offset.
+local function is_zoned(text: string): boolean
+  return text:find("^%d%d%d%d%-%d%d%-%d%d.*[Zz+%-]") ~= nil
+end
+
 --- The whole days from the epoch to the local date `ns` falls on in `zone`.
 local function local_day(ns: integer, zone: Time.Zone): integer
   return (ns // NS + Time.civil(ns, zone).offset) // 86400
@@ -299,11 +309,12 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     return host[1]
   end
-  --- The zone an option names, the host's when it is not given; nil after
-  --- a complaint.
-  local function zone_of(name: string): Time.Zone?
+  --- The zone an option names, and when it is not given the host's, or UTC
+  --- where not `needed`, when no zone changes the answer: a host whose zone
+  --- cannot be read is then answered all the same. Nil after a complaint.
+  local function zone_of(name: string, needed: boolean): Time.Zone?
     local text = parsed.values[name]
-    if text == nil then return local_zone() end
+    if text == nil then return if needed then local_zone() else Time.UTC end end
     if text == "" then
       complain(name .. ": the zone name is empty")
       return nil
@@ -329,6 +340,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     return written(shown(seen, format, digits) .. "\n")
   end
+  -- Whether what is printed of a moment depends on its zone.
+  local prints_zone = as_json or format == "rfc3339" or format == "date"
   -- The clock in whole seconds, read once, so that two `now` on a line are one moment.
   local clock: mut {integer} = {}
   local function now_ns(): integer
@@ -352,28 +365,39 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
 
   if sub == "now" then
-    local zone = zone_of("--zone")
+    local zone = zone_of("--zone", prints_zone)
     if zone == nil then return bare.refused end
     return print_seen({ ns = now_ns(), zone = zone }, 0)
   end
 
   if sub == "convert" then
-    local from = zone_of("--local-zone")
-    if from == nil then return bare.refused end
     local convert_word = assert(parsed.words[1], "convert takes one word, which the arity check holds it to")
+    local from = zone_of("--local-zone", is_local(convert_word))
+    if from == nil then return bare.refused end
     local zoned = read_time(convert_word, from)
     if zoned == nil then return bare.refused end
-    local target = zone_of("--zone")
+    local target = zone_of("--zone", prints_zone)
     if target == nil then return bare.refused end
     return print_seen({ ns = zoned.ns, zone = target })
   end
 
   -- The calendar the arithmetic runs on: --zone, else the first time's
   -- own zone, else the host's.
-  local fallback = zone_of("--zone")
-  if fallback == nil then return bare.refused end
   local first_word = assert(parsed.words[1], "between and add take two words, which the arity check holds them to")
   local second_word = assert(parsed.words[2], "between and add take two words, which the arity check holds them to")
+  -- A date plus years, months and days is a date, whatever a zone's clocks skip on the way: counted in UTC, which
+  -- skips nothing. A line that asks for more than the date gets the moment.
+  local dates = sub == "add" and not as_json and (parsed.values["--format"] or "date") == "date" and
+    first_word:match(DATE) ~= nil and second_word:gsub("mo", ""):find("[hms]") == nil
+  -- Two moments, and the seconds between them or added to one, are the same on every calendar.
+  local moments = not as_json and not is_local(first_word)
+  if sub == "add" then
+    moments = moments and not prints_zone and second_word:find("[dy]") == nil and second_word:find("mo", 1, true) == nil
+  else
+    moments = moments and not is_local(second_word) and parsed.set["--seconds"] == true
+  end
+  local fallback = zone_of("--zone", not dates and not moments and not is_zoned(first_word))
+  if fallback == nil then return bare.refused end
   local first = read_time(first_word, fallback)
   if first == nil then return bare.refused end
   local calendar = parsed.values["--zone"] ~= nil and fallback or first.zone or fallback -- checked: and_ternary
@@ -384,11 +408,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       complain(("%q: %s"):format(second_word, plain(tostring(why))))
       return bare.refused
     end
-    -- A date plus years, months and days is a date, whatever a zone's clocks skip on the way: counted in UTC, which
-    -- skips nothing. A line that asks for more than the date gets the moment.
     local start, along = first.ns, calendar
-    if not as_json and (parsed.values["--format"] or "date") == "date" and first_word:match(DATE) ~= nil and
-        second_word:gsub("mo", ""):find("[hms]") == nil then
+    if dates then
       local date, date_why = Time.parse_date(first_word, Time.UTC)
       if date == nil then
         complain(("%q: %s"):format(first_word, plain(tostring(date_why))))

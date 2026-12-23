@@ -89,20 +89,23 @@ function Usage.coded_words(view: View, query: string): mut {Entry}?, string
 end
 
 --- The places that refer to what `query` names, by the rule
---- [`symbols.used_where`] keeps: the uses, then the links, which also
---- match a query that is a file's path from the root, alone or with
+--- [`symbols.used_where`] keeps: the uses, then the links. A module's
+--- name finds each `require` of it (a use whose `symbol` is "") and each
+--- link to it, and a bare lowercase name those of each module it is the
+--- last name of (`fs` for [`cosmic.fs`]). A link also
+--- matches a query that is a file's path from the root, alone or with
 --- `#` and a heading's anchor (`doc/writing.md#every-example-runs`). A
---- path alone finds the links to its headings too, and a bare lowercase
---- name the links to each module it is the last name of (`fs` for
---- [`cosmic.fs`]). A public source has no link to a file of its own
+--- path alone finds the links to its headings too. A public source has no link to a file of its own
 --- tree.
 function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}?, string
+  local bare: Sqlite.Value = { integer = if query:match("^%l[%w_]*$") ~= nil then 1 else 0 end }
   local rows, trouble = db:rows(
-    "SELECT module, symbol, from_module, from_file, line FROM uses u WHERE " ..
-      symbols.used_where("u") .. " AND " ..
+    "SELECT module, symbol, from_module, from_file, line FROM uses u WHERE (" ..
+      symbols.used_where("u") .. " OR (u.symbol = '' AND u.module = ?1) OR (?2 = 1 AND " ..
+      symbols.module_ending_where("u") .. ")) AND " ..
       symbols.public_only("module", public) .. " AND " ..
       symbols.public_callers("from_module", public) ..
-      " ORDER BY module, symbol, from_file, line", { text(query) })
+      " ORDER BY module, symbol, from_file, line", { text(query), bare })
   if rows == nil then
     return nil, tostring(trouble)
   end
@@ -134,8 +137,7 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
       symbols.public_callers("l.from_module", public) ..
       " ORDER BY module, symbol, path, anchor, from_file, line, column",
     { text(query), text(path), text(anchor or ""),
-      { integer = if public then 1 else 0 end },
-      { integer = if query:match("^%l[%w_]*$") ~= nil then 1 else 0 end } })
+      { integer = if public then 1 else 0 end }, bare })
   if link_rows == nil then
     return nil, tostring(link_trouble)
   end

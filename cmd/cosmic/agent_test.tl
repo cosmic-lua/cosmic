@@ -469,27 +469,24 @@ local function test_the_sandbox_on_the_command_line()
   local function marks(): {string}
     local found: mut {string} = {}
     for _, name in ipairs(assert(Fs.list(locks))) do
-      if name:match("^mark%-") ~= nil then found[#found + 1] = name end
+      if name:find("^cosmic%.mark%.") ~= nil then found[#found + 1] = name end
     end
     return found
   end
-  local left = assert(Sandbox.mark(locks))
-  assert(Fs.write(left.dir .. "/held", ""))
-  local live = assert(Sandbox.mark(locks))
-  assert(Fs.write(live.dir .. "/held", ""))
-  local live_fd = assert(sys.open(live.dir .. "/held", sys.O_RDWR))
+  local left, live = assert(Sandbox.mark()), assert(Sandbox.mark())
+  assert(Fs.write(locks .. "/" .. left, ""))
+  assert(Fs.write(locks .. "/" .. live, ""))
+  local live_fd = assert(sys.open(locks .. "/" .. live, sys.O_RDWR))
   assert(sys.flock(live_fd, "exclusive", 0))
   local asked = cli({ "ask", "--sandbox", "write", "x" }, KEYED, { text_reply("ok") })
   assert(asked.code == 0, asked.err)
   local after = marks()
   if Sandbox.on_macos() then
-    assert(#after == 1 and after[1] == Fs.basename(live.dir), table.concat(after, " "))
+    assert(#after == 1 and after[1] == live, table.concat(after, " "))
   else
     assert(#after == 2, "a mark is made on macOS alone: " .. table.concat(after, " "))
   end
   local _, _ = sys.close(live_fd)
-  Sandbox.unmark(live)
-  Sandbox.unmark(left)
 end
 
 local function test_the_provider_is_chosen_and_its_refusals_say_what_to_do()

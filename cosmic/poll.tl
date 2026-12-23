@@ -1,8 +1,9 @@
 --- Tasks that wait on descriptors and time together: many functions
 --- running in one thread, each running until it waits, while the others
 --- run in turn -- the loop a server serves many connections on. A read
---- or a write of a [`Net.Conn`] may let them run though it need not wait,
---- where its task has held the thread for a millisecond.
+--- or a write of a [`Net.Conn`], an `accept` of a [`Net.Listener`] or a
+--- `receive` of a [`Net.Datagram`] may let them run though it need not
+--- wait, where its task has held the thread for a millisecond.
 ---
 ---     Poll.run(function()
 ---       local worker = Poll.spawn(function()
@@ -64,10 +65,11 @@ local record Poll
     --- a task killed, or one a failed run closed where it waited.
     join: function(Task, timeout_ns?: integer): (true) | (nil, Failure)
     --- Ends the task at its next wait: the wait it is in, if any, and
-    --- every one after, fail at once with a Failure of kind "cancelled",
-    --- and so does a read of a [`Net.Conn`] that would not have waited --
-    --- but for one in [`Poll.shielded`], which goes on as though the task
-    --- were not cancelled. A task that has ended is left alone.
+    --- every one after, fail at once with a Failure of kind "cancelled".
+    --- So does a read of a [`Net.Conn`], an `accept` of a
+    --- [`Net.Listener`] or a `receive` of a [`Net.Datagram`] that would
+    --- not have waited. One in [`Poll.shielded`] goes on as though the
+    --- task were not cancelled. A task that has ended is left alone.
     cancel: function(Task)
     --- Ends the task now, where it waits or before it starts, without
     --- resuming it: the pending `<close>` variables of its own coroutine

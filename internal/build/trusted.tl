@@ -86,7 +86,7 @@ local record Use
 end
 
 --- The uses that each module of `holding` makes of the declarations of C functions, whether it requires the declarations
---- itself or has the value from a module that does. Asked once for all modules, since no index of `uses` begins with the
+--- itself or has the value from a module that does. The `require` alone (a use with no symbol) is none. Asked once for all modules, since no index of `uses` begins with the
 --- module that uses. Nil and why where a database cannot be read.
 local function uses_by_module(sources: {trusted.Source}, holding: {string: Holding}): {string: {Use}}?, string
   local names: mut {string} = {}
@@ -96,7 +96,7 @@ local function uses_by_module(sources: {trusted.Source}, holding: {string: Holdi
   local out: mut {string: mut {Use}} = {}
   for _, source in ipairs(sources) do
     local rows, trouble = source.handle:rows("SELECT from_module, module, symbol, line FROM uses " ..
-        "WHERE module IN carray(?1) ORDER BY from_module, module, symbol, line", { { texts = names } })
+        "WHERE module IN carray(?1) AND symbol <> '' ORDER BY from_module, module, symbol, line", { { texts = names } })
     if rows == nil then return nil, tostring(trouble) end
     for _, row in ipairs(rows) do
       local from = row:text(1)

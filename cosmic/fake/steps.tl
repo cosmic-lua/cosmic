@@ -465,8 +465,11 @@ end
 
 --- Until file `stop` is there: moves directory `dir` aside to `aside`,
 --- puts a link to `target` in its place, and puts it back, as a program
---- writing beneath a grant may while a sandbox starts.
-function Steps.swap(dir: string, aside: string, target: string, stop: string): integer
+--- writing beneath a grant may while a sandbox starts. Where `rests`, it
+--- leaves the directory in place for one millisecond after each three of
+--- swaps, so that a walk of several steps meets it whole at times.
+function Steps.swap(dir: string, aside: string, target: string, stop: string, rests?: boolean): integer
+  local rest = Clock.monotonic_ns() + Clock.ms(3)
   while true do
     local stopped, _, _ = sys.access(stop, 0)
     if stopped then break end
@@ -474,6 +477,10 @@ function Steps.swap(dir: string, aside: string, target: string, stop: string): i
     assert(sys.symlink(target, dir))
     assert(sys.unlink(dir))
     assert(sys.rename(aside, dir))
+    if rests == true and Clock.monotonic_ns() >= rest then
+      assert(Clock.sleep(Clock.ms(1)))
+      rest = Clock.monotonic_ns() + Clock.ms(3)
+    end
   end
   return 0
 end
