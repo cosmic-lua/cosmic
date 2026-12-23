@@ -3,6 +3,7 @@
 --- times the input costs about four times the time, for each form that could cost more than its length (a chain of
 --- operands, of calls or of fields, a block of statements, a long list, a table of tables, blocks that nest, a
 --- chain of `elseif`).
+local Bench = require("cosmic.bench")
 local Codegen = require("lang.codegen")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
@@ -55,6 +56,18 @@ local function test_writing_lua_costs_a_small_multiple_of_parsing_and_scoping()
     local _ = Codegen.generate(tree.chunk, Scopes.build(tree.chunk, "t.tl", {}))
   end, 4)
   assert(ok, "generating " .. why)
+end
+
+--- Writing the Lua of a program of 1,140 lines, whose parsing and scoping are not timed.
+local function bench_generate(b: Bench.B)
+  local source = SAMPLE:rep(60)
+  local tree = parsed(source)
+  local scoped = Scopes.build(tree.chunk, "t.tl", {})
+  b.bytes = #source
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Codegen.generate(tree.chunk, scoped)
+  end
 end
 
 --- Forms that a generator could make slower than their length, each as a function of how many to write.

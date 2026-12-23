@@ -77,7 +77,7 @@ local record Env
     "COSMIC_TEST_LAUNCHER"
     --- The CI leg's name.
     "COSMIC_TEST_LEG"
-    --- "1" stands on no shared verdict.
+    --- "1" stands on no shared verdict, "unsandboxed" on none where no worker is sandboxed.
     "COSMIC_TEST_NO_SHARED"
     --- For a test of the runner, and CI's run of changed tests as macOS runs
     --- them: "other" stands in for another platform.

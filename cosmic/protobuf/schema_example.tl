@@ -73,7 +73,7 @@ function Example.decode()
   local bytes = assert(Protobuf.writer():string(1, "Ada"):bytes(5, nowhere):encode())
   local person, why = PERSON:decode(bytes)
   print(person, why)
-  assert(person == nil and why == "protobuf: Person.home.city (field 2): missing")
+  assert(person == nil and tostring(why) == "protobuf: Person.home.city (field 2): missing")
 end
 
 --- A record with a field of [`Unknown`] keeps what it does not understand: a program that reads a message, changes

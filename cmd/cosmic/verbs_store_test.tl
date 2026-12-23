@@ -228,7 +228,7 @@ local function test_fetch_and_bom_take_their_modes_as_subcommands(tmp: string)
     { "bom", "a", "b" }, { "bom", "--licenses" }, { "bom", "list", "a", "b" }, { "bom", "cyclonedx", "-o" },
   }
   local endings: {string} = { "usage: cosmic fetch head [--json] [options] <url>\n", "usage: cosmic fetch [options] <url",
-    "usage: cosmic bom [list", "usage: cosmic bom [list", "usage: cosmic bom list [file|-]\n",
+    "usage: cosmic bom [list", "usage: cosmic bom [list", "usage: cosmic bom list [--json] [file|-]\n",
     "usage: cosmic bom cyclonedx [-o path] [file|-]\n" }
   for slot, words in ipairs(refusals) do
     local r = verbs_fixture.run(tmp, words)

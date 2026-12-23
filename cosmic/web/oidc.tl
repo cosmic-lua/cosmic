@@ -94,7 +94,6 @@
 
 local Attempts = require("cosmic.web.attempts")
 local Clock = require("cosmic.clock")
-local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Csrf = require("cosmic.web.csrf")
 local Http = require("cosmic.http")
@@ -161,7 +160,10 @@ local record Oidc
     --- its own login, registered there as a post-logout redirect URI.
     --- Given, and where the provider has an `end_session_endpoint`,
     --- logout goes through the provider; else it ends the app's session
-    --- alone.
+    --- alone. Some providers want the login's ID token there too
+    --- (`id_token_hint`): it is sent where the session's store is on the
+    --- server ([`cosmic.web.session.sqlite`]), which then keeps the token
+    --- for it, all of its claims included, unless it is over 2 KiB.
     provider_logout?: string
     --- Claims of the ID token to keep in [`cosmic.web.identity.Oidc.claims`]
     --- beside the standard ones (`groups`, say). Each is kept in the
@@ -202,6 +204,10 @@ local IDENTITY: Types.Key<Oidc.Identity> = Identities.OIDC
 
 --- The session key of who logged in.
 local KEPT <const> = Login.OIDC
+--- The longest ID token a session keeps, in bytes, for the logout at the
+--- provider that names it: it goes in a header, for which some proxies take
+--- 4 KiB in all.
+local MAX_HINT <const> = 2048
 --- The logins under way, by state: each may take ten minutes.
 local PENDING: Login.Pending = Login.pending("_oidc_pending", 600)
 --- How long a request to the provider may take.
@@ -277,42 +283,6 @@ local function random_token(): string
   return (assert(Oauth.random(32)))
 end
 
---- A fetch from the provider, made one at a time: a request that finds
---- one under way waits for it ([`wait_out`]) and then looks again at what
---- it left, so while a provider hangs the requests that need its document
---- or keys wait on one fetch rather than each start its own.
-local record Flight
-  --- Made by the fetch under way, in its run, for the requests that wait
-  --- on it; nil when none is.
-  mut waiters?: Poll.Notifier
-end
-
---- Waits, in a task, until no fetch of `flight` is under way: true then,
---- for the caller to look again at what it left (and fetch itself where
---- it left nothing, as when the request that fetched was ended first),
---- nil and the failure where the wait was cancelled. Outside a task,
---- which cannot wait, true at once.
-local function wait_out(flight: Flight): (true) | (nil, Failure)
-  while true do
-    local under_way = flight.waiters
-    if under_way == nil or not Poll.in_task() then return true end
-    local ok, why = under_way:wait()
-    if not ok then return nil, why end
-  end
-end
-
---- Marks a fetch of `flight` under way until what it returns is closed,
---- however the fetch ends; then wakes those that wait on it.
-local function fetching(flight: Flight): Defer
-  if not Poll.in_task() then return Defer.new(function() end) end
-  local mine = Poll.notifier()
-  flight.waiters = mine
-  return Defer.new(function()
-    if flight.waiters == mine then flight.waiters = nil end
-    mine:notify_all()
-  end)
-end
-
 --- The provider `doc`, a discovery document, describes, checked
 --- against the issuer asked for: nil and why for one that names another
 --- issuer (Discovery section 4.3) or lacks an endpoint, or an endpoint
@@ -370,6 +340,22 @@ local function kept_identity(value: Json.Value?): Oidc.Identity?
     logged_in_at = at,
     claims = claims,
   }
+end
+
+--- The ID token kept with the login `value`, where `issuer` gave it to `client_id`: a store may hold the logins of
+--- more than one, and each token is for its own provider's eyes.
+local function hint_of(value: Json.Value?, issuer: string, client_id: string): string?
+  local identity = kept_identity(value)
+  if value == nil or identity == nil or identity.issuer ~= issuer then return nil end
+  local held, _ = Json.to_object(value)
+  if held == nil or held["client"] ~= client_id then return nil end
+  return Json.string_of(held["id_token"])
+end
+
+--- What a login's trade with the provider came to.
+local record Granted
+  claims: {string: Json.Value}
+  id_token: string
 end
 
 --- The middleware of a login with an OpenID Connect provider: see the
@@ -431,6 +417,17 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   if given ~= nil and given.issuer ~= opts.issuer then
     error("web: oidc: provider.issuer must be the issuer", 2)
   end
+  if given ~= nil then
+    -- As a discovered one's are.
+    if not (secure_url(given.authorization_endpoint) and secure_url(given.token_endpoint) and
+        secure_url(given.jwks_uri)) then
+      error("web: oidc: provider's authorization_endpoint, token_endpoint and jwks_uri must be https URLs", 2)
+    end
+    local ending = given.end_session_endpoint
+    if ending ~= nil and not secure_url(ending, true) then
+      error("web: oidc: provider's end_session_endpoint must be an https URL", 2)
+    end
+  end
   local provider: Oidc.Provider? = given
   local keys: {Jose.Jwk}? = nil
   local keys_at = 0
@@ -461,7 +458,9 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return found
   end
 
-  local discovery_flight: Flight = {}
+  -- The document and the keys are each fetched once at a time: while a provider hangs, the requests that need one wait
+  -- on one fetch, then look again at what it left, and fetch where it left nothing.
+  local discovery_flight = Poll.flight("a fetch of it is under way")
 
   --- The provider, discovered on the first call that succeeds and kept.
   local function discovered(): Oidc.Provider?, string
@@ -470,11 +469,11 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       if have ~= nil then return have, "" end
       local failed = recent(discovery_failure, discovery_failed_at, now())
       if failed ~= nil then return nil, failed end
-      if discovery_flight.waiters == nil or not Poll.in_task() then break end
-      local waited, cut = wait_out(discovery_flight)
+      if not discovery_flight:under_way() or not Poll.in_task() then break end
+      local waited, cut = discovery_flight:wait_out()
       if not waited then return nil, "discovery: " .. cut.message end
     end
-    local _ <close> = fetching(discovery_flight)
+    local _ <close> = discovery_flight:begin()
     local t = now()
     local found, why = discover()
     if found == nil then
@@ -501,7 +500,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return got
   end
 
-  local keys_flight: Flight = {}
+  local keys_flight = Poll.flight("a fetch of them is under way")
 
   --- The provider's keys, fetched where none are kept, they are old, or
   --- `fresh` asks and the last fetch is not too recent.
@@ -514,13 +513,13 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       end
       local failed = recent(keys_failure, keys_failed_at, t)
       if failed ~= nil then return nil, failed end
-      if keys_flight.waiters == nil or not Poll.in_task() then break end
+      if not keys_flight:under_way() or not Poll.in_task() then break end
       -- A fresh fetch may take the keys of one begun a moment before it
       -- was asked for: a key rolled in that moment waits REFETCH_SECONDS.
-      local waited, cut = wait_out(keys_flight)
+      local waited, cut = keys_flight:wait_out()
       if not waited then return nil, "keys: " .. cut.message end
     end
-    local _ <close> = fetching(keys_flight)
+    local _ <close> = keys_flight:begin()
     local t = now()
     local got, why = fetch_keys(p)
     if got == nil then
@@ -597,10 +596,10 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   end
 
   --- Trades `code`, of the login under way `entry`, for tokens at `p`:
-  --- the claims to keep of who logged in, or nil and the response that
-  --- refuses the login.
+  --- the claims to keep of who logged in and the ID token they are from, or
+  --- nil and the response that refuses the login.
   local function exchange(req: Types.Request, p: Oidc.Provider, entry: {string: Json.Value},
-                          code: string): {string: Json.Value}?, Types.Response?
+                          code: string): Granted?, Types.Response?
     local body, trouble = Oauth.post(p.token_endpoint, {
       { name = "grant_type", value = "authorization_code" },
       { name = "code", value = code },
@@ -631,7 +630,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       local value = claims[name]
       if value ~= nil then kept[name] = value end
     end
-    return kept, nil
+    return { claims = kept, id_token = id_token }, nil
   end
 
   local function callback(req: Types.Request): Types.Response
@@ -681,19 +680,25 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     by_address:failed(address)
     trading[address] = (trading[address] or 0) + 1
     -- The count under way falls whatever the trade does, a raise included.
-    local called, kept, refusal = pcall(exchange, req, p, entry, assert(code))
+    local called, granted, refusal = pcall(exchange, req, p, entry, assert(code))
     local left = (trading[address] or 1) - 1
     if left > 0 then trading[address] = left else trading[address] = nil end
-    if not called then error(kept, 0) end
-    if kept == nil then
+    if not called then error(granted, 0) end
+    if granted == nil then
       failed_by_address:failed(address)
       everyone:failed("")
       return assert(refusal)
     end
     session:regenerate()
     Login.forget(session)
-    session:set(KEPT, { claims = kept, at = now() })
-    session:bind_subject(assert(Json.string_of(kept["sub"])))
+    -- Kept for a logout at the provider alone, and never in a cookie.
+    local held: mut {string: Json.Value} = { claims = granted.claims, at = now() }
+    if provider_logout ~= nil and p.end_session_endpoint ~= nil and session:on_server() and
+        #granted.id_token <= MAX_HINT then
+      held["id_token"], held["client"] = granted.id_token, opts.client_id
+    end
+    session:set(KEPT, held)
+    session:bind_subject(assert(Json.string_of(granted.claims["sub"])))
     return Response.redirect(Response.safe_next(Json.string_of(entry["next"]), "/"))
   end
 
@@ -703,7 +708,9 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       Response.add_header(res, "Allow", "POST")
       return res
     end
-    Session.of(req):invalidate()
+    local session = Session.of(req)
+    local hint = if session:on_server() then hint_of(session:get(KEPT), opts.issuer, opts.client_id) else nil end
+    session:invalidate()
     if provider_logout == nil then return Response.redirect(after_logout) end
     local p, why = discovered()
     if p == nil then
@@ -713,14 +720,13 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       return Response.redirect(after_logout)
     end
     local ending = p.end_session_endpoint
-    -- TODO: send id_token_hint, which some providers require beside
-    -- post_logout_redirect_uri, once a session store keeps what a signed
-    -- cookie has no room for.
     if ending ~= nil then
-      return Response.redirect_external(with_query(ending, {
+      local params: mut {Url.Pair} = {
         { name = "client_id", value = opts.client_id },
         { name = "post_logout_redirect_uri", value = provider_logout },
-      }))
+      }
+      if hint ~= nil then params[#params + 1] = { name = "id_token_hint", value = hint } end
+      return Response.redirect_external(with_query(ending, params))
     end
     return Response.redirect(after_logout)
   end

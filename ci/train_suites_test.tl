@@ -1,7 +1,7 @@
 --- What a train runs of the slow suites, against a git that answers from a table and an output
 --- kept in a list; no test runs the host's git.
 local ChangedPaths = require("ci.changed_paths")
-local GithubFake = require("ci.github_fake")
+local StepFake = require("ci.step_fake")
 local TrainSuites = require("ci.train_suites")
 
 local BASE <const> = ("a1"):rep(20)
@@ -10,9 +10,9 @@ local BASE <const> = ("a1"):rep(20)
 --- whose message is `message` and which changed `paths`; `broken`
 --- starts the git command that fails.
 local function chosen(message: string, paths: {string}, broken: string, alone?: boolean): string, integer
-  local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
+  local fake = StepFake.new()
   local code = TrainSuites.choose({ BASE = BASE,
-    GITHUB_REF = if alone == true then "refs/heads/train/main-5-1" else "refs/heads/train/run-5-1" end }, fake.host, function(argv: {string}, _seconds: integer): ChangedPaths.Ran
+    GITHUB_REF = if alone == true then "refs/heads/train/main-5-1" else "refs/heads/train/run-5-1" end }, fake.step, function(argv: {string}, _seconds: integer): ChangedPaths.Ran
       local line = table.concat(argv, " ")
       if broken ~= "" and line:sub(1, #broken) == broken then return { ok = false, output = "" } end
       if argv[1] == "log" then return { ok = true, output = message } end

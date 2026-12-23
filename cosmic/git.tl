@@ -1854,6 +1854,11 @@ end
 -- files under a lock
 ------------------------------------------------------------------
 
+--- The modes git makes a file it may write again, and a directory or a
+--- program, with: less the umask, so under 002 a group shares them.
+local FILE_MODE <const> = 0x1b6
+local DIR_MODE <const> = 0x1ff
+
 --- The mode git gives a file of mode `mode` under core.sharedRepository
 --- (calc_shared_perm): what `group` or `all` may do is added, and an
 --- octal mode stands in place of the permission bits. False where the
@@ -1930,7 +1935,7 @@ local function shared_dirs(c: Config, dir: string): (true) | (nil, Failure)
     end
   end
   for i = #missing, 1, -1 do
-    local made, _, errno = sys.mkdir(missing[i]!, 0x1ff)
+    local made, _, errno = sys.mkdir(missing[i]!, DIR_MODE)
     if made then
       local shared, trouble = share_path(c, missing[i]!)
       if not shared then return nil, trouble end
@@ -1938,7 +1943,7 @@ local function shared_dirs(c: Config, dir: string): (true) | (nil, Failure)
       return nil, Failure.system(errno, missing[i]!)
     end
   end
-  return Fs.mkdirs(dir)
+  return Fs.mkdirs(dir, DIR_MODE)
 end
 
 --- Makes the store's file at `path` with `write`, which writes the file it
@@ -1973,7 +1978,7 @@ end
 --- [`commit_lock`] or dropped with [`drop_lock`].
 local function take_lock(c: Config, path: string, data: string): (string) | (nil, Failure)
   local lock = path .. ".lock"
-  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1b6)
+  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, FILE_MODE)
   if fd == nil then
     if errno == sys.EEXIST then
       return refuse("another git process holds the lock; remove it if none runs", lock)
@@ -2007,7 +2012,7 @@ end
 --- Writes `data` in place of what the held lock `lock` holds, which
 --- makes the lock a new file: it gets a shared repository's mode again.
 local function write_locked(c: Config, lock: string, data: string): (true) | (nil, Failure)
-  local wrote, trouble = Fs.write(lock, data, 0x1a4)
+  local wrote, trouble = Fs.write(lock, data, FILE_MODE)
   if not wrote then return nil, trouble end
   return share_path(c, lock)
 end
@@ -2016,7 +2021,7 @@ end
 --- gets a shared repository's mode each time, as in git; one that is
 --- another member's keeps the mode it has.
 local function append_log(c: Config, path: string, line: string): (true) | (nil, Failure)
-  local logged, trouble = Fs.append(path, line)
+  local logged, trouble = Fs.append(path, line, FILE_MODE)
   if not logged then return nil, trouble end
   local shared, strouble = share_path(c, path)
   if not shared and strouble.errno ~= sys.EPERM then return nil, strouble end
@@ -2598,11 +2603,19 @@ local record StagedWrite
   st?: sys.Stat
 end
 
---- Writes `data` as `name` in `d`: a file of `mode` (`100644`,
---- `100755`) or a link (`120000`, `data` its target).
+--- Writes `data` as `name` in `d`, a name nothing has: a file of `mode`
+--- (`100644`, `100755`), less the umask, or a link (`120000`, `data` its
+--- target). A failure leaves nothing there.
 local function write_entry(d: Fs.Dir, name: string, mode: string, data: string): (true) | (nil, Failure)
   if mode ~= "120000" then
-    return d:write(name, data, if mode == "100755" then 0x1ed else 0x1a4 end)
+    local fd, _, errno = sys.openat(d.fd, name, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL,
+      if mode == "100755" then DIR_MODE else FILE_MODE end)
+    if fd == nil then return nil, Failure.system(errno, d.path .. "/" .. name) end
+    local wrote, wtrouble = Fs.put(fd, data)
+    local closed, ctrouble = Fs.close(fd)
+    if wrote and closed then return true end
+    local _, _ = d:remove(name)
+    return nil, Failure.within(if not wrote then wtrouble else ctrouble! end, d.path .. "/" .. name)
   end
   links_placed = links_placed + 1
   local temporary = ".linking." .. tostring(sys.getpid()) .. "." .. tostring(links_placed)
@@ -6088,7 +6101,7 @@ local class Repository is Git.Repo
           for _, dir in ipairs(missing) do
             local up, leaf = held:parent(dir)
             if up == nil then return unstage(nil, leaf) end
-            local made, mtrouble = up:mkdir(leaf)
+            local made, mtrouble = up:mkdir(leaf, DIR_MODE)
             if not made then return unstage(nil, mtrouble) end
             made_dir[dir] = true
             made_dirs[#made_dirs + 1] = dir
@@ -6925,7 +6938,7 @@ local class Repository is Git.Repo
     if there == nil then
       local parents, ptrouble2 = shared_dirs(self.config, Fs.dirname(top))
       if not parents then return nil, ptrouble2 end
-      local made, _, errno = sys.mkdir(top, 0x1ff)
+      local made, _, errno = sys.mkdir(top, DIR_MODE)
       if not made then return nil, Failure.system(errno, top) end
       made_top = true
       local shared_top, shared_trouble = share_path(self.config, top)
@@ -6954,7 +6967,7 @@ local class Repository is Git.Repo
     local admin = admins .. "/" .. name
     local n = 1
     while true do
-      local made, _, errno = sys.mkdir(admin, 0x1ff)
+      local made, _, errno = sys.mkdir(admin, DIR_MODE)
       if made then break end
       if errno ~= sys.EEXIST then
         if made_top then local _, _ = sys.rmdir(top) end
@@ -6981,11 +6994,11 @@ local class Repository is Git.Repo
     end
     -- Locked while it is made, as git locks it, so a prune meanwhile
     -- leaves it be.
-    local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n")
+    local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n", FILE_MODE)
     if not locked then return undo(nil, ltrouble) end
     for _, f in ipairs({ { top .. "/.git", "gitdir: " .. admin .. "\n" }, { admin .. "/gitdir", top .. "/.git\n" },
         { admin .. "/commondir", "../..\n" }, { admin .. "/HEAD", oid .. "\n" } }) do
-      local wrote, trouble = Fs.write(f[1]!, f[2]!)
+      local wrote, trouble = Fs.write(f[1]!, f[2]!, FILE_MODE)
       if not wrote then return undo(nil, trouble) end
     end
     local shared, share_trouble = share_path(self.config, admin .. "/HEAD")

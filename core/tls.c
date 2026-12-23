@@ -23,7 +23,6 @@
 #include "crypto.h"
 #include "errnos.h"
 #include "guard.h"
-#include "http.h"
 #include "trust.h"
 #include "lauxlib.h"
 #include "meta.h"
@@ -37,6 +36,121 @@
 
 #define CONFIG_TYPE "cosmic.tls.config"
 #define SESSION_TYPE "cosmic.tls.session"
+
+/* The TLS policy, which [`tls_policy`] sets on each SSL_CTX. Pinned
+ * here, not taken from AWS-LC's defaults, so that a vendor bump cannot
+ * reorder or drop them unseen.
+ *
+ * COSMIC_TLS_HYBRID_GROUPS: the key exchange groups of a connection by
+ * default, the hybrid post-quantum ones only: ML-KEM joined with X25519,
+ * P-256 or P-384, so that a recording of the handshake gives a quantum
+ * computer no session key. Only TLS 1.3 has them, so such a connection
+ * takes TLS 1.3 alone.
+ *
+ * COSMIC_TLS_GROUPS: the groups of a connection that opts in to
+ * classical key exchange (`classical = true`): the hybrid ones first,
+ * then X25519, P-256 and P-384, a fallback for a peer that offers no
+ * hybrid one, whose key exchange is open to a future quantum computer.
+ * Such a connection takes TLS 1.2 too.
+ *
+ * COSMIC_TLS13_CIPHERS: the TLS 1.3 suites, 256-bit ciphers only, as
+ * Grover's search halves a key's strength: AES-256-GCM, then
+ * ChaCha20-Poly1305. AES-128-GCM, which RFC 8446 has every peer
+ * implement, is left out: a peer that offers only it is refused.
+ *
+ * COSMIC_TLS12_CIPHERS: the TLS 1.2 suites, in the same order: an ECDHE
+ * key exchange, so a later key leak opens no recording, and a 256-bit
+ * AEAD cipher. AWS-LC's default adds static RSA, CBC and AES-128. TLS
+ * 1.2 has no post-quantum group: its key exchange is always classical,
+ * and only a connection that opts in to classical key exchange takes it.
+ *
+ * AWS-LC's SSL_CTX_set_ciphersuites drops a name it does not know
+ * rather than fail, so core/tls_session_test.tl counts the suites a
+ * client offers: a typo here fails it. */
+#define COSMIC_TLS_HYBRID_GROUPS                                               \
+  "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024"
+#define COSMIC_TLS_GROUPS COSMIC_TLS_HYBRID_GROUPS ":X25519:P-256:P-384"
+#define COSMIC_TLS13_CIPHERS                                                   \
+  "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
+#define COSMIC_TLS12_CIPHERS                                                   \
+  "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"                 \
+  "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305"
+
+/* The signature algorithms a handshake signs with and verifies a
+ * peer's with: AWS-LC's defaults less SHA-1 (rsa_pkcs1_sha1,
+ * ecdsa_sha1), whose collisions are practical, in AWS-LC's order. Only
+ * TLS 1.2 would agree on SHA-1; TLS 1.3 never does. ML-DSA is selectable
+ * in TLS 1.3 alone. Ed25519 is signed with but, as AWS-LC's default,
+ * not verified: no carried root issues it. */
+static const uint16_t sign_algorithms[] = {
+  SSL_SIGN_ED25519,
+  SSL_SIGN_ECDSA_SECP256R1_SHA256, SSL_SIGN_RSA_PSS_RSAE_SHA256,
+  SSL_SIGN_RSA_PKCS1_SHA256, SSL_SIGN_ECDSA_SECP384R1_SHA384,
+  SSL_SIGN_RSA_PSS_RSAE_SHA384, SSL_SIGN_RSA_PKCS1_SHA384,
+  SSL_SIGN_ECDSA_SECP521R1_SHA512, SSL_SIGN_RSA_PSS_RSAE_SHA512,
+  SSL_SIGN_RSA_PKCS1_SHA512, SSL_SIGN_MLDSA44, SSL_SIGN_MLDSA65,
+  SSL_SIGN_MLDSA87,
+};
+static const uint16_t verify_algorithms[] = {
+  SSL_SIGN_ECDSA_SECP256R1_SHA256, SSL_SIGN_RSA_PSS_RSAE_SHA256,
+  SSL_SIGN_RSA_PKCS1_SHA256, SSL_SIGN_ECDSA_SECP384R1_SHA384,
+  SSL_SIGN_RSA_PSS_RSAE_SHA384, SSL_SIGN_RSA_PKCS1_SHA384,
+  SSL_SIGN_ECDSA_SECP521R1_SHA512, SSL_SIGN_RSA_PSS_RSAE_SHA512,
+  SSL_SIGN_RSA_PKCS1_SHA512, SSL_SIGN_MLDSA44, SSL_SIGN_MLDSA65,
+  SSL_SIGN_MLDSA87,
+};
+
+/* Sets cosmic's TLS policy on `ctx`: COSMIC_TLS_HYBRID_GROUPS and TLS 1.3
+ * alone, or, where `classical`, COSMIC_TLS_GROUPS and TLS 1.2 or 1.3;
+ * COSMIC_TLS13_CIPHERS and COSMIC_TLS12_CIPHERS; signature algorithms
+ * with no SHA-1, to sign with and to verify a peer's; and on a server
+ * its own order of groups and of TLS 1.2 suites over the client's, so
+ * that a client which lists a classical group first still gets a hybrid
+ * one where it offers one. (A TLS 1.3 suite follows the client's
+ * order.) False where AWS-LC refused one of them, its error queued. */
+static bool tls_policy (SSL_CTX *ctx, bool classical) {
+  SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
+  return SSL_CTX_set_min_proto_version(
+             ctx, classical ? TLS1_2_VERSION : TLS1_3_VERSION) == 1 &&
+         SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) == 1 &&
+         SSL_CTX_set1_groups_list(ctx, classical ? COSMIC_TLS_GROUPS
+                                                 : COSMIC_TLS_HYBRID_GROUPS) == 1 &&
+         SSL_CTX_set_ciphersuites(ctx, COSMIC_TLS13_CIPHERS) == 1 &&
+         SSL_CTX_set_strict_cipher_list(ctx, COSMIC_TLS12_CIPHERS) == 1 &&
+         SSL_CTX_set_signing_algorithm_prefs(
+             ctx, sign_algorithms,
+             sizeof sign_algorithms / sizeof sign_algorithms[0]) == 1 &&
+         SSL_CTX_set_verify_algorithm_prefs(
+             ctx, verify_algorithms,
+             sizeof verify_algorithms / sizeof verify_algorithms[0]) == 1;
+}
+
+/* What follows the error of a handshake that the policy without
+ * `classical` may have failed ([`refused_classical`]): how to opt in. */
+#define COSMIC_TLS_CLASSICAL_HINT                                             \
+  "the peer may offer no hybrid ML-KEM key exchange or no TLS 1.3, "          \
+  "which a connection takes by default; classical = true allows a "           \
+  "classical key exchange, open to a future quantum computer"
+
+/* Whether `words`, the error of a handshake, names a reason AWS-LC
+ * gives when a peer has no group or version in common with a policy
+ * without `classical`, or refuses such a ClientHello with an alert
+ * less apt than handshake_failure: the hint above then follows it.
+ * A server that ends or resets the connection with no alert leaves no
+ * reason to name, so the caller adds that case itself. */
+static bool refused_classical (const char *words) {
+  /* The reasons as AWS-LC names them, in the words of [`push_error`]. */
+  static const char *const reasons[] = {
+    "no shared group", "unsupported protocol", "wrong curve",
+    "no supported versions enabled", "sslv3 alert handshake failure",
+    "tlsv1 alert protocol version", "tlsv1 alert internal error",
+    "sslv3 alert illegal parameter", "unexpected eof",
+  };
+  for (size_t r = 0; r < sizeof reasons / sizeof reasons[0]; r++) {
+    if (strstr(words, reasons[r]) != NULL) return true;
+  }
+  return false;
+}
 
 /* The most protocols a configuration offers by ALPN, and the most
  * certificate and key pairs it holds. */
@@ -70,7 +184,7 @@ struct config {
    * certificate that verifies. */
   bool required;
   /* Whether it takes a classical key exchange and TLS 1.2
-   * (`cosmic_tls_policy`). */
+   * ([`tls_policy`]). */
   bool classical;
   int count;
   /* The protocols offered by ALPN, in the wire's form: each a length
@@ -349,59 +463,6 @@ static const char *pair_read (lua_State *L, int arg, int index,
   return what;
 }
 
-/* The most bytes an identity's cert, or its key, may take. */
-enum { identity_most = 1 << 20 };
-
-/* Frees what [`pair_parse`] read into `p`. */
-static void pair_free (struct pair *p) {
-  X509_free(p->leaf);
-  sk_X509_pop_free(p->chain, X509_free);
-  EVP_PKEY_free(p->key);
-  memset(p, 0, sizeof *p);
-}
-
-bool cosmic_tls_identity_chain (lua_State *L, const char *cert,
-                                size_t cert_size, const char *key,
-                                size_t key_size) {
-  if (cert_size > identity_most || key_size > identity_most) {
-    lua_pushstring(L, "too large: past 1 MiB");
-    return false;
-  }
-  /* The room the chain written again takes is made first, while nothing
-   * of the library's is held, since making it may raise: each
-   * certificate's PEM is about its PEM as given, and never past twice
-   * it and a header. */
-  size_t room_size = 2 * cert_size + 256;
-  luaL_Buffer b;
-  char *room = luaL_buffinitsize(L, &b, room_size);
-  struct pair p = {0};
-  const char *what = pair_parse(cert, cert_size, key, key_size, &p);
-  BIO *out = what == NULL ? BIO_new(BIO_s_mem()) : NULL;
-  bool written = out != NULL && PEM_write_bio_X509(out, p.leaf) == 1;
-  for (size_t i = 0; written && p.chain != NULL && i < sk_X509_num(p.chain); i++) {
-    written = PEM_write_bio_X509(out, sk_X509_value(p.chain, i)) == 1;
-  }
-  const uint8_t *pem = NULL;
-  size_t pem_size = 0;
-  if (written) {
-    written = BIO_mem_contents(out, &pem, &pem_size) == 1 && pem_size <= room_size;
-  }
-  if (written) memcpy(room, pem, pem_size);
-  pair_free(&p);
-  BIO_free(out);
-  if (!written) {
-    lua_pop(L, 1);
-    char where[64];
-    snprintf(where, sizeof where, "the identity's %s",
-             what != NULL ? what : "certificate chain");
-    push_error(L, where);
-    return false;
-  }
-  cosmic_aws_drain(NULL);
-  luaL_pushresultsize(&b, pem_size);
-  return true;
-}
-
 /* The number of ALPN protocols the table at `arg` lists, at most 8;
  * 0 where it is nil. Raises on more. */
 static int alpn_counted (lua_State *L, int arg) {
@@ -509,7 +570,7 @@ static int config_new (lua_State *L, bool client, int pairs_arg, int count,
     push_error(L, "configuring");
     return 2;
   }
-  if (!cosmic_tls_policy(c->ctx, classical)) {
+  if (!tls_policy(c->ctx, classical)) {
     lua_pushnil(L);
     push_error(L, "configuring");
     return 2;
@@ -613,7 +674,7 @@ static int roots_set (lua_State *L, struct config *c, const char *pem,
  * unverified. Nil and why, where a pair cannot be read or its key is
  * not its certificate's, or `clients` holds no certificate. TLS 1.3
  * and the hybrid ML-KEM groups only, or, where `classical`, TLS 1.2
- * and the classical groups too (`cosmic_tls_policy`). */
+ * and the classical groups too ([`tls_policy`]). */
 static int tls_config (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_Integer count = luaL_len(L, 1);
@@ -677,7 +738,7 @@ static int tls_client (lua_State *L) {
     /* Read once for every client of the same roots: a client is made for
      * each connection of cosmic.http, and reading takes about 23 us a
      * root. */
-    X509_STORE *store = cosmic_trust_chosen_store(roots, roots_size, false);
+    X509_STORE *store = cosmic_trust_chosen_store(roots, roots_size);
     if (store == NULL) {
       lua_pushnil(L);
       lua_pushliteral(L, "tls: the roots: one is no certificate, or there "
@@ -978,7 +1039,7 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect,
     push_error(L, "the session");
     const char *words = lua_tostring(L, -1);
     if (!s->config->classical && !SSL_is_init_finished(s->ssl) &&
-        words != NULL && cosmic_tls_refused_classical(words)) {
+        words != NULL && refused_classical(words)) {
       lua_pushfstring(L, "%s; %s", words, COSMIC_TLS_CLASSICAL_HINT);
       lua_replace(L, -2);
     }

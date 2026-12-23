@@ -152,12 +152,13 @@ this machine, for its own target, with this checkout's own tool (the one
 snapshots the working tree, tracked and untracked files alike, into a
 fresh candidate outside the checkout, removes the build directory the
 last candidate built in, sets the variables a workflow job
-would, and seeds the zig caches from the
+would, and starts the candidates' zig cache from the
 project cache every checkout shares (`COSMIC_ZIG_CACHE`, default
-`~/.cache/cosmic/zig-project`). A full run takes a few minutes. The driver runs from a
+`~/.cache/cosmic/zig-project`). The driver runs from a
 copy of this checkout's `ci/`, fixtures included, taken each time run-local
 starts, so after one full run `ci/run-local fixtures` re-runs edited
-fixtures against the same products. Named phases run in the order given;
+fixtures against the same products. A phase of a plain run that failed can be run
+again by name too: it first removes what its last attempt left. Named phases run in the order given;
 `assemble` needs `local-boundary` after `build` and before it, and a run
 that leaves it out is refused before anything runs. Each phase's log is under
 `$COSMIC_CI_LOCAL/logs/` (default `${TMPDIR:-/tmp}/cosmic-ci-local-<uid>/<key>`,
@@ -170,6 +171,19 @@ off. While it runs, a run keeps `running` in its state, which it removes
 however it ends; a run killed outright (SIGKILL, out of memory, a container
 restarted under it) leaves it, and the next run says why the last did not
 end.
+
+What a run reached stands for the next run of the same checkout, though its candidate
+is a fresh one. The state keeps the candidates' compiles, their zig cache
+(`zig-build/`) and the suites' verdicts (`cache/verdicts/`). So a suite runs
+only the tests that an edit since then reaches, as a pull request's does on
+main's verdicts (`COSMIC_CI_EVENT=local`, [`ci/orchestration.tl`]'s `stands`);
+the unsandboxed fixtures run each time. On a host that
+can sandbox no test (macOS, or a Linux that refuses namespaces) nothing holds
+a test to what it declares, and every test runs on a new candidate. A `build`
+starts the zig cache again after a boot that was cut off or failed (a tree the
+compiler refuses is no such failure), and past 4 GB.
+`COSMIC_CI_EVENT= ci/run-local` runs every test. On four cores a first run took
+55 minutes, and the next, after an edit of `ci/`, 20.
 
 `ci/run-local build self-rebuild` runs only the self-rebuild regression
 ([`fixtures/self_rebuild_test.tl`]: a rename or unlink under a running tool,
@@ -322,7 +336,7 @@ ci.yml, with its leg actions, runs:
   over [`ci/cache_trim.tl`]
 - `checks-seal`: [`ci/checks_seal.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
-- `github-reach`: [`ci/github.tl`]
+- `github-reach`: [`ci/github_reach.tl`]
 - `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
   [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
@@ -460,7 +474,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   on main and on each of the train's commits, all at once, some 5 minutes. A change
   that a test fails with, and passes before, is put off, and the
   others ride the next train together. Where it names none, a first failure's
-  jobs run again, and after a second one, as for a
+  jobs run again. Where that cancelled the first run, and the second fails other
+  tests, those are looked for in the same way, once. After that, and for a
   test that only a checked suite fails, the train is halved instead.
   At most two trains go at once ([`ci/train.tl`]). Where one is halved, the pull requests
   that were not on it ride one train, and a half of its own another, on top of
@@ -693,7 +708,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/failures.tl`]: failures.tl
 [`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
-[`ci/github.tl`]: github.tl
+[`ci/github_reach.tl`]: github_reach.tl
 [`ci/host_id.tl`]: host_id.tl
 [`ci/identity.tl`]: identity.tl
 [`ci/images.tl`]: images.tl

@@ -421,7 +421,7 @@ local function call(method: string, path: string, token: string, body: Json.Valu
 end
 
 --- Whether `path` has a `.` or `..` segment before its query, which
---- curl takes out, so that it would reach another path than it names.
+--- [`cosmic.http`] takes out, so that it would reach another path than it names.
 local function dotted(path: string): boolean
   local before_query = path:match("^[^?#]*") or ""
   for segment in (before_query .. "/"):gmatch("([^/]*)/") do

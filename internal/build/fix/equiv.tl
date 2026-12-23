@@ -19,6 +19,7 @@
 local Ast = require("lang.ast")
 local Dump = require("lang.ast_dump")
 local Lexer = require("lang.lexer")
+local Nodes = require("internal.build.fix.nodes")
 local Parser = require("lang.parser")
 local plural = require("internal.build.plural")
 
@@ -59,9 +60,9 @@ local record Equiv
   --- a difference.
   difference: function(before: Side, after: Side): string?
 
-  --- The tokens of `chunk` that begin a node [`lang.parser`] reads a doc comment for: a comment run just before one is
+  --- The tokens of the tree `listed` holds that begin a node [`lang.parser`] reads a doc comment for: a comment run just before one is
   --- its doc comment.
-  documented: function(chunk: Ast.Chunk): {integer: boolean}
+  documented: function(listed: Nodes.Listed): {integer: boolean}
 end
 
 --- The kinds of node that [`lang.parser`] reads a doc comment for: the comments just before their first token.
@@ -88,15 +89,13 @@ local function doc_start(tokens: Lexer.Tokens, i: integer, comments: {Lexer.Comm
   return from
 end
 
-function Equiv.documented(chunk: Ast.Chunk): {integer: boolean}
+function Equiv.documented(listed: Nodes.Listed): {integer: boolean}
   local documented: mut {integer: boolean} = {}
-  Ast.walk(chunk, function(node: Ast.Node): boolean
-    local base = node
-    if DOCUMENTED[base.kind] == true then
-      documented[base.first] = true
+  for _, node in ipairs(listed.nodes) do
+    if DOCUMENTED[node.kind] == true then
+      documented[node.first] = true
     end
-    return true
-  end)
+  end
   return documented
 end
 
