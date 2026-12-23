@@ -67,6 +67,8 @@
 --- done: its grace ([`Options.grace_ns`], 250 ms by default) and a second or
 --- so for each child that ignores SIGTERM, most of it waiting for its group
 --- to empty; a close in a finalizer holds the thread as long.
+--- [`Child.end_strays`] does not fail in a cancelled task: it goes on, and
+--- returns its count.
 ---
 --- A stream redirected to "stream" is the caller's to read or write
 --- while the child runs, through the handle's `stdout_stream`,
