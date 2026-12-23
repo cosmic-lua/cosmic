@@ -757,12 +757,13 @@ local function test_create_leaves_an_existing_output_out_of_itself(tmp: string)
   assert(not second.out:find("again.zip", 1, true), second.out)
 end
 
---- Only a path that ends in the output's name is resolved, so a create over an output that exists costs no lookups for
---- each file. A file of that name elsewhere is archived.
+--- Only a path that ends in the output's name is resolved, whatever its case. A file of that name elsewhere is
+--- archived.
 local function test_create_resolves_no_path_but_the_output(tmp: string)
   local src = make_tree(tmp)
   assert(in_dir(src, { "create", "out.zip", "tree" }).code == 0)
   assert(Fs.write(src .. "/tree/out.zip", "another"))
+  assert(Fs.write(src .. "/tree/sub/OUT.zip", "a third"))
   local real = Fs.absolute
   local resolved: mut {string} = {}
   fs_fields.absolute = function(path: string): (string) | (nil, Failure)
@@ -778,7 +779,7 @@ local function test_create_resolves_no_path_but_the_output(tmp: string)
   local out = assert(ran).out
   assert(out:find("\ntree/out.zip\n", 1, true) ~= nil and out:find("\nout.zip\n", 1, true) == nil, out)
   local asked = table.concat(resolved, ",")
-  assert(asked:find("./out.zip", 1, true) ~= nil and asked:find(".txt", 1, true) == nil, asked)
+  assert(asked:find("./out.zip", 1, true) ~= nil and asked:find("sub/OUT.zip", 1, true) ~= nil and asked:find(".txt", 1, true) == nil, asked)
 end
 
 local function test_create_refuses_an_output_that_exists(tmp: string)
