@@ -548,7 +548,7 @@ doc/guides/agent.md quotes real `cosmic agent ask --model haiku` runs on
 `tidy`, a folder of five Markdown files kept at eval/guide/testdata/tidy
 (each under `.fixture`, so the tree's link checks pass over the links the
 guide's steps fix). [`eval/guide.tl`] lays `tidy` in a fresh home and runs
-the guide's steps again, about ten Haiku runs; it needs
+the guide's steps again, seven Haiku runs; it needs
 `ANTHROPIC_API_KEY`:
 
 ```sh
@@ -558,9 +558,8 @@ bin/cosmic eval/guide.tl <cosmic-binary> /tmp/guide-run   # a directory that doe
 Each step's answer (`rN.out`) and its stderr (`rN.err`, which holds the
 session numbers the guide quotes) go into the guide by hand, as do
 `policy.out`, the no-key `nokey.err` and the session list,
-`sessions.out`. Its test holds the steps to the
-guide's commands, and the fixture to no `TODO`, which the guide, a public
-doc, may not quote. Record again when the guide's steps change.
+`sessions.out`. Its test holds the steps to the guide's commands, and the
+fixture to no `TODO`, which the guide, a public doc, may not quote. Record again when the guide's steps change.
 
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`eval/guide.tl`]: guide.tl

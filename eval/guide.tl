@@ -7,7 +7,7 @@
 --- commit, and step N writes `<out-dir>/rN.out` and `rN.err`, with a line in `<out-dir>/log` of its exit status and
 --- time. Before the steps it records the guide's `cosmic agent policy` (`policy.out`) and an ask with no key
 --- (`nokey.out`, `nokey.err`), and after them `cosmic agent sessions` (`sessions.out`), the guide's list of the
---- sessions the steps made. It spends about eight Haiku runs and needs `ANTHROPIC_API_KEY`, or the
+--- sessions the steps made. It spends seven Haiku runs and needs `ANTHROPIC_API_KEY`, or the
 --- token file eval/credential.tl reads. It exits 1 where a command failed, but for the ask with no
 --- key and a budgeted step.
 local Child = require("cosmic.child")
@@ -106,6 +106,7 @@ end
 
 -- TODO: show `sessions.out` in doc/guides/agent.md, and drop its note that the list is from an earlier recording, once
 -- the guide is recorded again (a paid run).
+
 --- The commands to record, in order: the policy, an ask with no key, each of [`Guide.steps`] with `--model haiku`, and
 --- last the list of the sessions those steps made.
 function Guide.runs(): {Guide.Run}

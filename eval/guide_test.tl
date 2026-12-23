@@ -51,9 +51,12 @@ local function test_the_session_list_is_recorded_after_the_steps()
   local last = assert(runs[#runs])
   assert(last.name == "sessions" and table.concat(last.words, " ") == "agent sessions", last.name)
   local names: mut {string: boolean} = {}
+  local signed = 0
   for _, one in ipairs(runs) do
     assert(names[one.name] == nil, one.name .. " names two runs: the second's files replace the first's")
     names[one.name] = true
     assert(one.signed == (one.name:match("^r%d+$") ~= nil), one.name)
+    if one.signed then signed = signed + 1 end
   end
+  assert(signed == #Guide.steps, tostring(signed))
 end
