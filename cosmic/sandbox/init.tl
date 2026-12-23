@@ -309,11 +309,10 @@ end
 --- does not, may give no letter the cap leaves out -- the merge meets caps
 --- and grants by name, and a Landlock rule or bind holds the file. For the
 --- same reason a grant that writes may reach no other name of a file a cap
---- holds (a hard link), nor, where a directory a cap holds cannot be read,
---- a file on its file system with a name that is not found, which may lie
---- there, or a directory there that cannot be read either but can be
---- entered. On Linux a grant that gives more than a cap may also reach no
---- other mount that shows what the cap holds. Every file beneath the caps
+--- holds (a hard link). A name that may lie where this process cannot read
+--- counts as one: beneath a cap, for a file the grant reaches, or beneath
+--- the grant, in a directory this process may enter or owns. On Linux a grant that gives more than a cap may also reach no other
+--- mount that shows what the cap holds. Every file beneath the caps
 --- is read by its stat, and, where one has a name outside them or a
 --- directory there cannot be read, every file beneath the grants that
 --- write. A relative path is named under `base`, or this process's working

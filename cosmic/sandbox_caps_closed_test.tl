@@ -123,6 +123,6 @@ local function test_what_a_cap_holds_in_the_place_a_grant_shows_is_no_other_name
   local out = result.stdout or ""
   assert(result.code == 0, tostring(result.code) .. ": " .. out)
   local skip = out:match("skip=([^\n]*)")
-  if skip ~= nil then Test.skip(skip) end
+  if skip ~= nil then Test.skip(skip, "root") end
   assert(out:find("^held\n") ~= nil, out)
 end
