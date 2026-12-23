@@ -10,6 +10,7 @@ local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Sessions = require("cosmic.agent.sessions")
+local Sandbox = require("cosmic.sandbox")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Tools = require("cosmic.agent.tools")
@@ -287,6 +288,17 @@ function agent_fixture.kept(replies: {Json.Value}, messages?: {Json.Value}, mode
     assert(Sessions.add(db, assert(s.id), m, "m"))
   end
   return { session = s, api = a, db = db }
+end
+
+--- Whether `p` lets the agent's tools do each of `letters` at `path`, as
+--- [`Sandbox.permits`] returns: r reads, w writes, c creates.
+function agent_fixture.allows(p: Sandbox.Policy, path: string, letters: string): boolean, string
+  local actions: {string: string} = { r = "read", w = "write", c = "create", x = "run" }
+  for letter in letters:gmatch(".") do
+    local real, why = Sandbox.permits(p, path, assert(actions[letter]))
+    if real == nil then return false, tostring(why) end
+  end
+  return true, ""
 end
 
 return agent_fixture

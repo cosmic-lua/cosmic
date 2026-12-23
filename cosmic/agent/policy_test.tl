@@ -12,17 +12,6 @@ local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
---- Whether `p` lets the agent's tools do each of `letters` at `path`, as
---- [`Sandbox.permits`] returns: r reads, w writes, c creates.
-local function allows(p: Sandbox.Policy, path: string, letters: string): boolean, string
-  local actions: {string: string} = { r = "read", w = "write", c = "create", x = "run" }
-  for letter in letters:gmatch(".") do
-    local real, why = Sandbox.permits(p, path, assert(actions[letter]))
-    if real == nil then return false, tostring(why) end
-  end
-  return true, ""
-end
-
 -- The whole system: a sandbox nested in the worker builds its root of
 -- what the worker holds, and a program's libraries must be there to run,
 -- which a test's own grant of a program (read alone) does not give. This
@@ -30,6 +19,7 @@ end
 -- programs.
 Test.policy{ profiles = { "system" }, env = { "PATH", "TMPDIR" }, grants = { { calls = "nest" } }, requires = { "nest" } }
 
+local allows = agent_fixture.allows
 local slurp = agent_fixture.slurp
 local scratch = agent_fixture.scratch
 local repository = agent_fixture.repository

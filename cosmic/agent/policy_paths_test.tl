@@ -1,6 +1,6 @@
 --- What a policy says of a path, where no command is run: what it grants, holds and refuses in a checkout, a worktree
 --- and beside the agent's own data, and what the session around the tools has. It needs no nested sandbox, so macOS runs
---- it too; cosmic/agent/policy_test.tl runs commands under a policy.
+--- it too, but for the session, which macOS does not hold; cosmic/agent/policy_test.tl runs commands under a policy.
 
 local agent_fixture = require("internal.build.agent_fixture")
 local Failure = require("cosmic.failure")
@@ -10,18 +10,8 @@ local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
+local allows = agent_fixture.allows
 local scratch = agent_fixture.scratch
-
---- Whether `p` lets the agent's tools do each of `letters` at `path`, as
---- [`Sandbox.permits`] returns: r reads, w writes, c creates.
-local function allows(p: Sandbox.Policy, path: string, letters: string): boolean, string
-  local actions: {string: string} = { r = "read", w = "write", c = "create", x = "run" }
-  for letter in letters:gmatch(".") do
-    local real, why = Sandbox.permits(p, path, assert(actions[letter]))
-    if real == nil then return false, tostring(why) end
-  end
-  return true, ""
-end
 
 local function test_a_worktree_reaches_its_repository()
   -- The repository, its .git directory holding the worktrees' gitdirs, as git links them.
