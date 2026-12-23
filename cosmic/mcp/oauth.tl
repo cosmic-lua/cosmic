@@ -141,8 +141,6 @@ end
 
 local TIMEOUT_NS <const> = Clock.seconds(30)
 local WAIT_NS <const> = Clock.minutes(5)
---- The most bytes a metadata document or a token response may hold.
-local MAX_DOC_BYTES <const> = 64 * 1024
 local CALLBACK <const> = "/callback"
 
 local clip <const> = Oauth.clip
@@ -182,28 +180,15 @@ local function secure(text: string, what: string, local_ok: boolean): (Url.Parts
   return parts
 end
 
---- What a GET of a metadata document found: the document, or none there (a 4xx: many servers respond 401 or
---- 403 for a path they do not serve, and the next URL is to be tried).
-local record Fetched
-  doc?: {string: Json.Value}
-end
-
---- The JSON object at `url`, none where it is not found (404), or why there is neither.
-local function fetch(url: string, timeout_ns: integer, what: string): (Fetched) | (nil, Failure)
-  local got, why = Http.request("GET", url, { timeout_ns = timeout_ns, follow = false, max_bytes = MAX_DOC_BYTES,
-    headers = { Accept = "application/json" } })
-  if got == nil then return nil, Failure.new("mcp: oauth: " .. what .. ": " .. tostring(why)) end
-  if got.status >= 400 and got.status < 500 then return { doc = nil } end
-  if got.status ~= 200 then
+--- The metadata document at `url`. Its `object` is nil where there is none: a 4xx, as many servers respond 401 or 403 for a
+--- path they do not serve, and the next URL is to be tried.
+local function fetch(url: string, timeout_ns: integer, what: string): (Oauth.Document) | (nil, Failure)
+  local got, why = Oauth.document(url, { timeout_ns = timeout_ns })
+  if got == nil then return nil, Failure.within(why, "mcp: oauth: " .. what) end
+  if got.object == nil and got.status // 100 ~= 4 then
     return nil, Failure.new("mcp: oauth: " .. what .. ": HTTP " .. tostring(got.status) .. " from " .. url)
   end
-  local decoded, bad = Json.decode(got.body)
-  if decoded == nil then
-    return nil, Failure.new("mcp: oauth: " .. what .. ": " .. tostring(bad))
-  end
-  local doc = Json.object_of(decoded)
-  if doc == nil then return nil, Failure.new("mcp: oauth: " .. what .. " is not a JSON object") end
-  return { doc = doc }
+  return got
 end
 
 --- The strings of `v`, a JSON array; nil where it is none or holds another value.
@@ -258,7 +243,7 @@ local function resource_of(url: string, named: string?, timeout_ns: integer, loc
   for _, each in ipairs(tries) do
     local fetched, fwhy = fetch(each, timeout_ns, "protected resource metadata")
     if fetched == nil then return nil, fwhy end
-    local doc = fetched.doc
+    local doc = fetched.object
     if doc ~= nil then
       local resource = doc["resource"]
       if not (resource is string and holds(resource, url, each == at_root)) then
@@ -304,7 +289,7 @@ local function issuer_of(issuer: string, timeout_ns: integer, local_ok: boolean)
   for _, each in ipairs(tries) do
     local fetched, fwhy = fetch(each, timeout_ns, "authorization server metadata")
     if fetched == nil then return nil, fwhy end
-    local doc = fetched.doc
+    local doc = fetched.object
     if doc ~= nil then
       if doc["issuer"] ~= issuer then
         return nil, Failure.new("mcp: oauth: the metadata at " .. each .. " is for the issuer " ..
@@ -516,8 +501,7 @@ end
 --- Posts the form `pairs_` to the token endpoint of `server`, as the client `client_id`.
 local function token_request(server: Issuer, pairs_: {Url.Pair}, client_id: string, timeout_ns: integer):
     (Http.Reply) | (nil, Failure)
-  local got, why = Oauth.post(server.token_endpoint, pairs_, { client_id = client_id, timeout_ns = timeout_ns,
-    max_bytes = MAX_DOC_BYTES })
+  local got, why = Oauth.post(server.token_endpoint, pairs_, { client_id = client_id, timeout_ns = timeout_ns })
   if got == nil then return nil, Failure.within(why, "mcp") end
   return got
 end
