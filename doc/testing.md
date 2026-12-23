@@ -1012,7 +1012,8 @@ check at the entry of a function for each typed parameter
 `)` that ends the parameters, so no line moves and a tail call stays one.
 It hands the hook the values and the kinds the declared types admit. A
 value of another kind is a row of kind `parameter` at the line of the
-caller.
+caller. So is a table that is no instance of the class a parameter
+declares, where the module declares the class above the function.
 
 A parameter declared under `cosmic/` or `internal/cosmic/` raises there,
 "parameter violated at <caller>: ...". So the first violation fails the
@@ -1037,7 +1038,8 @@ those not checked are:
 
 A check compares the kind of the value, and that an integer of an enum is
 one of its members. So it does not see a wrong element of an array, a
-string that its enum does not have, or a table of another class.
+string that its enum does not have, or a table of another class, but for a
+parameter of a class its own module declares above it.
 
 The compile is keyed apart from an unchecked one
 ([`importer.checked_tool`]). cosmic's callers are typed Teal, so a module
