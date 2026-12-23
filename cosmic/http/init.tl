@@ -530,17 +530,20 @@ local record Http
     --- The HTTP version: "1.1", the default; or "2",
     --- through [`cosmic.http.h2`]: TLS that must choose
     --- `h2` by ALPN for https, and HTTP/2 from the first byte (h2c, prior
-    --- knowledge) for http. Version 2 opens one connection per request
-    --- and closes it at the body's end or at `close`: an [`Http.open`]
-    --- response not read to its end holds its run's tasks until it is
-    --- closed. It goes through the proxy that the environment names, by
-    --- CONNECT or SOCKS5, for http too.
-    --- Over `dial` and `via` too, each request opens a connection of its
-    --- own. It raises with `script`, which holds the bytes of HTTP/1.1,
-    --- and refuses a Host header (the URL names the host).
-    --- [`Http.open`] with it runs in a task of
-    --- [`Poll.run`]; [`Http.get`], [`Http.request`] and [`Http.download`]
-    --- start a run where they are called outside one.
+    --- knowledge) for http. Requests of one run with the same origin and
+    --- options share a connection, each on a stream of its own, and one
+    --- with none on it is kept for a later request, as version 1.1 keeps
+    --- its. A request with a body joins no connection in use, and one
+    --- with a streamed body goes on a new connection. A connection on
+    --- which a response failed, timed out or was closed before its end
+    --- serves no later request. An [`Http.open`] response not read to its
+    --- end holds its run's tasks until it is closed.
+    --- It goes through the proxy that the environment names, by CONNECT
+    --- or SOCKS5, for http too. It raises with `script`, which holds the
+    --- bytes of HTTP/1.1, and refuses a Host header (the URL names the
+    --- host). [`Http.open`] with it runs in a task of [`Poll.run`];
+    --- [`Http.get`], [`Http.request`] and [`Http.download`] start a run
+    --- where they are called outside one.
     version?: Version
   end
 
