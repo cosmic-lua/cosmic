@@ -153,7 +153,8 @@ local function test_zero_short_and_prepared_waits_have_separate_budgets(tmp: str
   local reset, reset_reason = statement:reset()
   assert(not reset and reset_reason ~= "")
   db:busy_timeout(Clock.seconds(5))
-  -- The holder still has to wake and close its handle, so the step meets the lock.
+  -- The holder still has to wake and close its handle, so the step nearly always meets the lock. Where it does
+  -- not, the test passes without a wait.
   assert(assert(held.stdin_stream):close())
   assert(statement:step() == "done")
   statement:finalize()

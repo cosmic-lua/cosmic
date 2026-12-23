@@ -37,7 +37,8 @@ local function test_a_locked_attached_database_is_waited_for(tmp: string)
   assert(Store.attach(path, { unchecked_bytecode = true }))
   local attached = Array.at(Store.databases(), 1)
   local child = holder(path)
-  -- The holder still has to wake and to sync its commit, so the read meets the lock.
+  -- The holder still has to wake and to commit, so the read nearly always meets the lock. Where it does not,
+  -- the test passes without a wait.
   assert(assert(child.stdin_stream):close())
   local row = assert(attached:one("SELECT count(*) FROM t"))
   assert(row:integer(1) == 1, "read the holder's commit")

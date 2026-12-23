@@ -36,7 +36,8 @@ local busy_ns <const> = 10000 * MS
 --- fails for a lock another connection holds, by SQLite's code and not
 --- its words, until `wait_ns` have passed since the first try, on the
 --- monotonic clock. True and "", or false and why: a failure of another
---- code, one a caught signal made, or the lock's once the time is up.
+--- code, one a caught signal made, the clock's, or the lock's once the
+--- time is up.
 function shared_sqlite.while_locked(attempt: function(): (true) | (nil, Failure), wait_ns: integer): boolean, string
   local started, clock_trouble = sys.clock_gettime(sys.CLOCK_MONOTONIC)
   if started == nil then return false, clock_trouble end
