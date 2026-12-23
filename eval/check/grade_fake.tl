@@ -32,7 +32,7 @@ local GIVEN <const> = Shape.record_of("Given"):strict()
 local function main(argv: {string}): integer
   local given, trouble = Shape.decode_into(Fake.given() or "{}", GIVEN.spec)
   if given == nil then
-    local _, _ = Fs.put(2, "grade fake: " .. trouble .. "\n")
+    local _, _ = Fs.put(2, "grade fake: " .. tostring(trouble) .. "\n")
     return 2
   end
   if argv[1] == "check" and given.fix_refuses_journal == true then

@@ -72,6 +72,10 @@ local record Fetch
     --- As [`Http.Options.identity`]: the client certificate an https
     --- server that asks for one sees.
     identity?: Tls.Pair
+    --- As [`Http.Options.public_only`].
+    public_only?: boolean
+    --- As [`Http.Options.private_hosts`].
+    private_hosts?: {string}
     --- Escapes a URL as [`Http.open`] escapes one: a redirect's
     --- Location goes through it.
     escape: function(url: string): string?, string
@@ -105,6 +109,7 @@ local TAKEN <const>: {string: boolean} = {
   ["digests"] = true, ["fail_status"] = true, ["follow"] = true, ["headers"] = true, ["identity"] = true,
   ["low_speed_bytes"] = true, ["low_speed_ns"] = true, ["max_bytes"] = true, ["max_redirects"] = true, ["method"] = true, ["pin"] = true,
   ["redirect_protocols"] = true, ["roots"] = true, ["timeout_ns"] = true, ["version"] = true,
+  ["private_hosts"] = true, ["public_only"] = true,
 }
 
 --- Why a version 2 request does not take `given`, an [`Http.Options`]:
@@ -336,6 +341,8 @@ local record Use
   socket?: string
   --- The proxy's key, "" for none.
   proxy: string
+  --- Whether its address was held to be a public one.
+  public: boolean
   origin: string
   roots: string
   ca: string
@@ -373,6 +380,26 @@ local function roots_of(opts: Fetch.Options): string
   return flat(opts.roots)
 end
 
+--- `host` as one text for each way to write it: lower case, with no dot
+--- at its end, an address in its shortest form without brackets.
+local function plain(host: string): string
+  local bytes = Ip.address(host:match("^%[(.*)%]$") or host)
+  if bytes ~= nil then return Ip.text(bytes) end
+  return (host:lower():gsub("%.$", ""))
+end
+
+--- Whether `hop` may go to a public address alone: under
+--- `opts.public_only`, but to a host `opts.private_hosts` names. A script
+--- connects to nothing.
+local function public_alone(hop: Hop, opts: Fetch.Options): boolean
+  if opts.public_only ~= true or opts.script ~= nil then return false end
+  local host = plain(hop.parts.host)
+  for _, named in ipairs(opts.private_hosts or {}) do
+    if plain(named) == host then return false end
+  end
+  return true
+end
+
 --- The use of the connections of `hop`, through `proxy`. Whom it trusts
 --- is of the origin's TLS and of the proxy's; a pin and an identity are
 --- the origin's alone.
@@ -381,13 +408,14 @@ local function use_of(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?): Use
   local dial, via = opts.dial, opts.via
   local socket = via and via.path
   local through = if proxy ~= nil then proxy.key else "" end
+  local public = public_alone(hop, opts)
   local secure = hop.parts.scheme == "https"
   if not secure and (proxy == nil or proxy.scheme ~= "https") then
-    return { dial = dial, socket = socket, proxy = through, origin = origin, roots = "", ca = "", pin = "", classical = false, identity = nil }
+    return { dial = dial, socket = socket, proxy = through, public = public, origin = origin, roots = "", ca = "", pin = "", classical = false, identity = nil }
   end
   local shown_pair = if secure and hop.first then opts.identity else nil end
   return {
-    dial = dial, socket = socket, proxy = through, origin = origin, roots = roots_of(opts), ca = opts.ca or "",
+    dial = dial, socket = socket, proxy = through, public = public, origin = origin, roots = roots_of(opts), ca = opts.ca or "",
     pin = if secure and hop.first then flat(opts.pin) else "" end, classical = opts.classical == true,
     -- A copy, which the caller's writes to its table do not reach.
     identity = if shown_pair ~= nil then { cert = shown_pair.cert, key = shown_pair.key } else nil end,
@@ -402,7 +430,7 @@ local function same_use(a: Use, b: Use): boolean
   elseif x.cert ~= y.cert or x.key ~= y.key then
     return false
   end
-  return a.dial == b.dial and a.socket == b.socket and a.proxy == b.proxy and a.origin == b.origin and a.roots == b.roots and a.ca == b.ca and a.pin == b.pin and
+  return a.dial == b.dial and a.socket == b.socket and a.proxy == b.proxy and a.public == b.public and a.origin == b.origin and a.roots == b.roots and a.ca == b.ca and a.pin == b.pin and
     a.classical == b.classical
 end
 
@@ -534,16 +562,23 @@ local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
       host:find(":", 1, true) == nil and Ip.address(host) == nil then
     return nil, ("http: the URL's host %q is no name, and no address in full, as 127.0.0.1"):format(host)
   end
-  return Proxy.of(hop.parts.scheme, hop.parts.host)
+  local proxy, unread = Proxy.of(hop.parts.scheme, hop.parts.host)
+  if proxy == nil then return nil, unread end
+  if public_alone(hop, opts) then
+    return nil, ("http: opts.public_only cannot hold %s to a public address through the proxy that %s names, " ..
+      "which makes the connection itself: name the host in no_proxy to go to it directly"):format(host, proxy.variable)
+  end
+  return proxy, ""
 end
 
 --- A connection of the network's to `host`, the addresses of its name
---- raced, over TLS as `client` where there is one.
-local function networked(host: string, port: integer, client: Tls.Client?, deadline: integer?): (Net.Conn) | (nil, Failure)
+--- raced, over TLS as `client` where there is one, and the public ones
+--- alone where `public`.
+local function networked(host: string, port: integer, client: Tls.Client?, deadline: integer?, public: boolean): (Net.Conn) | (nil, Failure)
   if port == 0 then return nil, Failure.new(host .. " port 0: there is no such port") end
   -- A name of this machine's leads nowhere else, whatever DNS says.
   local addresses = if Url.loopback(host, true) and Ip.address(host) == nil then { "127.0.0.1", "::1" } else nil end
-  return Net.dial(host, port, { connect_ns = Clock.left(deadline), addresses = addresses, tls = client })
+  return Net.dial(host, port, { connect_ns = Clock.left(deadline), addresses = addresses, tls = client, public_only = public })
 end
 
 --- Secures `conn` as `client`, of the server `name`, by `deadline`.
@@ -570,7 +605,7 @@ local function proxied(call: Dialing, proxy: Proxy.Chosen, host: string, port: i
     end
     client = made
   end
-  local conn, why = networked(proxy.host, proxy.port, client, deadline)
+  local conn, why = networked(proxy.host, proxy.port, client, deadline, false)
   if conn == nil then
     call.why = Failure.within(why, where)
     return
@@ -625,7 +660,7 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
   else
     -- Its failure names the host and the port.
     where = "http: cannot connect"
-    call.conn, call.why = networked(host, port, client, deadline)
+    call.conn, call.why = networked(host, port, client, deadline, public_alone(hop, opts))
   end
   local conn = call.conn
   if conn == nil then

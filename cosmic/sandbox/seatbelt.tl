@@ -75,7 +75,8 @@ local record Seatbelt
   record Profile
     --- SBPL containing generated parameter names and no path values.
     text: string
-    --- Opaque path values, passed separately to the Seatbelt API.
+    --- Path values, and patterns of many, passed separately to the
+    --- Seatbelt API.
     parameters: {string:string}
     --- rlimit names and values to apply before exec or restriction.
     rlimits: {string:integer}
@@ -184,9 +185,48 @@ local function allow(text: mut {string}, fattr: boolean, letters: string, at: st
   end
 end
 
+--- How many files must share their letters before [`patterns`] names them
+--- together: below it a rule each costs a few milliseconds in all.
+local PATTERN_LEAST <const> = 32
+
+--- How many bytes of paths one pattern of [`patterns`] stops growing at:
+--- the system's compiler takes longer than in proportion to its length.
+local PATTERN_BYTES <const> = 4096
+
+--- `files`, absolute paths, as anchored regular expressions that match them
+--- and nothing else, each of many files: the system compiles a profile in
+--- time that grows with the square of its filters (on a macos-15 runner,
+--- 2026-12-23, 40 s for 4000 literals of a parameter each, 0.3 s for the
+--- same files in patterns of 100). Every path must be [`plain`].
+local function patterns(files: {string}): {string}
+  local out: mut {string} = {}
+  local names: mut {string} = {}
+  local bytes = 0
+  local function close()
+    if #names > 0 then out[#out + 1] = "^(" .. table.concat(names, "|") .. ")$" end
+    names, bytes = {}, 0
+  end
+  for _, path in ipairs(files) do
+    local name = path:gsub("[.+]", "\\%0")
+    if bytes + #name > PATTERN_BYTES then close() end
+    names[#names + 1] = name
+    bytes = bytes + #name + 1
+  end
+  close()
+  return out
+end
+
+--- Whether `path` holds only bytes a regular expression takes as they are,
+--- and "." and "+", which [`patterns`] escapes. Any other path keeps a
+--- literal rule, so thousands of those still start slowly.
+local function plain(path: string): boolean
+  return path:find("[^A-Za-z0-9/_.+@~ -]") == nil
+end
+
 --- Produces a default-deny profile without reading the host. `options`
 --- carries canonical host paths and directory kinds obtained by the
---- enforcement caller. A file uses `literal`, a directory `subpath`.
+--- enforcement caller. A file uses `literal`, a directory `subpath`, and
+--- files past a few of the same letters one anchored `regex` for many.
 --- Every path value is a parameter, including profile and socket paths;
 --- none is interpolated into SBPL. The "system" profile is macOS's even
 --- when compiling on another host. A start of this program names
@@ -343,8 +383,44 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     end
     runs = core_held.path
   end
-  for i, grant in ipairs(rules.paths(merged)) do
-    local name = "PATH_" .. tostring(i)
+  -- The files a pattern may name, by letters. A `u` names a socket, few in
+  -- any policy, and the relay's rules tell its core apart by its path.
+  local alike: mut {string:mut {string}} = {}
+  local letters_met: mut {string} = {}
+  for _, grant in ipairs(rules.paths(merged)) do
+    if serves == nil and directories[grant.path] == false and not grant.letters:find("u", 1, true) and plain(grant.path) then
+      local held: mut {string} = alike[grant.letters] or {}
+      if #held == 0 then
+        alike[grant.letters] = held
+        letters_met[#letters_met + 1] = grant.letters
+      end
+      held[#held + 1] = grant.path
+    end
+  end
+  -- The files held by a pattern, and how many more there are than patterns.
+  local matched: mut {string:boolean} = {}
+  local folded, pattern_count = 0, 0
+  for _, letters in ipairs(letters_met) do
+    local files = alike[letters]
+    if files ~= nil and #files >= PATTERN_LEAST then
+      for _, path in ipairs(files) do
+        matched[path] = true
+      end
+      local made = patterns(files)
+      for _, pattern in ipairs(made) do
+        pattern_count = pattern_count + 1
+        local name = "FILES_" .. tostring(pattern_count)
+        parameters[name] = pattern
+        allow(text, fattr, letters, '(regex (param "' .. name .. '"))')
+      end
+      folded = folded + #files - #made
+    end
+  end
+  local named = 0
+  for _, grant in ipairs(rules.paths(merged)) do
+    if matched[grant.path] == true then continue end
+    named = named + 1
+    local name = "PATH_" .. tostring(named)
     parameters[name] = grant.path
     allow(text, fattr, grant.letters, '(' .. (if directories[grant.path] == true then "subpath" else "literal" end) ..
         ' (param "' .. name .. '"))', serves ~= nil and grant.path ~= runs)
@@ -430,8 +506,9 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     table.insert(text, '(allow network-inbound (local tcp "localhost:' .. tostring(serves) .. '"))')
   end
   -- Child.start passes `tmp` as one more parameter once it makes the
-  -- directory, so it counts against the same limit.
-  local count = if tmp ~= nil then 1 else 0 end
+  -- directory, so it counts against the same limit, as each file of a
+  -- pattern does.
+  local count = folded + (if tmp ~= nil then 1 else 0 end)
   for _, _ in pairs(parameters) do
     count = count + 1
   end
