@@ -591,6 +591,14 @@ local function test_status_of_a_gitlink(tmp: string)
   for _, c in ipairs(bare_head.unstaged) do
     assert(c.path ~= "sub", "a .git of a HEAD alone listed " .. c.kind)
   end
+  assert(Fs.remove_tree(root .. "/sub"))
+  put(root, "sub", "a file\n")
+  local replaced = assert(assert(Git.open(root, true)):status())
+  assert(replaced.unstaged[1]!.kind == "typechange" and #replaced.untracked == 0)
+  assert(Fs.remove(root .. "/sub"))
+  assert(Fs.symlink("elsewhere", root .. "/sub"))
+  replaced = assert(assert(Git.open(root, true)):status())
+  assert(replaced.unstaged[1]!.kind == "typechange" and #replaced.untracked == 0)
 end
 
 --- `diff` writes what `git diff HEAD` writes of the same changes (made here, and held as a literal): a modified, a new,
@@ -1613,6 +1621,22 @@ local function test_what_replaces_a_directory_or_a_file(tmp: string)
   assert(Fs.mkdirs(other .. "/f"))
   assert(second:add({ "f" }))
   assert(told(other) == "", told(other))
+  -- A repository in a file's place is a submodule once it has a commit, as git has it.
+  assert(Fs.remove_tree(other .. "/f"))
+  put(other, "f", "x\n")
+  assert(second:add({ "f" }))
+  assert(second:commit({ message = "f", author = WHO, committer = WHO }))
+  assert(Fs.remove(other .. "/f"))
+  empty(other .. "/f", "main")
+  assert(told(other) == "deleted f, untracked f/", told(other))
+  put(other, "f/in", "x\n")
+  local inner = assert(Git.open(other .. "/f"))
+  assert(inner:add({ "in" }))
+  local oid = assert(inner:commit({ message = "in", author = WHO, committer = WHO }))
+  assert(told(other) == "typechange f", told(other))
+  assert(assert(second:diff()):find("+Subproject commit " .. oid .. "\n", 1, true) ~= nil)
+  local refused, refused_why = second:add({ "f" })
+  assert(refused == nil and tostring(refused_why):find("not a file", 1, true) ~= nil, tostring(refused_why))
 end
 
 --- A path `git add -N` named is a file to add, which `diff` shows and a commit leaves out; it is told as deleted where

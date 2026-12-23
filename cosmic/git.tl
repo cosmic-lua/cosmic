@@ -354,8 +354,9 @@ local record Git
     --- Stages files as `git add` does: each path, from the top of the
     --- worktree, is a file or a symbolic link to record, or a path no
     --- longer there to record as deleted: so each path `status` lists may be
-    --- given, a file's where a directory or a link to one now stands too. Any other directory is refused, and so is a
-    --- file larger than 256 MiB, or one that an attributes file past 1 MiB
+    --- given, a file's where a directory or a link to one now stands too,
+    --- but for a nested repository. Any other directory is refused, and so is
+    --- a file larger than 256 MiB, or one that an attributes file past 1 MiB
     --- may say something of. A failure changes nothing in the index.
     add: function(Repo, paths: {string}, opts?: AddOptions): (true) | (nil, Failure)
     --- Writes the index as a tree and returns its oid.
@@ -3742,7 +3743,8 @@ local class Repository is Git.Repo
 
   --- How a submodule's directory differs from the commit its gitlink
   --- entry names: "modified" where the submodule's HEAD is another
-  --- commit, "deleted" where the directory is gone, false where it is
+  --- commit, "deleted" where the directory is gone, "typechange" where a
+  --- file or a link is in its place, false where it is
   --- the same, or an empty directory or not yet cloned (git, too, says
   --- nothing of a submodule it has not set up). What is changed inside
   --- the submodule is not looked at.
@@ -3753,7 +3755,8 @@ local class Repository is Git.Repo
       if errno == sys.ENOENT or errno == sys.ENOTDIR then return "deleted" end
       return nil, Failure.system(errno, full)
     end
-    if st.kind ~= "dir" or not holds_repository(full) then return false end
+    if st.kind ~= "dir" then return "typechange" end
+    if not holds_repository(full) then return false end
     local head = submodule_head(full)
     if head == nil then return false end
     if head ~= Codec.hex(e.oid) then return "modified" end
@@ -3900,10 +3903,13 @@ local class Repository is Git.Repo
       return nil, Failure.system(errno, full)
     end
     local is_link = e.mode == 0xA000
-    if st.kind == "dir" then return "deleted" end
+    -- git takes a repository with a commit for a submodule in the file's place, and any other directory for one
+    -- whose files are paths of their own.
+    local submodule = st.kind == "dir" and holds_repository(full) and submodule_head(full) ~= nil
+    if st.kind == "dir" and not submodule then return "deleted" end
     -- `git add -N` records that a file is to be added, not what it holds.
     if e.xflags & XFLAG_INTENT_TO_ADD ~= 0 then return "added" end
-    if (st.kind == "link") ~= is_link then return "typechange" end
+    if submodule or (st.kind == "link") ~= is_link then return "typechange" end
     if not is_link and config_bool(self.config, "core.filemode", true) and
         (st.mode & 0x40 ~= 0) ~= (e.mode == 0x81ED) then
       return "modified"
@@ -4150,6 +4156,10 @@ local class Repository is Git.Repo
       return if fold then path:lower() else path end
     end
     for _, e in ipairs(index.entries) do
+                -- In a tracked file's place it is that file's change of type.
+                if tracked[key(path)] ~= nil and submodule_head(full .. "/" .. name) ~= nil then
+                  continue
+                end
       local epath = key(e.path)
       tracked[epath] = true
       if e.mode == 0xE000 then gitlinks[epath] = true end
