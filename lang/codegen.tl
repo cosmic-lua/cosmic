@@ -2126,17 +2126,6 @@ stat = function(s: Ast.Stat): Output
   return new(1)
 end
 
---- `name`, or where a variable of the chunk begins with it, a longer name than any that does.
-local function unused_name(scoped: Scopes.Scoped, name: string): string
-  local longest = -1
-  for _, var in ipairs(scoped.list) do
-    if var.name:sub(1, #name) == name then
-      longest = math.max(longest, #var.name - #name)
-    end
-  end
-  return name .. ("_"):rep(longest + 1)
-end
-
 function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
                           classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                           kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
