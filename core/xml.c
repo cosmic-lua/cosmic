@@ -680,9 +680,11 @@ static size_t read_tokens (lua_State *L, struct parser *p) {
     wuffs_base__status status = wuffs_xml__scanner__next(scanner, slice(p->text.data, p->checked));
     size_t end = (size_t)wuffs_xml__scanner__at(scanner);
     if (status.repr == wuffs_xml__error__more) {
-      /* A reference that has not ended is character data too. */
-      if (depth(p) > 0 && begin < p->checked && *at(&p->text, begin) == '&') {
-        measure_run(L, p, begin, p->checked - begin);
+      /* A reference that has not ended is character data too, and has no
+       * place outside the root element. */
+      if (begin < p->checked && *at(&p->text, begin) == '&') {
+        if (depth(p) > 0) measure_run(L, p, begin, p->checked - begin);
+        else refuse_outside(L, p, begin, 1);
       }
       return begin;
     }

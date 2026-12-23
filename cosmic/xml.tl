@@ -19,8 +19,8 @@
 --- needs. A run of character data is one `text` event however the
 --- chunks split it: it is held back, whole, until markup follows it or
 --- the input ends, and a run longer than `max_text` bytes is refused.
---- Only runs of text have a limit: a tag, a comment and an instruction
---- are held whole, however long.
+--- Only runs of text have a limit: a tag, a comment, an instruction and a
+--- document type are held whole, however long.
 --- CDATA sections, character references and the five entities of XML
 --- itself (`&lt;`, `&gt;`, `&amp;`, `&quot;` and `&apos;`) are read into
 --- the text they stand for, and the text is UTF-8, whatever encoding the

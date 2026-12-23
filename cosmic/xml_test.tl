@@ -434,6 +434,17 @@ local function test_an_open_section_or_reference_is_held_to_max_text()
   end
 end
 
+--- A reference outside the root element is refused where it begins, and not when it ends.
+local function test_an_open_reference_outside_the_root_is_refused()
+  for text, want in pairs({ ["&"] = "not well-formed (invalid token) at line 1, column 1",
+      ["<a/>&"] = "junk after document element at line 1, column 5" }) do
+    local p <close> = assert(Xml.parser())
+    local events, why = p:feed(text)
+    assert(events == nil and why:match("^xml: ") ~= nil, text)
+    assert(refused(text) == "xml: " .. want, refused(text))
+  end
+end
+
 --- Fed a byte at a time past a long attribute, an eager parser's `feed`
 --- returns each element in the chunk that completes it; a deferring
 --- parser may hold it back.
