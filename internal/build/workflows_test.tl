@@ -1782,7 +1782,8 @@ local type Value = string | boolean
 --- What `${{ <text> }}` gives on a run of `event` to `ref`, for a leg
 --- of `leg`'s values, in as much of GitHub's expression syntax as a
 --- leg's switches use: string literals, `matrix.<key>`,
---- `github.event_name`, `github.ref` and any other name `named` holds, `==`, `!=`, `!`, `&&`, `||` and parentheses. As GitHub's docs ("Operators") say, '' and false are
+--- `github.event_name`, `github.ref`, `cancelled()` (false) and any other name `named` holds,
+--- `==`, `!=`, `!`, `&&`, `||` and parentheses. As GitHub's docs ("Operators") say, '' and false are
 --- falsy, and `a && b` and `a || b` give an operand, not a boolean.
 --- It compares two strings ignoring case, as GitHub does, so a
 --- literal cased otherwise than the value it names compares as it would
@@ -1798,7 +1799,7 @@ local function evaluate(text: string, leg: {string: string}, event: string, ref:
     if space ~= nil then
       at = at + #space
     else
-      local token = inner:match("^'[^']*'", at) or inner:match("^[%a_][%w_.-]*", at) or
+      local token = inner:match("^'[^']*'", at) or inner:match("^cancelled%(%)", at) or inner:match("^[%a_][%w_.-]*", at) or
         inner:match("^[=!]=", at) or inner:match("^&&", at) or inner:match("^||", at) or
         inner:match("^[!()]", at)
       assert(token ~= nil, "an expression this test cannot read: " .. inner:sub(at))
@@ -1823,6 +1824,8 @@ local function evaluate(text: string, leg: {string: string}, event: string, ref:
       return token:sub(2, -2)
     elseif token:sub(1, 7) == "matrix." then
       return leg[token:sub(8)] or ""
+    elseif token == "cancelled()" then
+      return false
     elseif token == "github.event_name" then
       return event
     elseif token == "github.ref" then
@@ -2235,8 +2238,8 @@ local function test_a_gating_download_is_tried_twice()
   assert(retries > 0, "no retried download found: the test reads nothing")
 end
 
---- A pull request runs linux-x86_64's suite and `check`; a train a job for each part of a Linux leg it runs; a push to main a pull request's jobs and
---- the two other Linux legs' suites; the daily scheduled run and a manual run of main all four. A leg has the same values whatever the
+--- A pull request runs linux-x86_64's suite, `check` and `product`; a train a job for each part of a Linux leg it runs; a push to main `check` and
+--- every Linux leg's suite; the daily scheduled run and a manual run of main all four. A leg has the same values whatever the
 --- run, every entry sets the same values, and alpine-x86_64,
 --- linux-x86_64's runner and target in the alpine image, is the only leg in
 --- that image.
@@ -2245,7 +2248,7 @@ local function test_each_kind_of_run_has_its_legs()
   assert(spelled is string and spelled:match(PLATFORM_CHOICE) == Jobs.platform("pr"),
     "ci.yml spells a pull request's jobs otherwise than ci/jobs.tl")
   local pr, train, push, full = platform_legs("pr"), platform_legs("train"), platform_legs("push"), platform_legs("full")
-  assert(names_of(pr) == "check linux-x86_64", "a pull request's legs: " .. names_of(pr))
+  assert(names_of(pr) == "check linux-x86_64 product", "a pull request's legs: " .. names_of(pr))
   assert(names_of(train) == "alpine-x86_64 check linux-aarch64 linux-x86_64 product", "a train's legs: " .. names_of(train))
   -- The product's boot of its own tree (the self-driven fixture's) proves the next pin: the daily run and a manual run
   -- run it, a pull request and a train do not.
@@ -2335,6 +2338,11 @@ end
 local FORMAT_RUNS <const> = "matrix.leg == 'linux-x86_64' && " .. CHECK_PART .. " && " ..
   "github.event.schedule != '41 3 * * 1-6'"
 
+--- Where the paths a commit changed, and the base they are read from, are found: a whole leg, `check`, and a pull request's
+--- `product`, which picks the checked core's tests by them.
+local PATHS_PART <const> = "(matrix.part == 'all' || matrix.part == 'check' || github.event_name == 'pull_request' && matrix.part == 'product')"
+local BASE_RUNS <const> = "matrix.leg == 'linux-x86_64' && " .. PATHS_PART .. " && github.event.schedule != '41 3 * * 1-6'"
+
 --- A train runs, before a change lands, the native suite of each Linux leg, the checks and the root tests, and
 --- linux-x86_64's assemble and regressions, each part a job. The portable suite, the attestation and the product run in
 --- whole legs alone.
@@ -2349,9 +2357,8 @@ local function test_a_train_runs_each_part_in_a_job()
       "upload the attested product" }) do
     assert(step_named(steps, name)["if"] == WHOLE_LEG, name .. " runs other than in a whole leg")
   end
-  assert(step_named(steps, "run runtime, launcher, rebuild, and identity regressions")["if"] == PRODUCT_PART ..
-      " || (github.event_name == 'pull_request' && (steps.changed.outputs.product == 'run' || steps.changed.outcome == 'failure'))",
-    "the regressions run other than in a whole leg, `product` or a pull request that changed what they run on")
+  assert(step_named(steps, "run runtime, launcher, rebuild, and identity regressions")["if"] == PRODUCT_PART,
+    "the regressions run other than in a whole leg or `product`")
   for _, name in ipairs({ "name the built tool for the root tests", "run the root caller's tests as root" }) do
     assert(step_named(steps, name)["if"] == "matrix.leg == 'linux-x86_64' && " .. CHECK_PART,
       name .. " runs other than in a whole leg or `check`")
@@ -2362,8 +2369,9 @@ local function test_a_train_runs_each_part_in_a_job()
   -- Each job runs its part's phases, as GitHub would choose them.
   local named <const>: {string: Value} = {
     ["runner.os"] = "Linux", ["github.event.schedule"] = "",
-    -- Which runs the product's parts in a pull request's `check` alone.
-    ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.product"] = "run", ["steps.changed.outcome"] = "success",
+    -- Which runs the changed tests in a pull request alone.
+    ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.paths"] = "changed-paths",
+    ["steps.boot.outcome"] = "success", ["steps.assemble.outcome"] = "success",
   }
   local want <const>: {string: string} = {
     suite = "boot local-suite local-boundary darwin-suite sandbox",
@@ -2403,7 +2411,7 @@ local function test_cis_tests_run_in_the_suites_alone()
   local jobs = ci_workflow().jobs
   local steps = job_of(jobs, "platform").steps
   local base = step_named(steps, "find the base the markers are held to")
-  assert(base["if"] == FORMAT_RUNS, "the markers' base is found on other runs than the format check's: " .. tostring(base["if"]))
+  assert(base["if"] == BASE_RUNS, "the markers' base is found on other runs than those that read it: " .. tostring(base["if"]))
   assert(step_named(steps, "name the base the ceilings are held to")["if"] ==
       "matrix.leg == 'linux-x86_64' && steps.ceilings-base.outputs.sha != ''",
     "a leg but linux-x86_64 holds the ceilings to a base")
@@ -2606,8 +2614,7 @@ local function test_check_leaves_the_legs_saves_to_the_suite()
         condition:find("steps.assemble.outcome !=", 1, true) == nil, name .. " saves a boot alone: " .. condition)
   end
   for name, leg in pairs(platform_legs("push")) do
-    local assembles = evaluate("${{ " .. assert(step_with_id(steps, "assemble")["if"]) .. " }}", leg, "push", "refs/heads/main",
-      { ["steps.changed.outputs.product"] = "", ["steps.changed.outcome"] = "skipped" })
+    local assembles = evaluate("${{ " .. assert(step_with_id(steps, "assemble")["if"]) .. " }}", leg, "push", "refs/heads/main")
     assert((assembles ~= false and assembles ~= "") == (name ~= "check"), name .. " assembles otherwise on main's push")
   end
 end
@@ -2896,8 +2903,8 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   end
 end
 
---- A pull request runs, in two jobs at once, linux-x86_64's native suite and the format check and root tests, as the
---- train does, so a failure there shows before the change joins one. The format check covers the paths the
+--- A pull request runs, in three jobs at once, linux-x86_64's native suite, the format check and root tests, and
+--- assemble and the regressions, as the train does, so a failure there shows before the change joins one. The format check covers the paths the
 --- pull request changed since its merge base with main (`cosmic check --changed`, every check spanning files over the
 --- whole tree), the markers held to that base. The suite stands on main's verdicts. No saved cache, and no other job.
 local function test_a_pull_request_runs_the_suites_and_the_light_check()
@@ -2906,12 +2913,14 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   local steps = job_of(ci.jobs, "platform").steps
   local want <const>: {string: string} = {
     ["linux-x86_64"] = "boot local-suite local-boundary darwin-suite sandbox",
-    check = "boot format",
+    check = "boot format changed-types changed-unsandboxed",
+    product = "boot assemble fixtures changed-core",
   }
   for name, leg in pairs(platform_legs("pr")) do
     local named <const>: {string: Value} = {
       ["runner.os"] = if leg["image"] == "" then "macOS" else "Linux" end, ["github.event.schedule"] = "",
-      ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.product"] = "", ["steps.changed.outcome"] = "success",
+      ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.paths"] = "changed-paths",
+      ["steps.boot.outcome"] = "success", ["steps.assemble.outcome"] = "success",
     }
     local ran: mut {string} = {}
     for _, step in ipairs(steps) do
@@ -2926,25 +2935,19 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
     end
     assert(table.concat(ran, " ") == want[name], name .. " runs " .. table.concat(ran, " ") .. " on a pull request")
   end
-  -- Where the paths changed are ones the product's parts run on, `check`, whose step names them, runs those too, and
-  -- asks GitHub for something through the driver.
-  for _, name in ipairs({ "build local portable and checked artifacts", "reach GitHub through the pinned driver",
-      "run runtime, launcher, rebuild, and identity regressions" }) do
-    local condition = "${{ " .. assert(step_named(steps, name)["if"]) .. " }}"
-    for _, product in ipairs({ "run", "" }) do
-      local runs = evaluate(condition, platform_legs("pr")["check"]!, "pull_request", "refs/pull/1/merge",
-        { ["steps.changed.outputs.product"] = product, ["steps.changed.outcome"] = "success" })
-      assert(runs == (product == "run"), name .. " on a pull request that says product=" .. product)
-    end
-  end
+  assert(step_named(steps, "reach GitHub through the pinned driver")["if"] ==
+      "github.event_name == 'pull_request' && matrix.part == 'product'", "GitHub is not reached through the driver once")
   local changed = step_named(steps, "name the paths the commit changed")
-  assert(changed["if"] == "matrix.leg == 'linux-x86_64' && " .. CHECK_PART .. " && (github.event_name == 'pull_request' || " ..
+  assert(changed["if"] == "matrix.leg == 'linux-x86_64' && " .. PATHS_PART .. " && (github.event_name == 'pull_request' || " ..
       ON_TRAIN .. ") && steps.ceilings-base.outputs.sha != ''" and map_of(changed.env)["BASE"] == "${{ steps.ceilings-base.outputs.sha }}" and
       (changed.run or ""):find("cosmic-ci changed-paths", 1, true) ~= nil, "the paths changed are named otherwise")
-  assert(map_of(step_named(steps, "check the tree's format").env)["COSMIC_CI_FORMAT_CHANGED"] ==
-      "${{ steps.changed.outputs.paths }}", "the check is not given the paths changed")
+  for _, name in ipairs({ "check the tree's format", "run the changed tests with type checks",
+      "run the changed tests unsandboxed", "run the checked core's tests the change reaches" }) do
+    assert(map_of(step_named(steps, name).env)["COSMIC_CI_FORMAT_CHANGED"] == "${{ steps.changed.outputs.paths }}",
+      name .. " is not given the paths changed")
+  end
   local base = step_named(steps, "find the base the markers are held to")
-  assert(base["if"] == FORMAT_RUNS,
+  assert(base["if"] == BASE_RUNS,
     "the markers are held to no base on a pull request")
   -- The step fails the job where it finds no base, as the check would minutes later: a failure it tolerated would only
   -- be met there. A pull request for main reads its base from the checkout, so the step is told the branch.
