@@ -107,8 +107,6 @@ local commands: {string:Command} = {
     usage = "NUMBER... | NAME", handler = Train.by_hand_command },
   fuzz = { about = "fuzz every property on the checked core, for fuzz.yml",
     usage = "", handler = Fuzz.fuzz },
-  ["fuzz-cancelled"] = { about = "say how far a cancelled fuzz run got",
-    usage = "", handler = Fuzz.cancelled },
   ["image-build"] = { about = "build one of ci/images/ for one architecture",
     usage = "", handler = Images.build_command },
   ["image-publish"] = { about = "join one image's architectures under one tag",

@@ -331,7 +331,7 @@ The other workflows, by job, run:
 - train.yml `train`: `train`, [`ci/train.tl`]
 - find.yml `choose` and `at`: `find-jobs`, [`ci/find.tl`], and `platform`
 - tests.yml `tests`: `platform`
-- fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
+- fuzz.yml `fuzz`: `fuzz`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
 - zig-mirrors.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
