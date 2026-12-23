@@ -16,7 +16,6 @@ local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local ShapeKey = require("internal.build.shape_key")
 local Node = require("internal.build.syntax_node")
-local Rewrite = require("lang.rewrite")
 local SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxDerivation = require("internal.build.syntax_derivation")
@@ -140,31 +139,6 @@ local function restore_collector(previous: string)
   end
 end
 
---- The text of `source`, which `read` parsed with errors, with the fix of each error written in ([`Derivation.Broken`]'s
---- `repaired`): nil unless every error is a `global` in a program and the text with `local` for each parses.
---
--- TODO: repair the other errors of the parser whose fix is one spelling for another of the same statement (`T | nil` for
--- `T?`, a table's `;`, a trailing comma), once each is shown to leave the tree whole and to have a fix that moves no token: the
--- parser says which construct it skipped ([`lang.parser`]'s `Error` nodes), and not which error left none.
-local function repaired_of(source: SourceParse.Source, read: SourceParse.Parsed): string?
-  local text = read.text
-  local splices: mut {Rewrite.Splice} = {}
-  local from = 1
-  for _, p in ipairs(read.syntax) do
-    if p.code ~= "global_in_program" or text:sub(p.offset, p.offset + 5) ~= "global" or p.offset < from then
-      return nil
-    end
-    splices[#splices + 1] = { offset = p.offset, length = 6, text = "local " }
-    from = p.offset + 6
-  end
-  local repaired = Rewrite.splice(text, splices)
-  local again = SourceParse.source(source.module, source.filename, repaired, source.dialect)
-  if #SourceParse.parse(again).syntax > 0 then
-    return nil
-  end
-  return repaired
-end
-
 function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.Fresh}, tally: Derivation.Parses,
                             made: mut {Derivation.Source}, broken?: mut {Derivation.Broken}, refusal?: ParseDerive.Refusal,
                             given?: ParseDerive.Staged): boolean, string
@@ -199,26 +173,18 @@ function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.
       source = SourceParse.source(Declarations.module_of(one.file), one.file, one.source, dialect)
     end
     local read = SourceParse.parse(source)
-    local first = read.syntax[1]
-    if first ~= nil then
-      -- TODO: tell every error of the parser, as the check of a lone file does ([`internal.build.pipeline`]'s `checked_alone`), once the
-      -- readers that take the first line of this message for the whole of it take several (`left_out` in
-      -- internal/build/importer.tl, and the line `cosmic fix` says once for a file its own parse refused): a file with two syntax
-      -- errors takes two runs.
-      local message = told(one.file, first, read.text)
-      local repaired = repaired_of(source, read)
-      if repaired ~= nil then
-        local lines: mut {string} = {}
-        for _, p in ipairs(read.syntax) do
-          lines[#lines + 1] = told(one.file, p, read.text)
-        end
-        message = table.concat(lines, "\n")
+    if #read.syntax > 0 then
+      local lines: mut {string} = {}
+      for _, p in ipairs(read.syntax) do
+        lines[#lines + 1] = told(one.file, p, read.text)
       end
+      local message = table.concat(lines, "\n")
       if broken == nil then
         restore_collector(previous)
         if refusal ~= nil then refusal.refused = true end
         return false, message
       end
+      local repaired = SourceParse.repaired(source, read)
       broken[#broken + 1] = { source_hash = one.source_hash, file = one.file, message = message, repaired = repaired }
     else
       -- A policy the build cannot read is the tree's refusal; a row that cannot be written, the host's failure.
