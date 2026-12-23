@@ -6,6 +6,7 @@ local Fs = require("cosmic.fs")
 local Runs = require("eval.runs")
 local Sandbox = require("cosmic.sandbox")
 local Solve = require("eval.solve")
+local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Tree = require("eval.tree")
 local TreeTasks = require("eval.tree_tasks")
@@ -275,4 +276,21 @@ local function test_a_run_waits_for_those_under_way_to_say_what_they_cost(dir: s
   assert(Tree.main({ "--arm", "a=x", "--out", dir, "--tasks", table.concat(tasks, ","), "--reps", "1", "--jobs", "2",
     "--round-usd", "1.5" }, world) == 0, table.concat(f.said, "\n"))
   assert(#f.asked == 2)
+end
+
+local function test_a_long_prompt_is_counted_at_this_checkouts_price()
+  local db = assert(Sqlite.memory())
+  assert(db:exec([[
+CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT);
+CREATE TABLE requests (session INTEGER, model TEXT, served TEXT, input_tokens INTEGER, output_tokens INTEGER,
+  cache_read INTEGER, cache_write_5m INTEGER, cache_write_1h INTEGER, cost REAL, ms INTEGER, status INTEGER);
+CREATE TABLE outputs (session INTEGER, tool TEXT, input TEXT, text TEXT, shown TEXT);
+INSERT INTO sessions VALUES (1, '/s/work'), (2, '/s/work');
+INSERT INTO requests VALUES (1, 'claude-haiku-5-5', NULL, 9000000, 0, 0, 0, 0, 9.0, 0, 200),
+  (2, 'claude-haiku-5-5', NULL, 200000, 0, 0, 0, 0, 0.02, 0, 200),
+  (2, 'another/model', NULL, 200000, 0, 0, 0, 0, 0.5, 0, 200);
+]]))
+  local spent = assert(Tree.spent_in(db, "/work"))
+  assert(math.abs(spent.cost - 0.6) < 1e-9, tostring(spent.cost))
+  assert(Tree.spent_in(db, "/elsewhere") == nil)
 end

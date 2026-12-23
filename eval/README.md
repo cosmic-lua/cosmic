@@ -602,7 +602,12 @@ session in use does. Two arms on one commit compare the two agents. The report s
 what of its cost its subagents spent. Its "refused" are tool calls that failed, and a run past `--timeout` counts as
 having spent `--run-usd`, as Claude Code says no cost then. `--provider openrouter` sends either agent to OpenRouter.
 
+On GitHub, agent-eval.yml runs such a round for `cosmic agent` with Haiku on two commits of main (`old`, `new`), in 4 jobs of
+two tasks. A run lasts longer than the access token of a job, so [`eval/signer.tl`] stands between the agents and the API, and signs
+each request in with the token of that moment. The log of each job holds its runs.db.
+
 [`eval/claude.tl`]: claude.tl
+[`eval/signer.tl`]: signer.tl
 [`eval/tree`]: tree
 [`eval/tree_tasks.tl`]: tree_tasks.tl
 

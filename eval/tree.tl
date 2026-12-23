@@ -31,6 +31,7 @@ local Agent = require("eval.agent")
 local Child = require("cosmic.child")
 local Claude = require("eval.claude")
 local Clock = require("cosmic.clock")
+local CosmicAgent = require("cosmic.agent")
 local Credential = require("eval.credential")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
@@ -437,6 +438,23 @@ function Tree.solve(world: Tree.World, options: Tree.Options, job: Tree.Job, slo
     wall = asked.seconds or 0 }
 end
 
+--- What the session of a run spent, as [`Agent.spent_in`] says it, but no request counted at less than this checkout's
+--- prices: an arm keeps each cost by its own commit's, which may be old. Nil where there is no session.
+function Tree.spent_in(db: Sqlite.Handle, marker: string): Runs.Spent?
+  local spent = Agent.spent_in(db, marker)
+  if spent == nil then return nil end
+  local cost = 0.0
+  for _, r in ipairs(assert(db:rows("SELECT coalesce(served, model), coalesce(input_tokens, 0), coalesce(output_tokens, 0), " ..
+        "coalesce(cache_read, 0), coalesce(cache_write_5m, 0), coalesce(cache_write_1h, 0), coalesce(cost, 0.0) FROM requests " ..
+        "WHERE session = (SELECT max(id) FROM sessions WHERE instr(cwd, ?1) > 0)", { { text = marker } }))) do
+    local listed = CosmicAgent.cost(r:text(1), { input_tokens = r:integer(2), output_tokens = r:integer(3),
+      cache_read_input_tokens = r:integer(4),
+      cache_creation = { ephemeral_5m_input_tokens = r:integer(5), ephemeral_1h_input_tokens = r:integer(6) } })
+    cost = cost + math.max(r:number(7), listed or 0.0)
+  end
+  return { ...spent, cost = cost }
+end
+
 --- The world as it is.
 function Tree.real(): Tree.World
   local function say(line: string)
@@ -459,7 +477,7 @@ function Tree.real(): Tree.World
   end, spent = function(path: string): Runs.Spent?
     local db, _ = Sqlite.open(path)
     if db == nil then return nil end
-    local spent = Agent.spent_in(db, "/work")
+    local spent = Tree.spent_in(db, "/work")
     local _, _ = db:close()
     return spent
   end }
