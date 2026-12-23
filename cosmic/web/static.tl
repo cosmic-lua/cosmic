@@ -406,6 +406,14 @@ function StaticFiles.url(source: Assets.Source, prefix: string, path: string): (
   return (if prefix == "/" then "" else prefix end) .. "/" .. table.concat(parts, "/")
 end
 
+--- What `url_for` on the mount answers: [`StaticFiles.url`] of `params`'s `path`.
+local function resolve(source: Assets.Source, prefix: string,
+                       params: {string:string}): (string) | (nil, Failure)
+  local path = params["path"]
+  if path == nil then return nil, Failure.new("static: url_for needs a 'path' parameter") end
+  return StaticFiles.url(source, prefix, path)
+end
+
 --- The route for `prefix` serving `opts.source`: [`Web.mount_handler`]
 --- over [`StaticFiles.handler`], named "static", whose `url_for` takes a
 --- `path` parameter and resolves to the fingerprinted URL
@@ -422,12 +430,8 @@ function StaticFiles.mount(prefix: string, opts?: StaticFiles.Options): Types.Ro
     gzip = opts and opts.gzip, zstd = opts and opts.zstd,
   }
   return Route.mount_handler(prefix, StaticFiles.handler(o), { name = "static",
-    reverse = function(full: string, params: {string:string}): string?, string
-      local path = params["path"]
-      if path == nil then return nil, "static: url_for needs a 'path' parameter" end
-      local url, why = StaticFiles.url(source, full, path)
-      if url == nil then return nil, tostring(why) end
-      return url, ""
+    reverse = function(full: string, params: {string:string}): (string) | (nil, Failure)
+      return resolve(source, full, params)
     end })
 end
 
