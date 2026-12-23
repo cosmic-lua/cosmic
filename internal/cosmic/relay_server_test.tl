@@ -972,7 +972,7 @@ local function test_a_second_hello_is_held_to_the_same_name(tmp: string)
     assert(read_all(conn) == "\21\3\3\0\2\2\40")
     assert(server.received == passed, "nothing of the last hello reached the server")
     assert(#lines_with(rig, "refused what follows the first TLS ClientHello: it names evil.test, " ..
-      "and the first named svc.test") == 2, table.concat(rig.log, "\n"))
+        "and the first named svc.test") == 2, table.concat(rig.log, "\n"))
     local _, _ = conn:close()
     finish(rig, server)
   end)
