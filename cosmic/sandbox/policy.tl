@@ -1520,8 +1520,7 @@ end
 -- /sys/fs/aufs), NFS of this host, and a FUSE mount whose source is no
 -- path (fuse-overlayfs, mergerfs, which shortens its branches' names);
 -- nor is the plain name of a file an encrypting mount shows from a
--- capped one, a hard link of one it shows at a cap, a capped file that
--- is a hard link of a loop mount's backing file, a source of a mount
+-- capped one, a capped file that is a hard link of a loop mount's backing file, a source of a mount
 -- hidden by a later one, though an overlay may be made of it (where its
 -- path leads elsewhere now, that is taken for it), or the name in an
 -- overlay's lower directory of a directory renamed in it (`redirect_dir`).
@@ -1759,11 +1758,12 @@ end
 --- Another name of a cap ([`cap_aliases`]); whether a write there is
 --- copied, and so leaves the cap's files as they are; and whether the files
 --- there are those the cap's are made of (an overlay's directory), which
---- have other names of their own.
+--- have other names of their own: those alone, or others too (`exact`).
 local record Alias
   path: string
   copied: boolean
   made_of: boolean
+  exact: boolean
 end
 
 --- A directory that a cap's files are made of and no name shows whole now:
@@ -2031,8 +2031,9 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
         -- A mount made later may show something else by the name.
         local here = place_of(name, shown.by_point)
         local shows_it = here ~= nil and here.dev == each.place.dev and within(here.file, each.place.file)
-        local made_of = each.behind and not each.copied and shows_it and each.exact ~= false
-        out[#out + 1] = { path = name, copied = each.copied, made_of = made_of }
+        local made_of = each.behind and not each.copied and shows_it
+        out[#out + 1] = { path = name, copied = each.copied, made_of = made_of,
+          exact = each.exact ~= false }
         -- A bind of a part of it shows that part alone.
         if made_of and each.source ~= nil and here!.file == each.place.file then
           source_shown[each.source] = true
@@ -2251,7 +2252,7 @@ end
 --- A name made after this looks, by a program no sandbox holds, is not
 --- met; one a sandbox holds cannot link a file its own caps hold.
 local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, reals: {string}, caps: {rules.Cap},
-                                     mounts: {Mount}, made_of: {string}, unseen: {Unseen},
+                                     mounts: {Mount}, made_of: {Alias}, unseen: {Unseen},
                                      named: function(string): string): string?
   local plain: mut {string:boolean} = {}
   for i, grant in ipairs(grants) do
@@ -2370,8 +2371,12 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       end
     end
   end
-  local under_sources = mounts_beneath(made_of, mounts)
-  for _, path in ipairs(made_of) do
+  local source_paths: mut {string} = {}
+  for _, each in ipairs(made_of) do
+    source_paths[#source_paths + 1] = each.path
+  end
+  local under_sources = mounts_beneath(source_paths, mounts)
+  for _, path in ipairs(source_paths) do
     local mount = mount_at(path, by_point)
     if read[path] == nil then
       read[path] = true
@@ -2426,8 +2431,9 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
           end
         end
         hidden = at_source
-        for _, path_there in ipairs(made_of) do
-          local left_out = false
+        for _, each in ipairs(made_of) do
+          local path_there = each.path
+          local left_out = not each.exact
           for _, held_there in ipairs(hidden) do
             if within(path_there, held_there) then left_out = true end
           end
@@ -2512,7 +2518,7 @@ local function shown_source_meets_cap(grants: {rules.Path}, names: {string}, rea
           source = reals[i]
         end
         if source ~= nil then
-          local places: mut {Alias} = { { path = source, copied = false, made_of = false } }
+          local places: mut {Alias} = { { path = source, copied = false, made_of = false, exact = true } }
           local aliases, _ = cap_aliases(source, shown)
           for _, alias in ipairs(aliases) do
             places[#places + 1] = alias
@@ -2605,7 +2611,7 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
       "shows what the cap holds at a name it does not meet cannot be told; mount /proc"
   end
   local shown = shown_by(mounts)
-  local made_of: mut {string} = {}
+  local made_of: mut {Alias} = {}
   local unseen: mut {Unseen} = {}
   for _, cap in ipairs(caps) do
     local at = named(cap.at_most)
@@ -2615,7 +2621,7 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
     end
     for _, other_name in ipairs(aliases) do
       local alias, copied = other_name.path, other_name.copied
-      if other_name.made_of then made_of[#made_of + 1] = alias end
+      if other_name.made_of then made_of[#made_of + 1] = other_name end
       local covered = false
       for _, other in ipairs(caps) do
         if within(alias, named(other.at_most)) and not gives_more({ path = alias, letters = other.letters }, cap, copied) then
