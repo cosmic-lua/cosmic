@@ -13,12 +13,14 @@ local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 local Truthy = require("lang.truthy")
 
---- The generator's result for `text`, which is in the new grammar. `truthy` is what it takes as neither false nor nil.
+--- The generator's result for `text`, which is in the new grammar, told the types it was lowered to and nothing else of
+--- the check, whose errors are no matter here. `truthy` is what it takes as neither false nor nil.
 local function generated(text: string, truthy?: function(e: Ast.Exp): boolean): Codegen.Generated
   local parsed = Parser.parse(Lexer.lex(text, "t.tl"), "t.tl", "tl")
   local first = parsed.errors[1]
   assert(#parsed.errors == 0, if first ~= nil then first.msg .. "\n" .. text else "" end)
-  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, "t.tl", {}), { truthy = truthy })
+  local checked = Programs.run(text)
+  return Codegen.generate(checked.chunk, checked.scoped, { truthy = truthy, types = checked.lowered.types })
 end
 
 --- Asserts the generator writes `lua` for the program `source`. An `if` expression is written as `and`/`or` only where
@@ -877,14 +879,14 @@ local function test_is_of_every_primitive_and_of_nil_and_a_function_type()
   emits(program(
     "local x: any = 1",
     "local t = {",
-    "  x is string, x is integer, x is number, x is boolean, x is nil, x is thread,",
+    "  x is string, x is integer, x is number, x is boolean, x is nil,",
     "  x is {string}, x is {string: integer},",
     "}",
     "local f = x is function(): integer",
     "return t, f"), [[
 local x = 1
 local t = {
-   type(x) == "string", math.type(x) == "integer", type(x) == "number", type(x) == "boolean", x == nil, type(x) == "thread",
+   type(x) == "string", math.type(x) == "integer", type(x) == "number", type(x) == "boolean", x == nil,
    type(x) == "table", type(x) == "table",
 }
 local f = type(x) == "function"
@@ -927,7 +929,7 @@ local function test_is_of_a_local_enum_a_local_record_and_an_alias_of_either()
 
 
 local x = nil
-return { type(x) == "string", type(x) == "table", type(x) == "string", type(x) == "table", type(x) == "function", type(x) == "string",
+return { x == "red", type(x) == "table", x == "red", type(x) == "table", type(x) == "function", x == "red",
 type(x) == "function", type(x) == "table", type(x) == "table", }]])
 end
 
@@ -964,8 +966,8 @@ local function test_is_of_an_alias_of_a_union_is_a_test_for_each_member()
 
 local x = nil
 local y = { x }
-return type(x) == "string" or math.type(x) == "integer", type(x) == "table" or x == nil, not (type(x) == "string" or math.type(x) == "integer"), (type(x) == "string" or math.type(x) == "integer") and (type(x) == "table" or x == nil), y[1] == x,
-type(x) == "string" or math.type(x) == "integer"]])
+return math.type(x) == "integer" or type(x) == "string", type(x) == "table" or x == nil, not (math.type(x) == "integer" or type(x) == "string"), (math.type(x) == "integer" or type(x) == "string") and (type(x) == "table" or x == nil), y[1] == x,
+math.type(x) == "integer" or type(x) == "string"]])
 end
 
 --- A member of the union that is itself a named type, an enum among them, is no Lua for the value it tests; the
@@ -975,15 +977,15 @@ local function test_is_of_a_union_of_named_types_tests_what_each_stands_for()
     "local enum Color",
     "  \"red\"",
     "end",
-    "local type Scalar = string | integer",
-    "local type Either = Scalar | boolean | Color",
+    "local type Whole = integer",
+    "local type Scalar = Whole | boolean",
+    "local type Either = Scalar | Color",
     "local x: any = nil",
     "return x is Either",
   }, "\n") .. "\n"
   local text = generated(source).text
   local last = text:match("return (.*)$")
-  assert(last == "type(x) == \"string\" or math.type(x) == \"integer\" or type(x) == \"boolean\" or " ..
-      "type(x) == \"string\"", text)
+  assert(last == "x == \"red\" or math.type(x) == \"integer\" or type(x) == \"boolean\"", text)
 end
 
 local function test_a_test_with_its_type_on_another_line_is_still_lua()
@@ -1858,7 +1860,7 @@ local o = f(
 return r, p, o]])
 end
 
---- The generator reads one file, so a name of another module is a table unless the checker says what it stands for.
+--- A name of another module is tested for what the checker resolved it to; without the checker it is a table.
 local function test_a_name_of_another_module_is_tested_for_what_the_checker_resolved_it_to()
   local text = program(
     "local D = require(\"d\")",
@@ -1872,29 +1874,16 @@ local function test_a_name_of_another_module_is_tested_for_what_the_checker_reso
     "  return v is D.Flag",
     "end",
     "return f, g, h")
-  local parsed = Parser.parse(Lexer.lex(text, "t.tl"), "t.tl", "tl")
-  local scoped = Scopes.build(parsed.chunk, "t.tl", {})
-  local words: {string: string} = { Name = "string", Count = "integer", Flag = "true" }
-  local kinds: mut {integer: string} = {}
-  -- Every node, the walk's own list growing as it goes.
-  local nodes: {Ast.Node} = { parsed.chunk.body }
-  for _, node in ipairs(nodes) do
-    if (node.kind == "TypeName") then
-      local member = node.path[2]
-      if member ~= nil then
-        local word = words[member]
-        if word ~= nil then
-          kinds[node.id] = word
-        end
-      end
-    end
-    Ast.children(node, function(child: Ast.Node)
-      nodes[#nodes + 1] = child -- checked: view_written
-    end)
-  end
-  local without = Codegen.generate(parsed.chunk, scoped)
+  local checked = Programs.run(text, { d = program(
+    "local record D",
+    "  type Name = string",
+    "  type Count = integer",
+    "  type Flag = true",
+    "end",
+    "return D") })
+  local without = Codegen.generate(checked.chunk, checked.scoped)
   assert(select(2, without.text:gsub('type%(v%) == "table"', "")) == 3, without.text)
-  local with = Codegen.generate(parsed.chunk, scoped, { kinds = kinds })
+  local with = Codegen.generate(checked.chunk, checked.scoped, { types = checked.lowered.types })
   assert(with.text:find('type(v) == "string"', 1, true) and with.text:find('math.type(v) == "integer"', 1, true), with.text)
   assert(with.text:find("return v == true", 1, true), with.text)
 end

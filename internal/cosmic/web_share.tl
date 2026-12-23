@@ -1,6 +1,7 @@
 --- Internal: a client's share of what a [`cosmic.web`] app holds open at
 --- once -- event streams and WebSockets, counted together against the
---- app's `max_streams` and `max_streams_per_client`.
+--- app's `max_streams` and `max_streams_per_client` -- and the key that
+--- [`Web.oidc`] limits a client's logins by.
 
 local Ip = require("internal.cosmic.ip")
 local type Types = require("cosmic.web.types")

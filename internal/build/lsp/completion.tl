@@ -473,9 +473,8 @@ end
 local record Ground
   request: Request
   scope: {string: Scopes.Var}
-  reading: check.Reading
-  --- The tokens of the text the receiver was parsed from, and what to add to a byte of it to find the byte in the text the
-  --- reading is of.
+  --- The tokens of the text the receiver was parsed from, and what to add to a byte of it to find the byte in the text
+  --- that was checked, as written.
   tokens: Lexer.Tokens
   delta: integer
 end
@@ -509,8 +508,8 @@ local function located(ground: Ground, node: Ast.Node): Types.Type?
   local to = Lexer.stop(ground.tokens, node.last) - 1 + ground.delta
   local outcome = ground.request.outcome
   local tokens = outcome.chunk.tokens
-  local start = check.checker_offset(ground.reading, from)
-  local finish = check.checker_offset(ground.reading, to)
+  local start, finish = Driver.read_byte(outcome, from), Driver.read_byte(outcome, to)
+  if start == nil or finish == nil then return nil end
   local low, high = token_near(tokens, start), token_near(tokens, finish)
   if Lexer.offset(tokens, low) ~= start or Lexer.stop(tokens, high) - 1 ~= finish then
     return nil
@@ -1221,7 +1220,9 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
   end
   if reading == nil then return { isIncomplete = false, items = out } end
   local outcome = reading.outcome
-  local token = token_near(outcome.chunk.tokens, check.checker_offset(reading, math.max(place, 1)))
+  local seen = Driver.read_byte(outcome, math.max(place, 1))
+  if seen == nil then return { isIncomplete = false, items = out } end
+  local token = token_near(outcome.chunk.tokens, seen)
   local request: Request = { options = options, uses = uses_of(tokens),
     call = options.snippets and not continues and not declaring(tokens, at),
     data = { uri = document.uri, line = where.line, character = where.character, hash = check.hash(document) },
@@ -1236,7 +1237,7 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
     context.types = node.kind == "TypeName"
     local receiver, small, delta = receiver_at(document, spliced, tokens, at - 1, context.types)
     if receiver ~= nil and small ~= nil then
-      local ground: Ground = { request = request, scope = scope, reading = reading, tokens = small, delta = delta + shift }
+      local ground: Ground = { request = request, scope = scope, tokens = small, delta = delta + shift }
       local typed = typed_node(ground, receiver)
       if typed ~= nil and typed.decl ~= nil then
         if context.types then
