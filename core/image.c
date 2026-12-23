@@ -1,10 +1,12 @@
-/* PNG and JPEG decoded whole into 8-bit RGBA by the vendored Wuffs, for
- * cosmic/image.tl, which says what an image is. */
+/* PNG and JPEG decoded whole into 8-bit RGBA by the vendored Wuffs, and the
+ * rows of a PNG filtered for deflate, for cosmic/image.tl, which says what
+ * an image is. */
 
 #include "image.h"
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "fail.h"
@@ -143,8 +145,101 @@ static int decode (lua_State *L) {
   return 3;
 }
 
+/* What a filter writes for the byte `x`, given `a` to its left, `b` above
+ * and `c` above to the left: the predictor PNG names Paeth. */
+static unsigned char paeth (int a, int b, int c) {
+  int pa = abs(b - c), pb = abs(a - c), pc = abs(a + b - 2 * c);
+  return (unsigned char)(pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
+}
+
+/* What `filter` (0 to 4, PNG's own numbers) writes for `x`. */
+static inline __attribute__((always_inline)) unsigned char filtered (int filter, int x, int a, int b,
+                                                                     int c) {
+  switch (filter) {
+    case 0: return (unsigned char)x;
+    case 1: return (unsigned char)(x - a);
+    case 2: return (unsigned char)(x - b);
+    case 3: return (unsigned char)(x - (a + b) / 2);
+    default: return (unsigned char)(x - paeth(a, b, c));
+  }
+}
+
+/* Writes `row`, `len` bytes of pixels of `step` bytes each, to `out` as
+ * `filter` has it, from the row above it. Returns the sum of the bytes'
+ * sizes as signed numbers, which is small where deflate will do well. It is
+ * inlined for each filter, so that each is a loop of its own, which clang
+ * makes a vector loop. A row is under 2^33 bytes, but its sum is only a
+ * guess at a size, so it may wrap. */
+static inline __attribute__((always_inline)) uint32_t filter_row (
+    int filter, const unsigned char *restrict row, const unsigned char *restrict above, size_t len,
+    size_t step, unsigned char *restrict out) {
+  for (size_t i = 0; i < step; i++) out[i] = filtered(filter, row[i], 0, above[i], 0);
+  for (size_t i = step; i < len; i++) {
+    out[i] = filtered(filter, row[i], row[i - step], above[i], above[i - step]);
+  }
+  uint32_t sum = 0;
+  for (size_t i = 0; i < len; i++) sum += out[i] < 128 ? out[i] : 256u - out[i];
+  return sum;
+}
+
+/* filter(rgba, width, height): the rows of a PNG's data before deflate,
+ * each its filter's number and its bytes, and whether every pixel is
+ * opaque: the rows then hold three bytes a pixel, else four. The filter is
+ * the one whose bytes are smallest, row by row. nil and a Failure where
+ * memory runs out. */
+static int filter (lua_State *L) {
+  size_t len;
+  const unsigned char *rgba = (const unsigned char *)luaL_checklstring(L, 1, &len);
+  lua_Integer width = luaL_checkinteger(L, 2), height = luaL_checkinteger(L, 3);
+  luaL_argcheck(L, width > 0 && width <= INT32_MAX, 2, "the width must be from 1 to 2147483647");
+  luaL_argcheck(L, height > 0 && height <= INT32_MAX, 3, "the height must be from 1 to 2147483647");
+  /* Under 2^62, so neither product overflows. */
+  luaL_argcheck(L, len % 4 == 0 && len / 4 == (uint64_t)width * (uint64_t)height, 1,
+                "the pixels must be width * height * 4 bytes");
+
+  bool opaque = true;
+  for (size_t i = 3; i < len && opaque; i += 4) opaque = rgba[i] == 255;
+  size_t step = opaque ? 3 : 4, row_len = (size_t)width * step;
+  /* The rows before and after packing, then the five candidates. */
+  unsigned char *work = cosmic_calloc(7, row_len);
+  size_t size = (size_t)height * (row_len + 1);
+  unsigned char *rows = work == NULL ? NULL : cosmic_malloc(size + 1);
+  if (rows == NULL) {
+    cosmic_free(work);
+    return cosmic_failure(L, "image: out of memory");
+  }
+  unsigned char *above = work, *row = work + row_len, *tried = row + row_len;
+  for (size_t y = 0; y < (size_t)height; y++) {
+    const unsigned char *from = rgba + y * (size_t)width * 4;
+    for (size_t x = 0; x < (size_t)width; x++) memcpy(row + x * step, from + x * 4, step);
+    uint32_t sums[5] = {
+      filter_row(0, row, above, row_len, step, tried),
+      filter_row(1, row, above, row_len, step, tried + row_len),
+      filter_row(2, row, above, row_len, step, tried + 2 * row_len),
+      filter_row(3, row, above, row_len, step, tried + 3 * row_len),
+      filter_row(4, row, above, row_len, step, tried + 4 * row_len),
+    };
+    int best = 0;
+    for (int f = 1; f < 5; f++) {
+      if (sums[f] < sums[best]) best = f;
+    }
+    unsigned char *to = rows + y * (row_len + 1);
+    to[0] = (unsigned char)best;
+    memcpy(to + 1, tried + (size_t)best * row_len, row_len);
+    unsigned char *spare = above;
+    above = row;
+    row = spare;
+  }
+  rows[size] = '\0';
+  cosmic_free(work);
+  push_block(L, rows, size);
+  lua_pushboolean(L, opaque);
+  return 2;
+}
+
 static const luaL_Reg module[] = {
   {"decode", decode},
+  {"filter", filter},
   {NULL, NULL},
 };
 
