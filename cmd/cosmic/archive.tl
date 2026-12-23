@@ -206,9 +206,10 @@ end
 --- A name written as [`bare.escape`] does with `named`: a backslash, tab,
 --- newline or return as \\, \t, \n or \r and any other control byte as
 --- \xHH, so a name never breaks a line or a column (`cosmic sql` escapes a
---- cell the same way).
+--- cell the same way). A byte that is no UTF-8 and a character that hides or
+--- reorders text are \xHH too: the archive's maker chose the name.
 local function escaped(text: string): string
-  return bare.escape(text, { named = true })
+  return bare.escape(text, { named = true, strict_utf8 = true })
 end
 
 ------------------------------------------------------------------

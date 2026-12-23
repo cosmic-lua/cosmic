@@ -153,8 +153,9 @@ local function test_a_redirect_loop_fails()
 end
 
 local function test_head_prints_the_status_and_headers()
-  local ran = run({ "head", url }, { reply("200 OK", "X-One: 1\r\nA-Two: b\r\n", "body") })
+  local ran = run({ "head", url }, { reply("200 OK", "X-One: 1\r\nA-Two: b\r\nX-Turned: \u{202E}\u{E9}\r\n", "body") })
   assert(ran.code == 0, ran.err)
+  assert(ran.out:find("x-turned: \\xE2\\x80\\xAE\u{E9}\n", 1, true), ran.out)
   assert(ran.out:find("^HTTP 200\n"), ran.out)
   assert(ran.out:find("x-one: 1\n", 1, true) and ran.out:find("a-two: b\n", 1, true), ran.out)
   local a_two, x_one = ran.out:find("a-two", 1, true), ran.out:find("x-one", 1, true)
