@@ -295,6 +295,14 @@ test_child.register("overlay", function(args: {string}): integer
   end
   if not step(more .. "/blank", more .. "/proj", nil, 4096) then return 0 end
   through("covered", more .. "/kept/up/cap", more .. "/over")
+  -- A bind made twice, with the mount beneath it: the first is hidden, and hides nothing of the second.
+  if not step("tmpfs", more .. "/tree/sub", "tmpfs", 0) then return 0 end
+  assert(Fs.mkdirs(more .. "/tree/sub/cap"))
+  for _ = 1, 2 do
+    if not step(more .. "/tree", more .. "/copy", nil, 4096 | 16384) then return 0 end
+  end
+  through("twice", more .. "/copy/sub/cap", more .. "/tree")
+  through("back", more .. "/tree/sub/cap", more .. "/copy")
   return 0
 end)
 
@@ -315,7 +323,7 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
       more .. "/again", capped .. "/plus/plus", more .. "/upper-one", more .. "/upper-two", more .. "/work-one",
       more .. "/work-two", more .. "/pair/one", more .. "/pair/two", more .. "/links/side", more .. "/aside",
       more .. "/masked", more .. "/nest/cap", more .. "/proj/up/cap", more .. "/proj/work", more .. "/kept", more .. "/over",
-      more .. "/blank/up" }) do
+      more .. "/blank/up", more .. "/tree/sub", more .. "/copy" }) do
     assert(Fs.mkdirs(dir))
   end
   for n = 1, 12 do
@@ -338,7 +346,7 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
     got[name] = why
   end
   for _, name in ipairs({ "overlay", "plus", "escaped", "linked", "colon", "comma", "bound", "moved", "top", "again",
-      "written", "shown", "deeper", "beneath", "run", "nested", "covered" }) do
+      "written", "shown", "deeper", "beneath", "run", "nested", "covered", "twice", "back" }) do
     assert((got[name] or ""):find("which a mount makes another name of cap", 1, true) ~= nil, name .. ": " .. said)
   end
   assert(got["sibling"] == "" and got["hidden"] == "" and got["under"] == "" and got["beside"] == "", said)

@@ -1473,16 +1473,17 @@ local record Mount
   written: {string}
 end
 
--- TODO: a source named relative to the directory it was mounted from, or
--- renamed or removed since, is no path here, and what it shows is not told
--- (a container's root overlay names its layers in the runtime's namespace,
--- so failing closed on one would refuse every grant); nor are the sources
--- of aufs (branches in /sys/fs/aufs), NFS of this host, and a FUSE mount
--- whose source is no path (fuse-overlayfs, mergerfs, which shortens its
--- branches' names); nor is a hard link of a loop mount's backing file,
--- the plain name of a file an encrypting mount shows from a capped one, or
--- a source of a mount hidden by a later one at the same point, though an
--- overlay there may be made of it.
+-- TODO: a source named relative to the directory it was mounted from,
+-- or renamed, removed or hidden by a mount since, is no path here, and
+-- what it shows is not told (a container's root overlay names its
+-- layers in the runtime's namespace, so failing closed on one would
+-- refuse every grant); nor are the sources of aufs (branches in
+-- /sys/fs/aufs), NFS of this host, and a FUSE mount whose source is no
+-- path (fuse-overlayfs, mergerfs, which shortens its branches' names);
+-- nor is a hard link of a loop mount's backing file, the plain name of
+-- a file an encrypting mount shows from a capped one, or a source of a
+-- mount hidden by a later one at the same point, though an overlay
+-- there may be made of it.
 -- Waits on a way to ask the kernel which directory a mount shows
 -- (overlayfs and FUSE show theirs only by name).
 
@@ -1614,15 +1615,16 @@ end
 -- that needs caps where /sys is not mounted.
 
 --- This process's mounts, but for those another hides, which show nothing:
---- one mounted at or above a mount's point that is not among the mounts it
---- lies on (its parent, its parent's, and so on) hides it, whatever order
---- mountinfo lists them in. Nil where /proc cannot tell.
+--- one is hidden by a mount made on it at its own point, and by one made
+--- at a directory above its point on the mount it lies on; and so is each
+--- that lies on a hidden one, but for the mount that hides it. A mount
+--- that is hidden itself hides nothing else. Nil where /proc cannot tell.
 local function mounts_of(): {Mount}?
   local text, _ = Fs.read("/proc/self/mountinfo")
   if text == nil then return nil end
   local all: mut {Mount} = {}
   local by_id: mut {string:Mount} = {}
-  local at_point: mut {string:mut {Mount}} = {}
+  local on: mut {string:mut {Mount}} = {}
   for line in text:gmatch("[^\n]+") do
     local id, parent, dev, root, point, flags = line:match("^(%S+) (%S+) (%S+) (%S+) (%S+) (%S+)")
     local kind, source, options = line:match(" %- (%S+) (%S*) (%S*)$")
@@ -1635,29 +1637,34 @@ local function mounts_of(): {Mount}?
         kind = kind or "", readonly = readonly, sources = sources, written = written }
       all[#all + 1] = mount
       by_id[id] = mount
-      local here: mut {Mount} = at_point[mount.point] or {}
-      here[#here + 1] = mount
-      at_point[mount.point] = here
+      local siblings: mut {Mount} = on[parent] or {}
+      siblings[#siblings + 1] = mount
+      on[parent] = siblings
+    end
+  end
+  -- Whether another mount on the one `mount` lies on covers its point.
+  local covered: mut {string:boolean} = {}
+  for _, siblings in pairs(on) do
+    for _, mount in ipairs(siblings) do
+      for _, other in ipairs(siblings) do
+        if other.id ~= mount.id and other.point ~= mount.point and within(mount.point, other.point) then
+          covered[mount.id] = true
+        end
+      end
     end
   end
   local out: mut {Mount} = {}
   for _, mount in ipairs(all) do
-    local beneath: mut {string:boolean} = {}
-    local up = by_id[mount.parent]
-    while up ~= nil and beneath[up.id] == nil and up.id ~= mount.id do
-      beneath[up.id] = true
-      up = by_id[up.parent]
-    end
-    -- The mounts at its point and at each directory above it.
     local hidden = false
-    local place = mount.point
-    while true do
-      for _, other in ipairs(at_point[place] or {}) do
-        if other.id ~= mount.id and beneath[other.id] == nil then hidden = true end
-      end
-      if place == "/" then break end
-      place = place:match("^(.*)/[^/]*$")!
-      if place == "" then place = "/" end
+    for _, other in ipairs(on[mount.id] or {}) do
+      if other.id ~= mount.id and other.point == mount.point then hidden = true end
+    end
+    local seen: mut {string:boolean} = {}
+    local at: Mount? = mount
+    while at ~= nil and seen[at.id] == nil do
+      seen[at.id] = true
+      if covered[at.id] == true then hidden = true end
+      at = by_id[at.parent]
     end
     if not hidden then out[#out + 1] = mount end
   end
@@ -1855,16 +1862,12 @@ local function cap_aliases(at: string, shown: Shown): {Alias}
     end
     return through
   end
-  -- The names of `place`, but for those a mount beneath hides.
   local function names(place: Place): {string}
     local out: mut {string} = {}
     for _, mount in ipairs(shown.by_dev[place.dev] or {}) do
       if within(place.file, mount.root) then
         local name = joined(mount.point, tail_of(place.file, mount.root))
-        local there = place_of(name, shown.by_point)
-        if there ~= nil and there.dev == place.dev and there.file == place.file then
-          out[#out + 1] = name
-        end
+        out[#out + 1] = name
       elseif within(mount.root, place.file) then
         out[#out + 1] = mount.point
       end
@@ -1883,8 +1886,8 @@ local function cap_aliases(at: string, shown: Shown): {Alias}
     add({ place = { dev = source.dev, file = file }, through = passed(from, source.dev), behind = from.behind,
       copied = from.copied or (from.behind and not source.written), crossed = from.crossed or by_name })
   end
-  -- What a cap holds, it holds in the mounts beneath it as well, but for a device, such as /dev/null over a file kept
-  -- from reading.
+  -- What a cap holds, it holds in the mounts beneath it as well, but for what hides a file or directory of it: a
+  -- device, such as /dev/null, and the empty ones systemd keeps for that.
   local own = place_of(at, shown.by_point)
   if own ~= nil then
     add({ place = own, through = {}, behind = false, copied = false, crossed = false })
@@ -1892,8 +1895,9 @@ local function cap_aliases(at: string, shown: Shown): {Alias}
   for point, here in pairs(shown.by_point) do
     if point ~= at and within(point, at) then
       local st, _ = sys.lstat(point)
-      if st == nil or (st.kind ~= "char" and st.kind ~= "block") then
-        local mount = here[#here]!
+      local mount = here[#here]!
+      local empty = mount.root:find("/systemd/inaccessible/", 1, true) ~= nil
+      if not empty and (st == nil or (st.kind ~= "char" and st.kind ~= "block")) then
         add({ place = { dev = mount.dev, file = mount.root }, through = {}, behind = false, copied = false,
           crossed = false })
       end
