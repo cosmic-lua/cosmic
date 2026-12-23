@@ -475,6 +475,24 @@ local function test_link_names_a_file_twice(tmp: string)
   assert(assert(sys.lstat(tmp .. "/ln2")).kind == "link")
 end
 
+--- futimens sets the file a descriptor is open on, whatever its name has
+--- become, and leaves the time it is not given.
+local function test_futimens_sets_the_file_the_descriptor_holds(tmp: string)
+  local path = tmp .. "/f"
+  local fd = assert(sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x180))
+  assert(sys.rename(path, tmp .. "/moved"))
+  assert(sys.futimens(fd, 1000, 7, nil, nil))
+  assert(sys.futimens(fd, nil, nil, 2000))
+  local st = assert(sys.stat(tmp .. "/moved"))
+  assert(st.atime == 1000 and st.atime_ns == 7, tostring(st.atime) .. "." .. tostring(st.atime_ns))
+  assert(st.mtime == 2000 and st.mtime_ns == 0, tostring(st.mtime) .. "." .. tostring(st.mtime_ns))
+  raises(sys.futimens, fd, nil, nil, nil, nil)
+  raises(sys.futimens, fd, nil, nil, 2000, 1000000000)
+  assert(sys.close(fd))
+  local set, _, errno = sys.futimens(fd, nil, nil, 2000)
+  assert(not set and errno == sys.EBADF, tostring(errno))
+end
+
 --- lchown acts on a link itself, to what its owner is, or leaves either at
 --- -1; an id past a 32-bit one's range raises.
 local function test_lchown_changes_the_link_not_its_target(tmp: string)
@@ -581,6 +599,66 @@ local function test_readdir_refuses_a_missing_path_and_a_file(tmp: string)
     local got, got_why, got_errno = sys.readdir(tmp .. "/a")
     failed_with(sys.ENOTDIR, got, got_why, got_errno)
   end
+end
+
+--- The directories of a directory, and its files of more than one name, whatever they are; no link, and no file of one
+--- name.
+local function test_linked_names_lists_directories_and_files_of_more_names(tmp: string)
+  local d = linked_directory(tmp, false)
+  assert(sys.link(d .. "/fifo", d .. "/.fifo-too"))
+  assert(sys.link(d .. "/file", tmp .. "/file-too"))
+  local found = assert(sys.linked_names(d))
+  assert(table.concat(found.dirs, " ") == "sub" and found.untold == 0, table.concat(found.dirs, " "))
+  local names: mut {string} = {}
+  for _, file in ipairs(found.files) do
+    names[#names + 1] = file.name
+    local st = assert(sys.lstat(d .. "/" .. file.name))
+    assert(file.dev == st.dev and file.ino == st.ino and file.nlink == 2, file.name)
+  end
+  table.sort(names)
+  assert(table.concat(names, " ") == ".fifo-too fifo file", table.concat(names, " "))
+end
+
+--- A name the table holds true is left out, whatever it is.
+local function test_linked_names_does_not_ask_a_name_to_skip(tmp: string)
+  local d = linked_directory(tmp, false)
+  assert(sys.link(d .. "/fifo", tmp .. "/fifo-too"))
+  assert(sys.link(d .. "/file", tmp .. "/file-too"))
+  local found = assert(sys.linked_names(d, { fifo = true, sub = true, none = true, file = false }))
+  assert(#found.dirs == 0 and #found.files == 1 and found.files[1]!.name == "file", tostring(#found.files))
+end
+
+--- Nor is one in a directory that may not be searched, where asking it would fail.
+local function test_linked_names_leaves_a_name_to_skip_that_cannot_be_asked(tmp: string)
+  if sys.geteuid() == 0 then Test.skip("root searches every directory") end
+  assert(sys.mkdir(tmp .. "/shut"))
+  local _, _ = sys.close(create(tmp .. "/shut/a"))
+  assert(sys.chmod(tmp .. "/shut", 256))
+  local skipped, why = sys.linked_names(tmp .. "/shut", { a = true })
+  assert(sys.chmod(tmp .. "/shut", 448))
+  assert(skipped ~= nil, why)
+  assert(skipped.untold == 0, "the skipped name was asked: " .. tostring(skipped.untold))
+end
+
+local function test_linked_names_refuses_a_missing_path_and_a_file(tmp: string)
+  local got, got_why, got_errno = sys.linked_names(tmp .. "/missing")
+  failed_with(sys.ENOENT, got, got_why, got_errno)
+  local _, _ = sys.close(create(tmp .. "/a"))
+  got, got_why, got_errno = sys.linked_names(tmp .. "/a")
+  failed_with(sys.ENOTDIR, got, got_why, got_errno)
+end
+
+--- A directory that may be read but not searched tells its directories alone, and that it could not tell more.
+local function test_linked_names_tells_of_a_directory_it_cannot_search(tmp: string)
+  if sys.geteuid() == 0 then Test.skip("root searches every directory") end
+  assert(sys.mkdir(tmp .. "/d"))
+  assert(sys.mkdir(tmp .. "/d/sub"))
+  local _, _ = sys.close(create(tmp .. "/d/a"))
+  assert(sys.chmod(tmp .. "/d", 256))
+  local found, why = sys.linked_names(tmp .. "/d")
+  assert(sys.chmod(tmp .. "/d", 448))
+  assert(found ~= nil, why)
+  assert(found.untold == sys.EACCES and #found.files == 0 and found.dirs[1] == "sub", tostring(found.untold))
 end
 
 local function test_chdir_and_getcwd(tmp: string)

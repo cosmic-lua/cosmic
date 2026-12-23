@@ -143,6 +143,7 @@ local dispatch_sites = require("internal.build.dispatch_sites")
 local importer = require("internal.build.importer")
 local Refusals = require("internal.build.refusals")
 local exit_status = require("internal.build.exit_status")
+local TerminalText = require("internal.build.terminal_text")
 local type Module = importer.Module
 local GrammarMode = require("internal.build.grammar_mode")
 local plural = require("internal.build.plural")
@@ -1701,7 +1702,9 @@ local function say_failures(rec: Recording, failures: {string})
   for _, failure in ipairs(failures) do
     local id = rec.failed[failure]
     snapshots[#snapshots + 1] = {
-      message = failure,
+      -- A compile's refusal quotes the source it refused, and a test's failure may quote any text. What a test printed
+      -- is shown as it printed it.
+      message = TerminalText.lines(failure),
       rerun = if id ~= nil then rec.reruns[id] else nil end,
       printed = if id ~= nil then rec.outputs[id] else nil end,
     }
@@ -1921,7 +1924,7 @@ local function hold_checkout(ctx: Run): integer?
   local _, lock_trouble = rebuild_lock.hold(root, "test", "test")
   if lock_trouble ~= "" then
     log:complain("test: " .. lock_trouble)
-    return 1
+    return 5
   end
   local began = Clock.monotonic_ns()
   ctx.started = began
@@ -1933,20 +1936,20 @@ local function hold_checkout(ctx: Run): integer?
   local standing, standing_trouble = tree.standing(root)
   if standing == nil then
     log:complain("test: " .. standing_trouble)
-    return 1
+    return 5
   end
   ctx.own_tree = standing.own
   local handle, open_trouble = work.open(root, nil, "test")
   if handle == nil then
     log:complain("test: " .. open_trouble)
-    return 1
+    return 5
   end
   ctx.handle = handle
   local staged, stage_trouble = work.stage(handle, standing)
   if staged == nil then
     local _, _ = work.close(handle)
     log:complain("test: " .. stage_trouble)
-    return 1
+    return 5
   end
   ctx.staged = staged
 
@@ -1975,14 +1978,14 @@ local function read_identities(ctx: Run): integer?
   if runtime == nil then
     local _, _ = work.close(handle)
     log:complain("test: " .. runtime_trouble)
-    return 1
+    return 5
   end
   ctx.identity, ctx.runtime = runtime.identity, runtime.runtime
   local harness, harness_trouble = test_key.binary_harness()
   if harness == nil then
     local _, _ = work.close(handle)
     log:complain("test: the running binary's test harness: " .. harness_trouble)
-    return 1
+    return 5
   end
   ctx.harness = harness
   -- A checked run's modules carry checks, which no tool may be made of
@@ -2008,7 +2011,7 @@ local function choose_sandbox(ctx: Run): integer?
     if read == nil then
       local _, _ = work.close(handle)
       log:complain("test: COSMIC_TEST_PROMISES: " .. promises_trouble)
-      return 1
+      return 5
     end
     if #read.unknown > 0 then
       log:say("test: COSMIC_TEST_PROMISES: left out " .. table.concat(read.unknown, ", ") ..
@@ -2039,7 +2042,7 @@ local function choose_sandbox(ctx: Run): integer?
         "Landlock ruleset holds, under which the kernel refuses every mount, and so every " ..
         "worker's sandbox: declare the grant { calls = \"nest\" } in its Test.policy, or start the run with " ..
         test_sandbox.switch .. "=0")
-    return 1
+    return 5
   end
   if sandbox_mode ~= "off" then
     local answer = sandbox_here()
@@ -2051,7 +2054,7 @@ local function choose_sandbox(ctx: Run): integer?
       -- unsandboxed would pass having confined nothing.
       local _, _ = work.close(handle)
       log:complain("test: the probe of whether workers can be sandboxed failed: " .. why)
-      return 1
+      return 5
     end
     if sandboxed then
       ctx.runtime = test_key.sandboxed_runtime(assert(ctx.runtime), assert(ctx.harness).modules)
@@ -2066,7 +2069,7 @@ local function choose_sandbox(ctx: Run): integer?
       if held ~= nil then
         local _, _ = work.close(handle)
         log:complain("test: " .. held .. ", but no worker can be sandboxed here: " .. why)
-        return 1
+        return 5
       end
       -- The head line below holds `why`; the summary points back to it.
       sandbox_summary = "; unsandboxed, as no worker can be sandboxed here (see the head line)"
@@ -2136,7 +2139,7 @@ local function build_tree(ctx: Run): integer?
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local _, _ = work.close(handle)
     log:complain("test: " .. compile_trouble)
-    return if outcome.refused then exit_status.uncompiled else 1 end
+    return if outcome.refused then exit_status.uncompiled else 5 end
   end
   local written, write_trouble =
     writer.write_result(handle, assert(ctx.database), result)
@@ -2145,7 +2148,7 @@ local function build_tree(ctx: Run): integer?
   if not written then
     local _, _ = work.close(handle)
     log:complain("test: " .. write_trouble)
-    return 1
+    return 5
   end
   ctx.result = result
   local parses = result.parses
@@ -2325,7 +2328,7 @@ local function open_records(ctx: Run): integer?
   if not begun then
     local _, _ = work.close(handle)
     log:complain("test: " .. begin_trouble)
-    return 1
+    return 5
   end
   local records_path = handle.dir .. "/build.db"
   local records = handle.db
@@ -2335,7 +2338,7 @@ local function open_records(ctx: Run): integer?
     local _, _ = work.rollback(handle)
     local _, _ = work.close(handle)
     log:complain("test: " .. records_path .. ": " .. previous_trouble)
-    return 1
+    return 5
   end
   ctx.previous = previous
   local verdicts, verdicts_trouble = test_key.known_verdicts(records)
@@ -2343,7 +2346,7 @@ local function open_records(ctx: Run): integer?
     local _, _ = work.rollback(handle)
     local _, _ = work.close(handle)
     log:complain("test: " .. records_path .. ": " .. verdicts_trouble)
-    return 1
+    return 5
   end
   ctx.verdicts = verdicts
   local epoch, epoch_trouble = test_key.epoch_of()
@@ -2351,7 +2354,7 @@ local function open_records(ctx: Run): integer?
     local _, _ = work.rollback(handle)
     local _, _ = work.close(handle)
     log:complain("test: " .. epoch_trouble)
-    return 1
+    return 5
   end
   ctx.epoch = epoch
   ctx.credited = {}
@@ -2472,7 +2475,7 @@ local function gather_key_inputs(ctx: Run): integer?
     local _, _ = work.rollback(handle)
     local _, _ = work.close(handle)
     log:complain("test: " .. trouble)
-    return 1
+    return 5
   end
   local unchecked = assert(ctx.result).unchecked
   if unchecked ~= nil then
@@ -3349,8 +3352,9 @@ local function report(ctx: Run): integer
   local _, _ = log:say("test: " .. test_report.failed(#failures + #refused, total + #refused,
     #errors, clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) ..
       (if #errors == 0 then floor_clause(ctx) else "" end), rec.not_run, rec.stopped_by))
-  -- A refused module outranks a failing test: the tests ran on a tree that did not compile.
-  return if #refused > 0 then exit_status.uncompiled else 1 end
+  -- A refused module outranks a failing test: the tests ran on a tree that did not compile. With no test failed, what
+  -- went wrong is the run's own records.
+  return if #refused > 0 then exit_status.uncompiled elseif #failures > 0 then 1 else 5 end
 end
 
 --- The exit code of a run that stopped at `code` after the compile: [`exit_status.uncompiled`] in place of a 1 where a

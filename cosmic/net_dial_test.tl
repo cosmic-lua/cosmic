@@ -2,6 +2,7 @@
 --- RFC 8305's Happy Eyeballs does.
 
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -94,6 +95,7 @@ end
 --- A dial that runs out of time fails "timeout", and outside a task one
 --- ends once a guard catches a signal.
 local function test_a_dial_times_out_or_is_interrupted()
+  local _time <close> = Testing.hold()
   local held: mut {function()} = {}
   local silent = silent_or_skip(held)
   local port = assert(silent.port)
@@ -101,7 +103,7 @@ local function test_a_dial_times_out_or_is_interrupted()
   local conn, why = Net.dial("127.0.0.1", port, { timeout_ns = Clock.ms(100) })
   assert(conn == nil and why.kind == "timeout", tostring(why))
   assert(why.message == "127.0.0.1:" .. tostring(port) .. ": " .. Poll.TIMEOUT, why.message)
-  assert(Clock.monotonic_ns() - began >= Clock.ms(100), "it failed before its time ran out")
+  assert(Clock.monotonic_ns() - began == Clock.ms(100), "it failed at another time than its own")
   local guard = assert(Signal.guard())
   assert(sys.kill(sys.getpid(), sys.SIGINT))
   local late, interrupted = Net.dial("127.0.0.1", port)
@@ -197,13 +199,14 @@ end
 
 --- `connect_ns` bounds the lookup and the race in place of `timeout_ns`.
 local function test_connect_ns_bounds_the_race()
+  local _time <close> = Testing.hold()
   local held: mut {function()} = {}
   local silent = silent_or_skip(held)
   local port = assert(silent.port)
   local began = Clock.monotonic_ns()
   local conn, why = Net.dial("127.0.0.1", port, { timeout_ns = Clock.seconds(30), connect_ns = Clock.ms(100) })
   assert(conn == nil and why.kind == "timeout", tostring(why))
-  assert(Clock.monotonic_ns() - began < Clock.seconds(10), "connect_ns did not bound the race")
+  assert(Clock.monotonic_ns() - began == Clock.ms(100), "connect_ns did not end the race at its time")
   close_all(held)
 end
 
@@ -216,6 +219,7 @@ end
 --- one that answers after them all is still reached, and none gives its
 --- place up before it has had 2 seconds.
 local function test_silent_addresses_hold_a_bounded_number_of_sockets()
+  local _time <close> = Testing.hold()
   local held: mut {function()} = {}
   local silent = silent_or_skip(held)
   local port = assert(silent.port)
@@ -246,5 +250,5 @@ local function test_silent_addresses_hold_a_bounded_number_of_sockets()
   end)
   close_all(held)
   assert(most >= 8 and most <= 10, tostring(most) .. " descriptors held by one dial")
-  assert(took >= Clock.seconds(2), "an attempt was given up before its time")
+  assert(took >= Clock.seconds(2) and took < Clock.seconds(3), "an attempt was not given up at its time: " .. tostring(took))
 end

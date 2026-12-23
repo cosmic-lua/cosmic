@@ -8,7 +8,7 @@
 --- than text, which with an environment of its own loads bytecode no checker read. So a project says none of them:
 ---
 --- - `require` is called with one literal name, as `require("m")` or `pcall(require, "m")`, and that name is
----   not under `internal.cosmic`, nor, in a file checked alone, a module the standard library keeps to its directory
+---   not under `internal.cosmic` nor one of the tool's loaders ([`ProjectRefusals.loaders`]), nor, in a file checked alone, a module the standard library keeps to its directory
 ---   (`kept`), which a type import (`local type M = require("m")`) may not name either;
 --- - `package`, `debug`, `loadfile`, `dofile`, `_G` and `_ENV` are not used (the last two hold every global under a name this check
 ---   cannot read: `_G.load`, `_G["load"]`, `local g = _G`);
@@ -38,7 +38,7 @@
 --- refusing the mode 'b' by name whatever environment it is given (core/surface.c), so no program loads bytecode, which
 --- Lua does not check.
 ---
---- The core closes `require` of `internal.cosmic` as this check does: its `require` refuses one to a chunk the global
+--- The core closes `require` of these modules as this check does: its `require` refuses one to a chunk the global
 --- `load` built, whatever environment holds it, and refuses it `package` and `_G` too, the modules that would reach one
 --- (core/surface.c's `surface_require`), so this check reports in the words of the checker what the core refuses at run
 --- time.
@@ -57,6 +57,9 @@ local record ProjectRefusals
     placed?: function(offset: integer): (integer, integer)): {string}
   --- The same places, each as its line, column and what is told, for a caller that lays them out itself.
   places: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, kept?: function(name: string): string?): {ProjectRefusals.Place}
+  --- The tool's modules that run a name, a text, a file or a store they are handed as chunks of the tree, which reach the
+  --- modules under `internal.cosmic`: core/surface.c's `tree_loaders`, refused there to a chunk that `load` built.
+  loaders: {string}
   record Place
     y: integer
     x: integer
@@ -65,6 +68,11 @@ local record ProjectRefusals
     text: string
   end
 end
+
+ProjectRefusals.loaders = {
+  "internal.build.load_module", "internal.build.standalone", "internal.build.test_worker",
+  "cmd.cosmic.agent_worker", "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.invoke", "cmd.cosmic.main",
+}
 
 --- The prefix of the modules a project may not require: the tool's own, which are not its interface.
 local INTERNAL <const> = "internal.cosmic"
@@ -85,9 +93,12 @@ local whole: {string: string} = {
   dofile = "`dofile` runs a chunk no checker read: require a module by a literal name instead",
 }
 
---- Whether `name` is a module under `internal.cosmic`, however its dots are written.
+--- Whether `name` is a module under `internal.cosmic` or one of [`ProjectRefusals.loaders`], however its dots are written.
 local function internal(name: string): boolean
   local dotted = (name:gsub("[/\\]", "."))
+  for _, loader in ipairs(ProjectRefusals.loaders) do
+    if dotted == loader then return true end
+  end
   return dotted == INTERNAL or dotted:sub(1, #INTERNAL + 1) == INTERNAL .. "."
 end
 
@@ -282,7 +293,7 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
       say(node, "`require` takes one literal module name here: a name that is computed is a module the build cannot see")
     elseif internal(literal.value) then
       say(node, "`" .. literal.value .. "` is not a module a project may require: " .. INTERNAL ..
-          " holds the tool's own, which are not its interface")
+          " and the tool's loaders are the tool's own, which are not its interface")
     elseif kept ~= nil then
       local told = kept(literal.value)
       if told ~= nil then

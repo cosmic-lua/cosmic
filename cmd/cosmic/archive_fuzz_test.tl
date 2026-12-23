@@ -12,6 +12,7 @@ local Fuzz = require("cosmic.fuzz")
 local Stream = require("cosmic.stream")
 local archive = require("cmd.cosmic.archive")
 local fixture = require("internal.build.archive_fuzz_fixture")
+local sys = require("cosmic.sys")
 
 --- What a run of the verb said.
 
@@ -33,13 +34,13 @@ end
 --- use too ([`fixture.gen_extraction`]), so its entries land on them, beside them and under them. A held link may lead
 --- out of the destination (`..`), which neither way may write through.
 local HELD_PATHS <const> = { "a", "b", "link", "a/b", "b/a", "a/link", "c" }
-local HELD_TARGETS <const> = { "a", "b", ".", "c", "a/b", ".." }
+local HELD_TARGETS <const> = { "a", "b", ".", "c", "a/b", "..", "/dev/null" }
 
 --- An extraction into a destination, as [`Fuzz.pack`] fields: `--force` or not ("1", "0"); where it goes ("held",
 --- "new" for a destination that does not exist yet); `--max-bytes` ("" for none); a member to select ("" for all);
 --- what the destination holds (packed fields of a kind, a path and a body or target each); then the archive (packed, as
---- [`fixture.gen_extraction`] draws it). One input in four is a link through a directory the destination holds and the
---- archive does not, which only `resolve_in` lets pass, and one in eight a held file the archive replaces.
+--- [`fixture.gen_extraction`] draws it). Two inputs in nine are a link through a directory the destination holds and the
+--- archive does not, which only `resolve_in` lets pass, and two in nine a held file, link or FIFO where the archive has a file.
 local function gen_staged(src: Fuzz.Source): string
   -- The low ends: no force, which refuses an overwrite before anything is written; no limit; no member.
   local force: string = tostring(src:int(0, 1))
@@ -48,14 +49,23 @@ local function gen_staged(src: Fuzz.Source): string
   local member = if src:int(0, 3) == 3 then Fuzz.pick(src, { "a", "b", "link", "x", "y" }) else "" end
   local held: mut {string} = {}
   local extraction: string
-  local shape = src:int(0, 7)
-  if shape == 6 then
+  local shape = src:int(0, 8)
+  if shape == 6 or shape == 8 then
     -- A held file or link, and the archive's file of the same name over it, forced.
     local path = Fuzz.pick(src, { "a", "link/a", "b" })
-    local kind = Fuzz.pick(src, { "file", "symlink" })
-    held = { "dir", "link", "", kind, path, if kind == "file" then "old" else "c" end }
+    local kind = Fuzz.pick(src, { "file", "symlink", "fifo", "device" })
+    local body = if kind == "file" then "old" elseif kind == "device" then "/dev/null" else "c" end
+    held = { "dir", "link", "", if kind == "device" then "symlink" else kind end, path, body }
     force = "1"
-    extraction = Fuzz.pack({ "tar", "create", "", "file", path, Fuzz.bytes(src, 4) })
+    local entries: mut {string} = { "tar", "create", "", "file", path, Fuzz.bytes(src, 4) }
+    if src:int(0, 1) == 1 then
+      -- A link of that name after the file: only the refusal of the file as it is staged names a held FIFO, since the
+      -- stage then holds the link alone, which the move puts there.
+      for _, field in ipairs({ "symlink", path, "c" }) do
+        entries[#entries + 1] = field
+      end
+    end
+    extraction = Fuzz.pack(entries)
   elseif shape == 5 or shape == 7 then
     -- The high end: held `<dir>` real, and an archive link `y -> <dir>/..` with a file under it.
     local dir = Fuzz.pick(src, { "link", "a" })
@@ -70,7 +80,7 @@ local function gen_staged(src: Fuzz.Source): string
       paths[#paths + 1] = Array.at(drawn, i)
     end
     while Fuzz.more(src, #held // 3, 4) do
-      local kind = Fuzz.pick(src, { "file", "dir", "symlink" })
+      local kind = Fuzz.pick(src, { "file", "dir", "symlink", "fifo" })
       local path = if #paths > 0 and src:int(0, 1) == 1 then Fuzz.pick(src, paths) else Fuzz.pick(src, HELD_PATHS) end
       local body = if kind == "symlink" then Fuzz.pick(src, HELD_TARGETS) elseif kind == "file" then
         Fuzz.bytes(src, 4) else "" end
@@ -95,6 +105,8 @@ local function lay_out(dest: string, held: {string})
         local _, _ = Fs.write(path, body)
       elseif kind == "dir" then
         local _, _ = Fs.mkdirs(path)
+      elseif kind == "fifo" then
+        local _, _ = sys.mkfifo(path, 384)
       else
         local _, _ = Fs.symlink(body, path)
       end
@@ -138,7 +150,7 @@ local function fuzz_a_staged_extraction_answers_as_a_direct_one_into_the_same_de
     name = "archive verb staged extraction parity",
     gen = gen_staged,
     requires = { "both wrote", "both refused", "replaced a held file", "through a held directory", "into a new destination",
-      "a selected member", "under a limit" },
+      "a selected member", "under a limit", "refused a held special file" },
     shares = { ["both wrote"] = 0.1 },
     check = function(input: string): boolean, string
       local _, _ = Fs.remove_tree(case)
@@ -207,6 +219,10 @@ local function fuzz_a_staged_extraction_answers_as_a_direct_one_into_the_same_de
             "\nbefore:\n" .. before .. "\nafter:\n" .. after
         end
         Fuzz.label("both refused")
+        -- What only [`Fs.create_refusal`] says, of a FIFO or of a link to a device.
+        if from_file.err:find("which writing a file here would replace", 1, true) ~= nil then
+          Fuzz.label("refused a held special file")
+        end
         return true, ""
       end
       local wrote = fixture.snapshot(direct)

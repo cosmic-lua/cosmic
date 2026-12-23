@@ -19,9 +19,18 @@ end
 local function test_the_hosts_refusals_are_still_the_hosts()
   for _, said in ipairs({
       "child: start: sandbox: Landlock is not available here (Function not implemented)",
-      "child: start: sandbox: this sandbox's user, mount, pid or network namespace was refused (Operation not permitted)",
-      "child: start: sandbox: this sandbox's root could not be built (Permission denied)",
+      "child: start: this sandbox's user, mount, pid or network namespace was refused (Operation not permitted)",
+      "child: start: this sandbox's root could not be built (Permission denied): it needs mounts in a user namespace of its own",
   }) do
     assert(ChildPolicy.unsandboxable(said), said)
   end
+end
+
+--- What core/sandbox_root.c says of an errno other than EPERM and EACCES;
+--- cosmic/child_policy_isolate_test.tl has a live start's ELOOP.
+local function test_a_root_that_fails_by_another_errno_is_not_the_host_giving_no_sandbox()
+  local said = "child: start: this sandbox's root could not be built (No such file or directory): a path it binds, or a " ..
+    "step of making its mount points, failed (a link beneath a bound path, a name too long, a path that went away " ..
+    "since the start began)"
+  assert(not ChildPolicy.unsandboxable(said), said)
 end

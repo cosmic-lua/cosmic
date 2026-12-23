@@ -135,7 +135,7 @@ local function test_run_gives_ssh_a_way_in(tmp: string)
       }
       local status = shared.connect(nil, "hub", 22, err, io)
       assert(status == 0 and got == "hello\n", tostring(status) .. got .. table.concat(said, "; "))
-      assert(shared.connect(nil, "nowhere", 22, err, io) == 1)
+      assert(shared.connect(nil, "nowhere", 22, err, io) == 5)
     end))
     assert(Fs.write(out .. ".done", ""))
     assert(running:join(WAIT))

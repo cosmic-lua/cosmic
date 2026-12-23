@@ -663,6 +663,43 @@ local function json_error(text: string): Types.FieldError
   return read
 end
 
+--- The fields a JSON body's errors name, each with its code, in order.
+local function json_errors<T>(text: string, typed: Shape.Typed<T>): string
+  local named: mut {string} = {}
+  with_request("POST", { body = text, content_type = "application/json" }, function(req: Web.Request)
+    for _, e in ipairs(assert(Input.json_into(req, typed).invalid).errors) do
+      named[#named + 1] = e.field .. ":" .. e.code
+    end
+  end)
+  return table.concat(named, " ")
+end
+
+--- Every value of a JSON body that does not fit is reported, up to a bound; a lenient record, which passes over what
+--- it can, reports the first of the rest.
+local function test_a_json_body_reports_every_failure()
+  local text = '{"qty":"x","address":{"city":5},"tags":["a",2,"b",null],"more":1}'
+  local got = json_errors(text, ITEM)
+  assert(got == "address.city:type qty:integer tags.1:type tags.3:required title:required", got)
+  got = json_errors(text, ITEM:strict())
+  assert(got == "more:unknown address.city:type qty:integer tags.1:type tags.3:required title:required", got)
+  got = json_errors(text, ITEM:lenient())
+  assert(got == "qty:integer", got)
+  local many = json_errors('{"title":"t","qty":1,"tags":[' .. ("1,"):rep(500) .. "1]}", ITEM)
+  assert(select(2, many:gsub(":type", "")) == Shape.MOST_MISSES, many)
+end
+
+local record Keyed
+  lists: {string: {string}}
+end
+local KEYED <const> = Shape.record_of("Keyed")
+
+--- A long key of a map, in the path of each of its misses, does not make a reply many times the body.
+local function test_a_long_key_does_not_swell_a_json_bodys_errors()
+  local key = ("k"):rep(30000)
+  local many = json_errors('{"lists":{"' .. key .. '":[' .. ("1,"):rep(90) .. "1]}}", KEYED)
+  assert(many:find(key, 1, true) ~= nil and #many < 2 * #key, #many)
+end
+
 local function test_a_json_body_reports_where_it_failed()
   local e = json_error('{"title":"t","qty":"x"}')
   assert(e.source == "body" and e.field == "qty" and e.pointer == "/qty" and e.code == "integer")

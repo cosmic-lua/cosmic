@@ -35,10 +35,15 @@ local function relaunching(relaunch: Proc.Relaunch?, fn: function(), failure?: F
   assert(ok, tostring(trouble))
 end
 
+--- Checks that a raise's message leads with a line of this file, not of the module that raised it.
+local function blames_here(message: string)
+  assert(message:find("^cosmic%.test_cosmic_test:%d+: ") ~= nil, message)
+end
+
 --- `cosmic` starts the core the relaunch names with its arguments and
---- the program's after them, or, with no artifact to relaunch, the
---- program itself; either way without the startup test's handshake.
-local function test_cosmic_starts_the_relaunch_or_else_the_executable()
+--- the program's after them, without the startup test's handshake, and
+--- raises where the program cannot start again.
+local function test_cosmic_starts_the_relaunch()
   relaunching({ argv = { "/cache/core-x", "--artifact", "/tree/o/bin/cosmic" }, env = {},
     fds = {} }, function()
       local argv = Test.cosmic({ "test", "--all" }).argv
@@ -46,21 +51,11 @@ local function test_cosmic_starts_the_relaunch_or_else_the_executable()
         table.concat(argv, " "))
     end)
   relaunching(nil, function()
-    local started = Test.cosmic({ "-e", "" }, { timeout_ns = Child.FOREVER, env = { HOME = "/home",
-      COSMIC_PORTABLE_STARTUP_TEST_READY = "r", COSMIC_PORTABLE_STARTUP_TEST_GO = "g" },
-      fds = { [3] = 1 } })
-    local argv = started.argv
-    assert(#argv == 3 and argv[1] == assert(Proc.executable()) and argv[2] == "-e" and
-        argv[3] == "", table.concat(argv, " "))
-    local env = assert(started.options.env)
-    assert(env["HOME"] == "/home" and env["COSMIC_PORTABLE_STARTUP_TEST_READY"] == nil and
-        env["COSMIC_PORTABLE_STARTUP_TEST_GO"] == nil)
-    assert(assert(started.options.fds)[3] == 1 and next(assert(started.options.fds), 3) == nil)
+    Test.raises(function() Test.cosmic({ "-e", "" }) end, "test: cosmic: " .. Proc.NO_ARTIFACT)
   end)
-  -- And this very program's: its relaunch where it has one.
-  local relaunch, _ = Proc.relaunch()
+  -- And this very program's.
+  local lead = Test.relaunch().argv
   local argv = Test.cosmic({ "x" }).argv
-  local lead = if relaunch ~= nil then relaunch.argv else { assert(Proc.executable()) } end
   assert(#argv == #lead + 1 and argv[#argv] == "x", table.concat(argv, " "))
   for i, word in ipairs(lead) do
     assert(argv[i] == word, table.concat(argv, " "))
@@ -103,10 +98,11 @@ local function test_cosmic_adds_the_relaunch_to_a_copy_of_the_options()
         env["COSMIC_PORTABLE_STARTUP_TEST_READY"] == "r" and env["COSMIC_PORTABLE_STARTUP_TEST_GO"] == "g")
     assert(fds[254] == nil and fds[255] == nil)
     -- A descriptor the relaunch hands the core its artifact as, named
-    -- by the caller too, raises rather than being dropped.
-    Test.raises(function()
+    -- by the caller too, raises rather than being dropped, at the
+    -- caller's line.
+    blames_here(Test.raises(function()
       Test.cosmic({}, { timeout_ns = Child.FOREVER, fds = { [254] = "capture" } })
-    end, "descriptor 254")
+    end, "descriptor 254"))
     -- No environment given: this process's whole, which a child given
     -- none would have inherited, with the relaunch's added. A worker's
     -- is the variables it declares and the pinned ones; TMPDIR is
@@ -175,9 +171,9 @@ local function test_cosmic_under_a_policy_leaves_the_relaunch_to_the_start()
     assert(assert(Test.cosmic({}, { timeout_ns = Child.FOREVER, policy = policy, fds = { [254] = "capture" } }).options.fds)[254] ==
         "capture")
     -- Child.start refuses an env beside a policy; so does this, rather than drop it.
-    Test.raises(function()
+    blames_here(Test.raises(function()
       Test.cosmic({}, { timeout_ns = Child.FOREVER, policy = policy, env = { A = "1" } })
-    end, "env beside a policy")
+    end, "env beside a policy"))
   end)
   -- Without a policy the relaunch is still there.
   relaunching(relaunch, function()
@@ -252,15 +248,15 @@ local function test_relaunch_command_adds_the_relaunch_s_env_and_fds_and_holds_a
   end)
 end
 
---- With no artifact to relaunch the command line starts the executable,
---- and the environment is the caller's or this process's whole; any
---- other failure of [`Proc.relaunch`] is returned.
-local function test_relaunch_command_falls_back_only_where_there_is_no_artifact()
+--- Where the program cannot start again, [`Proc.relaunch`]'s failure is
+--- the command's, held or not: a core with no artifact runs no
+--- program's words, so no command line is given that would start it.
+local function test_relaunch_command_returns_the_relaunch_s_failure()
   relaunching(nil, function()
-    local argv, env, fds = relaunched({ "-e", "" }, { A = "1" })
-    assert(#argv == 3 and argv[1] == assert(Proc.executable()) and argv[2] == "-e", table.concat(argv, " "))
-    assert(assert(env)["A"] == "1" and next(assert(env), "A") == nil)
-    assert(next(fds) == nil)
+    for _, held in ipairs({ false, true }) do
+      local argv, trouble = Proc.relaunch_command({ "x" }, nil, nil, nil, held)
+      assert(argv == nil and trouble.message == Proc.NO_ARTIFACT, tostring(trouble))
+    end
   end)
   relaunching(nil, function()
     local argv, trouble = Proc.relaunch_command({})

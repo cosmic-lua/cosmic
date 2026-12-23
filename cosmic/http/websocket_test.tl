@@ -246,6 +246,8 @@ local function test_frames_rfc_6455_refuses_close_the_connection_with_their_code
   assert(closed_with(frame(0x1, "hi", true, true)) == 1002, "an unmasked client frame")
   assert(closed_with(string.char(0xC1, 0x80) .. "\1\2\3\4") == 1002, "a reserved bit")
   assert(closed_with(frame(0x3, "")) == 1002, "an unknown opcode")
+  assert(closed_with("\x81\xFE\0\125") == 1002, "a length of two bytes that fits in one")
+  assert(closed_with("\x81\xFF\0\0\0\0\0\0\255\255") == 1002, "a length of eight bytes that fits in two")
   assert(closed_with(frame(0x0, "x")) == 1002, "a continuation with no message")
   assert(closed_with(frame(0x9, "x", false)) == 1002, "a fragmented ping")
   assert(closed_with(frame(0x1, "\255")) == 1007, "text that is not UTF-8")

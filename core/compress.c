@@ -1182,24 +1182,32 @@ static int xz_encoder (lua_State *L) {
 /* ---- encoder ---- */
 
 /* Compresses `data` (which may be empty, to flush) with `flush`,
- * appending to `out`. */
-static void deflate_chunk (struct stream *s, const unsigned char *data,
-                           size_t len, tdefl_flush flush, luaL_Buffer *out) {
+ * appending to `out`: every byte is taken, and with TDEFL_FINISH the
+ * stream is closed. Returns NULL, or why it failed. */
+static const char *deflate_chunk (struct stream *s, const unsigned char *data,
+                                  size_t len, tdefl_flush flush,
+                                  luaL_Buffer *out) {
   unsigned char buffer[8192];
   size_t in_pos = 0;
   for (;;) {
     size_t in_size = len - in_pos;
     size_t out_size = sizeof buffer;
-    tdefl_status status = tdefl_compress(s->tdefl, data + in_pos, &in_size,
+    /* A fault takes the encoder away, which miniz answers as a call it
+     * cannot take. */
+    tdefl_compressor *encoder = COSMIC_FAULT("tdefl_compress") ? NULL : s->tdefl;
+    tdefl_status status = tdefl_compress(encoder, data + in_pos, &in_size,
                                          buffer, &out_size, flush);
     in_pos += in_size;
     luaL_addlstring(out, (const char *)buffer, out_size);
-    if (status != TDEFL_STATUS_OKAY) break; /* done, or a bad parameter */
+    if (status == TDEFL_STATUS_DONE) return NULL;
+    /* A call miniz cannot take: it wrote nothing, so the stream has no
+     * end. */
+    if (status != TDEFL_STATUS_OKAY) return "the deflate encoder failed";
     /* Under TDEFL_FINISH, OKAY means more to come even with room left:
      * a block of buffered codes can be flushed as the lookahead drains,
      * and the call that gives out its last bytes comes before the final
      * block, so only DONE ends the stream. */
-    if (flush != TDEFL_FINISH && in_pos >= len && out_size < sizeof buffer) break;
+    if (flush != TDEFL_FINISH && in_pos >= len && out_size < sizeof buffer) return NULL;
   }
 }
 
@@ -1325,7 +1333,8 @@ static int stream_update (lua_State *L) {
     gzip_write_header(s, &out);
     s->enc_crc = lzma_crc32(data, len, s->enc_crc);
     s->enc_isize += (uint32_t)len;
-    deflate_chunk(s, data, len, TDEFL_NO_FLUSH, &out);
+    const char *why = deflate_chunk(s, data, len, TDEFL_NO_FLUSH, &out);
+    if (why != NULL) return fail(L, s, &out, why);
     luaL_pushresult(&out);
     s->finished = 0;
     return 1;
@@ -1398,7 +1407,9 @@ static int stream_finish (lua_State *L) {
   if (s->op == OP_DEFLATE) {
     gzip_write_header(s, &out);
     /* An empty string, not NULL: deflate_chunk adds its offset to it. */
-    deflate_chunk(s, (const unsigned char *)"", 0, TDEFL_FINISH, &out);
+    const char *why =
+        deflate_chunk(s, (const unsigned char *)"", 0, TDEFL_FINISH, &out);
+    if (why != NULL) return fail(L, s, &out, why);
     if (s->format == FMT_GZIP) {
       push_u32le(&out, s->enc_crc);
       push_u32le(&out, s->enc_isize);

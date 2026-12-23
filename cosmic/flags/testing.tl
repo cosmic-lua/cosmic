@@ -2,7 +2,8 @@
 --- `main` with what it writes caught, and [`Testing.check`] holds each of its
 --- commands to the rules of help: a line of its own, examples that say what they
 --- do and that its options take, and `see` names that exist. Only tests require
---- it, so no program's build carries it.
+--- it, so no program's build carries it. [`Testing.words`] splits a command
+--- line a test holds as text.
 ---
 ---     local Testing = require("cosmic.flags.testing")
 ---     local ran = Testing.capture(function(io: Flags.Io): integer
@@ -53,11 +54,16 @@ local record Testing
   end
 end
 
---- The words of the example line `line` as a shell splits them: at spaces,
---- but for a word that single or double quotes hold whole. A quote counts only
---- around a whole word (`--name "x y"`, not `--name="x y"`), as examples are
---- written.
-local function words_of(line: string): {string}
+--- The words of the command line `line`, as an example of a command or a
+--- unit file's `ExecStart` writes one: split at spaces, but for a word that
+--- single or double quotes hold whole. A quote counts only around a whole
+--- word (`--name "x y"`, not `--name="x y"`), and a backslash or a `$` is
+--- itself, so a test of a line that may hold one of these refuses it first.
+---
+---     local parsed, why = Flags.parse(Testing.words("add 'two words'"), 2, spec)
+--- @param line the line, with no newline
+--- @return its words, in order; none for a blank line
+function Testing.words(line: string): {string}
   local words: mut {string} = {}
   local rest = line
   while true do
@@ -68,7 +74,7 @@ local function words_of(line: string): {string}
     if quote == "'" or quote == "\"" then
       quoted, after = rest:match("^" .. quote .. "([^" .. quote .. "]*)" .. quote .. "(.*)$")
     end
-    if quoted ~= nil and after ~= nil then
+    if quoted ~= nil and after ~= nil and (after == "" or after:find("^%s") ~= nil) then
       words[#words + 1] = quoted
       rest = after
     else
@@ -162,7 +168,7 @@ local function check_lines(command: Flags.Command, at: Level)
   for _, example in ipairs(command.examples or {}) do
     local line = joined(typed, example.line)
     assert(example.about ~= "", line .. ": says nothing of what it does")
-    local words = words_of(example.line)
+    local words = Testing.words(example.line)
     if command.typed == "" then
       -- A command typed by no word runs only where the first word names no other and asks for no help, at any
       -- level: dispatch chooses it before it reads its own line.
