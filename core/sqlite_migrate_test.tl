@@ -115,6 +115,20 @@ local function test_a_current_database_waits_behind_no_writer(tmp: string)
   assert(db:close())
 end
 
+--- A database at the version is told by its header alone: no table of its own, no limit of the handle hides that.
+local function test_a_current_version_is_read_from_the_header()
+  local db <close> = assert(Sqlite.memory())
+  local ran = 0
+  local steps: {Sqlite.Migration} = { function(handle: Sqlite.Handle): (true) | (nil, Failure)
+    ran = ran + 1
+    return handle:exec("CREATE TABLE pragma_user_version (user_version INTEGER); INSERT INTO pragma_user_version VALUES (0)")
+  end }
+  assert(assert(db:migrate(steps)) == 1)
+  db:limit("sql_length", 100)
+  assert(assert(db:migrate(steps)) == 1)
+  assert(ran == 1, "a step ran again")
+end
+
 --- On a read-only handle migrate runs no step: it says whether the database is at the version, and why not.
 local function test_a_read_only_handle_checks_the_version(tmp: string)
   local path = tmp .. "/read.db"

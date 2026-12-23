@@ -992,7 +992,8 @@ local class Handle
   --- - an empty database, or one at an earlier step, on a read-only
   ---   handle, where no step and no `fresh` ever runs. So a program that
   ---   only reads calls `migrate` too, to check that the database is at
-  ---   the version it knows.
+  ---   the version it knows. A writable handle since held to queries
+  ---   ([`Handle.reads_only`]) fails with [`Sqlite.AUTH`] instead.
   ---
   --- A refusal of the database has no `code`. Add steps only at the
   --- end: a step that has run on a database never runs on it again, so
@@ -1023,27 +1024,35 @@ local class Handle
     if fresh ~= nil and wanted == 0 then
       error("sqlite: migrate: fresh makes the last step's version, and there are no steps", 2)
     end
-    --- The version the database is at, or why it can never be at `wanted` through this call. One statement, so both
-    --- it reads are of one moment.
-    local function version(): (integer) | (nil, Failure)
-      local rows, why = self:rows("SELECT user_version, (SELECT count(*) FROM main.sqlite_schema " ..
-          "WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\') FROM pragma_user_version")
+    local function counted(sql: string): (integer) | (nil, Failure)
+      local rows, why = self:rows(sql)
       if rows == nil then return nil, why end
       local row = rows[1]
-      if row == nil then
-        return nil, Failure.new("sqlite: migrate: PRAGMA user_version gave no row")
-      end
-      local at = row:integer(1)
+      if row == nil then return nil, Failure.new("sqlite: migrate: " .. sql .. " gave no row") end
+      return row:integer(1)
+    end
+    --- The version the database is at, or why the steps never bring it to `wanted`.
+    local function version(): (integer) | (nil, Failure)
+      local at, at_why = counted("PRAGMA user_version")
+      if at == nil then return nil, at_why end
       if at > wanted or at < 0 then
         return nil, Failure.new(("sqlite: migrate: the database's schema is version %d, and the steps given end at " ..
           "version %d: another program, or a newer one, made it"):format(at, wanted))
       end
-      if at == 0 and wanted ~= 0 and row:integer(2) ~= 0 then
-        return nil, Failure.new("sqlite: migrate: the database holds a schema but no version (user_version 0): " ..
-            "another program's database, or one made before migrate; set PRAGMA user_version to the step it is " ..
-            "at to adopt it")
-      end
-      return at
+      if at ~= 0 or wanted == 0 then return at end
+      local objects, objects_why = counted("SELECT count(*) FROM main.sqlite_schema " ..
+          "WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
+      if objects == nil then return nil, objects_why end
+      if objects == 0 then return 0 end
+      -- Outside a transaction another handle's migrate may commit
+      -- between the two reads, its schema and version together: a 0 read
+      -- after the schema is a true one.
+      local again, again_why = counted("PRAGMA user_version")
+      if again == nil then return nil, again_why end
+      if again ~= 0 then return version() end
+      return nil, Failure.new("sqlite: migrate: the database holds a schema but no version (user_version 0): " ..
+          "another program's database, or one made before migrate; set PRAGMA user_version to the step it is " ..
+          "at to adopt it")
     end
     local function run_step(step: Migration): (true) | (nil, Failure)
       if step is string then return self:exec(step) end
