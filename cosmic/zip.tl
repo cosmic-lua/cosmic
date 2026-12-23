@@ -263,13 +263,21 @@ local function dos_to_unix(date: integer, clock: integer): integer
     math.min((clock >> 5) & 0x3F, 59) * 60 + math.min((clock & 0x1F) * 2, 59)
 end
 
+--- The same for the last moment written.
+local last_unix: LastDay = { date = 0, midnight = 0 }
+
 --- Unix epoch seconds as a DOS date and time, to two seconds: a moment
 --- before 1980 or after 2107, which a DOS date cannot hold, becomes the
 --- nearer end of that range.
 local function unix_to_dos(epoch: integer): integer, integer
-  local c = Time.civil(math.min(math.max(epoch, DOS_FIRST), DOS_LAST) * NS_PER_SECOND)
-  return ((c.year - 1980) << 9) | (c.month << 5) | c.day,
-    (c.hour << 11) | (c.minute << 5) | (c.second // 2)
+  local held = math.min(math.max(epoch, DOS_FIRST), DOS_LAST)
+  local second = held - last_unix.midnight
+  if second < 0 or second >= 86400 then
+    second = held % 86400
+    local c = Time.civil(held * NS_PER_SECOND)
+    last_unix.date, last_unix.midnight = ((c.year - 1980) << 9) | (c.month << 5) | c.day, held - second
+  end
+  return last_unix.date, (second // 3600 << 11) | (second % 3600 // 60 << 5) | (second % 60 // 2)
 end
 
 --- The refusal of `text`, which `what` names, when it holds a NUL byte:
