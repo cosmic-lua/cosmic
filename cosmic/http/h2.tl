@@ -1205,10 +1205,6 @@ local function run_reader(c: Connection)
         Steps.fail_connection(c, why)
       end
     elseif f == false then
-      -- One that had bytes left to read would have reset the connection.
-      for _, x in pairs(c.streams) do
-        if x.asked ~= nil then release(c, x) end
-      end
       Steps.fail_connection(c, Failure.new("h2: the server closed the connection"))
     else
       idle = false

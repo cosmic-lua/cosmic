@@ -394,7 +394,7 @@ local function test_the_end_of_a_2xx_waits_for_the_requests_body()
     { status = "200", after = "closes", said = "h2: " },
     { status = "200", after = "nothing", fails = "the disk went away", said = "the disk went away" },
     { status = "200", after = "drains", said = "false" },
-    { status = "200", after = "reads and closes", said = "false" },
+    { status = "200", after = "reads and closes", said = "h2: the server closed the connection" },
     { status = "200", after = "reads and resets", said = "false" },
     { status = "200", after = "reads and breaks", said = "INTERNAL_ERROR" },
     { status = "200", after = "reads and stalls", said = "low_speed" },
