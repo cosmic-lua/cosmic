@@ -164,7 +164,7 @@ local class Socket
   --- Internal: how long a write, and the close handshake, take at most.
   timeout_ns: integer
   --- Internal: where reads stop waiting, during the close handshake: set
-  --- once no close frame waits its turn.
+  --- once the close frame's write is over.
   mut deadline?: integer
   --- Internal: a send is writing; others wait on `turn`.
   mut writing: boolean
@@ -176,6 +176,8 @@ local class Socket
   mut heard?: Poll.Notifier
   --- Internal: this end has decided to close: sends and pings fail.
   mut sent_close: boolean
+  --- Internal: how many tasks are in [`write_close`].
+  mut closers: integer
   --- Internal: the peer closes or broke the protocol, or the server
   --- stops: sends that wait their turn fail, so the close frame goes next.
   mut hung_up: boolean
@@ -255,6 +257,12 @@ local class Socket
         -- A quiet peer is no failure, for a socket may idle for hours. One
         -- that does not answer a ping either is gone, and would hold one
         -- of a server's connections for ever.
+        if self.sent_close then
+          -- No ping goes now, and one that waited its turn would hold up
+          -- the reading: `deadline` bounds this peer's silence.
+          self.heard_at = Clock.monotonic_ns()
+          continue
+        end
         if self.asked then
           return self:fail(Failure.timeout("websocket: the peer did not answer a ping in time"))
         end
@@ -399,9 +407,16 @@ local class Socket
   --- answer starts only then.
   function write_close(self, payload: string): (true) | (nil, Failure)
     self.sent_close = true
-    -- By a close, so that a task killed here leaves the others a deadline.
+    self.closers = self.closers + 1
+    -- Run where the task is killed too: before the frame began, another
+    -- close may still go.
     local _over <close> = Defer.new(function()
-      self.deadline = self.deadline or Clock.monotonic_ns() + self.timeout_ns
+      self.closers = self.closers - 1
+      if self.close_written then
+        self.deadline = self.deadline or Clock.monotonic_ns() + self.timeout_ns
+      elseif self.closers == 0 then
+        self.sent_close = false
+      end
     end)
     local ok, why = self:write_frame(CLOSE, payload)
     if ok or (self.close_written and not self.writing and not self.closed) then return true end
@@ -645,7 +660,7 @@ local class Socket
 
   --- Closes the connection with `code` (1000, a normal close, when nil)
   --- and `reason` (UTF-8, at most 123 bytes): sends the close frame,
-  --- waits as long as the socket's `timeout_ns` for the peer's, dropping
+  --- after the sends that wait their turn, waits as long as the socket's `timeout_ns` for the peer's, dropping
   --- what comes before it (or for the task receiving to read it), and
   --- closes. True where it was already closed. Nil and a [`Failure`]
   --- where the close frame could not be sent or the peer did not
@@ -662,14 +677,15 @@ local class Socket
       error("websocket: a close's reason is UTF-8 of at most 123 bytes", 2)
     end
     if self.closed then return true end
-    if not self.sent_close then
-      local ok, why = self:write_close(string.pack(">I2", code) .. reason)
-      if not ok then
-        self:shut()
-        return nil, why
-      end
-    end
     while not self.closed do
+      -- Asked each time: the task whose close went first may be killed.
+      if not self.sent_close then
+        local ok, why = self:write_close(string.pack(">I2", code) .. reason)
+        if not ok then
+          self:shut()
+          return nil, why
+        end
+      end
       -- Nil while another's close waits its turn. Reading goes on then: a
       -- peer that writes before it reads would hold up that turn.
       local deadline = self.deadline
@@ -687,8 +703,8 @@ local class Socket
         local _drained <close> = Defer.new(function()
           self.draining = false
         end)
-        local message, why = self:receive()
-        if message == nil then
+        local message, why = self:receive(left)
+        if message == nil and (self.ended ~= nil or why.kind ~= "timeout") then
           self:shut()
           if why.kind == "timeout" or why.kind == "cancelled" then return nil, why end
           return true
@@ -848,7 +864,7 @@ local function socket_over(conn: Stream.Duplex, buffered: string, client: boolea
     heard_at = Clock.monotonic_ns(), asked = false, until_ns = nil, late = 0, draining = false,
     -- Far past any string, and room for a frame's head above it.
     max_bytes = math.min(opts.max_message_bytes or DEFAULT_MESSAGE_BYTES, 1 << 62), timeout_ns = timeout_ns, deadline = nil,
-    writing = false, turn = nil, reading = false, heard = nil, sent_close = false, hung_up = false, close_written = false,
+    writing = false, turn = nil, reading = false, heard = nil, sent_close = false, closers = 0, hung_up = false, close_written = false,
     closed = false, ended = nil,
   }
   return ws
