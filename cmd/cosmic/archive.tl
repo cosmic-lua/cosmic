@@ -826,6 +826,8 @@ end
 --- outcome when one cannot be archived.
 local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
   local by_name: mut {string:Item} = {}
+  local skip_name = if skip_file ~= nil then Fs.basename(skip_file):lower() else "" end
+  local skip_any = skip_name:find("[\x80-\xff]") ~= nil
   -- The paths given that were the output file itself, left out of the archive.
   local left_out: mut {string} = {}
   local function add(name: string, full: string): Outcome?
@@ -834,7 +836,10 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
     local item: Item = { name = name, full = full, kind = st.kind, mode = st.mode & 0x1ff,
       mtime = st.mtime, size = st.size, target = "" }
     if st.kind == "file" then
-      if skip_file ~= nil then
+      -- Resolving costs some four system calls, so a path is resolved only where its last name can be the output's.
+      -- A file system may ignore the case and the Unicode form of a name: lower() settles the first for ASCII, and
+      -- where the output's name has other bytes every path is resolved.
+      if skip_file ~= nil and (skip_any or Fs.basename(full):lower() == skip_name) then
         local same, _ = Fs.absolute(full)
         if same == skip_file then
           left_out[#left_out + 1] = full
