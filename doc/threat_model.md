@@ -64,7 +64,8 @@ parts of a policy that a running process can take on. `cosmic run` and
   ([`internal/cosmic/relay_server.tl`]).
 - **a granted host is a way out.** a program may send all it can read to
   a host it is granted. the relay checks the server name of a TLS
-  connection, and does not read what is inside it. it passes bytes that
+  connection, in a second hello too, and does not read what is
+  encrypted, such as a renegotiation or a `Host` header. it passes bytes that
   are not TLS, and refuses a TLS hello only where a server would find it
   by skipping those bytes as TLS records. so it does not see an upgrade
   such as STARTTLS, and it cuts a plaintext connection whose bytes hold a
