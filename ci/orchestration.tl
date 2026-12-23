@@ -2172,15 +2172,14 @@ function Orchestration.seed_compiles(env: {string:string},
       return false, path .. ": writable by its group or others"
     end
   end
-  if assert(Fs.status(destination)).exists then
-    return false, destination .. ": already exists"
-  end
   local db, open_trouble = Sqlite.open(source)
   if db == nil then return false, source .. ": " .. open_trouble.message end
-  local quoted = (destination:gsub("'", "''"))
-  local copied, copy_trouble = db:exec("VACUUM INTO '" .. quoted .. "'")
+  local copied, copy_trouble = db:snapshot(destination)
   local _, _ = db:close()
-  if not copied then return false, source .. ": " .. tostring(copy_trouble) end
+  if not copied then
+    if copy_trouble.errno == sys.EEXIST then return false, destination .. ": already exists" end
+    return false, source .. ": " .. tostring(copy_trouble)
+  end
   return true, ""
 end
 

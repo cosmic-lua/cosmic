@@ -77,7 +77,8 @@ local own_exemptions: rules.Exemptions = {
 --- nowhere else to report that the write failed, as [`cosmic.log`] says.
 --- Each method is named, so one a record gains later is held to rule 1
 --- until it is listed here. Only a call standing alone as a statement
---- is let through; a result used any other way is held to rule 1 too.
+--- is let through. A method that answers a value or a failure is held to
+--- rule 1 wherever else its result is used.
 --- A stale entry, one whose record no module declares or whose method
 --- the record lacks, is refused by [`internal.build.tree_checks`] over the whole
 --- tree's projection, not here: [`internal.build.syntax_contracts`]'s `quieted` resolves them against

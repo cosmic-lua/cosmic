@@ -27,6 +27,10 @@ Test.policy{
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
+    -- mcp-conformance.yml's path filter names them.
+    { path = "test/mcp_conformance", letters = "r" },
+    { path = "cosmic/mcp", letters = "r" },
+    { path = "cosmic/oauth.tl", letters = "r" },
   },
 }
 
@@ -1901,7 +1905,7 @@ local function test_the_vendor_part_hashes_the_trees_and_records_but_not_the_app
   assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', 'build.zig.zon', 'internal/build/zig.tl', " ..
       "'vendor/**', '!vendor/tzdata/**', '!vendor/cacert/**', '!vendor/onecrl/**', '!vendor/htmx/**', '!vendor/htmx-ext-sse/**', '!vendor/wpt-url/**', '!vendor/html5lib-tokenizer/**', '!vendor/wpt-html-parsing/**', 'patch/**', " ..
       "'core/ares_config.h', 'core/bytes.h', 'core/chars.h', 'core/expat_config.h', " ..
-      "'core/simd_text.cpp', 'core/simd_text.h', 'core/xz_config/**', 'core/vendor_symbols.zig', " ..
+      "'core/simd_text.cpp', 'core/simd_text.h', 'core/vendor_symbols.zig', " ..
       "'core/darwin-compat/**', 'core/checked-libc/**') }}", "the vendor cache hashes different inputs: " .. assert(vendor))
   for _, wanted in ipairs({ "'vendor/**'", "'patch/**'", "'build.zig'", "'internal/build/zig.tl'" }) do
     assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))

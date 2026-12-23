@@ -1,0 +1,27 @@
+file: release/c/wuffs-v0.4.c
+note: A checksum asks the processor for PCLMULQDQ with cpuid each time one starts. In a virtual machine cpuid leaves for the hypervisor (6 us a call where it was measured, as long as it takes to inflate a small body), so the answer is kept. Every thread finds the same one, so which of two that ask at once stores it last does not matter.
+--- find
+  unsigned int eax1 = 0;
+  unsigned int ebx1 = 0;
+  unsigned int ecx1 = 0;
+  unsigned int edx1 = 0;
+  if (__get_cpuid(1, &eax1, &ebx1, &ecx1, &edx1) &&
+      ((ecx1 & sse42_ecx1) == sse42_ecx1)) {
+    return true;
+  }
+--- replace
+  static int kept = 0;  // 1 for yes and -1 for no, once asked.
+  int have = __atomic_load_n(&kept, __ATOMIC_RELAXED);
+  if (have == 0) {
+    unsigned int eax1 = 0;
+    unsigned int ebx1 = 0;
+    unsigned int ecx1 = 0;
+    unsigned int edx1 = 0;
+    have = __get_cpuid(1, &eax1, &ebx1, &ecx1, &edx1) &&
+                   ((ecx1 & sse42_ecx1) == sse42_ecx1)
+               ? 1
+               : -1;
+    __atomic_store_n(&kept, have, __ATOMIC_RELAXED);
+  }
+  return have > 0;
+--- end
