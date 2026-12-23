@@ -4608,12 +4608,63 @@ local class Repository is Git.Repo
     return rewrite_url(self.config, url, "insteadof")
   end
 
+  --- The commits the refs are at, a tag's its object's.
+  function ref_commits(self): ({string}) | (nil, Failure)
+    local refs, trouble = self:ref_oids()
+    if refs == nil then return nil, trouble end
+    local out: mut {string} = {}
+    for oid in pairs(refs) do
+      local peeled, _ = self:peel(oid)
+      if peeled ~= nil then out[#out + 1] = peeled end
+    end
+    return out
+  end
+
+  --- Which of `oids`, commits the store holds, have a history that ends
+  --- short of a root and of `cuts`: the store lacks a commit of it. What a
+  --- ref reaches is taken for whole. One walk serves them all.
+  function ends_short(self, oids: {string}, cuts: {string:boolean}): ({string:boolean}) | (nil, Failure)
+    local short: mut {string:boolean} = {}
+    if #oids == 0 then return short end
+    local haves, rtrouble = self:ref_commits()
+    if haves == nil then return nil, rtrouble end
+    local fresh, trouble = self:new_commits(oids, haves, cuts, short)
+    if fresh == nil then return nil, trouble end
+    -- From each commit lost, to all that descend from it.
+    local children: mut {string: mut {string}} = {}
+    for _, c in ipairs(fresh) do
+      if cuts[c.oid] == nil then
+        for _, parent in ipairs(c.parents) do
+          local list = children[parent] or {}
+          list[#list + 1] = c.oid
+          children[parent] = list
+        end
+      end
+    end
+    local pending: mut {string} = {}
+    for oid in pairs(short) do
+      pending[#pending + 1] = oid
+    end
+    while #pending > 0 do
+      for _, child in ipairs(children[table.remove(pending)!] or {}) do
+        if short[child] == nil then
+          short[child] = true
+          pending[#pending + 1] = child
+        end
+      end
+    end
+    return short
+  end
+
   --- The commits `tips` reach and `haves` do not, each a commit oid. It
   --- walks newest first by committer time, as merge_base does, and
   --- stops once every commit left to visit is reached from a have: a
   --- clock skew, or commits of one second, can then leave in a commit a
-  --- have reaches, never leave out one it does not.
-  function new_commits(self, tips: {string}, haves: {string}, cuts?: {string:boolean}): ({Git.Commit}) | (nil, Failure)
+  --- have reaches, never leave out one it does not. With `lost`, a commit
+  --- of the tips' history that cannot be read is put there, and its own
+  --- history left out; without it, that is a Failure.
+  function new_commits(self, tips: {string}, haves: {string}, cuts?: {string:boolean},
+                       lost?: mut {string:boolean}): ({Git.Commit}) | (nil, Failure)
     local shallow = cuts or self:shallow_set()
     -- 1: reached from a tip; 2: reached from a have.
     local flags: mut {string:integer} = {}
@@ -4669,16 +4720,20 @@ local class Repository is Git.Repo
             if queued[parent] == nil then
               local ok, trouble = enqueue(parent)
               -- History the haves reach that cannot be read ends there, as in git.
-              if ok == nil and f & 2 == 0 then return nil, trouble end
+              if ok == nil and f & 2 == 0 then
+                if lost == nil then return nil, trouble end
+                lost[parent] = true
+              end
             end
-            if had | f == 1 then interesting = interesting + 1 end
+            if had | f == 1 and known[parent] ~= nil then interesting = interesting + 1 end
           end
         end
       end
     end
     local out: mut {Git.Commit} = {}
     for oid, f in pairs(flags) do
-      if f == 1 then out[#out + 1] = known[oid]! end
+      local c = known[oid]
+      if f == 1 and c ~= nil then out[#out + 1] = c end
     end
     table.sort(out, function(a: Git.Commit, b: Git.Commit): boolean return a.oid < b.oid end)
     return out
@@ -5564,11 +5619,8 @@ local class Repository is Git.Repo
       end
     end
     if #commits > 0 then
-      local haves: mut {string} = {}
-      for oid in pairs(refs) do
-        local peeled, _ = self:peel(oid)
-        if peeled ~= nil then haves[#haves + 1] = peeled end
-      end
+      local haves, htrouble = self:ref_commits()
+      if haves == nil then return nil, htrouble end
       local fresh, ftrouble = self:new_commits(commits, haves, cuts)
       if fresh == nil then return nil, ftrouble end
       local is_fresh: mut {string:boolean} = {}
@@ -5798,14 +5850,12 @@ local class Repository is Git.Repo
     self.packs = nil
     self.pack_trouble = nil
     -- A shallow remote's own cuts stay cuts here, for the commits this
-    -- fetch brings alone: a commit the store holds with its parents keeps
-    -- its history, which another process may have cut there since.
+    -- fetch brings and for those whose history the store holds in part
+    -- alone: a commit the store holds with its whole history keeps it,
+    -- which another process may have cut there since.
     self.shallow = nil
     local cut_since = self:shallow_set()
-    -- TODO: a commit the store holds with its parents, whose history ends
-    -- further on though no ref reaches it, is refused each time a shallow
-    -- remote cuts there. The cure waits on a walk that says, for each of
-    -- several commits at once, whether the store holds its history.
+    local held_there: mut {string} = {}
     for _, oid in ipairs(ad.shallow) do
       local c = if cut_since[oid] == nil and self:has(oid) then (self:commit_info(oid)) else nil end
       local parented = c ~= nil
@@ -5814,7 +5864,12 @@ local class Repository is Git.Repo
           if not self:has(parent) then parented = false end
         end
       end
-      if not parented then cut_now[oid] = true end
+      if parented then held_there[#held_there + 1] = oid else cut_now[oid] = true end
+    end
+    local short, shtrouble = self:ends_short(held_there, cut_since)
+    if short == nil then return nil, shtrouble end
+    for _, oid in ipairs(held_there) do
+      if short[oid] == true then cut_now[oid] = true end
     end
     -- The pack is checked against the cut it makes, as a cut commit's
     -- parents may be missing, and every refusal comes before the pack is
