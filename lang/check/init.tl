@@ -243,11 +243,6 @@ local record Check
   check: function(program: Declarations.Program, input: Declarations.Input, lowered: Declarations.Lowered,
                   typed?: boolean): Checked
 
-  --- The values of the enum each type node of `lowered` stands for, by the id of the node: what the code generator
-  --- ([`lang.codegen`]'s `enums`) tests membership of for `v is Enum`, since a string that passed `type(v) == "string"` is
-  --- no member of the enum for that.
-  enums: function(lowered: Declarations.Lowered): {integer: {string}}
-
   --- Every [`Codes.Code`] an error may have, each with its row in [`Check.catalog`].
   codes: {Codes.Code}
 
@@ -2892,20 +2887,6 @@ local function block(ctx: Ctx, b: Ast.Block)
   local closers = ctx.closers
   stats(ctx, b)
   Tests.leaves(ctx, closers)
-end
-
-function Check.enums(lowered: Declarations.Lowered): {integer: {string}}
-  local out: mut {integer: {string}} = {}
-  for id, t in pairs(lowered.types) do
-    local body: Types.Body? = nil
-    if (t.tag == "named") and not t.value and t.decl.kind == "enum" then
-      body = t.decl.body
-    end
-    if body ~= nil then
-      out[id] = body.values
-    end
-  end
-  return out
 end
 
 --- The local that the module's last statement, `return M`, returns where `M` is a record the module declares: the module's

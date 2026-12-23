@@ -18,7 +18,7 @@ local function generated(text: string, truthy?: function(e: Ast.Exp): boolean): 
   local parsed = Parser.parse(Lexer.lex(text, "t.tl"), "t.tl", "tl")
   local first = parsed.errors[1]
   assert(#parsed.errors == 0, if first ~= nil then first.msg .. "\n" .. text else "" end)
-  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, "t.tl", {}), truthy)
+  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, "t.tl", {}), { truthy = truthy })
 end
 
 --- Asserts the generator writes `lua` for the program `source`. An `if` expression is written as `and`/`or` only where
@@ -847,7 +847,7 @@ local function test_a_build_that_serves_every_module_erases_an_import_it_never_r
   assert(#parsed.errors == 0)
   local scoped = Scopes.build(parsed.chunk, "t.tl", {})
   local alone = Codegen.generate(parsed.chunk, scoped).text
-  local served = Codegen.generate(parsed.chunk, scoped, nil, nil, nil, nil, nil, true).text
+  local served = Codegen.generate(parsed.chunk, scoped, { served = true }).text
   assert(alone:find('local Unused = require("cosmic.hash")', 1, true), alone)
   assert(alone:find('local _ = require("cosmic.child")', 1, true), alone)
   assert(not served:find("cosmic.hash", 1, true) and not served:find("cosmic.child", 1, true), served)
@@ -1138,11 +1138,7 @@ local function classed(source: string): Codegen.Generated
   -- The programs return what they run for the test to read, which a module does not declare.
   local codes = Programs.codes(checked):gsub("export_not_declared", ""):gsub("%s+", "")
   assert(#checked.before == 0 and codes == "", table.concat(checked.before, " ") .. " " .. codes .. " in\n" .. source)
-  local names: mut {integer: string} = {}
-  for id, decl in pairs(checked.result.literals) do
-    names[id] = decl.name
-  end
-  return Codegen.generate(checked.chunk, checked.scoped, nil, names)
+  return Codegen.generate(checked.chunk, checked.scoped, Codegen.inputs_of(checked.result, checked.lowered))
 end
 
 --- Runs the Lua of `classed(source)` and returns the five values the chunk returns.
@@ -1898,7 +1894,7 @@ local function test_a_name_of_another_module_is_tested_for_what_the_checker_reso
   end
   local without = Codegen.generate(parsed.chunk, scoped)
   assert(select(2, without.text:gsub('type%(v%) == "table"', "")) == 3, without.text)
-  local with = Codegen.generate(parsed.chunk, scoped, nil, nil, nil, nil, kinds)
+  local with = Codegen.generate(parsed.chunk, scoped, { kinds = kinds })
   assert(with.text:find('type(v) == "string"', 1, true) and with.text:find('math.type(v) == "integer"', 1, true), with.text)
   assert(with.text:find("return v == true", 1, true), with.text)
 end
@@ -1910,7 +1906,7 @@ local function with_and_without_checks(source: string): string, string
   local checked = Programs.run(source)
   assert(Programs.codes(checked) == "", Programs.codes(checked))
   local checks = BoundaryChecks.of(checked.result.boundaries, "t.tl", checked.scoped).functions
-  local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, checks)
+  local with = Codegen.generate(checked.chunk, checked.scoped, { checks = checks })
   assert(#with.errors == 0)
   return with.text, Programs.lua(checked)
 end
@@ -2033,8 +2029,8 @@ local function with_return_checks(source: string): string, string
   local checked = Programs.run(source)
   assert(Programs.codes(checked) == "", Programs.codes(checked))
   local made = BoundaryChecks.of(checked.result.boundaries, "t.tl", checked.scoped)
-  local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, made.functions, nil, nil, nil,
-    made.returns, made.fields)
+  local with = Codegen.generate(checked.chunk, checked.scoped,
+    { checks = made.functions, returns = made.returns, fields = made.fields })
   assert(#with.errors == 0)
   return with.text, Programs.lua(checked)
 end
@@ -2385,7 +2381,7 @@ local function test_a_for_over_a_list_is_written_as_a_numeric_loop()
   local checked = Programs.run(source)
   assert(#checked.before == 0 and Programs.codes(checked) == "", Programs.codes(checked))
   local lists = checked.result.lists
-  local written = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, nil, nil, nil, lists).text
+  local written = Codegen.generate(checked.chunk, checked.scoped, { lists = lists }).text
   assert(written:find("\ndo local __cosmic_list = xs for __cosmic_i = 1, 9223372036854775807 do " ..
       "local s = __cosmic_list[__cosmic_i] if s == nil then break end\n   print(s)\nend end\n", 1, true) ~= nil, written)
   assert(written:find("__cosmic_list = ys .* __cosmic_list = row .* print%(v%) end end end end") ~= nil, written)

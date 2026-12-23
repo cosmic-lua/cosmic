@@ -233,7 +233,7 @@ local CORPUS <const>: {string} = {
 local function alone(file: string, source: string, truthy: function(e: Ast.Exp): boolean): string
   local parsed = Parser.parse(Lexer.lex(source, file), file, "tl")
   assert(#parsed.errors == 0, file)
-  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, file, {}), truthy).text
+  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, file, {}), { truthy = truthy }).text
 end
 
 local function test_the_lua_over_the_files_of_the_tree_is_the_generators()
