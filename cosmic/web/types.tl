@@ -750,7 +750,7 @@ local record Types
     --- seconds here: the server's own default waits for every request, and
     --- an event stream never ends. `server.on_stop` is called after
     --- `app:stopping()` is true and the functions of `app:on_stop` have
-    --- run. It can be nil where `tailnet` or `acme` says where to listen.
+    --- run. `server` can be nil where `tailnet` or `acme` says where to listen.
     server?: Server.Options
     --- Serves the app to the tailnet over HTTPS: at each of the node's
     --- tailnet addresses, port 443, with the certificate the machine's
