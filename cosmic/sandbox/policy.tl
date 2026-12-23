@@ -1520,8 +1520,10 @@ end
 -- /sys/fs/aufs), NFS of this host, and a FUSE mount whose source is no
 -- path (fuse-overlayfs, mergerfs, which shortens its branches' names);
 -- nor is the plain name of a file an encrypting mount shows from a
--- capped one, a source of a mount hidden by a later one at the same
--- point, though an overlay there may be made of it, or the name in an
+-- capped one, a hard link of one it shows at a cap, a capped file that
+-- is a hard link of a loop mount's backing file, a source of a mount
+-- hidden by a later one, though an overlay may be made of it (where its
+-- path leads elsewhere now, that is taken for it), or the name in an
 -- overlay's lower directory of a directory renamed in it (`redirect_dir`).
 -- Waits on a way to ask the kernel which directory a mount shows
 -- (overlayfs and FUSE show theirs only by name).
@@ -1764,9 +1766,8 @@ local record Alias
   made_of: boolean
 end
 
---- A directory that a cap's files are made of and no name shows now, or
---- not which files in it they are: the path its mount names it by, and its
---- device.
+--- A directory that a cap's files are made of and no name shows whole now:
+--- the path its mount names it by, and its device.
 local record Unseen
   path: string
   dev: string
@@ -2032,13 +2033,16 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
         local shows_it = here ~= nil and here.dev == each.place.dev and within(here.file, each.place.file)
         local made_of = each.behind and not each.copied and shows_it and each.exact ~= false
         out[#out + 1] = { path = name, copied = each.copied, made_of = made_of }
-        if made_of and each.source ~= nil then source_shown[each.source] = true end
+        -- A bind of a part of it shows that part alone.
+        if made_of and each.source ~= nil and here!.file == each.place.file then
+          source_shown[each.source] = true
+        end
       end
     end
   end
   local unseen: mut {Unseen} = {}
   for _, each in ipairs(found) do
-    if each.source ~= nil and source_shown[each.source] == nil then
+    if each.source ~= nil and each.exact == true and source_shown[each.source] == nil then
       unseen[#unseen + 1] = { path = each.source, dev = each.place.dev }
     end
   end
@@ -2368,15 +2372,15 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
   end
   local under_sources = mounts_beneath(made_of, mounts)
   for _, path in ipairs(made_of) do
+    local mount = mount_at(path, by_point)
     if read[path] == nil then
       read[path] = true
-      local mount = mount_at(path, by_point)
       read_cap(path, mount, false)
-      -- What a mount beneath it hides is read by no name.
-      local under = (under_sources[path] or {})[1]
-      if under ~= nil and mount ~= nil then
-        shut_on[mount.dev] = shut_on[mount.dev] or (path .. " with a part beneath the mount at " .. under.point)
-      end
+    end
+    -- What a mount beneath it hides is read by no name.
+    local under = (under_sources[path] or {})[1]
+    if under ~= nil and mount ~= nil then
+      shut_on[mount.dev] = shut_on[mount.dev] or (path .. " with a part beneath the mount at " .. under.point)
     end
   end
   for _, each in ipairs(unseen) do
