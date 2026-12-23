@@ -188,7 +188,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
     given = argv[slot]
   end
   -- The file's top level finds its words in `arg` and in its `...`, as `lua file a b` gives them.
-  rawset(_G as {string:any}, "arg", arguments) -- checked: cast_refused, unchecked_binding
+  rawset(_G as mut {string:mut {integer:string}}, "arg", arguments) -- checked: cast_refused, unchecked_binding
   -- What [`Proc.relaunch`] takes as `script`, so the program can start itself again.
   local source_run = require("internal.cosmic.source_run")
   source_run.script = tree_root.file

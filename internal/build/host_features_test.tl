@@ -228,7 +228,7 @@ local function test_every_recorded_host_is_named_as_the_ci_names_it(tmp: string)
     if vector_cryptex ~= nil then assert(Fs.write(cryptex, vector_cryptex)) end
     local features: mut {string} = {}
     if vector.sysname == "Darwin" then
-      for name, answer in pairs(vector.sysctl or {}) do -- checked: literal_needs_type
+      for name, answer in pairs(vector.sysctl or {}) do
         if answer == "1" then
           local feature = darwin_features[name]
           assert(feature ~= nil, "the vector names a sysctl that `darwin_features` lacks: " .. name)

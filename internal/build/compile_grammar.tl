@@ -350,7 +350,7 @@ function compile_grammar.compile(sources: {compile_grammar.Source}, facts?: bool
   local build: Driver.Build
   if alone ~= nil then
     build = Driver.new({
-      globals = alone.globals, adjust = alone.adjust, external = {}, types = false, library = alone.library,
+      globals = alone.globals, adjust = alone.adjust, external = {}, types = false, library = alone.library, project = true,
     })
   else
     build = Driver.new({

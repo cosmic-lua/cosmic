@@ -76,7 +76,8 @@ end
 --- -1. `ending` allows the break bytes.
 local function placed(lines: Lines, y: integer, x: integer, ending: boolean): integer
   local start = lines.starts[y]
-  if start == nil or x < 1 or x > (ending and lines.wide[y] or lines.columns[y]) then -- checked: and_ternary
+  local last = (if ending then lines.wide[y] else nil end) or lines.columns[y]
+  if start == nil or last == nil or x < 1 or x > last then
     return -1
   end
   return start + x - 1

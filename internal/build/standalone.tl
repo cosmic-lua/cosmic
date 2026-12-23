@@ -505,7 +505,7 @@ function standalone.set_arg(argv: {string}, file: string): {integer: string}
   end
   arguments[0] = file
   -- Its top level finds them in `arg`, as `lua file a b` gives them.
-  rawset(_G as {string:any}, "arg", arguments) -- checked: cast_refused, unchecked_binding
+  rawset(_G as mut {string:mut {integer:string}}, "arg", arguments) -- checked: cast_refused, unchecked_binding
   return arguments
 end
 

@@ -43,7 +43,11 @@ local function run_environment(sandbox: string?): {string:string}
   local env = Test.environment()
   env.COSMIC_VERDICT_CACHE = "0" -- checked: map_field
   env.COSMIC_TEST_ALL = nil -- checked: map_field
-  env.COSMIC_TEST_SANDBOX = sandbox -- checked: map_field
+  if sandbox ~= nil then
+    env["COSMIC_TEST_SANDBOX"] = sandbox
+  else
+    env["COSMIC_TEST_SANDBOX"] = nil
+  end
   return env
 end
 

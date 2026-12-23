@@ -161,7 +161,7 @@ local function test_merge_answers_every_field_even_for_nothing()
   assert(#assert(out.grants) == 0 and #assert(out.isolate) == 0 and #Sandbox.calls(out) == 0 and #Sandbox.connects(out) == 0)
   assert(#Sandbox.loopback(out) == 0 and #Sandbox.env(out) == 0 and next(assert(assert(out.setup).set_env)) == nil)
   assert(next(assert(assert(out.setup).set_env_digests)) == nil and assert(out.limits).open_files == nil)
-  assert(assert(PolicyMerge.merged({}, { setup = { tmp = false } }).setup).tmp == false and assert(PolicyMerge.merged({ setup = { tmp = false } }, { setup = { tmp = true } }).setup).tmp) -- checked: or_mix
+  assert(assert(PolicyMerge.merged({}, { setup = { tmp = false } }).setup).tmp == false and assert(PolicyMerge.merged({ setup = { tmp = false } }, { setup = { tmp = true } }).setup).tmp == true)
 end
 
 local function test_merge_agrees_on_one_limit_and_refuses_two()

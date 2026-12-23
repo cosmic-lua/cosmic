@@ -8,6 +8,7 @@ local invoke = require("cmd.cosmic.invoke")
 local narrow = require("internal.build.narrow")
 local work = require("internal.build.work")
 local support = require("internal.build.test_support_fixture")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- Nothing beyond its closure: the trees these tests list are in no
 --- repository, so `cosmic todos` starts no git for them
@@ -309,16 +310,16 @@ local function test_a_tree_in_no_repository_starts_no_git(tmp: string)
   -- each call's first argument: every lookup of a variable (`Env`) and
   -- of a path ([`Proc.find`], [`Fs.status`]) goes through it.
   local asked: mut {string} = {}
-  local calls = sys as {string:any} -- checked: cast_refused
+  local calls = sys as mut {string:any} -- checked: cast_refused
   local stood: mut {string:any} = {}
   for _, name in ipairs({ "getenv", "stat", "lstat", "access", "open" }) do
     local was = calls[name] as function(...: any): any... -- checked: cast_refused
-    stood[name] = was
-    calls[name] = function(...: any): any...
+    Untyped.put(stood, name, was)
+    Untyped.put(calls, name, function(...: any): any...
       local given: any = ...
       if given is string then asked[#asked + 1] = name .. " " .. given end
       return was(...)
-    end
+    end)
   end
   local ok, listing = pcall(todos.list, handle.db, root)
   for name, was in pairs(stood) do
@@ -327,8 +328,8 @@ local function test_a_tree_in_no_repository_starts_no_git(tmp: string)
   assert(ok, tostring(listing))
   assert(work.close(handle))
   local listed = listing as todos.Listing -- checked: cast_refused
-  assert(listed.blamed == 0, "blamed " .. listed.blamed)
-  assert(#listed.todos == 1 and listed.todos[1].commit == "", listed.todos[1].commit)
+  assert(listed.blamed == 0, "blamed " .. tostring(listed.blamed))
+  assert(#listed.todos == 1 and support.nth(listed.todos, 1).commit == "", support.nth(listed.todos, 1).commit)
   local asked_after_git = false
   for _, call in ipairs(asked) do
     assert(call ~= "getenv PATH", "PATH was read")

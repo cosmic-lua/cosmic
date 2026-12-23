@@ -209,9 +209,9 @@ local function test_the_lifespan_runs_at_the_first_request_and_cleans_up_on_clos
   local function make(): Web.App
     return Web.app{
       routes = { Web.get("/", function(req: Web.Request): Web.Response
-        local db = req.app.state[DB] as {string} -- checked: cast_refused
+        local db = req.app.state[DB] as mut {string} -- checked: cast_refused
         db[#db + 1] = "request"
-        return Web.text(#db .. "")
+        return Web.text(tostring(#db))
       end) },
       lifespan = function(app: Web.App): (Web.Shutdown) | (nil, Failure)
         events[#events + 1] = "start"

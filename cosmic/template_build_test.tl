@@ -215,7 +215,7 @@ local function test_a_data_module_a_stage_reads_is_required_once_as_a_value(tmp:
       "  return s:upper()\nend\nreturn data\n",
     ["page.tmpl"] = "{{type Page from data}}{{mode text}}{{.title | data.shout}}" })
   assert(lua ~= nil, trouble)
-  local _, requires = lua.page:gsub('require%("data"%)', "") -- checked: map_field
+  local _, requires = lua["page"]!:gsub('require%("data"%)', "")
   assert(requires == 1, lua.page) -- checked: map_field
   assert(text_of(lua, "page", { title = "t" }) == "T")
 end

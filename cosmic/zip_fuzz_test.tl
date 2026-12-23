@@ -302,7 +302,7 @@ local function gen_laid_out(src: Fuzz.Source): string
         extra_len, #comment, 0, 0, attrs, loff },
       tail = name .. before,
     }
-    wides[n] = #wide > 0 and z64 or nil -- checked: and_ternary
+    if #wide > 0 then wides[n] = z64 else wides[n] = nil end
     comments[#comments + 1] = comment
   end
 

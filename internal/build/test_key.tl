@@ -2786,8 +2786,8 @@ local function verify_sample(rec: Recording): boolean
       local other = stores_directory(rec.root) .. "/" .. (if rec.store_bases[address] == true then -- checked: nil_not_allowed
         base_name(address) else address .. ".db" end) -- checked: nil_not_allowed*2
       local there, _ = sys.stat(other)
-      mismatched(rec, address, path, digest, kept, (there ~= nil and other) or -- checked: nil_not_allowed*2
-          "the store this run keyed its tests by", true)
+      mismatched(rec, address, path, digest, kept, -- checked: nil_not_allowed*2
+        if there ~= nil then other else "the store this run keyed its tests by" end, true)
     end
   end
   local _, _ = Fs.remove(path)
@@ -3849,7 +3849,11 @@ local function police(s: Starting): Prepared?
   for name, value in pairs(s.env) do
     given[name] = value
   end
-  given[confine.held_variable] = s.hold ~= "none" and s.job.m.path or nil -- checked: and_ternary
+  if s.hold ~= "none" then
+    given[confine.held_variable] = s.job.m.path
+  else
+    given[confine.held_variable] = nil
+  end
   s.env = given
   -- The grants hold the worker from its first instruction, but the core it
   -- is started from must be run to start it, so a worker whose module does

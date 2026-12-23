@@ -559,7 +559,7 @@ local function gen_sound(src: Fuzz.Source): string
     local wrap = src:int(0, 5)
     -- A slot reads `.a` of dot, `$` (the render argument) or the element a
     -- range binds, which all hold the payload.
-    local first_text = first[1]
+    local first_text = first[1]!
     local head = "{{range .l}}"
     if (wrap == 2 or wrap == 4) and src:int(0, 1) == 0 then
       head = if src:int(0, 1) == 0 then "{{range $x := .l}}" else "{{range $i, $x := .l}}" end
@@ -570,12 +570,12 @@ local function gen_sound(src: Fuzz.Source): string
     if wrap == 1 or wrap == 4 then
       local second = Fuzz.pick(src, pool)
       local open = if wrap == 1 then "{{if .a}}" else head end
-      body[#body + 1] = open .. first_text .. "{{else}}" .. second[1] .. "{{end}}"
-      kinds[#kinds + 1] = first[2] .. second[2]
+      body[#body + 1] = open .. first_text .. "{{else}}" .. second[1]! .. "{{end}}"
+      kinds[#kinds + 1] = first[2]! .. second[2]!
     else
       local open = if wrap == 2 then head elseif wrap == 3 then "{{with .w}}" else "" end
       body[#body + 1] = open .. first_text .. (if open ~= "" then "{{end}}" else "" end)
-      kinds[#kinds + 1] = first[2]
+      kinds[#kinds + 1] = first[2]!
     end
   end
   return Fuzz.pack({ Fuzz.pick(src, { "<\"'>& onload=x", "javascript:alert(1)", "\"'\n\t<script>", "/",
@@ -675,25 +675,25 @@ local STAND_IN <const>: Fake = {
     if not v is {string: string} then -- checked: is_on_record
       error("raw_url_part: a made value is expected, got " .. type(v), 2)
     end
-    return v.s -- checked: map_field
+    return v["s"]!
   end,
   raw = function(v: any): string
     if not v is {string: string} then -- checked: is_on_record
       error("raw: a made value is expected, got " .. type(v), 2)
     end
-    return v.s -- checked: map_field
+    return v["s"]!
   end,
   raw_attr = function(v: any): string
     if not v is {string: string} then -- checked: is_on_record
       error("raw_attr: a made value is expected, got " .. type(v), 2)
     end
-    return v.s -- checked: map_field
+    return v["s"]!
   end,
   raw_url = function(v: any): string
     if not v is {string: string} then -- checked: is_on_record
       error("raw_url: a made value is expected, got " .. type(v), 2)
     end
-    return v.s -- checked: map_field
+    return v["s"]!
   end,
   -- Only `trust_resource_url` makes the value a `<script src>` slot takes,
   -- a check the type checker makes, not the render; here the payload

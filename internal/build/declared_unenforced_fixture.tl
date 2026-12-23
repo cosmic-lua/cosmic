@@ -60,7 +60,7 @@ end
 --- shared cache at `cache`: unsandboxed, keyed by declarations, with
 --- a variable no test declares, and the run's own TMPDIR, which a
 --- worker's is not.
-function declared_unenforced_fixture.environment(cache: string): {string:string}
+function declared_unenforced_fixture.environment(cache: string): mut {string:string}
   local env = Test.environment()
   env.COSMIC_VERDICT_CACHE = cache -- checked: map_field
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field

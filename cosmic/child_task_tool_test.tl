@@ -11,6 +11,7 @@ local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- What the tests read: the program itself, which every child is,
 --- started only to run a chunk (`lua`), and /proc, for the signal
@@ -31,7 +32,7 @@ end
 --- copy changed stand in the real table for the length of a call to `run` or
 --- `start` and are put back after it: `start` asks for the exit watch once,
 --- and the handle it returns waits on what it was given.
-local function reloaded(alter: function({string: any})): Entry
+local function reloaded(alter: function(mut {string: any})): Entry
   local real = require("internal.cosmic.process") as mut {string: any} -- cast: to replace members by name -- checked: cast_refused
   local copy: mut {string: any} = {}
   for name, value in pairs(real) do
@@ -85,10 +86,10 @@ end
 --- no descriptor, as a platform without one does: its waits look for
 --- each exit every few milliseconds instead.
 local function without_exit_watch(): Entry
-  return reloaded(function(copy: {string: any})
-    copy.exit_watch = function(_pid: integer): (integer) | (nil, string, integer) -- checked: map_field
+  return reloaded(function(copy: mut {string: any})
+    Untyped.put(copy, "exit_watch", function(_pid: integer): (integer) | (nil, string, integer)
       return nil, "no exit watch here", sys.ENOSYS
-    end
+    end)
   end)
 end
 
@@ -163,13 +164,13 @@ local function test_a_wait_in_a_task_is_woken_by_its_exit_watch()
   local ends: sys.Pipe? = nil
   local type Watch = function(integer): (integer) | (nil, string, integer)
   local watch: Watch? = nil
-  local module = reloaded(function(copy: {string: any})
+  local module = reloaded(function(copy: mut {string: any})
     watch = copy.exit_watch as Watch -- cast: the raw table's `exit_watch` -- checked: cast_refused, map_field
     local made = assert(sys.pipe())
     ends = made
-    copy.exit_watch = function(_pid: integer): (integer) | (nil, string, integer) -- checked: map_field
+    Untyped.put(copy, "exit_watch", function(_pid: integer): (integer) | (nil, string, integer)
       return made.reader
-    end
+    end)
   end)
   local pipe_ends = assert(ends, "the module was reloaded")
   local exit_watch = assert(watch, "the module was reloaded")
@@ -211,13 +212,17 @@ end
 local function test_every_child_started_here_has_an_exit_watch()
   local given: integer = 0
   local refused: string = ""
-  local module = reloaded(function(copy: {string: any})
+  local module = reloaded(function(copy: mut {string: any})
     local watch = copy.exit_watch as function(integer): (integer) | (nil, string, integer) -- cast: the raw table's `exit_watch` -- checked: cast_refused, map_field
-    copy.exit_watch = function(pid: integer): (integer) | (nil, string, integer) -- checked: map_field
+    Untyped.put(copy, "exit_watch", function(pid: integer): (integer) | (nil, string, integer)
       local fd, why, errno = watch(pid)
-      if fd ~= nil then given = given + 1 else refused = why end
-      return fd, why, errno
-    end
+      if fd == nil then
+        refused = why
+        return nil, why, errno
+      end
+      given = given + 1
+      return fd
+    end)
   end)
   Poll.run(function()
     for _ = 1, 3 do
@@ -240,9 +245,9 @@ end
 --- when it wins the race against the start; `lua("")` is such a child.
 local function test_a_child_that_exited_before_its_watch_was_asked_for_is_waited_for()
   local asked: integer = 0
-  local module = reloaded(function(copy: {string: any})
+  local module = reloaded(function(copy: mut {string: any})
     local watch = copy.exit_watch as function(integer): (integer) | (nil, string, integer) -- cast: the raw table's `exit_watch` -- checked: cast_refused, map_field
-    copy.exit_watch = function(pid: integer): (integer) | (nil, string, integer) -- checked: map_field
+    Untyped.put(copy, "exit_watch", function(pid: integer): (integer) | (nil, string, integer)
       asked = asked + 1
       local fd, _, _ = watch(pid)
       if fd ~= nil then
@@ -252,7 +257,7 @@ local function test_a_child_that_exited_before_its_watch_was_asked_for_is_waited
         assert(sys.close(fd))
       end
       return nil, "No such process", sys.ESRCH
-    end
+    end)
   end)
   Poll.run(function()
     for _ = 1, 3 do

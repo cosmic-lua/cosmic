@@ -223,7 +223,7 @@ local function test_a_kept_parse_comes_back_whole(tmp: string)
     { analyzer = "x", source_hash = "ab", mapped = false })
   assert(unmapped == nil and trouble == "", "a mapped parse stood for an unmapped one")
   local guessed = assert(shared_compiles.requires(cache, "x", { "ab", "cd" }))
-  assert(table.concat(guessed.ab, " ") == "c cosmic.fs" and guessed.cd == nil) -- checked: map_field*2
+  assert(table.concat(guessed["ab"]!, " ") == "c cosmic.fs" and guessed["cd"] == nil)
   local analyzers = assert(shared_compiles.analyzers(cache, { "ab" }))
   assert(#analyzers == 1 and analyzers[1] == "x")
   assert(#assert(shared_compiles.analyzers(cache, { "ab", "cd" })) == 0)

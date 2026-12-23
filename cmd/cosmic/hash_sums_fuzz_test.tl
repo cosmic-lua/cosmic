@@ -48,7 +48,7 @@ local function fuzz_a_formatted_line_reads_back(): Fuzz.Target
       if not ok then return false, "raised: " .. tostring(sums) end
       local got = sums as hash.Sums -- checked: cast_refused
       if #got.bad ~= 0 then
-        return false, "refused line " .. got.bad[1].line .. ": " .. got.bad[1].why
+        return false, "refused line " .. tostring(got.bad[1].line) .. ": " .. got.bad[1].why
       end
       for i, name in ipairs(names) do
         local entry = got.entries[i]
@@ -58,7 +58,7 @@ local function fuzz_a_formatted_line_reads_back(): Fuzz.Target
         end
       end
       if #got.entries ~= #names then
-        return false, "read " .. #got.entries .. " entries, wrote " .. tostring(#names)
+        return false, "read " .. tostring(#got.entries) .. " entries, wrote " .. tostring(#names)
       end
       return true, ""
     end,
@@ -110,7 +110,7 @@ local function fuzz_parse_sums_is_total_on_any_bytes(): Fuzz.Target
         if #entry.digest ~= 64 or not entry.digest:match("^%x+$") or entry.digest:lower() ~= entry.digest then
           return false, "digest " .. entry.digest
         end
-        if entry.name == "" then return false, "empty name at line " .. entry.line end
+        if entry.name == "" then return false, "empty name at line " .. tostring(entry.line) end
         if entry.line <= last then return false, "lines out of order" end
         last = entry.line
         if entry.name:find("[\\\n\r]") then Fuzz.label("escaped name") end

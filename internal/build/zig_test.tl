@@ -22,6 +22,7 @@ local Child = require("cosmic.child")
 local test_child = require("internal.build.test_child")
 local Test = require("cosmic.test")
 local support = require("internal.build.test_support_fixture")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- The program itself (`tool`), which runs the child below, started past its launcher so that no host program is read.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -540,13 +541,13 @@ local function test_boot_lock_classifies_the_begin_result_not_its_reason(tmp: st
   -- the one table every handle shares: the lock gets a real handle, and the
   -- three methods it calls return what the outcome says for this test alone.
   local sample = assert(Sqlite.memory())
-  local methods = (assert(getmetatable(sample)) as {string:any}).__index as {string:any} -- checked: cast_refused*2
-  local real_busy, real_exec, real_close = methods.busy_timeout, methods.exec, methods.close
+  local methods = (assert(getmetatable(sample)) as {string:any})["__index"] as mut {string:any} -- checked: cast_refused*2
+  local real_busy, real_exec, real_close = methods["busy_timeout"], methods["exec"], methods["close"]
   local calls = 0
   local closes = 0
   local outcome: Failure?
-  methods.busy_timeout = function(_self: any, ns: integer) assert(ns >= 0) end
-  methods.exec = function(_self: any, sql: string): (true) | (nil, Failure)
+  Untyped.put(methods, "busy_timeout", function(_self: any, ns: integer) assert(ns >= 0) end)
+  Untyped.put(methods, "exec", function(_self: any, sql: string): (true) | (nil, Failure)
     assert(sql == "BEGIN IMMEDIATE")
     calls = calls + 1
     if calls == 1 then
@@ -555,11 +556,11 @@ local function test_boot_lock_classifies_the_begin_result_not_its_reason(tmp: st
       return nil, first
     end
     return true
-  end
-  methods.close = function(self: any): boolean, string
+  end)
+  Untyped.put(methods, "close", function(self: any): boolean, string
     closes = closes + 1
     return (real_close as function(any): boolean, string)(self) -- checked: cast_refused
-  end
+  end)
   -- [`Sqlite.memory`] opens through [`Sqlite.open`], so the fake opens through the real one.
   Sqlite.open = function(_path: string, _opts?: Sqlite.OpenOptions): (Sqlite.Handle) | (nil, Failure) -- checked: field_fixed
     return real_open(":memory:", { writable = true })
@@ -572,7 +573,7 @@ local function test_boot_lock_classifies_the_begin_result_not_its_reason(tmp: st
     attempts[#attempts + 1] = calls
     closures[#closures + 1] = closes
   end
-  methods.busy_timeout, methods.exec, methods.close = real_busy, real_exec, real_close
+  methods["busy_timeout"], methods["exec"], methods["close"] = real_busy, real_exec, real_close
   assert(sample:close())
   Sqlite.open, sys.flock_kind = real_open, real_kind -- checked: field_fixed*2
   assert(statuses[1] == 7 and attempts[1] == 2)

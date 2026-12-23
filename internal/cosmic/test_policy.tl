@@ -120,6 +120,28 @@ local record test_policy
     store_text: boolean
     timeout?: integer
   end
+
+  --- What runs the test module of this process, as it tells [`cosmic.test`]. Every field but `loaded` is optional.
+  record Runner
+    --- Whether the module has loaded: a call of `policy` after that is refused, and one of `skip` before it.
+    mut loaded: boolean
+    --- Called with what the module's `policy` stands for, as the module loads.
+    handed?: function(test_policy.Declared)
+    --- Called with the reason each `skip` is given and the need it names: what it returns `skip` raises, to end the
+    --- test, and nil lets the test go on.
+    skipped?: function(string, string?): {string:string}?
+    --- Called with the reason `passed_unchecked` is given.
+    deliberate?: function(string)
+    --- The project root's parent directory, as the worker reads it.
+    parent?: string
+    --- The running test's own directory.
+    directory?: string
+    --- Whether the run checks types as it runs.
+    types_checked?: boolean
+  end
+
+  --- The runner of this process, or nil where none runs it.
+  mut runner?: Runner
 end
 
 --- The fields of [`Policy`] and what each takes: a list of strings

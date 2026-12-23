@@ -739,15 +739,15 @@ local function expression(ctx: Context, node: Node, state: State)
       end
     elseif n.kind == "DeclRefExpr" then
       local r = tree.referent(n)
-      local id = r ~= nil and r.id or nil -- checked: and_ternary
-      local p = id ~= nil and state.strings[id] or nil -- checked: and_ternary
+      local id = if r ~= nil then r.id else nil end
+      local p = if id ~= nil then state.strings[id] else nil end
       local parent = n.parent
       local assigned = parent ~= nil and parent.kind == "BinaryOperator" and
         tree.operator(parent) == "=" and parent.children[1] == n
-      if p ~= nil and p.gone ~= 0 and not assigned and state.reported["s" .. id] ~= true then
+      if id ~= nil and p ~= nil and p.gone ~= 0 and not assigned and state.reported["s" .. id] ~= true then
         state.reported["s" .. id] = true
-        report(ctx, n, "string-after-pop", "reads " .. p.name .. " (from line " .. p.line ..
-            "), which points into a string that left the stack on line " .. p.gone ..
+        report(ctx, n, "string-after-pop", "reads " .. p.name .. " (from line " .. tostring(p.line) ..
+            "), which points into a string that left the stack on line " .. tostring(p.gone) ..
             ": copy it first, or keep the string on the stack while it is read")
       end
     elseif n.kind == "BinaryOperator" and tree.operator(n) == "=" then

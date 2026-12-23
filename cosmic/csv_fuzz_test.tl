@@ -198,7 +198,7 @@ local function fuzz_decode_and_table_are_total_on_any_bytes(): Fuzz.Target
           return false, "table said: " .. tostring(rows_why)
         end
       elseif (records[1] == nil or #records[1] > 1) and #rows ~= math.max(#records - 1, 0) then
-        return false, #rows .. " rows for " .. #records .. " records"
+        return false, tostring(#rows) .. " rows for " .. tostring(#records) .. " records"
       end
       return true, ""
     end,

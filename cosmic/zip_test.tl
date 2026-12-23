@@ -706,7 +706,7 @@ local function test_a_failing_body_fails_and_aborts_the_writer()
 end
 
 local function test_a_streamed_body_takes_bounded_memory()
-  local block = {} as {integer} -- checked: cast_refused, literal_needs_type
+  local block: mut {integer} = {}
   for i = 1, 65536 do
     block[i] = (i * 131 + (i >> 8) + (i >> 3) * 7) & 255
   end

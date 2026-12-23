@@ -249,6 +249,9 @@ local record Declarations
     --- the command line's words, `{string}` (cmd/cosmic/dispatch.tl's `run`; a built program's main module must be a
     --- function, core/main.c). Its returns are held to that ([`lang.check`]'s `entry_signature`).
     entry?: boolean
+    --- The lines where a marker (`-- checked: map_field`) holds what the checker finds, as cosmic's own tree may: what is
+    --- refused there keeps its type, so that a wrong use of it later is found too ([`lang.check.context`]'s `kept`).
+    held?: {integer: boolean}
   end
 
   --- What lowering a module made.
@@ -1027,12 +1030,11 @@ local function parameter_list(e: Entry, count: integer): string
   end
   local names: mut {string} = {}
   local decl = e.decl
-  local body = decl ~= nil and decl.body or nil -- checked: and_ternary
+  local body = if decl ~= nil then decl.body else nil end
   local alias = e.alias
   for i = 1, count do
-    local held = body ~= nil and body.tparams[i] or nil
-    local from_alias = alias ~= nil and alias.tparams[i] or nil -- checked: and_ternary
-    names[#names + 1] = (held ~= nil and held.name) or (from_alias ~= nil and from_alias.name) or (if count == 1 then "T" else "T" .. tostring(i) end)
+    local held = (if body ~= nil then body.tparams[i] else nil end) or (if alias ~= nil then alias.tparams[i] else nil end)
+    names[#names + 1] = if held ~= nil then held.name elseif count == 1 then "T" else "T" .. tostring(i) end
   end
   return "<" .. table.concat(names, ", ") .. ">"
 end
@@ -2375,8 +2377,8 @@ local function collect_statics(ctx: Ctx)
   for _, stat in ipairs(ctx.input.chunk.body.stats) do
     if (stat.kind == "Function") and #stat.path == 2 then
       local binding = assert(stat.path[1]).binding
-      local entry = binding ~= nil and ctx.by_binding[binding] or nil -- checked: and_ternary
-      local decl = (entry ~= nil and entry.decl) or nil
+      local entry = if binding ~= nil then ctx.by_binding[binding] else nil end
+      local decl = if entry ~= nil then entry.decl else nil end
       if decl ~= nil and (decl.kind == "record" or decl.kind == "class" or decl.kind == "userdata") then
         local list = ctx.statics[decl] or {}
         list[#list + 1] = stat -- checked: view_written
@@ -3636,12 +3638,14 @@ local function declare_values(ctx: Ctx, node: Ast.Local)
       if (head.kind == "Name") then
         binding = head.binding
       end
-      local entry = binding ~= nil and ctx.by_binding[binding] or nil -- checked: and_ternary
-      local decl = (entry ~= nil and entry.decl) or nil
-      local body = (decl ~= nil and decl.body) or nil
-      for _, f in ipairs((body ~= nil and body.fields) or {}) do -- checked: literal_needs_type
-        if f.name == value.name then
-          found[#found + 1] = f.type
+      local entry = if binding ~= nil then ctx.by_binding[binding] else nil end
+      local decl = if entry ~= nil then entry.decl else nil end
+      local body = if decl ~= nil then decl.body else nil end
+      if body ~= nil then
+        for _, f in ipairs(body.fields) do
+          if f.name == value.name then
+            found[#found + 1] = f.type
+          end
         end
       end
     end

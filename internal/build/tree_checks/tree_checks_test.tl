@@ -959,7 +959,8 @@ local function test_the_legs_are_read_from_the_capabilities_file(dir: string)
   local path = dir .. "/ci/capabilities.json"
   assert(Fs.write(path, '{"legs": {"x": ["sandbox", "nest"], "y": []}}'))
   local legs = assert(tree_build.legs(dir))
-  assert(#legs.x == 2 and legs.x[2] == "nest" and #legs.y == 0) -- checked: map_field*3
+  local x, y = legs["x"]!, legs["y"]!
+  assert(#x == 2 and x[2] == "nest" and #y == 0)
   for _, bad in ipairs({ "{}", '{"legs": {"x": 1}}', "not json", "{" }) do
     assert(Fs.write(path, bad))
     local found, why = tree_build.legs(dir)

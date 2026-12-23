@@ -57,11 +57,10 @@ end
 local function fuzz_split_is_total(): Fuzz.Target
   local prefix = assert(artifact.prefix(records, { x86 = core }))
   local database = "SQLite format 3\0" .. ("d"):rep(40)
-  local programs = { -- checked: arms_differ
-    assert(artifact.program(prefix, database)),
-    assert(artifact.host_program({ bytes = core, digest = Hash.sha256(core), target_id = 1,
-      configuration_id = 1 }, database)),
-  }
+  local portable = assert(artifact.program(prefix, database))
+  local host = assert(artifact.host_program({ bytes = core, digest = Hash.sha256(core), target_id = 1,
+    configuration_id = 1 }, database))
+  local programs: {string} = { portable, host }
   return Fuzz.target({
     name = "artifact split",
     gen = gen(programs),
