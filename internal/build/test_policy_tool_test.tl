@@ -16,6 +16,7 @@
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 local confine = require("internal.build.confine")
 local nested_test_fixture = require("internal.build.nested_test_fixture")
 
@@ -43,11 +44,8 @@ local function skip_if_unsandboxed(text: string)
   end
   local why = text:match("could not be supervised: (child: start: [^\n]*)")
   if why == nil then return end
-  for _, word in ipairs({ "Landlock", "seccomp", "namespace", "own /proc", "root could not be built",
-      "not implemented" }) do
-    if why:find(word, 1, true) then
-      Test.skip("a policy's start in this test's own sandbox: " .. why)
-    end
+  if ChildPolicy.unsandboxable(why) then
+    Test.skip("a policy's start in this test's own sandbox: " .. why)
   end
 end
 
