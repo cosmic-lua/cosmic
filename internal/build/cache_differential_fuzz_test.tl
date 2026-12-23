@@ -12,8 +12,9 @@
 --- The edits are those that a key can miss: a file put back as it was, one
 --- of the same size and date as the one before it, one moved, renamed
 --- over another or only touched, and a fault in a file that another
---- file's answer rests on. Only the first edit of a file meets one the
---- tool knows by its date, since a file edited just now is read again. What `check` keeps of cosmic's own tree alone
+--- file's answer rests on. The tool knows a file by its date only two
+--- seconds after the last edit of it, so in most inputs only the first
+--- edit of a file meets that. What `check` keeps of cosmic's own tree alone
 --- is not covered, since no other project has it: the verdict of a whole
 --- run ([`internal.build.fix.verdict`]), what it read of each file
 --- ([`internal.build.fix.read_memo`]), and the verdicts of the links and
@@ -166,7 +167,8 @@ end
 
 --- The lines that say how a run went, as patterns, and the note on the links to symbols that a tree which does not
 --- build leaves unchecked: it says what the last build left, and a new build directory has none.
-local WORK <const>: {string} = { "^build: %d+ modules? %(", "^test: declared: ", "^test: time: ",
+local WORK <const>: {string} = { "^build: %d+ modules? %(", "^test: declared: workers run ",
+  "^test: declared: %d+ ", "^test: time: ", "^test: running %d+/",
   "^test: shared verdicts: none of ", "^test: observed reads: ", "^check: note  links: ", "^  its directory is kept: " }
 
 --- What `said`, the output of a run, holds of what it found: each line but those of [`WORK`], less its counts of the
@@ -288,7 +290,7 @@ local function fuzz_the_caches_answer_as_a_run_with_none(tmp: string): Fuzz.Targ
       end
       return true, ""
     end,
-        -- The few inputs of a run that is not deep may miss one, whatever its seed.
+    -- The few inputs of a run that is not deep may miss one, whatever its seed.
     requires = if deep then { "check passed", "check failed", "test passed", "test failed", "compiles kept",
       "compiles shared", "tests stood" } else {} end,
   })
