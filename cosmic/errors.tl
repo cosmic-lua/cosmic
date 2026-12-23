@@ -37,7 +37,7 @@ local comparison: {string:boolean} = {
 
 --- The significant words of `text`, in order: its runs of ASCII letters
 --- and digits, lowercased, less `stopwords`.
-local function significant(text: string): mut {string}
+local function significant(text: string): {string}
   local found: mut {string} = {}
   for word in text:gmatch("[%w]+") do
     local lower = word:lower()
@@ -89,8 +89,9 @@ end
 --- to a dynamic part (`n .. "s found"`) makes a word the message does not
 --- hold. A number or a single letter is no evidence ("listeners is not
 --- 1 or 2" is no match for a message at "line 1, column 2"), so neither
---- is counted, and one shared word at least is none of `comparison`. Distinct and whole, because a word said three times is one word, and
---- "os" is not in "cosmic".
+--- is counted. A word of `comparison` counts, but some other word must be
+--- shared as well. Distinct and whole, because a word said three times
+--- is one word, and "os" is not in "cosmic".
 local function fits(message: string, candidate: string): boolean
   local present: mut {string:boolean} = {}
   for word in message:gmatch("[%w]+") do
@@ -150,21 +151,25 @@ local function place(symbol: string, file: string, line: integer): string
   return symbol .. " (" .. file .. ")"
 end
 
---- What two row messages share where only their punctuation, their common
---- words or the order of their words differ, which no message matched to
---- one tells apart.
+--- The words of a row message, in order, lowercased: what two rows that
+--- word a failure alike share whatever punctuation their literals open or
+--- end with.
 local function wording(message: string): string
-  local words = significant(message)
-  table.sort(words)
+  local words: mut {string} = {}
+  for word in message:gmatch("[%w]+") do
+    words[#words + 1] = word:lower()
+  end
   return table.concat(words, " ")
 end
 
 --- The functions of the rows without guidance of their own that word a
---- failure as the row message `message` does, in the catalog's order, each
---- once, as `place` names them. `within` is the end of the query's WHERE,
---- which reads `values` from slot 2 on.
-local function alike(handle: Sqlite.Handle, message: string, within: string, values: {Sqlite.Value}): {string}
-  local named: mut {string} = {}
+--- failure as the row message `message` does, each once, as `place` names
+--- them: the matched row's own (`symbol`, `file`, `line`), then the rest
+--- in the catalog's order. `within` is the end of the query's WHERE, which
+--- reads `values` from slot 2 on.
+local function alike(handle: Sqlite.Handle, message: string, symbol: string, file: string, line: integer,
+                     within: string, values: {Sqlite.Value}): {string}
+  local named: mut {string} = { place(symbol, file, line) }
   local query = catalog_query(message, true)
   if query == nil then
     return named
@@ -180,13 +185,12 @@ local function alike(handle: Sqlite.Handle, message: string, within: string, val
       "WHERE catalog_fts MATCH ?1 AND catalog.text IS NULL" .. within .. " ORDER BY catalog.id",
     asked)
   local wanted = wording(message)
-  local seen: mut {string:boolean} = {}
+  local seen: mut {string:boolean} = { [file .. "\0" .. symbol] = true }
   for _, row in ipairs(rows or {}) do
-    local symbol, file = row:text(2), row:text(3)
-    local key = file .. "\0" .. symbol
+    local key = row:text(3) .. "\0" .. row:text(2)
     if seen[key] ~= true and wording(row:text(1)) == wanted then
       seen[key] = true
-      named[#named + 1] = place(symbol, file, row:integer(4))
+      named[#named + 1] = place(row:text(2), row:text(3), row:integer(4))
     end
   end
   return named
@@ -219,7 +223,7 @@ end
 --- its own gets one line, naming its function and `cosmic docs`: the
 --- function's whole doc comment describes its use, not this failure, and
 --- would bury the message. Where functions word a failure alike, that line
---- names the first three and how many more there are. A message Lua itself wrote
+--- names three of them and how many more there are, and no `cosmic docs`. A message Lua itself wrote
 --- (`attempt to ...`, `module '...' not found`, `bad argument #n to ...`),
 --- or the core's `must` (`e!` of a nil `e`), has none: the catalog is for the messages cosmic's own code raises.
 --- [`Errors.guidance`] asks each database the store holds in turn. A program run from its source
@@ -288,7 +292,7 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   end
   local head = place(symbol, file, row:integer(5))
   if not has_text then
-    local named = alike(handle, row:text(2), carried, values)
+    local named = alike(handle, row:text(2), symbol, file, row:integer(5), carried, values)
     if #named < 2 then
       return "cosmic: from " .. head .. "; cosmic docs " .. symbol .. "\n"
     end
@@ -305,9 +309,8 @@ end
 ---
 --- `attempt to call a nil value (method 'set')`, in a Teal program the
 --- checker passed, calls a method the value's type declares and the
---- value lacks. Either the value was made as a table literal that no
---- class types, and only a literal typed as a class gets the class's
---- methods; or R declares `set` (an interface's method, a function-typed
+--- value lacks. Either the value was made without its class: only a table
+--- literal typed as the class gets its methods. Or R declares `set` (an interface's method, a function-typed
 --- field) and nothing defines it. The message tells the two apart by nothing, so both are named.
 function Errors.hint(message: string): string?
   local method = message:match("^[^\n]*attempt to call a nil value %(method '([%a_][%w_]*)'%)\n") or
@@ -315,8 +318,8 @@ function Errors.hint(message: string): string?
   if method == nil then
     return nil
   end
-  return "'" .. method .. "' is nil on that value: either it was made as a table literal that no class " ..
-    "types, which gets no methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
+  return "'" .. method .. "' is nil on that value: either it was made without its class, and so has none " ..
+    "of its methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
     "or R declares '" .. method .. "' and does not define it (`function " .. method .. "(self, ...)` inside the class)"
 end
 

@@ -158,7 +158,7 @@ local function test_the_coverage_line_and_a_floor_print_one_figure()
 end
 
 --- A test that called a method its value lacks -- a record's value made
---- as a table literal that no class types -- is told how to make one
+--- as a table literal that is not typed as its class -- is told how to make one
 --- that has it, straight under its failure line
 --- and ahead of what the runner appended to the message.
 local function test_a_missing_method_is_told_the_class()
@@ -169,8 +169,8 @@ local function test_a_missing_method_is_told_the_class()
   local text = table.concat(lines, "\n")
   assert(text ==
       "test: FAIL  kv_example basic_usage: kv_example:9: attempt to call a nil value (method 'set')\n" ..
-      "  hint: 'set' is nil on that value: either it was made as a table literal that no class " ..
-      "types, which gets no methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
+      "  hint: 'set' is nil on that value: either it was made without its class, and so has none " ..
+      "of its methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
       "or R declares 'set' and does not define it (`function set(self, ...)` inside the class)\n" ..
       "  its directory is kept: /tmp/x\n" ..
       "  rerun: cosmic test kv_example.tl:basic_usage", text)

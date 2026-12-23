@@ -5,6 +5,7 @@
 local Errors = require("cosmic.errors")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
+local source_run = require("internal.cosmic.source_run")
 
 --- A catalog row: its message, its own guidance (nil to take the doc
 --- comment of `symbol` in `module` instead), and where it was found.
@@ -120,7 +121,7 @@ local function test_the_words_of_a_comparison_are_not_enough()
   assert(truncated ~= nil and truncated:find("Truncated.", 1, true) ~= nil, tostring(truncated))
 end
 
---- Where functions word a failure alike, punctuation and common words aside, each is named, one with two such rows once,
+--- Where functions word a failure alike, punctuation aside, each is named, the matched row's first, one with two such rows once,
 --- and past three their number is told.
 local function test_functions_that_share_a_message_are_each_named()
   local function from(module: string, symbol: string, line: integer, words?: string): Row
@@ -128,14 +129,35 @@ local function test_functions_that_share_a_message_are_each_named()
       file = module .. ".tl", line = line }
   end
   local message = "zorb: the zorblax is zero"
-  local prove, verify = from("zorb", "Zorb.prove", 48), from("zorb", "Zorb.verify", 53, ": zorblax zero")
-  local other = from("zorb", "Zorb.other", 70, "the zorblax quuxifier is zero")
+  local prove, verify = from("zorb", "Zorb.prove", 48), from("zorb", "Zorb.verify", 53, ": The zorblax is zero, ")
+  local other = from("zorb", "Zorb.other", 70, "the zorblax is not zero")
   local said = Errors.guidance_in(catalog({ prove, verify, from("zorb", "Zorb.prove", 60), other }), message)
   assert(said == "cosmic: from Zorb.prove (zorb.tl:48) or Zorb.verify (zorb.tl:53)\n", tostring(said))
   local many = Errors.guidance_in(catalog({ prove, verify, from("quux", "Quux.a", 1), from("quux", "Quux.b", 2),
     from("quux", "Quux.c", 3) }), message)
   assert(many == "cosmic: from Zorb.prove (zorb.tl:48) or Zorb.verify (zorb.tl:53) or Quux.a (quux.tl:1) or 2 more\n",
     tostring(many))
+end
+
+--- In a program run from its source, only the functions of the modules the program carries are named.
+local function test_functions_the_program_does_not_carry_are_not_named()
+  local function from(module: string, symbol: string): Row
+    return { message = "the zorblax is zero", text = nil, module = module, symbol = symbol, file = module .. ".tl",
+      line = 1 }
+  end
+  local db = catalog({ from("lib", "Lib.a"), from("other", "Other.a"), from("cmd.spam.near", "Near.a") })
+  assert(db:exec([[
+    CREATE TABLE modules (path TEXT, kind TEXT, file TEXT);
+    INSERT INTO modules VALUES ('cmd.spam.main', 'module', 'cmd/spam/main.tl'), ('lib', 'module', 'lib.tl'),
+      ('other', 'module', 'other.tl'), ('cmd.spam.near', 'module', 'cmd/spam/near.tl');
+    CREATE TABLE imports (path TEXT, requires TEXT);
+    INSERT INTO imports VALUES ('cmd.spam.main', 'lib');
+  ]]))
+  local before = source_run.main
+  source_run.main = "cmd.spam.main"
+  local said = Errors.guidance_in(db, "zorb: the zorblax is zero")
+  source_run.main = before
+  assert(said == "cosmic: from Lib.a (lib.tl:1) or Near.a (cmd.spam.near.tl:1)\n", tostring(said))
 end
 
 --- A row with no guidance of its own prints one line naming its

@@ -50,8 +50,8 @@ function Example.guidance()
 end
 
 --- What to do about an error Lua itself raised, read from its message:
---- here a method called on a value made as a table literal that no
---- class types, which gets no methods. An error nothing
+--- here a method called on a value made as a table literal that is
+--- not typed as the class with the method. An error nothing
 --- caught prints this beneath it, and a failed test under its failure
 --- line.
 function Example.hint()
@@ -61,8 +61,8 @@ function Example.hint()
   local err = tostring(raised)
   local text = assert(Errors.hint(err))
   print(text)
-  assert(text == "'bump' is nil on that value: either it was made as a table literal that no class " ..
-      "types, which gets no methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
+  assert(text == "'bump' is nil on that value: either it was made without its class, and so has none " ..
+      "of its methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
       "or R declares 'bump' and does not define it (`function bump(self, ...)` inside the class)", text)
   assert(Errors.guidance(err) == "cosmic: hint: " .. text .. "\n")
   assert(Errors.hint("nothing whatever like any message") == nil)
