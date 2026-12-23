@@ -340,7 +340,7 @@ local function test_check_passes_an_example_that_asks_for_help()
     -- What the check takes, dispatch takes.
     local words = Testing.words("time " .. line)
     local ran, why = Flags.dispatch(words, 1, commands(), "ledger", documented)
-    assert(ran ~= nil and ran.help ~= "", line .. ": " .. why)
+    assert(ran ~= nil and ran.help ~= "", line .. ": " .. tostring(why))
   end
   for _, case in ipairs({
       { line = "help later", why = "time: no such command: later" },

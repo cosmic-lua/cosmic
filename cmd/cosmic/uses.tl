@@ -90,7 +90,7 @@ end
 local function run_uses(argv: {string}): integer
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(UsesCommand.spec))
   if parsed == nil then
-    log:complain("uses: " .. parse_trouble)
+    log:complain("uses: " .. tostring(parse_trouble))
     return 2
   end
   if parsed.set["--unused"] == true then

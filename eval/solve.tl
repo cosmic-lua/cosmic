@@ -109,7 +109,7 @@ local SPEC <const>: {string: Flags.Option} = {
 --- Reads the command line: the arena, and the options of `SPEC`.
 function Solve.parse(argv: {string}): Solve.Options?, string
   local got, why = Flags.parse(argv, 1, SPEC)
-  if got == nil then return nil, why end
+  if got == nil then return nil, tostring(why) end
   local arena = got.words[1]
   if arena == nil then return nil, "an arena is required" end
   if #got.words > 1 then return nil, "one arena only: " .. got.words[2]! end

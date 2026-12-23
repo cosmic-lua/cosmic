@@ -1792,13 +1792,14 @@ return commands
 
 local till_module = [[
 local Commands = require("commands")
+local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 
 local record Till
 end
 
 --- Runs the till with `argv`, its commands documented by the record that holds them.
-function Till.run(argv: {string}): Flags.Dispatched?, string
+function Till.run(argv: {string}): (Flags.Dispatched) | (nil, Failure)
   return Flags.dispatch(argv, 1, { ring = Commands.ring, journal = Commands.journal, void = Commands.void }, "till",
     { pages = "commands", groups = { "Sales", "Reports" },
       topics = { closing = { guide = "closing", about = "how the day ends", see = { "journal" } } } })
@@ -1814,7 +1815,7 @@ local Till = require("till")
 return function(argv: {string}): integer
   local ran, why = Till.run(argv)
   if ran == nil then
-    local _, _ = Fs.put(Fs.stderr, "till: " .. why .. "\n")
+    local _, _ = Fs.put(Fs.stderr, "till: " .. tostring(why) .. "\n")
     return 2
   end
   if ran.help ~= "" then
@@ -1842,7 +1843,7 @@ local function test_a_topic_s_page_is_its_guide()
     "\n\nsee also: journal", ran.help)
   local missing, why = Flags.dispatch({ "help", "opening" }, 1, { ring = Commands.ring }, "till",
     { pages = "commands", topics = { opening = { guide = "opening" } } })
-  assert(missing == nil and why == "help: the topic opening's guide, doc/guides/opening.md, is not in the documentation",
+  assert(missing == nil and tostring(why) == "help: the topic opening's guide, doc/guides/opening.md, is not in the documentation",
     why)
 end
 

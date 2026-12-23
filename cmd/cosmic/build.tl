@@ -98,7 +98,7 @@ local function run(argv: {string}, at?: string, carried?: string): integer
   local started = Clock.monotonic_ns()
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
-    log:complain("build: " .. parse_trouble)
+    log:complain("build: " .. tostring(parse_trouble))
     return 2
   end
   local arch = parsed.values["--arch"]
