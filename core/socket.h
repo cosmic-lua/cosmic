@@ -186,7 +186,7 @@ COSMIC_SYSCALL(multicast_settings, 1);
  * --- One entry of `getifaddrs(3)`: an interface, and one of its addresses where the entry holds an IPv4 or IPv6 one.
  * ---@class InterfaceEntry
  * ---@field name string the interface's name: "lo", "en0"
- * ---@field index integer the interface's index, from 1; 0 where the system names none
+ * ---@field index integer the interface's index, from 1; 0 where the system names none, as for one removed since it was listed
  * ---@field up boolean whether the interface is up (IFF_UP)
  * ---@field loopback boolean whether it is a loopback interface (IFF_LOOPBACK)
  * ---@field multicast boolean whether it carries multicast (IFF_MULTICAST)

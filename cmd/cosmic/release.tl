@@ -695,9 +695,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
 
   if target == nil and not to_cache and pin == nil then
     if as_json then
-      local encoded = assert(Json.encode({ tag = release.tag, commit = release.commit,
-        published_at = release.published_at, url = binary_url(release.tag, asset), sha256 = digest }, { layout = "expanded" }))
-      return written(to.out(encoded .. "\n"))
+      return bare.print_json(to.out, complain, { tag = release.tag, commit = release.commit,
+        published_at = release.published_at, url = binary_url(release.tag, asset), sha256 = digest }, "expanded")
     end
     return written(to.out(pin_lines))
   end

@@ -7,6 +7,7 @@
 ---     log:complain("no such note: 9")     -- stderr: "notes: no such note: 9"
 
 local Fs = require("cosmic.fs")
+local type Failure = require("cosmic.failure")
 
 local record Log
   --- Where one program's lines go, and the name its complaints carry.
@@ -14,29 +15,28 @@ local record Log
     --- The name `complain` prefixes to a line, as `name: line`.
     name: string
 
-    --- `line` on stdout, as it is. False and why when the write fails,
-    --- as it does once a reader has closed the pipe; a caller that has
-    --- nowhere else to say so may ignore it.
-    say: function(self: Logger, line: string): boolean, string
+    --- `line` on stdout, as it is. Nil when the write lands, and a [`cosmic.failure`] that says why when it fails,
+    --- as it does once a reader has closed the pipe; a caller that has nowhere else to say so may ignore it.
+    say: function(self: Logger, line: string): Failure?
 
     --- Writes `line` to stderr, after the logger's name and ": ", and
     --- returns as `say` does.
-    mut complain: function(self: Logger, line: string): boolean, string
+    mut complain: function(self: Logger, line: string): Failure?
   end
 end
 
 --- Writes `text` to `fd`, and returns as a Logger's calls do.
-local function put(fd: integer, text: string): boolean, string
+local function put(fd: integer, text: string): Failure?
   local wrote, why = Fs.put(fd, text)
-  if not wrote then return false, tostring(why) end
-  return true, ""
+  if not wrote then return why end
+  return nil
 end
 
-local function say(_: Log.Logger, line: string): boolean, string
+local function say(_: Log.Logger, line: string): Failure?
   return put(Fs.stdout, line .. "\n")
 end
 
-local function complain(self: Log.Logger, line: string): boolean, string
+local function complain(self: Log.Logger, line: string): Failure?
   return put(Fs.stderr, self.name .. ": " .. line .. "\n")
 end
 

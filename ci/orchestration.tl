@@ -2251,28 +2251,21 @@ local function phase_portable(p: PlatformContext): integer
   local executable = portable_d .. "/cosmic-portable"
   local portable_context: Context = { db = c.db, worker = c.worker, run = c.run,
     attempt = c.attempt, root = fresh, driver = c.driver, phase = c.phase }
-  local s = 0
   -- The suite reruns the local suite's tests under the portable build,
   -- or, where it stands on verdicts, those whose key holds the artifact
   -- they ran under (below); the artifact carries the cores the tree's
   -- tool does (`ProductSetup`);
   -- each leg's launcher, runtime and identity fixtures still run the
   -- portable product's launcher (phase_fixtures). ci.yml runs it on
-  -- every whole leg; COSMIC_CI_PORTABLE_SUITE=skip skips it (ci/run-local).
-  -- A leg that skips it still checks the artifact unchanged since
-  -- assemble (attest).
-  if named("COSMIC_CI_PORTABLE_SUITE") == "skip" then
-    local _, _ = Fs.put(Fs.stderr, "portable suite: skipped on this leg " ..
-        "(COSMIC_CI_PORTABLE_SUITE=skip)\n")
-  else
-    -- Where the other suites stand on verdicts (`stands`), it stands on
-    -- the local suite's ([`suite_verdicts`]), given the environment that
-    -- one is ([`suite_env`]): a sealed worker's key is the same under
-    -- either artifact, and every other worker's holds its launcher;
-    -- elsewhere it runs every test, as they do.
-    s = suite(portable_context, "portable", executable, portable_d,
-      Orchestration.suite_env("portable", p.work, Env.all()))
-  end
+  -- every whole leg.
+  --
+  -- Where the other suites stand on verdicts (`stands`), it stands on
+  -- the local suite's ([`suite_verdicts`]), given the environment that
+  -- one is ([`suite_env`]): a sealed worker's key is the same under
+  -- either artifact, and every other worker's holds its launcher;
+  -- elsewhere it runs every test, as they do.
+  local s = suite(portable_context, "portable", executable, portable_d,
+    Orchestration.suite_env("portable", p.work, Env.all()))
   local hash_called, hash_error = pcall(function(): boolean
     write(portable_d .. "/portable-artifact.after.sha256", hash(executable) .. "\n")
     assert(read(portable_d .. "/portable-artifact.before.sha256") ==
@@ -2294,13 +2287,6 @@ local function phase_portable_boundary(p: PlatformContext): integer
   local fresh = p.fresh
   local portable_context: Context = { db = c.db, worker = c.worker, run = c.run,
     attempt = c.attempt, root = fresh, driver = c.driver, phase = c.phase }
-  -- No suite ran (phase_portable), so no database and no cache of its
-  -- to hold across the boundary.
-  if named("COSMIC_CI_PORTABLE_SUITE") == "skip" then
-    local _, _ = Fs.put(Fs.stderr, "portable boundary: skipped on this leg " ..
-        "(COSMIC_CI_PORTABLE_SUITE=skip)\n")
-    return 0
-  end
   local s = snapshot(portable_context, portable_d, "portable-boundary",
     portable_d .. "/cosmic-portable")
   if s ~= 0 then return s end
