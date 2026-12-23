@@ -16,7 +16,6 @@ local positions = require("internal.build.positions")
 local symbols = require("internal.cosmic.symbols")
 local tree = require("internal.build.tree")
 
-local LeftRows = require("internal.build.left_rows")
 local logger = require("internal.build.logger")
 local log = logger.log
 local bind = require("internal.build.bind")
@@ -162,9 +161,9 @@ function docs.databases(store?: {Sqlite.Handle}, at?: string, known?: docs.Known
     own_tree = standing.own
   end
   if directory ~= nil then
-    local own_path = build_paths.under(directory).projection
+    local layout = build_paths.under(directory)
     -- The modules the last build has no rows of come after it, which hides those it holds.
-    for _, path in ipairs({ own_path, LeftRows.path(own_path) }) do
+    for _, path in ipairs({ layout.projection, layout.left }) do
       local own = if assert(Fs.status(path)).exists then project_database(path, project) else nil end
       -- Where the projection is not read, neither is what is kept beside it, which the same code wrote.
       if own == nil then break end

@@ -13,16 +13,12 @@ local Fs = require("cosmic.fs")
 local schema = require("internal.build.schema")
 local Sqlite = require("cosmic.sqlite")
 local bind = require("internal.build.bind")
+local type build_paths = require("internal.build.paths")
 
 local record LeftRows
 end
 
 local text = bind.text
-
---- Where the rows beside the projection at `projection` are.
-function LeftRows.path(projection: string): string
-  return projection .. ".left"
-end
 
 --- The tables a lookup reads by module: the column that names the module each row is of, and what a copy takes in
 --- place of all the row's columns. A rowid is given anew, since the rows may come from two databases.
@@ -102,14 +98,14 @@ local function written(db: Sqlite.Handle, sources: {string}, path: string): bool
   return true, ""
 end
 
---- Writes beside the projection at `projection`, which a write is about to replace with the one attached to `db` as
+--- Writes beside the projection of the build directory `layout`, which a write is about to replace with the one attached to `db` as
 --- `out`, the rows of the modules `out` leaves out: as the projection replaced has them, or as the rows kept beside it
 --- do. `db` is the working database, in no transaction, whose `files` name the tree's; the caller holds the rebuild
 --- lock.
-function LeftRows.keep(db: Sqlite.Handle, projection: string): boolean, string
-  local at = LeftRows.path(projection)
+function LeftRows.keep(db: Sqlite.Handle, layout: build_paths.Layout): boolean, string
+  local at = layout.left
   local sources: mut {string} = {}
-  for _, one in ipairs({ { name = "replaced", path = projection }, { name = "older", path = at } }) do
+  for _, one in ipairs({ { name = "replaced", path = layout.projection }, { name = "older", path = at } }) do
     local there, _ = Fs.status(one.path)
     if there ~= nil and there.exists then
       local joined, _ = db:run("ATTACH DATABASE ?1 AS " .. one.name, { text(one.path) })
@@ -126,9 +122,9 @@ function LeftRows.keep(db: Sqlite.Handle, projection: string): boolean, string
   return true, ""
 end
 
---- Whether the rows beside the projection at `projection` hold a module whose file the tree no longer has.
-function LeftRows.outdated(db: Sqlite.Handle, projection: string): boolean
-  local at = LeftRows.path(projection)
+--- Whether the rows beside the projection of the build directory `layout` hold a module whose file the tree no longer has.
+function LeftRows.outdated(db: Sqlite.Handle, layout: build_paths.Layout): boolean
+  local at = layout.left
   local there, _ = Fs.status(at)
   if there == nil or not there.exists then return false end
   local joined, _ = db:run("ATTACH DATABASE ?1 AS older", { text(at) })
@@ -138,20 +134,20 @@ function LeftRows.outdated(db: Sqlite.Handle, projection: string): boolean
   return rows ~= nil and #rows > 0
 end
 
---- Writes the rows beside the projection at `projection`, which stands, again: less those of a module whose file is
+--- Writes the rows beside the projection of the build directory `layout`, which stands, again: less those of a module whose file is
 --- gone. `db` and the lock are as [`LeftRows.keep`] takes them.
-function LeftRows.again(db: Sqlite.Handle, projection: string): boolean, string
-  local joined, join_trouble = db:run("ATTACH DATABASE ?1 AS out", { text(projection) })
+function LeftRows.again(db: Sqlite.Handle, layout: build_paths.Layout): boolean, string
+  local joined, join_trouble = db:run("ATTACH DATABASE ?1 AS out", { text(layout.projection) })
   if not joined then return false, tostring(join_trouble) end
-  local ok, trouble = LeftRows.keep(db, projection)
+  local ok, trouble = LeftRows.keep(db, layout)
   local _, _ = db:exec("DETACH out")
   if not ok then return false, trouble end
   return true, ""
 end
 
---- Removes the rows beside the projection at `projection`, which leaves out no module.
-function LeftRows.drop(projection: string)
-  local _, _ = Fs.remove(LeftRows.path(projection))
+--- Removes the rows beside the projection of the build directory `layout`, which leaves out no module.
+function LeftRows.drop(layout: build_paths.Layout)
+  local _, _ = Fs.remove(layout.left)
 end
 
 return LeftRows

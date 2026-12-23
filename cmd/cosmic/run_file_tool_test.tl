@@ -544,7 +544,7 @@ local function test_a_left_out_module_keeps_its_last_good_documentation(tmp: str
     local result = assert(Child.run(started.argv, started.options))
     return tostring(result.stdout) .. tostring(result.stderr)
   end
-  local left = require("internal.build.left_rows").path(require("internal.build.paths").resolve(root, Test.environment()).projection)
+  local left = require("internal.build.paths").resolve(root, Test.environment()).left
   local function expect(words: {string}, wanted: string, held: boolean)
     local got = said(words)
     assert((got:find(wanted, 1, true) ~= nil) == held, table.concat(words, " ") .. " said " .. got)
@@ -576,6 +576,16 @@ local function test_a_left_out_module_keeps_its_last_good_documentation(tmp: str
   assert(Fs.write(root .. "/bad.tl", lib("two", bad, "Good.one()")))
   assert(run_in(root, "main.tl").code == 0)
   assert(not assert(Fs.status(left)).exists, "a whole build left the kept rows behind")
+  -- The tree a lookup last answered from whole is there again once the module added since, and broken, is deleted.
+  assert(Fs.remove(root .. "/bad.tl"))
+  expect({ "docs", "good.one" }, "Answers of one.", true)
+  assert(Fs.write(root .. "/bad.tl", lib("two", bad, "Good.one()")))
+  assert(run_in(root, "main.tl").code == 0)
+  assert(Fs.write(root .. "/bad.tl", lib("two", bad, 'Good.one() + "x"')))
+  assert(run_in(root, "main.tl").code == 0)
+  expect({ "docs", "bad.two" }, "Answers of two.", true)
+  assert(Fs.remove(root .. "/bad.tl"))
+  expect({ "docs", "bad.two" }, "Answers of two.", false)
 end
 
 --- A tree whose projection is gone since its last good run builds it again.

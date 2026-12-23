@@ -1394,7 +1394,8 @@ function writer.write_result(handle: work.Handle, out: string,
   -- The modules a build refused or left out have no rows in what it writes; those a tree's own projection lacks are
   -- kept beside it ([`internal.build.left_rows`]).
   local partial = #result.left_out > 0 or #result.refused > 0
-  local is_projection = out == build_paths.under(handle.dir).projection
+  local layout = build_paths.under(handle.dir)
+  local is_projection = out == layout.projection
   if not handle.inside then
     local begun, begin_trouble = work.begin(handle)
     if not begun then return false, begin_trouble end
@@ -1424,12 +1425,12 @@ function writer.write_result(handle: work.Handle, out: string,
     last_signed = signature
     last_links = pending.digest
     if is_projection and not partial then
-      LeftRows.drop(out)
-    elseif is_projection and LeftRows.outdated(db, out) then
+      LeftRows.drop(layout)
+    elseif is_projection and LeftRows.outdated(db, layout) then
       -- A module left out is in no signature, so its file may be gone while the projection stands.
       local took, _ = hold_lock(handle, out, reader)
       if took ~= nil then
-        local _, _ = LeftRows.again(db, out)
+        local _, _ = LeftRows.again(db, layout)
         if took then rebuild_lock.release() end
       end
     end
@@ -1515,7 +1516,7 @@ function writer.write_result(handle: work.Handle, out: string,
   end
   -- Kept only for what reads the documentation, so a failure costs the modules left out their pages, not the write.
   if ok and partial and is_projection then
-    local _, _ = LeftRows.keep(db, out)
+    local _, _ = LeftRows.keep(db, layout)
   end
   if ok then
     local vacuumed, vacuum_why = db:run("VACUUM out INTO ?1", { text(out .. ".building") })
@@ -1534,7 +1535,7 @@ function writer.write_result(handle: work.Handle, out: string,
   if ok and reusing then
     ok, trouble = rebase(handle, standing, signature)
   end
-  if ok and is_projection and not partial then LeftRows.drop(out) end
+  if ok and is_projection and not partial then LeftRows.drop(layout) end
   if took then
     rebuild_lock.release()
   end
