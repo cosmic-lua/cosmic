@@ -6,6 +6,7 @@
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
+local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Oauth = require("cosmic.oauth")
 local Url = require("cosmic.url")
@@ -14,8 +15,8 @@ local record Example
 end
 
 --- The URL that sends a browser to sign in. The client keeps `state`, to
---- compare with the one the browser comes back with, and the verifier, to
---- send with the code.
+--- compare with the one the browser comes back with ([`Example.tokens`]), and
+--- the verifier, to send with the code.
 function Example.pkce()
   local pkce = assert(Oauth.pkce())
   local state = assert(Oauth.random(16))
@@ -27,25 +28,47 @@ function Example.pkce()
     { name = "code_challenge", value = pkce.challenge },
     { name = "code_challenge_method", value = "S256" },
   })
-  print(url)
   assert(pkce.challenge == Oauth.challenge(pkce.verifier))
+  assert(url:find("code_challenge=" .. pkce.challenge, 1, true) ~= nil)
   assert(url:find(pkce.verifier, 1, true) == nil)
 end
 
---- The code the browser came back with, traded for tokens.
+--- The code the browser came back with, traded for tokens. One that comes
+--- with another `state` than the client sent is refused before it is traded:
+--- it may be a sign-in someone else began.
 function Example.tokens()
+  local pkce = assert(Oauth.pkce())
+  local state = assert(Oauth.random(16))
+  local sent = ""
   local function endpoint(_method: string, _url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
-    print(how.body)
+    local body = how.body
+    if body is string then sent = body end
     return { status = 200, headers = {},
       body = '{"access_token":"at-1","token_type":"Bearer","expires_in":3600,"refresh_token":"rt-1","scope":"read write"}' }
   end
-  local got = assert(Oauth.post("https://as.example.test/token", {
-    { name = "grant_type", value = "authorization_code" },
-    { name = "code", value = "the-code" },
-    { name = "redirect_uri", value = "http://127.0.0.1:8400/callback" },
-    { name = "code_verifier", value = "the-verifier" },
-  }, { client_id = "my-app", timeout_ns = Clock.seconds(30), request = endpoint }))
-  local tokens = assert(Oauth.tokens(got))
+  local function trade(callback: string): (Oauth.Tokens) | (nil, Failure)
+    local query = assert(Url.decode_query(callback))
+    local states, codes = query.by_name["state"] or {}, query.by_name["code"] or {}
+    local code = codes[1]
+    if #states ~= 1 or not Hash.equal(states[1], state) then
+      return nil, Failure.new("this sign-in was not begun here")
+    end
+    if code == nil then return nil, Failure.new("the sign-in gave no code") end
+    local got, why = Oauth.post("https://as.example.test/token", {
+      { name = "grant_type", value = "authorization_code" },
+      { name = "code", value = code },
+      { name = "redirect_uri", value = "http://127.0.0.1:8400/callback" },
+      { name = "code_verifier", value = pkce.verifier },
+    }, { client_id = "my-app", timeout_ns = Clock.seconds(30), request = endpoint })
+    if got == nil then return nil, why end
+    return Oauth.tokens(got)
+  end
+  local forged, why = trade("code=another&state=guessed")
+  print(why) -- this sign-in was not begun here
+  assert(forged == nil and sent == "")
+  local tokens = assert(trade("code=the-code&state=" .. state))
+  assert(sent:find("code=the-code", 1, true) ~= nil and sent:find("client_id=my-app", 1, true) ~= nil)
+  assert(sent:find("code_verifier=" .. pkce.verifier, 1, true) ~= nil)
   local scopes = tokens.scopes or {}
   print(tokens.expires_in, table.concat(scopes, ", ")) -- 3600  read, write
   assert(tokens.access_token == "at-1" and tokens.refresh_token == "rt-1" and #scopes == 2)
@@ -65,7 +88,7 @@ function Example.error_of()
   local sign_in_again = Oauth.error_of(got) == "invalid_grant"
   local tokens, why = Oauth.tokens(got)
   print(sign_in_again, why) -- true  oauth: the token endpoint refused: "invalid_grant" ("the token was revoked")
-  assert(sign_in_again and tokens == nil)
+  assert(sign_in_again and tokens == nil and why.message:find("the token was revoked", 1, true) ~= nil)
 end
 
 return Example

@@ -10,7 +10,8 @@ local Json = require("cosmic.json")
 local record Example
 end
 
---- JSON sent and read: a body makes the request a POST.
+--- JSON sent, and the reply read as JSON. With a body and no `method`, the
+--- request is a POST.
 function Example.request()
   local reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 21\r\n\r\n" ..
     '{"id":7,"name":"tea"}'

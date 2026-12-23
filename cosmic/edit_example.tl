@@ -29,7 +29,7 @@ end
 
 --- The same over text a program already holds. The third argument is the name
 --- a refusal gives the text, and the fourth what it calls the old text. Text
---- found twice is refused: more of the line around it tells the two apart.
+--- found twice is refused: more of the text around it tells the two apart.
 function Example.apply()
   local config = "[dev]\nport = 80\n[prod]\nport = 80\n"
   local vague, why = Edit.apply(config, { { old = "port = 80", new = "port = 443" } }, "app.toml", "old")

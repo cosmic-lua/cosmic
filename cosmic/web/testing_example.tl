@@ -52,10 +52,11 @@ function Example.with_client()
     end,
   }
   Testing.with_client(app, function(client: Testing.Client)
+    events[#events + 1] = "test"
     assert(client:get("/").status == 204)
   end)
-  print(table.concat(events, " ")) -- open request close
-  assert(table.concat(events, " ") == "open request close")
+  print(table.concat(events, " ")) -- open test request close
+  assert(table.concat(events, " ") == "open test request close")
 end
 
 --- The same app behind a real server, for what the in-process client cannot

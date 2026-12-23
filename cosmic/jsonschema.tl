@@ -8,7 +8,7 @@
 ---       '{"type":"object","properties":{"n":{"type":"integer","minimum":0}},"required":["n"]}')!))
 ---     assert(schema:check({ n = 2 }))
 ---     local ok, why = schema:check({ n = -1 })
----     print(ok, why!.path, why!.message) -- false  /n  -1 is less than the minimum, 0
+---     print(ok, why!.path, why!.message) -- nil  /n  -1 is less than the minimum, 0
 ---     local id = assert(JsonSchema.compile({ type = "string", pattern = "^t\\d+$" }))
 ---     assert(id:check("t7") and not id:check("x7"))
 ---

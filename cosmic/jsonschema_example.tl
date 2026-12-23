@@ -25,10 +25,11 @@ function Example.check()
   local ok, why = schema:check({ name = "tea", tags = Json.array({ "hot", "warm" }) })
   assert(ok == nil)
   print(why.path, why.message)
-  assert(why.path == "/tags/1")
+  assert(why.path == "/tags/1" and why.message:find("warm", 1, true) ~= nil)
   local missing, missing_why = schema:check({ tags = Json.array() })
   assert(missing == nil)
   print(missing_why.message)
+  assert(missing_why.path == "" and missing_why.message:find("name", 1, true) ~= nil)
 end
 
 --- A definition named once in `$defs` and used by `$ref`, here a tree whose
@@ -49,11 +50,13 @@ function Example.ref()
   assert(why.path == "/children/0/children/0")
 end
 
---- A schema with a keyword this module does not assert is refused as it
---- compiles, so a misspelt one cannot pass every value.
+--- A schema with a keyword this module does not know is refused as it
+--- compiles, so a misspelt one cannot pass every value. A word for a reader
+--- (`title`, `format`, `x-...`) is let through, and asserts nothing.
 function Example.compile()
   local schema, why = JsonSchema.compile({ type = "string", maxLenght = 5 })
   print(why)
+  assert(JsonSchema.compile({ type = "string", title = "A name", ["x-owner"] = "shop" }))
   assert(schema == nil and tostring(why):find("maxLenght", 1, true) ~= nil)
 end
 

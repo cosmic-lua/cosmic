@@ -8,6 +8,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Github = require("cosmic.github")
 local Http = require("cosmic.http")
+local Json = require("cosmic.json")
 
 local record Example
 end
@@ -35,18 +36,29 @@ function Example.repository()
   assert(other == nil)
 end
 
---- A pull request opened as a draft, from a branch already pushed.
+--- A pull request opened as a draft, from a branch already pushed. `token`
+--- is a fine-grained token, or an App's from [`Github.installation_token`]:
+--- read it from a file or the environment, never write it in the program.
 function Example.create_pull()
+  local token = "read from a file"
   local repo = assert(Github.repository("https://github.com/octo/tool"))
-  local opts = answering(201, '{"number":12,"html_url":"https://github.com/octo/tool/pull/12"}')
-  local pull = assert(Github.create_pull("the-token", repo, {
+  local sent = ""
+  local opts: Github.Options = { timeout_ns = Clock.seconds(30),
+    request = function(_method: string, _url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+      local body = how.body
+      if body is string then sent = body end
+      return { status = 201, headers = {}, body = '{"number":12,"html_url":"https://github.com/octo/tool/pull/12"}' }
+    end }
+  local pull = assert(Github.create_pull(token, repo, {
     title = "Add the feature", head = "feature", base = "main", body = "What it does.", draft = true,
   }, opts))
   print(pull.number, pull.url) -- 12  https://github.com/octo/tool/pull/12
   assert(pull.number == 12)
+  local asked = Json.decode_object(sent)!
+  assert(asked["draft"] == true and asked["head"] == "feature" and asked["base"] == "main")
 end
 
---- The newest release of a public repository, read with no token, and the
+--- The latest release of a public repository, read with no token, and the
 --- asset of it a program wants. A repository with no release fails, its
 --- `code` 404.
 function Example.latest_release()

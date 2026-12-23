@@ -14,12 +14,14 @@ function Example.get()
   local port = Env.get("EXAMPLE_PORT") or "8080"
   assert(Env.set("EXAMPLE_PORT", "9090"))
   local chosen = Env.get("EXAMPLE_PORT") or "8080"
-  print(port, chosen) -- 8080  9090
-  assert(port == "8080" and chosen == "9090")
+  assert(Env.set("EXAMPLE_PORT", ""))
+  local empty = Env.get("EXAMPLE_PORT") or "8080"
+  print(port, chosen, #empty) -- 8080  9090  0
+  assert(port == "8080" and chosen == "9090" and empty == "")
 end
 
---- A variable set, then unset with nil. A name no variable can have fails,
---- and changes nothing.
+--- A variable set, then unset with nil. A name that no variable can have
+--- fails.
 function Example.set()
   assert(Env.set("EXAMPLE_MODE", "fast"))
   assert(Env.get("EXAMPLE_MODE") == "fast")
@@ -41,22 +43,30 @@ function Example.with()
   assert(Env.with("EXAMPLE_NAME", "ada", function() said = greeting() end))
   print(said, greeting()) -- hello, ada  hello, stranger
   assert(said == "hello, ada" and greeting() == "hello, stranger")
+  local ran, _ = pcall(function()
+    assert(Env.with("EXAMPLE_NAME", "ada", function() error("a bug") end))
+  end)
+  assert(not ran and greeting() == "hello, stranger")
 end
 
---- The environment to start a child with: a copy of this process's, less a
---- secret and with a setting of the child's own. Changing the copy does not
---- change the process.
+--- The environment to start a child with, as [`Child.Options.env`]: a copy of
+--- this process's, less a secret and with a setting of the child's own.
+--- Changing the copy does not change the process.
 function Example.all()
   assert(Env.set("EXAMPLE_TOKEN", "s3cret"))
   local env = Env.all()
+  assert(env["EXAMPLE_TOKEN"] == "s3cret")
   env["EXAMPLE_TOKEN"] = nil
   env["EXAMPLE_COLOR"] = "never"
-  print(env["EXAMPLE_COLOR"], Env.get("EXAMPLE_COLOR"), Env.get("EXAMPLE_TOKEN")) -- never  nil  s3cret
+  print(env["EXAMPLE_TOKEN"], env["EXAMPLE_COLOR"], Env.get("EXAMPLE_COLOR")) -- nil  never  nil
+  assert(env["EXAMPLE_TOKEN"] == nil and env["EXAMPLE_COLOR"] == "never")
   assert(Env.get("EXAMPLE_TOKEN") == "s3cret" and Env.get("EXAMPLE_COLOR") == nil)
 end
 
---- A secret handed over in the environment, moved out of the memory where
---- other processes of the user can read it. This process still reads it.
+--- What a program does first with a secret it was started with: `hide` moves
+--- it out of the memory where another process of the user can read it, and
+--- [`Env.get`] still finds it. It is false for a variable that is not set.
+--- (The example sets its own, which was never in that memory.)
 function Example.hide()
   assert(Env.set("EXAMPLE_TOKEN", "s3cret"))
   assert(Env.hide("EXAMPLE_TOKEN"))
