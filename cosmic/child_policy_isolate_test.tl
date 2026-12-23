@@ -516,6 +516,7 @@ local function test_a_root_that_cannot_be_built_says_which_step_failed(tmp: stri
   end
   assert(why.message:find("Symbolic link loop", 1, true) and why.message:find("step of making", 1, true), why)
   assert(not why.message:find("user namespace", 1, true), why)
+  assert(not ChildPolicy.unsandboxable(tostring(why)), "the fixture takes it for the host's refusal, so a test would skip: " .. tostring(why))
 end
 
 local function test_a_directory_nothing_grants_cannot_be_started_in_under_isolate_file(tmp: string)
