@@ -1075,6 +1075,37 @@ local function test_a_type_parameter_bounded_by_some_is_never_nil()
   assert(e.code == "bound_unmet" and e.fix == "bound `U` by `Some` where it is declared (`<U is Some>`)", e.fix)
 end
 
+--- A type parameter is fixed by a function argument that answers a value or a failure, from the list that holds the value.
+local function test_a_type_parameter_is_fixed_by_a_function_of_two_lists()
+  local head = "local record A\n  n: integer\nend\n" ..
+    "local function use<T is Some>(read: function(integer): (T) | (nil, string)): T?\n  local v, _ = read(1)\n  return v\nend\n" ..
+    "local function some<V>(xs: {V}): {V}?\n  if #xs == 0 then return nil end\n  return xs\nend\n" ..
+    "local function all<T is Some>(read: function(integer): (T) | (nil, string)): {T}\n" ..
+    "  local v, _ = read(1)\n  if v == nil then return {} end\n  return { v }\nend\n" ..
+    "local function mine(n: integer): (A) | (nil, string)\n  if n == 0 then return nil, \"z\" end\n  return { n = n }\nend\n"
+  Programs.stands(head .. "local q = use(mine)\nif q ~= nil then print(q.n) end\n", "1")
+  Programs.stands(head .. "local xs = some(all(mine))\nif xs ~= nil then print(#xs) end\n", "1")
+  -- A function that only answers the value fixes it too, and one that only fails fixes nothing.
+  Programs.stands(head .. "local q = use(function(n: integer): integer return n end)\nprint(q)\n", "1")
+  Programs.refused(head .. "local q = use(function(_: integer): (nil, string) return nil, \"no\" end)\nprint(q)\n", "cannot_infer")
+  -- The values that name no parameter tell the lists apart: `true` and `false` here.
+  Programs.stands("local function got<T>(f: function(): (true, T) | (false, string)): T?\n  local ok, v = f()\n" ..
+      "  if ok then return v end\n  return nil\nend\nlocal function mine(): (true, integer) | (false, string) return true, 4 end\n" ..
+      "print(got(mine))\n", "4")
+  -- What another argument, or the type expected, says goes first: the lists only fill what nothing else does.
+  Programs.stands("local function attempt<T>(f: function(): (boolean, T), other: T): T\n  local ok, v = f()\n" ..
+      "  if ok then return v end\n  return other\nend\n" ..
+      "local function mine(): (true, integer) | (false, string) return true, 4 end\n" ..
+      "local function run(u: integer | string)\n  print(attempt(mine, u))\nend\nrun(1)\n", "4")
+  Programs.stands("local interface Animal\n  name: string\nend\nlocal class Dog is Animal\n  name: string\nend\n" ..
+      "local function second<T>(f: function(): (string?, T)): T\n  local _, v = f()\n  return v\nend\n" ..
+      "local function mine(): (string, Dog) | (nil, Animal)\n  local d: Dog = { name = \"d\" }\n  return nil, d\nend\n" ..
+      "local a: Animal = second(mine)\nprint(a.name)\n", "d")
+  -- The type found is held to the bound, and to the rest of the call.
+  Programs.refused(head .. "local q = use(function(n: integer): integer? return n end)\nprint(q)\n", "bound_unmet")
+  Programs.refused(head .. "local q: string? = use(mine)\nprint(q)\n", "not_assignable")
+end
+
 --- A test against `false` drops `false` where it fails: `T | false` is `T` there, so "none" as a value is taken apart
 --- without `is`, which a type parameter has no tag for.
 local function test_a_test_against_false_drops_false_where_it_fails()
