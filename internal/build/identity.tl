@@ -381,13 +381,13 @@ local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')
 --- functions they add (`deflate`, `sha256`, the vector functions), the hashes, the compressors, and the decoders the
 --- rows of the CA roots and revocations are parsed with (JSON, base64), and the store and regular expressions the
 --- writer's modules call, with what they include that holds code (regex.c's tables of Unicode, the inline helpers of
---- bytes.h, chars.h, guard.h and text.h). A C-only edit to one of them moves [`identity.writer_code`] and the links'
+--- bytes.h, chars.h, guard.h, meta.h and text.h). A C-only edit to one of them moves [`identity.writer_code`] and the links'
 --- code identity (`links_image`), so no projection is reused and no link stays resolved across it; an edit to any other
 --- core C file does not.
 local projection_core <const> = "path IN (" ..
   "'core/compress.c', 'core/compress.h', 'core/crypto.c', 'core/crypto.h', 'core/hash.c', 'core/hash.h', " ..
   "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/regex_unicode.c', " ..
-  "'core/simd_text.cpp', 'core/simd_text.h', 'core/bytes.h', 'core/chars.h', 'core/guard.h', 'core/text.h', " ..
+  "'core/simd_text.cpp', 'core/simd_text.h', 'core/bytes.h', 'core/chars.h', 'core/guard.h', 'core/meta.h', 'core/text.h', " ..
   "'core/sqlite.c', 'core/sqlite.h', 'core/store.c', 'core/store.h', 'core/vector.c', 'core/vector.h', " ..
   "'core/vfs.c', 'core/vfs.h')"
 

@@ -9,6 +9,7 @@
 
 #include "guard.h"
 #include "memory.h"
+#include "meta.h"
 #include "lauxlib.h"
 #include "process.h"
 #include "sqlite.h"
@@ -2781,11 +2782,7 @@ int cosmic_open_vector (lua_State *L) {
     dot_i8_name = "avx_vnni";
   }
 #endif
-  luaL_newmetatable(L, CORPUS_TYPE);
-  lua_newtable(L);
-  luaL_setfuncs(L, corpus_methods, 0);
-  lua_setfield(L, -2, "__index");
-  lua_pop(L, 1);
+  cosmic_metatable(L, CORPUS_TYPE, NULL, NULL, corpus_methods);
   luaL_newlib(L, module);
   return 1;
 }
