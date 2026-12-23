@@ -139,6 +139,13 @@ function Carry.add(into: string, from: string): boolean, string
     if own == "" then
       local made, unmade = db:exec(sql)
       if not made then return refused(tostring(unmade)) end
+      local indexes, unindexed = db:rows("SELECT sql FROM half.sqlite_schema WHERE type = 'index' AND tbl_name = ?1 " ..
+          "AND sql IS NOT NULL", { { text = name } })
+      if indexes == nil then return refused(tostring(unindexed)) end
+      for _, index in ipairs(indexes) do
+        local indexed, trouble = db:exec(index:text(1))
+        if not indexed then return refused(tostring(trouble)) end
+      end
     elseif own ~= sql then
       return refused("its table " .. name .. " has another shape")
     end
@@ -218,14 +225,13 @@ function Carry.join(leg: string, sha: string, dir: string): Carry.Joined?, strin
 end
 
 --- `driver.tl carry-join LEG SHA DIR`: the outputs `dir`, `verdicts` and
---- `compiles` ([`Carry.join`]), 1 where the train left no whole set.
-function Carry.join_command(argv: {string}): integer
+--- `compiles` of `step` ([`Carry.join`]), 1 where the train left no whole set.
+function Carry.join_step(argv: {string}, step: StepEnv.Step): integer
   local leg, sha, dir = argv[1], argv[2], argv[3]
   if leg == nil or sha == nil or dir == nil or #argv ~= 3 then
     local _, _ = Fs.put(Fs.stderr, "carry-join: name the leg, the commit and the directory its artifacts are in\n")
     return 2
   end
-  local step = StepEnv.live(Env.all())
   local joined, why = Carry.join(leg, sha, dir)
   if joined == nil then
     step.print("carry-join: " .. why .. "; main takes nothing")
@@ -241,6 +247,11 @@ function Carry.join_command(argv: {string}): integer
     end
   end
   return 0
+end
+
+--- [`Carry.join_step`], in the process's environment.
+function Carry.join_command(argv: {string}): integer
+  return Carry.join_step(argv, StepEnv.live(Env.all()))
 end
 
 return Carry

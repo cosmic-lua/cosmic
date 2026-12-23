@@ -412,6 +412,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   assemble runs first on main's push. linux-aarch64's assemble runs the modules of
   [`ci/aarch64-linux-tests.txt`] on the checked core; a train runs them in
   that leg's native suite, on the release core.
+  The gate fails for a C function neither half of a native suite entered, as on
+  a pull request, but only once every other job passed.
   No train runs macOS: five macOS runners serve every run, and nothing would
   land while jobs waited for one. A failure only macOS shows is met by main's
   next full run, and holds up the prerelease too. A green push to main starts
@@ -531,9 +533,9 @@ is decided in the top-level `env`. The driver does not read it (it is
 `COSMIC_CI_*`, which a suite's workers are never given).
 
 The `jobs` job chooses the jobs of a run (`driver.tl jobs`, [`ci/jobs.tl`]):
-the platform job's matrix (for a train `linux-x86_64`, `check`, `product` and
-the two other Linux legs' suites; for a push to main a train's without
-`product`; for the daily run and a manual run of main or with `macos` all four
+the platform job's matrix (for a train a pull request's, `linux-aarch64`'s
+suite and the halves of `alpine-x86_64`'s; for a push to main `check` and
+the three Linux legs' suites, each whole; for the daily run and a manual run of main or with `macos` all four
 legs whole; for another manual run every leg but macOS), the `checked` job's,
 and how many products the gate compares. A pull request does not wait for
 it, some 20 s: ci.yml spells its four jobs, and

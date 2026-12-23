@@ -86,6 +86,7 @@ local function leave(dir: string, shard: string, keys: {string}, value: string)
     local db = assert(Sqlite.open(dir .. "/" .. cache .. "/" .. file, { writable = true, create = true }))
     assert(db:exec("PRAGMA journal_mode = WAL"))
     assert(db:exec("CREATE TABLE kept_v1 (key TEXT PRIMARY KEY, value TEXT NOT NULL)"))
+    assert(db:exec("CREATE INDEX kept_v1_by_value ON kept_v1 (value)"))
     for _, key in ipairs(keys) do
       assert(db:run("INSERT INTO kept_v1 VALUES (?1, ?2)", { { text = key }, { text = key .. value } }))
     end
@@ -151,9 +152,33 @@ local function test_join_takes_no_part_of_a_suite()
   refused("another shape")
 end
 
---- The command refuses words it does not take, and fails where the train's job left no file.
-local function test_the_command_takes_a_leg_a_commit_and_a_directory()
-  assert(Carry.join_command({ "linux-x86_64", SHA }) == 2)
-  assert(Carry.join_command({}) == 2)
-  assert(Carry.join_command({ "linux-x86_64", SHA, "/no/such" }) == 1)
+--- A cache only the second half holds is taken with its indexes.
+local function test_join_takes_a_cache_one_half_lacks()
+  local dir = assert(Fs.mkdtemp("cosmic-carry-test-"))
+  leave(dir .. "/1", "shard 1/2", { "x" }, "1")
+  leave(dir .. "/2", "shard 2/2", { "y" }, "2")
+  local file = dir .. "/1/verdicts/verdicts.db"
+  assert(Fs.remove(file))
+  assert(Carry.join("a", SHA, dir))
+  assert(kept(file) == "y2", kept(file))
+  local db = assert(Sqlite.open(file))
+  assert(#assert(db:rows("SELECT 1 FROM sqlite_schema WHERE name = 'kept_v1_by_value'")) == 1, "the index is lost")
+  assert(db:close())
+end
+
+--- The step outputs where the joined caches are and their names, refuses words it does not take, and fails, with no
+--- output, where the train's job left none.
+local function test_the_step_names_the_joined_caches()
+  local dir = assert(Fs.mkdtemp("cosmic-carry-test-"))
+  leave(dir .. "/1", "shard 1/2", { "x" }, "1")
+  leave(dir .. "/2", "shard 2/2", { "y" }, "2")
+  local joined = StepFake.new()
+  assert(Carry.join_step({ "a", SHA, dir }, joined.step) == 0)
+  assert(StepFake.text(joined.outputs) == "dir=" .. dir .. "/1\nverdicts=verdicts-a-01-" .. SHA .. "\ncompiles=compiles-a-02-" .. SHA .. "\n",
+    StepFake.text(joined.outputs))
+  local step = StepFake.new()
+  assert(Carry.join_step({ "a", SHA }, step.step) == 2)
+  assert(Carry.join_step({}, step.step) == 2)
+  assert(Carry.join_step({ "a", SHA, "/no/such" }, step.step) == 1)
+  assert(#step.outputs == 0)
 end

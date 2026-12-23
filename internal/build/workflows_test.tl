@@ -3032,6 +3032,8 @@ local function test_the_gate_joins_the_shares_c_functions()
   for _, key in ipairs({ "name", "path", "overwrite", "retention-days" }) do
     assert(with_of(half)[key] == with_of(upload)[key], "a half uploads its list otherwise: " .. key)
   end
+  assert(with_of(half)["if-no-files-found"] == "${{ steps.release-suite.outcome == 'success' && 'error' || 'warn' }}",
+    "a half that passed may leave no list")
   local gate = job_of(jobs, "ci").steps
   local download = step_with_id(gate, "unentered-download")
   assert(download["if"] == "!cancelled() && (github.event_name == 'pull_request' || needs.platform.result == 'success' && " ..

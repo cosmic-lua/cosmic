@@ -278,8 +278,8 @@ local LANDED_WITHIN <const> = 5 * 60
 --- seconds: then they are tried again, for a failure that was not main's
 --- own (a service, the date).
 local HELD_WITHIN <const> = 3 * 60 * 60
---- The job that sums up a train's others, and joins what the whole checked
---- suite's shares say of the C functions.
+--- The job that sums up a train's others, and joins what the native suites'
+--- halves, and the whole checked suite's shares, say of the C functions.
 local GATE <const> = "ci"
 --- The jobs of the checked suites, of which a train may run a share alone.
 local CHECKED_JOBS <const> = "^linux%-x86_64%-checked"
@@ -1127,7 +1127,8 @@ local function widened(share: TrainSuites.Share, failed: FailedJobs.Run): TrainS
     wide = wide or WIDE_JOBS[job.name] == true
     gate_alone = gate_alone and job.name == GATE
   end
-  -- The gate fails alone where no share of the whole suite entered a C function.
+  -- The gate fails alone where no share of a suite entered a C function: most often of the checked one, whose shares
+  -- a pull request did not run. Where it was a native suite's, a wide train runs that one too.
   return { number = share.number, wide = wide or (gate_alone and #failed.jobs > 0) }
 end
 
