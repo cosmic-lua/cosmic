@@ -1853,8 +1853,8 @@ end
 -- files under a lock
 ------------------------------------------------------------------
 
---- The modes git makes a file, and a directory or a program, with: less
---- the umask, so under 002 a group shares what is made.
+--- The modes git makes a file it may write again, and a directory or a
+--- program, with: less the umask, so under 002 a group shares them.
 local FILE_MODE <const> = 0x1b6
 local DIR_MODE <const> = 0x1ff
 
