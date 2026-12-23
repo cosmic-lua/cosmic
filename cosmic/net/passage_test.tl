@@ -57,8 +57,7 @@ local function test_a_dialled_connection_names_its_peer()
   end)
 end
 
---- A cancelled task's accept leaves what is passed to the next call, and
---- a loop that always has a connection to take can be cancelled.
+--- A loop that always has a connection to take can be cancelled.
 local function test_a_busy_accept_loop_can_be_cancelled()
   Poll.run(function()
     local gate <close> = assert(Passage.open())
@@ -88,16 +87,13 @@ local function test_a_busy_accept_loop_can_be_cancelled()
     task:cancel()
     assert(task:join())
     assert(kind == "cancelled", kind)
-    for _ = taken + 1, #near do
-      assert(assert(listener:accept(0)):close())
-    end
     for _, conn in ipairs(near) do
       assert(conn:close())
     end
   end)
 end
 
---- One whose wait has ended, but that is cancelled before it goes on, leaves it too.
+--- An accept whose wait has ended, but that is cancelled before it goes on, leaves what came.
 local function test_an_accept_cancelled_as_one_comes_leaves_it()
   Poll.run(function()
     local gate <close> = assert(Passage.open())
@@ -123,9 +119,8 @@ local function test_an_accept_cancelled_as_one_comes_leaves_it()
   end)
 end
 
---- A cancel that comes while a connection taken waits for its opening
---- line does not lose it.
-local function test_a_cancel_during_the_opening_line_keeps_the_connection()
+--- An accept cancelled while it reads an opening line says so.
+local function test_an_accept_cancelled_in_an_opening_line_fails_cancelled()
   Poll.run(function()
     local gate <close> = assert(Passage.open())
     local listener <close> = child_side(gate)
@@ -133,19 +128,16 @@ local function test_a_cancel_during_the_opening_line_keeps_the_connection()
     local pair = assert(raw.pair())
     local near, far = pair[1]!, pair[2]!
     assert(raw.sendfds(gate.mine:fd(), { far:fd() }))
+    local kind = "took one"
     local task = Poll.spawn(function()
-      local conn = assert(listener:accept())
-      assert(conn:close())
-      local none, why = listener:accept()
-      assert(none == nil and why.kind == "cancelled", "the next accept is cancelled")
+      local conn, why = listener:accept()
+      if conn == nil then kind = why.kind end
     end)
     -- The listener's word that it took the end: it waits for the line now.
     assert(Poll.readable(gate.mine:fd()))
-    assert(Clock.sleep(0))
     task:cancel()
-    assert(Clock.sleep(Clock.ms(1)))
-    assert(raw.send(near:fd(), "00007- 0 - 0") == 12)
     assert(task:join())
+    assert(kind == "cancelled", kind)
     assert(near:close())
     assert(far:close())
   end)

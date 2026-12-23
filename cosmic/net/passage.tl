@@ -158,34 +158,34 @@ local function report(opts: ServeOptions?, trouble: string)
   local _, _ = Fs.put(Fs.stderr, "passage: " .. trouble .. "\n")
 end
 
---- The next `count` bytes of `from`, or nil and why it gave fewer.
-local function exactly(from: Stream.Reader, count: integer): string?, string
+--- The next `count` bytes of the opening line of `from`, or nil and why
+--- it gave fewer: "cancelled" as such, for its caller to tell.
+local function exactly(from: Stream.Reader, count: integer): (string) | (nil, Failure)
   local got = ""
   while #got < count do
     local data, why = from:read(count - #got)
-    if data == nil then return nil, why.message end
-    if data == false then return nil, "the starter closed it" end
+    if data == nil and why.kind == "cancelled" then return nil, why end
+    if not data is string then
+      return nil, Failure.new("passage: the connection ended before its opening line: " ..
+          (if data == nil then why.message else "the starter closed it" end))
+    end
     got = got .. data
   end
-  return got, ""
+  return got
 end
 
 --- The opening line `from` begins with, read by its length, and nothing
 --- past it.
 local function opening(from: Stream.Reader): (string) | (nil, Failure)
   local digits, digits_why = exactly(from, LENGTH_DIGITS)
-  if digits == nil then
-    return nil, Failure.new("passage: the connection ended before its opening line: " .. digits_why)
-  end
+  if digits == nil then return nil, digits_why end
   local length = if digits:find("^%d+$") ~= nil then math.tointeger(tonumber(digits)) else nil end
   if length == nil or length < 1 or length > MOST_LINE then
     return nil, Failure.new("passage: a connection opened with no length of its line, up to " ..
         String.counted(MOST_LINE, "byte"))
   end
   local line, line_why = exactly(from, length)
-  if line == nil then
-    return nil, Failure.new("passage: the connection ended before its opening line: " .. line_why)
-  end
+  if line == nil then return nil, line_why end
   return line
 end
 
@@ -211,8 +211,9 @@ local class Listener is Net.Acceptor
   --- closed its end, or what came is no connection of this protocol,
   --- whose end is closed, as one there was no descriptor free for is.
   --- A cancelled task's call fails "cancelled" even where a connection
-  --- is there to take, and leaves it to the next call; a cancel that
-  --- comes once one is taken waits for its line, and the call returns it.
+  --- is there to take, and leaves it to the next call. One cancelled
+  --- while it reads the opening line fails so too, and closes that
+  --- connection.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "wait_ns", 2)
     local wait = wait_ns or self.limit
@@ -284,22 +285,10 @@ local class Listener is Net.Acceptor
   --- Internal: the connection over `socket`, once its opening line is read.
   function opened(self, socket: raw.Socket): (Net.Conn) | (nil, Failure)
     local reading = Connection.new(socket, LINE_NS)
-    local said: string? = nil
-    local failure = Failure.new("passage: the opening line was not read")
-    local function read_line()
-      local got, why = opening(reading)
-      if got == nil then
-        failure = why
-      else
-        said = got
-      end
-    end
-    -- Taken, the connection is no other call's to have: a cancel here would lose it.
-    if Poll.in_task() then Poll.shielded(read_line) else read_line() end
-    local line = said
+    local line, why = opening(reading)
     if line == nil then
       local _, _ = reading:close()
-      return nil, failure
+      return nil, why
     end
     local peer_host, peer_port, at_host, at_port, whois = line:match("^(%S+) (%d+) (%S+) (%d+) (.+)$")
     if peer_host == nil then
