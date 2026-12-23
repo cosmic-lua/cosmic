@@ -14,10 +14,8 @@ Test.policy{ grants = { { path = "lang/ast.tl", letters = "r" } } }
 local record Declared
   --- The values of the enum `Kind`.
   mut kinds: {string}
-  --- The records that have a `kind`, to the values of their kind's enum.
-  mut tags: mut {string: {string}}
-  --- The enum of each record's `kind`, by the record's name.
-  mut enums: mut {string: string}
+  --- The records that have a `kind`, to the kind.
+  mut tags: mut {string: string}
   --- The members of the union `Node`.
   mut members: mut {string}
   --- The records whose `kind` is declared `mut`.
@@ -92,13 +90,12 @@ local function values_of(enum: Ast.Enum): {string}
   return out
 end
 
---- What lang/ast.tl declares inside `record Ast`: its enums, the `kind` of each record and the members of `Node`.
+--- What lang/ast.tl declares inside `record Ast`: the values of `Kind`, the `kind` of each record and the members of `Node`.
 local function declared(): Declared
   local source = assert(Fs.read("lang/ast.tl"))
   local parsed = Parser.parse(Lexer.lex(source, "lang/ast.tl"), "lang/ast.tl", "tl")
   assert(#parsed.errors == 0, "lang/ast.tl does not parse")
-  local enums: mut {string: {string}} = {}
-  local out: Declared = { kinds = {}, tags = {}, enums = {}, members = {}, mutable = {} }
+  local out: Declared = { kinds = {}, tags = {}, members = {}, mutable = {} }
   local top: Ast.Record? = nil
   for _, stat in ipairs(parsed.chunk.body.stats) do
     if (stat.kind == "Record") and stat.name.name == "Ast" then
@@ -107,11 +104,8 @@ local function declared(): Declared
   end
   assert(top ~= nil, "lang/ast.tl declares no `record Ast`")
   for _, m in ipairs(top.members) do
-    if (m.kind == "Enum") then
-      enums[m.name.name] = values_of(m)
-      if m.name.name == "Kind" then
-        out.kinds = values_of(m)
-      end
+    if (m.kind == "Enum") and m.name.name == "Kind" then
+      out.kinds = values_of(m)
     end
   end
   for _, m in ipairs(top.members) do
@@ -119,11 +113,8 @@ local function declared(): Declared
       for _, field in ipairs(m.members) do
         if (field.kind == "FieldDecl") and field.name.name == "kind" then
           local t = field.type
-          assert((t.kind == "TypeName") and #t.path == 1, m.name.name .. ".kind is not the name of an enum")
-          local enum = enums[assert(t.path[1])]
-          assert(enum ~= nil, m.name.name .. ".kind is " .. assert(t.path[1]) .. ", which is no enum of `Ast`")
-          out.tags[m.name.name] = enum
-          out.enums[m.name.name] = assert(t.path[1])
+          assert((t.kind == "TypeString"), m.name.name .. ".kind is not a string literal")
+          out.tags[m.name.name] = t.value
           if field.mut then
             out.mutable[#out.mutable + 1] = m.name.name
           end
@@ -158,10 +149,8 @@ local function test_each_record_with_a_kind_has_one_value_of_its_own()
   local d = declared()
   local owner: mut {string: string} = {}
   local count = 0
-  for record, values in pairs(d.tags) do
+  for record, value in pairs(d.tags) do
     count = count + 1
-    assert(#values == 1, record .. " has " .. tostring(#values) .. " kinds, not one")
-    local value = assert(values[1])
     assert(owner[value] == nil, record .. " and " .. tostring(owner[value]) .. " both have the kind " .. value)
     owner[value] = record
   end
@@ -171,10 +160,8 @@ end
 local function test_the_kinds_of_the_records_are_the_values_of_kind()
   local d = declared()
   local tagged: mut {string: boolean} = {}
-  for _, values in pairs(d.tags) do
-    for _, value in ipairs(values) do
-      tagged[value] = true
-    end
+  for _, value in pairs(d.tags) do
+    tagged[value] = true
   end
   local listed: mut {string: boolean} = {}
   for _, kind in ipairs(d.kinds) do
@@ -216,13 +203,6 @@ local function test_node_is_the_union_of_the_records_with_a_kind()
   end
   assert(table.concat(sorted(members), " ") == table.concat(sorted(records), " "),
     "Node differs from the records that have a kind:\n" .. table.concat(sorted(members), " ") .. "\n" .. table.concat(sorted(records), " "))
-end
-
-local function test_a_record_names_its_own_enum()
-  local d = declared()
-  for record, enum in pairs(d.enums) do
-    assert(enum == record .. "_kind", record .. ".kind is " .. enum .. ", not " .. record .. "_kind")
-  end
 end
 
 local function test_a_kind_is_never_mut()
@@ -406,7 +386,7 @@ local function test_the_fields_of_each_kind_are_the_node_fields_of_its_record()
   local d = declared()
   local depths = node_depths()
   for record, fields in pairs(depths) do
-    local kind = assert(assert(d.tags[record])[1])
+    local kind = assert(d.tags[record])
     local names = assert(Ast.fields[kind], record .. " has no entry in Ast.fields")
     local listed: mut {string: integer} = {}
     for i, name in ipairs(names) do
@@ -446,7 +426,7 @@ local function test_the_corpus_holds_a_node_in_each_field_that_can()
   local d = declared()
   local missing: mut {string} = {}
   for record, fields in pairs(node_depths()) do
-    local kind = assert(assert(d.tags[record])[1])
+    local kind = assert(d.tags[record])
     for name, depth in pairs(fields) do
       if depth >= 0 and filled[kind .. "." .. name] == nil then
         missing[#missing + 1] = record .. "." .. name
