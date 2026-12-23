@@ -753,6 +753,44 @@ local function test_a_refusal_as_too_long_lowers_the_next_max_tokens()
   end
 end
 
+local function test_a_refusal_for_the_credit_left_asks_for_a_shorter_reply()
+  local function no_credit(afford: string): string
+    return '402 {"error":{"message":"This request requires more credits, or fewer max_tokens. You requested up to ' ..
+      '32000 tokens' .. afford .. '","code":402}}'
+  end
+  for afford, most in pairs({ [", but can only afford 6174."] = 6174, [", but can only afford 20000."] = 8000, [""] = 8000 }) do
+    local s, sent = session_on({ no_credit(afford), streamed_call("x", 10), streamed_text("done", 10),
+      streamed_text("more", 10) }, nil, { agent_fixture.SAY })
+    local ok, why = s:prompt("hello")
+    assert(ok, why)
+    -- The refused request is no turn's, and the rest of the turn asks for as little.
+    assert(#sent == 3 and sent[1]!["max_tokens"] == 32000 and sent[2]!["max_tokens"] == most and
+        sent[3]!["max_tokens"] == most, afford)
+    -- Credit may have been added since: the next turn asks for a whole reply.
+    assert(s:prompt("again") and sent[4]!["max_tokens"] == 32000)
+  end
+  -- Less credit left: shorter once more.
+  local s, sent = session_on({ no_credit(""), no_credit(", but can only afford 2500."), streamed_text("done", 10) })
+  assert(s:prompt("hello") and sent[3]!["max_tokens"] == 2500)
+  -- It goes down as the turn spends, however many steps that takes.
+  local steps: mut {string} = {}
+  for left = 7000, 3000, -1000 do
+    steps[#steps + 1] = no_credit(", but can only afford " .. tostring(left) .. ".")
+    steps[#steps + 1] = streamed_call("x", 10)
+  end
+  steps[#steps + 1] = streamed_text("cut", 10, "length")
+  local long, long_sent = session_on(steps, nil, { agent_fixture.SAY })
+  local ended, end_why = long:prompt("hello")
+  assert(not ended and #long_sent == 11 and long_sent[11]!["max_tokens"] == 3000, end_why)
+  assert(end_why == "the reply ran past max_tokens, which a refusal for the credit left lowered to 3000", end_why)
+  -- Too little for any reply, or the same refusal again: the turn ends and says so.
+  for _, replies in ipairs({ { no_credit(", but can only afford 1500.") }, { no_credit(""), no_credit("") } }) do
+    local poor, poor_sent = session_on(replies)
+    local ok, why = poor:prompt("hello")
+    assert(not ok and #poor_sent == #replies and has(why, "too little credit"), why)
+  end
+end
+
 local function test_a_refusal_whose_number_is_no_context_is_not_believed()
   for _, said in ipairs({ "maximum context length of 20k tokens", "a context window of 1M tokens", "context length is 12" }) do
     local s = session_on({ '400 {"error":{"message":"' .. said .. '"}}', streamed_text("done", 10) })
