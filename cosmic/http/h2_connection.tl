@@ -514,9 +514,9 @@ local function on_frame<X is h2_connection.Exchange>(c: h2_connection.Core<X>, r
 end
 
 --- Reads `frames` until the connection ends, or `stopping` is set and
---- the task cancelled. A peer that sends and does
---- not read what it is answered is read no further until it does, for
---- at most `patience_ns` (no limit when nil).
+--- the task cancelled. A peer that sends and does not read what it is
+--- answered is read no further until it does, for at most `patience_ns`
+--- (no limit when nil).
 function h2_connection.read<X is h2_connection.Exchange>(c: h2_connection.Core<X>, role: h2_connection.Role<X>, frames: h2_connection.Frames, patience_ns?: integer)
   local peer = if c.serving then "client" else "server" end
   local quiet = false

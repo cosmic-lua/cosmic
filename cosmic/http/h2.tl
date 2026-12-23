@@ -25,7 +25,8 @@
 --- body streams for hours holds up no other: a body is read as the
 --- caller pulls it, and the window the server may send in is given back
 --- as it is read, so an unread body stops that stream alone. The run
---- does not end while a client is open: close it.
+--- does not end while a client is open: close it, or `pause` it
+--- where a later request may use it.
 ---
 --- A request fails with a [`Failure`] whose `code`, where the peer or
 --- this client ended the stream or the connection, is the HTTP/2 error
@@ -497,8 +498,8 @@ local class Connection is h2_connection.Role<H2.Exchange>
     end
   end
 
-  --- Ends the connection at once, with no GOAWAY and no wait: for a
-  --- handler that runs as its task is killed, where none may wait.
+  --- Ends the connection at once, sending no GOAWAY and waiting for
+  --- nothing: for a `<close>` handler of a killed task, which cannot wait.
   function abort_connection(self)
     Steps.fail_connection(self, Failure.new("h2: the client is closed"))
     local writer = self.writer_task
@@ -507,14 +508,17 @@ local class Connection is h2_connection.Role<H2.Exchange>
     local _, _ = self.reader:close()
   end
 
-  --- Ends the client's tasks and keeps the connection open, so that it
-  --- holds no run until `resume`. False where it cannot be
-  --- kept, for the caller to close: a stream is open, the connection
+  --- Ends the client's tasks and keeps the connection open, so that the
+  --- run may end. True once it is paused: no request may be sent until
+  --- `resume`, and what the server sends is not read. False where the
+  --- client is to be closed instead: a stream is open, the connection
   --- ended or is ending, what is queued was not written in a second, or
-  --- the caller's task is cancelled.
+  --- the caller is no task, or a cancelled one.
   function pause(self): boolean
     local core, reader, writer = self.core, self.reader_task, self.writer_task
-    if self.active > 0 or not self:usable() or reader == nil or writer == nil then return false end
+    if self.active > 0 or not self:usable() or reader == nil or writer == nil or not Poll.in_task() then
+      return false
+    end
     core.stopping = true
     core.room:notify_all()
     reader:cancel()
@@ -526,7 +530,7 @@ local class Connection is h2_connection.Role<H2.Exchange>
     local written, _ = writer:join(CLOSE_WAIT_NS)
     if not written then return false end
     self.writer_task = nil
-    return self:usable()
+    return core.failed == nil and not self.goaway
   end
 
   --- Starts the tasks of a paused client again, in the run of the
@@ -612,10 +616,11 @@ local class Connection is h2_connection.Role<H2.Exchange>
     return self.core.failed
   end
 
-  --- Whether a new request can be sent: the connection is open, the
-  --- server has sent no GOAWAY, and a stream identifier is left.
+  --- Whether a new request can be sent: the connection is open and not
+  --- paused, the server has sent no GOAWAY, and a stream identifier is
+  --- left.
   function usable(self): boolean
-    return self.core.failed == nil and not self.goaway and self.next_id <= MOST_STREAM
+    return self.core.failed == nil and not self.core.stopping and not self.goaway and self.next_id <= MOST_STREAM
   end
 
   --- Whether a new request would be sent at once: the client is usable
@@ -1192,6 +1197,18 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
   stop()
 end
 
+--- Resets the stream of a request whose task is killed as it waits for
+--- the response.
+local class Asking
+  client: Connection
+  mut exchange?: H2.Exchange
+
+  function __close(self)
+    local x = self.exchange
+    if x ~= nil then Steps.reset(self.client, x, H2.CANCEL, Failure.of_words(Poll.CANCELLED)) end
+  end
+end
+
 function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader) | (nil, Failure)
   local fields, why = request_fields(request)
   if fields == nil then return nil, why end
@@ -1230,6 +1247,7 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
   elseif body ~= nil then
     x.sender = Poll.spawn(function() send_body(c, x, body, "") end)
   end
+  local asking <close>: Asking = { client = c, exchange = x }
   while not x.got_headers do
     local failure = x.failure
     if failure ~= nil then return nil, failure end
@@ -1239,6 +1257,7 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
       return nil, waited
     end
   end
+  asking.exchange = nil
   local r: ResponseReader = {
     exchange = x, client = c, status = x.status, headers = x.headers, stream = id, closed = false, skip = nil,
   }

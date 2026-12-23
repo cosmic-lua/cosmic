@@ -601,6 +601,71 @@ local function test_requests_with_other_options_share_no_connection()
   end) == 3)
 end
 
+local function test_requests_with_other_tls_options_share_no_connection()
+  local ca = TlsFixture.read("ca.pem")
+  local n = connections(ok, function(base: string)
+    for _ = 1, 2 do
+      assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = ca }))
+      assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = ca, classical = true }))
+      assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = ca, identity = TlsFixture.pair("a") }))
+      assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", ca = ca }))
+    end
+  end, { "h2" })
+  assert(n == 4, tostring(n))
+end
+
+--- The server answers none until all have come.
+local function test_requests_with_a_body_run_on_connections_of_their_own()
+  local come = 0
+  local n = connections(function(_: Server.Request): Server.Reply
+    come = come + 1
+    while come < 3 do assert(Clock.sleep(Clock.ms(1))) end
+    return { status = 200 }
+  end, function(base: string)
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 3 do
+      tasks[i] = Poll.spawn(function()
+        assert(Http.request("POST", base .. "/", { timeout_ns = TIMEOUT, version = "2", body = "x" }))
+      end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+  end)
+  assert(n == 3, tostring(n))
+end
+
+--- A coroutine of a task's own cannot wait: the connection is closed
+--- there, not kept, and the run ends.
+local function test_a_response_closes_in_a_coroutine_of_a_task()
+  local n = connections(ok, function(base: string)
+    for _ = 1, 2 do
+      local response = assert(Http.open(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+      assert(Clock.sleep(Clock.ms(20)))
+      local ran, why = coroutine.resume(coroutine.create(function() assert(response:close()) end))
+      assert(ran, tostring(why))
+    end
+  end)
+  assert(n == 2, tostring(n))
+end
+
+--- What is refused unsent, and a redirect's body, leave the connection
+--- to the next request.
+local function test_a_refused_request_and_a_redirect_keep_the_connection()
+  local n = connections(function(req: Server.Request): Server.Reply
+    if req.path == "/from" then
+      return { status = 302, headers = { ["Location"] = "/to" }, body = ("moved "):rep(1000) }
+    end
+    return { status = 200, body = "ok" }
+  end, function(base: string)
+    assert(assert(Http.get(base .. "/from", { timeout_ns = TIMEOUT, version = "2" })).body == "ok")
+    local got, why = Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", headers = { TE = "gzip" } })
+    assert(got == nil and why!.message:find("te is not", 1, true) ~= nil, tostring(why))
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+  end)
+  assert(n == 1, tostring(n))
+end
+
 --- The first response is closed, and the third request timed out, before
 --- its stream ended.
 local function test_a_connection_whose_stream_did_not_end_serves_no_later_request()
