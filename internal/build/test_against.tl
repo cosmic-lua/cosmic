@@ -931,7 +931,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
       end
       stop_on_signal(guard)
       -- One child times every bench: sizing each takes a few batches, then it times one a round.
-      local seconds = FIRST_SECONDS + #benches * (rounds + 8) * timing.target_ms // 100
+      local seconds = FIRST_SECONDS + (#benches * (rounds + 8) * timing.target_ms) // 100
       take_all(new, child(new, words, seconds, guard))
     else
       run_rounds(ask, copy, { new }, rounds, timing, guard)

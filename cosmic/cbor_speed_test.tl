@@ -16,7 +16,7 @@ local function decode_keys(step: integer): function()
   end
   local text = table.concat(pieces)
   return function()
-    assert(#assert(assert(Cbor.decode(text)).entries) == 1 << 14)
+    assert(#assert(assert(Cbor.decode(text)).entries) == (1 << 14))
   end
 end
 

@@ -149,9 +149,9 @@ function State.complete(path: string, id: integer, worker: string, run: string,
      exit_code,signal,timed_out,detail)
     VALUES(?1,'complete',?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)]],
     { integer(id), text(worker), text(run), text(attempt), text(phase), integer(at),
-      integer(elapsed), text(status), code and integer(code) or null(),
-      signal and integer(signal) or null(), integer(timed_out),
-      detail and text(detail) or null() }))
+      integer(elapsed), text(status), (code and integer(code)) or null(),
+      (signal and integer(signal)) or null(), integer(timed_out),
+      (detail and text(detail)) or null() }))
   assert(db:close())
 end
 
@@ -218,10 +218,10 @@ end
 
 function State.suite(path: string, row: State.SuiteRun)
   local function maybe_integer(v: integer?): Sqlite.Value
-    return v and integer(v) or null()
+    return (v and integer(v)) or null()
   end
   local function maybe_text(v: string?): Sqlite.Value
-    return v and text(v) or null()
+    return (v and text(v)) or null()
   end
   local columns: mut {string} = {}
   for _, name in ipairs(SUITE_COLUMNS) do

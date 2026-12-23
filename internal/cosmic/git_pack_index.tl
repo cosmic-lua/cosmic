@@ -81,7 +81,7 @@ function PackIndex.parse(idx: string, idx_path: string): (PackIndex.Pack) | (nil
   local sorted: mut {integer} = {}
   for i = 0, count - 1 do
     local off = string.unpack(">I4", idx, offsets_at + 4 * i)
-    if off & 0x80000000 ~= 0 then
+    if (off & 0x80000000) ~= 0 then
       local which = off & 0x7FFFFFFF
       if which >= larges then
         return nil, "pack index names a large offset it lacks"
@@ -110,7 +110,7 @@ end
 --- index lacks, which [`parse`] refuses.
 function PackIndex.offset(p: PackIndex.Names, i: integer): integer
   local off = string.unpack(">I4", p.idx, p.offsets_at + 4 * i)
-  if off & 0x80000000 ~= 0 then
+  if (off & 0x80000000) ~= 0 then
     local at = p.large_at + 8 * (off & 0x7FFFFFFF)
     if at + 7 > #p.idx - 40 then return 0 end
     off = string.unpack(">I8", p.idx, at)

@@ -361,7 +361,7 @@ local function test_the_inline_test_of_an_integer_enum_admits_its_members_alone(
       local value = assert(load("return " .. expression, "=value"))()
       local n = math.tointeger(value)
       local admitted = math.type(value) == "integer" and n ~= nil and set[n] == true
-      assert(f(value) == not admitted, test .. " on " .. expression)
+      assert(f(value) == (not admitted), test .. " on " .. expression)
     end
     assert(f(nil) == false, test .. " on nil")
   end
@@ -387,7 +387,7 @@ local function test_the_inline_test_is_true_exactly_where_the_hook_records_a_vio
     local list: mut {string} = {}
     local number, integer = false, false
     for i, kind in ipairs(ALL_KINDS) do
-      if mask & (1 << (i - 1)) ~= 0 then
+      if (mask & (1 << (i - 1))) ~= 0 then
         list[#list + 1] = kind
         number = number or kind == "number"
         integer = integer or kind == "integer"
@@ -411,7 +411,7 @@ local function test_the_inline_test_is_true_exactly_where_the_hook_records_a_vio
               admitted = admitted or type(value) == kind
             end
           end
-          assert(answer == not admitted, source .. " on " .. expression .. ": admitted is " .. tostring(admitted))
+          assert(answer == (not admitted), source .. " on " .. expression .. ": admitted is " .. tostring(admitted))
         end, hasher)
         cases = cases + 1
       end

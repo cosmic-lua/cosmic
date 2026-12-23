@@ -76,7 +76,7 @@ function Trivia.of(source: string, tokens: Lexer.Tokens): Trivia.Stream
   local trailing: mut {integer: boolean} = {}
   local shebang: string? = nil
   if sub(source, 1, 2) == "#!" then
-    shebang = sub(source, 1, (find(source, "[\r\n]", 3) or #source + 1) - 1)
+    shebang = sub(source, 1, (find(source, "[\r\n]", 3) or (#source + 1)) - 1)
   end
 
   local at = 0

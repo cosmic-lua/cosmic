@@ -139,7 +139,7 @@ end
 --- for any other finding and for one about more than a name.
 local function unknown_name(text: string, line: Driver.Told): string?
   local problem = line.problem
-  if problem == nil or problem.code ~= "unknown_variable" and problem.code ~= "unknown_type" then
+  if problem == nil or (problem.code ~= "unknown_variable" and problem.code ~= "unknown_type") then
     return nil
   end
   return text:sub(problem.offset, problem.offset + problem.length - 1):match("^[%w_]+$")

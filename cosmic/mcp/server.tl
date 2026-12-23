@@ -2494,7 +2494,7 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
     refuse("command: " .. name .. ": cwd must name its directory with no NUL byte and no .. step")
   end
   local timeout_ns = spec.timeout_ns or Clock.seconds(60)
-  local limit = spec.output_limit or 1024 * 1024
+  local limit = spec.output_limit or (1024 * 1024)
   local most = spec.concurrency or 4
   if timeout_ns < 1 or limit < 1 or most < 1 then
     refuse("command: " .. name .. ": a limit must be at least 1")

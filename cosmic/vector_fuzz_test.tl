@@ -185,7 +185,7 @@ local function clean_reference(text: string): string?
   local start = 1
   while true do
     local comma = body:find(",", start, true)
-    local token = body:sub(start, (comma or #body + 1) - 1):match("^%s*(.-)%s*$")
+    local token = body:sub(start, (comma or (#body + 1)) - 1):match("^%s*(.-)%s*$")
     local x = token_value(assert(token))
     if x == nil then return nil end
     numbers[#numbers + 1] = x

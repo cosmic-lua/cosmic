@@ -1044,7 +1044,7 @@ local function test_a_file_written_keeps_its_mode(tmp: string)
   local chunk = assert(SyntaxNode.parse(source, file))
   assert(fix.lay_out_source(file, source, chunk, false, nil).state == "written")
   assert(assert(Fs.read(file)) == "local x = 1\n")
-  assert(assert(Fs.stat(file)).mode & 0xfff == 0x1ed, "the mode was lost")
+  assert((assert(Fs.stat(file)).mode & 0xfff) == 0x1ed, "the mode was lost")
 end
 
 --- A link is not written: a write would replace it with a copy and leave its target as it was.

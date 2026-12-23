@@ -1132,7 +1132,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   local format = if as_json then "ndjson" else parsed.values["--to"] end
   if format ~= nil then
     local given = #(parsed.all["--to"] or {})
-    if given > 1 or as_json and given > 0 then
+    if given > 1 or (as_json and given > 0) then
       return refuse(if as_json then "give --json or --to, not both" else "give --to once" end)
     end
     if statement == "" then

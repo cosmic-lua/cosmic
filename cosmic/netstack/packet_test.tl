@@ -93,19 +93,19 @@ local function test_a_stack_answers_linuxs_syn()
   assert(Packet.checksum(Packet.payload(reply), Packet.pseudo(reply.source, reply.destination, Packet.TCP, #Packet.payload(reply))) ==
       0)
   local rst = assert(tcp.parse(Packet.payload(reply)))
-  assert(rst.flags == tcp.RST | tcp.ACK and rst.ack == 0x364435cb and rst.destination_port == 36014)
+  assert(rst.flags == (tcp.RST | tcp.ACK) and rst.ack == 0x364435cb and rst.destination_port == 36014)
   -- A listener: a SYN-ACK with this end's MSS and window scale.
   assert(stack:listen(8080))
   stack:input(bytes(LINUX_SYN))
   out = stack:packets()
   assert(#out == 1)
   local answer = assert(tcp.parse(Packet.payload(assert(Packet.parse(out[1]!)))))
-  assert(answer.flags == tcp.SYN | tcp.ACK and answer.ack == 0x364435cb, tostring(answer.flags))
+  assert(answer.flags == (tcp.SYN | tcp.ACK) and answer.ack == 0x364435cb, tostring(answer.flags))
   assert(answer.mss == 1240 and answer.scale ~= nil)
   -- The same SYN again (the SYN-ACK was lost): the SYN-ACK again.
   stack:input(bytes(LINUX_SYN))
   local again = assert(tcp.parse(Packet.payload(assert(Packet.parse(stack:packets()[1]!)))))
-  assert(again.flags == tcp.SYN | tcp.ACK and again.seq == answer.seq)
+  assert(again.flags == (tcp.SYN | tcp.ACK) and again.seq == answer.seq)
 end
 
 --- An echo request of `kind` from `source` to `destination` (bytes),
@@ -271,7 +271,7 @@ local function test_a_padded_syn_is_answered_as_the_bare_one()
   local out = stack:packets()
   assert(#out == 1, "the padded SYN is answered")
   local rst = assert(tcp.parse(Packet.payload(assert(Packet.parse(out[1]!)))))
-  assert(rst.flags == tcp.RST | tcp.ACK and rst.ack == 0x364435cb)
+  assert(rst.flags == (tcp.RST | tcp.ACK) and rst.ack == 0x364435cb)
 end
 
 --- [`Packet.addresses`] gives what [`Packet.parse`] does of a packet's

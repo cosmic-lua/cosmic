@@ -6,7 +6,7 @@ local Bench = require("cosmic.bench")
 local function test_escape_keeps_only_the_unreserved_bytes()
   for byte = 0, 255 do
     local ch = string.char(byte)
-    local want = ch:find("^[A-Za-z0-9._~-]$") and ch or ("%%%02X"):format(byte)
+    local want = (ch:find("^[A-Za-z0-9._~-]$") and ch) or ("%%%02X"):format(byte)
     assert(Url.escape(ch) == want, ("byte %d escaped as %q"):format(byte, Url.escape(ch)))
   end
   assert(Url.escape("") == "")

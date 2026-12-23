@@ -168,8 +168,8 @@ local placeholder_head = "#!/bin/sh\n# cosmic-host-only-placeholder-v1\n"
 --- `why` says why it has none, where a host-only boot is not the reason
 --- (`cosmic pack --without`); it holds no single quote.
 function artifact.placeholder(target: string, why?: string): string
-  local reason = why or "this tool was booted for the host it was built on alone; " ..
-    "run bin/zig build boot -Dboot-cores=all in its checkout"
+  local reason = why or ("this tool was booted for the host it was built on alone; " ..
+    "run bin/zig build boot -Dboot-cores=all in its checkout")
   return placeholder_head .. "echo 'cosmic: no core for " .. target .. ": " .. reason .. "' >&2\n" ..
     "exit 1\n"
 end

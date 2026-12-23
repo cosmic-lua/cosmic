@@ -415,7 +415,7 @@ local function test_o_writes_the_verified_binary_executable(tmp: string)
   assert(ran.out == "", ran.out)
   assert(assert(Fs.read(path)) == binary)
   local st = assert(Fs.stat(path))
-  assert(st.mode & 0x1ff == 0x1ed, string.format("%o", st.mode))
+  assert((st.mode & 0x1ff) == 0x1ed, string.format("%o", st.mode))
 end
 
 --- `-o` a FIFO (or a device, `/dev/stdout`) takes the binary in place
@@ -474,7 +474,7 @@ local function test_cache_fills_bootstraps_cache_once(tmp: string)
   local again = run({ "get", "--cache" }, newest_then(sums(), source(newest)), env)
   assert(again.code == 0, again.err)
   assert(again.out == want .. "\n", again.out)
-  assert(assert(Fs.stat(want)).mode & 0x1ff == 0x1ed, "a cached binary is made executable again")
+  assert((assert(Fs.stat(want)).mode & 0x1ff) == 0x1ed, "a cached binary is made executable again")
 end
 
 local function test_pin_writes_the_pin_once_the_bytes_check(tmp: string)
@@ -508,7 +508,7 @@ local function test_launcher_writes_the_script_and_its_pin(tmp: string)
   assert(ran.code == 0, ran.err)
   assert(ran.out == "", ran.out)
   assert(assert(Fs.read(launcher)) == assert(pinned_launcher.script("cosmic")))
-  assert(assert(Fs.stat(launcher)).mode & 0x1ff == 0x1ed, "the launcher is not executable")
+  assert((assert(Fs.stat(launcher)).mode & 0x1ff) == 0x1ed, "the launcher is not executable")
   assert(assert(Fs.read(launcher .. ".pin")) == release.pin_text(tag_for(newest), newest, digest))
   assert(#assert(Fs.list(tmp .. "/bin")) == 2, "only the launcher and its pin are kept")
   local other = tmp .. "/bin/next"

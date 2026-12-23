@@ -250,7 +250,7 @@ local function run_shown(text: string, start: string, ending: string, total: int
   if next_line ~= nil and next_line < #ending and next_line - from < most // 8 then
     from = next_line + 1
   end
-  while from <= #ending and (ending:byte(from) or 0) & 0xC0 == 0x80 do from = from + 1 end
+  while from <= #ending and ((ending:byte(from) or 0) & 0xC0) == 0x80 do from = from + 1 end
   local shown_end = ending:sub(from)
   return head .. (if head:sub(-1) == "\n" then "" else "\n" end) .. "[... " ..
     String.counted(math.max(total - #head - #shown_end, 1), "byte") .. " cut ...]\n" .. shown_end, true

@@ -308,6 +308,11 @@ local CASES <const>: {Case} = {
     fix = "use the `if` expression: `if c then 1 else 2 end`",
   },
   {
+    code = "mixed_operators", source = "local n = 6\nlocal x = n & 2 == 2\n", at = { line = 2, column = 11 },
+    msg = "`&` and `==` stand together with no parentheses: `n & 2` is read first",
+    fix = "write `(n & 2)`, or put the parentheses where you mean them",
+  },
+  {
     code = "concat_type", source = "local n = 1\nlocal s = \"a\" .. n\n", at = { line = 2, column = 18 },
     msg = "`n` is `integer`, and `..` takes strings", fix = "write `tostring(n)` or `string.format(\"%d\", n)`",
   },
@@ -902,6 +907,21 @@ local function test_a_call_that_answers_several_values_as_the_last_argument_says
   -- A single-valued last argument, and a parenthesized call, have nothing to spill.
   local plain = first_error("local function w(s: string, n: integer?)\nend\nw(\"a\", \"b\")\n", "not_assignable")
   assert(not has(plain.fix, "values 2.."), plain.fix)
+end
+
+--- The orders that stand with no parentheses: comparisons under `and` and `or`, arithmetic and `..` in a comparison, the
+--- arithmetic a school teaches, a chain that groups either way, and a sign or `not` where it binds first.
+local function test_the_usual_orders_of_operators_need_no_parentheses()
+  local head = "local a, b, c = 6, 3, 2\nlocal p, q, r = true, false, true\nlocal s = \"x\"\n"
+  for _, written in ipairs({
+      "p and q and r", "p or q or r", "a < b and b < c", "a == b or b ~= c", "p and not q", "not p or q",
+      "a + 1 < b - 1", "a * b >= c % b", "a ^ 2 > b", "s .. s == s", "a + b * c - a // b", "a - b - c + a",
+      "a * b * c", "2 * a ^ 2 + b ^ 2", "a | b | c", "a & b & c", "a ~ b ~ c", "s .. s .. s", "2 ^ -a", "-a * b",
+      "~a & b", "#s + a", "a * -b", "(p and q) or r", "(a & b) == c",
+  }) do
+    local r = Programs.run(head .. "print(" .. written .. ")\n")
+    assert(Programs.codes(r):find("mixed_operators", 1, true) == nil, written)
+  end
 end
 
 local function test_every_code_has_a_row_with_a_rule_a_reason_and_a_fix_and_the_catalog_names_each_once()

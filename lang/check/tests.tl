@@ -171,8 +171,8 @@ function Tests.tag_values(ctx: Ctx, m: Type, name: string): {string}?
     return nil
   end
   local t = field ~= nil and field.type or nil -- checked: and_ternary
-  local body = t ~= nil and (t.tag == "named") and t.decl.kind == "enum" and t.decl.body or nil
-  return body ~= nil and body.values or nil
+  local body = (t ~= nil and (t.tag == "named") and t.decl.kind == "enum" and t.decl.body) or nil
+  return (body ~= nil and body.values) or nil
 end
 
 --- The strings a value of type `t` may be when `t` says no more of a string than the values of its enums, else nil.
@@ -577,8 +577,8 @@ function Tests.inert_callee(callee: Ast.Exp?): boolean
     return true
   elseif (callee.kind == "Name") then
     local name = callee.text
-    return callee.binding == nil and (name == "tostring" or name == "tonumber" or name == "select" or name == "rawlen" or
-      name == "print") or Tests.table_walker(callee)
+    return (callee.binding == nil and (name == "tostring" or name == "tonumber" or name == "select" or name == "rawlen" or
+      name == "print")) or Tests.table_walker(callee)
   elseif (callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.binding == nil then
     local library = callee.object.text
     return library == "string" or library == "math" or library == "utf8" or

@@ -1151,7 +1151,7 @@ function Fs.private_dir(path: string): (true) | (nil, Failure)
   if st.uid ~= sys.getuid() then
     return nil, Failure.new("owned by another user", path)
   end
-  if st.mode & 0x12 ~= 0 then
+  if (st.mode & 0x12) ~= 0 then
     return nil, Failure.new("writable by its group or others", path)
   end
   return true

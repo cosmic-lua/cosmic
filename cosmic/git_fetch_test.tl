@@ -304,7 +304,7 @@ local function test_fetch_keeps_a_pack_across_staged_windows(tmp: string)
   for i, size in ipairs({ 700 << 10, 700 << 10, 1300 << 10, 700 << 10 }) do
     -- Random bytes, which deflate does not shrink, a MiB at most a draw.
     local text = assert(Rand.entropy(math.min(size, 1 << 20)))
-    if size > 1 << 20 then text = text .. assert(Rand.entropy(size - (1 << 20))) end
+    if size > (1 << 20) then text = text .. assert(Rand.entropy(size - (1 << 20))) end
     texts[#texts + 1] = text
     add(entry_header(3, #text) .. zip(text))
     -- A small base, and a delta on it by offset and one by name.
@@ -508,8 +508,8 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   assert(body:find(pkt("want " .. THIRD .. " ofs-delta agent=git/cosmic shallow include-tag\n"), 1, true) == 1, body)
   assert(body:find(pkt("deepen 1\n") .. "0000", 1, true) ~= nil, body)
   assert(repo:is_shallow() and Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
-  assert(assert(Fs.stat(root .. "/.git/shallow")).mode & 0x1B0 == 0x1B0, "shallow is not the group's")
-  assert(assert(Fs.stat(root .. "/.git/objects/pack")).mode & 0x1F8 == 0x1F8, "objects/pack is not the group's")
+  assert((assert(Fs.stat(root .. "/.git/shallow")).mode & 0x1B0) == 0x1B0, "shallow is not the group's")
+  assert((assert(Fs.stat(root .. "/.git/objects/pack")).mode & 0x1F8) == 0x1F8, "objects/pack is not the group's")
   assert(repo:rev("refs/remotes/origin/main") == THIRD and not repo:has(SECOND))
   assert(#assert(repo:log({ from = THIRD })) == 1)
   -- An uncut whose parents the pack lacks is refused, and the cut stays.
@@ -933,8 +933,8 @@ local function test_fetch_follows_no_tag_without_its_history(tmp: string)
     })
     assert(got ~= nil, tostring(why))
     assert(got.tags["refs/tags/new"] == SECOND and got.tags["refs/tags/partial"] == nil, "tags")
-    assert((got.tags["refs/tags/child"] == child) == not partial, "the tag on what the store had")
-    assert((repo:rev("refs/tags/child") == child) == not partial and repo:rev("refs/tags/partial") == nil)
+    assert((got.tags["refs/tags/child"] == child) == (not partial), "the tag on what the store had")
+    assert((repo:rev("refs/tags/child") == child) == (not partial) and repo:rev("refs/tags/partial") == nil)
   end
 end
 
@@ -1195,7 +1195,7 @@ local function test_fetch_prunes_gone_branches(tmp: string)
   local packed_now = assert(Fs.read(git .. "/packed-refs"))
   assert(packed_now:find("packed-gone", 1, true) == nil and packed_now:find("^" .. SECOND, 1, true) == nil and
       packed_now:find(FIRST .. " refs/remotes/other/gone\n", 1, true) ~= nil, packed_now)
-  assert(assert(Fs.stat(git .. "/packed-refs")).mode & 0x1B0 == 0x1B0, "packed-refs is not the group's")
+  assert((assert(Fs.stat(git .. "/packed-refs")).mode & 0x1B0) == 0x1B0, "packed-refs is not the group's")
   assert(repo:rev("refs/remotes/origin/gone") == nil and repo:rev("refs/remotes/origin/packed-gone") == nil)
   assert(not assert(Fs.status(git .. "/logs/refs/remotes/origin/gone")).exists)
   assert(repo:rev("refs/remotes/other/gone") == FIRST)

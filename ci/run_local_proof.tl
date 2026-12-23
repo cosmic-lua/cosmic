@@ -219,7 +219,7 @@ printf 'error: fixture phase\n'
     env["XDG_CACHE_HOME"], env["COSMIC_CI_LOCAL"] = callers, scratch .. "/first"
     good(run({ "build" }))
     local copied = assert(Fs.stat(scratch .. "/first/cache/cosmic/build/cache.db"))
-    assert(copied.uid == account.uid and copied.gid == account.gid and copied.mode & 0x3f == 0)
+    assert(copied.uid == account.uid and copied.gid == account.gid and (copied.mode & 0x3f) == 0)
     local linked = callers .. "/linked"
     assert(Fs.mkdirs(linked .. "/cosmic/build"))
     assert(Fs.symlink(own .. "/cache.db", linked .. "/cosmic/build/cache.db"))

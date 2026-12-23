@@ -119,7 +119,7 @@ function String.cut(text: string, most: integer): string
   if most < 0 then error(("string: cut(%d) keeps a negative count of bytes"):format(most), 2) end
   if #text <= most then return text end
   local at = most
-  while at > 0 and String.byte_at(text, at + 1) & 0xC0 == 0x80 do at = at - 1 end
+  while at > 0 and (String.byte_at(text, at + 1) & 0xC0) == 0x80 do at = at - 1 end
   return text:sub(1, at)
 end
 
@@ -162,7 +162,7 @@ end
 --- @param several string | nil The noun for any other count; `singular` and an "s" when nil
 --- @return string The count, a space and the noun
 function String.counted(n: integer, singular: string, several?: string): string
-  return tostring(n) .. " " .. (if n == 1 then singular else several or singular .. "s" end)
+  return tostring(n) .. " " .. (if n == 1 then singular else several or (singular .. "s") end)
 end
 
 --- `words` as a list in a sentence, the last after `conjunction`: "a", "a

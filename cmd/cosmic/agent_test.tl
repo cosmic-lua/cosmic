@@ -632,5 +632,5 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(chat.err:find("; usage: cosmic agent chat [options]", 1, true) ~= nil, chat.err)
   -- The sessions database is the data directory's, its owner's alone.
   assert(cli({ "sessions" }, KEYED, {}).code == 0)
-  assert(assert(Fs.stat(home .. "/.local/share/cosmic/agent/sessions.db")).mode & 0x1ff == 0x180)
+  assert((assert(Fs.stat(home .. "/.local/share/cosmic/agent/sessions.db")).mode & 0x1ff) == 0x180)
 end

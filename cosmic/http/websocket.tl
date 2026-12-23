@@ -397,7 +397,7 @@ local class Socket
       self:shut()
       return nil, trouble
     end
-    if codec ~= nil and opcode & PACKED ~= 0 then codec:sent() end
+    if codec ~= nil and (opcode & PACKED) ~= 0 then codec:sent() end
     return true
   end
 
@@ -413,7 +413,7 @@ local class Socket
     local _over <close> = Defer.new(function()
       self.closers = self.closers - 1
       if self.close_written then
-        self.deadline = self.deadline or Clock.monotonic_ns() + self.timeout_ns
+        self.deadline = self.deadline or (Clock.monotonic_ns() + self.timeout_ns)
       elseif self.closers == 0 then
         self.sent_close = false
       end
@@ -461,16 +461,16 @@ local class Socket
     local ok, why = self:fill(2)
     if not ok then return nil, why end
     local b1, b2 = string.unpack("BB", self.buf, self.at)
-    local fin = b1 & 0x80 ~= 0
+    local fin = (b1 & 0x80) ~= 0
     local opcode = b1 & 0x0F
     local packed = b1 & 0x70
     if packed ~= 0 and not (packed == PACKED and self.codec ~= nil and (opcode == TEXT or opcode == BINARY)) then
       return self:fail(failed("a frame sets a reserved bit", 1002))
     end
-    if opcode > BINARY and opcode < CLOSE or opcode > PONG then
+    if (opcode > BINARY and opcode < CLOSE) or opcode > PONG then
       return self:fail(failed(("a frame has the unknown opcode %d"):format(opcode), 1002))
     end
-    local masked = b2 & 0x80 ~= 0
+    local masked = (b2 & 0x80) ~= 0
     if masked == self.client then
       return self:fail(failed(if self.client then "the server masked a frame" else "the client sent a frame unmasked" end,
         1002))
@@ -627,7 +627,7 @@ local class Socket
           end
         else
           if kind ~= nil then return self:fail(failed("a message begins inside another", 1002)) end
-          self.packed = opcode & PACKED ~= 0
+          self.packed = (opcode & PACKED) ~= 0
           opcode = opcode & 0x0F
           kind = if opcode == TEXT then "text" else "binary" end
           self.kind = kind

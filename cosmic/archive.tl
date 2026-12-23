@@ -131,7 +131,7 @@ local function detect(head: string): string
   -- A zstd frame, or a skippable frame (0x184D2A50 to 0x184D2A5F,
   -- little-endian), which a parallel zstd writes ahead of its frames.
   local first = head:byte(1) or 0
-  if head:sub(1, 4) == ZSTD_MAGIC or (first & 0xf0 == 0x50 and head:sub(2, 4) == "\42\77\24") then
+  if head:sub(1, 4) == ZSTD_MAGIC or ((first & 0xf0) == 0x50 and head:sub(2, 4) == "\42\77\24") then
     return "zstd"
   end
   if #head >= 262 and head:sub(258, 262) == "ustar" then return "tar" end
@@ -347,7 +347,7 @@ local compression_of: {Archive.Format:Compress.Format} = {
 function Archive.create(path: string, opts?: Archive.CreateOptions): (Archive.Writer) | (nil, Failure)
   local format, why = Archive.format_of(path)
   if format == nil then return nil, why end
-  local deterministic = opts ~= nil and opts.deterministic or false
+  local deterministic = (opts ~= nil and opts.deterministic) or false
   local codec: Compress.Stream?
   local compressed = compression_of[format]
   if compressed ~= nil then

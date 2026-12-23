@@ -155,8 +155,8 @@ local function float(x: number): string
     -- power of two below its least normal exponent, -14, where it writes
     -- the leading 1 out.
     local dropped = if exp >= -14 then 42 else 28 - exp end
-    if mant & ((1 << dropped) - 1) == 0 then
-      local kept = if exp >= -14 then (exp + 15) << 10 | mant >> 42 else (1 << 52 | mant) >> dropped end
+    if (mant & ((1 << dropped) - 1)) == 0 then
+      local kept = if exp >= -14 then ((exp + 15) << 10) | (mant >> 42) else ((1 << 52) | mant) >> dropped end
       return string.pack(">BI2", 0xf9, sign | kept)
     end
   end
@@ -311,7 +311,7 @@ local function half(h: integer): number
   else
     value = (mant + 1024) * 2.0 ^ (exp - 25)
   end
-  if h & 0x8000 ~= 0 then return -value end
+  if (h & 0x8000) ~= 0 then return -value end
   return value
 end
 
@@ -323,7 +323,7 @@ local function chunks(text: string, at: integer, major: integer): string, intege
     local b = text:byte(at)
     if b == nil then stop("the bytes end inside an item") end
     if b == 0xff then return table.concat(parts), at + 1 end
-    if b >> 5 ~= major then stop("a chunk of an indefinite string is of another type") end
+    if (b >> 5) ~= major then stop("a chunk of an indefinite string is of another type") end
     local from, n = length(text, at + 1, b & 0x1f, 1)
     if n == nil then stop("a chunk of an indefinite string is itself indefinite") end
     at = from + n

@@ -183,7 +183,7 @@ local function test_a_file_git_passes_over_is_read(tmp: string)
   local flags = string.unpack(">I2", data, at - 2)
   local entry = data:sub(13, at - 3) .. string.pack(">I2I2", flags | 0x4000, 0x4000) .. path
   entry = entry .. string.rep("\0", 8 - #entry % 8)
-  local old = (62 + #path) // 8 * 8 + 8
+  local old = ((62 + #path) // 8) * 8 + 8
   local body = "DIRC" .. string.pack(">I4", 3) .. data:sub(9, 12) .. entry .. data:sub(13 + old, -21)
   assert(Fs.write(index, body .. Hash.digest("unsafe-sha1", body)))
   assert(commit_stamp.read(root .. "/app") == "20260101-" .. oid)

@@ -24,7 +24,7 @@ end
 
 local function choose(chooser: Chooser, limit: integer): integer
   chooser.state = (chooser.state * 1103515245 + 12345) % 2147483648
-  return chooser.state // 65536 % limit + 1
+  return (chooser.state // 65536) % limit + 1
 end
 
 --- The source of module `index`: a require of each module whose bit `edges`
@@ -34,11 +34,11 @@ end
 local function source_of(index: integer, edges: integer, salt: integer, declared: boolean): string
   local text = if declared then "--- @kind binding\n" else "" end
   for other = 1, library - 1 do
-    if (edges >> (other - 1)) & 1 == 1 then
+    if ((edges >> (other - 1)) & 1) == 1 then
       text = text .. "local r" .. tostring(other) .. " = require(\"m" .. tostring(other) .. "\")\n"
     end
   end
-  if (edges >> (library - 1)) & 1 == 1 then
+  if ((edges >> (library - 1)) & 1) == 1 then
     text = text .. "local fs = require(\"cosmic.fs\")\n"
   end
   local name = "m" .. tostring(index)

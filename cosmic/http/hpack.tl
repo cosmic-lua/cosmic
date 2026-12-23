@@ -458,14 +458,14 @@ local class HpackDecoder is Hpack.Decoder
         if b == 0 and shift > 0 then return nil end
         n = n + ((b & 0x7f) << shift)
         if n > MOST_INTEGER then return nil end
-        if b & 0x80 == 0 then return n end
+        if (b & 0x80) == 0 then return n end
         shift = shift + 7
       end
     end
 
     local function text(): string?, string
       if at > stop then return nil, "a block ends inside a string" end
-      local coded = block:byte(at)! & 0x80 ~= 0
+      local coded = (block:byte(at)! & 0x80) ~= 0
       local length = integer(7)
       if length == nil then return nil, "a string's length is cut short or too large" end
       if length > stop - at + 1 then return nil, "a string runs past the block" end
@@ -492,7 +492,7 @@ local class HpackDecoder is Hpack.Decoder
       local name, value: string?, string?
       local sensitive = false
       local index_it = false
-      if b & 0x80 ~= 0 then
+      if (b & 0x80) ~= 0 then
         local index = integer(7)
         if index == nil or index == 0 then
           return malformed("an index is 0, cut short or too large")
@@ -500,7 +500,7 @@ local class HpackDecoder is Hpack.Decoder
         local e = at_index(index)
         if e == nil then return malformed("index " .. tostring(index) .. " is past the tables") end
         name, value = e.name, e.value
-      elseif b & 0xe0 == 0x20 then
+      elseif (b & 0xe0) == 0x20 then
         if fields_seen then return malformed("a table size update follows a field") end
         local size = integer(5)
         if size == nil or size > self.max_size then
@@ -510,10 +510,10 @@ local class HpackDecoder is Hpack.Decoder
         evict(t)
       else
         local prefix = 4
-        if b & 0xc0 == 0x40 then
+        if (b & 0xc0) == 0x40 then
           prefix = 6
           index_it = true
-        elseif b & 0xf0 == 0x10 then
+        elseif (b & 0xf0) == 0x10 then
           sensitive = true
         end
         local index = integer(prefix)

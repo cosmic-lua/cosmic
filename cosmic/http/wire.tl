@@ -1453,7 +1453,7 @@ local class StepParser is wire.Parser
       end
       if LINE_PHASE[phase] == true then
         local lf = chunk:find("\n", pos, true)
-        local stop = lf or size + 1
+        local stop = lf or (size + 1)
         local got = stop - pos + (if lf ~= nil then 1 else 0 end)
         if self.line_size + got > self.budget then return over_budget(self) end
         self.used = self.used + got

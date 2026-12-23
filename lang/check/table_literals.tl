@@ -238,7 +238,7 @@ end
 function TableLiterals.valid_key(k: Type): boolean
   local tag = k.tag
   return tag == "integer" or tag == "string" or tag == "boolean" or k.tag == "invalid" or
-    ((k.tag == "named") and k.decl.kind ~= "enum" or is_enum(k))
+    (((k.tag == "named") and k.decl.kind ~= "enum") or is_enum(k))
 end
 
 --- The fix for an array literal whose elements `all` have no common type. An array of the first element's type
@@ -779,7 +779,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     if (item.kind == "Spread") then
       -- Its source is checked where the literal is, against the record.
     elseif name ~= nil and not ((item.kind == "Positional")) then
-      local value = (item.kind == "Named") and item.value or (item.kind == "Keyed") and item.value or nil -- checked: and_ternary, or_mix
+      local value = (item.kind == "Named") and item.value or ((item.kind == "Keyed") and item.value) or nil -- checked: and_ternary, or_mix
       local field = TableLiterals.plain_field(ctx, n, name)
       if field == nil then
         local close = nearest(name, names_of(ctx, n))
@@ -952,14 +952,14 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
   -- declared, and leaves the literal ambiguous here.
   for _, item in ipairs(e.items) do
     local name = TableLiterals.item_name(item)
-    local value = (item.kind == "Named") and peel(item.value) or (item.kind == "Keyed") and peel(item.value) or nil -- checked: and_ternary, or_mix
+    local value = (item.kind == "Named") and peel(item.value) or ((item.kind == "Keyed") and peel(item.value)) or nil -- checked: and_ternary, or_mix
     if name ~= nil and value ~= nil and (value.kind == "String") then
       local tagged: mut {Type} = {}
       local everywhere = true
       for _, m in ipairs(candidates) do
         local field = (m.tag == "named") and TableLiterals.plain_field(ctx, m, name) or nil -- checked: and_ternary
-        local t = field ~= nil and field.type or nil
-        local body = t ~= nil and (t.tag == "named") and t.decl.kind == "enum" and t.decl.body or nil
+        local t = (field ~= nil and field.type) or nil
+        local body = (t ~= nil and (t.tag == "named") and t.decl.kind == "enum" and t.decl.body) or nil
         if body == nil then
           everywhere = false
         else

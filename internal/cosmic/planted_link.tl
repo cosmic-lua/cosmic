@@ -29,7 +29,7 @@ end
 local function system_link(step: string, dir: string): boolean
   local link, _ = sys.lstat(step)
   local parent, _ = sys.stat(dir)
-  return link ~= nil and parent ~= nil and link.uid == 0 and parent.uid == 0 and parent.mode & 18 == 0
+  return link ~= nil and parent ~= nil and link.uid == 0 and parent.uid == 0 and (parent.mode & 18) == 0
 end
 
 --- Walks `at`, an absolute path, a part at a time, to the real path it

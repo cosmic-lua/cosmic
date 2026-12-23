@@ -113,9 +113,9 @@ local function gen_value(r: Recipe, spec: Shape.Node, depth: integer, strict: bo
   if kind == "string" or kind == "any" then
     return key(r) -- checked: any_use
   elseif kind == "number" then
-    return byte(r, 2) == 0 and byte(r, 100) or byte(r, 100) / 8 -- checked: and_ternary
+    return byte(r, 2) == 0 and byte(r, 100) or (byte(r, 100) / 8) -- checked: and_ternary
   elseif kind == "integer" then
-    return byte(r, 2) == 0 and byte(r, 100) or byte(r, 100) * 1.0 -- checked: and_ternary
+    return byte(r, 2) == 0 and byte(r, 100) or (byte(r, 100) * 1.0) -- checked: and_ternary
   elseif kind == "boolean" then
     return byte(r, 2) == 0 -- checked: any_use
   elseif kind == "one_of" then
@@ -171,7 +171,7 @@ local same: function(a: any, b: any): boolean
 --- Whether `a` and `b` hold the same values, NaN matching NaN.
 same = function(a: any, b: any): boolean -- checked: not_assigned
   if a is number and b is number then
-    return a == b and math.type(a) == math.type(b) or (a ~= a and b ~= b)
+    return (a == b and math.type(a) == math.type(b)) or (a ~= a and b ~= b)
   end
   if not (a is table) or not (b is table) then
     return rawequal(a, b)

@@ -44,8 +44,8 @@ end
 
 local function exempting(which: string, keys: {string}): Rules.Exemptions
   local out: Rules.Exemptions = { exempt = {}, parsing = {}, casts = {}, modes = {} }
-  local named: mut {string: string} = which == "exempt" and out.exempt or which == "parsing" and out.parsing or -- checked: and_ternary, or_mix
-    which == "modes" and out.modes or out.casts -- checked: or_mix
+  local named: mut {string: string} = which == "exempt" and out.exempt or (which == "parsing" and out.parsing) or -- checked: and_ternary, or_mix
+    (which == "modes" and out.modes) or out.casts -- checked: or_mix
   for _, key in ipairs(keys) do
     named[key] = "a test's own exemption"
   end

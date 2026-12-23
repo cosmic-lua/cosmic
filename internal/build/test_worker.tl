@@ -1046,7 +1046,7 @@ local measured_ns <const> = 1000 * 1000
 function worker.next_operations(n: integer, took_ns: integer, target_ns: integer): integer
   local wanted = n * 2.0
   if n > 1 and took_ns >= measured_ns then
-    wanted = math.max(n * 1.2 * target_ns / took_ns, n + 1)
+    wanted = math.max((n * 1.2 * target_ns) / took_ns, n + 1)
   end
   return math.floor(math.min(wanted, most_operations))
 end

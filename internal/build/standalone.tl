@@ -203,7 +203,7 @@ local HELD_MOST <const> = 64
 
 --- What the checker makes of `source`, the file `file`, alone ([`Pipeline.checked_alone`]) as [`standalone.code`] asks:
 --- with the tool's own modules where `own`, and an unused name refused where `strict`; `own` and not `strict`, a chunk
---- of `-e`, also lets a `c and x or y` (and_ternary) pass. nil and why where the options of a file alone cannot be had.
+--- of `-e`, also lets a `c and x or y` (and_ternary) and operators that mix (mixed_operators) pass. nil and why where the options of a file alone cannot be had.
 local function checked(file: string, source: string, own: boolean, strict: boolean): Checker.Alone?, string
   local Pipeline = require("internal.build.pipeline")
   local key = file .. "\0" .. tostring(own) .. tostring(strict)
@@ -226,7 +226,7 @@ local function checked(file: string, source: string, own: boolean, strict: boole
   -- A run is no review: an unused name is let pass, as an agent's snippet lets it pass. `cosmic check`, `cosmic fix`
   -- and a tree's tests still refuse it.
   options.lax = not strict
-  -- A chunk of `-e` is a throwaway no tree keeps: a `c and x or y` in it is let pass too.
+  -- A chunk of `-e` is a throwaway no tree keeps: a `c and x or y` or a mix of operators in it is let pass too.
   options.throwaway = own and not strict
   -- A file's entry point is held to a declaration, as `cosmic fix` holds it in a tree; a chunk's exit code is not.
   local entry = not own

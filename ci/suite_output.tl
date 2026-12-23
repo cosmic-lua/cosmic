@@ -165,7 +165,7 @@ function SuiteOutput.stood_percent(row: State.SuiteRun): string
   local ran = row.ran
   local stood = row.stood
   if ran == nil or stood == nil or ran + stood == 0 then return "" end
-  return string.format("%.1f", stood * 100.0 / (ran + stood))
+  return string.format("%.1f", (stood * 100.0) / (ran + stood))
 end
 
 local function cell(value: any): string

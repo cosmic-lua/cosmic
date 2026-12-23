@@ -251,7 +251,7 @@ end
 local function verdict(value: integer): string
   if value == ALLOW then return "allow" end
   if value == KILL_PROCESS then return "kill" end
-  if value & 0xffff0000 == ERRNO then
+  if (value & 0xffff0000) == ERRNO then
     local errno = value & 0xffff
     if errno == 1 then return "EPERM" end
     if errno == 25 then return "ENOTTY" end
@@ -1026,10 +1026,10 @@ local function test_every_call_gets_an_answer()
   for _, arch in ipairs(ARCHES) do
     for mask = 0, 15 do
       local promises: mut {string} = {}
-      if mask & 1 ~= 0 then promises[#promises + 1] = "fork" end
-      if mask & 2 ~= 0 then promises[#promises + 1] = "jit" end
-      if mask & 4 ~= 0 then promises[#promises + 1] = "fattr" end
-      if mask & 8 ~= 0 then promises[#promises + 1] = "nest" end
+      if (mask & 1) ~= 0 then promises[#promises + 1] = "fork" end
+      if (mask & 2) ~= 0 then promises[#promises + 1] = "jit" end
+      if (mask & 4) ~= 0 then promises[#promises + 1] = "fattr" end
+      if (mask & 8) ~= 0 then promises[#promises + 1] = "nest" end
       for _, unix in ipairs({ false, true }) do
         for _, inet in ipairs({ false, true }) do
           local insns = decode(process.promise_filter(promises, arch,

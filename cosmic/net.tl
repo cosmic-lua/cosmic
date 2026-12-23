@@ -1184,7 +1184,7 @@ local class DirectoryLock
       if errno == raw.EINTR and not Poll.in_task() then
         return nil, Failure.cancelled(Poll.INTERRUPTED)
       end
-      if errno ~= raw.ETIMEDOUT and errno ~= raw.EINTR or Clock.monotonic_ns() >= deadline then
+      if (errno ~= raw.ETIMEDOUT and errno ~= raw.EINTR) or Clock.monotonic_ns() >= deadline then
         return true
       end
       local slept, why = Clock.sleep(Clock.ms(5))
@@ -1456,7 +1456,7 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
   local conn = Connection.new(socket, timeout_ns, true)
   local client = if opts ~= nil then opts.tls else nil end
   if client == nil then return conn end
-  local name = opts and opts.server_name or address.host
+  local name = (opts and opts.server_name) or address.host
   local secured, why = conn:start_tls(client, name)
   if not secured then
     local _, _ = conn:close()
@@ -1947,7 +1947,7 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
     -- What a peer said of itself, a certificate that does not verify
     -- above all, is the host's answer, and no other address is asked for a
     -- better one.
-    if not unanswered or left:count() == 0 and left.asking == nil or Clock.left(deadline) == 0 then
+    if not unanswered or (left:count() == 0 and left.asking == nil) or Clock.left(deadline) == 0 then
       return nil, unsecured
     end
     lost[#lost + 1] = reached .. ": " .. why
@@ -2428,7 +2428,7 @@ local UNCERTIFIED <const> = "no certificate to serve yet, trying again: "
 local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   local limits = spec.limits
   local s <close>: Serving = {
-    spec = spec, most = limits and limits.connections or math.maxinteger,
+    spec = spec, most = (limits and limits.connections) or math.maxinteger,
     open = 0, stopping = false, accepts = {}, conns = {}, hurried = false,
     signalled = false, loading = false, shut = nil, waiter = nil, guard = nil, watcher = nil, stopper = nil,
     grace = nil, renewer = nil, unloaded = nil, loaded = Poll.notifier(),

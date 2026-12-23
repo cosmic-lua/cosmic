@@ -271,8 +271,8 @@ local function test_the_key_names_this_host_as_its_kernel_files_do(tmp: string)
   local released, _ = Fs.read("/proc/sys/kernel/osrelease")
   local versioned, _ = Fs.read("/proc/sys/kernel/version")
   local release, version = tmp .. "/osrelease", tmp .. "/version"
-  assert(Fs.write(release, released or names.release .. "\n"))
-  assert(Fs.write(version, versioned or names.version .. "\n"))
+  assert(Fs.write(release, released or (names.release .. "\n")))
+  assert(Fs.write(version, versioned or (names.version .. "\n")))
   local read = declared_key.host_kernel({ system = { "", release, version } })
   assert(read == declared_key.host_kernel(), "this host")
   -- A key made here names a kernel, sandboxed or not: not the empty text a missing file would give.

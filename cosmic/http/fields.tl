@@ -144,7 +144,7 @@ local PARAM_NAME <const> = "^(" .. Fields.TOKEN .. ")[ \t]*=[ \t]*"
 local function param_value(text: string, pos: integer, escapes: boolean): string, integer, boolean
   local n = #text
   if text:byte(pos) ~= QUOTE then
-    local semicolon = text:find(";", pos, true) or n + 1
+    local semicolon = text:find(";", pos, true) or (n + 1)
     return Fields.trim(text, pos, semicolon - 1), semicolon, true
   end
   local parts: mut {string} = {}
@@ -225,8 +225,8 @@ function Fields.media_type(text?: string): Fields.MediaType
   if text == nil then return { essence = "", params = {} } end
   local semicolon = text:find(";", 1, true)
   -- Lenient: a header no parameter of which can be read still names its type.
-  local params = assert(Fields.params(text, semicolon or #text + 1, { escapes = true }))
-  return { essence = (Fields.trim(text, 1, semicolon and semicolon - 1):lower()), params = params }
+  local params = assert(Fields.params(text, semicolon or (#text + 1), { escapes = true }))
+  return { essence = (Fields.trim(text, 1, semicolon and (semicolon - 1)):lower()), params = params }
 end
 
 --- The qvalue `text` writes (RFC 9110 12.4.2: `0` to `1`, three decimals

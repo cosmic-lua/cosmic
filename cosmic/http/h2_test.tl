@@ -46,9 +46,9 @@ local function next_of(p: Peer, kind: integer): H2.Frame
   while true do
     local f = next_frame(p)
     if f.type == kind then return f end
-    local ping = f.type == H2.PING and f.flags & H2.ACK == 0
+    local ping = f.type == H2.PING and (f.flags & H2.ACK) == 0
     if ping then send(p, H2.PING, H2.ACK, 0, f.payload) end
-    local passed = ping or f.type == H2.WINDOW_UPDATE or f.type == H2.SETTINGS and f.flags & H2.ACK ~= 0
+    local passed = ping or f.type == H2.WINDOW_UPDATE or (f.type == H2.SETTINGS and (f.flags & H2.ACK) ~= 0)
     assert(passed, ("frame of type %d where %d was wanted"):format(f.type, kind))
   end
 end
@@ -110,7 +110,7 @@ local function read_request(p: Peer): {string: string}, H2.Frame
   local f = next_of(p, H2.HEADERS)
   local block = f.payload
   local last = f
-  while last.flags & H2.END_HEADERS == 0 do
+  while (last.flags & H2.END_HEADERS) == 0 do
     last = next_frame(p)
     assert(last.type == H2.CONTINUATION and last.stream == f.stream)
     block = block .. last.payload
@@ -140,7 +140,7 @@ local function read_body(p: Peer, stream: integer, seen?: function(n: integer)):
     assert(f.stream == stream)
     parts[#parts + 1] = f.payload
     if seen ~= nil then seen(#f.payload) end
-    if f.flags & H2.END_STREAM ~= 0 then return table.concat(parts) end
+    if (f.flags & H2.END_STREAM) ~= 0 then return table.concat(parts) end
   end
 end
 
@@ -202,7 +202,7 @@ local function test_a_get_and_its_response()
     assert(p.settings[0x2] == 0, "push is not turned off")
     assert(p.settings[0x4] == 1024 * 1024)
     local fields, f = read_request(p)
-    assert(f.stream == 1 and f.flags & H2.END_STREAM ~= 0)
+    assert(f.stream == 1 and (f.flags & H2.END_STREAM) ~= 0)
     assert(fields[":method"] == "GET" and fields[":path"] == "/hello" and fields[":scheme"] == "https")
     assert(fields[":authority"] == "example.com" and fields["x-id"] == "7", fields["x-id"])
     respond(p, 1, { { ":status", "200" }, { "content-type", "text/plain" }, { "set-cookie", "a" },
@@ -211,7 +211,7 @@ local function test_a_get_and_its_response()
     send(p, H2.DATA, H2.END_STREAM, 1, "lo")
     local ack = next_frame(p)
     while ack.type ~= H2.SETTINGS do ack = next_frame(p) end
-    acked = ack.flags & H2.ACK ~= 0
+    acked = (ack.flags & H2.ACK) ~= 0
     next_of(p, H2.GOAWAY)
   end, function(client: H2.Client)
     local response <close> = assert(client:request({ method = "GET", path = "/hello", authority = "example.com",
@@ -234,7 +234,7 @@ local function test_ping_both_ways()
     local echoed = false
     while true do
       local f = next_frame(p)
-      if f.type == H2.PING and f.flags & H2.ACK ~= 0 then
+      if f.type == H2.PING and (f.flags & H2.ACK) ~= 0 then
         assert(f.payload == "12345678")
         echoed = true
       elseif f.type == H2.PING then
@@ -335,7 +335,7 @@ local function test_a_body_waits_for_the_servers_window()
   exchange(function(conn: Net.Conn)
     local p = handshake(conn, { { 0x4, 10 } })
     local _, f = read_request(p)
-    assert(f.flags & H2.END_STREAM == 0)
+    assert((f.flags & H2.END_STREAM) == 0)
     local got = read_body(p, f.stream, function(n: integer)
       assert(n <= 10, "a DATA frame of " .. tostring(n) .. " bytes passes the window")
       if n > 0 then
@@ -767,7 +767,7 @@ local function test_the_servers_table_size_is_kept()
     local p = handshake(conn, { { 0x1, 0 } })
     p.decoder = Hpack.decoder({ max_size = 0 })
     local ack = next_of(p, H2.SETTINGS)
-    assert(ack.flags & H2.ACK ~= 0)
+    assert((ack.flags & H2.ACK) ~= 0)
     local fields, f = read_request(p)
     assert(fields[":path"] == "/t" and fields["x-a"] == "b")
     assert(p.decoder:size() == 0)
@@ -892,7 +892,7 @@ local function test_a_quiet_connection_is_kept_by_ping()
     local pings = 0
     while pings < 2 do
       local ping = next_frame(p)
-      if ping.type == H2.PING and ping.flags & H2.ACK == 0 then
+      if ping.type == H2.PING and (ping.flags & H2.ACK) == 0 then
         send(p, H2.PING, H2.ACK, 0, ping.payload)
         pings = pings + 1
       end
@@ -1231,7 +1231,7 @@ local function test_a_ping_for_each_frame_of_an_upload_is_no_flood()
       while echoes < 2 do
         local g = next_frame(p)
         if g.type == H2.DATA then
-          ended = g.flags & H2.END_STREAM ~= 0
+          ended = (g.flags & H2.END_STREAM) ~= 0
           send(p, H2.PING, 0, 0, ("p"):rep(8))
         elseif g.type == H2.PING then
           echoes = echoes + 1
@@ -1680,7 +1680,7 @@ end
 --- one HEADERS frame, with no CONTINUATION, to a small header list's
 --- bound as it holds a block of many.
 local function test_frames_up_to_256_kib_are_read_and_a_large_header_frame_is_refused()
-  local big = ("0123456789abcdef"):rep(200 * 1024 // 16)
+  local big = ("0123456789abcdef"):rep((200 * 1024) // 16)
   exchange(function(conn: Net.Conn)
     local p = handshake(conn)
     assert(p.settings[0x5] == 256 * 1024, tostring(p.settings[0x5]))

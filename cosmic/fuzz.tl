@@ -767,7 +767,7 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
       iters = i - 1
       print(("%s%s drew %d of %d %s in %d s (FUZZ_SECONDS=%d): each cost about %.2f s"):
           format(STOPPED_PREFIX, p.name, iters, asked, (if asked == 1 then "input" else "inputs" end), (Clock.monotonic_ns() - began_ns) // Clock.seconds(1),
-            seconds, (Clock.monotonic_ns() - began_ns) / 1e9 / iters))
+            seconds, ((Clock.monotonic_ns() - began_ns) / 1e9) / iters))
       break
     end
     local draws: mut {Draw} = {}

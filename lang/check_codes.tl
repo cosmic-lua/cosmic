@@ -97,6 +97,8 @@ local record Codes
     "or_mix"
     -- `c and x or y`
     "and_ternary"
+    -- two operators whose order a reader must remember, with no parentheses
+    "mixed_operators"
     -- `..` of what is not a string
     "concat_type"
     -- an operand an operator does not take
@@ -524,6 +526,14 @@ Codes.catalog = {
     code = "and_ternary", rule = "honest `or` and `and`",
     why = "`c and x or y` answers `y` when `x` is false or nil, so it is not a choice between `x` and `y`",
     fix = "use the `if` expression: `if <c> then <x> else <y> end`",
+  },
+  {
+    code = "mixed_operators", rule = "operators that mix need parentheses",
+    why = "few readers know the whole order of the operators, and it is another one in C: `flags & 2 == 2` tests " ..
+      "`flags & 2` here and `2 == 2` there. An operator stands without parentheses only as a comparison under `and` or " ..
+      "`or`, as arithmetic or `..` in a comparison, as `*`, `/`, `//` or `%` under `+` or `-`, as `^` in other " ..
+      "arithmetic, and in a chain of `+` and `-` or of one of `*`, `..`, `and`, `or`, `&`, `|` and `~`",
+    fix = "write `(<operand>)`, or put the parentheses where you mean them",
   },
   {
     code = "concat_type", rule = "no implicit conversion or hidden code",

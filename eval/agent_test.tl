@@ -928,7 +928,7 @@ local function test_a_task_of_a_testdata_project_copies_it_and_runs_its_setup()
       end
       if argv[1] == "/c" or argv[1] == "/d" then
         asked[#asked + 1] = argv
-        local seen = env and env["PATH"] or ""
+        local seen = (env and env["PATH"]) or ""
         paths[#paths + 1] = seen
       end
       return { code = 0, stdout = "", stderr = "" }

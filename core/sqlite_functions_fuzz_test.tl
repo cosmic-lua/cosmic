@@ -404,7 +404,7 @@ local function fuzz_rtree_survives_damaged_trees(tmp: string): Fuzz.Target
       elseif damage == "length" then
         local cut = pick % (2 * n)
         sql, values = "UPDATE b_node SET data = ?1 WHERE nodeno = ?2",
-          { { blob = cut < n and blob:sub(1, cut) or blob .. string.rep("\0", cut - n) }, -- checked: and_ternary
+          { { blob = cut < n and blob:sub(1, cut) or (blob .. string.rep("\0", cut - n)) }, -- checked: and_ternary
             { integer = nodeno } }
       elseif damage == "parent" then
         sql, values = if pick % 2 == 0 then "DELETE FROM b_parent WHERE nodeno = ?2" else

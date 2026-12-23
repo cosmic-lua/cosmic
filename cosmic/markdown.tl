@@ -216,7 +216,7 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
   local label = text:sub(open + 1, p - 1)
   local q = p + 2
   local _, spaces = text:find("^[ \n]*", q)
-  q = (spaces or q - 1) + 1
+  q = (spaces or (q - 1)) + 1
   local dest = ""
   if text:sub(q, q) == "<" then
     local close = text:find("[<>\n]", q + 1)
@@ -245,7 +245,7 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
     dest = text:sub(start, q - 1)
   end
   local _, more = text:find("^[ \n]*", q)
-  local after = (more or q - 1) + 1
+  local after = (more or (q - 1)) + 1
   local title = ""
   local quote = text:sub(after, after)
   if quote == "\"" or quote == "'" or quote == "(" then
@@ -282,7 +282,7 @@ local function inline(text: string, in_link: boolean, depth: integer): string
 
   local function skip_spaces(from: integer): integer
     local _, e = text:find("^ *", from)
-    return (e or from - 1) + 1
+    return (e or (from - 1)) + 1
   end
 
   while pos <= len do
@@ -346,7 +346,7 @@ local function inline(text: string, in_link: boolean, depth: integer): string
           end
           nodes[#nodes + 1] = { ch = c, n = n, orig = n, open = opens, close = closes, before = {}, after = {} }
         end
-      elseif c == "!" and text:sub(pos, pos) == "[" or c == "[" then
+      elseif (c == "!" and text:sub(pos, pos) == "[") or c == "[" then
         local open = if c == "!" then pos else hit end
         local link: Link? = nil
         if (c == "!" or not in_link) and fails < MAX_FAILS and depth < MAX_DEPTH then
@@ -547,7 +547,7 @@ local function split_cells(l: string): {string}
   local pos = 1
   while pos <= #s do
     local hit = s:find("[|\\]", pos)
-    local before = s:sub(pos, hit and hit - 1 or #s)
+    local before = s:sub(pos, (hit and (hit - 1)) or #s)
     piece[#piece + 1] = before
     if hit == nil then break end
     if s:sub(hit, hit) == "|" then

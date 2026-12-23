@@ -1376,8 +1376,8 @@ local class Handle
   ---     local db = assert(Sqlite.open("notes.db"))
   ---     assert(db:snapshot("backup/notes.db", { replace = true }))
   function snapshot(self, path: string, opts?: SnapshotOptions): (true) | (nil, Failure)
-    local mode = opts and opts.mode or 0x180
-    if math.type(mode) ~= "integer" or mode < 0 or mode > 0x1ff or mode & 0x180 ~= 0x180 then
+    local mode = (opts and opts.mode) or 0x180
+    if math.type(mode) ~= "integer" or mode < 0 or mode > 0x1ff or (mode & 0x180) ~= 0x180 then
       error("sqlite: snapshot: mode is permission bits from 0 to 0x1ff with the owner's read and write (0x180)", 2)
     end
     local replace = opts ~= nil and opts.replace == true
@@ -1826,7 +1826,7 @@ end
 local function side_mode(side: string, mode: integer): boolean, integer
   local st, _, errno = sys.lstat(side)
   if st == nil then return false, errno end
-  if st.mode == 0x8000 | mode then return true, 0 end
+  if st.mode == (0x8000 | mode) then return true, 0 end
   local directory, name = side:match("^(.*/)([^/]+)$")
   if directory == nil or name == nil then return false, sys.EINVAL end
   -- TODO: on macOS, a directory this process may search but not read
@@ -1879,8 +1879,8 @@ local function file_mode(path: string, mode: integer, create: boolean): (true) |
       -- would follow, making its target at the umask's bits.
       return nil, Failure.system(stat_errno, path, "a link to a missing file, which mode does not make")
     end
-    if st == nil or st.mode & 0xf000 ~= 0x8000 then return true end
-    if st.mode & 0xfff ~= mode then
+    if st == nil or (st.mode & 0xf000) ~= 0x8000 then return true end
+    if (st.mode & 0xfff) ~= mode then
       local set, _, errno = sys.chmod(path, mode)
       if not set then return nil, Failure.system(errno, path) end
     end
@@ -2017,7 +2017,7 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
     if math.type(mode) ~= "integer" or mode < 0 or mode > 0x1ff then
       error("sqlite: mode is permission bits, an integer from 0 to 0x1ff", 2)
     end
-    if mode & 0x180 ~= 0x180 then
+    if (mode & 0x180) ~= 0x180 then
       error(("sqlite: mode 0x%x lacks the owner's read and write bits (0x180), which a writable open needs"):format(mode), 2)
     end
     if writable ~= true then error("sqlite: mode is given only with writable", 2) end

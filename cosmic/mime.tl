@@ -79,7 +79,7 @@ function Mime.sniff(data: string): string?
   -- A frame without a tag starts with eleven set bits, then a version (not the reserved 1) and a layer
   -- (not 0, which ADTS AAC has).
   local first, second = data:byte(1, 2)
-  if first == 255 and second ~= nil and second >= 224 and (second >> 3) & 3 ~= 1 and (second >> 1) & 3 ~= 0 then
+  if first == 255 and second ~= nil and second >= 224 and ((second >> 3) & 3) ~= 1 and ((second >> 1) & 3) ~= 0 then
     return "audio/mpeg"
   end
   return nil

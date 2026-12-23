@@ -493,7 +493,7 @@ function Orchestration.bound_lines(name: string, elapsed_ns: integer, bound_ns: 
   assert(bound_ns > 0, "a fixture's bound is more than nothing")
   local what = kind or "fixture"
   local second = Clock.seconds(1)
-  local share = elapsed_ns * 100 // bound_ns
+  local share = (elapsed_ns * 100) // bound_ns
   local said = tostring(elapsed_ns // second) .. " s of its " .. tostring(bound_ns // second) ..
     " s bound (" .. tostring(share) .. "%)"
   local lines: mut {string} = { what .. ": " .. name .. ": took " .. said }
@@ -2192,7 +2192,7 @@ function Orchestration.seed_compiles(env: {string:string},
       return false, path .. ": not a " .. (if kind == "dir" then "directory" else kind end)
     end
     if st.uid ~= sys.getuid() then return false, path .. ": owned by another user" end
-    if st.mode & 0x12 ~= 0 then
+    if (st.mode & 0x12) ~= 0 then
       return false, path .. ": writable by its group or others"
     end
   end

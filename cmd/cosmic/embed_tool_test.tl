@@ -1524,7 +1524,7 @@ local function test_out_copies_each_executable_under_its_name(tmp: string)
   for _, name in ipairs({ "one", "two" }) do
     local copy = assert(Fs.read(out .. "/" .. name))
     assert(copy == assert(Fs.read(bin .. "/" .. name)), name .. " differs from the built one")
-    assert(assert(Fs.stat(out .. "/" .. name)).mode & 0x49 == 0x49, name .. " is not executable")
+    assert((assert(Fs.stat(out .. "/" .. name)).mode & 0x49) == 0x49, name .. " is not executable")
   end
   local ran = run_program(out .. "/one")
   assert(ran.code == 1, tostring(ran.code))

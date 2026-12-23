@@ -501,7 +501,7 @@ local function declared_in(root: string): {string: rules.Declared}
       local read, _ = gen_syscalls.read(header)
       found = read
     end
-    for _, call in ipairs(found ~= nil and found.calls or {}) do -- checked: literal_needs_type
+    for _, call in ipairs((found ~= nil and found.calls) or {}) do -- checked: literal_needs_type
       local descriptors: mut {integer} = {}
       for i, parameter in ipairs(call.parameters) do
         if gen_syscalls.descriptor(parameter) then

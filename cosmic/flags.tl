@@ -1283,7 +1283,7 @@ function Flags.program_help(program: string, commands: {string:Flags.Command},
   end
   -- The commands the caller orders come first, in its order.
   local listed: mut {string: integer} = {}
-  for place, name in ipairs(documented and documented.order or {}) do
+  for place, name in ipairs((documented and documented.order) or {}) do
     if listed[name] == nil then listed[name] = place end
   end
   table.sort(names, function(a: string, b: string): boolean
@@ -1312,7 +1312,7 @@ function Flags.program_help(program: string, commands: {string:Flags.Command},
   end
   -- The titles the caller orders come first, in its order.
   local placed: mut {string: integer} = {}
-  for place, title in ipairs(documented and documented.groups or {}) do
+  for place, title in ipairs((documented and documented.groups) or {}) do
     if placed[title] == nil then placed[title] = place end
   end
   table.sort(titles, function(a: string, b: string): boolean
@@ -1322,7 +1322,7 @@ function Flags.program_help(program: string, commands: {string:Flags.Command},
     return a < b
   end)
   local topic_rows: mut {Row} = {}
-  local topics = documented and documented.topics or {}
+  local topics = (documented and documented.topics) or {}
   for _, name in ipairs(sorted(keys(topics))) do
     local topic = topics[name]
     local row: Row = { head = name, about = if topic ~= nil then topic.about else nil end }
@@ -1331,8 +1331,8 @@ function Flags.program_help(program: string, commands: {string:Flags.Command},
   end
   local width = row_column(every, wrap)
   local lines: mut {string} = {
-    documented and documented.before or
-      "usage: " .. program .. " <command>" .. (if any_options then " [options]" else "" end),
+    (documented and documented.before) or
+      ("usage: " .. program .. " <command>" .. (if any_options then " [options]" else "" end)),
   }
   local function section(heading: string, rows: {Row})
     lines[#lines + 1] = ""
@@ -1668,7 +1668,7 @@ function Flags.dispatch(argv: {string}, from: integer,
   if documented ~= nil and documented.pages ~= nil and source_run.script ~= nil then
     source_run.pages = documented.pages
   end
-  local topics = documented and documented.topics or {}
+  local topics = (documented and documented.topics) or {}
   local spelled: mut {string: string} = {}
   for _, held in ipairs(sorted(keys(commands))) do
     local command = commands[held]
@@ -1679,7 +1679,7 @@ function Flags.dispatch(argv: {string}, from: integer,
           (if typed ~= "" then typed else "by no word" end), 2)
     end
     spelled[typed] = held
-    if typed == "help" and held ~= "help" or typed == "-h" or typed == "--help" then
+    if (typed == "help" and held ~= "help") or typed == "-h" or typed == "--help" then
       error("flags: " .. held .. " is typed as " .. typed .. ", which asks for help", 2)
     end
     local subcommands = if command ~= nil then command.subcommands else nil end

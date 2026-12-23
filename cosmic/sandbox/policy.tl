@@ -691,8 +691,8 @@ end
 local function clean_path(path: string): string
   -- Most paths are written once already: no "//", no "." segment, and no
   -- trailing "/" but the root's.
-  if path == "/" or path ~= "" and path:sub(-1) ~= "/" and path:find("//", 1, true) == nil and
-      path ~= "." and path:find("^%./") == nil and path:find("/%./") == nil and path:find("/%.$") == nil then
+  if path == "/" or (path ~= "" and path:sub(-1) ~= "/" and path:find("//", 1, true) == nil and
+      path ~= "." and path:find("^%./") == nil and path:find("/%./") == nil and path:find("/%.$") == nil) then
     return path
   end
   local parts: mut {string} = {}
@@ -709,7 +709,7 @@ end
 --- absolute path is never beneath a relative one, nor one beneath the
 --- other.
 function rules.within(inner: string, outer: string): boolean
-  if inner == outer or outer == "/" and inner:sub(1, 1) == "/" then return true end
+  if inner == outer or (outer == "/" and inner:sub(1, 1) == "/") then return true end
   if outer == "." then return inner:sub(1, 1) ~= "/" end
   return inner:sub(1, #outer + 1) == outer .. "/"
 end

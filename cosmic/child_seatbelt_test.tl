@@ -652,7 +652,7 @@ local function test_a_held_program_starts_no_setuid_program_and_no_job(tmp: stri
   for _, argv in ipairs({ { "/usr/bin/crontab", "-l" }, { "/usr/bin/at", "-l" }, { "/usr/bin/sudo", "-n", "-V" } }) do
     local program = argv[1]!
     local status = sys.stat(program)
-    if status ~= nil and status.mode & 0x800 ~= 0 then
+    if status ~= nil and (status.mode & 0x800) ~= 0 then
       checked = checked + 1
       local result = run({ SH, "-c", '"$@"; echo "exit $?"', "sh", table.unpack(argv) }, policy)
       expect((result.stdout or "") == "exit 126\n" and

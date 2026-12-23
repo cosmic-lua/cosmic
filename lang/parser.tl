@@ -1399,7 +1399,7 @@ local function parse_primary(): Ast.Exp -- checked: not_assigned
     advance()
   elseif k == "keyword" and RESERVED_NAME[t] == true then
     report("reserved_word", first, "`" .. t .. "` is a reserved word and cannot name a variable or a function",
-      "rename what is called `" .. t .. "`, for example `" .. (RENAME[t] or t .. "_") ..
+      "rename what is called `" .. t .. "`, for example `" .. (RENAME[t] or (t .. "_")) ..
         "`; `" .. t .. "` stays legal as a field name: `t." .. t .. "`, `s:" .. t .. "(x)`")
     advance()
     return { kind = "Name", id = 0, first = first, last = first, text = t }
@@ -2408,9 +2408,9 @@ local function parse_function_statement(): Ast.Stat
       break
     end
   end
-  local joined = path[1] and path[1].text or ""
+  local joined = (path[1] and path[1].text) or ""
   if colon then
-    local method = path[#path] and path[#path].text or "m"
+    local method = (path[#path] and path[#path].text) or "m"
     local fix = "declare it inside its class as `function " .. method .. "(self, ...)`"
     if LUA_WORD[method] == true then
       fix = "declare it inside its class under a name that is not a keyword, as `function name(self, ...)`"

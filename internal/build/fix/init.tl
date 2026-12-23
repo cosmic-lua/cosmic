@@ -830,7 +830,7 @@ function fix.narrowed(root: string, every: fix.Chosen, changed: {string},
     local why, c_only = reason_of(path)
     if why ~= nil then
       if not c_only then return widened(path .. ": " .. why) end
-      c_widened = c_widened or path .. ": " .. why
+      c_widened = c_widened or (path .. ": " .. why)
     end
   end
   local function picked(files: {string}): {string}
@@ -1917,7 +1917,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     if source ~= nil and held ~= nil and laid.format(kept, source, file).text == source then
       FixRead.take(file, source, held, nil, ready)
     elseif source == nil then
-      failures[#failures + 1] = read_trouble or file .. ": not read"
+      failures[#failures + 1] = read_trouble or (file .. ": not read")
     else
       parsed = parsed + 1
       local whole = SyntaxNode.parsed(source, file)

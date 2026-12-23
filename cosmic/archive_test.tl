@@ -64,7 +64,7 @@ local function test_create_over_an_archive_keeps_its_permissions(tmp: string)
     local writer = assert(Archive.create(path))
     assert(writer:add_file("a.txt", "a"))
     assert(writer:close())
-    assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180, name .. " is opened to others")
+    assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180, name .. " is opened to others")
   end
 end
 
@@ -226,7 +226,7 @@ local function test_extract_writes_files_and_directories_and_keeps_the_mode(tmp:
   assert(assert(Fs.read(dest .. "/adir/short.txt")) == "hello there")
   assert(assert(Fs.status(dest .. "/adir")).is_dir)
   local st = assert(Fs.stat(dest .. "/bin/tool"))
-  assert(st.mode & 0x49 ~= 0, string.format("%o", st.mode)) -- some execute bit set
+  assert((st.mode & 0x49) ~= 0, string.format("%o", st.mode)) -- some execute bit set
   -- a symlink is skipped by default
   assert(not assert(Fs.status(dest .. "/adir/link")).exists)
 end

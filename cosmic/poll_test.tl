@@ -209,7 +209,7 @@ local function test_ready_outside_a_task_holds_the_thread(tmp: string)
     assert(none == nil and why.kind == "timeout", tostring(why))
     assert(Clock.monotonic_ns() - began >= Clock.ms(8), "the wait returned early")
     local answers = assert(Poll.ready({ reader, writer }, { sys.POLLIN, sys.POLLOUT }, Clock.seconds(5)))
-    assert(answers[1] == 0 and (answers[2] or 0) & sys.POLLOUT ~= 0, tostring(answers[2]))
+    assert(answers[1] == 0 and ((answers[2] or 0) & sys.POLLOUT) ~= 0, tostring(answers[2]))
   end
   outside()
   Poll.run(function()
@@ -743,7 +743,7 @@ local function test_answer_wakes_the_waits_on_a_descriptor_with_its_events(tmp: 
       assert(Clock.sleep(Clock.ms(1)))
     end
     local room = room_answer
-    assert(room == nil or room & sys.POLLIN == 0, "a wait for room was answered with what it did not ask")
+    assert(room == nil or (room & sys.POLLIN) == 0, "a wait for room was answered with what it did not ask")
     other:cancel()
     local _, _ = other:join()
     Test.raises(function() Poll.answer(-1, sys.POLLIN) end, "fd must be a descriptor")
@@ -926,7 +926,7 @@ local function test_a_ready_wait_answers_each_descriptor_s_events(tmp: string)
     assert(listener:join())
   end)
   local ready = assert(answers, "the wait answered")
-  assert(ready[1] == 0 and assert(ready[2]) & sys.POLLIN ~= 0,
+  assert(ready[1] == 0 and (assert(ready[2]) & sys.POLLIN) ~= 0,
     tostring(ready[1]) .. " " .. tostring(ready[2]))
   for _, fd in ipairs({ quiet, quiet_writer, reader, writer }) do
     local _, _ = sys.close(fd)
@@ -1233,7 +1233,7 @@ local function test_waits_sharing_descriptors_come_and_go(tmp: string)
         local first = if how == 1 then sys.POLLNVAL else sys.POLLIN end
         local pair = assert(answers[i], tostring(i) .. ": the ready wait recorded no answers")
         local on_reader, on_writer = Array.at(pair, 1), Array.at(pair, 2)
-        assert(on_reader & first ~= 0 and on_writer == 0,
+        assert((on_reader & first) ~= 0 and on_writer == 0,
           tostring(i) .. ": " .. tostring(on_reader) .. " " .. tostring(on_writer))
         if how ~= 1 then assert(sys.read(Array.at(readers, i), 16) == "x") end
       end
@@ -2312,7 +2312,7 @@ local function test_waits_one_after_another_each_end_at_their_own_time()
   local state = 7
   local function random(most: integer): integer
     state = (state * 1103515245 + 12345) % 2147483648
-    return state // 65536 % most
+    return (state // 65536) % most
   end
   local began, ended, noticed = 0, 0, 0
   local last_due, last_began = 0, 0

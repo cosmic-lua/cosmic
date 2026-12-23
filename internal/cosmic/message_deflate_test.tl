@@ -103,7 +103,7 @@ local function test_a_message_refers_no_further_back_than_the_window_agreed()
   assert(sent(text) < first // 2)
   local far: mut {string} = {}
   for i = 1, 600 do
-    far[i] = string.char(128 + i * i % 127)
+    far[i] = string.char(128 + (i * i) % 127)
   end
   sent(table.concat(far))
   assert(sent(text) >= first - 2)

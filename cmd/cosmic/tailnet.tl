@@ -392,7 +392,7 @@ end
 local function standard_read(path: string): string?, string
   local st, trouble = Fs.stat(path)
   if st == nil then return nil, tostring(trouble) end
-  if st.mode & 0x3f ~= 0 then
+  if (st.mode & 0x3f) ~= 0 then
     return nil, path .. ": its group or others may read it (chmod 600 it)"
   end
   local text, why = Fs.read(path, 4096)

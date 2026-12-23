@@ -127,7 +127,7 @@ local function guidance_lines(head: string, text: string): string
   local at = 1
   while at <= #text do
     local newline = text:find("\n", at, true)
-    local line = text:sub(at, (newline or #text + 1) - 1)
+    local line = text:sub(at, (newline or (#text + 1)) - 1)
     if line:sub(1, 1) ~= "@" then
       if #lines == 0 then
         lines[1] = "cosmic: " .. head .. ": " .. line
@@ -495,7 +495,7 @@ function Errors.position(message: string, raised?: string): string?
     -- The cut name of another chunk: its line is in the message, and `raised` would name one beside it.
     return nil
   elseif name ~= nil and (Store.module_source(name) == nil or
-      chunk ~= nil and LibraryNames.has(name) and not LibraryNames.has(chunk)) then
+      (chunk ~= nil and LibraryNames.has(name) and not LibraryNames.has(chunk))) then
     name = nil
   end
   if name == nil or line == nil then

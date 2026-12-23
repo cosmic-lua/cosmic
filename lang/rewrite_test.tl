@@ -1,5 +1,6 @@
 --- The checker's rewrites ([`Codes.Rewrite`]) and what [`Rewrite.apply`] makes of them: each puts its error right, so
 --- the program it makes is checked with no error, and runs as the one written meant.
+local Array = require("cosmic.array")
 local Programs = require("lang.check_programs")
 local Rewrite = require("lang.rewrite")
 local Test = require("cosmic.test")
@@ -187,6 +188,28 @@ local function test_a_ternary_whose_middle_is_never_false_is_written_as_an_if_ex
   assert(maybe_errors >= 1 and #maybe == 0, tostring(maybe_errors) .. " errors, " .. tostring(#maybe) .. " rewrites") -- a comment inside would be dropped by the `if` written again, so none is offered
   local commented, commented_errors = edits_of("local a = true\nlocal s = a and -- why\n  \"x\" or \"y\"\nprint(s)\n")
   assert(commented_errors == 1 and #commented == 0, tostring(commented_errors) .. " errors, " .. tostring(#commented) .. " rewrites")
+end
+
+--- Operators whose order a reader must remember are given the parentheses that Lua reads there, so the program means the
+--- same: `a - (b - c)`, say, is never written for `a - b - c`.
+local function test_operators_that_mix_are_given_the_parentheses_lua_reads()
+  local head = "local a, b, c = 6, 3, 2\nlocal p, q, r = true, false, true\nlocal m: integer? = nil\n"
+  local cases: {{string}} = {
+    { "a & b == c", "(a & b) == c" }, { "a == b | c", "a == (b | c)" }, { "a << b | c", "(a << b) | c" },
+    { "a & b + c", "a & (b + c)" }, { "a ~ b | c", "(a ~ b) | c" }, { "a << b << c", "(a << b) << c" },
+    { "a * b // c", "(a * b) // c" }, { "a / b / c", "(a / b) / c" }, { "a % b % c", "(a % b) % c" },
+    { "a ^ b ^ c", "a ^ (b ^ c)" }, { "-a ^ b", "-(a ^ b)" }, { "p and q or r", "(p and q) or r" },
+    { "p or q and r", "p or (q and r)" }, { "not p == q", "(not p) == q" }, { "p == not q", "p == (not q)" },
+    { "m or a + b", "m or (a + b)" }, { "a // b % c // b", "((a // b) % c) // b" },
+    { "a & b == c or p and q", "(a & b) == c or (p and q)" },
+  }
+  for _, case in ipairs(cases) do
+    local text = rewritten(head .. "print(" .. Array.at(case, 1) .. ")\n")
+    assert(text == head .. "print(" .. Array.at(case, 2) .. ")\n", text)
+  end
+  -- over two lines, with a comment between: nothing in the operand is written again
+  local text = rewritten(head .. "print(p and -- why\n  q or r)\n")
+  assert(text == head .. "print((p and -- why\n  q) or r)\n", text)
 end
 
 --- A range shorter than the string it is tested against is made as long as the string.

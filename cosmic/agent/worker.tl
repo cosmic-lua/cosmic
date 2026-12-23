@@ -536,7 +536,7 @@ function Worker.tail(text: string, most?: integer): string
   local top = most or Worker.OUTPUT_BYTES
   if #text <= top then return String.as_utf8(text) end
   local from = #text - top + 1
-  while from <= #text and (text:byte(from) or 0) & 0xC0 == 0x80 do from = from + 1 end
+  while from <= #text and ((text:byte(from) or 0) & 0xC0) == 0x80 do from = from + 1 end
   return String.as_utf8(text:sub(from))
 end
 
@@ -574,7 +574,7 @@ local TAIL_BYTES <const> = 48 * 1024
 local function last(text: string, most: integer): string
   if #text <= most then return text end
   local from = #text - most + 1
-  while from <= #text and (text:byte(from) or 0) & 0xC0 == 0x80 do from = from + 1 end
+  while from <= #text and ((text:byte(from) or 0) & 0xC0) == 0x80 do from = from + 1 end
   return text:sub(from)
 end
 

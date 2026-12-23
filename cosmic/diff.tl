@@ -306,7 +306,7 @@ local function mark(x: {integer}, y: {integer}, cost: integer, removed: mut {int
         end
         d = d + 1
       end
-      if px <= 0 and py <= 0 or px >= n and py >= m or px < 0 then
+      if (px <= 0 and py <= 0) or (px >= n and py >= m) or px < 0 then
         -- No split that makes both halves smaller: the part is all change.
         for i = a0 + 1, a1 do
           removed[i] = true

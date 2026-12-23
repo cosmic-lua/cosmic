@@ -195,7 +195,7 @@ local function wrongly_taken(r: {string: Json.Value}): string
   local bad_client = client_wrong(client, "webauthn.get")
   if bad_client ~= "" then return bad_client end
   if data:sub(1, 32) ~= Hash.sha256(RP) then return "took data for another relying party" end
-  if (data:byte(33) or 0) & 0x01 == 0 then return "took a login whose user was not present" end
+  if ((data:byte(33) or 0) & 0x01) == 0 then return "took a login whose user was not present" end
   if user ~= "" and user ~= HANDLE then return "took a login for another user" end
   return ""
 end
