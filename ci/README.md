@@ -149,7 +149,9 @@ fresh candidate outside the checkout, removes the build directory the
 last candidate built in, sets the variables a workflow job
 would, and starts the candidates' zig cache from the
 project cache every checkout shares (`COSMIC_ZIG_CACHE`, default
-`~/.cache/cosmic/zig-project`). The driver runs from a
+`~/.cache/cosmic/zig-project`). A state with no compiles starts
+with a copy of the ones every checkout shares (`~/.cache/cosmic/build/cache.db`),
+which as root must be where no other user can change them. The driver runs from a
 copy of this checkout's `ci/`, fixtures included, taken each time run-local
 starts, so after one full run `ci/run-local fixtures` re-runs edited
 fixtures against the same products. A phase of a plain run that failed can be run

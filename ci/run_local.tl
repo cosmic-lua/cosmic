@@ -8,6 +8,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
+local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
@@ -283,6 +284,24 @@ local function owned_root(path: string)
   local st, why, errno = sys.lstat(path)
   assert(st == nil and errno == sys.ENOENT or st ~= nil and st.kind == "dir",
     path .. ": owned root must be a directory, never a symbolic link: " .. tostring(why))
+end
+
+--- Why another user than root could change what `path` leads to, or "": it is no link, nor is a directory above it, all
+--- are root's, and no other user can write there or, further up in one like /tmp, replace what is root's. Opening a
+--- database makes files beside it, and a copy of one is the driver's to read, so another user must not choose it.
+local function not_roots_alone(path: string): string
+  if path:sub(1, 1) ~= "/" then return path .. ": not an absolute path" end
+  local at = path
+  while true do
+    local st, why = sys.lstat(at)
+    if st == nil then return at .. ": " .. tostring(why) end
+    local sticky = st.mode & 0x200 ~= 0 and at ~= path and at ~= Fs.dirname(path)
+    if st.uid ~= 0 or st.kind == "link" or st.mode & 0x12 ~= 0 and not sticky then
+      return at .. ": a link, or another user than root can change it"
+    end
+    if at == "/" then return "" end
+    at = Fs.dirname(at)
+  end
 end
 
 --- Refuses the default base unless it is a directory of `uid`'s, no link,
@@ -615,6 +634,46 @@ local function execute(argv: {string}, program: string): integer
     owned_root(zig_global)
     assert(Fs.mkdirs(zig_global))
     if assert(Fs.stat(zig_global)).uid ~= credentials.user then reown(zig_global, true) end
+  end
+
+  -- A compile is keyed by content, so those of this checkout's own builds stand in a candidate. Says why there is no
+  -- copy, which costs time alone and does not end the run. The driver's user alone writes in the state's cache, as a
+  -- link of its making there would lead root elsewhere.
+  local function take_compiles(from: string, to: string): string
+    local there, unseen = Fs.status(from)
+    if there == nil then return tostring(unseen) end
+    local kept, hidden = Fs.status(to)
+    if kept == nil then return tostring(hidden) end
+    if not there.exists or kept.exists then return "" end
+    local readable = from
+    if credentials then
+      local changeable = not_roots_alone(from)
+      if changeable ~= "" then return changeable end
+      readable = runtime.path .. "/compiles.db"
+      local db, unopened = Sqlite.open(from)
+      if db == nil then return tostring(unopened) end
+      -- A child's run ends at a signal caught while it runs, and this copy, made here, is no child.
+      local held <close> = assert(current.signal_guard())
+      local copied, uncopied = db:snapshot(readable)
+      local _, _ = db:close()
+      local signal = held:cancelled()
+      if signal ~= 0 then error("cancelled by signal " .. tostring(signal), 0) end
+      if not copied then return tostring(uncopied) end
+      local given, ungiven = sys.chown(readable, assert(credentials.user), assert(credentials.group))
+      if not given then return tostring(ungiven) end
+    end
+    local placed = probe(string.format("local from, to = %q, %q local F = require('cosmic.fs') " ..
+        "assert(F.mkdirs(F.dirname(to), 448)) local db = assert(require('cosmic.sqlite').open(from)) " ..
+        "assert(db:snapshot(to))", readable, to))
+    if credentials then
+      local _, _ = Fs.remove(readable)
+    end
+    return if placed.ok then "" else placed.stderr or "" end
+  end
+  if builds and env["COSMIC_BUILD_CACHE"] == nil then
+    local from = cache .. "/build/cache.db"
+    local why = take_compiles(from, state .. "/cache/cosmic/build/cache.db")
+    if why ~= "" then say("could not copy " .. from .. ": " .. why) end
   end
 
   -- The phase project belongs to the driver, which runs on the

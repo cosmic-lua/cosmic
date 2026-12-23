@@ -6,6 +6,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
+local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
 local record Proof
@@ -203,6 +204,39 @@ printf 'error: fixture phase\n'
     good(run({ "build" }))
     assert((assert(Fs.read(booting .. "/candidate/kept"))) == "kept\n" and missing(booting .. "/zig-seed"))
     assert(assert(Fs.stat(booting .. "/zig-build")).uid == account.uid)
+    -- A first candidate's driver gets a copy of root's compiles, its own. Where another user could change which file
+    -- the path leads to, or has put a link on it, nothing is copied: that file would be one root alone may read.
+    local callers = scratch .. "/callers"
+    local own = callers .. "/cosmic/build"
+    assert(Fs.mkdirs(own, 0x1c0))
+    do
+      local db <close> = assert(Sqlite.open(own .. "/cache.db", { writable = true }))
+      assert(db:exec("CREATE TABLE t (v TEXT)"))
+    end
+    env["XDG_CACHE_HOME"], env["COSMIC_CI_LOCAL"] = callers, scratch .. "/first"
+    good(run({ "build" }))
+    local copied = assert(Fs.stat(scratch .. "/first/cache/cosmic/build/cache.db"))
+    assert(copied.uid == account.uid and copied.gid == account.gid and copied.mode & 0x3f == 0)
+    local linked = scratch .. "/linked"
+    assert(Fs.mkdirs(linked .. "/cosmic/build"))
+    assert(Fs.symlink(own .. "/cache.db", linked .. "/cosmic/build/cache.db"))
+    for number, case in ipairs({
+        { home = linked, sets = function() end },
+        { home = callers, sets = function() assert(Fs.chmod(own, 0x3ff)) end },
+        { home = callers, sets = function()
+          assert(Fs.chmod(own, 0x1c0))
+          assert(sys.chown(own, account.uid, account.gid))
+        end },
+    }) do
+      case.sets()
+      local kept = scratch .. "/refused" .. tostring(number)
+      env["XDG_CACHE_HOME"], env["COSMIC_CI_LOCAL"] = case.home, kept
+      local refused = run({ "build" })
+      good(refused)
+      assert((refused.stderr or ""):find("another user than root can change it", 1, true), refused.stderr)
+      assert(missing(kept .. "/cache/cosmic/build/cache.db"), "a cache another user can change was copied")
+    end
+    env["XDG_CACHE_HOME"] = assert(Env.get("XDG_CACHE_HOME"))
     env["PROOF_BOOTS"] = nil
     env["COSMIC_CI_LOCAL"] = state
     env["COSMIC_CI_LOCAL_USER"] = "root"
