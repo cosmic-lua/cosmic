@@ -159,6 +159,19 @@ end
 --- How long one run of the tests of a mutant may take, in seconds: a hung run is told as timed out, not waited out.
 local mutant_seconds <const> = 1800
 
+--- The `--jobs` and `--timeout` the command line gave, as words for another run of tests.
+local function limit_words(parsed: Flags.Parsed): {string}
+  local words: mut {string} = {}
+  for _, flag in ipairs({ "--jobs", "--timeout" }) do
+    local value = parsed.values[flag]
+    if parsed.all[flag] ~= nil and value ~= nil then
+      words[#words + 1] = flag
+      words[#words + 1] = value
+    end
+  end
+  return words
+end
+
 --- `cosmic test --mutate <file>[:<line>,...]` ([`internal.build.mutate`]): the file relative to the tree's root, the
 --- lines it names, and the selectors and the options it passes on to each run of the tests.
 local function mutation_run(argv: {string}, root: string, asked: string, parsed: Flags.Parsed): integer
@@ -208,16 +221,8 @@ local function mutation_run(argv: {string}, root: string, asked: string, parsed:
   for _, word in ipairs(parsed.words) do
     selectors[#selectors + 1] = TestSelection.selector(word, root)
   end
-  local passed: mut {string} = {}
-  for _, flag in ipairs({ "--jobs", "--timeout" }) do
-    local value = parsed.values[flag]
-    if parsed.all[flag] ~= nil and value ~= nil then
-      passed[#passed + 1] = flag
-      passed[#passed + 1] = value
-    end
-  end
-  return mutate.run({ argv = argv, root = root, file = relative, lines = lines, edit = edit, selectors = selectors, passed = passed,
-    seconds = mutant_seconds })
+  return mutate.run({ argv = argv, root = root, file = relative, lines = lines, edit = edit, selectors = selectors,
+    passed = limit_words(parsed), seconds = mutant_seconds })
 end
 
 --- What [`options_of`] read: the options to run, or the exit code to stop with and none.
@@ -417,7 +422,7 @@ local function options_of(argv: {string}): Read
     end
   end
   return { code = 0, options = {
-    argv = argv, root = root, limits = limits, sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,
+    argv = argv, root = root, limits = limits, limit_words = limit_words(parsed), sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,
     consult = consult, accept_foreign = accept_foreign, census = census, checks = checks, bail = bail,
     show_output = show_output, shard = shard, floors = floors, profile = profile, bench = bench,
     fuzz_deep = fuzz_deep, fuzz_case = fuzz_case, list = list, quiet = parsed.set["--quiet"] == true,

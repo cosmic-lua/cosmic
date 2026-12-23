@@ -286,7 +286,7 @@ local function test_a_closed_connection_says_so_and_closes_again()
   local ok, trouble = client:write("x")
   assert(not ok and tostring(trouble) == "net: the connection is closed", trouble)
   local shut, shut_trouble = client:shutdown("write")
-  assert(not shut and shut_trouble == "net: the connection is closed", shut_trouble)
+  assert(not shut and tostring(shut_trouble) == "net: the connection is closed", shut_trouble)
 end
 
 --- A peer that only sends is there, and stays so while what it sent
@@ -440,7 +440,7 @@ local function test_a_closed_connection_has_no_peer()
   local p <close> = pair()
   assert(p.client:close())
   local address, why = p.client:peer()
-  assert(address == nil and why == "net: the connection is closed", why)
+  assert(address == nil and tostring(why) == "net: the connection is closed", why)
 end
 
 --- A unix connection's peer is a "unix" address: a client's is its
@@ -479,7 +479,7 @@ local function test_a_closed_connection_has_no_own_address()
   local p <close> = pair()
   assert(p.client:close())
   local address, why = p.client:address()
-  assert(address == nil and why == "net: the connection is closed", why)
+  assert(address == nil and tostring(why) == "net: the connection is closed", why)
 end
 
 --- Each end of a unix connection names its own "unix" address: an
@@ -769,6 +769,33 @@ local function test_in_a_run_a_waiting_read_ends_when_its_task_is_cancelled()
   assert(others == 3 and answer == Poll.CANCELLED, answer)
   assert(p.client:write("after"))
   assert(Test.chunk(p.accepted) == "after", "the connection is usable after the run")
+end
+
+--- A read whose wait has ended, but that is cancelled before it goes on, leaves the bytes for the next.
+local function test_a_read_cancelled_as_its_bytes_come_leaves_them()
+  local p <close> = pair()
+  local kind = ""
+  Poll.run(function()
+    -- Waits first, so the bytes wake it first, in the same turn.
+    local reading: Poll.Task?
+    local cancelling = Poll.spawn(function()
+      assert(Poll.readable(p.accepted.fd, Clock.seconds(5)))
+      assert(reading):cancel()
+    end)
+    assert(Clock.sleep(0))
+    local waiting = Poll.spawn(function()
+      local data, why = p.accepted:read()
+      assert(data == nil, "a cancelled task took bytes")
+      kind = why.kind
+    end)
+    reading = waiting
+    assert(Clock.sleep(0))
+    assert(p.client:write("left"))
+    assert(cancelling:join())
+    assert(waiting:join())
+  end)
+  assert(kind == "cancelled", kind)
+  assert(Test.chunk(p.accepted) == "left")
 end
 
 --- A cancelled task's accept fails though a connection is queued, which it

@@ -9,23 +9,30 @@
 --- - `gopeer`, which serves `text:hello from gopeer` over HTTP at port 80
 ---   and runs a SOCKS5 server on the host (tailscaled's
 ---   `--socks5-server`), through which the test has Go dial the node
----   this test brings up, `cosmicnode`;
---- - `derppeer`, which sends only over DERP (`TS_DEBUG_ALWAYS_USE_DERP`)
----   and serves `text:hello from derppeer` at port 80.
+---   this test brings up, `cosmicnode`; its `tailscale serve` passes
+---   port 81 to the unix socket `web.sock` of a directory this test sees,
+---   beside its LocalAPI socket, `tailscaled.sock`;
+--- - `derppeer`, tagged `tag:ci`, which sends only over DERP
+---   (`TS_DEBUG_ALWAYS_USE_DERP`), serves `text:hello from derppeer` at
+---   port 80 and runs a SOCKS5 server too.
 ---
---- The variable holds the control URL, a reusable auth key and
---- gopeer's SOCKS5 port on 127.0.0.1, apart by spaces. The test reaches
---- headscale and that port on the host's loopback, so the workflow runs
+--- The variable holds the control URL, a reusable auth key, the SOCKS5
+--- ports of gopeer and derppeer on 127.0.0.1, and that directory, apart by
+--- spaces. The tests reach
+--- headscale and those ports on the host's loopback, so the workflow runs
 --- it with COSMIC_TEST_SANDBOX=0: a sandboxed worker's loopback is its
 --- own.
 
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Store = require("cosmic.tailnet.store")
 local Tailnet = require("cosmic.tailnet")
+local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
+local Web = require("cosmic.web")
 
 Test.policy{
   env = { "COSMIC_TAILNET_INTEROP" },
@@ -36,13 +43,33 @@ Test.policy{
 
 local WAIT <const> = Clock.seconds(30)
 
---- The control URL, auth key and SOCKS5 port the variable names.
-local function setup(): string, string, integer
+--- What the variable names.
+local record Setup
+  url: string
+  key: string
+  --- gopeer's SOCKS5 port, and derppeer's.
+  socks: integer
+  tagged_socks: integer
+  --- gopeer's /tmp.
+  dir: string
+end
+
+local function setup(): Setup
   local text = Env.get("COSMIC_TAILNET_INTEROP") or ""
-  local url, key, port = text:match("^(%S+)%s+(%S+)%s+(%d+)%s*$")
-  assert(url ~= nil and key ~= nil and port ~= nil,
-    "COSMIC_TAILNET_INTEROP is not `<control url> <auth key> <socks5 port>`: " .. text)
-  return url, key, math.tointeger(port)!
+  local url, key, socks, tagged_socks, dir = text:match("^(%S+) (%S+) (%d+) (%d+) (/%S+)$")
+  assert(url ~= nil, "COSMIC_TAILNET_INTEROP is not `<control url> <auth key> <socks5 port> <socks5 port> <dir>`: " .. text)
+  return { url = url, key = key!, socks = math.tointeger(tonumber(socks!))!,
+    tagged_socks = math.tointeger(tonumber(tagged_socks!))!, dir = dir! }
+end
+
+--- A node of this process, named `name`, which joins with the auth key.
+local function new_node(at: Setup, name: string): Tailnet.Node
+  return Tailnet.new{
+    hostname = name, state = Store.memory(), auth_key = at.key, control_url = at.url, ephemeral = true,
+    -- headscale's embedded DERP at an http server_url speaks plain HTTP.
+    derp_http = true,
+    log = function(line: string) print("node: " .. line) end,
+  }
 end
 
 --- `n` bytes `conn` reads.
@@ -86,13 +113,19 @@ local function read_all(conn: Net.Conn): string
   return table.concat(got)
 end
 
---- The body of a GET of / at `host`'s port 80 through `node`.
-local function get(node: Tailnet.Node, host: string): string
-  local conn <close> = assert(node:dial(host, 80, { timeout_ns = WAIT }))
-  assert(conn:write("GET / HTTP/1.1\r\nHost: " .. host .. "\r\nConnection: close\r\n\r\n"))
+--- The body of a GET of / at `host` over `conn`, with the header lines
+--- `more`.
+local function get_over(conn: Net.Conn, host: string, more?: string): string
+  assert(conn:write("GET / HTTP/1.1\r\nHost: " .. host .. "\r\nConnection: close\r\n" .. (more or "") .. "\r\n"))
   local reply = read_all(conn)
   assert(reply:match("^HTTP/1%.1 200 "), reply)
   return (reply:match("\r\n\r\n(.*)$") or "")
+end
+
+--- The body of a GET of / at `host`'s port 80 through `node`.
+local function get(node: Tailnet.Node, host: string): string
+  local conn <close> = assert(node:dial(host, 80, { timeout_ns = WAIT }))
+  return get_over(conn, host)
 end
 
 --- A node registers with headscale by auth key, takes addresses in its
@@ -103,14 +136,9 @@ end
 --- user. The node's log lines are printed as they come, so a failure
 --- shows them.
 local function test_a_node_meets_headscale_and_go_peers()
-  local url, key, socks = setup()
+  local at = setup()
   Poll.run(function()
-    local node = Tailnet.new{
-      hostname = "cosmicnode", state = Store.memory(), auth_key = key, control_url = url, ephemeral = true,
-      -- headscale's embedded DERP at an http server_url speaks plain HTTP.
-      derp_http = true,
-      log = function(line: string) print("node: " .. line) end,
-    }
+    local node = new_node(at, "cosmicnode")
     local listener = assert(node:listen(7000))
     assert(node:up(Clock.seconds(60)))
     local addresses = node:addresses()
@@ -149,7 +177,7 @@ local function test_a_node_meets_headscale_and_go_peers()
       heard = read_n(conn, 2)
       assert(conn:write("echo " .. heard))
     end)
-    local conn <close> = socks_dial(socks, addresses[1]!, 7000)
+    local conn <close> = socks_dial(at.socks, addresses[1]!, 7000)
     assert(conn:write("hi"))
     assert(served:join(WAIT))
     assert(caller == "gopeer", "whois names the caller " .. caller)
@@ -158,4 +186,48 @@ local function test_a_node_meets_headscale_and_go_peers()
     assert(read_n(conn, 7) == "echo hi")
     node:close()
   end)
+end
+
+--- Behind a real `tailscale serve`, [`Web.tailnet`] names who asked at the
+--- socket named: this test's node as its user's, derppeer as a tagged
+--- node, though each forges the headers that would name another; and nobody
+--- where a process of this machine writes them to the socket itself.
+local function test_an_app_behind_serve_names_who_asked()
+  local at = setup()
+  local path = at.dir .. "/web.sock"
+  local daemon = assert(Tailscale.connect({ socket = at.dir .. "/tailscaled.sock", timeout_ns = WAIT }))
+  local ready = false
+  assert(Web.serve(Web.app{
+    middleware = { Web.tailnet({ socket = path, client = daemon, required = false }) },
+    routes = {
+      Web.get("/", function(req: Web.Request): Web.Response
+        local who = Web.who(req).tailnet
+        if who == nil then return Web.text("nobody") end
+        return Web.text(who.node.host_name .. " " .. who.login_name .. " tagged=" .. tostring(who.tagged))
+      end),
+    },
+  }, {
+    listeners = { Net.unix(path) },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      local _ <close> = Defer.new(function() server:stop() end)
+      local node = new_node(at, "cosmicasker")
+      assert(node:up(Clock.seconds(60)))
+      local gopeer = assert(node:lookup("gopeer"))
+      -- Each forges the other, and gopeer's own user.
+      local function forged(address: string): string
+        return "X-Forwarded-For: " .. address .. "\r\nTailscale-User-Login: forged@example.com\r\n"
+      end
+      local conn <close> = assert(node:dial("gopeer", 81, { timeout_ns = WAIT }))
+      local person = get_over(conn, "gopeer", forged(assert(node:lookup("derppeer"))))
+      assert(person:match("^cosmicasker%S* ci@?%S* tagged=false$"), person)
+      local tagged_conn <close> = socks_dial(at.tagged_socks, gopeer, 81)
+      local tagged = get_over(tagged_conn, "gopeer", forged(node:addresses()[1]!))
+      assert(tagged:match("^derppeer %S+ tagged=true$"), tagged)
+      local direct <close> = assert(Net.connect(Net.unix(path), { timeout_ns = WAIT }))
+      assert(get_over(direct, "gopeer", "Tailscale-User-Login: forged@example.com\r\n") == "nobody")
+      node:close()
+      ready = true
+    end,
+  }))
+  assert(ready)
 end

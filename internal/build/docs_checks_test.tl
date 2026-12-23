@@ -3,6 +3,7 @@
 
 local Array = require("cosmic.array")
 local Sqlite = require("cosmic.sqlite")
+local Fs = require("cosmic.fs")
 local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
 local docs_checks = require("internal.build.docs_checks")
@@ -270,6 +271,14 @@ local function test_a_public_module_row_with_no_text_is_named()
   assert(#docs_checks.rendered(projection(clean()), none) == 0)
 end
 
+--- A help page of the tool's verbs is judged too, though `cosmic docs` lists none of them in a project.
+local function test_a_verb_page_with_no_comment_is_named()
+  local db = projection({ row("cmd.cosmic.help.sql", "", "module", "", "") })
+  assert(db:exec("INSERT INTO public_modules VALUES ('cmd.cosmic.help.sql')"))
+  local found = docs_checks.rendered(db, none)
+  assert(#mentioning(found, "cmd.cosmic.help.sql: no doc comment of its own") == 1, table.concat(found, "\n"))
+end
+
 --- What a page and a help text refer to must exist: a `cosmic docs`
 --- query, a verb of `cosmic help`, and a `Module.symbol`.
 local function test_a_dangling_reference_is_named()
@@ -432,4 +441,29 @@ local function test_a_type_standing_for_another_lists_members_that_resolve(dir: 
     table.concat(lines, "\n"))
   local checked = docs_checks.rendered(db, none)
   assert(#checked == 0, table.concat(checked, "\n"))
+end
+
+--- A search is held to its first three answers, and one it does not find is told with those it gives in its place.
+local function test_a_search_that_no_longer_finds_the_symbol_meant_is_told(dir: string)
+  local files: mut {string: string} = {
+    ["cosmic/child.tl"] = source("--- Children.", "local record Child", "end", "--- Starts a program, and waits for it to run.",
+      "function Child.start()", "end", "return Child"),
+  }
+  local wanted: {docs_checks.Search} = { { query = "run a program", reaches = { "Child.start" } } }
+  for _, each in ipairs({ "one", "two", "three" }) do
+    assert(Fs.mkdirs(dir .. "/" .. each))
+  end
+  local found = docs_checks.searches(fixture.database(dir .. "/one", files), wanted)
+  assert(#found == 0, table.concat(found, "\n"))
+  local by_prefix = docs_checks.searches(fixture.database(dir .. "/two", files), { { query = "run a program", reaches = { "Child." } } })
+  assert(#by_prefix == 0, table.concat(by_prefix, "\n"))
+  for _, name in ipairs({ "One", "Two", "Three" }) do
+    files["cosmic/" .. name:lower() .. ".tl"] = source("--- Held.", "local record " .. name, "end", "--- Runs a program.",
+      "function " .. name .. ".run()", "end", "return " .. name)
+  end
+  local told = docs_checks.searches(fixture.database(dir .. "/three", files), wanted)
+  assert(#told == 1, table.concat(told, "\n"))
+  local line = assert(told[1])
+  assert(line:find("`cosmic docs run a program` does not find Child.start in its first three answers: ", 1, true) == 1 and
+      line:find("One.run (cosmic/one.tl:5)", 1, true) ~= nil, line)
 end

@@ -156,7 +156,7 @@ local record Stored is {any}
   value: function(Stored, integer): raw_sqlite.Value
 end
 
-local stored_mt: metatable<Stored> = { __index = Stored } -- checked: literal_missing
+local stored_mt: metatable<Stored> = { __index = Stored }
 
 --- What a cell of kind `kind` is called in a failure.
 local function described(kind: Kind): string

@@ -40,9 +40,11 @@
 --- as RFC 8252 says. Only the first authorization server the metadata
 --- names is used.
 ---
---- Security: every URL of the flow must be https; http, and any URL on
---- this machine, only where the endpoint is on a loopback address, so
---- a remote server cannot aim the client at this machine's services.
+--- Security: every URL of the flow must be https, or http to a loopback
+--- address; one on this machine (a loopback or unspecified address,
+--- `localhost` or a name under it) only where the endpoint is on it too.
+--- The host is read, not looked up: a name that resolves to this machine,
+--- its own name, and an address of its network interfaces are not caught.
 --- The access token is sent only to the endpoint, and the refresh token
 --- only to the token endpoint of the issuer that gave it; no redirect is
 --- followed. The listener for the redirect responds to a request at another
@@ -58,6 +60,7 @@ local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
+local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
@@ -144,16 +147,32 @@ local CALLBACK <const> = "/callback"
 
 local clip <const> = Oauth.clip
 
---- `text`'s parts where it is a URL the flow may use: https, or http for a loopback address where `local_ok`
---- (the endpoint is itself on loopback, so a remote server cannot aim the client at this machine); no user, no
---- fragment.
+--- Whether `host` says that it is this machine: a loopback address, `localhost` or a name under it, or an
+--- unspecified address (`0.0.0.0`, `::`), which a connect takes for the loopback.
+local function on_this_machine(host: string): boolean
+  if Url.loopback(host, true) then return true end
+  local bytes = Ip.address(host)
+  if bytes == nil then return false end
+  for _, byte in ipairs(Ip.unmapped(bytes)) do
+    if byte ~= 0 then return false end
+  end
+  return true
+end
+
+--- `text`'s parts where it is a URL the flow may use: https, or http to a loopback address; no number that is no
+--- address in full, as a browser would read it as one; on this machine only where `local_ok` (the endpoint is too);
+--- no user, no fragment.
 local function secure(text: string, what: string, local_ok: boolean): (Url.Parts) | (nil, Failure)
   local parts, why = Url.parse(text)
   if parts == nil then return nil, Failure.new("mcp: oauth: " .. what .. ": " .. why.message) end
   if not Url.secure(parts) then
     return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) .. " is not https")
   end
-  if Net.is_loopback(parts.host) and not local_ok then
+  if Ip.partial(parts.host) then
+    return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) ..
+        " has a host that is no name, and no address in full, as 127.0.0.1")
+  end
+  if on_this_machine(parts.host) and not local_ok then
     return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) ..
         " is on this machine, and the endpoint is not")
   end
@@ -554,7 +573,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   local endpoint, ewhy = Url.parse(resource)
   if endpoint == nil then error("mcp: oauth: " .. ewhy.message, 2) end
   -- http, and URLs on this machine, only for an endpoint on this machine.
-  local local_ok = Net.is_loopback(endpoint.host)
+  local local_ok = on_this_machine(endpoint.host)
   local usable, uwhy = secure(resource, "the endpoint", local_ok)
   if usable == nil then error(uwhy.message, 2) end
   local store = opts.store

@@ -445,7 +445,7 @@ local function test_a_cancelled_browser_is_ended()
   end)
   assert(#said == 0, table.concat(said, "; "))
   local pid = math.tointeger(tonumber((assert(Fs.read(pid_file, 64)):gsub("%s", ""))))!
-  assert(Proc.gone(pid), "the browser outlived the stop")
+  assert(Proc.gone(pid) == true, "the browser outlived the stop")
   assert(Fs.remove_tree(root))
 end
 

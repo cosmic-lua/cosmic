@@ -35,16 +35,15 @@ local record Testing
     --- The sections of the program's index: each command's `group` is one.
     --- Nil where the index has none.
     groups?: {string}
-    --- The names a `see` may give besides the commands and "help": the
-    --- program's topics.
-    topics?: {string}
+    --- What the program gives [`Flags.dispatch`] of its documentation: a `see` may name one of its `topics`, or
+    --- "docs", and where it names `pages`, each command has a page there beyond its record's lines, unless
+    --- `plain` lists it. The pages are read from the program's documentation, so the test declares
+    --- `Test.policy { store_text = true }`. Nil for a program that hands `dispatch` none.
+    documented?: Flags.Documented
     --- Whether every command of the program has an example.
     examples?: boolean
     --- Whether every command of the program names something to read next in `see`.
     see?: boolean
-    --- The page of the command `name` beyond its record's lines, or nil (or
-    --- "") where it has none. Nil where the program's commands have no pages.
-    page?: function(name: string): string?
     --- The commands whose records say all there is, with no page.
     plain?: {string: boolean}
     --- The commands that read their whole line themselves, with no spec (a
@@ -103,38 +102,57 @@ function Testing.capture(main: function(io: Flags.Io): integer): Testing.Ran
   return { code = code, out = table.concat(out, "\n"), err = table.concat(err, "\n") }
 end
 
---- The name in `commands` of the command the word `word` runs, by its name or
---- by the word it is typed as; nil for "", and for a word that names none.
-local function named_by(commands: {string: Flags.Command}, word: string): string?
-  if word == "" then return nil end
-  local named = commands[word]
-  -- A command typed another way is not run by its name.
-  if named ~= nil and named.typed == nil then return word end
-  for name, command in pairs(commands) do
-    if command.typed == word then return name end
-  end
-  return nil
+--- What the line tried last ran.
+local record Last
+  --- The path of the command, "" for none.
+  mut path: string
 end
 
---- The command of `command`'s tree that the words of `words` from `from` run,
---- and the slot of its first word, as [`Flags.dispatch`] reads them: a word
---- that names a subcommand runs it, and a line that names none runs the
---- subcommand typed by no word, if there is one. Where the words name no
---- subcommand, the command whose subcommands they miss, and the slot of the word.
-local function chosen(command: Flags.Command, words: {string}, from: integer): Flags.Command, integer
-  local subcommands = command.subcommands
-  if subcommands == nil then return command, from end
-  local named = named_by(subcommands, words[from] or "")
-  if named ~= nil then return chosen(subcommands[named]!, words, from + 1) end
-  for _, sub in pairs(subcommands) do
-    if sub.typed == "" then return chosen(sub, words, from) end
+--- `commands` as a line is tried on them: each with a `run` that puts its path, its name after those it is under,
+--- in `last` and does nothing else, and with no `see`, which [`check_lines`] reads. One that `own_lines` lists keeps
+--- every word after it, and none of its subcommands is tried.
+local function tried(commands: {string: Flags.Command}, under: string, own_lines: {string: boolean},
+                     last: Last): {string: Flags.Command}
+  local out: mut {string: Flags.Command} = {}
+  for name, command in pairs(commands) do
+    local path = under .. "\0" .. name
+    local function run(_: Flags.Parsed): integer
+      last.path = path
+      return 0
+    end
+    if own_lines[name] == true then
+      out[name] = { typed = command.typed, moved = command.moved, run = run,
+        rest = function(_: {string}, from: integer): integer? return from end }
+    else
+      local subcommands = command.subcommands
+      out[name] = { ...command, see = {}, run = run,
+        subcommands = if subcommands ~= nil then tried(subcommands, path, {}, last) else nil end }
+    end
   end
-  return command, from
+  return out
+end
+
+--- Whether `commands` holds `name`, and it is not gone.
+local function holds(commands: {string: Flags.Command}, name: string): boolean
+  local command = commands[name]
+  return command ~= nil and command.moved == nil
 end
 
 --- `typed`, then `word` where the line holds one.
 local function joined(typed: string, word: string): string
   return if word ~= "" then typed .. " " .. word else typed end
+end
+
+--- `words`, then `more`.
+local function followed(words: {string}, more: {string}): {string}
+  local out: mut {string} = {}
+  for _, word in ipairs(words) do
+    out[#out + 1] = word
+  end
+  for _, word in ipairs(more) do
+    out[#out + 1] = word
+  end
+  return out
 end
 
 --- What [`check_lines`] holds a command to besides the command itself.
@@ -146,18 +164,23 @@ local record Level
   siblings: {string: Flags.Command}
   --- How it is typed, after the program's name.
   typed: string
-  --- The names `see` may give besides siblings and "help": the program's topics
-  --- among its commands, and none among a command's subcommands, which
-  --- [`Flags.dispatch`] reads with no topics.
-  topics: {string: boolean}
-  --- Whether it reads its whole line itself, so its examples are not parsed.
-  own_line: boolean
+  --- The words that run it: `typed`, less the program's name.
+  words: {string}
+  --- The path [`tried`] gives it, or its command's where that one reads its whole line itself.
+  path: string
+  --- What `see` may name besides siblings and "help": the program's topics, and
+  --- "docs", among its commands, and nil among a command's subcommands, which
+  --- [`Flags.dispatch`] reads with no documentation.
+  documented?: Flags.Documented
+  --- What [`Flags.dispatch`] answers a line with, of commands that do nothing: the path of the one it
+  --- runs, "" for help, or nil and why it refuses the line.
+  try: function(words: {string}): string?, string
 end
 
 --- Holds `command` and each of its subcommands to their lines: each has a line
---- of its own, each example says what it does and, unless `own_line`, is a line
---- the command takes, and each `see` names another command beside it, a topic or
---- "help".
+--- of its own, each example says what it does and is a line that runs the command,
+--- or one below it, or shows its help, and each `see` names another command beside
+--- it, a topic, "docs" or "help".
 local function check_lines(command: Flags.Command, at: Level)
   local typed = at.typed
   if command.moved ~= nil then
@@ -165,82 +188,126 @@ local function check_lines(command: Flags.Command, at: Level)
     return
   end
   assert((command.about or "") ~= "", typed .. " has no line of its own")
+  local documented = at.documented
   for _, example in ipairs(command.examples or {}) do
     local line = joined(typed, example.line)
     assert(example.about ~= "", line .. ": says nothing of what it does")
     local words = Testing.words(example.line)
-    if command.typed == "" then
-      -- A command typed by no word runs only where the first word names no other and asks for no help, at any
-      -- level: dispatch chooses it before it reads its own line.
-      local first = words[1] or ""
-      local helps = first == "--help" or first == "-h" or (first == "help" and at.siblings["help"] == nil)
-      local other = named_by(at.siblings, first) or (if helps then first else nil end)
-      assert(other == nil, line .. ": runs " .. tostring(other) .. ", not " .. at.name)
-    end
-    if not at.own_line then
-      local runs, from = chosen(command, words, 1)
-      assert(runs.subcommands == nil, line .. ": no such command: " .. (words[from] or ""))
-      -- The words from where `rest` says are the command's own, read by no spec.
-      local rest = runs.rest
-      local kept = if rest ~= nil then rest(words, from) else nil end
-      assert(kept == nil or kept >= from, line .. ": its rest begins before its first word")
-      local options: mut {string} = {}
-      for i = from, if kept ~= nil then kept - 1 else #words end do
-        options[#options + 1] = words[i]!
+    local first = words[1] or ""
+    if (command.typed or at.name) == "" then
+      -- Typed by no word, it leaves these to help, `docs` to the program's documentation, and a word that
+      -- runs another command to that one.
+      local other = first == "--help" or first == "-h" or (first == "help" and not holds(at.siblings, "help")) or
+        (first == "docs" and documented ~= nil and not holds(at.siblings, "docs"))
+      for name, sibling in pairs(at.siblings) do
+        if first ~= "" and sibling.moved == nil and (sibling.typed or name) == first then
+          other = true
+        end
       end
-      local parsed, refused = Flags.parse(options, 1, runs.spec or {})
-      assert(parsed ~= nil, line .. ": " .. refused)
+      assert(not other, line .. ": runs " .. first .. ", not " ..
+          (if at.name ~= "" then at.name else "the command of no name" end))
+    end
+    local ran, why = at.try(followed(at.words, words))
+    assert(ran ~= nil, line .. ": " .. why)
+    if ran ~= "" and ran ~= at.path and ran:sub(1, #at.path + 1) ~= at.path .. "\0" then
+      error(line .. ": runs " .. ran:sub(2):gsub("%z", " ") .. ", not " .. at.path:sub(2):gsub("%z", " "))
     end
   end
+  local topics = documented and documented.topics or {}
   for _, other in ipairs(command.see or {}) do
     assert(other ~= at.name, typed .. " points at itself")
-    assert(at.siblings[other] ~= nil or at.topics[other] == true or other == "help",
-      typed .. " points at " .. other .. ", which is no command or topic")
+    local answered = other == "help" or (other == "docs" and documented ~= nil) or topics[other] ~= nil
+    assert(holds(at.siblings, other) or answered, typed .. " points at " .. other .. ", which is no command or topic")
   end
-  local subcommands = command.subcommands
-  for word, sub in pairs(subcommands or {}) do
-    check_lines(sub, { name = word, siblings = subcommands!, typed = joined(typed, sub.typed or word),
-      topics = {}, own_line = at.own_line })
+end
+
+--- [`check_lines`] of each of `commands`, which are all under `at`, and of each one's subcommands.
+local function check_level(commands: {string: Flags.Command}, at: Level, own_lines: {string: boolean}, whole: boolean)
+  for name, command in pairs(commands) do
+    local word = command.typed or name
+    local level: Level = { ...at, name = name, siblings = commands, typed = joined(at.typed, word),
+      words = if word ~= "" then followed(at.words, { word }) else at.words end,
+      path = if whole then at.path else at.path .. "\0" .. name end }
+    check_lines(command, level)
+    local subcommands = command.subcommands
+    if command.moved == nil and subcommands ~= nil then
+      local own = whole or own_lines[name] == true
+      -- Dispatch raises here for subcommands that none of their lines gets past, as two typed alike.
+      if not own then
+        local _, _ = Flags.dispatch({ "--help" }, 1, tried(subcommands, "", {}, { path = "" }), level.typed)
+      end
+      check_level(subcommands, { ...level, documented = nil }, {}, own)
+    end
   end
+end
+
+--- Asserts that the command `name` of `commands` has a page: that its help says more than its record does.
+local function check_page(commands: {string: Flags.Command}, name: string, typed: string, checks: Testing.Checks,
+                          documented: Flags.Documented)
+  -- Each holds its line alone, so none runs, and is asked for by its name, which may be the word another is typed as.
+  -- A program's own `help` command would be run by the line that asks for another's help, so it is there only for its own.
+  local asked: mut {string: Flags.Command} = {}
+  for held, command in pairs(commands) do
+    if command.moved == nil and (held ~= "help" or name == "help") then
+      asked[held] = { about = command.about }
+    end
+  end
+  local line = if name == "help" then { "help", "--help" } else { "help", name } end
+  local shown, why = Flags.dispatch(line, 1, asked, checks.program, documented)
+  assert(shown ~= nil, typed .. ": " .. why)
+  assert(shown.help ~= Flags.help(asked[name]!, joined(checks.program, name), documented.width), typed .. " has no page")
 end
 
 --- Holds each command of `commands` to the rules of help, and to what `checks`
 --- asks, and raises at the first that falls short, naming it as it is typed and
 --- what it lacks. Every command and subcommand has a line of its own (`about`);
 --- each example says what it does, which [`Flags.Example`] leaves optional, and
---- is a line that runs the command, its subcommands and `rest` read as
---- [`Flags.dispatch`] reads them; and each `see` names another command beside
---- it, a topic of `checks` or "help". As `checks` asks, every command of
---- `commands` (not each subcommand) also has an example, a section of the index,
---- something to read next, and a page.
+--- is a line that [`Flags.dispatch`] takes, to run the command, one of its
+--- subcommands or the help of either; and each `see` names another command
+--- beside it, a topic, "docs" where the program is `documented`, or "help". What
+--- [`Flags.dispatch`] raises for on every line, as two commands typed alike, raises
+--- here, but among the subcommands of a command that reads its own line. No command's `run` is called, and one that has none passes. As
+--- `checks` asks, every command of `commands` that is not gone (nor each
+--- subcommand) also has an example, a section of the index, something to read
+--- next, and a page.
 function Testing.check(commands: {string: Flags.Command}, checks: Testing.Checks)
   local groups: mut {string: boolean} = {}
   for _, group in ipairs(checks.groups or {}) do
     groups[group] = true
   end
-  local topics: mut {string: boolean} = {}
-  for _, topic in ipairs(checks.topics or {}) do
-    topics[topic] = true
-  end
+  local documented = checks.documented
   local plain = checks.plain or {}
   local own_lines = checks.own_lines or {}
+  local last: Last = { path = "" }
+  local held = tried(commands, "", own_lines, last)
+  -- A line of an example reads no page, so the pages are not named: a program's topics alone are held.
+  local topics: Flags.Documented? = if documented ~= nil then { topics = documented.topics } else nil end
+  local function try(words: {string}): string?, string
+    last.path = ""
+    local answered, why = Flags.dispatch(words, 1, held, checks.program, topics)
+    if answered == nil then return nil, why end
+    return last.path, ""
+  end
+  assert(try({ "--help" }))
+  check_level(commands, { name = "", siblings = commands, typed = checks.program, words = {}, path = "",
+    documented = documented, try = try }, own_lines, false)
   for name, command in pairs(commands) do
     local typed = joined(checks.program, command.typed or name)
-    check_lines(command, { name = name, siblings = commands, typed = typed, topics = topics,
-      own_line = own_lines[name] == true })
-    if checks.examples == true then
+    if checks.examples == true and command.moved == nil then
       assert(#(command.examples or {}) > 0, typed .. " has no example")
     end
-    if checks.groups ~= nil then
+    if checks.groups ~= nil and command.moved == nil then
       assert(groups[command.group or ""] == true, typed .. " is in no section of the index")
     end
-    if checks.see == true then
+    if checks.see == true and command.moved == nil then
       assert(#(command.see or {}) > 0, typed .. " says nothing to read next")
     end
-    local page = checks.page
-    if page ~= nil and plain[name] ~= true then
-      local text = page(name)
-      assert(text ~= nil and text ~= "", typed .. " has no page")
+  end
+  if documented ~= nil and documented.pages ~= nil then
+    for name, command in pairs(commands) do
+      if plain[name] ~= true and command.moved == nil then
+        check_page(commands, name, joined(checks.program, command.typed or name), checks, documented)
+      end
     end
   end
 end

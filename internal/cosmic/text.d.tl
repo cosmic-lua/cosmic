@@ -16,9 +16,9 @@ local record text
   -- to 8), and one alone as itself; "" for an empty set.
   runs: function(set: {integer:boolean}): string
   -- The largest line of `text`, a list of lines from 0 up as [`runs`] writes
-  -- a set of them. Nil where `text` is empty or no such list, or a run
-  -- counts `longest` or more past its first.
-  runs_end: function(text: string, longest: integer): integer?
+  -- a set of them, and how many lines it names. Nil where `text` is empty or
+  -- no such list, or names more than `most` lines.
+  runs_end: function(text: string, most: integer): integer?, integer?
   -- Puts each line of `text`, a list [`runs_end`] took, in `set`. Where
   -- `places` is given, a line past `base` is not itself put there but the one
   -- `places` holds at the line less `base`. The first line `places` holds none

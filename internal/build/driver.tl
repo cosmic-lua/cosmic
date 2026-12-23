@@ -70,10 +70,8 @@ local record Driver
   --- A line that refuses a module, and what it tells: an error or a warning, how many errors a line has
   --- ([`Ceilings.Count`]), or neither, where another part of the build words it.
   --
-  -- TODO: give a problem to the lines that have none and name a place in their text (`file:line:` or `file:line:column:`),
-  -- which the editor, a guide's lines and [`Pipeline.implied`] read back out of it: the breaches of
-  -- [`SyntaxContracts.check`], once it returns their places; the refusals of [`ProjectRefusals.check`], once
-  -- [`ProjectRefusals.places`] has a code, a fix and a length for each; and the untyped calls the pipeline judges.
+  -- TODO: give a problem to the refusals of [`TreeProgram.splice`] (a call of [`Shape.record_of`]), which name a place in their
+  -- text alone (`file:line:`), once the resolvers of the calls return the place, the code and the fix of each.
   record Told
     --- The line as a build prints it.
     text: string
@@ -207,10 +205,6 @@ local record Driver
     --- [`Driver.Build.retire`] of every module the build holds but those `keep` returns true for: for a build whose result
     --- for a module is read once it is lowered, and whose lowering of the modules it requires is not read at all.
     mut retire_all: function(Build, keep?: function(Outcome): boolean)
-    --- A build of its own over the same options and providers, made when first asked for and the same afterwards: a caller
-    --- reads a module in it without lowering the module here. Its program, and what it holds of the modules read in it, are
-    --- its own; a module of this build is not retired in it.
-    mut scratch: function(Build): Build
   end
 
   --- A build over `options`.
@@ -304,6 +298,9 @@ local record Driver
   --- The place in the file of the `length` bytes at `offset` of the text `result`'s tree was read from
   --- ([`Driver.Outcome.text`]), as [`SourceParse.placed`] tells one.
   placed: function(result: Outcome, offset: integer, length: integer): SourceParse.Placed
+
+  --- `problem`, whose place is one of the text `result`'s tree was read from, at the place it is in the file.
+  filed: function(result: Outcome, problem: Problem): Problem
 
   --- `words`, a message or a fix of the checker's, with each place they name (`declared at 3:14`, "nested in `R` (3:14)")
   --- told as the line and column `place` returns for it.
@@ -447,6 +444,12 @@ end
 
 function Driver.placed(result: Driver.Outcome, offset: integer, length: integer): SourceParse.Placed
   return stepped(result.source, SourceParse.placed(result.splices, result.source.text, offset, length))
+end
+
+function Driver.filed(result: Driver.Outcome, problem: Driver.Problem): Driver.Problem
+  if not moved(result) then return problem end
+  local at = Driver.placed(result, problem.offset, problem.length)
+  return { ...problem, y = at.y, x = at.x, offset = at.offset, length = at.length, tree_offset = problem.offset }
 end
 
 function Driver.retold(words: string, place: function(y: integer, x: integer): (integer, integer)): string
@@ -650,9 +653,6 @@ function Driver.new(options: Driver.Options): Driver.Build
       return false
     end,
     retire_all = function(_self: Driver.Build, _keep?: function(Driver.Outcome): boolean) end,
-    scratch = function(self: Driver.Build): Driver.Build
-      return self
-    end,
   }
   local timing = build.timing
   --- The bindings of C: those the build was made with, and those the files read since require ([`Driver.Options.outside`]).
@@ -670,7 +670,6 @@ function Driver.new(options: Driver.Options): Driver.Build
   --- The names each module read requires, by the module: what a replacement follows to the modules that read the one it
   --- replaces, those retired among them, whose syntax tree is gone.
   local needs: mut {string: {string}} = {}
-  local scratches: mut {Driver.Build} = {}
   --- The fields of each module read that are functions that take a template, by every name the module goes by: kept
   --- after the module is retired, for the lowering of a module read after it.
   local takers: mut {string: {string: string}} = {}
@@ -1380,18 +1379,6 @@ function Driver.new(options: Driver.Options): Driver.Build
         release(entry, entry.lowered)
       end
     end
-  end
-
-  build.scratch = function(_self: Driver.Build): Driver.Build
-    local held = scratches[1]
-    if held == nil then
-      held = Driver.new(options)
-      for _, provider in ipairs(providers) do
-        held:provide(provider)
-      end
-      scratches[1] = held
-    end
-    return held
   end
 
   build.result = function(self: Driver.Build, name: string, bodies: boolean, recovered?: boolean): Driver.Outcome?

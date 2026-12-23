@@ -81,12 +81,21 @@ local record tree_checks
     found: function(name: string, lines: {string})
   end
 
+  --- Why the build of the tree failed.
+  record Unbuilt
+    why: string
+    --- The files it refused, for what they hold or for requiring one that was refused; none where it failed otherwise.
+    refused: {string}
+  end
+
   --- What a run of every check of the tree found.
   record Found
     --- Each finding, prefixed with the check's name.
     lines: {string}
     --- The markers no finding needs any more, which `cosmic fix` removes where `mends` was set.
     sink: Ceilings.Sink
+    --- Why the tree did not build, where it did not: the projection is then an earlier build's.
+    unbuilt?: Unbuilt
   end
 end
 
@@ -110,6 +119,9 @@ local checks: {Check} = {
   end },
   { name = "doc references", run = function(_on: Build, shown: Build, g: Given): {string}
     return docs_checks.references(shown, g.help)
+  end },
+  { name = "docs searches", run = function(_on: Build, shown: Build, _g: Given): {string}
+    return docs_checks.searches(shown)
   end },
   { name = "public docs", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_docs.public_docs(on)
@@ -437,6 +449,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   local library: string? = nil
   -- All that is read of the working database is read here, while the run holds it: opened again later, it may be a file
   -- that another run beside this one, of another tool, has put in its place.
+  local refused: mut {string} = {}
   local db, projection_trouble = tree_build.projection(root, given.standing, function(working: work_schema.Database)
     tree_begin(timing, "markers")
     held_markers = marker_findings(root, working, marking)
@@ -446,10 +459,10 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     unsealed_trouble = trouble
     local declared, _ = example_checks.library(working)
     library = declared
-  end)
+  end, refused)
   if db == nil then
     findings[#findings + 1] = "tree checks: " .. projection_trouble
-    return { lines = findings, sink = sink }
+    return { lines = findings, sink = sink, unbuilt = { why = projection_trouble, refused = refused } }
   end
   for _, line in ipairs(held_markers) do
     findings[#findings + 1] = line
@@ -583,7 +596,7 @@ local function orphaned(directory: string, name: string, pid_text: string): bool
   local pid = math.tointeger(tonumber(pid_text))
   if pid == nil or pid == Proc.pid() then return false end
   local gone, _ = Proc.gone(pid)
-  if not gone then return false end
+  if gone ~= true then return false end
   local st, _ = Fs.stat(directory .. "/" .. name)
   return st ~= nil and Clock.now_ns() // 1000000000 - st.mtime > ORPHAN_SECONDS
 end
@@ -650,6 +663,7 @@ end
 
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
 --- `named` (each to its path under `root`): the public docs, rendered docs and doc references of those files,
+--- what the docs searches find,
 --- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
 --- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is.
@@ -701,6 +715,10 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
     end
     for _, line in ipairs(docs_checks.rendered(carried, nil, paths)) do
       findings[#findings + 1] = "rendered docs: " .. line
+    end
+    -- An answer is ranked among every public doc, so an edit of any may move it.
+    for _, line in ipairs(docs_checks.searches(carried)) do
+      findings[#findings + 1] = "docs searches: " .. line
     end
   end
   if carried ~= nil then

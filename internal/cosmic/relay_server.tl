@@ -618,6 +618,8 @@ end
 --- hello refused is logged and counted, and the program sent an alert.
 local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff: Sniff): Tunnel.Filter
   local settled = false
+  --- Reads what is no hello for one behind it; nil once none can come.
+  local watch: Wire.HelloWatch? = nil
   local requested = target(req.host, req.port)
   local function refused(why: string, ending: string): string
     run.log(("#%d %s %s: %s"):format(req.id, req.protocol, requested, why))
@@ -625,16 +627,30 @@ local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff:
     local _ = send(client, TLS_ALERT, Clock.seconds(1))
     return ending
   end
+  --- `data` to pass on, unless it shows a hello behind other records.
+  local function watched(data: string): string?, string
+    local reader = watch
+    if reader == nil then return data, "" end
+    local why = reader:feed(data)
+    if why ~= nil then
+      return nil, refused("refused a hidden TLS ClientHello: " .. why, "refused by the hello check")
+    end
+    if reader:over() then watch = nil end
+    return data, ""
+  end
   --- What to pass on, once the reader has decided on the held bytes.
   local function settle(seen: Wire.Hello): string?, string
     local ok, why = judged(sniff, seen, requested)
     if not ok then return nil, refused(why, "refused by the hello check") end
     settled = true
-    return sniff.held, ""
+    local data = sniff.held
+    sniff.held = ""
+    if seen.status == "not_tls" then watch = Wire.hello_watch() end
+    return watched(data)
   end
   return {
     feed = function(data: string): string?, string
-      if settled then return data, "" end
+      if settled then return watched(data) end
       -- The hello's time starts at the program's first byte: a client that
       -- waits for a server that speaks first is not on the clock.
       if sniff.deadline == 0 then

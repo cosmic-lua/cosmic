@@ -18,8 +18,9 @@ local NS <const> = 1000000000
 --- The fixed clock: 2026-03-08T12:00:00.123456789Z.
 local NOW <const> = 1772971200 * NS + 123456789
 
---- One run of `cosmic time` with `words`, the clock at NOW and Tokyo the host's zone.
-local function run(words: {string}, writes?: boolean): bare_fixture.Ran
+--- One run of `cosmic time` with `words`, the clock at NOW and Tokyo the host's zone, or none that can be read
+--- where `zoneless` is set.
+local function run(words: {string}, writes?: boolean, zoneless?: boolean): bare_fixture.Ran
   local argv = bare_fixture.argv("time", words)
   return bare_fixture.capture(function(io: bare_fixture.Writers): integer
     return time_verb.run(argv, {
@@ -27,6 +28,9 @@ local function run(words: {string}, writes?: boolean): bare_fixture.Ran
       err = io.err,
       now = function(): integer return NOW end,
       local_zone = function(): (Time.Zone) | (nil, Failure)
+        if zoneless == true then
+          return nil, Failure.new("time: /etc/localtime: no time zone Nowhere/New")
+        end
         return Time.zone("Asia/Tokyo")
       end,
     })
@@ -50,6 +54,38 @@ end
 local function test_now_reads_the_clock_in_the_host_zone_by_default()
   assert(said({ "now" }) == "2026-03-08T21:00:00+09:00\n")
   assert(said({ "now", "--zone", "America/New_York" }) == "2026-03-08T08:00:00-04:00\n")
+end
+
+--- A host whose zone cannot be read stops only what depends on it.
+local function test_the_host_s_zone_is_asked_for_only_where_it_changes_the_answer()
+  for _, case in ipairs({
+      { words = { "now", "--format", "epoch" }, out = "1772971200" },
+      { words = { "now", "--format", "http" }, out = "Sun, 08 Mar 2026 12:00:00 GMT" },
+      { words = { "now", "--zone", "UTC" }, out = "2026-03-08T12:00:00+00:00" },
+      { words = { "convert", "2026-01-01T00:00:00Z", "--zone", "UTC" }, out = "2026-01-01T00:00:00+00:00" },
+      { words = { "convert", "@60", "--format", "epoch" }, out = "60" },
+      { words = { "convert", "2026-01-01T00:00", "--local-zone", "Asia/Tokyo", "--format", "epoch" },
+          out = "1767193200" },
+      { words = { "add", "2026-01-01T00:00:00Z", "1h" }, out = "2026-01-01T01:00:00+00:00" },
+      { words = { "add", "2026-01-01", "1d" }, out = "2026-01-02" },
+      { words = { "add", "@5", "1h", "--format", "epoch" }, out = "3605" },
+      { words = { "between", "@5", "@99", "--seconds" }, out = "94" },
+      { words = { "between", "2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z", "--seconds" }, out = "60" },
+  }) do
+    local ran = run(case.words, nil, true)
+    assert(ran.code == 0 and ran.err == "" and ran.out == case.out .. "\n", ran.out .. ran.err)
+  end
+  for _, words in ipairs({ { "now" }, { "now", "--format", "date" }, { "now", "--json" },
+      { "convert", "2026-01-01T00:00", "--zone", "UTC" }, { "convert", "2026-01-01", "--zone", "UTC" },
+      { "convert", "@60" }, { "add", "2026-01-01", "1h" }, { "add", "@0", "1d" },
+      { "add", "@0", "1d", "--format", "epoch" }, { "add", "@0", "1mo", "--format", "epoch" }, { "add", "@0", "1h" },
+      { "between", "@0", "2026-01-02", "--seconds" }, { "between", "@0", "@5", "--seconds", "--json" },
+      { "between", "@0", "@5" },
+      { "between", "2026-01-01", "2026-01-02" } }) do
+    local ran = run(words, nil, true)
+    assert(ran.code == 2 and ran.out == "", table.concat(words, " ") .. ": " .. ran.out)
+    assert(ran.err:find("the host's time zone: /etc/localtime: no time zone Nowhere/New", 1, true) ~= nil, ran.err)
+  end
 end
 
 local function test_now_has_four_formats()

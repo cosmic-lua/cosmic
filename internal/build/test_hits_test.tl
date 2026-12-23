@@ -18,7 +18,8 @@ end
 local function read(hits: {string:string}): {string:worker.Lines}
   local out: mut {string:worker.Lines} = {}
   for path, runs in pairs(hits) do
-    out[path] = { runs = runs, largest = assert(raw_text.runs_end(runs, 1 << 24), runs) }
+    local largest, count = raw_text.runs_end(runs, 1 << 24)
+    out[path] = { runs = runs, largest = assert(largest, runs), count = assert(count, runs) }
   end
   return out
 end
@@ -103,7 +104,14 @@ local function test_the_lines_a_text_spells_are_the_ones_folded()
       largest = math.max(largest, line)
     end
     local spelled = raw_text.runs(set)
-    assert(raw_text.runs_end(spelled, 1 << 24) == largest, spelled)
+    local last, count = raw_text.runs_end(spelled, 1 << 24)
+    local size = 0
+    for _ in pairs(set) do
+      size = size + 1
+    end
+    assert(last == largest and count == size, spelled)
+    -- As many as it names, and not one fewer.
+    assert(raw_text.runs_end(spelled, size) == largest and raw_text.runs_end(spelled, size - 1) == nil, spelled)
     local back: mut {integer:boolean} = {}
     assert(raw_text.add_runs(back, spelled) == nil)
     for line = -1, 61 do

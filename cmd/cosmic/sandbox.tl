@@ -93,6 +93,7 @@ local connect_client = require("internal.build.sandbox_connect")
 local plural = require("internal.build.plural")
 local standalone = require("internal.build.standalone")
 local HeldRun = require("cosmic.sandbox.held_run")
+local Signal = require("cosmic.signal")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic sandbox` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -104,8 +105,9 @@ local record verb
     --- Writes one complaint line, without its newline.
     err: function(line: string)
     --- Runs the program to its end, as [`Child.run`] does, which is what
-    --- it is when nil.
-    run?: function(argv: {string}, opts: Child.Options): Child.Result?, string
+    --- it is when nil. `guard`, where this run made a directory, holds the
+    --- signals, and one it caught ends the program.
+    run?: function(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
     --- Runs `cosmic sandbox connect`'s client on the words after `connect`
     --- and returns its exit status, as [`internal.build.sandbox_connect`]'s `run`
     --- does, which is what it is when nil.
@@ -458,39 +460,21 @@ local record Scratch
   mut dir?: string
   mut fd?: integer
   mut file?: integer
+  --- Holds the signals that end this process from before the directory is made until it is removed ([`verb.run`]), or,
+  --- where [`HeldRun.run`] runs the program, until that starts ([`run_here`]).
+  mut guard?: Signal.Guard
 end
 
---- Removes the file, or the empty directory, that `fd` holds by the name it has now, `path` being the one it was made by.
---- It is removed as a name in the directory above, held by a descriptor too, and only while that name is this file: what
---- a program or another process puts on the way, or in its place, is not removed. One moved where this run finds no
---- name of it (out of the mount TMPDIR is on, beneath a directory this run may not search) stays.
-local function remove_held(fd: integer, path: string)
-  -- TODO: find it where the program moved it on macOS too, which has no /proc to name what a descriptor holds; waits on
-  -- a binding of fcntl's F_GETPATH.
-  local at, _ = sys.readlink("/proc/self/fd/" .. tostring(fd))
-  if at == nil then
-    local real, _ = sys.realpath(path)
-    at = real
-  end
-  local own, _ = sys.fstat(fd)
-  if at == nil or own == nil then return end
-  -- A real path, so a link met on it was put there since: `open_dir` refuses one.
-  local above, _ = sys.open_dir(Fs.dirname(at))
-  if above == nil then return end
-  local name = Fs.basename(at)
-  local found, _ = sys.fstatat(above, name)
-  if found ~= nil and found.ino == own.ino and found.dev == own.dev then
-    if own.kind == "dir" then
-      local _, _ = sys.rmdirat(above, name)
-    else
-      local _, _ = sys.unlinkat(above, name)
-    end
-  end
-  local _, _ = sys.close(above)
+--- The signal that ends this run, 0 for none: one that came since it made a directory.
+local function ending(held: Scratch): integer
+  local guard = held.guard
+  return if guard ~= nil then guard:cancelled() else 0 end
 end
 
---- Removes the program's file and its directory ([`remove_held`]). The directory goes only where it is then empty: what
---- else is in it the program put there, and this run, which may be root's, must not remove what the program could not.
+--- Removes the program's file and its directory, by the names they have now ([`sys.remove_held`]): one moved where this
+--- run finds no name of it (out of the mount TMPDIR is on, beneath a directory this run may not search) stays. The
+--- directory goes only where it is then empty: what else is in it the program put there, and this run, which may be
+--- root's, must not remove what the program could not.
 local function remove_scratch(held: Scratch)
   local dir, fd, file = held.dir, held.fd, held.file
   if dir == nil then return end
@@ -501,13 +485,13 @@ local function remove_scratch(held: Scratch)
   -- The program may have shut its directory, which this run, where it is no root's, then could not write.
   local _, _ = sys.fchmod(fd, 448)
   if file ~= nil then
-    remove_held(file, dir .. "/" .. SEALED)
+    local _, _ = sys.remove_held(file, dir .. "/" .. SEALED)
     local _, _ = sys.close(file)
   else
     -- Not sealed, so no program ran: the name is still this run's.
     local _, _ = sys.unlinkat(fd, SEALED)
   end
-  remove_held(fd, dir)
+  local _, _ = sys.remove_held(fd, dir)
   local _, _ = sys.close(fd)
 end
 
@@ -518,6 +502,9 @@ end
 --- its own) read it ([`Child.Options.own_database`]).
 local function scratch(held: Scratch): string?, string
   if held.dir ~= nil then return held.dir, "" end
+  -- A process with no descriptor left for a guard seals without one.
+  local guard, _ = Signal.guard()
+  held.guard = guard
   local dir, why = Fs.mkdtemp("sandbox-")
   if dir == nil then return nil, tostring(why) end
   held.dir = dir
@@ -680,8 +667,18 @@ local function failed_start(program: string, cwd: string?, why: string): integer
   return START_FAILED, said
 end
 
---- [`Child.run`], returning its failure in words, as [`verb.Io`]'s `run` does.
-local function run_child(argv: {string}, opts: Child.Options): Child.Result?, string
+--- [`Child.run`], returning its failure in words, as [`verb.Io`]'s `run` does. Under `guard` the wait reads that one,
+--- a signal it caught before the start included, and leaves the signal to it: Child.run's own would end this process
+--- here, before it has removed its directory.
+local function run_child(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
+  if guard ~= nil then
+    local started, start_why = Child.start(argv, opts)
+    if started == nil then return nil, tostring(start_why) end
+    local child <close> = started
+    local ended, wait_why = child:wait()
+    if ended == nil then return nil, tostring(wait_why) end
+    return ended, ""
+  end
   local result, why = Child.run(argv, opts)
   if result == nil then return nil, tostring(why) end
   return result, ""
@@ -691,7 +688,7 @@ end
 --- terminal through a pty of its own ([`TermRelay.run`]), and under a policy that nests, a file open for reading or
 --- writing alone through a pipe. With neither, it is [`Child.run`]'s. Its failure is in words, as [`verb.Io`]'s `run` gives it, without HeldRun's own
 --- prefix.
-local function run_here(argv: {string}, opts: Child.Options): Child.Result?, string
+local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
   -- With no terminal to relay and no nest to copy a file for, Child.run waits on the exit itself, not in turns.
   local policy, _ = Child.policy_of(opts)
   local nests = false
@@ -701,7 +698,14 @@ local function run_here(argv: {string}, opts: Child.Options): Child.Result?, str
     end
   end
   if not nests and not (sys.isatty(0) or sys.isatty(1) or sys.isatty(2)) then
-    return run_child(argv, opts)
+    return run_child(argv, opts, guard)
+  end
+  if guard ~= nil then
+    -- HeldRun passes signals on to the program by a guard of its own, and its waits would read this one's.
+    -- TODO: remove the directory where a signal ends a run on a terminal, whose guard ends this process as it closes, or
+    -- a nested program's start; waits on a HeldRun that leaves the signal to its caller's guard.
+    local _, _ = guard:release()
+    if guard:cancelled() ~= 0 then return nil, "cancelled by a signal" end
   end
   local result, why = HeldRun.run(argv, opts)
   if result == nil then return nil, (tostring(why):gsub("^held run: start: ", "", 1)) end
@@ -853,6 +857,8 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     if sealing.path ~= nil then table.remove(request.argv, 2) end
   end
   if sealing ~= nil then
+    local signal = ending(held)
+    if signal ~= 0 then return 128 + signal end
     local sealing_path = sealing.path
     if sealing_path == nil then
       complain(if sealing.refused then sealing.why .. "; see `cosmic help sandbox`" else sealing.why end)
@@ -880,8 +886,9 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
   end
   local run = to.run or run_child
   -- The child ends with this process where this one is ended by SIGKILL,
-  -- which no handler sees (`ends_with_parent`); SIGHUP, SIGINT and SIGTERM are
-  -- passed on to it ([`HeldRun.run`]), which decides what they mean.
+  -- which no handler sees (`ends_with_parent`). SIGHUP, SIGINT and SIGTERM end
+  -- it and this process, or are passed on to it where a terminal or a nest is
+  -- relayed ([`HeldRun.run`]).
   -- The relay's decision lines go to this process's own standard error, not
   -- through the program's pty, so that a flow it refuses says why, with the
   -- remedy, where the caller reads it. The library's start drops them by
@@ -891,12 +898,13 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
   local started_here = false
   local function start(node?: TsNode.Dialer, failed?: sandbox_node.Failed): Child.Result?, string
     started_here = true
+    if ending(held) ~= 0 then return nil, "cancelled by a signal" end
     return run(request.argv, {
       policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
       relay_log = "inherit", ends_with_parent = true, tailscale = if node == nil then machine_tailnet else nil end,
       tailnet = node, own_database = held.dir ~= nil,
       route_failed = failed,
-    })
+    }, held.guard)
   end
   local result: Child.Result?
   local started: string
@@ -908,9 +916,11 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     local join = to.join or require("cmd.cosmic.sandbox_node").with
     result, started = join({
       state = beside(state, request.cwd), granted = granted_paths(policy, request.cwd), say = complain, run = start,
-      late = sys.isatty(2),
+      late = sys.isatty(2), ended = function(): integer return ending(held) end,
     })
   end
+  local signal = ending(held)
+  if signal ~= 0 then return 128 + signal end
   if result == nil and not started_here then
     -- The node's own refusal, whatever the program is.
     complain(started)
@@ -942,7 +952,12 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   -- The directory a sealed database was written in, removed whatever the
   -- run's end.
   local held: Scratch = {}
-  local _ <close> = Defer.new(function() remove_scratch(held) end)
+  local _ <close> = Defer.new(function()
+    remove_scratch(held)
+    -- A signal it caught ends this process now.
+    local guard = held.guard
+    if guard ~= nil then local _, _ = guard:close() end
+  end)
   return execute(argv, io, held)
 end
 

@@ -501,7 +501,7 @@ local function test_a_terminal_that_is_not_stdins_fails_the_start_at_the_termina
   end
 end
 
---- An xcrun shim of /usr/bin (git here) cannot run under a profile, so a
+--- An xcrun shim of /usr/bin (git here) needs more than a start grants, so a
 --- start runs the tool it would run in its place, argv as given: the
 --- host's git, of the developer directory xcode-select chose, runs under
 --- the "system" profile and a grant to read that directory. A DEVELOPER_DIR of the caller's own steers no
@@ -534,17 +534,19 @@ end
 --- A program that leaves its group and session (setsid after a fork)
 --- outlives its run, as nothing on macOS ends it; the run's mark finds and
 --- ends it, and no process the mark's policies do not hold: one held by
---- another policy, or by none.
+--- another policy or mark, or by none. A policy that reads every file hides
+--- none.
 local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   SeatbeltFixture.macos_only()
-  local mark = assert(Sandbox.mark(tmp))
+  local mark = assert(Sandbox.mark())
   local work = tmp .. "/work"
   assert(Fs.mkdirs(work))
   local real = assert(Fs.absolute(work))
   local pidfile = real .. "/escapee.pid"
   local program = assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake"))))
   local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
-    { path = real, letters = "rwc" }, { path = program, letters = "rx" }, mark.grant } }
+    { path = "/", letters = "r" }, { path = real, letters = "rwc" }, { path = program, letters = "rx" } },
+    setup = { mark = mark } }
   -- The run's end kills its group, so the parent waits for the child to
   -- leave it (the pid file is renamed in place after setsid).
   local result = run({ program, "leave", program, pidfile }, policy)
@@ -559,7 +561,7 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   local left = assert(escapee, "the escapee wrote no pid")
   assert(sys.getpgid(left) == left, "the escapee leads a group and session of its own")
   local other = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER,
-    policy = { grants = { { profile = "system" } } } }))
+    policy = { grants = { { profile = "system" } }, setup = { mark = assert(Sandbox.mark()) } } }))
   local plain = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER }))
   local ended = assert(Sandbox.end_marked(mark))
   assert(ended >= 1, "ended " .. tostring(ended))
@@ -573,8 +575,6 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   end
   assert(other_alive and plain_alive, "the mark ended a process of another policy, or of none")
   assert(Sandbox.end_marked(mark) == 0, "a second search finds none")
-  Sandbox.unmark(mark)
-  assert(not (assert(Fs.status(mark.dir))).exists)
 end
 
 --- A held program starts no setuid program, whatever its policy lets it
@@ -623,17 +623,13 @@ end
 
 --- Elsewhere a mark is made, and ending what it finds is refused: a run's
 --- sandbox ends with it there.
-local function test_a_mark_ends_nothing_off_macos(tmp: string)
+local function test_a_mark_ends_nothing_off_macos()
   if Sandbox.on_macos() then
     Test.skip("macOS ends what a mark finds: the test above checks it")
   end
-  local mark = assert(Sandbox.mark(tmp))
-  assert(Fs.read(mark.marked) == "" and Fs.read(mark.unmarked) == "")
-  assert(mark.grant.path == mark.marked and mark.grant.letters == "r")
+  local mark = assert(Sandbox.mark())
   local ended, why = Sandbox.end_marked(mark)
   assert(ended == nil and why.errno == sys.ENOSYS, tostring(why))
-  Sandbox.unmark(mark)
-  assert(not (assert(Fs.status(mark.dir))).exists)
 end
 
 --- A script whose `#!` line names a shim (/usr/bin/make) and words, or
@@ -674,6 +670,33 @@ local function test_a_script_of_an_xcrun_shim_starts_the_tool_it_runs(tmp: strin
       { path = developer_root, letters = "rx" }, { path = scripts, letters = "rwc" } } } })
   assert(written == nil and tostring(why):find("direct.mk", 1, true) ~= nil,
     tostring(why) .. " " .. tostring(written and written.stdout))
+end
+
+--- A shim that a granted program runs in turn runs as itself, where the
+--- policy grants what [`Sandbox.xcrun_start`] says it needs: git, python3
+--- and make of a shell, and the cc that make runs.
+local function test_a_shell_runs_xcrun_shims_the_policy_grants(tmp: string)
+  if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
+  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
+  local developer = chosen or "/Library/Developer/CommandLineTools"
+  for _, name in ipairs({ "git", "python3", "make", "cc" }) do
+    if Sandbox.xcrun_start("/usr/bin/" .. name) == nil then
+      assert(chosen == nil, "the chosen developer directory " .. developer .. " gave no " .. name)
+      Test.skip("this host's developer directory holds no " .. name)
+    end
+  end
+  local work = tmp .. "/work"
+  assert(Fs.mkdirs(work))
+  assert(Fs.write(work .. "/a.c", "int main(void) { return 0; }\n"))
+  assert(Fs.write(work .. "/Makefile", "all:\n\t@cc -o a a.c && ./a && echo built\n"))
+  local grants: mut {Sandbox.Grant} = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
+    { path = developer:match("^(.*%.app)/") or developer, letters = "rx" }, { path = work, letters = "rwxc" } }
+  local agreed <const> = "/Library/Preferences/com.apple.dt.Xcode.plist"
+  if sys.stat(agreed) ~= nil then grants[#grants + 1] = { path = agreed, letters = "r" } end
+  local result = assert(Child.run({ SH, "-c", "git --version && python3 -c 'print(1)' && make" }, { cwd = work,
+    policy = { grants = grants, setup = { set_env = { PATH = "/usr/bin:/bin", HOME = work }, tmp = true } },
+    stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(25) }))
+  expect(result.ok and (result.stdout or ""):find("^git version [^\n]*\n1\nbuilt\n$") ~= nil, result)
 end
 
 --- A profile is macOS's: where Landlock and seccomp hold a child there is

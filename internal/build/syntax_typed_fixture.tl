@@ -2,6 +2,7 @@
 --- a program with: the program read by the new checker, with a small prelude of functions that fail and a stand-in
 --- [`cosmic.log`]. The checker reads it against the real standard library's declarations. A test that uses this module
 --- grants [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`] for reading.
+local ErrorRender = require("internal.build.error_render")
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Rules = require("internal.build.contract_rules")
 local Fs = require("cosmic.fs")
@@ -176,7 +177,14 @@ function Fixture.port(source: string, modules?: {string: string}, given?: Rules.
     if AnalysisSchema.declares_binding(text) then declared[#declared + 1] = module end
   end
   local read = SyntaxContracts.check(subject, given, declared)
-  return { refs = uses, problems = read.problems, used = read.used, sites = read.sites }
+  local problems: mut {string} = {}
+  for _, line in ipairs(read.unplaced) do
+    problems[#problems + 1] = line
+  end
+  for _, problem in ipairs(read.problems) do
+    problems[#problems + 1] = ErrorRender.line(subject.file, problem)
+  end
+  return { refs = uses, problems = problems, used = read.used, sites = read.sites }
 end
 
 return Fixture

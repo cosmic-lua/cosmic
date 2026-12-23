@@ -78,6 +78,7 @@
 
 local Child = require("cosmic.child")
 local Defer = require("cosmic.defer")
+local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
@@ -143,7 +144,7 @@ local record TermRelay
   type Terminal = Terminal
   --- A descriptor of the caller's the loop waits on.
   type Watch = Watch
-  run: function(argv: {string}, opts: Child.Options, terminal?: Terminal): Child.Result?, string
+  run: function(argv: {string}, opts: Child.Options, terminal?: Terminal): (Child.Result) | (nil, Failure)
   note_lines: function(held: string, data: string): TermRelay.Notes
   --- What [`note_lines`] returns.
   record Notes
@@ -277,7 +278,7 @@ end
 --- One run at a time in a process, though another task could ask for a second: each would save and restore the other's
 --- terminal modes, so the second is refused. The caller's output is non-blocking for the run, for a task of this
 --- process that writes to the terminal meanwhile too: it may be told EAGAIN.
-function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal): Child.Result?, string
+function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal): (Child.Result) | (nil, Failure)
   local input = if terminal ~= nil then terminal.input else 0 end
   local output = if terminal ~= nil then terminal.output else 1 end
   local errors = if terminal ~= nil then terminal.error else 2 end
@@ -288,10 +289,10 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     if sys.isatty(fd) then streams[#streams + 1] = number - 1 end
   end
   if #streams == 0 then
-    return nil, "terminal: none of this process's standard streams is a terminal"
+    return nil, Failure.new("terminal: none of this process's standard streams is a terminal")
   end
   if terminal_run.held then
-    return nil, "terminal: another run of this process holds its terminal: wait for it to end"
+    return nil, Failure.new("terminal: another run of this process holds its terminal: wait for it to end")
   end
   local _held <close> = terminal_run
   terminal_run.held = true
@@ -304,7 +305,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   local saved: string?
   if keys then
     local state, saved_why = sys.tcgetattr(input)
-    if state == nil then return nil, "terminal: " .. saved_why end
+    if state == nil then return nil, Failure.new("terminal: " .. saved_why) end
     saved = state
   end
   local rows, columns = window(shown)
@@ -313,11 +314,12 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   -- Held before the program starts, and closed after it has ended, so a
   -- signal that comes between never finds it unguarded.
   local opened, guard_why = Signal.guard()
-  if opened == nil then return nil, "terminal: " .. tostring(guard_why) end
+  if opened == nil then return nil, Failure.new("terminal: " .. tostring(guard_why)) end
   local guard <close> = opened
   local started, start_why = Child.start_on_pty(argv, opts, pty)
   if started == nil then
-    return nil, if start_why.kind == "cancelled" then Poll.CANCELLED else tostring(start_why) end
+    if start_why.kind == "cancelled" then return nil, Failure.cancelled() end
+    return nil, start_why
   end
   local master = started.master
   local _slave <close>: Slave = { fd = started.slave }
@@ -328,7 +330,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   }
   local running <close> = started.child
   local nonblocking, nonblocking_why = sys.set_nonblocking(master, true)
-  if not nonblocking then return nil, "terminal: " .. nonblocking_why end
+  if not nonblocking then return nil, Failure.new("terminal: " .. nonblocking_why) end
   -- The caller's output belongs to an open file shared with its shell and
   -- every process beside it: its mode is put back as found (`restoring`),
   -- and only a descriptor found blocking is touched.
@@ -337,19 +339,19 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   local found: mut {boolean} = {}
   for number, fd in ipairs(outputs) do
     local status, status_why = sys.fd_status(fd)
-    if status == nil then return nil, "terminal: " .. status_why end
+    if status == nil then return nil, Failure.new("terminal: " .. status_why) end
     found[number] = status & sys.O_NONBLOCK ~= 0
   end
   for number, fd in ipairs(outputs) do
     if found[number] ~= true then
       local set, set_why = sys.set_nonblocking(fd, true)
-      if not set then return nil, "terminal: " .. set_why end
+      if not set then return nil, Failure.new("terminal: " .. set_why) end
       restoring.made_nonblocking[#restoring.made_nonblocking + 1] = fd
     end
   end
   if keys then
     local raw, raw_why = sys.tcraw(input)
-    if not raw then return nil, "terminal: " .. raw_why end
+    if not raw then return nil, Failure.new("terminal: " .. raw_why) end
     restoring.saved = saved
   end
 
@@ -641,8 +643,9 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     settle(false)
   end
   local relay_failure = relay.failure
-  if relay_failure ~= nil then return nil, relay_failure end
-  return result, ""
+  if relay_failure ~= nil then return nil, Failure.of_words(relay_failure) end
+  local ended = assert(result, "terminal: the program's end was not seen")
+  return ended
 end
 
 return TermRelay

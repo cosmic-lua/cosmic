@@ -10,9 +10,10 @@
 --- any status: a program that reads an error's body as data asks for it. It takes http and https alone, and a 3xx is
 --- returned, its `location` header with it: a program that follows it makes a new call. It reads at most
 --- [`Fetch.MOST_BYTES`] of a body, which keeps what a program prints or returns within a reply, and takes at most
---- [`Fetch.MOST_SECONDS`]. Where it may connect is the sandbox's to say, as for any connection of a program: in a
---- sandbox with no network it reaches none, and cosmic agent's with --network refuses loopback, private, link-local
---- and the host's own addresses, whatever a name resolves to, but an address --connect names. [`cosmic.http`] is the
+--- [`Fetch.MOST_SECONDS`]. Where it may connect is the sandbox's to say, as for any connection of a program, and
+--- [`Fetch.Options.public_only`]'s: in a sandbox with no network it reaches none, and cosmic agent's with --network
+--- refuses loopback, private, link-local and the host's own addresses, whatever a name resolves to, but an address
+--- --connect names. [`cosmic.http`] is the
 --- fuller client (redirects, retries, downloads).
 
 local Clock = require("cosmic.clock")
@@ -46,6 +47,8 @@ local record Fetch
     timeout?: integer
     --- Whether a status of 400 or more is returned, in place of failing.
     any_status?: boolean
+    --- Whether to connect to a public address alone, for a URL that is not trusted ([`Http.Options.public_only`]).
+    public_only?: boolean
     --- Tests only: canned replies in place of the network ([`Http.Options.script`]).
     script?: {string}
   end
@@ -71,7 +74,8 @@ function Fetch.request(url: string, options?: Fetch.Options): (Fetch.Response) |
     return nil, Failure.new("fetch: timeout is " .. tostring(seconds) .. ": give 1 to " .. tostring(Fetch.MOST_SECONDS))
   end
   local res, why = Http.open(url, { method = o.method, headers = o.headers, body = o.body, follow = false,
-    fail_status = o.any_status ~= true, timeout_ns = Clock.seconds(seconds), script = o.script })
+    fail_status = o.any_status ~= true, timeout_ns = Clock.seconds(seconds), script = o.script,
+    public_only = o.public_only })
   if res == nil then
     if why.code ~= nil and why.kind == "library" then
       return nil, Failure.new("fetch: " .. why.message .. "; give {any_status = true} to read the response as a value")

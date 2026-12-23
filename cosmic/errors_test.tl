@@ -273,6 +273,15 @@ local function test_trace_refuses_a_level_below_one()
   assert(Errors.trace(nil, 1000) == "stack traceback:")
 end
 
+--- The words of an errno a message ends with match no row by themselves, so a row is told only for the words before them.
+local function test_a_row_is_matched_by_more_than_an_errno()
+  local db = catalog({ row("no such project directory"), row("the vault could not be opened: Permission denied") })
+  assert(Errors.guidance_in(db, "/me/project/a.txt: No such file or directory") == nil)
+  assert(Errors.guidance_in(db, "/me/a.txt: Permission denied") == nil)
+  assert(Errors.guidance_in(db, "t.tl:3: the vault could not be opened: Permission denied") ==
+      "cosmic: from Zorb.frob (zorb.tl:12); cosmic docs Zorb.frob\n")
+end
+
 --- Where an error was raised is told from the message where it names a module the store holds, from where it was raised
 --- otherwise, and not twice.
 local function test_the_place_of_an_error_is_told_once()

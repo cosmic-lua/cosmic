@@ -184,12 +184,41 @@ local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
     "read into a wrong value"
 end
 
+--- Whether `e` is a name, or a field of one.
+local function rooted(e: Ast.Exp): boolean
+  local at = peel(e)
+  return at.kind == "Name" or (at.kind == "Field" and rooted(at.object))
+end
+
+--- The fix for the call `e` of `table.unpack` whose range may reach past the array ([`Calls.unpacked`]): the call with
+--- the range held inside where its text shows one, and the form of such a call where it does not. Nil for any other call.
+function Refusals.range_fix(ctx: Ctx, e: Ast.Node): string?
+  local call = peel(e)
+  local range = ctx.ranged[call.id]
+  if range == nil or call.kind ~= "Call" then
+    return nil
+  end
+  local xs, from, to = call.args[1], call.args[2], call.args[3]
+  local held = "`table.unpack(xs, math.max(i, 1), math.min(j, #xs))`, with the array in a local `xs` and each key in a local of its own"
+  if xs ~= nil and from ~= nil and range.plain and rooted(xs) and not (range.starts and range.ends) then
+    local list = text_of(ctx, xs)
+    held = "`table.unpack(" .. list .. ", " .. (if range.starts then text_of(ctx, from) else "math.max(" .. text_of(ctx, from) .. ", 1)" end) ..
+      (if to == nil then "" elseif range.ends then ", " .. text_of(ctx, to) else ", math.min(" .. text_of(ctx, to) .. ", #" .. list .. ")" end) .. ")`"
+  end
+  return "a key outside the array reads nil, so hold the range inside it: " .. held ..
+    "; for one value, test it or take it with `!` after the call, and for a fixed number of them, take each into a local and test it"
+end
+
 --- The fix for a value of type `t` that may be nil: test it, or take it with `!`, which raises at nil alone (a `false`
 --- passes).
 function Refusals.nil_fix(ctx: Ctx, node: Ast.Node, t: Type): string
   local e = peel(node)
   if (e.kind == "Nil") then
     return "`nil` is always nil, so no test helps: write the value meant in its place"
+  end
+  local ranged = Refusals.range_fix(ctx, e)
+  if ranged ~= nil then
+    return ranged
   end
   if (e.kind == "Call") or (e.kind == "MethodCall") then
     local call = subject(ctx, e)
@@ -300,6 +329,12 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
   local argument = ctx.argument
   local library = argument ~= nil and Naming.fixed(ctx, argument.module)
   if code == "nil" then
+    -- A function given may be called with nil where it takes none: `r` is of the parameter alone.
+    local first, second = r.path[1], r.path[2]
+    local whole = second == nil or (second.kind == "nil" and #r.path == 2)
+    local parameter = if first ~= nil and first.kind == "parameter" and whole then first.index else nil end
+    local bound = if e.kind == "Name" then e.binding else nil end
+    local own = if bound ~= nil then ctx.scoped.vars[bound] else nil end
     if got.tag == "nil" and library then
       report(ctx, "nil_not_allowed", node, "nil is given" .. where .. ", where " .. quoted(wm) .. " is wanted",
         "give a value of type " .. quoted(w), shown)
@@ -315,6 +350,30 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       report(ctx, "index_may_be_nil", node, s .. " is " .. quoted(gm) .. " (an index read may be nil), where " ..
           quoted(wm) .. " is wanted" .. where,
         index_fix(ctx, e, got), shown)
+    elseif got.tag == "fn" and parameter ~= nil then
+      report(ctx, "nil_not_allowed", node, s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) .. " is wanted" .. where ..
+          ": it may be called with nil as its argument " .. tostring(parameter) .. ", which it takes as " .. quoted(disp(r.super)),
+        if e.kind == "FunctionLit" or (own ~= nil and own.kind == "function") then
+          "declare that parameter `" .. show(ctx, ctx.store:optional(r.super)) .. "`, and test it for nil in the function"
+          else
+          "pass a function of your own that tests its argument for nil and calls " .. s
+          end, shown)
+    elseif got.tag ~= "nil" and not nilable(got) then
+      -- Whether a function of the value itself is where the nil arrives, as its argument. What a function takes is compared
+      -- the other way round, so a parameter of a parameter is not.
+      local taking, reversed = false, false
+      for _, step in ipairs(r.path) do
+        if step.kind == "parameter" or step.kind == "rest" then
+          reversed = not reversed
+          taking = reversed
+        elseif step.kind ~= "nil" then
+          taking = false
+        end
+      end
+      report(ctx, "nil_not_allowed", node, s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) .. " is wanted" .. where ..
+          (if taking then ": a function in it takes " .. quoted(disp(r.super)) .. " where it may be called with nil" else
+            ": a value in it that may be nil stands where " .. quoted(disp(r.super)) .. " is wanted" end),
+        "give a value of type " .. quoted(w) .. (if library then "" else ", or change the declaration to " .. quoted(g) end), shown)
     else
       report(ctx, "nil_not_allowed", node, s .. " is " .. quoted(gm) .. ", so it may be nil, where " .. quoted(wm) ..
           " is wanted" .. where, nil_fix(ctx, node, got), shown)
@@ -457,7 +516,9 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       fix = "join the list to one text, `table.concat(" .. text_of(ctx, node) .. ", \"\\n\")` (and `.. \"\\n\"` for " ..
         "a final newline)" .. change
     end
-    if argument ~= nil and argument.callee == "pairs" and argument.module == Naming.GLOBALS and got.tag == "array" and want.tag == "map" then
+    if argument ~= nil and argument.callee == "next" and argument.module == Naming.GLOBALS and got.tag == "array" and want.tag == "map" then
+      fix = "`next` reads a map: test an array with `#" .. text_of(ctx, node) .. " == 0`, and walk it with `ipairs`"
+    elseif argument ~= nil and argument.callee == "pairs" and argument.module == Naming.GLOBALS and got.tag == "array" and want.tag == "map" then
       fix = "`pairs` walks a map: walk an array with `for i, v in ipairs(" .. text_of(ctx, node) .. ") do`"
     end
     if want.tag == "nil" and held ~= nil then

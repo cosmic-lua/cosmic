@@ -9,6 +9,11 @@
 --- build writes for a call ([`Shape.record_of`]) reads at the call's
 --- line. An assignment to a member and a key of a table literal are not
 --- places.
+--- The symbol may be a module: [`cosmic.fs`] finds each `require` of it
+--- and each link to it, not the uses of its members. Its last name alone
+--- (`fs`) finds those of every module that ends in it, and every member
+--- called `fs`. A template
+--- requires what the code it compiles to does, cosmic.html as a rule.
 --- The symbol may be a file's path instead (doc/writing.md, or
 --- doc/writing.md#heading for one heading), which only links name. It
 --- builds the tree first, as `docs` does, and its summary says where it
@@ -31,6 +36,7 @@ local command: Flags.Command = {
   usage = "[options] <symbol> [path...] | --unused [path...]",
   examples = {
     { line = "Fs.read", about = "every place that refers to Fs.read" },
+    { line = "cosmic.fs", about = "every file that requires cosmic.fs, and each link to it" },
     { line = "--unused", about = "each exported function no other file uses, tests and main left out" },
   },
   spec = {

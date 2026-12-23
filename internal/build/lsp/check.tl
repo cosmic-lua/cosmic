@@ -510,7 +510,7 @@ local function program_of(checker: Checker, path: string): held.Program
   end
   if program == nil then
     program = held.new(options_of(checker), serve_of(checker), function(name: string, file: string): {string}
-      return graph.meant(checker.source, file, name)
+      return graph.meant(checker.source, file, name, check.open_files(checker))
     end)
     checker.program = program
   end
@@ -597,7 +597,7 @@ local function checked_of(checker: Checker, document: Document): Checked
   -- any, a declaration's aside ([`plans.collect`]), and stops there.
   if subject ~= nil and not analysis_schema.is_declaration(kind) then
     local placed = graph.refusals(checker.source, document.name, path, kind, planned.requires,
-      opened_requires(checker, document))
+      opened_requires(checker, document), check.open_files(checker))
     if #placed > 0 then return checked(placed, text, none) end
   end
   if planned.halted then return checked(refusals, text, none) end

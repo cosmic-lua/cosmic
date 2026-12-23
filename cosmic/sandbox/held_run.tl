@@ -27,7 +27,6 @@ local Child = require("cosmic.child")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local Poll = require("cosmic.poll")
 local Sandbox = require("cosmic.sandbox")
 local Signal = require("cosmic.signal")
 local TermRelay = require("cosmic.sandbox.term_relay")
@@ -330,8 +329,8 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
       notes = if notes ~= nil then notes[1] else nil end })
     local cut = unplumb(plumbing)
     if result == nil then
-      if trouble == Poll.CANCELLED then return nil, Failure.of_words(trouble) end
-      return nil, Failure.new("held run: start: " .. trouble)
+      if trouble.kind == "cancelled" then return nil, trouble end
+      return nil, Failure.new("held run: start: " .. tostring(trouble))
     end
     if cut ~= nil then return nil, cut end
     return result

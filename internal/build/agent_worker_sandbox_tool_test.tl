@@ -154,7 +154,8 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
     { cwd = dir, policy = p, seconds = 60 }))
   assert(odd["ok"] == false and tostring(odd["error"]):find("--grant", 1, true) == nil, shown(odd))
   local away = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"/usr/b.tl\")!\n", { cwd = dir, policy = p, seconds = 60 }))
-  assert(away["ok"] == false and tostring(away["error"]):find("--grant", 1, true) == nil, shown(away))
+  assert(away["ok"] == false and tostring(away["error"]):find("--grant", 1, true) == nil and
+      tostring(away["error"]):find("where the sandbox lets you write both paths", 1, true) ~= nil, shown(away))
   -- What stands before the path names no other: here the place of an error of a held module.
   local placed = assert(Worker.run(w, "error(\"cosmic/x.tl:7: /usr/x.tl: Read-only file system\", 0)\n",
     { cwd = dir, policy = p, seconds = 60 }))
@@ -173,7 +174,9 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   -- What a refused rename says to do works under that grant, and the rename itself does not.
   local still = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"cosmic/c.tl\")!\n",
     { cwd = dir, policy = open, seconds = 60 }))
-  assert(still["ok"] == false and Fs.read(dir .. "/free.tl") == "x", shown(still))
+  assert(still["ok"] == false and Fs.read(dir .. "/free.tl") == "x" and
+      tostring(still["error"]):find("write the file at its new path and remove the old one", 1, true) ~= nil and
+      tostring(still["error"]):find("--grant", 1, true) == nil, shown(still))
   local copied = assert(Worker.run(w, "Fs.write(\"cosmic/b.tl\", Fs.read(\"free.tl\")!)!\nFs.remove(\"free.tl\")!\n",
     { cwd = dir, policy = open, seconds = 60 }))
   assert(copied["ok"] == true and Fs.read(dir .. "/cosmic/b.tl") == "x", shown(copied))
