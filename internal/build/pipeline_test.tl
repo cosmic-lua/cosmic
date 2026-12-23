@@ -20,6 +20,7 @@ local Scopes = require("lang.scopes")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Truthy = require("lang.truthy")
+local type Types = require("lang.types")
 local plans = require("internal.build.plans")
 local importer = require("internal.build.importer")
 local schema = require("internal.build.schema")
@@ -228,12 +229,13 @@ local CORPUS <const>: {string} = {
 }
 
 --- The Lua the generator writes of `source` alone, as the check of the tree has it: no module served, no globals, and
---- what an `if` expression holds that is never false: by `truthy`, the rule the pipeline gave the module (a parse of the
---- same text numbers its nodes alike, so the type report of the pipeline's parse holds for this one).
-local function alone(file: string, source: string, truthy: function(e: Ast.Exp): boolean): string
+--- what an `if` expression holds that is never false: by `truthy`, the rule the pipeline gave the module, and the `types`
+--- its tests are for (a parse of the same text numbers its nodes alike, so what the pipeline found of its parse holds for
+--- this one).
+local function alone(file: string, source: string, truthy: function(e: Ast.Exp): boolean, types?: {integer: Types.Type}): string
   local parsed = Parser.parse(Lexer.lex(source, file), file, "tl")
   assert(#parsed.errors == 0, file)
-  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, file, {}), { truthy = truthy }).text
+  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, file, {}), { truthy = truthy, types = types }).text
 end
 
 local function test_the_lua_over_the_files_of_the_tree_is_the_generators()
@@ -249,7 +251,7 @@ local function test_the_lua_over_the_files_of_the_tree_is_the_generators()
     local ours = assert(emitted.code, file .. ": " .. emitted.trouble)
     -- A module with no error takes the type report as well as the syntax ([`Truthy.typed`]).
     local truthy = if #result.errors == 0 then Truthy.typed(assert(result.checked).types) else Truthy.never_false end
-    local oracle = alone(file, source, truthy)
+    local oracle = alone(file, source, truthy, assert(result.lowered).types)
     assert(Codegen.compared(ours) == Codegen.compared(oracle), file .. " differs from the generator alone")
     compared = compared + 1
     for _ in ours:gmatch("\n") do
