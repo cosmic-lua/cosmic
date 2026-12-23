@@ -27,8 +27,9 @@ local record link_resolve
     --- Whether its module keeps it to itself: a `local` declaration it
     --- never hands out, or what is declared under one.
     private?: boolean
-    --- For a member named through a type alias, the file that declares
-    --- the alias, whose own the name is; `file` is the member's.
+    --- For a member named through an alias or an inheriting record, the
+    --- file that declares that, whose own the name is; `file` is the
+    --- member's.
     alias_file?: string
   end
 

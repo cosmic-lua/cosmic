@@ -1246,7 +1246,7 @@ local function test_a_new_private_declaration_changes_no_link_of_another_file(di
   -- In the file that declares what the aliases stand for too, whose own neither alias is.
   local at_base = meant_in(dir .. "/after", after, "Api.Handle.close", "lib/base.tl")
   assert(at_base == "lib.api: Api.Handle.close", at_base)
-  -- A file's own private alias is meant there, before another module's of its names, and with none beside it.
+  -- A file's own private alias is meant there, before another module's alias of its names, and with none beside it.
   local own = meant_in(dir .. "/after", after, "Api.Handle.close", "lib/late.tl")
   assert(own == "lib.late: Api.Handle.close", own)
   after["lib/api.tl"], after["lib/shadow.tl"] = nil, nil
