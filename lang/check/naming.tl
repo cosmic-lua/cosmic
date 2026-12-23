@@ -302,7 +302,7 @@ function Naming.declare_mut(ctx: Ctx, node: Ast.Node, made: string, sparse?: boo
   -- A field whose type names a type parameter is not declared with the type it has here.
   if open then
     return "declare the field `" .. at.name .. "`" .. places .. " with `mut` before its type: `" .. field ..
-      (if sparse == true then "mut {integer: ...}" else "mut ..." end) .. "`" .. note
+      (if sparse == true then "mut {integer: ...}" .. (if written ~= member.type then "?" else "" end) else "mut ..." end) .. "`" .. note
   end
   return "declare the field `" .. field .. made .. (if written ~= member.type then "?" else "" end) .. "`" .. note .. places
 end
