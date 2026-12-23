@@ -45,9 +45,18 @@ local function test_events_in_document_order()
   assert(got == 'start a href=x id=1|text "hi"|comment " note "|start b|end b|instruction go "now"|end a', got)
 end
 
-local function test_text_reads_references_cdata_and_entities()
-  local got = read('<!DOCTYPE a [<!ENTITY who "world">]><a>&lt;&#x41;<![CDATA[<x>]]>&who;</a>')
-  assert(got == 'start a|text "<A<x>world"|end a', got)
+local function test_text_reads_references_and_cdata()
+  local got = read("<a>&lt;&#x41;&#66;&amp;&apos;&quot;&gt;<![CDATA[<x>&lt;]]]]>\u{1F600}</a>")
+  assert(got == [[start a|text "<AB&'\">]] .. "<x>&lt;]]\u{1F600}" .. '"|end a', got)
+end
+
+--- XML folds a CR LF pair and a lone CR to a line feed in all it reads, and reads a tab or a line end in an attribute
+--- as a space. A reference to one of them stands for the character itself.
+local function test_line_ends_and_attribute_values_are_normalized()
+  local got = read("<a k='1\r\n2\t3\r4&#10;'>x\r\ny\rz&#13;<!--\r\n--><?p q\rr?><![CDATA[\r]]></a>")
+  local want = "start a k=1 2 3 4\n|" .. ("text %q|comment %q|instruction p %q|text %q|end a"):format("x\ny\nz\r", "\n", "q\nr",
+    "\n")
+  assert(got == want, got)
 end
 
 --- However the chunks split it, a document reads as the same events, and a
@@ -88,96 +97,162 @@ local function test_refusals_name_where()
   assert(why == "xml: duplicate attribute at line 1, column 10", why)
 end
 
---- The billion laughs: nine entities, each ten references to the one
---- before, the last 3 GB of "lol" once expanded.
-local function laughs(): string
-  local lines: mut {string} = { '<!DOCTYPE l [<!ENTITY l0 "lol">' }
-  for i = 1, 9 do
-    lines[#lines + 1] = string.format('<!ENTITY l%d "%s">', i, string.rep("&l" .. tostring(i - 1) .. ";", 10))
+--- A document type that names a declaration elsewhere, as every property list does, is passed over: nothing is read
+--- from there. One that declares anything inside the document is refused where it does, before an entity can be made.
+local function test_a_document_type_is_passed_over_or_refused()
+  for _, doctype in ipairs({ "<!DOCTYPE a>", "<!DOCTYPE a >", "<!DOCTYPE a SYSTEM 'file:///etc/passwd'>",
+      '<!DOCTYPE a PUBLIC "-//A//DTD A 1.0//EN" "http://example.com/>a.dtd" >' }) do
+    assert(read('<?xml version="1.0"?>\n' .. doctype .. "\n<a>x</a>") == 'start a|text "x"|end a', doctype)
   end
-  lines[#lines + 1] = "]><l>&l9;</l>"
-  return table.concat(lines)
+  local declared = "xml: a document type declared inside the document, which is not read at line 1, column "
+  for _, case in ipairs({
+      { text = '<!DOCTYPE a [<!ENTITY e "x">]><a>&e;</a>', column = 13 },
+      { text = '<!DOCTYPE a[]><a/>', column = 12 },
+      { text = '<!DOCTYPE a SYSTEM "a.dtd" [<!ATTLIST a k CDATA "v">]><a/>', column = 28 },
+  }) do
+    local why = refused(case.text)
+    assert(why == declared .. tostring(case.column), why)
+  end
+  for _, bad in ipairs({ "<!DOCTYPE><a/>", "<!DOCTYPE a b><a/>", '<!DOCTYPE a SYSTEM><a/>', '<!DOCTYPE a PUBLIC "p"><a/>',
+      '<!DOCTYPE a SYSTEM "x"y><a/>', '<!DOCTYPE a PUBLIC "{" "x"><a/>', "<!DOCTYPE a><!DOCTYPE a><a/>", "<a/><!DOCTYPE a>",
+      "<!doctype a><a/>" }) do
+    local why = refused(bad)
+    assert(why:match("^xml: not well%-formed %(invalid token%) at line 1, column %d+$") ~= nil, bad .. ": " .. why)
+  end
 end
 
---- The billion laughs: expat's amplification limit refuses the expansion
---- before it is built.
-local function test_entity_expansion_is_bounded()
-  local why = refused(laughs())
-  assert(why:match("amplification") ~= nil, why)
+--- Only XML's own five entities are known. Another is refused, also where a declaration elsewhere could have named it.
+local function test_an_undefined_entity_is_refused()
+  assert(refused("<a>&nbsp;</a>") == "xml: undefined entity at line 1, column 4")
+  assert(refused("<a k='&nbsp;'/>") == "xml: undefined entity at line 1, column 7")
+  assert(refused('<!DOCTYPE a SYSTEM "a.dtd"><a>&nbsp;</a>') == "xml: undefined entity at line 1, column 31")
+  for _, text in ipairs({ "<a>&#0;</a>", "<a>&#x1F;</a>", "<a>&#xD800;</a>", "<a>&#xFFFE;</a>", "<a>&#x110000;</a>",
+      "<a>&#99999999999999999999999;</a>" }) do
+    local why = refused(text)
+    assert(why == "xml: reference to a character XML cannot carry at line 1, column 4", why)
+  end
+  for _, text in ipairs({ "<a>&;</a>", "<a>& b</a>", "<a>&#;</a>", "<a>&#x;</a>", "<a>&#xg;</a>", "<a>&#X41;</a>", "<a>&lt</a>" }) do
+    local why = refused(text)
+    assert(why:match("not well%-formed") ~= nil, text .. ": " .. why)
+  end
 end
 
---- The amplification limit refuses an entity from its size before
---- expanding it: none of the text reaches the parser, so a text limit
---- below the limit's 8 MiB threshold is never met. Expat before 2.10.0
---- expanded until the limit tripped, and met this one first.
-local function test_entity_expansion_is_refused_before_any_text()
-  local why = refused(laughs(), { max_text = 1 << 20 })
-  assert(why:match("amplification") ~= nil, why)
+--- What each part of a document may not hold.
+local function test_what_is_not_well_formed_is_refused()
+  for _, text in ipairs({ "<a>]]></a>", "<a><!-- -- --></a>", "<a><!----->", "<a><!- x --></a>", "<a><?XmL x?></a>", "<a><?p?q?>", "<a>\1</a>", "<a>\u{FFFE}</a>", "<a>\xff</a>", "<a>\xc0\x80</a>", "<a>\xed\xa0\x80</a>",
+      "<a k='<'/>", "<a k=v/>", "<a k/>", "<a k='1'j='2'/>", "<a / >", "< a/>", "<1/>", "<a></ a>", "x<a/>", "<![CDATA[x]]><a/>",
+      "<a><![CDATA [x]]></a>", "&lt;<a/>", "</a>" }) do
+    local why = refused(text)
+    assert(why:match("not well%-formed") ~= nil, string.format("%q: %s", text, why))
+  end
+  for _, text in ipairs({ "<a/>x", "<a/><b/>", "<a/><![CDATA[x]]>", "<a/></a>" }) do
+    local why = refused(text)
+    assert(why:match("junk after document element") ~= nil, text .. ": " .. why)
+  end
+  for _, text in ipairs({ "", " \n", "<a>", "<a>x", "<!-- x -->" }) do
+    local why = refused(text)
+    assert(why:match("no element found") ~= nil, text .. ": " .. why)
+  end
+  for _, text in ipairs({ "<", "<a", "<a k='", "<a/><!-- ", "<a><![CDATA[x]]", "<a>&am", "<a/><?p", "<!DOCTYPE a" }) do
+    local why = refused(text)
+    assert(why:match("unclosed token") ~= nil, text .. ": " .. why)
+  end
+  assert(read("\n<!-- a --><?p?><a/>\n<!-- b -->\n") ==
+      'comment " a "|instruction p ""|start a|end a|comment " b "')
 end
 
---- Texts whose events would grow with the square of their size, or past an entity's: a namespace name in the
---- name of every element or attribute under it, or declared by default on every element; a DTD's default attributes
---- in every element, long or many; and an entity's short elements at every reference. Refused the same whether the
---- text comes whole or in chunks.
+local function test_the_xml_declaration_is_held_to_its_form()
+  for _, inside in ipairs({ 'version="1.0"', "version = '1.1' ", 'version="1.0" encoding="utf-8"',
+      'version="1.0" standalone="yes"', 'version="1.0" encoding="UTF-8" standalone="no" ' }) do
+    assert(read("<?xml " .. inside .. "?><a/>") == "start a|end a", inside)
+  end
+  for _, inside in ipairs({ "", 'encoding="UTF-8"', 'version="2.0"', 'version="1."', 'version="1.0" standalone="maybe"',
+      'version="1.0" standalone="yes" encoding="UTF-8"', 'version="1.0" version="1.0"', 'version="1.0" a="b"' }) do
+    local why = refused("<?xml " .. inside .. "?><a/>")
+    assert(why:match("^xml: XML declaration not well%-formed at line 1") ~= nil, inside .. ": " .. why)
+  end
+  assert(refused('\n<?xml version="1.0"?><a/>') == "xml: XML declaration not at the start of the document at line 2, column 1")
+  assert(refused("<a><?xml x?></a>") == "xml: XML declaration not at the start of the document at line 1, column 4")
+end
+
+--- The encoding is the declaration's, or UTF-16 where the first bytes say so. One neither can be, or that is not one of
+--- the four, is refused.
+local function test_encodings()
+  local function declared(encoding: string): string
+    return '<?xml version="1.0" encoding="' .. encoding .. '"?>'
+  end
+  assert(read(declared("ISO-8859-1") .. "<a k='\xe9'>\xff</a>") == 'start a k=\u{E9}|text "\u{FF}"|end a')
+  assert(read(declared("US-ASCII") .. "<a>x</a>") == 'start a|text "x"|end a')
+  assert(read("\xef\xbb\xbf" .. declared("UTF-8") .. "<a>\u{E9}</a>") == 'start a|text "\u{E9}"|end a')
+  local why = refused(declared("US-ASCII") .. "<a>\xe9</a>")
+  assert(why == "xml: not well-formed (invalid token) at line 1, column 45", why)
+  why = refused(declared("windows-1252") .. "<a/>")
+  assert(why == "xml: unknown encoding at line 1, column 31", why)
+  why = refused(declared("UTF-16") .. "<a/>")
+  assert(why == "xml: encoding specified in XML declaration is incorrect at line 1, column 31", why)
+  local function wide(s: string, big: boolean): string
+    return (s:gsub(".", function(c: string): string
+      return if big then "\0" .. c else c .. "\0" end
+    end))
+  end
+  for _, big in ipairs({ true, false }) do
+    local text = wide(declared("UTF-16") .. "<a>x</a>", big)
+    local mark = if big then "\xfe\xff" else "\xff\xfe" end
+    assert(read(mark .. text) == 'start a|text "x"|end a')
+    assert(read(text) == 'start a|text "x"|end a')
+    assert(refused(mark .. text .. "\n"):match("partial character") ~= nil)
+  end
+end
+
+--- What the names of namespaces allow, beside a prefix that must be bound.
+local function test_namespaces_refuse_what_they_do_not_allow()
+  local function why(text: string): string
+    -- The same is refused where the names are read without their namespace.
+    local local_names = refused(text, { local_names = true })
+    local clark = refused(text, { namespaces = true })
+    assert(clark == local_names, clark .. "\n" .. local_names)
+    return clark
+  end
+  assert(why("<a xmlns:x='u' xmlns:y='u' x:k='' y:k=''/>") == "xml: duplicate attribute at line 1, column 35")
+  assert(why("<a xmlns='u' xmlns='v'/>") == "xml: duplicate attribute at line 1, column 14")
+  assert(why("<a xmlns:x=''/>") == "xml: a prefix bound to no namespace at line 1, column 4")
+  assert(why("<a xmlns='}'/>") == "xml: a namespace name holds `}` at line 1, column 4")
+  assert(why("<a xmlns:x='u'><b xmlns:x='v'/><x:c/></a><y:a/>"):match("junk") ~= nil)
+  for _, text in ipairs({ "<a xmlns:xmlns='u'/>", "<a xmlns:xml='u'/>", "<a xmlns:x='http://www.w3.org/XML/1998/namespace'/>",
+      "<a xmlns='http://www.w3.org/2000/xmlns/'/>" }) do
+    assert(why(text) == "xml: a prefix or namespace that is reserved at line 1, column 4", text)
+  end
+  for _, text in ipairs({ "<:a/>", "<a:/>", "<x:y:z xmlns:x='u'/>", "<a xmlns:='u'/>", "<a><?x:p?></a>" }) do
+    assert(why(text):match("not well%-formed") ~= nil, text)
+  end
+  -- A binding ends with its element, and an empty default namespace is none.
+  local got = read("<a xmlns='u'><b xmlns='v' xml:lang='en'/><c xmlns=''><d/></c><e/></a>", { namespaces = true })
+  local lang = "{http://www.w3.org/XML/1998/namespace}lang=en"
+  assert(got == "start {u}a|start {v}b " .. lang .. "|end {v}b|start c|start d|end d|end c|start {u}e|end {u}e|end {u}a", got)
+end
+
+--- Texts whose events would grow with the square of their size: a long namespace name is in the name of every element
+--- or attribute under it. Refused the same whether the text comes whole or in chunks.
 local function test_what_a_small_text_repeats_is_bounded()
   local long = ("v"):rep(20000)
-  local many: mut {string} = {}
-  for i = 1, 2000 do
-    many[i] = "a" .. tostring(i) .. ' CDATA ""'
-  end
-  -- Namespaces with short names, each bound at every start tag and in no event.
-  local bound: mut {string} = {}
-  for i = 1, 1000 do
-    bound[i] = "xmlns:a" .. tostring(i) .. ' CDATA "u"'
-  end
-  local function defaults(attributes: string): string
-    return "<!DOCTYPE r [<!ATTLIST b " .. attributes .. ">]><r>" .. ("<b/>"):rep(5000) .. "</r>"
-  end
-  -- Attributes that are in no event, which expat walks at each start tag all the same.
-  local implied: mut {string} = {}
-  for i = 1, 20000 do
-    implied[i] = "a" .. tostring(i) .. " CDATA #IMPLIED"
-  end
-  local prefixed = '<!DOCTYPE r [<!ATTLIST p:b ' .. table.concat(implied, " ") .. '>]><r xmlns:p="u">' ..
-    ("<p:b/>"):rep(5000) .. "</r>"
   local spaced = '<r xmlns="' .. long .. '">' .. ("<b/>"):rep(5000) .. "</r>"
-  local record Case
-    text: string
-    opts?: Xml.Options
-  end
-  local cases: {Case} = {
-    { text = spaced, opts = { namespaces = true } },
-    { text = spaced, opts = { local_names = true } },
-    { text = '<r xmlns:p="' .. long .. '">' .. ('<b p:a=""/>'):rep(5000) .. "</r>", opts = { namespaces = true } },
-    { text = defaults('xmlns:p CDATA "' .. long .. '"'), opts = { namespaces = true } },
-    { text = defaults(table.concat(bound, " ")), opts = { namespaces = true } },
-    { text = defaults('x CDATA "' .. long .. '"') },
-    { text = defaults(table.concat(many, " ")) },
-    { text = defaults(table.concat(implied, " ")) },
-    { text = prefixed, opts = { namespaces = true } },
-    { text = '<!DOCTYPE r [<!ENTITY a "' .. ("<b/>"):rep(1000) .. '">]><r>' .. ("&a;"):rep(1000) .. "</r>" },
-  }
-  for i, case in ipairs(cases) do
-    local p <close> = assert(Xml.parser(case.opts))
+  for i, text in ipairs({ spaced, '<r xmlns:p="' .. long .. '">' .. ('<b p:a=""/>'):rep(5000) .. "</r>" }) do
+    local p <close> = assert(Xml.parser({ namespaces = true }))
     local fed = ""
-    for at = 1, #case.text, 1000 do
-      local events, why = p:feed(case.text:sub(at, at + 999))
+    for at = 1, #text, 1000 do
+      local events, why = p:feed(text:sub(at, at + 999))
       if events == nil then
         fed = why
         break
       end
     end
-    if fed == "" then
-      -- Expat may put the last chunks off until the text ends.
-      local _, why = p:finish()
-      fed = why
-    end
-    for _, why in ipairs({ refused(case.text, case.opts), fed }) do
+    for _, why in ipairs({ refused(text, { namespaces = true }), fed }) do
       assert(why:find("repeat comes to too much for the text read", 1, true) ~= nil, tostring(i) .. ": " .. why)
     end
   end
-  -- Without namespaces the long name is one attribute's value, once.
+  -- Where no name holds it, the long name is read once.
   assert(#assert(Xml.events(spaced)) == 10002)
+  assert(#assert(Xml.events(spaced, { local_names = true })) == 10002)
 end
 
 --- The limit is on what repeats, not on size: neither one tag that holds more than its 8 MiB, nor names of an
@@ -193,30 +268,33 @@ local function test_large_texts_that_repeat_little_are_read()
   end
   assert(count + #assert(p:finish()) == 450002)
   assert(#assert(Xml.events("<r>" .. ("a<b/>"):rep(50000) .. "</r>")) == 150002)
-  -- 100 elements of 50 attributes each, more than any document type in use has for one element.
-  local declared: mut {string} = {}
-  for i = 1, 100 do
-    declared[#declared + 1] = "<!ATTLIST e" .. tostring(i)
-    for k = 1, 50 do
-      declared[#declared + 1] = " a" .. tostring(k) .. " CDATA #IMPLIED"
-    end
-    declared[#declared + 1] = ">"
-  end
-  local typed = "<!DOCTYPE r [" .. table.concat(declared) .. "]><r>" .. ("<e1/><e2/>"):rep(50000) .. "</r>"
-  assert(#assert(Xml.events(typed)) == 200002)
 end
 
---- UTF-16 is read into UTF-8: a surrogate pair that straddles expat's
---- 1024-byte conversion buffer comes out as one character, and a high
---- surrogate with no low one after it is refused, not passed on.
+--- UTF-16 is read into UTF-8: a surrogate pair comes out as one character,
+--- also where a chunk ends inside it, and a high surrogate with no low one
+--- after it is refused, not passed on.
 local function test_utf16_surrogates_are_read_whole_or_refused()
   local function le(s: string): string
     return (s:gsub(".", function(c: string): string return c .. "\0" end))
   end
   local bom = "\xff\xfe"
   local body = string.rep("b", 1023)
-  local got = read(bom .. le("<a>" .. body) .. "\x3d\xd8\x00\xde" .. le("</a>"))
-  assert(got == 'start a|text "' .. body .. '\u{1F600}"|end a', got)
+  local text = bom .. le("<a>" .. body) .. "\x3d\xd8\x00\xde" .. le("</a>")
+  local want = 'start a|text "' .. body .. '\u{1F600}"|end a'
+  assert(read(text) == want)
+  for size = 1, 5 do
+    local p <close> = assert(Xml.parser())
+    local all: mut {Xml.Event} = {}
+    for at = 1, #text, size do
+      for _, e in ipairs((assert(p:feed(text:sub(at, at + size - 1))))) do
+        all[#all + 1] = e
+      end
+    end
+    for _, e in ipairs((assert(p:finish()))) do
+      all[#all + 1] = e
+    end
+    assert(show(all) == want, tostring(size) .. ": " .. show(all))
+  end
   local why = refused(bom .. le("<a>x") .. "\x3d\xd8" .. le("</a>"))
   assert(why:match("invalid token") ~= nil, why)
 end
@@ -230,12 +308,6 @@ local function test_names_follow_the_fifth_edition()
     local why = refused("<" .. name .. "/>")
     assert(why:match("invalid token") ~= nil, why)
   end
-end
-
---- An external entity is never fetched: a reference to one is skipped.
-local function test_external_entities_are_not_read()
-  local got = read('<!DOCTYPE a [<!ENTITY e SYSTEM "file:///etc/passwd">]><a>[&e;]</a>')
-  assert(got == 'start a|text "[]"|end a', got)
 end
 
 local function test_a_finished_parser_raises()
@@ -256,8 +328,8 @@ local function test_a_finished_parser_raises()
   assert(not fed and tostring(after_close):match("the parser is finished") ~= nil, tostring(after_close))
 end
 
---- A name and a value far past the blocks expat starts its string pools
---- with are read whole: the pools grow in place.
+--- A name and a value far longer than a parser first has room for are read
+--- whole.
 local function test_long_names_and_values_read_whole()
   local name = "n" .. string.rep("x", 70000)
   local value = string.rep("v", 100000)

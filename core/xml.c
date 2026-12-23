@@ -1,13 +1,14 @@
+/* XML text as events, and what a writer of XML asks of a string. The loops over the bytes of a document are
+ * core/xml.wuffs', whose compiler proves that they read and write inside what they are given. This file keeps the bytes
+ * that a chunk leaves unread, the open elements and the namespaces in scope, and makes the events. */
+
 #include "xml.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include <strings.h>
 
-/* Before expat.h, which reads XML_GE: the core sees expat through the
- * configuration it was built with. */
-#include "expat_config.h"
-#include "expat.h"
 #include "bytes.h"
 #include "escape.h"
 #include "fail.h"
@@ -15,6 +16,7 @@
 #include "memory.h"
 #include "meta.h"
 #include "simd_text.h"
+#include "xml_wuffs.h"
 
 #define PARSER_TYPE "cosmic.xml.parser"
 
@@ -22,487 +24,821 @@
  * no limit, in bytes. */
 #define DEFAULT_MAX_TEXT ((lua_Integer)64 << 20)
 
-/* What the names and attributes of all events may come to, in bytes: any
- * amount up to ALLOWED, and past it AMPLIFICATION for each byte of text
- * read so far. A namespace name declared once is in the name of every
- * element under it, and a DTD's default attributes are in every element of
- * their type, so without a limit events grow with the square of the text.
- * Both numbers are those expat holds an entity's expansion to; its own
- * count sees neither copy. */
+/* What the namespace names in the names of all events may come to, in
+ * bytes: any amount up to ALLOWED, and past it AMPLIFICATION for each byte
+ * of text read so far. A namespace name declared once is in the name of
+ * every element under it, so without a limit events grow with the square
+ * of the text. */
 #define ALLOWED ((uint64_t)8 << 20)
 #define AMPLIFICATION 100
 
-/* How many events may come, past which there may be no more of them than
- * bytes read. Markup written out never makes that many (`<b/>` is two
- * events), but an entity's is read again at each reference, and an event
- * takes some two hundred bytes however short its markup. */
-#define ALLOWED_EVENTS ((uint64_t)1 << 16)
+/* How much of a chunk is read at a time, so that the parser's copy of it
+ * is no larger, whatever the chunk's size. */
+#define PIECE ((size_t)64 << 10)
 
-/* How many declared attributes expat may walk: any number up to
- * ALLOWED_STEPS, and past it AMPLIFICATION for each byte of text read. It
- * walks all that a DTD declares for an element at each start tag of it, also
- * those with no default value, which put nothing in an event. A step takes a
- * few nanoseconds. */
-#define ALLOWED_STEPS ((uint64_t)64 << 20)
+/* The namespace the prefix `xml` is bound to, and the one `xmlns` is. */
+#define XML_NAMESPACE "http://www.w3.org/XML/1998/namespace"
+#define XMLNS_NAMESPACE "http://www.w3.org/2000/xmlns/"
 
-/* How many counts of declared attributes a parser keeps, a power of two. */
-#define DECLARED_COUNTS 512
+/* The document's encoding is not known yet, or is UTF-8; the others are
+ * core/xml.wuffs' own. */
+#define UNKNOWN 0
+#define UTF8 0x100
 
-/* What an attribute counts for beside its name and value: near what its
- * place in the event's table takes. */
-#define ATTRIBUTE_BYTES 32
-
-/* The stack slot of the table a call to `feed` or `finish` fills: the
- * parser is 1 and the chunk 2. */
-#define EVENTS 3
-
-/* What an event is, in the order `kind_names` names them. */
-enum kind { START, END, TEXT, COMMENT, INSTRUCTION };
-
-static const char *const kind_names[] = {
-  "start", "end", "text", "comment", "instruction",
-};
-
-/* One event as expat hands it over: pointers into expat's own memory,
- * good only until the handler that made it returns. */
-struct event {
-  enum kind kind;
-  const XML_Char *name;
-  const XML_Char **attributes;
-  const char *text;
-  size_t len;
-};
-
-/* A parser and what one call to it has collected. `parser` is NULL once
- * the parser is finished: by `finish`, a failure, a raise inside a
- * call, `__close` or `__gc`. `L` is set while a call is under way: a
- * finalizer must not re-enter the parser, nor free it under expat. The VM
- * runs finalizers only at a call Lua code makes (patch/lua/19-finalizers-
- * at-calls-gc.txt and 31-finalizers-at-c-calls-run-call.txt), never at a
- * C function's `lua_pcall`, so an append runs none; the guard holds should
- * that change.
- *
- * No Lua code runs while expat holds the C stack, and nothing raises
- * across it: each event is appended under `lua_pcall`, and a raise there
- * stops expat and is raised again once `XML_Parse` has returned. */
-struct parser {
-  XML_Parser parser;
-  lua_State *L;
-  /* How many events the call's table holds. */
-  lua_Integer count;
-  /* Names are reported without their namespace. */
-  bool local_names;
-  /* What `lua_pcall` returned for the last append; past LUA_OK, the
-   * error it left is on the stack's top. */
-  int status;
-  /* Character data not yet appended: expat hands it over in pieces,
-   * which become one `text` event when anything else comes, or the
-   * input ends, so where a chunk ends never splits one. */
-  char *text;
+/* Bytes, or an array of one of the structures below, that grow on the C heap. */
+struct store {
+  void *data;
   size_t len, cap;
-  /* The longest `text` may grow; past it the parse stops, refused,
-   * naming where the run began: `line` and `column`, from 0. */
+};
+
+/* An open element: where its name stands in `names`, and how many
+ * namespaces were bound outside it. */
+struct element {
+  size_t name, len, bound;
+};
+
+/* An attribute of the tag being read: its name in `text`, and its value
+ * there too or, where a reference or a line end in it was read, in
+ * `values`. */
+struct attribute {
+  size_t name, name_len;
+  size_t value, value_len;
+  bool written;
+};
+
+/* A prefix bound to a namespace: both in `names`, and the binding the
+ * prefix had before, from 1, or 0. */
+struct binding {
+  size_t prefix, prefix_len;
+  size_t uri, uri_len;
+  size_t before;
+};
+
+/* A parser. Its user value is a table of the bindings in scope: the place
+ * of each in `bindings`, from 1, by its prefix, "" for the default one.
+ *
+ * A call reads under `lua_pcall`, so that whatever stops it finishes the
+ * parser. `busy` is set meanwhile: a finalizer must not re-enter the
+ * parser, nor free it under the call. The VM runs finalizers only at a call
+ * Lua code makes (patch/lua/19-finalizers-at-calls-gc.txt and
+ * 31-finalizers-at-c-calls-run-call.txt), so none runs inside one; the guard
+ * holds should that change. */
+struct parser {
+  wuffs_xml__scanner scanner;
+  /* Names are reported with their namespace, or, where `local_names` is
+   * set, are read as such and reported without it. */
+  bool namespaces, local_names, eager;
+  bool busy, finished, closing;
+  /* The message a failed call left is the document's, or memory's, and
+   * not one to raise. */
+  bool refused;
+  /* The encoding, and in one that is converted, the bytes not converted
+   * yet. */
+  uint32_t encoding;
+  struct store raw;
+  /* The document from the first byte not passed yet, in UTF-8. The
+   * first `checked` bytes are characters XML can hold; what follows them
+   * is the beginning of one, or, where `bad` is set, is none. The first
+   * `located` bytes are in the scanner's line and column. */
+  struct store text;
+  size_t checked, located;
+  bool bad;
+  /* How much of the document came before `text`. */
+  uint64_t passed;
+  /* How much of `text` was read before without finding the end of the token
+   * it begins with. */
+  size_t stalled;
+  /* The root element began, and a document type came. */
+  bool rooted, typed;
+  /* Character data that is not an event yet, since more of its run may
+   * follow, the longest it may grow, and where it began. */
+  struct store run;
   size_t max_text;
   uint64_t line, column;
-  bool too_long;
-  /* What the names and attributes so far come to, in bytes, how many
-   * events came in all, how many declared attributes expat walked, and
-   * whether any passed its limit: see ALLOWED, ALLOWED_EVENTS and
-   * ALLOWED_STEPS. */
-  uint64_t named, events, steps;
-  /* How many attributes the DTD declares, by a hash of their element's
-   * local name: elements that share a count are each taken for both. */
-  uint32_t declared[DECLARED_COUNTS];
-  bool too_much;
-  bool out_of_memory;
-  /* `__close` came while a call was under way: the call releases the
-   * parser as it returns. */
-  bool closing;
+  /* Open elements, the namespaces bound in them, and the names of both. */
+  struct store elements, bindings, names;
+  /* The tag being read: where it begins, its name and its attributes. */
+  size_t tag, tag_name, tag_name_len;
+  struct store attributes, values;
+  /* What a name with its namespace is put together in. */
+  struct store name;
+  /* What the namespaces in names came to so far. */
+  uint64_t repeated;
+  /* How many events the call's table holds. */
+  lua_Integer count;
 };
 
-static void *xml_malloc (size_t size) { return cosmic_malloc(size); }
+/* The stack of the call that reads, [`read_chunk`]: the parser, the chunk
+ * (nil at the end of the text), the table it fills and the bindings. */
+#define CHUNK 2
+#define EVENTS 3
+#define SCOPE 4
 
-static void *xml_realloc (void *block, size_t size) {
-  return cosmic_realloc(block, size);
+static void discard (struct store *s) {
+  cosmic_free(s->data);
+  *s = (struct store){NULL, 0, 0};
 }
-
-static void xml_free (void *block) { cosmic_free(block); }
-
-static const XML_Memory_Handling_Suite memory = {xml_malloc, xml_realloc,
-  xml_free};
 
 static void release (struct parser *p) {
-  if (p->parser != NULL) {
-    XML_ParserFree(p->parser);
-    p->parser = NULL;
-  }
-  cosmic_free(p->text);
-  p->text = NULL;
-  p->len = 0;
-  p->cap = 0;
+  p->finished = true;
+  discard(&p->raw);
+  discard(&p->text);
+  discard(&p->run);
+  discard(&p->elements);
+  discard(&p->bindings);
+  discard(&p->names);
+  discard(&p->attributes);
+  discard(&p->values);
+  discard(&p->name);
 }
 
-/* A name as Lua sees it. A parser asked for namespaces is given names
- * as expat writes them, `uri}local`, and reports them in Clark's
- * notation, `{uri}local`, or, asked for local names, as `local` alone;
- * an unqualified name has no `}`. */
-static void push_name (lua_State *L, const XML_Char *name, bool local) {
-  const XML_Char *brace = strrchr(name, '}');
-  if (brace == NULL) {
-    lua_pushstring(L, name);
-  } else if (local) {
-    lua_pushstring(L, brace + 1);
-  } else {
-    lua_pushfstring(L, "{%s", name);
+/* The byte at `offset` of `s`, which may be NULL where `s` holds none. */
+static char *at (const struct store *s, size_t offset) {
+  return s->data == NULL ? NULL : (char *)s->data + offset;
+}
+
+/* Room for `more` bytes past the end of `s`; ends the call where there is
+ * no memory for them. */
+static char *room (lua_State *L, struct parser *p, struct store *s, size_t more) {
+  if (more > s->cap - s->len) {
+    size_t cap = s->cap < 256 ? 256 : s->cap;
+    while (cap - s->len < more && cap <= SIZE_MAX / 2) cap *= 2;
+    void *grown = cap - s->len < more ? NULL : cosmic_realloc(s->data, cap);
+    if (grown == NULL) {
+      p->refused = true;
+      lua_pushliteral(L, "xml: out of memory");
+      lua_error(L);
+    }
+    s->data = grown;
+    s->cap = cap;
+  }
+  return at(s, s->len);
+}
+
+/* Adds the `n` bytes at `from`, which are not in `s`, to it. Returns where they begin. */
+static size_t add (lua_State *L, struct parser *p, struct store *s, const void *from, size_t n) {
+  size_t at = s->len;
+  char *to = room(L, p, s, n);
+  if (n > 0) memcpy(to, from, n);
+  s->len += n;
+  return at;
+}
+
+static struct element *element_at (const struct parser *p, size_t i) {
+  return (struct element *)p->elements.data + i;
+}
+
+static struct attribute *attribute_at (const struct parser *p, size_t i) {
+  return (struct attribute *)p->attributes.data + i;
+}
+
+static struct binding *binding_at (const struct parser *p, size_t i) {
+  return (struct binding *)p->bindings.data + i;
+}
+
+static size_t depth (const struct parser *p) { return p->elements.len / sizeof(struct element); }
+
+static size_t bound (const struct parser *p) { return p->bindings.len / sizeof(struct binding); }
+
+static size_t attribute_count (const struct parser *p) { return p->attributes.len / sizeof(struct attribute); }
+
+static wuffs_base__slice_u8 slice (const char *s, size_t len) {
+  return wuffs_base__make_slice_u8((uint8_t *)s, len);
+}
+
+/* Counts the lines and columns of `text` up to `offset`. */
+static void locate (struct parser *p, size_t offset) {
+  if (offset > p->located) {
+    wuffs_xml__scanner__pass(&p->scanner, slice(at(&p->text, p->located), offset - p->located));
+    p->located = offset;
   }
 }
 
-/* Appends the event at 2 to the table at 1, as the event `count` at 3,
- * its names without their namespace when 4 is true; run under
- * `lua_pcall`, so a raise stops at `deliver`. */
-static int append_event (lua_State *L) {
-  const struct event *ev = lua_touserdata(L, 2);
-  lua_Integer index = lua_tointeger(L, 3);
-  bool local_names = lua_toboolean(L, 4);
+/* Ends the call: the document is refused at `line` and `column`, from 0. */
+static _Noreturn void refuse_there (lua_State *L, struct parser *p, uint64_t line, uint64_t column) {
+  p->refused = true;
+  lua_pushfstring(L, "xml: line %I, column %I: %s", (lua_Integer)line + 1, (lua_Integer)column + 1,
+                  lua_tostring(L, -1));
+  lua_error(L);
+  __builtin_unreachable();
+}
+
+/* Ends the call: the document is refused at `offset` of `text`. */
+static _Noreturn void refuse (lua_State *L, struct parser *p, size_t offset, const char *why) {
+  locate(p, offset);
+  lua_pushstring(L, why);
+  refuse_there(L, p, wuffs_xml__scanner__line(&p->scanner), wuffs_xml__scanner__column(&p->scanner));
+}
+
+#define INVALID "not well-formed (invalid token)"
+
+/* Ends the call: core/xml.wuffs refused the document at `offset` with `status`. */
+static _Noreturn void refuse_as (lua_State *L, struct parser *p, size_t offset, wuffs_base__status status) {
+  /* The message is `xml: ` and the status' own words. */
+  refuse(L, p, offset, wuffs_base__status__message(&status) + sizeof "xml: " - 1);
+}
+
+/* Writes the `len` bytes at `from`, a token's text at `offset` of the
+ * document, to the end of `to` as what they stand for. */
+static size_t unescape (lua_State *L, struct parser *p, struct store *to, size_t offset, size_t len, bool value,
+                        bool references) {
+  char *into = room(L, p, to, len + 4);
+  wuffs_base__status status = wuffs_xml__scanner__unescape(&p->scanner, slice(into, len + 4),
+                                                           slice(at(&p->text, offset), len), value, references);
+  if (!wuffs_base__status__is_ok(&status)) {
+    refuse_as(L, p, offset + (size_t)wuffs_xml__scanner__read(&p->scanner), status);
+  }
+  size_t written = (size_t)wuffs_xml__scanner__written(&p->scanner);
+  to->len += written;
+  return written;
+}
+
+/* Pushes a new event of `kind`. */
+static void push_event (lua_State *L, const char *kind) {
   lua_createtable(L, 0, 3);
-  lua_pushstring(L, kind_names[ev->kind]);
+  lua_pushstring(L, kind);
   lua_setfield(L, -2, "kind");
-  if (ev->name != NULL) {
-    push_name(L, ev->name, local_names);
+}
+
+/* Appends the event on top to the call's table. */
+static void add_event (lua_State *L, struct parser *p) { lua_rawseti(L, EVENTS, ++p->count); }
+
+static void add_text (lua_State *L, struct parser *p, const char *kind, const char *text, size_t len) {
+  push_event(L, kind);
+  lua_pushlstring(L, text, len);
+  lua_setfield(L, -2, "text");
+  add_event(L, p);
+}
+
+/* Appends the character data held back, if any, as one event. */
+static void flush_run (lua_State *L, struct parser *p) {
+  if (p->run.len == 0) return;
+  add_text(L, p, "text", p->run.data, p->run.len);
+  p->run.len = 0;
+}
+
+/* Reads the character data at `from`, `len` bytes of the token next found. */
+static void on_text (lua_State *L, struct parser *p, size_t from, size_t len, bool cdata) {
+  if (len == 0) return;
+  if (p->run.len == 0) {
+    locate(p, from);
+    p->line = wuffs_xml__scanner__line(&p->scanner);
+    p->column = wuffs_xml__scanner__column(&p->scanner);
+  }
+  if (wuffs_xml__scanner__plain(&p->scanner)) {
+    add(L, p, &p->run, at(&p->text, from), len);
+  } else {
+    unescape(L, p, &p->run, from, len, false, !cdata);
+  }
+  if (p->run.len > p->max_text) {
+    lua_pushfstring(L, "a run of text is longer than %I bytes", (lua_Integer)p->max_text);
+    refuse_there(L, p, p->line, p->column);
+  }
+}
+
+/* The binding of the prefix of `len` bytes at `prefix`, from 1; 0 where it has none. */
+static size_t binding_of (lua_State *L, const char *prefix, size_t len) {
+  lua_pushlstring(L, prefix, len);
+  lua_rawget(L, SCOPE);
+  size_t found = (size_t)lua_tointeger(L, -1);
+  lua_pop(L, 1);
+  return found;
+}
+
+/* Binds a prefix to a namespace in the element being opened, whose
+ * bindings are those past the first `outside`. False where it bound the
+ * prefix already. */
+static bool bind (lua_State *L, struct parser *p, const char *prefix, size_t prefix_len, const char *uri,
+                  size_t uri_len, size_t outside) {
+  struct binding made = {0, prefix_len, 0, uri_len, binding_of(L, prefix, prefix_len)};
+  if (made.before > outside) return false;
+  made.prefix = add(L, p, &p->names, prefix, prefix_len);
+  made.uri = add(L, p, &p->names, uri, uri_len);
+  add(L, p, &p->bindings, &made, sizeof made);
+  lua_pushlstring(L, prefix, prefix_len);
+  lua_pushinteger(L, (lua_Integer)bound(p));
+  lua_rawset(L, SCOPE);
+  return true;
+}
+
+/* Takes back the bindings past the first `outside`. */
+static void unbind (lua_State *L, struct parser *p, size_t outside) {
+  while (bound(p) > outside) {
+    const struct binding *last = binding_at(p, bound(p) - 1);
+    lua_pushlstring(L, at(&p->names, last->prefix), last->prefix_len);
+    if (last->before == 0) lua_pushnil(L);
+    else lua_pushinteger(L, (lua_Integer)last->before);
+    lua_rawset(L, SCOPE);
+    p->bindings.len -= sizeof *last;
+  }
+}
+
+/* Pushes the name of `len` bytes at `name` as an event holds it: as it is
+ * written; in Clark's notation, `{uri}local`, where the parser was asked for
+ * namespaces; or `local` alone. `clark` asks for the second of these in a
+ * parser of local names. An attribute with no prefix is in no namespace.
+ * `offset` is where the name stands in the document. */
+static void push_name (lua_State *L, struct parser *p, const char *name, size_t len, size_t offset, bool attribute,
+                       bool clark) {
+  if (!p->namespaces) {
+    lua_pushlstring(L, name, len);
+    return;
+  }
+  size_t prefix = 0, rest = 0;
+  if (cosmic_find_byte(name, ':', len) != NULL) {
+    wuffs_base__status status = wuffs_xml__scanner__qualify(&p->scanner, slice(name, len));
+    if (!wuffs_base__status__is_ok(&status)) refuse_as(L, p, offset, status);
+    prefix = (size_t)wuffs_xml__scanner__written(&p->scanner);
+    rest = prefix + 1;
+  }
+  size_t found = attribute && prefix == 0 ? 0 : binding_of(L, name, prefix);
+  if (found == 0 && prefix > 0) refuse(L, p, p->tag, "unbound prefix");
+  if (found == 0 || (p->local_names && !clark) || binding_at(p, found - 1)->uri_len == 0) {
+    lua_pushlstring(L, name + rest, len - rest);
+    return;
+  }
+  const struct binding *in = binding_at(p, found - 1);
+  p->repeated += in->uri_len;
+  if (p->repeated > ALLOWED && p->repeated / AMPLIFICATION > p->passed + p->tag) {
+    refuse(L, p, p->tag, "what namespace names repeat comes to too much for the text read");
+  }
+  p->name.len = 0;
+  room(L, p, &p->name, in->uri_len + len - rest + 2);
+  add(L, p, &p->name, "{", 1);
+  add(L, p, &p->name, at(&p->names, in->uri), in->uri_len);
+  add(L, p, &p->name, "}", 1);
+  add(L, p, &p->name, name + rest, len - rest);
+  lua_pushlstring(L, p->name.data, p->name.len);
+}
+
+static const char *value_of (const struct parser *p, const struct attribute *a) {
+  return at(a->written ? &p->values : &p->text, a->value);
+}
+
+/* Whether the attribute declares a namespace, `xmlns` or `xmlns:prefix`. */
+static bool declares (const struct parser *p, const struct attribute *a) {
+  const char *name = at(&p->text, a->name);
+  return a->name_len >= 5 && memcmp(name, "xmlns", 5) == 0 && (a->name_len == 5 || name[5] == ':');
+}
+
+static bool equals (const char *s, size_t len, const char *word) {
+  return len == strlen(word) && memcmp(s, word, len) == 0;
+}
+
+/* Binds what the attribute `a` declares. */
+static void declare (lua_State *L, struct parser *p, const struct attribute *a, size_t outside) {
+  const char *name = at(&p->text, a->name), *uri = value_of(p, a);
+  size_t prefix = 0;
+  if (a->name_len > 5) {
+    wuffs_base__status status = wuffs_xml__scanner__qualify(&p->scanner, slice(name, a->name_len));
+    if (!wuffs_base__status__is_ok(&status)) refuse_as(L, p, a->name, status);
+    prefix = 6;
+  }
+  const char *bare = name + (prefix > 0 ? prefix : a->name_len);
+  size_t bare_len = prefix > 0 ? a->name_len - prefix : 0;
+  bool is_xml = equals(bare, bare_len, "xml");
+  if (equals(bare, bare_len, "xmlns") || is_xml != equals(uri, a->value_len, XML_NAMESPACE) ||
+      equals(uri, a->value_len, XMLNS_NAMESPACE)) {
+    refuse(L, p, a->name, "a prefix or namespace that is reserved");
+  }
+  if (a->value_len == 0 && prefix > 0) refuse(L, p, a->name, "a prefix bound to no namespace");
+  /* Clark's notation could not be read back. */
+  if (cosmic_find_byte(uri, '}', a->value_len) != NULL) refuse(L, p, a->name, "a namespace name holds `}`");
+  if (!bind(L, p, bare, bare_len, uri, a->value_len, outside)) refuse(L, p, a->name, "duplicate attribute");
+}
+
+/* Refuses a tag two of whose attributes are one, in a parser of local names, where the names an event holds do not
+ * tell: `a:x` and `b:x` are both `x`. */
+static void refuse_repeated (lua_State *L, struct parser *p) {
+  lua_newtable(L);
+  for (size_t i = 0; i < attribute_count(p); i++) {
+    const struct attribute a = *attribute_at(p, i);
+    if (declares(p, &a)) continue;
+    push_name(L, p, at(&p->text, a.name), a.name_len, a.name, true, true);
+    lua_pushvalue(L, -1);
+    if (lua_rawget(L, -3) != LUA_TNIL) refuse(L, p, a.name, "duplicate attribute");
+    lua_pop(L, 1);
+    lua_pushboolean(L, 1);
+    lua_rawset(L, -3);
+  }
+  lua_pop(L, 1);
+}
+
+/* Pushes the table of the tag's attributes. */
+static void push_attributes (lua_State *L, struct parser *p) {
+  bool repeated = false;
+  lua_newtable(L);
+  for (size_t i = 0; i < attribute_count(p); i++) {
+    const struct attribute a = *attribute_at(p, i);
+    if (p->namespaces && declares(p, &a)) continue;
+    push_name(L, p, at(&p->text, a.name), a.name_len, a.name, true, false);
+    lua_pushvalue(L, -1);
+    if (lua_rawget(L, -3) != LUA_TNIL) {
+      if (!p->local_names) refuse(L, p, a.name, "duplicate attribute");
+      repeated = true;
+    }
+    lua_pop(L, 1);
+    lua_pushlstring(L, value_of(p, &a), a.value_len);
+    lua_rawset(L, -3);
+  }
+  if (repeated) refuse_repeated(L, p);
+}
+
+static void on_end (lua_State *L, struct parser *p, size_t name, size_t len) {
+  flush_run(L, p);
+  const struct element *open = depth(p) > 0 ? element_at(p, depth(p) - 1) : NULL;
+  if (open == NULL) refuse(L, p, name, p->rooted ? "junk after document element" : INVALID);
+  if (open->len != len || memcmp(at(&p->names, open->name), at(&p->text, name), len) != 0) {
+    refuse(L, p, name, "mismatched tag");
+  }
+  push_event(L, "end");
+  push_name(L, p, at(&p->text, name), len, name, false, false);
+  lua_setfield(L, -2, "name");
+  add_event(L, p);
+  unbind(L, p, open->bound);
+  p->names.len = open->name;
+  p->elements.len -= sizeof *open;
+}
+
+/* The tag being read is whole. */
+static void on_start (lua_State *L, struct parser *p, bool closed) {
+  flush_run(L, p);
+  if (depth(p) == 0 && p->rooted) refuse(L, p, p->tag, "junk after document element");
+  p->rooted = true;
+  struct element made = {0, p->tag_name_len, bound(p)};
+  made.name = add(L, p, &p->names, at(&p->text, p->tag_name), p->tag_name_len);
+  add(L, p, &p->elements, &made, sizeof made);
+  for (size_t i = 0; p->namespaces && i < attribute_count(p); i++) {
+    const struct attribute a = *attribute_at(p, i);
+    if (declares(p, &a)) declare(L, p, &a, made.bound);
+  }
+  push_event(L, "start");
+  push_name(L, p, at(&p->text, p->tag_name), p->tag_name_len, p->tag_name, false, false);
+  lua_setfield(L, -2, "name");
+  push_attributes(L, p);
+  lua_setfield(L, -2, "attributes");
+  add_event(L, p);
+  if (closed) on_end(L, p, p->tag_name, p->tag_name_len);
+}
+
+static void on_attribute (lua_State *L, struct parser *p, size_t from, size_t len) {
+  struct attribute made = {0, 0, from, len, false};
+  made.name = (size_t)wuffs_xml__scanner__name_start(&p->scanner);
+  made.name_len = (size_t)wuffs_xml__scanner__name_end(&p->scanner) - made.name;
+  if (!wuffs_xml__scanner__plain(&p->scanner)) {
+    made.written = true;
+    made.value = p->values.len;
+    made.value_len = unescape(L, p, &p->values, from, len, true, true);
+  }
+  add(L, p, &p->attributes, &made, sizeof made);
+}
+
+/* A comment, or an instruction whose target is given, `target_len` bytes at
+ * `target`. */
+static void on_note (lua_State *L, struct parser *p, size_t from, size_t len, size_t target, size_t target_len) {
+  flush_run(L, p);
+  const char *text = at(&p->text, from);
+  if (!wuffs_xml__scanner__plain(&p->scanner)) {
+    p->values.len = 0;
+    len = unescape(L, p, &p->values, from, len, false, false);
+    text = p->values.data;
+  }
+  push_event(L, target_len > 0 ? "instruction" : "comment");
+  if (target_len > 0) {
+    lua_pushlstring(L, at(&p->text, target), target_len);
     lua_setfield(L, -2, "name");
   }
-  if (ev->attributes != NULL) {
-    lua_newtable(L);
-    for (const XML_Char **a = ev->attributes; a[0] != NULL; a += 2) {
-      push_name(L, a[0], local_names);
-      lua_pushstring(L, a[1]);
-      lua_rawset(L, -3);
-    }
-    lua_setfield(L, -2, "attributes");
-  }
-  if (ev->text != NULL) {
-    lua_pushlstring(L, ev->text, ev->len);
-    lua_setfield(L, -2, "text");
-  }
-  lua_rawseti(L, 1, index);
-  return 0;
+  lua_pushlstring(L, text, len);
+  lua_setfield(L, -2, "text");
+  add_event(L, p);
 }
 
-/* Whether a failure of this parser's own has stopped expat, which can
- * still call a handler after that. */
-static bool stopped (const struct parser *p) {
-  return p->status != LUA_OK || p->out_of_memory || p->too_long ||
-         p->too_much;
+/* Whether `s`, which is UTF-8, holds U+FFFE or U+FFFF, which XML cannot
+ * carry. They are EF BF BE and EF BF BF, and two bytes follow each EF. */
+static bool holds_noncharacter (const char *s, size_t len) {
+  const char *end = s + len;
+  const char *found = cosmic_find_byte(s, 0xef, len);
+  while (found != NULL) {
+    if ((unsigned char)found[1] == 0xbf && (unsigned char)found[2] >= 0xbe) return true;
+    found = cosmic_find_byte(found + 3, 0xef, (size_t)(end - (found + 3)));
+  }
+  return false;
 }
 
-/* Counts `bytes` of names and attributes, before anything copies them,
- * and stops expat once what the text repeats comes to more than the text
- * read allows. */
-static void count_repeats (struct parser *p, uint64_t bytes) {
-  p->named += bytes;
-  if (p->named <= ALLOWED && p->events <= ALLOWED_EVENTS &&
-      p->steps <= ALLOWED_STEPS) {
+/* Finds how much more of `text` is characters, from `checked` on. */
+static void check_text (struct parser *p) {
+  const char *s = at(&p->text, p->checked);
+  size_t n = p->text.len - p->checked;
+  if (n == 0) return;
+  /* A chunk may end inside a character: all but that is checked at once. */
+  size_t whole = n;
+  while (whole > 0 && n - whole < 3 && ((unsigned char)s[whole - 1] & 0xc0) == 0x80) whole--;
+  if (whole > 0 && (unsigned char)s[whole - 1] >= 0xc0) whole--;
+  if (!cosmic_utf8_valid((const unsigned char *)s, whole) || holds_noncharacter(s, whole)) whole = 0;
+  wuffs_xml__scanner__check(&p->scanner, slice(s + whole, n - whole));
+  p->checked += whole + (size_t)wuffs_xml__scanner__written(&p->scanner);
+  p->bad = p->checked < p->text.len && !wuffs_xml__scanner__cut(&p->scanner);
+}
+
+/* Adds the bytes of `raw` to `text`, in UTF-8. */
+static void convert (lua_State *L, struct parser *p) {
+  size_t n = p->raw.len;
+  size_t space = n * 2 + 4;
+  char *into = room(L, p, &p->text, space);
+  wuffs_base__status status = wuffs_xml__scanner__convert(&p->scanner, slice(into, space),
+                                                          slice(p->raw.data, n), p->encoding);
+  size_t used = (size_t)wuffs_xml__scanner__read(&p->scanner);
+  p->text.len += (size_t)wuffs_xml__scanner__written(&p->scanner);
+  if (n > used) memmove(p->raw.data, at(&p->raw, used), n - used);
+  p->raw.len = n - used;
+  check_text(p);
+  if (!wuffs_base__status__is_ok(&status)) p->bad = true;
+}
+
+/* Tells UTF-16 from the encodings that hold ASCII by the first bytes, as
+ * XML 1.0 appendix F does, and drops a byte order mark. False where more
+ * bytes must come first. */
+static bool find_encoding (struct parser *p, bool final) {
+  static const struct {
+    const char *bytes;
+    unsigned char len, mark;
+    uint32_t encoding;
+  } starts[] = {
+    {"\xef\xbb\xbf", 3, 3, UTF8},
+    {"\xff\xfe", 2, 2, WUFFS_XML__UTF16_LE},
+    {"\xfe\xff", 2, 2, WUFFS_XML__UTF16_BE},
+    {"<\0", 2, 0, WUFFS_XML__UTF16_LE},
+    {"\0<", 2, 0, WUFFS_XML__UTF16_BE},
+  };
+  for (size_t i = 0; i < sizeof starts / sizeof *starts; i++) {
+    size_t len = starts[i].len;
+    size_t come = p->raw.len < len ? p->raw.len : len;
+    if (come > 0 && memcmp(p->raw.data, starts[i].bytes, come) != 0) continue;
+    if (come < len && !final) return false;
+    if (come < len) continue;
+    p->encoding = starts[i].encoding;
+    p->raw.len -= starts[i].mark;
+    memmove(p->raw.data, at(&p->raw, starts[i].mark), p->raw.len);
+    return true;
+  }
+  p->encoding = UTF8;
+  return true;
+}
+
+/* Adds the bytes of a chunk to `text`. */
+static void take (lua_State *L, struct parser *p, const char *s, size_t len, bool final) {
+  if (p->encoding == UTF8) {
+    add(L, p, &p->text, s, len);
+    check_text(p);
     return;
   }
-  /* The text up to the end of the markup this event is of: a long tag's
-   * own bytes count. */
-  uint64_t read = (uint64_t)XML_GetCurrentByteIndex64(p->parser) +
-                  XML_GetCurrentByteCount64(p->parser);
-  if ((p->named > ALLOWED && p->named / AMPLIFICATION > read) ||
-      (p->events > ALLOWED_EVENTS && p->events > read) ||
-      (p->steps > ALLOWED_STEPS && p->steps / AMPLIFICATION > read)) {
-    p->too_much = true;
-    XML_StopParser(p->parser, XML_FALSE);
+  add(L, p, &p->raw, s, len);
+  if (p->encoding == UNKNOWN && !find_encoding(p, final)) return;
+  if (p->encoding != UTF8) {
+    convert(L, p);
+    return;
   }
+  add(L, p, &p->text, p->raw.data, p->raw.len);
+  p->raw.len = 0;
+  check_text(p);
 }
 
-/* What the name and attributes of `ev` count for. */
-static uint64_t named_bytes (const struct event *ev) {
-  uint64_t bytes = ev->name != NULL ? strlen(ev->name) : 0;
-  if (ev->attributes != NULL) {
-    for (const XML_Char **a = ev->attributes; a[0] != NULL; a += 2) {
-      bytes += strlen(a[0]) + strlen(a[1]) + ATTRIBUTE_BYTES;
+/* The XML declaration is whole, its attributes read: `version`, then
+ * `encoding`, then `standalone`, the last two where they are there. The
+ * text from `end` on is in the encoding it names. */
+static void on_declared (lua_State *L, struct parser *p, size_t end) {
+  static const char *const names[] = {"version", "encoding", "standalone"};
+  size_t next = 0;
+  for (size_t i = 0; i < attribute_count(p); i++) {
+    const struct attribute *a = attribute_at(p, i);
+    const char *value = value_of(p, a);
+    size_t len = a->value_len;
+    while (next < 3 && !equals(at(&p->text, a->name), a->name_len, names[next])) {
+      if (next == 0) next = 3;
+      else next++;
+    }
+    bool good = next < 3;
+    if (next == 0) {
+      good = len > 2 && memcmp(value, "1.", 2) == 0;
+      for (size_t k = 2; good && k < len; k++) good = value[k] >= '0' && value[k] <= '9';
+    } else if (next == 2) {
+      good = equals(value, len, "yes") || equals(value, len, "no");
+    }
+    if (!good) refuse(L, p, a->name, "XML declaration not well-formed");
+    if (next == 1) {
+      bool wide = p->encoding == WUFFS_XML__UTF16_LE || p->encoding == WUFFS_XML__UTF16_BE;
+      uint32_t named = UNKNOWN;
+      if (len == 5 && strncasecmp(value, "utf-8", len) == 0) named = UTF8;
+      else if (len == 6 && strncasecmp(value, "utf-16", len) == 0) named = WUFFS_XML__UTF16_LE;
+      else if (len == 8 && strncasecmp(value, "us-ascii", len) == 0) named = WUFFS_XML__ASCII;
+      else if (len == 10 && strncasecmp(value, "iso-8859-1", len) == 0) named = WUFFS_XML__LATIN1;
+      if (named == UNKNOWN) refuse(L, p, a->value, "unknown encoding");
+      if (wide != (named == WUFFS_XML__UTF16_LE)) {
+        refuse(L, p, a->value, "encoding specified in XML declaration is incorrect");
+      }
+      if (named == WUFFS_XML__ASCII || named == WUFFS_XML__LATIN1) {
+        /* What was taken for UTF-8 past the declaration is not. */
+        add(L, p, &p->raw, at(&p->text, end), p->text.len - end);
+        p->text.len = end;
+        p->checked = end;
+        p->encoding = named;
+      }
+    }
+    next++;
+  }
+  if (next == 0) refuse(L, p, end, "XML declaration not well-formed");
+  if (p->raw.len > 0) convert(L, p);
+}
+
+/* Refuses text outside the root element that is not white space. */
+static void refuse_outside (lua_State *L, struct parser *p, size_t from, size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    if (strchr(" \t\r\n", *at(&p->text, from + i)) == NULL) {
+      refuse(L, p, from + i, p->rooted ? "junk after document element" : INVALID);
     }
   }
-  return bytes;
 }
 
-/* Appends `ev` to the call's table. After a failure nothing more is
- * appended, and expat is told to stop. */
-static void deliver (struct parser *p, const struct event *ev) {
-  if (stopped(p)) return;
-  p->events++;
-  count_repeats(p, named_bytes(ev));
-  if (p->too_much) return;
-  lua_State *L = p->L;
-  /* None of these pushes allocates. */
-  lua_pushcfunction(L, append_event);
-  lua_pushvalue(L, EVENTS);
-  lua_pushlightuserdata(L, (void *)ev);
-  lua_pushinteger(L, p->count + 1);
-  lua_pushboolean(L, p->local_names);
-  p->status = lua_pcall(L, 4, 0, 0);
-  if (p->status == LUA_OK) {
-    p->count++;
+/* Reads the tokens that `text` holds whole. Returns where the next begins. */
+static size_t read_tokens (lua_State *L, struct parser *p) {
+  wuffs_xml__scanner *scanner = &p->scanner;
+  wuffs_xml__scanner__restart(scanner);
+  size_t begin = 0;
+  for (;;) {
+    wuffs_base__status status = wuffs_xml__scanner__next(scanner, slice(p->text.data, p->checked));
+    size_t end = (size_t)wuffs_xml__scanner__at(scanner);
+    if (status.repr == wuffs_xml__error__more) return begin;
+    if (!wuffs_base__status__is_ok(&status)) refuse_as(L, p, end, status);
+    size_t from = (size_t)wuffs_xml__scanner__start(scanner);
+    size_t len = (size_t)wuffs_xml__scanner__end(scanner) - from;
+    size_t name = (size_t)wuffs_xml__scanner__name_start(scanner);
+    size_t name_len = (size_t)wuffs_xml__scanner__name_end(scanner) - name;
+    switch (wuffs_xml__scanner__kind(scanner)) {
+      case WUFFS_XML__DECLARATION:
+      if (p->passed + begin > 0) refuse(L, p, begin, "XML declaration not at the start of the document");
+      __attribute__((fallthrough));
+      case WUFFS_XML__START:
+      p->tag = begin;
+      p->tag_name = name;
+      p->tag_name_len = name_len;
+      p->attributes.len = 0;
+      p->values.len = 0;
+      continue;
+      case WUFFS_XML__ATTRIBUTE:
+      on_attribute(L, p, from, len);
+      continue;
+      case WUFFS_XML__OPEN:
+      case WUFFS_XML__CLOSED:
+      on_start(L, p, wuffs_xml__scanner__kind(scanner) == WUFFS_XML__CLOSED);
+      break;
+      case WUFFS_XML__END:
+      p->tag = begin;
+      on_end(L, p, name, name_len);
+      break;
+      case WUFFS_XML__TEXT:
+      case WUFFS_XML__CDATA: {
+        bool cdata = wuffs_xml__scanner__kind(scanner) == WUFFS_XML__CDATA;
+        if (depth(p) > 0) on_text(L, p, from, len, cdata);
+        else if (cdata) refuse(L, p, begin, p->rooted ? "junk after document element" : INVALID);
+        else refuse_outside(L, p, from, len);
+        break;
+      }
+      case WUFFS_XML__COMMENT:
+      on_note(L, p, from, len, 0, 0);
+      break;
+      case WUFFS_XML__INSTRUCTION:
+      if (p->namespaces && cosmic_find_byte(at(&p->text, name), ':', name_len) != NULL) {
+        refuse(L, p, name, INVALID);
+      }
+      on_note(L, p, from, len, name, name_len);
+      break;
+      case WUFFS_XML__DOCTYPE:
+      if (p->rooted || p->typed) refuse(L, p, begin, INVALID);
+      p->typed = true;
+      break;
+      case WUFFS_XML__DECLARED:
+      on_declared(L, p, end);
+      break;
+    }
+    begin = end;
+  }
+}
+
+/* Reads what `text` holds, and drops what was read. */
+static void read_text (lua_State *L, struct parser *p) {
+  size_t used = read_tokens(L, p);
+  if (p->bad) refuse(L, p, p->checked, INVALID);
+  if (used > 0) {
+    locate(p, used);
+    p->text.len -= used;
+    memmove(p->text.data, at(&p->text, used), p->text.len);
+    p->checked -= used;
+    p->located -= used;
+    p->passed += used;
+  }
+  p->stalled = p->text.len;
+}
+
+/* The text has ended: refuses one that is not a whole document. */
+static void read_end (lua_State *L, struct parser *p) {
+  read_text(L, p);
+  if (p->raw.len > 0 || p->checked < p->text.len) refuse(L, p, p->checked, "partial character");
+  if (p->text.len > 0) {
+    const char *rest = p->text.data;
+    if (*rest == '<' || *rest == '&') refuse(L, p, 0, "unclosed token");
+    if (depth(p) == 0) refuse_outside(L, p, 0, p->text.len);
+  }
+  if (depth(p) > 0 || !p->rooted) refuse(L, p, p->text.len, "no element found");
+}
+
+/* `read_chunk(parser, chunk)`: the events `chunk` completes, or, where it
+ * is nil, those the end of the text does; see CHUNK. Run under
+ * `lua_pcall`. */
+static int read_chunk (lua_State *L) {
+  struct parser *p = lua_touserdata(L, 1);
+  bool final = lua_isnil(L, CHUNK);
+  lua_newtable(L);
+  lua_getiuservalue(L, 1, 1);
+  p->count = 0;
+  if (p->namespaces && bound(p) == 0) bind(L, p, "xml", 3, XML_NAMESPACE, sizeof XML_NAMESPACE - 1, 0);
+  if (final) {
+    take(L, p, "", 0, true);
+    read_end(L, p);
   } else {
-    XML_StopParser(p->parser, XML_FALSE);
-  }
-}
-
-/* Appends the character data held back, if any, as one `text` event. */
-static void flush_text (struct parser *p) {
-  if (p->len == 0) return;
-  struct event ev = {TEXT, NULL, NULL, p->text, p->len};
-  deliver(p, &ev);
-  p->len = 0;
-}
-
-/* The count of the attributes declared for the element `name`, spelled as
- * a DTD does (`prefix:local`) or as an event is (`namespace}local`). */
-static uint32_t *declared_for (struct parser *p, const XML_Char *name) {
-  const XML_Char *brace = strrchr(name, '}');
-  if (brace != NULL) name = brace + 1;
-  const XML_Char *colon = strrchr(name, ':');
-  if (colon != NULL) name = colon + 1;
-  uint32_t hash = 2166136261u;
-  for (; *name != '\0'; name++) hash = (hash ^ (unsigned char)*name) * 16777619u;
-  return &p->declared[hash % DECLARED_COUNTS];
-}
-
-static void on_attribute_declared (void *data, const XML_Char *element,
-                                   const XML_Char *name, const XML_Char *type,
-                                   const XML_Char *value, int required) {
-  struct parser *p = data;
-  (void)name;
-  (void)type;
-  (void)value;
-  (void)required;
-  uint32_t *declared = declared_for(p, element);
-  if (*declared < UINT32_MAX) ++*declared;
-}
-
-static void on_start (void *data, const XML_Char *name,
-                      const XML_Char **attributes) {
-  struct parser *p = data;
-  flush_text(p);
-  p->steps += *declared_for(p, name);
-  struct event ev = {START, name, attributes, NULL, 0};
-  deliver(p, &ev);
-}
-
-/* Expat binds a namespace, and copies its name, for each element that
- * declares it, also where a DTD's default attribute does and no event tells
- * of it. */
-static void on_namespace (void *data, const XML_Char *prefix,
-                          const XML_Char *uri) {
-  struct parser *p = data;
-  (void)prefix;
-  if (!stopped(p) && uri != NULL) count_repeats(p, strlen(uri) + ATTRIBUTE_BYTES);
-}
-
-static void on_end (void *data, const XML_Char *name) {
-  struct parser *p = data;
-  flush_text(p);
-  struct event ev = {END, name, NULL, NULL, 0};
-  deliver(p, &ev);
-}
-
-static void on_text (void *data, const XML_Char *s, int len) {
-  struct parser *p = data;
-  if (stopped(p) || len <= 0) return;
-  size_t n = (size_t)len;
-  if (p->len == 0) {
-    p->line = XML_GetCurrentLineNumber64(p->parser);
-    p->column = XML_GetCurrentColumnNumber64(p->parser);
-  }
-  if (n > p->max_text - p->len) {
-    p->too_long = true;
-    XML_StopParser(p->parser, XML_FALSE);
-    return;
-  }
-  if (n > p->cap - p->len) {
-    size_t cap = p->cap < 256 ? 256 : p->cap;
-    while (cap - p->len < n) {
-      if (cap > SIZE_MAX / 2) cap = SIZE_MAX;
-      else cap *= 2;
+    size_t len;
+    const char *s = lua_tolstring(L, CHUNK, &len);
+    while (len > 0) {
+      size_t n = len < PIECE ? len : PIECE;
+      take(L, p, s, n, false);
+      s += n;
+      len -= n;
+      /* A token that a chunk leaves open is read again only once the text
+       * it holds has doubled, so that a large one in small chunks costs
+       * linear time; an eager parser reads it at every chunk. */
+      if (p->bad || p->text.len / 2 >= p->stalled || (p->eager && len == 0)) read_text(L, p);
     }
-    char *grown = cosmic_realloc(p->text, cap);
-    if (grown == NULL) {
-      p->out_of_memory = true;
-      XML_StopParser(p->parser, XML_FALSE);
-      return;
-    }
-    p->text = grown;
-    p->cap = cap;
   }
-  memcpy(p->text + p->len, s, n);
-  p->len += n;
+  lua_pushvalue(L, EVENTS);
+  return 1;
 }
 
-static void on_comment (void *data, const XML_Char *text) {
-  struct parser *p = data;
-  flush_text(p);
-  struct event ev = {COMMENT, NULL, NULL, text, strlen(text)};
-  deliver(p, &ev);
-}
-
-static void on_instruction (void *data, const XML_Char *target,
-                            const XML_Char *text) {
-  struct parser *p = data;
-  flush_text(p);
-  struct event ev = {INSTRUCTION, target, NULL, text, strlen(text)};
-  deliver(p, &ev);
-}
-
-/* `parser(namespaces, eager, max_text, local_names)`: a parser, or nil
- * and why. Local names read namespaces as `namespaces` does, so an
- * undeclared prefix is refused the same way. */
+/* `parser(namespaces, eager, max_text, local_names)`: a parser. Local
+ * names read namespaces as `namespaces` does, so an undeclared prefix is
+ * refused the same way. */
 static int xml_parser (lua_State *L) {
-  bool namespaces = lua_toboolean(L, 1);
-  bool eager = lua_toboolean(L, 2);
   lua_Integer max_text = luaL_optinteger(L, 3, DEFAULT_MAX_TEXT);
   if (max_text < 1) luaL_error(L, "xml: max_text must be at least 1");
-  bool local_names = lua_toboolean(L, 4);
-  struct parser *p = lua_newuserdatauv(L, sizeof *p, 0);
+  /* An option that is absent is nil, and not the parser. */
+  lua_settop(L, 4);
+  struct parser *p = lua_newuserdatauv(L, sizeof *p, 1);
   memset(p, 0, sizeof *p);
   luaL_setmetatable(L, PARSER_TYPE);
-  static const XML_Char separator[] = {'}', '\0'};
-  p->parser = XML_ParserCreate_MM(NULL, &memory,
-                                  namespaces || local_names ? separator
-                                                            : NULL);
-  if (p->parser == NULL) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "xml: out of memory");
-    return 2;
-  }
+  wuffs_base__status status = wuffs_xml__scanner__initialize(&p->scanner, sizeof p->scanner, WUFFS_VERSION, 0);
+  if (!wuffs_base__status__is_ok(&status)) luaL_error(L, "%s", wuffs_base__status__message(&status));
+  p->local_names = lua_toboolean(L, 4);
+  p->namespaces = lua_toboolean(L, 1) || p->local_names;
+  p->eager = lua_toboolean(L, 2);
   p->max_text = (size_t)max_text;
-  p->local_names = local_names;
-  XML_SetUserData(p->parser, p);
-  /* Reparse deferral puts off reading a token a chunk left open again
-   * until the text it holds has doubled; an eager parser reads it at
-   * every chunk, at quadratic cost for a large token in small chunks. */
-  if (eager) XML_SetReparseDeferralEnabled(p->parser, XML_FALSE);
-  XML_SetElementHandler(p->parser, on_start, on_end);
-  XML_SetStartNamespaceDeclHandler(p->parser, on_namespace);
-  XML_SetAttlistDeclHandler(p->parser, on_attribute_declared);
-  XML_SetCharacterDataHandler(p->parser, on_text);
-  XML_SetCommentHandler(p->parser, on_comment);
-  XML_SetProcessingInstructionHandler(p->parser, on_instruction);
-  return cosmic_succeeded(L);
-}
-
-static struct parser *check_open (lua_State *L) {
-  struct parser *p = luaL_checkudata(L, 1, PARSER_TYPE);
-  if (p->L != NULL) luaL_error(L, "xml: the parser is in use");
-  if (p->parser == NULL || p->closing) {
-    luaL_error(L, "xml: the parser is finished");
-  }
-  return p;
-}
-
-/* How much of a chunk expat is handed at once: it copies what it is
- * handed whole into its own buffer, so a piece bounds that copy. */
-#define PIECE ((size_t)16 << 20)
-
-/* Hands `len` bytes at `s` to expat, the last of the input when `final`,
- * in pieces of at most PIECE bytes. False when it refused them, a raise
- * was caught, or memory ran out. */
-static bool parse (struct parser *p, const char *s, size_t len, bool final) {
-  do {
-    size_t n = len < PIECE ? len : PIECE;
-    len -= n;
-    if (XML_Parse64(p->parser, s, n, final && len == 0) !=
-        XML_STATUS_OK) {
-      return false;
-    }
-    s += n;
-  } while (len > 0);
-  return !stopped(p);
-}
-
-/* What a call that collected events into the table at EVENTS returns:
- * the table and "", or nil and why. Any failure finishes the parser; a
- * raise caught inside the call is raised again. */
-static int answer (lua_State *L, struct parser *p, bool parsed) {
-  p->L = NULL;
-  if (p->status != LUA_OK) {
-    release(p);
-    return lua_error(L);
-  }
-  if (p->out_of_memory) {
-    release(p);
-    lua_pushnil(L);
-    lua_pushliteral(L, "xml: out of memory");
-    return 2;
-  }
-  if (p->too_long) {
-    lua_Integer limit = (lua_Integer)p->max_text;
-    release(p);
-    lua_pushnil(L);
-    lua_pushfstring(L, "xml: line %I, column %I: a run of text is longer "
-                    "than %I bytes", (lua_Integer)p->line,
-                    (lua_Integer)p->column + 1, limit);
-    return 2;
-  }
-  if (!parsed) {
-    bool too_much = p->too_much;
-    enum XML_Error code = XML_GetErrorCode(p->parser);
-    uint64_t line = XML_GetCurrentLineNumber64(p->parser);
-    uint64_t column = XML_GetCurrentColumnNumber64(p->parser);
-    /* Released before the message is made, which can raise: expat's
-     * error strings are its own constants, not the parser's. */
-    release(p);
-    lua_pushnil(L);
-    if (code == XML_ERROR_NO_MEMORY) {
-      lua_pushliteral(L, "xml: out of memory");
-    } else if (too_much) {
-      lua_pushfstring(L, "xml: line %I, column %I: what entities, namespace "
-                      "names or declared attributes repeat comes to too much "
-                      "for the text read", (lua_Integer)line,
-                      (lua_Integer)column + 1);
-    } else {
-      lua_pushfstring(L, "xml: line %I, column %I: %s", (lua_Integer)line,
-                      (lua_Integer)column + 1, XML_ErrorString(code));
-    }
-    return 2;
-  }
-  if (p->closing) release(p);
-  lua_pushvalue(L, EVENTS);
-  return cosmic_succeeded(L);
-}
-
-/* Starts a call that collects events: the table at EVENTS, empty. */
-static void begin (lua_State *L, struct parser *p) {
-  lua_settop(L, EVENTS - 1);
   lua_newtable(L);
-  p->L = L;
-  p->count = 0;
-  p->status = LUA_OK;
+  lua_setiuservalue(L, -2, 1);
+  return cosmic_succeeded(L);
+}
+
+/* Runs [`read_chunk`] with the parser and the chunk on the stack: its table
+ * and "", or nil and why. Any failure finishes the parser, and one that is
+ * neither the document's nor memory's is raised again. */
+static int run (lua_State *L, bool last) {
+  struct parser *p = luaL_checkudata(L, 1, PARSER_TYPE);
+  if (p->busy) luaL_error(L, "xml: the parser is in use");
+  if (p->finished) luaL_error(L, "xml: the parser is finished");
+  p->busy = true;
+  lua_pushcfunction(L, read_chunk);
+  lua_insert(L, 1);
+  lua_pushvalue(L, 2);
+  lua_insert(L, 1);
+  int status = lua_pcall(L, 2, 1, 0);
+  p->busy = false;
+  if (status != LUA_OK || last || p->closing) release(p);
+  if (status == LUA_OK) return cosmic_succeeded(L);
+  if (!p->refused) lua_error(L);
+  lua_pushnil(L);
+  lua_insert(L, -2);
+  return 2;
 }
 
 /* `feed(parser, chunk)`: the events `chunk` completes. */
 static int parser_feed (lua_State *L) {
-  struct parser *p = check_open(L);
-  size_t len;
-  const char *s = luaL_checklstring(L, 2, &len);
-  begin(L, p);
-  bool parsed = parse(p, s, len, false);
-  return answer(L, p, parsed);
+  luaL_checkstring(L, 2);
+  lua_settop(L, 2);
+  return run(L, false);
 }
 
 /* `finish(parser)`: the input has ended; the events it completes, and
  * the parser is finished. */
 static int parser_finish (lua_State *L) {
-  struct parser *p = check_open(L);
-  begin(L, p);
-  bool parsed = parse(p, "", 0, true);
-  if (parsed) {
-    flush_text(p);
-    parsed = p->status == LUA_OK;
-  }
-  int results = answer(L, p, parsed);
-  release(p);
-  return results;
+  lua_settop(L, 1);
+  lua_pushnil(L);
+  return run(L, true);
 }
 
 /* `__close` and `__gc`: the parser is finished and its memory freed, at
@@ -511,11 +847,8 @@ static int parser_finish (lua_State *L) {
  * its stack. */
 static int parser_close (lua_State *L) {
   struct parser *p = luaL_checkudata(L, 1, PARSER_TYPE);
-  if (p->L != NULL) {
-    p->closing = true;
-  } else {
-    release(p);
-  }
+  if (p->busy) p->closing = true;
+  else release(p);
   return 0;
 }
 
@@ -593,14 +926,7 @@ static int xml_carried (lua_State *L) {
     carried = __builtin_reduce_or(bad) == 0;
   }
   for (; carried && i < len; i++) carried = carried_byte(p[i]);
-  /* The two are EF BF BE and EF BF BF, and `s` is UTF-8 here, so two bytes
-   * follow each EF. */
-  const char *end = s + len;
-  const char *at = carried ? cosmic_find_byte(s, 0xef, len) : NULL;
-  while (carried && at != NULL) {
-    carried = !((unsigned char)at[1] == 0xbf && (unsigned char)at[2] >= 0xbe);
-    at = cosmic_find_byte(at + 3, 0xef, (size_t)(end - (at + 3)));
-  }
+  carried = carried && !holds_noncharacter(s, len);
   lua_pushboolean(L, carried);
   return 1;
 }

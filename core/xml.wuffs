@@ -1,0 +1,1087 @@
+// The tokens of XML 1.0 (fifth edition), for core/xml.c. core/xml_wuffs.h is the C made of this file: doc/c.md
+// says how to make it again. The text is UTF-8, well-formed as `check` finds it; a document's other encodings are
+// written as UTF-8 by `convert`.
+
+// The text ends inside a token. Nothing of the token is passed.
+pub status "#more"
+
+// For each of these, `at` is where the text goes wrong.
+pub status "#not well-formed (invalid token)"
+pub status "#a document type declared inside the document, which is not read"
+pub status "#undefined entity"
+pub status "#reference to a character XML cannot carry"
+
+// What next found. A start tag is START, its ATTRIBUTEs and then OPEN, or CLOSED where it ends in `/>`; the XML
+// declaration is DECLARATION, ATTRIBUTEs and DECLARED.
+pub const START       : base.u32 = 1
+pub const ATTRIBUTE   : base.u32 = 2
+pub const OPEN        : base.u32 = 3
+pub const CLOSED      : base.u32 = 4
+pub const END         : base.u32 = 5
+pub const TEXT        : base.u32 = 6
+pub const CDATA       : base.u32 = 7
+pub const COMMENT     : base.u32 = 8
+pub const INSTRUCTION : base.u32 = 9
+pub const DOCTYPE     : base.u32 = 10
+pub const DECLARATION : base.u32 = 11
+pub const DECLARED    : base.u32 = 12
+
+// What convert reads.
+pub const LATIN1   : base.u32 = 1
+pub const ASCII    : base.u32 = 2
+pub const UTF16_LE : base.u32 = 3
+pub const UTF16_BE : base.u32 = 4
+
+// Of each byte: 1 where it may begin a name, 2 where it may continue one, 4 where it is past ASCII, 8 where a public
+// identifier may hold it.
+pri const CLASSES : roarray[256] base.u8 = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 8, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        8, 8, 0, 8, 8, 8, 0, 8, 8, 8, 8, 8, 8, 10, 10, 8,
+        10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 11, 8, 0, 8, 0, 8,
+        8, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11,
+        11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 0, 0, 0, 0, 11,
+        0, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11,
+        11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 0, 0, 0, 0, 0,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+]
+
+// scanner finds the tokens of a text one after another. After next, a token's name is
+// src[name_start .. name_end] and its text, or its value, src[start .. end].
+pub struct scanner?(
+        pos       : base.u64,
+        name_from : base.u64,
+        name_to   : base.u64,
+        from      : base.u64,
+        to        : base.u64,
+        count     : base.u64,
+        consumed  : base.u64,
+        token     : base.u32,
+        as_is     : base.bool,
+        open      : base.bool,
+        // The tag next is in: START, DECLARATION, or 0 outside one.
+        tag       : base.u32,
+        // Where pass has come to, both from 0, and whether it passed a carriage return last.
+        lines     : base.u64,
+        columns   : base.u64,
+        returned  : base.bool,
+)
+
+// Where the next token begins, or where the text went wrong.
+pub func scanner.at() base.u64 {
+    return this.pos
+}
+
+pub func scanner.name_start() base.u64 {
+    return this.name_from
+}
+
+pub func scanner.name_end() base.u64 {
+    return this.name_to
+}
+
+pub func scanner.start() base.u64 {
+    return this.from
+}
+
+pub func scanner.end() base.u64 {
+    return this.to
+}
+
+pub func scanner.kind() base.u32 {
+    return this.token
+}
+
+// 1 where the token's text stands for itself, 0 where unescape must read it.
+pub func scanner.plain() base.u8 {
+    if this.as_is {
+        return 1
+    }
+    return 0
+}
+
+// How many bytes unescape or convert wrote, or check passed.
+pub func scanner.written() base.u64 {
+    return this.count
+}
+
+// How many bytes convert read, or where in its text unescape found a reference it refuses.
+pub func scanner.read() base.u64 {
+    return this.consumed
+}
+
+// 1 where what check stopped at may be a character whose end is still to come, 0 where it is none.
+pub func scanner.cut() base.u8 {
+    if this.open {
+        return 1
+    }
+    return 0
+}
+
+pub func scanner.line() base.u64 {
+    return this.lines
+}
+
+pub func scanner.column() base.u64 {
+    return this.columns
+}
+
+// Begins again at the start of a text, outside any tag.
+pub func scanner.restart!() {
+    this.pos = 0
+    this.tag = 0
+}
+
+// Counts the lines and the characters of src, the text that follows what was passed before. `\r\n` ends one line.
+pub func scanner.pass!(src: roslice base.u8) {
+    var s : roslice base.u8
+    var c : base.u8
+    var lines : base.u64
+    var columns : base.u64
+    var returned : base.bool
+
+    lines = this.lines
+    columns = this.columns
+    returned = this.returned
+    s = args.src
+    while s.length() >= 1 {
+        c = s[0]
+        if c == 0x0A {
+            if not returned {
+                lines ~mod+= 1
+            }
+            columns = 0
+            returned = false
+        } else if c == 0x0D {
+            lines ~mod+= 1
+            columns = 0
+            returned = true
+        } else {
+            if (c & 0xC0) <> 0x80 {
+                columns ~mod+= 1
+            }
+            returned = false
+        }
+        s = s[1 ..]
+    }
+    this.lines = lines
+    this.columns = columns
+    this.returned = returned
+}
+
+// Finds how much of src is UTF-8 that XML may hold: no surrogate, and neither U+FFFE nor U+FFFF. Control characters
+// are next's to refuse, which knows their place among the tokens.
+pub func scanner.check!(src: roslice base.u8) {
+    var s    : roslice base.u8
+    var c    : base.u8
+    var low  : base.u8
+    var high : base.u8
+    var more : base.u32[..= 3]
+    var last : base.bool
+    var t    : roslice base.u8
+
+    this.open = false
+    s = args.src
+    while.all s.length() >= 1 {
+        c = s[0]
+        if c < 0x80 {
+            s = s[1 ..]
+            continue.all
+        }
+        low = 0x80
+        high = 0xBF
+        if (c >= 0xC2) and (c <= 0xDF) {
+            more = 1
+        } else if (c >= 0xE0) and (c <= 0xEF) {
+            more = 2
+            if c == 0xE0 {
+                low = 0xA0
+            } else if c == 0xED {
+                high = 0x9F
+            }
+        } else if (c >= 0xF0) and (c <= 0xF4) {
+            more = 3
+            if c == 0xF0 {
+                low = 0x90
+            } else if c == 0xF4 {
+                high = 0x8F
+            }
+        } else {
+            break.all
+        }
+        t = s[1 ..]
+        last = false
+        while more > 0 {
+            if t.length() < 1 {
+                this.open = true
+                break.all
+            }
+            // EF BF BE and EF BF BF are the two characters XML leaves out.
+            if (t[0] < low) or (t[0] > high) or (last and (t[0] >= 0xBE)) {
+                break.all
+            }
+            last = (c == 0xEF) and (more == 2) and (t[0] == 0xBF)
+            low = 0x80
+            high = 0xBF
+            more -= 1
+            t = t[1 ..]
+        }
+        s = t
+    }.all
+    this.count = args.src.length() ~mod- s.length()
+}
+
+// Writes src, in the encoding named, as UTF-8 to dst, which holds twice as many bytes and 4 more. It stops ahead of a
+// character that src holds only a part of; "#not well-formed" is for one the encoding does not have.
+pub func scanner.convert!(dst: slice base.u8, src: roslice base.u8, encoding: base.u32) base.status {
+    var s : roslice base.u8
+    var d : slice base.u8
+    var v : base.u32
+    var w : base.u32
+    var status : base.status
+
+    status = ok
+    s = args.src
+    d = args.dst
+    while s.length() >= 1 {
+        if d.length() < 4 {
+            status = "#more"
+            break
+        }
+        if args.encoding <= ASCII {
+            v = s[0] as base.u32
+            if (args.encoding == ASCII) and (v >= 0x80) {
+                status = "#not well-formed (invalid token)"
+                break
+            }
+            s = s[1 ..]
+        } else {
+            if s.length() < 2 {
+                break
+            }
+            if args.encoding == UTF16_LE {
+                v = s.peek_u16le() as base.u32
+            } else {
+                v = s.peek_u16be() as base.u32
+            }
+            if (v >= 0xD800) and (v <= 0xDFFF) {
+                if v >= 0xDC00 {
+                    status = "#not well-formed (invalid token)"
+                    break
+                }
+                if s.length() < 4 {
+                    break
+                }
+                w = s[2] as base.u32
+                if args.encoding == UTF16_LE {
+                    w |= (s[3] as base.u32) << 8
+                } else {
+                    w = (w << 8) | (s[3] as base.u32)
+                }
+                if (w < 0xDC00) or (w > 0xDFFF) {
+                    status = "#not well-formed (invalid token)"
+                    break
+                }
+                v = 0x1_0000 ~mod+ (((v & 0x3FF) << 10) | (w & 0x3FF))
+                s = s[4 ..]
+            } else {
+                s = s[2 ..]
+            }
+        }
+        if d.length() < 4 {
+            break
+        }
+        if v < 0x80 {
+            d[0] = (v & 0x7F) as base.u8
+            d = d[1 ..]
+        } else if v < 0x800 {
+            d[0] = (0xC0 | ((v >> 6) & 0x1F)) as base.u8
+            d[1] = (0x80 | (v & 0x3F)) as base.u8
+            d = d[2 ..]
+        } else if v < 0x1_0000 {
+            d[0] = (0xE0 | ((v >> 12) & 0x0F)) as base.u8
+            d[1] = (0x80 | ((v >> 6) & 0x3F)) as base.u8
+            d[2] = (0x80 | (v & 0x3F)) as base.u8
+            d = d[3 ..]
+        } else {
+            d[0] = (0xF0 | ((v >> 18) & 0x07)) as base.u8
+            d[1] = (0x80 | ((v >> 12) & 0x3F)) as base.u8
+            d[2] = (0x80 | ((v >> 6) & 0x3F)) as base.u8
+            d[3] = (0x80 | (v & 0x3F)) as base.u8
+            d = d[4 ..]
+        }
+    }
+    this.count = args.dst.length() ~mod- d.length()
+    this.consumed = args.src.length() ~mod- s.length()
+    return status
+}
+
+pri func scanner.spaces(s: roslice base.u8) base.u64 {
+    var s : roslice base.u8
+
+    s = args.s
+    while s.length() >= 1 {
+        if (s[0] <> 0x20) and (s[0] <> 0x09) and (s[0] <> 0x0A) and (s[0] <> 0x0D) {
+            break
+        }
+        s = s[1 ..]
+    }
+    return args.s.length() ~mod- s.length()
+}
+
+// The length of the name s begins with, 0 for none.
+pri func scanner.name(s: roslice base.u8) base.u64 {
+    var s     : roslice base.u8
+    var class : base.u8
+    var want  : base.u8
+    var v     : base.u32
+    var n     : base.u32
+    var named : base.bool
+
+    s = args.s
+    want = 1
+    while s.length() >= 1 {
+        class = CLASSES[s[0]]
+        if (class & want) <> 0 {
+            s = s[1 ..]
+            want = 2
+            continue
+        }
+        if class <> 4 {
+            break
+        }
+        n = 0
+        v = 0
+        if s[0] < 0xE0 {
+            if s.length() >= 2 {
+                v = ((s[0] as base.u32) & 0x1F) << 6
+                v |= (s[1] as base.u32) & 0x3F
+                n = 2
+            }
+        } else if s[0] < 0xF0 {
+            if s.length() >= 3 {
+                v = ((s[0] as base.u32) & 0x0F) << 12
+                v |= ((s[1] as base.u32) & 0x3F) << 6
+                v |= (s[2] as base.u32) & 0x3F
+                n = 3
+            }
+        } else if s.length() >= 4 {
+            v = ((s[0] as base.u32) & 0x07) << 18
+            v |= ((s[1] as base.u32) & 0x3F) << 12
+            v |= ((s[2] as base.u32) & 0x3F) << 6
+            v |= (s[3] as base.u32) & 0x3F
+            n = 4
+        }
+        named = ((v >= 0xC0) and (v <= 0x2FF) and (v <> 0xD7) and (v <> 0xF7)) or
+                ((v >= 0x370) and (v <= 0x1FFF) and (v <> 0x37E)) or
+                (v == 0x200C) or (v == 0x200D) or
+                ((v >= 0x2070) and (v <= 0x218F)) or
+                ((v >= 0x2C00) and (v <= 0x2FEF)) or
+                ((v >= 0x3001) and (v <= 0xD7FF)) or
+                ((v >= 0xF900) and (v <= 0xFDCF)) or
+                ((v >= 0xFDF0) and (v <= 0xFFFD)) or
+                ((v >= 0x1_0000) and (v <= 0xE_FFFF))
+        if want == 2 {
+            named = named or (v == 0xB7) or ((v >= 0x300) and (v <= 0x36F)) or
+                    (v == 0x203F) or (v == 0x2040)
+        }
+        if not named {
+            break
+        }
+        if (n == 2) and (s.length() >= 2) {
+            s = s[2 ..]
+        } else if (n == 3) and (s.length() >= 3) {
+            s = s[3 ..]
+        } else if (n == 4) and (s.length() >= 4) {
+            s = s[4 ..]
+        } else {
+            break
+        }
+        want = 2
+    }
+    return args.s.length() ~mod- s.length()
+}
+
+// Finds where the prefix of name, a name with a `:`, ends, which written then says. Refuses one that is not a name, a
+// `:` and a name.
+pub func scanner.qualify!(name: roslice base.u8) base.status {
+    var s      : roslice base.u8
+    var prefix : base.u64
+
+    s = args.name
+    while s.length() >= 1 {
+        if s[0] == ':' {
+            break
+        }
+        s = s[1 ..]
+    }
+    prefix = args.name.length() ~mod- s.length()
+    if (prefix == 0) or (s.length() < 2) {
+        return "#not well-formed (invalid token)"
+    }
+    s = s[1 ..]
+    if this.name(s: s) <> s.length() {
+        return "#not well-formed (invalid token)"
+    }
+    while s.length() >= 1 {
+        if s[0] == ':' {
+            return "#not well-formed (invalid token)"
+        }
+        s = s[1 ..]
+    }
+    this.count = prefix
+    return ok
+}
+
+// Finds the next token of src, from at.
+pub func scanner.next!(src: roslice base.u8) base.status {
+    var s      : roslice base.u8
+    var c      : base.u8
+    var n      : base.u64
+    var status : base.status
+
+    if this.pos > args.src.length() {
+        return "#more"
+    }
+    s = args.src[this.pos ..]
+    if this.tag <> 0 {
+        status = this.in_tag!(src: args.src, rest: s)
+        return status
+    }
+    if s.length() < 1 {
+        return "#more"
+    }
+    if s[0] <> '<' {
+        status = this.text!(src: args.src, rest: s)
+        return status
+    }
+    if s.length() < 2 {
+        return "#more"
+    }
+    c = s[1]
+    if c == '!' {
+        status = this.declaration!(src: args.src, rest: s)
+        return status
+    }
+    if (c == '/') or (c == '?') {
+        s = s[2 ..]
+    } else {
+        s = s[1 ..]
+    }
+    n = this.name(s: s)
+    if n >= s.length() {
+        return "#more"
+    }
+    this.name_from = args.src.length() ~mod- s.length()
+    this.name_to = this.name_from ~mod+ n
+    if n == 0 {
+        this.pos = this.name_from
+        return "#not well-formed (invalid token)"
+    }
+    if c == '?' {
+        if n == 3 {
+            if s.length() >= 3 {
+                if ((s[0] | 0x20) == 'x') and ((s[1] | 0x20) == 'm') and ((s[2] | 0x20) == 'l') {
+                    if (s[0] <> 'x') or (s[1] <> 'm') or (s[2] <> 'l') {
+                        this.pos = this.name_from
+                        return "#not well-formed (invalid token)"
+                    }
+                    this.token = DECLARATION
+                    this.tag = DECLARATION
+                    this.pos = this.name_to
+                    return ok
+                }
+            }
+        }
+        if n <= s.length() {
+            status = this.instruction!(src: args.src, rest: s[n ..])
+            return status
+        }
+        return "#more"
+    }
+    if c <> '/' {
+        this.token = START
+        this.tag = START
+        this.pos = this.name_to
+        return ok
+    }
+    if n > s.length() {
+        return "#more"
+    }
+    s = s[n ..]
+    n = this.spaces(s: s)
+    if n > s.length() {
+        return "#more"
+    }
+    s = s[n ..]
+    if s.length() < 1 {
+        return "#more"
+    }
+    if s[0] <> '>' {
+        this.pos = args.src.length() ~mod- s.length()
+        return "#not well-formed (invalid token)"
+    }
+    this.token = END
+    this.pos = (args.src.length() ~mod- s.length()) ~mod+ 1
+    return ok
+}
+
+// What stands in a start tag, or in the XML declaration, past its name: an attribute, or its end.
+pri func scanner.in_tag!(src: roslice base.u8, rest: roslice base.u8) base.status {
+    var s      : roslice base.u8
+    var n      : base.u64
+    var spaced : base.bool
+    var quote  : base.u8
+    var c      : base.u8
+    var as_is  : base.bool
+
+    s = args.rest
+    n = this.spaces(s: s)
+    spaced = n > 0
+    if n > s.length() {
+        return "#more"
+    }
+    s = s[n ..]
+    if s.length() < 1 {
+        return "#more"
+    }
+    if (s[0] == '>') and (this.tag == START) {
+        this.token = OPEN
+        this.tag = 0
+        this.pos = (args.src.length() ~mod- s.length()) ~mod+ 1
+        return ok
+    }
+    if ((s[0] == '/') and (this.tag == START)) or ((s[0] == '?') and (this.tag == DECLARATION)) {
+        if s.length() < 2 {
+            return "#more"
+        }
+        if s[1] <> '>' {
+            this.pos = (args.src.length() ~mod- s.length()) ~mod+ 1
+            return "#not well-formed (invalid token)"
+        }
+        if this.tag == START {
+            this.token = CLOSED
+        } else {
+            this.token = DECLARED
+        }
+        this.tag = 0
+        this.pos = (args.src.length() ~mod- s.length()) ~mod+ 2
+        return ok
+    }
+    n = this.name(s: s)
+    if (n == 0) or (not spaced) {
+        this.pos = args.src.length() ~mod- s.length()
+        return "#not well-formed (invalid token)"
+    }
+    this.name_from = args.src.length() ~mod- s.length()
+    this.name_to = this.name_from ~mod+ n
+    if n > s.length() {
+        return "#more"
+    }
+    s = s[n ..]
+    n = this.spaces(s: s)
+    if n > s.length() {
+        return "#more"
+    }
+    s = s[n ..]
+    if s.length() < 1 {
+        return "#more"
+    }
+    if s[0] <> '=' {
+        this.pos = args.src.length() ~mod- s.length()
+        return "#not well-formed (invalid token)"
+    }
+    s = s[1 ..]
+    n = this.spaces(s: s)
+    if n > s.length() {
+        return "#more"
+    }
+    s = s[n ..]
+    if s.length() < 1 {
+        return "#more"
+    }
+    quote = s[0]
+    if (quote <> '"') and (quote <> 0x27) {
+        this.pos = args.src.length() ~mod- s.length()
+        return "#not well-formed (invalid token)"
+    }
+    s = s[1 ..]
+    this.from = args.src.length() ~mod- s.length()
+    as_is = true
+    while s.length() >= 1 {
+        c = s[0]
+        if c == quote {
+            this.to = args.src.length() ~mod- s.length()
+            this.pos = this.to ~mod+ 1
+            this.token = ATTRIBUTE
+            this.as_is = as_is
+            return ok
+        }
+        if c == '&' {
+            as_is = false
+        } else if (c == 0x09) or (c == 0x0A) or (c == 0x0D) {
+            as_is = false
+        } else if (c < 0x20) or (c == '<') {
+            this.pos = args.src.length() ~mod- s.length()
+            return "#not well-formed (invalid token)"
+        }
+        s = s[1 ..]
+    }
+    return "#more"
+}
+
+// Character data up to the next markup, or as much of it as nothing that follows can change: a reference, a `\r` and a
+// `]]` that src ends in are left for the next call. So a run may come as several tokens.
+pri func scanner.text!(src: roslice base.u8, rest: roslice base.u8) base.status {
+    var s         : roslice base.u8
+    var x         : base.u64
+    var y         : base.u64
+    var hit       : base.u64
+    var c         : base.u8
+    var ends      : base.u32[..= 2]
+    var as_is     : base.bool
+    var returned  : base.bool
+    var reference : base.bool
+    var bad       : base.bool
+    var stop      : base.u64
+    var opened    : base.u64
+
+    s = args.rest
+    this.from = args.src.length() ~mod- s.length()
+    as_is = true
+    while.all true {
+        // Eight bytes at a time, until one is '<', '&', ']', ';' or a control character.
+        while.words (ends == 0) and (s.length() >= 8) {
+            x = s.peek_u64le()
+            y = x ^ 0x3C3C_3C3C_3C3C_3C3C
+            hit = (y ~mod- 0x0101_0101_0101_0101) & (0xFFFF_FFFF_FFFF_FFFF ^ y)
+            y = x ^ 0x2626_2626_2626_2626
+            hit |= (y ~mod- 0x0101_0101_0101_0101) & (0xFFFF_FFFF_FFFF_FFFF ^ y)
+            y = x ^ 0x5D5D_5D5D_5D5D_5D5D
+            hit |= (y ~mod- 0x0101_0101_0101_0101) & (0xFFFF_FFFF_FFFF_FFFF ^ y)
+            y = x ^ 0x3B3B_3B3B_3B3B_3B3B
+            hit |= (y ~mod- 0x0101_0101_0101_0101) & (0xFFFF_FFFF_FFFF_FFFF ^ y)
+            hit |= (x ~mod- 0x2020_2020_2020_2020) & (0xFFFF_FFFF_FFFF_FFFF ^ x)
+            if (hit & 0x8080_8080_8080_8080) <> 0 {
+                break.words
+            }
+            returned = false
+            s = s[8 ..]
+        }.words
+        stop = args.src.length() ~mod- s.length()
+        if s.length() < 1 {
+            if returned {
+                stop ~mod-= 1
+            } else {
+                stop ~mod-= ends as base.u64
+            }
+            break.all
+        }
+        c = s[0]
+        if c == '<' {
+            reference = false
+            break.all
+        }
+        returned = false
+        if c == ']' {
+            if ends < 2 {
+                ends += 1
+            }
+        } else {
+            if (c == '>') and (ends >= 2) {
+                stop ~mod-= 2
+                bad = true
+                break.all
+            }
+            ends = 0
+            if c == '&' {
+                as_is = false
+                if not reference {
+                    reference = true
+                    opened = stop
+                }
+            } else if c == ';' {
+                reference = false
+            } else if c < 0x20 {
+                if c == 0x0D {
+                    as_is = false
+                    returned = true
+                } else if (c <> 0x09) and (c <> 0x0A) {
+                    bad = true
+                    break.all
+                }
+            }
+        }
+        s = s[1 ..]
+    }.all
+    if bad and ((stop == this.from) or (reference and (opened == this.from))) {
+        this.pos = stop
+        return "#not well-formed (invalid token)"
+    }
+    if reference {
+        stop = opened
+    }
+    if stop == this.from {
+        return "#more"
+    }
+    this.to = stop
+    this.pos = stop
+    this.token = TEXT
+    this.as_is = as_is
+    return ok
+}
+
+// A processing instruction past its target.
+pri func scanner.instruction!(src: roslice base.u8, rest: roslice base.u8) base.status {
+    var s     : roslice base.u8
+    var n     : base.u64
+    var as_is : base.bool
+
+    s = args.rest
+    n = this.spaces(s: s)
+    if n > s.length() {
+        return "#more"
+    }
+    s = s[n ..]
+    this.from = args.src.length() ~mod- s.length()
+    as_is = true
+    while s.length() >= 1 {
+        if s[0] == '?' {
+            if s.length() < 2 {
+                return "#more"
+            }
+            if s[1] == '>' {
+                this.to = args.src.length() ~mod- s.length()
+                this.pos = this.to ~mod+ 2
+                this.token = INSTRUCTION
+                this.as_is = as_is
+                return ok
+            }
+        }
+        if s[0] == 0x0D {
+            as_is = false
+        }
+        // A target and its text have a space between them.
+        if (n == 0) or ((s[0] < 0x20) and (s[0] <> 0x09) and (s[0] <> 0x0A) and (s[0] <> 0x0D)) {
+            this.pos = args.src.length() ~mod- s.length()
+            return "#not well-formed (invalid token)"
+        }
+        s = s[1 ..]
+    }
+    return "#more"
+}
+
+// What begins with `<!`: a comment, a CDATA section or a document type.
+pri func scanner.declaration!(src: roslice base.u8, rest: roslice base.u8) base.status {
+    var s      : roslice base.u8
+    var close  : base.u8
+    var as_is  : base.bool
+    var status : base.status
+
+    s = args.rest
+    if s.length() < 4 {
+        return "#more"
+    }
+    if (s[2] == '-') and (s[3] == '-') {
+        s = s[4 ..]
+        close = '-'
+        this.token = COMMENT
+    } else {
+        if s.length() < 9 {
+            return "#more"
+        }
+        if (s.peek_u64le() == 0x5059_5443_4F44_213C) and (s[8] == 'E') {
+            status = this.doctype!(src: args.src, rest: s[9 ..])
+            return status
+        }
+        if (s.peek_u64le() <> 0x4154_4144_435B_213C) or (s[8] <> '[') {
+            this.pos = args.src.length() ~mod- s.length()
+            return "#not well-formed (invalid token)"
+        }
+        s = s[9 ..]
+        close = ']'
+        this.token = CDATA
+    }
+    this.from = args.src.length() ~mod- s.length()
+    as_is = true
+    while s.length() >= 3 {
+        if (s[0] == close) and (s[1] == close) {
+            if s[2] == '>' {
+                this.to = args.src.length() ~mod- s.length()
+                this.pos = this.to ~mod+ 3
+                this.as_is = as_is
+                return ok
+            }
+            // A comment holds no `--` but the one it ends in.
+            if close == '-' {
+                this.pos = args.src.length() ~mod- s.length()
+                return "#not well-formed (invalid token)"
+            }
+        }
+        if s[0] == 0x0D {
+            as_is = false
+        } else if (s[0] < 0x20) and (s[0] <> 0x09) and (s[0] <> 0x0A) {
+            this.pos = args.src.length() ~mod- s.length()
+            return "#not well-formed (invalid token)"
+        }
+        s = s[1 ..]
+    }
+    return "#more"
+}
+
+// A document type past `<!DOCTYPE`: a name, and the identifiers of a DTD outside the document, which nothing reads.
+// One with declarations of its own, in `[` and `]`, is refused.
+pri func scanner.doctype!(src: roslice base.u8, rest: roslice base.u8) base.status {
+    var s      : roslice base.u8
+    var n      : base.u64
+    var quote  : base.u8
+    // How many literals may come: the public identifier and the system one.
+    var wanted : base.u32
+    var named  : base.bool
+    var identified : base.bool
+
+    s = args.rest
+    while.all true {
+        n = this.spaces(s: s)
+        if n > s.length() {
+            return "#more"
+        }
+        s = s[n ..]
+        if s.length() < 1 {
+            return "#more"
+        }
+        if named and (wanted == 0) {
+            if s[0] == '>' {
+                this.token = DOCTYPE
+                this.pos = (args.src.length() ~mod- s.length()) ~mod+ 1
+                return ok
+            }
+            if s[0] == '[' {
+                this.pos = args.src.length() ~mod- s.length()
+                return "#a document type declared inside the document, which is not read"
+            }
+        }
+        if n == 0 {
+            break.all
+        }
+        if not named {
+            n = this.name(s: s)
+            if n >= s.length() {
+                return "#more"
+            }
+            if n == 0 {
+                break.all
+            }
+            named = true
+            s = s[n ..]
+            continue.all
+        }
+        if wanted == 0 {
+            if identified {
+                // The identifiers were read.
+                break.all
+            }
+            if s.length() < 6 {
+                return "#more"
+            }
+            if s.peek_u32le() == 0x4C42_5550 {
+                if (s[4] <> 'I') or (s[5] <> 'C') {
+                    break.all
+                }
+                wanted = 2
+            } else {
+                if (s.peek_u32le() <> 0x5453_5953) or (s[4] <> 'E') or (s[5] <> 'M') {
+                    break.all
+                }
+                wanted = 1
+            }
+            identified = true
+            s = s[6 ..]
+            continue.all
+        }
+        quote = s[0]
+        if (quote <> '"') and (quote <> 0x27) {
+            break.all
+        }
+        s = s[1 ..]
+        while true {
+            if s.length() < 1 {
+                return "#more"
+            }
+            if s[0] == quote {
+                break
+            }
+            if ((wanted == 2) and ((CLASSES[s[0]] & 8) == 0)) or
+                    ((s[0] < 0x20) and (s[0] <> 0x09) and (s[0] <> 0x0A) and (s[0] <> 0x0D)) {
+                break.all
+            }
+            s = s[1 ..]
+        }
+        if s.length() < 1 {
+            return "#more"
+        }
+        s = s[1 ..]
+        wanted ~mod-= 1
+    }.all
+    this.pos = args.src.length() ~mod- s.length()
+    return "#not well-formed (invalid token)"
+}
+
+// Writes what src, the text of a token, stands for to dst, which holds as many bytes and 4 more: line ends as `\n`
+// and, where references is set, what the references name. In a value, white space is written as spaces. Where it refuses
+// a reference, read says where the reference begins.
+pub func scanner.unescape!(dst: slice base.u8, src: roslice base.u8, value: base.bool, references: base.bool) base.status {
+    var s      : roslice base.u8
+    var d      : slice base.u8
+    var c      : base.u8
+    var v      : base.u32
+    var digit  : base.u32
+    var digits : base.bool
+    var n      : base.u64
+
+    s = args.src
+    d = args.dst
+    while s.length() >= 1 {
+        if d.length() < 4 {
+            return "#more"
+        }
+        c = s[0]
+        if (c <> '&') or (not args.references) {
+            s = s[1 ..]
+            if c == 0x0D {
+                c = 0x0A
+                if s.length() >= 1 {
+                    if s[0] == 0x0A {
+                        s = s[1 ..]
+                    }
+                }
+            }
+            if args.value and (c < 0x20) {
+                c = 0x20
+            }
+            d[0] = c
+            d = d[1 ..]
+            continue
+        }
+        this.consumed = args.src.length() ~mod- s.length()
+        s = s[1 ..]
+        v = 0
+        digits = false
+        if s.length() < 2 {
+            return "#not well-formed (invalid token)"
+        }
+        if s[0] == '#' {
+            if s[1] == 'x' {
+                s = s[2 ..]
+                while s.length() >= 1 {
+                    c = s[0]
+                    if (c >= '0') and (c <= '9') {
+                        digit = (c - '0') as base.u32
+                    } else if (c >= 'a') and (c <= 'f') {
+                        digit = ((c - 'a') as base.u32) + 10
+                    } else if (c >= 'A') and (c <= 'F') {
+                        digit = ((c - 'A') as base.u32) + 10
+                    } else {
+                        break
+                    }
+                    // Past the last character it only has to stay past it.
+                    if v <= 0x10_FFFF {
+                        v = (v ~mod* 16) ~mod+ digit
+                    }
+                    digits = true
+                    s = s[1 ..]
+                }
+            } else {
+                s = s[1 ..]
+                while s.length() >= 1 {
+                    c = s[0]
+                    if (c < '0') or (c > '9') {
+                        break
+                    }
+                    if v <= 0x10_FFFF {
+                        v = (v ~mod* 10) ~mod+ ((c - '0') as base.u32)
+                    }
+                    digits = true
+                    s = s[1 ..]
+                }
+            }
+            if not digits {
+                return "#not well-formed (invalid token)"
+            }
+        } else {
+            // The five entities XML declares itself, by their names' length.
+            n = this.name(s: s)
+            if (n == 0) or (n >= s.length()) {
+                return "#not well-formed (invalid token)"
+            }
+            if (n == 2) and (s.length() >= 2) {
+                if s[1] == 't' {
+                    if s[0] == 'l' {
+                        v = '<'
+                    } else if s[0] == 'g' {
+                        v = '>'
+                    }
+                }
+            } else if (n == 3) and (s.length() >= 3) {
+                if (s[0] == 'a') and (s[1] == 'm') and (s[2] == 'p') {
+                    v = '&'
+                }
+            } else if (n == 4) and (s.length() >= 4) {
+                if s.peek_u32le() == 0x746F_7571 {
+                    v = '"'
+                } else if s.peek_u32le() == 0x736F_7061 {
+                    v = 0x27
+                }
+            }
+            if n <= s.length() {
+                s = s[n ..]
+            }
+        }
+        if s.length() < 1 {
+            return "#not well-formed (invalid token)"
+        }
+        if s[0] <> ';' {
+            return "#not well-formed (invalid token)"
+        }
+        s = s[1 ..]
+        if (v == 0) and (not digits) {
+            return "#undefined entity"
+        }
+        if ((v < 0x20) and (v <> 0x09) and (v <> 0x0A) and (v <> 0x0D)) or
+                ((v >= 0xD800) and (v <= 0xDFFF)) or
+                (v == 0xFFFE) or (v == 0xFFFF) or (v > 0x10_FFFF) {
+            return "#reference to a character XML cannot carry"
+        }
+        if d.length() < 4 {
+            return "#more"
+        }
+        if v < 0x80 {
+            d[0] = (v & 0x7F) as base.u8
+            d = d[1 ..]
+        } else if v < 0x800 {
+            d[0] = (0xC0 | ((v >> 6) & 0x1F)) as base.u8
+            d[1] = (0x80 | (v & 0x3F)) as base.u8
+            d = d[2 ..]
+        } else if v < 0x1_0000 {
+            d[0] = (0xE0 | ((v >> 12) & 0x0F)) as base.u8
+            d[1] = (0x80 | ((v >> 6) & 0x3F)) as base.u8
+            d[2] = (0x80 | (v & 0x3F)) as base.u8
+            d = d[3 ..]
+        } else {
+            d[0] = (0xF0 | ((v >> 18) & 0x07)) as base.u8
+            d[1] = (0x80 | ((v >> 12) & 0x3F)) as base.u8
+            d[2] = (0x80 | ((v >> 6) & 0x3F)) as base.u8
+            d[3] = (0x80 | (v & 0x3F)) as base.u8
+            d = d[4 ..]
+        }
+    }
+    this.count = args.dst.length() ~mod- d.length()
+    return ok
+}

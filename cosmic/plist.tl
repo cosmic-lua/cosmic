@@ -47,8 +47,7 @@
 ---   above (a 16-byte integer inside it is read); a date that is not a number; a UID of 2^63 or more; a null,
 ---   a set, or any object property lists of this version do not have; a string that is not ASCII or UTF-16
 ---   as its type says; and a version other than `bplist00`.
---- - XML: text that is not well-formed, as [`cosmic.xml`] reads it (entities within its limits, no external
----   one), a root that is not `plist` with one value, an element that is not a property list's, text between
+--- - XML: text that is not well-formed, as [`cosmic.xml`] reads it (which refuses declared entities), a root that is not `plist` with one value, an element that is not a property list's, text between
 ---   the elements of an array or a dict, an integer, real or date that is not written as one (an integer may
 ---   be hexadecimal after `0x`), and data that is not base64.
 --- - In both: a dict that holds a key twice, since readers disagree about which stands; a key that is not a

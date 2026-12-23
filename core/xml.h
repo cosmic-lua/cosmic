@@ -1,5 +1,5 @@
-/* XML text to a stream of events: expat reads, this core hands each event
- * to Lua. */
+/* XML text to a stream of events, and what a writer of XML asks of a
+ * string. */
 
 #ifndef COSMIC_XML_H
 #define COSMIC_XML_H
