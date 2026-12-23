@@ -2748,8 +2748,13 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
     local phase = if id == "checked-suite" then "checked" else "narrowing" end
     assert(step_with_id(checked.steps, id)["if"] == "matrix.phase == '" .. phase .. "'", id .. " runs in the other phase")
   end
-  assert(step_named(checked.steps, "build the checked core and the format decoder")["if"] == "matrix.phase == 'checked'",
-    "the narrowing phase builds the checked core")
+  assert(step_named(checked.steps, "build the format decoder")["if"] == "matrix.phase == 'checked'",
+    "the narrowing phase builds the format decoder")
+  -- Else the second build stages the tree again: no failure, 30 s lost.
+  assert(step_with_id(checked.steps, "boot").run == "cosmic-ci platform boot ${{ matrix.phase == 'checked' && 'checked' || '' }}" and
+      step_with_id(job_of(ci_workflow().jobs, "platform").steps, "boot").run ==
+      "cosmic-ci platform boot ${{ matrix.part == 'product' && 'checked' || '' }}",
+    "`product` or a checked suite's job boots without the checked core it needs")
   assert(param(step_named(checked.steps, "tear down the leg"), "diagnostics") ==
       "${{ runner.temp }}/cosmic-ci/platform/${{ matrix.phase == 'checked' && 'checked' || 'local' }}-diagnostics",
     "a phase keeps another phase's diagnostics")
