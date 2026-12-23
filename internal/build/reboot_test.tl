@@ -89,6 +89,31 @@ local function test_boot_into_reports_a_failed_boot(tmp: string)
   assert(assert(Fs.read(root .. "/bin/ran")) == boot_words() .. "\n")
 end
 
+--- A process that goes on after a boot that failed does not make it again at each check, while the checkout is as it was.
+local function test_a_recheck_boots_an_unchanged_checkout_once(tmp: string)
+  local checkout = tree_with_zig(tmp, 1)
+  assert(Fs.mkdirs(checkout .. "/core"))
+  assert(Fs.mkdirs(checkout .. "/internal/build"))
+  assert(Fs.write(checkout .. "/internal/build/importer.tl", "return {}\n"))
+  local project = tmp .. "/project"
+  assert(Fs.mkdirs(project))
+  local layout = paths.resolve(checkout)
+  assert(Fs.mkdirs(layout.bin))
+  local own: reboot.Seen = { tool = layout.tool, environment = {}, meta = { built_from = assert(tree.built_from(checkout)) } }
+  local function boots(): boolean
+    local _, _ = Fs.remove(checkout .. "/bin/ran")
+    local code, said = complaints(function(): string
+      return tostring(reboot.recheck({ "lsp" }, project, own))
+    end)
+    assert(code == "3" and reboot.unchecked(project), code .. ": " .. said)
+    return assert(Fs.status(checkout .. "/bin/ran")).exists
+  end
+  assert(boots(), "the first check booted nothing")
+  assert(not boots(), "a checkout that had not changed was booted again")
+  assert(Fs.write(checkout .. "/internal/build/importer.tl", "return { 1 }\n"))
+  assert(boots(), "a checkout that changed was not booted")
+end
+
 --- A binding header the boot would refuse is refused before bin/zig
 --- starts, naming the header, where the tree reads headers as this tool
 --- does; where the tree's reader differs, the boot goes on, saying so.

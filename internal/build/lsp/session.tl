@@ -46,6 +46,7 @@ local hover = require("internal.build.lsp.hover")
 local lines = require("internal.build.lsp.lines")
 local protocol = require("internal.build.lsp.protocol")
 local publish = require("internal.build.lsp.publish")
+local reboot = require("internal.build.reboot")
 local source = require("internal.build.lsp.source")
 
 local record session
@@ -537,8 +538,10 @@ local function reentering(s: Session, body: string, unanswered: function(): stri
   end
   if s.told_stale then return nil end
   s.told_stale = true
-  return "cosmic: the tool could not be rebuilt from the checkout it was built from (exit " .. tostring(code) ..
-    "; the server's log says why): it goes on with its own code until a rebuild succeeds; the next save tries again"
+  local staged = if reboot.unchecked(s.root) then ", which stages nothing," else "" end
+  return "cosmic: the tool does not match the checkout it was built from and could not be rebuilt (exit " .. tostring(code) ..
+    "; the server's log says why): it goes on with its own code" .. staged .. " until it can be; a save tries again once " ..
+    "the checkout has changed"
 end
 
 --- The messages to send in reply to the message `body`, encoded, and what to show the person of a
