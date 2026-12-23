@@ -17,7 +17,9 @@
 --- to [`finish`]. A row holds the number of the last run of its kind that used it,
 --- and a whole run drops the rows the last 8 runs did not use, so the
 --- table does not grow with each edit, and an edit then a revert (a probe, a
---- bisect, a branch switch and back) finds the rows it had.
+--- bisect, a branch switch and back) finds the rows it had. It drops at
+--- once the rows of a kind that `kinds` does not list, which no check asks for:
+--- a branch that lacks a kind drops the rows another branch made of it.
 ---
 --- The checkouts of a host share their rows through `checks.db` in
 --- [`Fs.cache_dir`]'s `build` directory, beside the compiles they share
@@ -28,7 +30,7 @@
 --- tool and not from the lists the salts are written from (the core as
 --- [`check_memo.core_name`] names it). So a row stands
 --- only in a checkout whose checking code is the same, whatever a salt leaves
---- out. A kind of `unshared` is not shared. A run
+--- out. A kind that `kinds` does not mark is not shared. A run
 --- shares once it is told the code ([`check_memo.share`], which
 --- [`internal.build.tree_checks`]'s `share_checks` calls for a run of `cosmic fix` over
 --- the whole of cosmic's tree); until then it shares nothing.
@@ -62,15 +64,15 @@ local sys = require("cosmic.sys")
 local record check_memo
   --- Creates the table in `db` if it is not there, numbers this run of `kind` one past the last and begins the
   --- run's transaction, unless it runs `within` one another kind of the run began. Returns
-  --- whether it could.
+  --- whether it could. Raises for a kind that `kinds` does not list, whose rows another kind's run would drop.
   prepare: function(db: Sqlite.Handle, kind: string, within?: boolean): boolean, string
   --- The text kept under `key` for `kind`, marked used; nil on a miss.
   get: function(db: Sqlite.Handle, kind: string, key: string): string?
   --- Keeps `value` under `key` for `kind`, marked used.
   put: function(db: Sqlite.Handle, kind: string, key: string, value: string)
-  --- Marks the rows of `kind` this run used with its number, drops those the last 8 runs did not use, and
-  --- commits, unless it runs `within` a transaction another kind commits. A run that judged only some files
-  --- (`partial`) drops none: the rows of the rest are the next whole run's.
+  --- Marks the rows of `kind` this run used with its number, drops those the last 8 runs did not use and those of
+  --- a kind `kinds` does not list, and commits, unless it runs `within` a transaction another kind commits. A run
+  --- that judged only some files (`partial`) drops none: the rows of the rest are the next whole run's.
   --- `now_ns` is the time the shared rows are stamped with and aged by, the clock's by default.
   finish: function(db: Sqlite.Handle, kind: string, now_ns?: integer, partial?: boolean, within?: boolean)
   --- Where the rows every checkout shares are kept, read from `environment` (the process's by default): `checks.db` in
@@ -167,10 +169,23 @@ local kept_bytes <const> = 64 * 1024 * 1024
 --- How long a statement waits on another run's write of the shared file: each is one short transaction.
 local shared_wait_ns <const> = Clock.seconds(2)
 
---- The kinds no checkout shares, each with why.
-local unshared: {string: string} = {
-  read = "its rows hold all of a file's comment text, too much to share (internal.build.fix.read_memo)",
+--- Every kind of check with a memo, and whether checkouts share its rows. A row of any other kind is one of a check
+--- that is gone.
+local kinds: {string: boolean} = {
+  ["c"] = true, ["example"] = true, ["laid"] = true, ["laid-c"] = true, ["links"] = true, ["markers"] = true, ["scan"] = true,
+  ["tree-run"] = true,
+  -- Its rows hold all of a file's comment text, too much to share (internal.build.fix.read_memo).
+  ["read"] = false,
 }
+
+--- The names of `kinds`, a JSON array for a statement's `json_each`.
+local function listed_kinds(): string
+  local quoted: mut {string} = {}
+  for kind in pairs(kinds) do
+    quoted[#quoted + 1] = '"' .. kind .. '"'
+  end
+  return "[" .. table.concat(quoted, ",") .. "]"
+end
 
 local shared: Shared? = nil
 
@@ -343,7 +358,7 @@ end
 --- there.
 local function owe(kind: string, key: string, value: string)
   local open = shared
-  if open == nil or unshared[kind] ~= nil then return end
+  if open == nil or kinds[kind] ~= true then return end
   local rows: mut {string: string} = open.owed[kind] or {}
   open.owed[kind] = rows
   rows[key] = value
@@ -382,6 +397,7 @@ end
 local drop_tried: mut {Sqlite.Handle: boolean} = {}
 
 function check_memo.prepare(db: Sqlite.Handle, kind: string, within?: boolean): boolean, string
+  assert(kinds[kind] ~= nil, "check_memo: `kinds` does not list the kind " .. kind)
   -- A table of rowids, so that a lookup walks an index of keys alone. One without (a memo older than this) kept each
   -- row's value in its key: a lookup's search compared whole rows, and one `read` row is some 28 kB, so each of the
   -- thousands of lookups of a run read hundreds of pages. The memo is a cache, so that table goes.
@@ -439,7 +455,7 @@ function check_memo.get(db: Sqlite.Handle, kind: string, key: string): string?
   local row = if rows ~= nil then rows[1] else nil end
   if row == nil then
     local open = shared
-    if open == nil or unshared[kind] ~= nil then return nil end
+    if open == nil or kinds[kind] ~= true then return nil end
     local found, why = open.db:rows("SELECT value FROM " .. shared_table ..
         " WHERE code = ?1 AND kind = ?2 AND key = ?3", { { text = open.code }, { text = kind }, { text = key } })
     if found == nil then
@@ -521,6 +537,8 @@ function check_memo.finish(db: Sqlite.Handle, kind: string, now_ns?: integer, pa
     if partial ~= true then
       local _, _ = db:run("DELETE FROM check_memo WHERE kind = ?1 AND used <= ?2",
         { { text = kind }, { integer = run - kept_runs } })
+      local _, _ = db:run("DELETE FROM check_memo WHERE kind NOT IN (SELECT value FROM json_each(?1))",
+        { { text = listed_kinds() } })
     end
     if began or within ~= true then
       local _, _ = db:run("COMMIT")
