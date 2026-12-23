@@ -50,7 +50,7 @@ end
 --- Each has the parts of other modules, as `module member` or `module *` between tabs, that the function written there may name
 --- ([`cosmic.template.codegen`]), which the source does not name either.
 local FILLS: {string: string} = {
-  ["cosmic.template"] = "cosmic.html filled",
+  ["cosmic.template"] = "cosmic.template.slots filled",
   ["cosmic.template.html"] = table.concat({ "cosmic.template.slots *", "cosmic.html SafeHtml", "cosmic.html SafeAttr", "cosmic.html SafeUrl", "cosmic.html SafeUrlPart", "cosmic.html SafeJson", "cosmic.html SafeSelector", "cosmic.html SafeTrigger", "cosmic.html SafeResourceUrl" }, "\t"),
 }
 

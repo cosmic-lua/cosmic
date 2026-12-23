@@ -36,8 +36,9 @@ local record Analyzer
   --- the function's.
   record CatalogEntry
     symbol: string
-    --- The literal text of the returned message, its dynamic parts left out. An entry exists only when at least six
-    --- of its characters are letters.
+    --- The literal text of the returned message, each dynamic part left as one byte 1, so that
+    --- [`cosmic.errors`] can tell the pieces apart. An entry exists only when at least six of its characters are
+    --- letters.
     message: string
     line: integer
   end
@@ -169,14 +170,22 @@ local function next_place(chunk: Ast.Chunk, stats: {Ast.Stat}, index: integer, c
   return token.y, token.x
 end
 
+--- What stands in a cataloged message for a part the source does not write out.
+local HOLE <const> = "\1"
+
+--- `text`, or "" where it holds no literal part.
+local function literal(text: string): string
+  return if text:find("[^\1]") ~= nil then text else "" end
+end
+
 --- A `return nil, $MSG`-shaped statement's message expression, reduced to whatever of it is a literal: a plain string
 --- leaf reads as its own text, a `..` concatenation reads as both sides joined the same way, `a or b` as the first of
 --- the two with any text, a [`cosmic.failure`] constructor (`Failure.new($MSG)`, `Failure.at($MSG, ...)` and the like)
 --- reads as its message, `Failure.within(why, $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` and
 --- `Failure.of_errno(errno, $MSG)` as their message, `refuse(...)` as its argument with the most text,
---- `($FORMAT):format(...)` as the format without its directives, and anything else (another call, a variable)
---- contributes nothing. A message built entirely from such a case reduces to `""`, which nothing is
---- cataloged for.
+--- `($FORMAT):format(...)` as the format with each directive a [`HOLE`], and anything else (another call, a variable)
+--- contributes nothing, a [`HOLE`] beside literal text. A message built entirely from such a case reduces to `""`,
+--- which nothing is cataloged for.
 local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
   if node == nil then
     return ""
@@ -184,7 +193,8 @@ local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
     -- The message as the source means it, an escape decoded.
     return node.value
   elseif (node.kind == "Binary") and node.op == ".." then
-    return static_text(chunk, node.left) .. static_text(chunk, node.right)
+    local left, right = static_text(chunk, node.left), static_text(chunk, node.right)
+    return literal((if left == "" then HOLE else left end) .. (if right == "" then HOLE else right end))
   elseif (node.kind == "Binary") and node.op == "or" then
     local first = static_text(chunk, node.left)
     return if first ~= "" then first else static_text(chunk, node.right) end
@@ -214,9 +224,9 @@ local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
   elseif (node.kind == "MethodCall") and node.name == "format" then
     -- `%%` is the one directive that writes a character of its own.
     local text = static_text(chunk, node.object):gsub("%%([-+ #0-9.]*)(.)", function(flags: string, letter: string): string
-      return if flags == "" and letter == "%" then "%" else "" end
+      return if flags == "" and letter == "%" then "%" else HOLE end
     end)
-    return text
+    return literal(text)
   end
   return ""
 end

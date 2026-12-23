@@ -435,8 +435,8 @@ local function seed_paths(root: string): {string}?, string
   return paths, ""
 end
 
---- The hash of a seed file's code text ([`internal.build.code_text`]), kept in `code_hashes` by the hash of its bytes as hash_of
---- keeps a module's: a stage lexed every seed file each time, some half a second.
+--- The hash of a seed file's code text ([`internal.build.code_text`]), kept in `code_hashes` by the hash of its bytes, as
+--- a module's is: a stage lexed every seed file each time, some half a second.
 local function seed_code_hash(db: Database, bytes: string, path: string): string
   local by = identity.lexed_by()
   local key = "seed " .. Hash.hex_sha256(bytes)
@@ -588,13 +588,13 @@ identity.lexed_by = function(): string?
   return lexer_key
 end
 
---- The hash of the code of each of `names` the tree holds, by path: the hash of a module's code text
---- ([`internal.build.code_text`]), so that an edit to a comment or to layout moves no identity. Then `extra`, an SQL expression.
+--- The hash of the code text of each of `names` the tree holds ([`CodeHash.text_hash`]), by name. A name is one file: no tool
+--- is built from a tree that holds a module and a declaration of one name.
 ---
 --- A module's hash is kept in `code_hashes` by its source's hash and the key of the tool that lexed it, whose
 --- lexer the hash is of ([`identity.lexed_by`]), so a build of an unchanged tree lexes nothing. A write of new hashes
 --- drops the rows no staged source holds any longer.
-local function hash_of(db: Database, names: {string}, extra: string): string?, string
+local function hashed_code(db: Database, names: {string}): {string:string}?, string
   local slots: mut {string} = {}
   local by = identity.lexed_by()
   local values: mut {Sqlite.Value} = { text(by or "") }
@@ -610,11 +610,7 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
   if rows == nil then
     return nil, tostring(trouble)
   end
-  local tail, tail_trouble = db:rows("SELECT " .. extra)
-  if tail == nil then
-    return nil, tostring(tail_trouble)
-  end
-  local lines: mut {string} = {}
+  local hashes: mut {string:string} = {}
   local found: mut {string:string} = {}
   local missed = false
   for _, row in ipairs(rows) do
@@ -625,7 +621,7 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
       found[source_hash] = code_hash
       missed = true
     end
-    lines[#lines + 1] = row:text(1) .. " " .. code_hash
+    hashes[row:text(1)] = code_hash
   end
   if by ~= nil and missed then
     -- A cache: a database another process holds, or one opened to be read, keeps none and loses nothing. A write
@@ -653,8 +649,7 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
       return nil, tostring(release_trouble)
     end
   end
-  lines[#lines + 1] = assert(tail[1], "a select of one expression answers one row"):text(1)
-  return Hash.hex_sha256(table.concat(lines, "\n")), ""
+  return hashes, ""
 end
 
 --- The one walk over `require` the identities take ([`internal.build.code_walk`]'s `walk`).
@@ -744,7 +739,7 @@ end
 local image <const> = "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')"
 
 --- One identity [`identity.record_identities`] records ([`Identities`]): the modules it holds, each by its code text
---- ([`hash_of`]), then `extra`, an SQL expression.
+--- ([`CodeHash.identity`]), then `extra`, an SQL expression.
 local record Recorded
   key: string
   modules: function(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
@@ -787,7 +782,17 @@ local function identity_of(db: Database, each: Recorded, requires: CodeWalk.Requ
   if names == nil then
     return nil, tostring(trouble)
   end
-  return hash_of(db, names, each.extra)
+  local hashes, hashes_trouble = hashed_code(db, names)
+  if hashes == nil then
+    return nil, hashes_trouble
+  end
+  local tail, tail_trouble = db:rows("SELECT " .. each.extra)
+  if tail == nil then
+    return nil, tostring(tail_trouble)
+  end
+  local function hash(name: string): string?, string return hashes[name], "" end
+  return CodeHash.identity({ names = names, hash = hash,
+    tail = assert(tail[1], "a select of one expression answers one row"):text(1) })
 end
 
 --- The compiler's identity ([`Identities.compiler`]) over what the
@@ -875,7 +880,7 @@ function identity.links_code(db: Database): string?, string
     if whole == nil then return nil, whole_trouble end
     return "unparsed " .. whole, ""
   end
-  return CodeHash.identity({ names = names, source = staged.source })
+  return CodeHash.identity({ names = names, hash = CodeHash.of(staged.source) })
 end
 
 --- What `writer_left_out` names, for internal/build/importer_test.tl to hold
