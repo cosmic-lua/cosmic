@@ -693,24 +693,27 @@ end
 --- parents that one fetched would hang on no history, for `git gc` to drop.
 local function test_a_fetch_keeps_what_another_deepened_meanwhile(tmp: string)
   local source = assert(Git.open(scratch(tmp)))
-  local root = tmp .. "/r"
-  empty(root)
-  local refs = advertised_with({ { "refs/heads/main", THIRD } }, CAPS)
-  local function fetch(depth: integer, lines: string, pack: string): (Git.Fetched) | (nil, Failure)
-    return assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
-      timeout_ns = Clock.seconds(30), depth = depth, script = { refs, packed_after(lines .. "0000", pack) },
-    })
+  -- With a new cut too, the old one is looked for under the lock.
+  for i, lines in ipairs({ "", pkt("shallow " .. FIRST .. "\n") }) do
+    local root = tmp .. "/r" .. tostring(i)
+    empty(root)
+    local refs = advertised_with({ { "refs/heads/main", THIRD } }, CAPS)
+    local function fetch(depth: integer, cuts: string, pack: string): (Git.Fetched) | (nil, Failure)
+      return assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
+        timeout_ns = Clock.seconds(30), depth = depth, script = { refs, packed_after(cuts .. "0000", pack) },
+      })
+    end
+    local cut = cut_pack(source, THIRD)
+    assert(fetch(1, pkt("shallow " .. THIRD .. "\n"), cut))
+    local none, why = fetch_beside(root, { refs, packed_after(lines .. "0000", cut) }, 1, function()
+      assert(fetch(5, pkt("unshallow " .. THIRD .. "\n"), (assert(source:pack({ SECOND }, {})))))
+    end)
+    assert(none == nil and tostring(why):find("the cut at " .. THIRD .. " went while the fetch ran", 1, true) ~= nil,
+      tostring(why))
+    local repo = assert(Git.open(root))
+    assert(not repo:is_shallow() and #assert(repo:log({ from = THIRD })) == 3)
+    assert(not assert(Fs.status(root .. "/.git/shallow.lock")).exists)
   end
-  local cut = cut_pack(source, THIRD)
-  assert(fetch(1, pkt("shallow " .. THIRD .. "\n"), cut))
-  local none, why = fetch_beside(root, { refs, packed_after("0000", cut) }, 1, function()
-    assert(fetch(5, pkt("unshallow " .. THIRD .. "\n"), (assert(source:pack({ SECOND }, {})))))
-  end)
-  assert(none == nil and tostring(why):find("the cut at " .. THIRD .. " went while the fetch ran", 1, true) ~= nil,
-    tostring(why))
-  local repo = assert(Git.open(root))
-  assert(not repo:is_shallow() and #assert(repo:log({ from = THIRD })) == 3)
-  assert(not assert(Fs.status(root .. "/.git/shallow.lock")).exists)
 end
 
 --- A held `shallow.lock` refuses the fetch that would change the cuts, and

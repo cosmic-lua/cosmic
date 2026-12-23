@@ -4801,10 +4801,10 @@ local class Repository is Git.Repo
   --- of the pack is a window, not the whole. `settle` is called once the
   --- pack is whole and before any of it is in the store, with what tells
   --- the kind of an object the pack holds, and `land` once the pack is
-  --- written under a temporary name and only renames and its index are
-  --- left: where either refuses, nothing of the pack stays. A pack once in
-  --- the store is never taken out, as another process may have kept the
-  --- same one and moved its refs to it.
+  --- written under a temporary name, or is found in the store: a refusal of
+  --- either adds nothing to the store. A pack once in the store is never
+  --- taken out, as another process may have kept the same one and moved its
+  --- refs to it.
   function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
                            settle?: function(function(string): Git.Kind?): (true) | (nil, Failure),
                            land?: function(): (true) | (nil, Failure)): (integer) | (nil, Failure)
@@ -5519,7 +5519,8 @@ local class Repository is Git.Repo
       -- parents may be missing, and every refusal comes before the pack is
       -- in the store. Where the cuts change, `shallow` is locked while the
       -- pack and its index get their names, so `git gc` drops no cut whose
-      -- commit is about to land.
+      -- commit is about to land. A fetch that brings an old cut again and
+      -- changes none takes no lock, as in git, and only sees it is there.
       -- TODO: a process killed between the index's rename and shallow's, or
       -- a refusal of the second, leaves a commit that is uncut and lacks
       -- its parents, as in git. A fetch trusts what the store has, so the
