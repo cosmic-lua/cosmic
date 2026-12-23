@@ -748,8 +748,18 @@ local function test_non_table_headers_raise_naming_the_option()
 end
 
 local function test_a_method_that_is_no_string_raises()
-  local err = raised({ timeout_ns = Clock.seconds(60), method = 7 as string }) -- checked: cast_refused
-  assert(err:find("http: opts.method must be a string", 1, true) ~= nil, err)
+  local number = 7 as string -- checked: cast_refused
+  local err = raised({ timeout_ns = Clock.seconds(60), method = number })
+  assert(err:find("http: the method must be a string", 1, true) ~= nil, err)
+  local versions: {Http.RequestOptions} = {
+    { timeout_ns = Clock.seconds(60), version = "1.1" }, { timeout_ns = Clock.seconds(60), version = "2" },
+  }
+  for _, given in ipairs(versions) do
+    local ok, why = pcall(function() local _, _ = Http.request(number, url, given) end)
+    assert(not ok and tostring(why):find("http_test:%d+: http: the method must be a string") ~= nil, tostring(why))
+    ok, why = pcall(function() local _, _ = Http.request("PUT", url, { ...given, body = number }) end)
+    assert(not ok and tostring(why):find("http_test:%d+: http: opts.body must be a string") ~= nil, tostring(why))
+  end
 end
 
 local function test_a_non_string_script_entry_raises()

@@ -1018,7 +1018,7 @@ local function request_headers(opts: Http.Options, sent?: Sent): {string:string}
   end
   -- What the types say is a string, a Lua caller may make another value.
   if sent ~= nil and type(sent.method) ~= "nil" and type(sent.method) ~= "string" then
-    error("http: opts.method must be a string", CALLER - 1)
+    error("http: the method must be a string", CALLER - 1)
   end
   local via = opts.via
   if via ~= nil then
@@ -1524,8 +1524,8 @@ end
 --- the run it opens in, since a level counted inside the run would not
 --- reach the caller. A level of its own for [`request_headers`], as
 --- [`opened`] is.
-local function checked(opts: Http.Options)
-  local _, _ = request_headers(opts)
+local function checked(opts: Http.Options, sent?: Sent)
+  local _, _ = request_headers(opts, sent)
 end
 
 --- `fetch()` in a task of [`Poll.run`]: where it is called, in a task or
@@ -1625,9 +1625,10 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
   end
   local limit = body_limit(opts.max_bytes)
   if opts.version == "2" then
-    checked(opts)
+    local sent: Sent = { method = method, body = opts.body, length = opts.body_length }
+    checked(opts, sent)
     return within(function(): (Http.Body) | (nil, Failure)
-      local response, trouble = opened(url, opts, { method = method, body = opts.body, length = opts.body_length })
+      local response, trouble = opened(url, opts, sent)
       if response == nil then return nil, trouble end
       return whole(response, limit, opts.decompress == true, method)
     end)
