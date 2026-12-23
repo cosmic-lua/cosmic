@@ -395,7 +395,7 @@ function standalone.compile(file: string, source: string, variables?: {string:st
 end
 
 --- What `fn`, the top level or the main of a program the tool runs, returns for the arguments after it: called as [`Compiled.call`]
---- calls it, so an error it raises blames no line of the tool's.
+--- calls it, so an `error(e, 2)` in it blames no line of the tool's.
 function standalone.call(fn: standalone.Main, ...: any): any
   local value: any = Compiled.call(fn, ...)
   return value
