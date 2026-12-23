@@ -16,6 +16,7 @@ local Verb = require("cmd.cosmic.help.profile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("internal.build.bare")
+local plural = require("internal.build.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic profile` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -549,8 +550,8 @@ function verb.report(processes: {verb.Process}, options: verb.Options, empty?: i
       names[#names + 1] = clock
     end
     table.sort(names)
-    local head = ("%d %s, %s cpu, %s sampled on the %s clock, the longest %s wall"):format(#processes,
-      if #processes == 1 then "process" else "processes" end, ms_of_ns(cpu), ms_of_us(sampled),
+    local head = ("%s, %s cpu, %s sampled on the %s clock, the longest %s wall"):format(plural.count(#processes, "process", "processes"),
+      ms_of_ns(cpu), ms_of_us(sampled),
       table.concat(names, " and "), ms_of_ns(wall)) .. (", the largest peak resident set %.1f MB"):format(rss / 1024)
     if dropped > 0 then
       head = head .. (", %s dropped (no room in the tables)"):format(ms_of_us(dropped))

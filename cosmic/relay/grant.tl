@@ -32,6 +32,7 @@
 ---     local target = assert(Grant.parse("API.Example.com.:443"))
 ---     print(target.kind, target.text) -- name  api.example.com:443
 --- @tree
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")

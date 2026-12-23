@@ -550,7 +550,7 @@ local function doc_of(index: integer): {Lexer.Comment}
   local from = #comments + 1
   for i = #comments, 1, -1 do
     local c = comments[i]
-    if c.y ~= line or c.y <= floor then -- checked: nil_not_allowed*2
+    if c.y ~= line or c.y <= floor then
       break
     end
     from = i

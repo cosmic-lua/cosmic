@@ -42,6 +42,7 @@
 --- Clients that send ECH as GREASE (Chrome and other BoringSSL-based clients
 --- do, to a server that offers none) are indistinguishable from real ones, so
 --- the relay's policy for that status decides whether they connect.
+--- @computes
 
 local String = require("cosmic.string")
 local Failure = require("cosmic.failure")

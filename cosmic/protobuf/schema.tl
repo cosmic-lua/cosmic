@@ -61,6 +61,7 @@
 --- `fixed32`. A record that holds itself through its own fields, which no `decode` returns, has no bytes: `encode`
 --- of one does not return.
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Protobuf = require("cosmic.protobuf")

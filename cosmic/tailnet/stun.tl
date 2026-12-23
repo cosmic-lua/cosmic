@@ -15,6 +15,7 @@
 --- [`Stun.response`] and [`Stun.parse_request`] are the server's side,
 --- for a test.
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")

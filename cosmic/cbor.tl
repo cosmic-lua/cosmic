@@ -30,6 +30,7 @@
 --- `sort = true` also sorts each map's keys by their encoded bytes, which
 --- with the rest is section 4.2.1's core deterministic encoding.
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 

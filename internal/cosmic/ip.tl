@@ -14,6 +14,7 @@
 ---     local Ip = require("internal.cosmic.ip")
 ---     assert(Ip.loopback4("127.0.0.1") and not Ip.loopback4("127.0.0.01"))
 ---     assert(#Ip.address("::ffff:192.0.2.7") == 16)
+--- @computes
 
 local record Ip
   --- An IP prefix: an address's bytes (4 or 16, a byte string as

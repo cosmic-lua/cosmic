@@ -17,6 +17,7 @@
 --- read the whole block and is still in step: only that header list is
 --- refused.
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 local String = require("cosmic.string")

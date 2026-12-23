@@ -7,6 +7,7 @@
 --- resolves to is [`internal.build.link_resolve`]'s.
 ---
 --- See [`internal.build.links`] for the forms a link takes and what is prose.
+--- @computes
 
 local String = require("cosmic.string")
 
