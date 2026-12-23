@@ -29,7 +29,8 @@
 --- Git settles whether the tree's C is a release's: the files the
 --- release's commit holds under `c_inputs` are the files the index holds
 --- there, by mode and contents; the working tree is the index there; and
---- no file there is untracked. A commit the checkout lacks is fetched,
+--- no file there is untracked. internal/build/zig.tl runs this again where a source moved
+--- while it ran, so the C asked of is the C the boot ends with. A commit the checkout lacks is fetched,
 --- without its files, into a repository of this run's own: the checkout's
 --- is read and never written. A tree that is no git checkout, a commit
 --- that cannot be had, or C that differs, is no match, and [`bin/zig`]
@@ -65,10 +66,8 @@
 -- them, the core being bytes CI ran them on, and a stub an earlier zig
 -- boot installed stays as it was. It waits on the release carrying the
 -- stub where a script can take it, as it carries the core.
--- TODO: notice a C file edited while the bridge runs, as
--- internal/build/zig.tl's `watched_build` does for a zig boot: the match is asked
--- once, before the core is placed. It waits on `watched_build` taking a
--- step that is no zig command. `--core` prints the core this process runs on, which is how the
+
+--- `--core` prints the core this process runs on, which is how the
 --- core of a fetched release is found: its launcher has extracted it by
 --- then.
 
@@ -524,7 +523,7 @@ function SeededBoot.main(argv: {string}): integer
     if status == SeededBoot.refused then
       say("the tree's checker refused it, as said above; a boot with zig would refuse it too, so none is run")
     elseif status ~= 0 then
-      say(trouble .. "; building with zig")
+      say(trouble .. "; building with zig, unless a source moved meanwhile")
     end
   end
   local _, _ = Fs.remove_tree(work)

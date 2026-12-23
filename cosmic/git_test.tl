@@ -5,6 +5,7 @@
 --- here as literals.
 
 local Compress = require("cosmic.compress")
+local Defer = require("cosmic.defer")
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Fs = require("cosmic.fs")
@@ -1371,6 +1372,58 @@ local function test_an_index_write_keeps_the_extensions_that_hold(tmp: string)
   assert(extensions_of(root) == "")
 end
 
+--- The umask alone cuts the modes of what a commit and a new worktree
+--- make, as in git: 002 leaves them to the group, 077 to no one else.
+local function test_the_umask_cuts_each_mode(tmp: string)
+  local before = sys.umask(2)
+  local _ <close> = Defer.new(function() sys.umask(before) end)
+  for _, mask in ipairs({ 2, 0x3f }) do
+    sys.umask(mask)
+    local root = tmp .. "/repo" .. tostring(mask)
+    local top_of_worktree = tmp .. "/wt" .. tostring(mask)
+    empty(root, "main")
+    put(root, "a", "a\n")
+    put(root, "sub/run", "#!/bin/sh\n")
+    assert(sys.chmod(root .. "/sub/run", 0x1c0))
+    local repo = assert(Git.open(root))
+    --- The files and directories beneath `top`, `top` itself as "".
+    local function beneath(top: string): mut {string:boolean}
+      local names: mut {string:boolean} = { [""] = true }
+      for _, name in ipairs(assert(Fs.walk(top, { skip = function(dir: string): boolean
+        names[dir] = true
+        return false
+      end }))) do
+        names[name] = true
+      end
+      return names
+    end
+    local had = beneath(root)
+    assert(repo:add({ "a", "sub/run" }))
+    assert(repo:commit({ message = "one", author = WHO, committer = WHO }))
+    assert(repo:worktree_add(top_of_worktree, "HEAD"))
+    local function check(top: string, made: {string:boolean}, was: {string:boolean}): integer
+      local n = 0
+      for name in pairs(made) do
+        if was[name] == nil then
+          n = n + 1
+          local st = assert(Fs.stat(top .. "/" .. name))
+          local want = 0x1b6
+          if st.kind == "dir" or name == "sub/run" then
+            want = 0x1ff
+          elseif name:find("^%.git/objects/") ~= nil then
+            want = 0x124
+          end
+          want = want & ~mask
+          assert(st.mode & 0xfff == want, string.format("%s/%s is %o, not %o", top, name, st.mode & 0xfff, want))
+        end
+      end
+      return n
+    end
+    assert(check(root, beneath(root), had) > 20, "too little was made")
+    assert(check(top_of_worktree, beneath(top_of_worktree), {}) == 5, "the worktree holds .git, a, sub and sub/run")
+  end
+end
+
 --- core.sharedRepository gives the index the mode git gives it: what the group or all may do is added to the umask's
 --- mode, and an octal mode stands alone.
 local function test_shared_repository_gives_the_index_its_mode(tmp: string)
@@ -1486,7 +1539,7 @@ local function test_a_checkout_records_the_trees_entries(tmp: string)
   local wt = assert(assert(Git.open(root)):worktree_add(tmp .. "/wt", "HEAD"))
   local st = assert(wt:status())
   assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "staged " .. tostring(#st.staged))
-  assert(assert(Fs.stat(tmp .. "/wt/run")).mode & 0x1ff == 0x1ed)
+  assert(assert(Fs.stat(tmp .. "/wt/run")).mode & 0x40 ~= 0)
 end
 
 --- A file added where a directory was takes the directory's entries out of the index, and one added beneath what was a

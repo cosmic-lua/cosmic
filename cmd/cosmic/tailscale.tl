@@ -47,9 +47,9 @@
 --- no daemon: they join a tailnet as a node of their own
 --- ([`cmd/cosmic/tailnet.tl`], loaded for them alone).
 ---
---- `--json` prints the result of `status`, `whois`, `ping`, `file
---- targets` or `file list` as JSON
---- object, the fields of [`cosmic.tailscale`]'s record. `--socket
+--- `--json` prints the result of `status`, `whois` or `ping` as a JSON
+--- object, the fields of [`cosmic.tailscale`]'s record, and `file targets`
+--- and `file list` as an object a line. `--socket
 --- <path>` names the daemon's socket, where it is not where
 --- [`Tailscale.connect`] looks; those that ask no daemon take neither.
 ---
@@ -644,16 +644,16 @@ local function file_targets(to: verb.Io, complain: function(line: string), ts: T
     return bare.undone
   end
   if parsed.set["--json"] == true then
-    local list: mut {Json.Value} = {}
+    local list: mut {string} = {}
     for _, target in ipairs(targets) do
       local node = target.node
       local value: {string: Json.Value} = {
         stable_id = node.stable_id, name = node.name, host_name = node.host_name, os = node.os,
         addresses = strings(node.addresses), peerapi_url = target.peerapi_url,
       }
-      list[#list + 1] = value
+      list[#list + 1] = json_line(value)
     end
-    return bare.written(complain, to.out(json_line(Json.array(list))))
+    return bare.written(complain, to.out(table.concat(list)))
   end
   local lines: mut {{string}} = {}
   for _, target in ipairs(targets) do
@@ -731,12 +731,12 @@ local function file_list(to: verb.Io, complain: function(line: string), ts: Tail
     return bare.undone
   end
   if parsed.set["--json"] == true then
-    local list: mut {Json.Value} = {}
+    local list: mut {string} = {}
     for _, file in ipairs(files) do
       local value: {string: Json.Value} = { name = file.name, size = file.size }
-      list[#list + 1] = value
+      list[#list + 1] = json_line(value)
     end
-    return bare.written(complain, to.out(json_line(Json.array(list))))
+    return bare.written(complain, to.out(table.concat(list)))
   end
   local lines: mut {{string}} = {}
   for _, file in ipairs(files) do

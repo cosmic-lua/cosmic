@@ -16,7 +16,7 @@ local FILES <const>: {string: string} = {
 --- the zip with no entries for its directories.
 local function sources(dir: string): {string}
   for path, data in pairs(FILES) do
-    assert(Fs.mkdirs((dir .. "/site/" .. path):match("^(.*)/[^/]*$")))
+    assert(Fs.mkdirs(Fs.dirname(dir .. "/site/" .. path)))
     assert(Fs.write(dir .. "/site/" .. path, data))
   end
   local paths = { dir .. "/site" }
@@ -28,7 +28,7 @@ local function sources(dir: string): {string}
       assert(writer:add_dir("sub/deep"))
     end
     for _, name in ipairs({ "a.txt", "sub/b.bin", "sub/deep/c.txt" }) do
-      assert(writer:add_file(name, FILES[name]))
+      assert(writer:add_file(name, assert(FILES[name])))
     end
     assert(writer:close())
     paths[#paths + 1] = path
@@ -77,7 +77,7 @@ local function ustar(name: string, data: string): string
     return text .. string.rep("\0", width - #text)
   end
   local function octal(n: integer, width: integer): string
-    return padded(string.format("%0" .. (width - 1) .. "o", n), width)
+    return padded(string.format("%0" .. tostring(width - 1) .. "o", n), width)
   end
   local head = padded(name, 100) .. octal(420, 8) .. octal(0, 8) .. octal(0, 8) ..
     octal(#data, 12) .. octal(0, 12) .. "        " .. "0" .. padded("", 100) ..
@@ -86,7 +86,7 @@ local function ustar(name: string, data: string): string
   head = padded(head, 512)
   local sum = 0
   for i = 1, #head do
-    sum = sum + head:byte(i)
+    sum = sum + assert(head:byte(i))
   end
   head = head:sub(1, 148) .. string.format("%06o\0 ", sum) .. head:sub(157)
   return head .. data .. string.rep("\0", (512 - #data % 512) % 512)
@@ -101,7 +101,7 @@ local function test_open_refuses_what_is_no_source(dir: string)
   for _, name in ipairs({ "evil.tar", "rooted.tar", "notes.rar", "junk.zip", "missing" }) do
     local source, why = mirror.open(dir .. "/" .. name)
     assert(source == nil, name .. " opened")
-    assert(why ~= nil and why ~= "", name .. ": no reason")
+    assert(tostring(why) ~= "nil" and why ~= "", name .. ": no reason")
   end
   assert(Fs.write(dir .. "/dotted.tar", ustar("./top.txt", "top\n") .. string.rep("\0", 1024)))
   local dotted = assert(mirror.open(dir .. "/dotted.tar"))
@@ -115,23 +115,23 @@ local class Memory is mirror.Source
 
   function stat(self, path: string): mirror.Info?, string
     if self.files[path] ~= nil then
-      return { kind = "file", size = #self.files[path] }
+      return { kind = "file", size = #assert(self.files[path]) }, ""
     elseif path == "" or path == "sub" then
-      return { kind = "dir", size = 0 }
+      return { kind = "dir", size = 0 }, ""
     end
     return nil, "no " .. path
   end
 
   function list(self, path: string): {string}?, string
-    if path == "" then return { "sub", "z.txt" } end
-    if path == "sub" then return { "y.txt" } end
+    if path == "" then return { "sub", "z.txt" }, "" end
+    if path == "sub" then return { "y.txt" }, "" end
     return nil, "not a directory: " .. path
   end
 
   function read(self, path: string): string?, string
     local data = self.files[path]
     if data == nil then return nil, "no " .. path end
-    return data
+    return data, ""
   end
 end
 
@@ -140,12 +140,13 @@ local function test_a_listing_of_any_source_is_what_serve_answers()
   local text, why = mirror.listing(memory, "")
   assert(text ~= nil, why)
   local got = Json.decode(text)
-  assert(got is {any}, text)
-  assert(#got == 2, text)
-  local dir_entry, file_entry = got[1] as {string: any}, got[2] as {string: any}
-  assert(dir_entry.name == "sub" and dir_entry.type == "dir", text)
-  assert(file_entry.name == "z.txt" and file_entry.type == "file" and file_entry.size == 5 and
-      file_entry.sha256 == Hash.hex_sha256("zulu\n"), text)
+  local entries = assert(Json.array_of(got), text)
+  assert(#entries == 2, text)
+  local dir_entry = assert(Json.object_of(entries[1]), text)
+  local file_entry = assert(Json.object_of(entries[2]), text)
+  assert(dir_entry["name"] == "sub" and dir_entry["type"] == "dir", text)
+  assert(file_entry["name"] == "z.txt" and file_entry["type"] == "file" and file_entry["size"] == 5 and
+      file_entry["sha256"] == Hash.hex_sha256("zulu\n"), text)
   local inner = assert(mirror.listing(memory, "sub"))
   assert(inner:find("y.txt", 1, true), inner)
 end

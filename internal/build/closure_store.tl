@@ -771,27 +771,22 @@ end
 --- [`internal.build.tree_checks`] (`declarations`) refuses a declaration
 --- that requires a name the tree has neither of.
 local function declared(basis: closure_store.Basis, names: {string}): {string}
-  local seen: mut {string:boolean} = {}
-  local out: mut {string} = {}
-  local stack: mut {string} = {}
+  local roots: mut {string} = {}
   for _, name in ipairs(names) do
-    stack[#stack + 1] = name
+    roots[#roots + 1] = name
     for _, beside in ipairs(declared_beside[name] or {}) do
-      stack[#stack + 1] = beside
+      roots[#roots + 1] = beside
     end
   end
-  while #stack > 0 do
-    local name = table.remove(stack)
-    if name ~= nil and seen[name] ~= true and basis.decls[name] ~= nil then
-      seen[name] = true
-      out[#out + 1] = name
-      local requires = assert(basis.decl_requires[name], "a declaration is stored with its requires")
-      for _, required in ipairs(requires) do
-        stack[#stack + 1] = required
-      end
-    end
+  local reached, _ = CodeWalk.walk(roots, function(name: string): ({string}) | (nil, Failure)
+    if basis.decls[name] == nil then return {} end
+    local requires = assert(basis.decl_requires[name], "a declaration is stored with its requires")
+    return requires
+  end)
+  local out: mut {string} = {}
+  for _, name in ipairs(reached or {}) do
+    if basis.decls[name] ~= nil then out[#out + 1] = name end
   end
-  table.sort(out)
   return out
 end
 
