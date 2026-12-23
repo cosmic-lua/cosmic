@@ -65,6 +65,7 @@ local Poll = require("cosmic.poll")
 -- (see cosmic/store.tl for why).
 local x509 = require("internal.cosmic.x509")
 local Trust = require("internal.cosmic.trust")
+local Waits = require("internal.cosmic.waits")
 
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -479,11 +480,11 @@ local record Http
     --- Whether to ask for a compressed body and decode it: the request
     --- carries `Accept-Encoding: zstd, gzip, deflate` unless `headers`
     --- names an Accept-Encoding of its own, and the body is read through
-    --- each coding the response's `Content-Encoding` names, the last
-    --- first. `deflate` is read as zlib (RFC 9110) or, as servers also
+    --- the coding the response's `Content-Encoding` names. `deflate` is read as zlib (RFC 9110) or, as servers also
     --- send it, raw deflate; `identity` is no coding. A coding none of
-    --- these names, or more than 5 of them, fails the open (nil and why,
-    --- the response closed);
+    --- these names, or two codings, one over the other, fail the open (nil and why,
+    --- the response closed); past `timeout_ns` a read fails, though
+    --- all of the body has come;
     --- corrupt data, or bytes after the compressed data, fail the read,
     --- naming the coding. `headers` stay as the server
     --- sent them, so a Content-Length counts the bytes before decoding;
@@ -714,6 +715,8 @@ local class DecodingReader is Stream.Reader
   mut ended: boolean
   --- The failure every read returns after the first, its kind kept.
   mut failed?: Failure
+  --- When the whole request ends, nil for no limit.
+  deadline?: integer
   skip?: function(DecodingReader, n: integer): (true) | (nil, Failure)
 
   --- Fails the reader for good, as every Reader here does after an error.
@@ -722,6 +725,27 @@ local class DecodingReader is Stream.Reader
     self.failed = failed
     local _, _ = self.source:close()
     return failed
+  end
+
+  --- Asked before each step: fails the reader past the request's
+  --- deadline or in a cancelled task, and lets the run's other tasks go
+  --- on where it has decoded for long. A body that decodes to little or
+  --- nothing, or to much, meets no other limit while its bytes are here.
+  function held(self): Failure?
+    local give_way, cancelled = Waits.give_way, Waits.cancelled
+    if give_way ~= nil then give_way() end
+    local why: Failure? = nil
+    local deadline = self.deadline
+    if cancelled ~= nil and cancelled() then
+      why = Failure.of_words(Poll.CANCELLED)
+    elseif deadline ~= nil and Clock.monotonic_ns() >= deadline then
+      why = Failure.timeout("http: the request took longer than opts.timeout_ns")
+    end
+    if why ~= nil then
+      self.failed = why
+      local _, _ = self.source:close()
+    end
+    return why
   end
 
   --- The codec for the reader's coding, made from `head`, the body's
@@ -755,6 +779,8 @@ local class DecodingReader is Stream.Reader
     local failed = self.failed
     if failed ~= nil then return nil, failed end
     while true do
+      local late = self:held()
+      if late ~= nil then return nil, late end
       local codec = self.codec
       if codec ~= nil and codec:pending() then
         local out, trouble = self:feed("", max_bytes)
@@ -813,44 +839,36 @@ local function skip_decoded(self: Response, n: integer): (true) | (nil, Failure)
   return discard(self.body, n)
 end
 
---- The most codings of one body, as curl's: each holds a window of up
---- to 8 MiB, which a few bytes of the body ask for.
-local MOST_CODINGS <const> = 5
-
---- `response` with its body decoded from each coding its
---- Content-Encoding names, or nil and why when one is none this reads
---- (the response is closed then). `response` itself when it names none.
-local function decoded(response: Response): Response?, string
+--- `response` with its body decoded from the coding its
+--- Content-Encoding names, or nil and why when that is none this reads,
+--- or it names two (the response is closed then). `response` itself when
+--- it names none. Two are refused because a few bytes of the one could
+--- hold gigabytes of the other, which itself decodes to nothing.
+local function decoded(response: Response, deadline: integer?): Response?, string
   local named = response.headers["content-encoding"]
   if named == nil then return response, "" end
-  local codings: mut {string} = {}
+  local coding = ""
   for listed in named:gmatch("[^,]+") do
-    local coding = String.trim(listed):lower()
-    if coding ~= "identity" and coding ~= "" then
-      if coding ~= "zstd" and coding ~= "gzip" and coding ~= "x-gzip" and coding ~= "deflate" then
+    local one = String.trim(listed):lower()
+    if one ~= "identity" and one ~= "" then
+      if one ~= "zstd" and one ~= "gzip" and one ~= "x-gzip" and one ~= "deflate" then
         local _, _ = response:close()
-        return nil, ("http: cannot decode a body of Content-Encoding %q"):format(coding)
+        return nil, ("http: cannot decode a body of Content-Encoding %q"):format(one)
       end
-      codings[#codings + 1] = coding
+      if coding ~= "" then
+        local _, _ = response:close()
+        return nil, ("http: the response's Content-Encoding names more than one coding, %s and %s; without " ..
+          "opts.decompress the body comes as sent"):format(coding, one)
+      end
+      coding = one
     end
   end
-  if #codings == 0 then return response, "" end
-  if #codings > MOST_CODINGS then
-    local _, _ = response:close()
-    return nil, "http: the response's Content-Encoding names more codings than the most, " .. tostring(MOST_CODINGS)
-  end
-  local body: Stream.Reader = response.body
-  for i = #codings, 1, -1 do
-    local coding = codings[i]
-    if coding ~= nil then
-      local reader: DecodingReader = {
-        source = body, coding = coding, codec = nil, head = "", ended = false, failed = nil,
-        skip = skip_decoding,
-      }
-      body = reader
-    end
-  end
-  response.body = body
+  if coding == "" then return response, "" end
+  local reader: DecodingReader = {
+    source = response.body, coding = coding, codec = nil, head = "", ended = false, failed = nil,
+    deadline = deadline, skip = skip_decoding,
+  }
+  response.body = reader
   response.skip = skip_decoded
   return response, ""
 end
@@ -1455,6 +1473,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       local turned, why = take_turn(pacer)
       if not turned then return nil, Failure.of_words(why) end
     end
+    local began = Clock.monotonic_ns()
     held.script = if replies ~= nil then require("cosmic.http.script").new(replies, first) else nil end
     local response, trouble = fetched(url, held, sent)
     if response == nil then
@@ -1476,7 +1495,8 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     end
     if not again then
       if decompress then
-        local plain, why = decoded(response)
+        local plain, why = decoded(response,
+          if held.timeout_ns >= 0 then began + math.min(held.timeout_ns, Poll.MOST_NS) else nil end)
         if plain == nil then return nil, Failure.of_words(why) end
         response = plain
       end
