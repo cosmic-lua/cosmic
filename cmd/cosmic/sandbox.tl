@@ -342,7 +342,7 @@ local function request_of(argv: {string}): Request?, string
     words[#words + 1] = argv[slot]
   end
   local parsed, trouble = Flags.parse(words, 1, spec)
-  if parsed == nil then return nil, trouble end
+  if parsed == nil then return nil, tostring(trouble) end
   local policy, why = table_of(parsed)
   if policy == nil then return nil, why end
   local request: Request = {

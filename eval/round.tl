@@ -108,7 +108,7 @@ local SPEC <const>: {string: Flags.Option} = {
 --- Reads the command line: one list of tasks, and the options of `SPEC`.
 function Round.parse(argv: {string}): Round.Options?, string
   local got, why = Flags.parse(argv, 1, SPEC)
-  if got == nil then return nil, why end
+  if got == nil then return nil, tostring(why) end
   local list = got.words[1]
   if list == nil then return nil, "tasks are required" end
   if #got.words > 1 then return nil, "one list of tasks only: " .. got.words[2]! end

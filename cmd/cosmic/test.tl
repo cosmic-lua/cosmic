@@ -242,7 +242,7 @@ local function options_of(argv: {string}): Read
   end
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
-    log:complain("test: " .. parse_trouble)
+    log:complain("test: " .. tostring(parse_trouble))
     return { code = 2 }
   end
   for _, word in ipairs(parsed.words) do

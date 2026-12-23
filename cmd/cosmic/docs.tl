@@ -47,7 +47,7 @@ end
 local function run(argv: {string}): integer
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(DocsCommand.spec))
   if parsed == nil then
-    log:complain("docs: " .. parse_trouble)
+    log:complain("docs: " .. tostring(parse_trouble))
     return 2
   end
   local exit = require("internal.build.reboot").stale_exit(argv, true)

@@ -2267,7 +2267,7 @@ local function main(self: McpServer.Instance, called: string, argv: {string}, fr
   end
   local parsed, trouble = Flags.parse(argv, from or 1, MAIN_OPTIONS)
   if parsed == nil then
-    say("mcp: " .. trouble .. "; --help lists the options")
+    say("mcp: " .. tostring(trouble) .. "; --help lists the options")
     return 2
   end
   if #parsed.words > 0 then
