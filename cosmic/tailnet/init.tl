@@ -1974,15 +1974,15 @@ local class Node is WebTailnet.Node
     local function again(): boolean return passing end
     -- The pairs of `wanted` (the first of the node's names where nil),
     -- kept in `kept` (the node's state's certs/<domain> where nil).
-    local function pairs_of(wanted: string?, kept: string?, min_validity_ns?: integer): {Tls.Pair}?, string
+    local function pairs_of(wanted: string?, kept: string?, min_validity_ns?: integer): ({Tls.Pair}) | (nil, Failure)
       if self.map == nil then
-        return nil, "tailnet: the node is not up: certs reads its name from the map, so bring it up first " ..
-          "(node:up() in the app's lifespan)"
+        return nil, Failure.new("tailnet: the node is not up: certs reads its name from the map, so bring it up " ..
+            "first (node:up() in the app's lifespan)")
       end
       local domains = self:cert_domains()
       if #domains == 0 then
-        return nil, "tailnet: control gives this node no name to certify: turn on MagicDNS and " ..
-          "HTTPS Certificates in the tailnet's DNS settings"
+        return nil, Failure.new("tailnet: control gives this node no name to certify: turn on MagicDNS and " ..
+            "HTTPS Certificates in the tailnet's DNS settings")
       end
       local domain = wanted or domains[1]!
       local listed = false
@@ -1991,8 +1991,8 @@ local class Node is WebTailnet.Node
       end
       if not listed then
         passing = true
-        return nil, ("tailnet: %s is none of the node's names to certify: %s"):format(domain,
-          table.concat(domains, ", "))
+        return nil, Failure.new(("tailnet: %s is none of the node's names to certify: %s"):format(domain,
+          table.concat(domains, ", ")))
       end
       local auto = issuers[domain]
       if auto == nil then
@@ -2000,7 +2000,7 @@ local class Node is WebTailnet.Node
         local state = self.options.state
         if dir == nil and state is string then dir = state .. "/certs/" .. domain end
         if dir == nil then
-          return nil, "tailnet: certs needs opts.dir to keep the certificate in: the node's state is no directory"
+          return nil, Failure.new("tailnet: certs needs opts.dir to keep the certificate in: the node's state is no directory")
         end
         auto = Cert.auto({
           domain = domain, dir = dir, settle_ns = o.settle_ns, directory = o.directory, classical = o.ca_classical,
@@ -2028,7 +2028,7 @@ local class Node is WebTailnet.Node
         issuers[domain] = auto
       end
       local got, why = auto.source(min_validity_ns)
-      if got ~= nil then return got, "" end
+      if got ~= nil then return got end
       if auto.again() then passing = true end
       return nil, why
     end
@@ -2036,7 +2036,7 @@ local class Node is WebTailnet.Node
     local last: mut {string: {Tls.Pair}} = {}
     -- Why the last load lacks a new certificate for some of `many`.
     local lacks: string? = nil
-    return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+    return Tls.certs(function(min_validity_ns?: integer): ({Tls.Pair}) | (nil, Failure)
       passing = false
       reconnect_left = RECONNECT_WAIT_NS
       if many == nil then return pairs_of(o.domain, o.dir, min_validity_ns) end
@@ -2048,11 +2048,11 @@ local class Node is WebTailnet.Node
         local dir = o.dir
         -- Loaded on its own first, so a name whose issuer raises or
         -- whose pair is refused fails alone.
-        local ok, why = Tls.certs(function(least?: integer): {Tls.Pair}?, string
+        local ok, why = Tls.certs(function(least?: integer): ({Tls.Pair}) | (nil, Failure)
           local pairs_got, trouble = pairs_of(name, if dir ~= nil then dir .. "/" .. name else nil end, least)
           if pairs_got == nil then return nil, trouble end
           given[name] = pairs_got
-          return pairs_got, ""
+          return pairs_got
         end):load(min_validity_ns)
         local pairs_given = given[name]
         if ok and pairs_given ~= nil then
@@ -2070,9 +2070,9 @@ local class Node is WebTailnet.Node
         end
       end
       local why = table.concat(lacking, "; ")
-      if #all == 0 then return nil, why end
+      if #all == 0 then return nil, Failure.new(why) end
       lacks = if #lacking > 0 then why else nil end
-      return all, ""
+      return all
     end, { again = again, lacking = function(): string? return lacks end, alpn = o.alpn, classical = o.classical, clients = o.clients })
   end
 

@@ -33,6 +33,13 @@ end
 --- spells it; "" where it returns nothing or is no function.
 local function returned(signature: string): string
   local bare = signature:gsub("^mut ", "")
+  -- A field's or an alias's type written in brackets, as an optional one is (`f: (function(): boolean, string)?`),
+  -- is what the brackets hold.
+  local name, held = bare:match("^([%w_]+%??: )(%b())%??$")
+  if name == nil then
+    name, held = bare:match("^(type [^=]*= )(%b())%??$")
+  end
+  if name ~= nil and held ~= nil then bare = name .. held:sub(2, -2) end
   local after = bare:match("^function[^(]*(%(.*)$") or bare:match("^[%w_]+%??: function[^(]*(%(.*)$") or
     bare:match("^type [^=]*= function[^(]*(%(.*)$")
   if after == nil then return "" end
