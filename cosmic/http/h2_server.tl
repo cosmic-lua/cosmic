@@ -160,6 +160,10 @@ local CHUNK <const> = 64 * 1024
 local PACE <const> = 64 * 1024
 --- How long the writer has to send what is queued once the connection ends.
 local FLUSH_NS <const> = Clock.seconds(1)
+--- How long a connection that has opened no stream is not yet idle: a
+--- client sends its first request as it connects, and a full server that
+--- closed the connection before it was read would serve none.
+local FRESH_NS <const> = Clock.ms(250)
 
 --- A Reader of `first`, then of `rest`: the bytes read past the preface
 --- of a connection in the clear, before its own.
@@ -1131,13 +1135,26 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
       end_all()
     end
   end)
+  local began = Clock.monotonic_ns()
+  local settled_at = began + math.min(FRESH_NS, o.idle_ns)
+  --- How long the connection is still fresh, 0 once it is not.
+  local function fresh(): integer
+    return if c.last_id == 0 and not c.draining then math.max(0, settled_at - Clock.monotonic_ns()) else 0 end
+  end
+  local leaving = false
   o.started(function()
-    Steps.goaway(c, H2.NO_ERROR, "")
+    leaving = true
+    if fresh() == 0 then Steps.goaway(c, H2.NO_ERROR, "") end
   end)
   -- The connection's own task: ends one idle past `idle_ns`, and one
   -- draining once its last stream is done.
   while c.core.failed == nil do
-    if c.active == 0 then
+    local unsettled = fresh()
+    if leaving and unsettled == 0 then Steps.goaway(c, H2.NO_ERROR, "") end
+    if c.active == 0 and unsettled > 0 then
+      local ok, why = c.busy:wait(unsettled)
+      if not ok and why.kind ~= "timeout" then break end
+    elseif c.active == 0 then
       if c.draining then
         Steps.finish(c, Failure.coded("h2: the connection ended with GOAWAY", H2.NO_ERROR))
         break
@@ -1145,7 +1162,9 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
       o.idle(true)
       -- A full server ends it at once, before there is a wait to wake.
       if not c.draining then
-        local ok, why = c.busy:wait(o.idle_ns)
+        -- The time it was fresh is idle time too.
+        local waited = if c.last_id == 0 then Clock.monotonic_ns() - began else 0 end
+        local ok, why = c.busy:wait(math.max(0, o.idle_ns - waited))
         if not ok then
           if why.kind ~= "timeout" then
             o.idle(false)
