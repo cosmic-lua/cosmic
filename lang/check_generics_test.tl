@@ -1104,6 +1104,12 @@ local function test_a_type_parameter_is_fixed_by_a_function_of_two_lists()
   -- The type found is held to the bound, and to the rest of the call.
   Programs.refused(head .. "local q = use(function(n: integer): integer? return n end)\nprint(q)\n", "bound_unmet")
   Programs.refused(head .. "local q: string? = use(mine)\nprint(q)\n", "not_assignable")
+  -- It does not choose among overloads, which only a declaration file has: the one that fits without it is taken.
+  local lib = "local record lib\n  run: function<T is Some>(function(integer): (T) | (nil, string)): T\n" ..
+    "  run: function(any): string\nend\nreturn lib\n"
+  local r = Programs.run("local lib = require(\"lib\")\nlocal function mine(n: integer): (integer) | (nil, string)\n" ..
+      "  if n == 0 then return nil, \"z\" end\n  return n\nend\nlocal s = lib.run(mine)\nlocal t: string = s\nprint(t)\n", nil, { lib = lib })
+  assert(Programs.codes(r) == "", Programs.codes(r))
 end
 
 --- A test against `false` drops `false` where it fails: `T | false` is `T` there, so "none" as a value is taken apart
