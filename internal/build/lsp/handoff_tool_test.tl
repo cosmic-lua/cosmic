@@ -1,17 +1,22 @@
 --- A session of `cosmic lsp` handed over an `exec` ([`internal.build.lsp.handoff`]) to this program itself, run by its
---- launcher as a rebuilt tool is. What a session hands over, and when, is in handoff_test.tl.
+--- launcher as a rebuilt tool is, and a listener replaced so. What a session hands over, and when, is in handoff_test.tl.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
 local Test = require("cosmic.test")
 local build_paths = require("internal.build.paths")
 local protocol = require("internal.build.lsp.protocol")
 local session_fixture = require("internal.build.lsp.session_fixture")
 
---- The program itself, and the system's shell, which runs its launcher.
-Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" } } }
+--- The program itself, the system's shell, which runs its launcher, and a loopback a listener listens on.
+Test.policy{
+  profiles = { "cosmic", "system" },
+  grants = { { path = "o/bin", letters = "rx" } },
+  loopback = { "127.0.0.1" },
+}
 
 --- Serves standard input in the project it runs in, as `cosmic lsp` does, and at a save takes the tool for one the
 --- checkout has outdated and rebuilt: [`reboot.recheck`]'s part, its hook asked and the process replaced by the program
@@ -110,4 +115,105 @@ local function test_a_file_handed_to_another_process_is_no_session_of_this_one(t
         timeout_ns = Clock.seconds(30) })
   local result = assert(Child.run(started.argv, started.options))
   assert(result.stdout == "nil\tfalse\n", (result.stdout or "") .. (result.stderr or ""))
+end
+
+--- Listens as `cosmic lsp --listen` does, at a port the system chooses, and takes the tool for one its checkout has
+--- outdated from the first open on, by the files it was itself entered for then. The first time it is to be replaced it is not, as where a rebuild fails; the second, at
+--- files that changed since, the program running the command line given takes its place.
+local LISTENING <const> = [[
+local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local Proc = require("cosmic.proc")
+local bare = require("internal.build.bare")
+local handoff = require("internal.build.lsp.handoff")
+local lsp = require("internal.build.lsp")
+local asked, replaced = 0, 0
+Proc.exit(lsp.listening(assert(Fs.absolute(".")), { Net.tcp("127.0.0.1", 0) }, {
+  outdated = function(): string?
+    asked = asked + 1
+    -- The first open finds the files a listener was replaced for whose place this one took, and the third those the second
+    -- was not replaced for.
+    return if asked == 1 then "entered" elseif asked <= 3 then "first" else "second" end
+  end,
+  replace = function(argv: {string}, outdated: string)
+    replaced = replaced + 1
+    bare.err("replacing " .. tostring(replaced) .. " at " .. tostring(asked))
+    if replaced == 1 then return end
+    local environment = Env.all()
+    for name, value in pairs(handoff.listening(outdated)) do
+      environment[name] = value
+    end
+    local words: mut {string} = { assert(Proc.executable()) }
+    for _, word in ipairs(argv) do
+      words[#words + 1] = word
+    end
+    error(tostring(Proc.exec(words, { env = environment })))
+  end,
+}, "entered"))
+]]
+
+--- A listener whose tool is outdated ends its connections and listens again at the port it had: itself where it was not
+--- replaced, held by the same files no second time, and the program that takes its place once the files have changed.
+local function test_a_listener_outdated_by_its_checkout_starts_again_where_it_listened(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/project"))
+  local root = session_fixture.made_project(tmp .. "/project")
+  local err = tmp .. "/err"
+  local fd = assert(Fs.open_write(err)):release()
+  local started = Test.cosmic({ "-e", LISTENING }, { cwd = root, stdout = fd, stderr = fd, timeout_ns = Clock.seconds(60) })
+  local handle <close> = assert(Child.start(started.argv, started.options))
+  assert(Fs.close(fd))
+  local deadline = Clock.monotonic_ns() + Clock.seconds(30)
+  --- Waits until the listener has said it listens `times` times, always at one port, which it returns.
+  local function listens(times: integer): integer
+    while true do
+      local said = assert(Fs.read(err))
+      local count = 0
+      local port: string? = nil
+      for at in said:gmatch("cosmic: lsp: listening at 127%.0%.0%.1:(%d+)\n") do
+        assert(port == nil or port == at, said)
+        port, count = at, count + 1
+      end
+      if count >= times and port ~= nil then return assert(math.tointeger(tonumber(port))) end
+      assert(Clock.monotonic_ns() < deadline, said)
+      local ended, _ = Child.wait_any({ handle }, Clock.ms(10))
+      assert(ended == nil, said)
+    end
+  end
+  --- Connects and opens a document with an error in it. Where the connection `lasts`, it is told of the error and asks
+  --- again; else the connection ends, whatever was sent first.
+  local function opens(port: integer, lasts: boolean)
+    local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(20) }))
+    assert(conn:write(protocol.frame(session_fixture.initialize(root)) ..
+        protocol.frame(session_fixture.open(root, "main.tl", 'local n: integer = "x"\nreturn n\n'))))
+    local frames = protocol.frames(conn)
+    if lasts then
+      assert(frames:next())
+      local published = assert(frames:next(), "the connection ended")
+      assert(published:find("not_assignable", 1, true) ~= nil, published)
+      assert(conn:write(protocol.frame(session_fixture.at(7, "textDocument/definition", root, "main.tl", 1, 7))))
+      assert(session_fixture.sent((assert(frames:next(), "the connection ended"))).id == 7)
+      return
+    end
+    while true do
+      local body, why = frames:next()
+      if body == nil then
+        assert(why:find("timed out", 1, true) == nil, "the connection outlived the tool: " .. why)
+        return
+      end
+    end
+  end
+  local entered = listens(1)
+  opens(entered, true)
+  opens(entered, false)
+  local port = listens(2)
+  -- The files it was not replaced for hold it no second time, and files that changed since do.
+  opens(port, true)
+  opens(port, false)
+  opens(listens(3), true)
+  assert(handle:stop())
+  local result = assert(handle:wait(Clock.seconds(20)))
+  local said = assert(Fs.read(err))
+  assert(result.code == 0 and said:find("replacing 1 at 2\n", 1, true) ~= nil and
+      said:find("replacing 2 at 4\n", 1, true) ~= nil, tostring(result.code) .. ": " .. said)
 end
