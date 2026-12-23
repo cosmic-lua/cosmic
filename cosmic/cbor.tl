@@ -165,8 +165,9 @@ local function float(x: number): string
   return "\xfb" .. double
 end
 
---- Appends the bytes of `item` to `out`, in pieces.
-local function write(item: Cbor.Item, sort: boolean, out: mut {string})
+--- Appends the bytes of `item` to `out`, in pieces. `spelled_keys` holds
+--- the bytes of map keys in it that are spelled already.
+local function write(item: Cbor.Item, sort: boolean, out: mut {string}, spelled_keys?: {Item: string})
   local kind = item.kind
   if kind == "text" or kind == "bytes" then
     local s = item.bytes
@@ -185,8 +186,13 @@ local function write(item: Cbor.Item, sort: boolean, out: mut {string})
     out[#out + 1] = piece
     if not sort then
       for _, entry in ipairs(entries) do
-        write(entry.key, false, out)
-        write(entry.value, false, out)
+        local known = if spelled_keys ~= nil then spelled_keys[entry.key] else nil end
+        if known ~= nil then
+          out[#out + 1] = known
+        else
+          write(entry.key, false, out, spelled_keys)
+        end
+        write(entry.value, false, out, spelled_keys)
       end
       return
     end
@@ -210,7 +216,7 @@ local function write(item: Cbor.Item, sort: boolean, out: mut {string})
     local piece = head(4, #items)
     out[#out + 1] = piece
     for _, each in ipairs(items) do
-      write(each, sort, out)
+      write(each, sort, out, spelled_keys)
     end
   elseif kind == "float" then
     local x = item.number
@@ -223,7 +229,7 @@ local function write(item: Cbor.Item, sort: boolean, out: mut {string})
     if of == nil then error("cbor: a tag item tags nothing", 0) end
     local piece = head(6, tag)
     out[#out + 1] = piece
-    write(of, sort, out)
+    write(of, sort, out, spelled_keys)
   elseif kind == "big" then
     local magnitude = item.bytes
     if magnitude == nil then error("cbor: a big item has no bytes", 0) end
@@ -250,9 +256,9 @@ local function write(item: Cbor.Item, sort: boolean, out: mut {string})
 end
 
 --- The bytes of `item` as one string.
-local function spell(item: Cbor.Item, sort: boolean): string
+local function spell(item: Cbor.Item, sort: boolean, spelled_keys?: {Item: string}): string
   local out: mut {string} = {}
-  write(item, sort, out)
+  write(item, sort, out, spelled_keys)
   return table.concat(out)
 end
 
@@ -334,14 +340,22 @@ local function chunks(text: string, at: integer, major: integer): string, intege
   end
 end
 
+--- Whether the head `b` starts an array, a map or a tag, which hold other items.
+local function holds_items(b: integer): boolean
+  return b >= 0x80 and b < 0xe0
+end
+
 --- The item of `text` from `at`, inside `depth - 1` others, and where the
---- bytes after it start.
-local function read(text: string, at: integer, depth: integer, max_depth: integer): Item, integer
+--- bytes after it start. Inside a map key, `spelled_keys` takes the bytes
+--- of each key of a map there: the outer key is spelled with them, so that
+--- keys inside keys are not each spelled again at every level.
+local function read(text: string, at: integer, depth: integer, max_depth: integer,
+                    spelled_keys?: mut {Item: string}): Item, integer
   local b = text:byte(at)
   if b == nil then stop("the bytes end inside an item") end
   local major, ai = b >> 5, b & 0x1f
   at = at + 1
-  if major >= 4 and major <= 6 and depth > max_depth then
+  if holds_items(b) and depth > max_depth then
     stop(("items nest past max_depth (%d)"):format(max_depth))
   end
   if major == 2 or major == 3 then
@@ -372,7 +386,7 @@ local function read(text: string, at: integer, depth: integer, max_depth: intege
         break
       end
       local each: Item
-      each, next_at = read(text, next_at, depth + 1, max_depth)
+      each, next_at = read(text, next_at, depth + 1, max_depth, spelled_keys)
       items[#items + 1] = each
     end
     return { kind = "array", items = items }, next_at
@@ -392,19 +406,21 @@ local function read(text: string, at: integer, depth: integer, max_depth: intege
         break
       end
       local key, value: Item, Item
-      key, next_at = read(text, next_at, depth + 1, max_depth)
+      local inside: mut {Item: string}? = if holds_items(text:byte(next_at) or 0) then {} else nil end
+      key, next_at = read(text, next_at, depth + 1, max_depth, inside)
       local met: boolean?
       if key.kind == "text" then
         local s = key.bytes!
         met = texts[s]
         texts[s] = true
       else
-        local bytes = if key.kind == "integer" then whole(key.integer!) else spell(key, false) end
+        local bytes = if key.kind == "integer" then whole(key.integer!) else spell(key, false, inside) end
         met = spelled[bytes]
         spelled[bytes] = true
+        if spelled_keys ~= nil then spelled_keys[key] = bytes end
       end
       if met == true then stop("a map holds a key twice") end
-      value, next_at = read(text, next_at, depth + 1, max_depth)
+      value, next_at = read(text, next_at, depth + 1, max_depth, spelled_keys)
       entries[#entries + 1] = { key = key, value = value }
     end
     return { kind = "map", entries = entries }, next_at
@@ -413,7 +429,7 @@ local function read(text: string, at: integer, depth: integer, max_depth: intege
     if n == nil then
       stop(if big ~= "" then "a tag number past the 64-bit signed range is not taken" else "a tag cannot be indefinite" end)
     end
-    local of, next_at = read(text, after, depth + 1, max_depth)
+    local of, next_at = read(text, after, depth + 1, max_depth, spelled_keys)
     return { kind = "tag", tag = n, of = of }, next_at
   end
   if ai < 24 then return { kind = "simple", simple = ai }, at end

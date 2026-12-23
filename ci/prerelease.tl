@@ -21,6 +21,7 @@
 -- by accepting assets identical to the staged ones. Nothing here marks a
 -- release as the latest (ci/release_promote.tl does), and nothing prunes old
 -- ones.
+local Archive = require("cosmic.archive")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -33,6 +34,7 @@ local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
 local StepEnv = require("ci.step_env")
+local Stream = require("cosmic.stream")
 
 local record Prerelease
   --- The platform legs, in the byte order of their products'
@@ -1175,6 +1177,36 @@ function Prerelease.vendor_assets(dir: string, repository: string, commit: strin
   return { key = key, names = names }
 end
 
+--- The files in the archive at `path`, each by the sha256 of its bytes.
+local function digests_in(path: string): {string:string}
+  local reader = assert(Archive.open(path))
+  local digests: mut {string:string} = {}
+  while true do
+    local entry, trouble = reader:next()
+    assert(entry ~= nil, path .. ": " .. tostring(trouble))
+    if entry == false then break end
+    digests[entry.path] = Hash.hex_sha256(assert(Stream.read_all((assert(entry:open())))))
+  end
+  assert(reader:close())
+  return digests
+end
+
+--- The first library, by name, that the bundles at `ours` and `published`
+--- do not both hold with the same bytes, or nil. The archives' own bytes
+--- may differ: the key does not hold the code that packs them.
+local function library_differing(ours: string, published: string): string?
+  local ours_held, published_held = digests_in(ours), digests_in(published)
+  local differing: mut {string} = {}
+  for name, digest in pairs(ours_held) do
+    if published_held[name] ~= digest then differing[#differing + 1] = name end
+  end
+  for name in pairs(published_held) do
+    if ours_held[name] == nil then differing[#differing + 1] = name end
+  end
+  table.sort(differing)
+  return differing[1]
+end
+
 --- Publishes the vendor library bundles in `dir` as the release
 --- `vendor-libs-<key>` of the key their pin names, or verifies the one
 --- there: one release per key, made by the first full run that packs it,
@@ -1182,8 +1214,9 @@ end
 --- It is a prerelease, so it is never the repository's latest release,
 --- and its tag is no `<YYYYMMDD>-<commit>`, so the prereleases' readers
 --- (cmd/cosmic/release.tl) pass over it. A release of the key
---- already published is left as it is: where this run's pin differs,
---- its bundles were not the same bytes, which a warning annotation says.
+--- already published is left as it is: where this run's pin differs, the
+--- libraries in the bundles are compared, and one that differs raises: an
+--- input the key lacks has changed it, and boots link the stale one.
 --- A draft left by an interrupted run of the key is resumed by
 --- accepting the assets it holds that are identical to these.
 function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): string
@@ -1213,8 +1246,15 @@ function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): str
       local destination = fresh(p, "vendor-published")
       download(p, assert(asset_ids[vendor_pin]), vendor_pin, destination)
       if read(destination .. "/" .. vendor_pin) ~= read(dir .. "/" .. vendor_pin) then
-        return "::warning::" .. tag .. " is published already, with bundles other than this run's " ..
-          "of the same key: the vendor libraries' compile is not the same bytes each time"
+        for _, name in ipairs(assets.names) do
+          if name ~= vendor_pin then
+            download(p, assert(asset_ids[name]), name, destination)
+            local differs = library_differing(dir .. "/" .. name, destination .. "/" .. name)
+            assert(differs == nil, ("%s is published already, and %s in %s is not what this run compiled for the " ..
+              "same key: the compile reads an input the key does not hold (internal/build/vendor_libs.tl), or does " ..
+              "not write the same bytes each time"):format(tag, tostring(differs), name))
+          end
+        end
       end
       return "vendor libraries already published and verified: " .. tag
     end

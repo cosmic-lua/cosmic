@@ -102,6 +102,10 @@ local function test_position_opens_a_module_that_says_it_is_public()
     assert(ok, trouble)
     ok, trouble = positioned({
       { "lib/init.tl" }, { "lib/part.tl" }, { "main.tl", "lib.part" },
+    }, own, nil, { ["lib/part.tl"] = "--- A part.\n--- @tree\nlocal x = 1\n" })
+    assert(ok, "a module for its tree is open to the tree: " .. trouble)
+    ok, trouble = positioned({
+      { "lib/init.tl" }, { "lib/part.tl" }, { "main.tl", "lib.part" },
     }, own, nil, { ["lib/part.tl"] = "-- see --- @public for what it means\nlocal x = 1\n" })
     assert(not ok, "the line inside another line opens nothing")
     ok, trouble = positioned({

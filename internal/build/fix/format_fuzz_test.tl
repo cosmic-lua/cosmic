@@ -145,7 +145,7 @@ local function spoilt(laid: string): {Spoilt}
     lines[#lines + 1] = line
   end
   for i = 1, #lines - 1 do
-    local own, code = lines[i] or "", lines[i + 1] or ""
+    local own, code = lines[i]!, lines[i + 1]!
     if own:find("^%s*%-%-") ~= nil and code:find("%S") ~= nil and code:find("^%s*%-%-") == nil then
       local swapped: mut {string} = {}
       for k, line in ipairs(lines) do

@@ -45,8 +45,9 @@
 --- The copy replaces the vendored tree whole rather than sitting beside
 --- it, because a quoted `#include` finds its neighbour first, and a
 --- half-applied patch would build green. It holds the tree's regular
---- files and directories, with their permission bits; a link or anything
---- else is not upstream source and is left out.
+--- files, 0755 where its owner may run one and 0644 elsewhere, and its
+--- directories; a link or anything else is not upstream source and is left
+--- out.
 ---
 --- This file's own source is in no key: an edit to it that writes the
 --- same trees (a comment, a refactor) names every tree as before, and
@@ -197,8 +198,8 @@ function Patch.apply(source: string, record: Patch.Record,
 end
 
 --- One file a patched tree is made of, as it was read: its path (under
---- the vendored tree, or under the root for a record), its permission
---- bits, and its bytes.
+--- the vendored tree, or under the root for a record), the permission
+--- bits it is written with, and its bytes.
 local record Input
   path: string
   mode: integer
@@ -246,7 +247,11 @@ local function read_dir(dir: string, relative: string, inputs: Inputs): boolean,
       if data == nil then
         return false, tostring(read_trouble)
       end
-      inputs.files[#inputs.files + 1] = { path = under, mode = st.mode & 0x1ff, data = data }
+      -- As git keeps a mode: whether its owner may run the file. The
+      -- other bits are the umask's of whoever checked the tree out, and
+      -- would name one tree by several keys.
+      local mode = if st.mode & 0x40 ~= 0 then 0x1ed else 0x1a4 end
+      inputs.files[#inputs.files + 1] = { path = under, mode = mode, data = data }
     end
   end
   return true, ""

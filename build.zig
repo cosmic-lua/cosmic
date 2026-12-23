@@ -446,8 +446,7 @@ pub fn build(b: *std.Build) void {
         .{ "lua", vendor_sources.lua },
         .{ "sqlite", vendor_sources.sqlite },
         .{ "miniz", vendor_sources.miniz },
-        .{ "bzip2", vendor_sources.bzip2 },
-        .{ "xz", vendor_sources.xz },
+        .{ "wuffs", vendor_sources.wuffs },
         .{ "cares", vendor_sources.cares },
         .{ "yyjson", vendor_sources.yyjson },
         .{ "sqlite-ext", vendor_sources.sqlite_ext },
@@ -1288,15 +1287,14 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
 /// up.
-fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [13]std.Build.LazyPath {
+fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [12]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         trees.lua.path(b, "src"),
         trees.sqlite,
         trees.miniz,
         trees.yyjson.path(b, "src"),
         trees.expat.path(b, "lib"),
-        trees.bzip2,
-        trees.xz.path(b, "src/liblzma/api"),
+        trees.wuffs.path(b, "release/c"),
         trees.zstd.path(b, "lib"),
         trees.sha1dc,
         trees.mimalloc.path(b, "include"),

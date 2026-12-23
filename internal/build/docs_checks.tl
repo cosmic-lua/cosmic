@@ -558,6 +558,16 @@ function docs_checks.references(db: Build, help?: {string: string},
     end
     return cached
   end
+  --- Whether `span` is a module the library keeps, or a symbol under one (`cosmic.web.router.Router.match`).
+  local function names_kept(span: string): boolean
+    local name: string? = span
+    while name ~= nil do
+      if public[name] == true then return false end
+      if kept[name] == true then return true end
+      name = name:match("^(.+)%.[^.]+$")
+    end
+    return false
+  end
   local function check(where: string, text: string, module?: string)
     for _, span in ipairs(spans(text)) do
       local problem: string? = nil
@@ -574,7 +584,7 @@ function docs_checks.references(db: Build, help?: {string: string},
         if not placeholder(verb) and known[verb] ~= true then
           problem = "names no verb"
         end
-      elseif kept[span] == true then
+      elseif names_kept(span) then
         problem = "names a module the library keeps to itself"
       else
         local chain = span:match("^(%u[%w]*[%.:][%w_%.:]*[%w_])")

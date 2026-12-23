@@ -227,16 +227,20 @@ local function walk_summary(reader: Archive.Reader): string
 end
 
 --- A Reader over `bytes` that gives chunks of the sizes `bytes`
---- itself spells (1 to 300, cycling), so the sniff and the tar's header
---- reads land across reads wherever the input puts them.
+--- itself spells (1 to 256, cycling), so the sniff and the tar's header
+--- reads land across reads wherever the input puts them. From 64 KiB of
+--- `bytes` on, each chunk is longer by 16 for each 64 KiB: a tar of zeros
+--- would come a byte at a time, and 300 KB of it spend the budget of
+--- instructions.
 local function chunked(bytes: string): Stream.Reader
+  local least = ((#bytes // 65536) * 16) + 1
   local at: integer = 1
   local turn: integer = 0
   local r: Stream.Reader = { -- checked: literal_shape
     read = function(_self: Stream.Reader, max_bytes?: integer): (string | false) | (nil, Failure)
       if at > #bytes then return false end
       turn = turn + 1
-      local size = String.byte_at(bytes, turn % math.max(#bytes, 1) + 1) % 300 + 1
+      local size = String.byte_at(bytes, turn % math.max(#bytes, 1) + 1) + least
       if max_bytes ~= nil and max_bytes < size then size = max_bytes end
       local chunk = bytes:sub(at, at + size - 1)
       at = at + #chunk

@@ -237,6 +237,53 @@ local function test_a_field_of_an_interface_is_renamed_in_the_types_that_list_it
   assert(draw:find("return dot.label .. line.label .. b.label .. l.label .. o.name", 1, true), draw)
 end
 
+--- A read on a union is renamed where every member has the field from the renamed one's interface, and so is a link to
+--- the field of a type that declares it again.
+local function test_a_field_of_an_interface_is_renamed_on_a_union_and_in_links_below(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/shapes.tl",
+    "--- Shapes: [`Dot.name`] and [`Shapes.Line.width`].\nlocal record Shapes\n  --- Named.\n  interface Named\n" ..
+      "    name: string\n  end\n\n  --- A dot.\n  record Dot is Named\n    kind: \"dot\"\n    name: string\n  end\n\n" ..
+      "  --- A line.\n  record Line is Named\n    kind: \"line\"\n    width: integer\n  end\n\n" ..
+      "  --- Either.\n  type Node = Dot | Line\nend\n\n--- Reads either.\n" ..
+      "function Shapes.read(n: Shapes.Node): string\n  return n.name\nend\n\nreturn Shapes\n"))
+  local result = cosmic(project, { "fix", "--rename", "Shapes.Named.name=label" })
+  local said = result.stdout .. result.stderr
+  assert(result.code == 0, said)
+  local shapes = read(project .. "/shapes.tl")
+  assert(shapes:find("return n.label", 1, true), shapes .. said)
+  assert(shapes:find("[`Dot.label`] and [`Shapes.Line.width`]", 1, true), shapes .. said)
+end
+
+--- A union is renamed by the declarations of its members: one of covered generic types is, and one with another type of
+--- a covered type's name is left. A link with no module stays where its file has a type of the name.
+local function test_a_rename_tells_types_of_one_name_apart(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/a.tl",
+    "--- A.\nlocal record A\n  --- Named.\n  interface Named\n    name: string\n  end\n\n" ..
+      "  --- A dot.\n  record Dot<T> is Named\n    kind: \"dot\"\n    name: string\n    held?: T\n  end\n\n" ..
+      "  --- A line.\n  record Line is Named\n    kind: \"line\"\n    width: integer\n  end\nend\n\n" ..
+      "--- Reads either.\nfunction A.either(n: A.Dot<integer> | A.Line): string\n  return n.name\nend\n\n" ..
+      "return A\n"))
+  assert(Fs.write(project .. "/b.tl",
+    "--- B.\nlocal record B\n  --- No shape.\n  record Dot\n    kind: \"other\"\n    name: string\n  end\nend\n\n" ..
+      "return B\n"))
+  assert(Fs.write(project .. "/c.tl",
+    "--- [`a.Dot.name`] and its own [`Dot.name`].\n--- Through the record: [`A.Dot.name`].\nlocal A = require(\"a\")\nlocal B = require(\"b\")\n\n" ..
+      "--- A dot.\nlocal record Dot\n  name: string\nend\n\n--- Reads either.\n" ..
+      "local function read(d: A.Line | B.Dot, own: Dot): string\n  return d.name .. own.name\nend\n\nreturn read\n"))
+  local result = cosmic(project, { "fix", "--rename", "a.A.Named.name=label" })
+  local said = result.stdout .. result.stderr
+  assert(read(project .. "/a.tl"):find("return n.label", 1, true), read(project .. "/a.tl") .. said)
+  local c = read(project .. "/c.tl")
+  assert(c:find("return d.name .. own.name", 1, true), c .. said)
+  assert(c:find("its own [`Dot.name`]", 1, true), c .. said)
+  assert(c:find("--- [`a.Dot.label`]", 1, true), c .. said)
+  assert(c:find("record: [`A.Dot.label`]", 1, true), c .. said)
+  -- A.Line has label now, and B.Dot does not: the build names the read for a hand.
+  assert(result.code ~= 0 and said:find("c.tl:", 1, true) ~= nil, said)
+end
+
 --- A class writes the method an interface declares: both are renamed, and the calls on either. Where a type has the
 --- name from another interface as well, the rename is refused and nothing is written.
 local function test_a_method_an_interface_declares_is_renamed_in_its_classes(tmp: string)
