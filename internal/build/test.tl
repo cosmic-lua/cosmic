@@ -984,6 +984,12 @@ local record JobRun
   stop_at?: integer
   --- What this process spends on each worker between the tests: no other worker starts or is collected meanwhile.
   own: test_report.Spent
+  --- When [`serve`]'s last wait ended: the time a worker's deadline is judged at.
+  mut served_ns: integer
+  --- How long the runner was away between the end of the wait before and that one's ([`missed_ns`]).
+  mut away_ns: integer
+  --- How much of the time since that wait went on reading the forking workers, which is not time away.
+  mut reading_ns: integer
   --- The units still to start, in order, from `next_unit`: a module's tests together where there are several.
   pending: mut {Unit}
   mut next_unit: integer
@@ -1202,6 +1208,31 @@ local function over(run: JobRun, batch: Batch, ended: Child.Result?, trouble: st
   requeue(run, unfinished(batch), fork and batch.settled > 0)
 end
 
+--- What a test or worker begun at `started_ns` is given beyond its limit where the runner was away for `away_ns` up to
+--- `now`: starting, keying, recording and ending workers, or not scheduled. Nothing read its worker meanwhile, whose write of a
+--- report or of a test's output waits once the pipe or socket is full. A test that hangs has that time too, since the
+--- runner cannot tell them apart: it is ended that much later. The time it takes to read forking workers is not
+--- away, or tests that print without end would put off each other's end.
+local function missed_ns(away_ns: integer, started_ns: integer, now: integer): integer
+  return math.max(0, math.min(away_ns, now - started_ns))
+end
+
+--- Moves the deadline of each worker of `run` by what [`missed_ns`] gives it.
+local function spare(run: JobRun, away_ns: integer, now: integer)
+  for _, job in ipairs(run.running) do
+    job.deadline_ns = assert(job.deadline_ns) + missed_ns(away_ns, assert(job.started_ns), now)
+  end
+  for _, batch in ipairs(run.batches) do
+    local flying = batch.flying
+    if flying ~= nil then
+      flying.deadline_ns = assert(flying.deadline_ns) + missed_ns(away_ns, assert(flying.started_ns), now)
+    else
+      batch.idle_deadline_ns = batch.idle_deadline_ns +
+        missed_ns(away_ns, batch.idle_deadline_ns - batch.timeout_ns, now)
+    end
+  end
+end
+
 --- When `batch` is ended: its flying test's deadline, or while none flies, its idle deadline.
 local function deadline_of(batch: Batch): integer
   local flying = batch.flying
@@ -1212,6 +1243,7 @@ end
 --- on each whole record. False once the batch is over.
 local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local handle = assert(batch.lead.handle)
+  local reading, recorded_ns = Clock.monotonic_ns(), run.own.recording_ns
   -- A worker that relays profiles writes them to a stream its handle captures, which nothing else reads while the
   -- worker runs: read it now, or a worker that has written a pipe's worth waits for it ([`worker.keep_relayed`]).
   if batch.lead.profile_fd ~= nil then local _, _ = handle:try_wait() end
@@ -1220,7 +1252,7 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   -- A worker that wrote nothing is not read: a read of 1 MiB sizes its buffer by fstat first, each tick, for each
   -- batch, which was most of the time the runner spent following them. One at its deadline is read all the same, so
   -- a record written after the poll is not lost to the timeout.
-  if not ready and Clock.monotonic_ns() >= deadline_of(batch) then ready = true end
+  if not ready and run.served_ns >= deadline_of(batch) then ready = true end
   while ready do
     local data, _ = sys.read(batch.reader, 1 << 20)
     if data == nil then break end
@@ -1259,7 +1291,7 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
       if job == nil or job.name ~= found.name or started == nil then
         broken = "its worker started a test out of turn"
       else
-        job.started_ns, job.deadline_ns = started, started + batch.timeout_ns
+        job.started_ns, job.deadline_ns = started, started + batch.timeout_ns + missed_ns(run.away_ns, started, run.served_ns)
         job.scratch = batch.scratch
         batch.flying = job
       end
@@ -1295,6 +1327,7 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
     end
   end
   batch.buffer = buffer:sub(at)
+  run.reading_ns = run.reading_ns + (Clock.monotonic_ns() - reading) - (run.own.recording_ns - recorded_ns)
   if broken ~= "" then
     local _, _ = handle:close()
     over(run, batch, nil, broken, false)
@@ -1307,8 +1340,7 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
     return false
   end
   local flying = batch.flying
-  local deadline = deadline_of(batch)
-  if Clock.monotonic_ns() >= deadline then
+  if run.served_ns >= deadline_of(batch) then
     -- Past its deadline: `wait(0)` ends it, and its namespace with it, once where it waits is read.
     if flying ~= nil then flying.waited = worker.waited(handle.pid) end
     local result, stop_trouble = handle:wait(0)
@@ -1332,9 +1364,14 @@ end
 
 --- Waits for the first of the running workers to end, a forking worker to write, or the earliest deadline (100 ms at
 --- most, and 1 ms while a worker of one test runs, whose end a forking worker's write does not wake), then
---- collects each worker that ended or is past its deadline and follows each forking worker.
+--- collects each worker that ended or is past its deadline and follows each forking worker. Each deadline
+--- moves by the time the runner was away ([`spare`]).
 local function serve(run: JobRun)
   local rec, guard = run.rec, run.guard
+  local waiting = Clock.monotonic_ns()
+  local away_ns = math.max(0, waiting - run.served_ns - run.reading_ns)
+  run.reading_ns = 0
+  spare(run, away_ns, waiting)
   local earliest = math.maxinteger
   local handles: mut {Child.Handle} = {}
   for i, job in ipairs(run.running) do
@@ -1353,17 +1390,18 @@ local function serve(run: JobRun)
     if deadline < earliest then earliest = deadline end
     if batch.lead.profile_fd ~= nil then most_ns = Clock.ms(5) end
   end
-  local left_ns = math.max(0, math.min(most_ns, earliest - Clock.monotonic_ns()))
+  -- A worker of one test is served by `wait_any` alone, its end and its captured streams, which a wait of no length
+  -- does not serve: so beside forking workers, whose records wake no such wait, it waits a millisecond at most, and
+  -- they are read after each.
+  if #handles > 0 and #readers > 0 then most_ns = Clock.ms(1) end
+  local left_ns = math.max(0, math.min(most_ns, earliest - waiting))
   local done: Child.Handle? = nil
   -- Why the wait failed, other than its time running out; "" for none.
   local trouble = ""
   -- The events of each reader, in the order of `run.batches`; nil where none were polled.
   local polled: {integer}? = nil
   if #handles > 0 then
-    -- A worker of one test is served by `wait_any` alone, its end and its captured streams, which a wait of no
-    -- length does not serve: so beside forking workers, whose records wake no such wait, it waits a millisecond
-    -- at most, and they are read after each.
-    local first, why = Child.wait_any(handles, if #readers > 0 then math.min(left_ns, Clock.ms(1)) else left_ns end)
+    local first, why = Child.wait_any(handles, left_ns)
     done = first
     if why ~= nil and why.kind ~= "timeout" then trouble = why.message end
   else
@@ -1371,6 +1409,15 @@ local function serve(run: JobRun)
     local revents, _ = sys.poll(readers, wanted, (left_ns + 999999) // 1000000)
     polled = revents
   end
+  local served = Clock.monotonic_ns()
+  -- A wait that took far longer than its length: the runner was not scheduled. A little longer is any wait's, and
+  -- moving the deadlines by it would move the one just waited for out of reach, each time.
+  local late_ns = served - waiting - left_ns
+  if late_ns > Clock.ms(100) then
+    spare(run, late_ns, served)
+    away_ns = away_ns + late_ns
+  end
+  run.away_ns, run.served_ns = away_ns, served
   if #readers > 0 and polled == nil then
     -- Which readers to read once the wait is over: a poll that fails leaves every one to be read.
     local revents, _ = sys.poll(readers, wanted, 0)
@@ -1391,7 +1438,7 @@ local function serve(run: JobRun)
       local _, _ = handle:close()
       collect(run, job, nil, trouble)
       let_go(job)
-    elseif Clock.monotonic_ns() >= assert(job.deadline_ns) then
+    elseif run.served_ns >= assert(job.deadline_ns) then
       -- Past its deadline: `wait(0)` ends it, and says why when the
       -- guard's signal came first. `close` makes sure it is gone. Where it waits is read first.
       job.waited = worker.waited(handle.pid)
@@ -1526,6 +1573,7 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
   local ran_before = rec.tally.ran
   local run: JobRun = {
     rec = rec, guard = guard, bail = bail == true, own = spent or test_report.unspent(),
+    served_ns = Clock.monotonic_ns(), away_ns = 0, reading_ns = 0,
     pending = units_of(jobs, limits), next_unit = 1, running = {}, batches = {}, unforkable_modules = {}, copies = 0,
     workers = 0, retirements = 0, refusals = 0, first_refusal = "", first_retirement = "", stop_at = limits.deadline_ns,
   }
