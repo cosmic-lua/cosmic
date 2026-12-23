@@ -71,6 +71,7 @@ local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Errors = require("cosmic.errors")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -1765,23 +1766,28 @@ end
 --- Whether the media type `header` names is `want`, its parameters
 --- aside.
 local function media_is(header: string?, want: string): boolean
-  if header == nil then return false end
-  local kind = header:match("^%s*([^;%s]+)")
-  return kind ~= nil and kind:lower() == want
+  return Fields.media_type(header).essence == want
 end
 
---- Whether `accept` takes `want`, as itself or a wildcard.
+--- Whether a range of an Accept header is given a weight of 0: not acceptable (RFC 9110 12.4.2).
+local function refuses(range: Fields.MediaType): boolean
+  return Fields.qvalue(range.params["q"] or "1") == 0
+end
+
+--- Whether `accept` takes `want`, as itself or a wildcard: the most specific range that matches decides.
 local function accepts(accept: string?, want: string): boolean
   if accept == nil then return true end
   local major = want:match("^[^/]+") or want
+  local levels: {string:integer} = { [want] = 3, [major .. "/*"] = 2, ["*/*"] = 1 }
+  local best, taken = 0, false
   for item in accept:gmatch("[^,]+") do
-    local kind = item:match("^%s*([^;%s]+)")
-    if kind ~= nil then
-      kind = kind:lower()
-      if kind == want or kind == "*/*" or kind == major .. "/*" then return true end
+    local range = Fields.media_type(item)
+    local level = levels[range.essence] or 0
+    if level > best then
+      best, taken = level, not refuses(range)
     end
   end
-  return false
+  return taken
 end
 
 --- What the body of a request names that a header must agree with.
@@ -1994,8 +2000,8 @@ end
 local function names(accept: string?, want: string): boolean
   if accept == nil then return false end
   for item in accept:gmatch("[^,]+") do
-    local kind = item:match("^%s*([^;%s]+)")
-    if kind ~= nil and kind:lower() == want then return true end
+    local range = Fields.media_type(item)
+    if range.essence == want and not refuses(range) then return true end
   end
   return false
 end

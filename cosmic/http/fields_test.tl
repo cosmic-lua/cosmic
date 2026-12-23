@@ -87,6 +87,13 @@ local function test_params_lenient_and_strict()
   end
 end
 
+local function test_media_type_reads_the_essence_and_the_parameters()
+  local media = Fields.media_type(' Text/HTML ; Charset="UTF-\\8" ;x=1')
+  assert(media.essence == "text/html" and media.params["charset"] == "UTF-8" and media.params["x"] == "1")
+  assert(Fields.media_type(nil).essence == "" and next(Fields.media_type(nil).params) == nil)
+  assert(Fields.media_type("application/json;;q").essence == "application/json")
+end
+
 --- Linear time: a long run of escapes or of blanks does not retry.
 local function test_params_are_linear()
   local long = '; a="' .. ('\\x'):rep(200000) .. '"'
