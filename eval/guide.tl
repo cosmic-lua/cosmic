@@ -6,7 +6,8 @@
 --- `<out-dir>` must not exist yet: the home is `<out-dir>/home`, `tidy` is laid at `<out-dir>/home/src/tidy` as one git
 --- commit, and step N writes `<out-dir>/rN.out` and `rN.err`, with a line in `<out-dir>/log` of its exit status and
 --- time. Before the steps it records the guide's `cosmic agent policy` (`policy.out`) and an ask with no key
---- (`nokey.out`, `nokey.err`). It spends about eight Haiku runs and needs `ANTHROPIC_API_KEY`, or the
+--- (`nokey.out`, `nokey.err`), and after them `cosmic agent sessions` (`sessions.out`), the guide's list of the
+--- sessions the steps made. It spends about eight Haiku runs and needs `ANTHROPIC_API_KEY`, or the
 --- token file eval/credential.tl reads. It exits 1 where a step but a budgeted one did.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -18,6 +19,16 @@ local sys = require("cosmic.sys")
 local record Guide
   --- The words after `cosmic agent ask` of each step, in the order the guide's session runs them.
   steps: {{string}}
+
+  --- One command [`Guide.main`] records.
+  record Run
+    --- What its files in the out-dir are named by.
+    name: string
+    --- The words after the binary.
+    words: {string}
+    --- Whether it calls the API, so is given the credential.
+    signed: boolean
+  end
 end
 
 Guide.steps = {
@@ -92,6 +103,24 @@ function Guide.lay(fixture: string, home: string): string?, string
   return tidy, ""
 end
 
+--- The commands to record, in order: the policy, an ask with no key, each of [`Guide.steps`] with `--model haiku`, and
+--- last the list of the sessions those steps made.
+function Guide.runs(): {Guide.Run}
+  local runs: mut {Guide.Run} = {
+    { name = "policy", words = { "agent", "policy" }, signed = false },
+    { name = "nokey", words = { "agent", "ask", "hi" }, signed = false },
+  }
+  for n, step in ipairs(Guide.steps) do
+    local words: mut {string} = { "agent", "ask", "--model", "haiku" }
+    for _, word in ipairs(step) do
+      words[#words + 1] = word
+    end
+    runs[#runs + 1] = { name = "r" .. tostring(n), words = words, signed = true }
+  end
+  runs[#runs + 1] = { name = "sessions", words = { "agent", "sessions" }, signed = false }
+  return runs
+end
+
 local function complain(message: string)
   local _, _ = Fs.put(Fs.stderr, "guide: " .. message .. "\n")
 end
@@ -162,22 +191,12 @@ local function run(argv: {string}, program: string): integer
     complain(trouble)
     return 2
   end
-  local runs: mut {{string}} = { { "agent", "policy" }, { "agent", "ask", "hi" } }
-  local names: mut {string} = { "policy", "nokey" }
-  for n, words in ipairs(Guide.steps) do
-    local asked: mut {string} = { "agent", "ask", "--model", "haiku" }
-    for _, word in ipairs(words) do
-      asked[#asked + 1] = word
-    end
-    runs[#runs + 1] = asked
-    names[#names + 1] = "r" .. tostring(n)
-  end
   local log: mut {string} = {}
   local status = 0
-  for index, words in ipairs(runs) do
-    local name = names[index] or ""
+  for _, step in ipairs(Guide.runs()) do
+    local name, words = step.name, step.words
     local signed: {string: string}? = nil
-    if name ~= "nokey" and name ~= "policy" then
+    if step.signed then
       local now, refused = Credential.signed(host, key)
       if now == nil then
         complain(refused)
