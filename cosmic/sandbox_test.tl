@@ -221,6 +221,9 @@ local function test_maps_id_is_whether_a_map_holds_the_id()
   assert(Sandbox.maps_id("0 100000 1\n1000 1000 1\n", 1000))
   assert(not Sandbox.maps_id("0 100000 65536\n", 70000))
   assert(not Sandbox.maps_id("", 1))
+  assert(Sandbox.maps_id("5 0 9223372036854775807\n", 1000))
+  local none, _ = Sandbox.user_id("9223372036854775807 0 5\n", "0 0 5", 1)
+  assert(none == nil, "a range past the last integer maps no id")
 end
 
 local function test_merge_refuses_two_values_for_one_variable_without_saying_them()

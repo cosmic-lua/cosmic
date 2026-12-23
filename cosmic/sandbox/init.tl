@@ -1459,7 +1459,7 @@ local function mapped_run(text: string, low: integer, high: integer): boolean
     local first, _, count = line:match("^%s*(%d+)%s+(%d+)%s+(%d+)")
     if first ~= nil then
       local from, many = math.tointeger(tonumber(first)), math.tointeger(tonumber(count))
-      if from ~= nil and many ~= nil and from <= low and from + many - 1 >= high then
+      if from ~= nil and many ~= nil and from <= low and many > high - from then
         return true
       end
     end
@@ -1483,7 +1483,8 @@ local function highest_mapped(text: string): integer?
     local first, _, count = line:match("^%s*(%d+)%s+(%d+)%s+(%d+)")
     if first ~= nil then
       local from, many = math.tointeger(tonumber(first)), math.tointeger(tonumber(count))
-      if from ~= nil and many ~= nil and many > 0 and (top == nil or from + many - 1 > top) then
+      if from ~= nil and many ~= nil and many > 0 and many <= math.maxinteger - from and
+          (top == nil or from + many - 1 > top) then
         top = from + many - 1
       end
     end

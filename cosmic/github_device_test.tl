@@ -81,6 +81,7 @@ local function test_a_token_that_never_expires_is_never_stale()
   assert(not GithubDevice.stale(token, 1000000000))
   assert(GithubDevice.stale({ token = "t", expires_at = 1000 }, 800, 300))
   assert(not GithubDevice.stale({ token = "t", expires_at = 1000 }, 600, 300))
+  assert(GithubDevice.stale({ token = "t", expires_at = math.mininteger }, 600, 300))
 end
 
 local function test_encode_and_decode_round_trip()

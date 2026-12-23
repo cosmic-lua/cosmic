@@ -425,12 +425,12 @@ local function verify_jwt_text(token: string, keys: {Jose.Jwk}, opts: Jose.JwtOp
     return nil, "jose: a date claim of the token is no number"
   end
   if exp is integer then
-    if now >= exp + leeway then return nil, "jose: the token has expired" end
+    if now - leeway >= exp then return nil, "jose: the token has expired" end
   elseif opts.require_exp ~= false then
     return nil, "jose: the token has no exp"
   end
-  if nbf is integer and now < nbf - leeway then return nil, "jose: the token is not valid yet" end
-  if iat is integer and now < iat - leeway then
+  if nbf is integer and now + leeway < nbf then return nil, "jose: the token is not valid yet" end
+  if iat is integer and now + leeway < iat then
     return nil, "jose: the token is issued in the future"
   end
   return {

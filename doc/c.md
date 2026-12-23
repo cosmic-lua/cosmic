@@ -29,6 +29,31 @@ The release Linux cores can link only the vendored functions that
 [`core/vendor_symbols.zig`] names. When a link fails with `undefined
 symbol: <name>` for one of them, add it there.
 
+## a parser in Wuffs
+
+A loop over a peer's bytes that is too slow in Teal can move into the core
+in [Wuffs] rather than C, as [`core/hpack.wuffs`] did. Its compiler
+refuses a program unless it can prove that no index leaves its bounds and
+no sum overflows by accident. It does not prove that a loop ends or that
+the answer is right: tests do that. Measure first: a loop gains where many
+bytes become few Lua values.
+
+- `core/NAME.wuffs` is the parser: bytes in, bytes and numbers out. It
+  allocates nothing.
+- `core/NAME_wuffs.h` is the C the compiler makes of it. Do not edit it.
+- `core/NAME.c` includes that header, sizes the buffers and makes the Lua
+  values. Limits, and what a failure means, stay in Teal.
+
+After an edit of a `.wuffs` file, run
+`bin/cosmic internal/build/write_wuffs_parsers.tl` with Go on `PATH`, and
+commit both files. A build needs no Go.
+[`internal/build/wuffs_parsers_test.tl`] fails where the header was made
+from another text.
+
+The compiler has two faults to write around: no public function may return
+`base.bool`, and one with a `base.io_reader` or `base.io_writer` argument
+may not return a status. Pass slices instead.
+
 ## what `cosmic fix` checks
 
 `cosmic fix` writes each C file back in Lua's own layout
@@ -85,9 +110,12 @@ A change to C also runs [`ci/run-local`] ([`doc/contributing.md`]).
 [`core/check.h`]: ../core/check.h
 [`core/fail.h`]: ../core/fail.h
 [`core/guard.h`]: ../core/guard.h
+[`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/syscalls.h`]: ../core/syscalls.h
 [`core/vendor_symbols.zig`]: ../core/vendor_symbols.zig
 [`doc/contributing.md`]: contributing.md
 [`internal/build/c/layout.tl`]: ../internal/build/c/layout.tl
 [`internal/build/c/rules.tl`]: ../internal/build/c/rules.tl
+[`internal/build/wuffs_parsers_test.tl`]: ../internal/build/wuffs_parsers_test.tl
 [`internal/build/c_functions.tl`]: ../internal/build/c_functions.tl
+[Wuffs]: https://github.com/google/wuffs

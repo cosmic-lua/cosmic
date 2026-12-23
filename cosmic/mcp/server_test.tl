@@ -107,6 +107,29 @@ local function test_an_event_stream_frames_the_response_as_a_message_event()
   end)
 end
 
+--- A grant that ends past the last moment a count of nanoseconds holds has its event stream answered.
+local function test_an_event_stream_takes_a_grant_that_ends_past_2262()
+  local handle = adder():handler{ oauth = { resource = "http://127.0.0.1/mcp", authorization_servers = { "https://i.example" },
+    verify = function(_: string, _: string): (Server.Grant) | (nil, Failure)
+      return { subject = "a", issuer = "https://i.example", scopes = {}, expires = 253402300799 }
+    end } }
+  local body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add","arguments":{"a":1,"b":2},' ..
+    '"_meta":{"progressToken":"p","io.modelcontextprotocol/protocolVersion":"2026-07-28",' ..
+    '"io.modelcontextprotocol/clientCapabilities":{}}}}'
+  Poll.run(function()
+    local reply = handle({ gone = function(): boolean return false end,
+      wait_gone = function(_?: integer): boolean return false end, method = "POST", target = "/mcp", path = "/mcp",
+      query = "", version = "HTTP/1.1", headers = { ["content-type"] = "application/json", authorization = "Bearer abc",
+        accept = "application/json, text/event-stream", ["mcp-protocol-version"] = Mcp.VERSION,
+        ["mcp-method"] = "tools/call", ["mcp-name"] = "add" },
+      body = Stream.from_string(body), length = #body })
+    local events = reply.body
+    assert(reply.status == 200 and events ~= nil and not events is string, tostring(reply.status))
+    assert(events:read() is string)
+    assert(events:close())
+  end)
+end
+
 local function test_discover_names_the_version_and_the_features()
   local said = adder():answer(request(1, "server/discover"))
   assert(said.status == 200, tostring(said.status))

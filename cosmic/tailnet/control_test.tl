@@ -365,8 +365,8 @@ end
 local function test_a_rate_limited_answer_says_how_long_to_wait()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
   local date = Time.format_http(Clock.now_ns() + Clock.seconds(60))
-  local statuses: {integer} = { 429, 429, 429, 503, 503, 500, 200, 429, 503, 503 }
-  local afters: {string} = { "120", "600", "99999", "soon", "", "120", "", date, "7", "" }
+  local statuses: {integer} = { 429, 429, 429, 503, 503, 500, 200, 429, 503, 503, 429 }
+  local afters: {string} = { "120", "600", "99999", "soon", "", "120", "", date, "7", "", "Fri, 01 Jan 1700 00:00:00 GMT" }
   local next_answer = 0
   local handle = function(p: Peer, r: Request)
     next_answer = next_answer + 1
@@ -402,6 +402,9 @@ local function test_a_rate_limited_answer_says_how_long_to_wait()
     assert(ok == nil and why.code == 503 and Control.retry_after(why) == Clock.seconds(7), why!.message)
     local ok2, why2 = client:update({ node = node, disco = disco.public, hostname = "x" })
     assert(ok2 == nil and why2.code == 503 and Control.retry_after(why2) == 0, why2!.message)
+    -- The time since a date of 1700 is more nanoseconds than an integer holds.
+    local ok3, why3 = client:update({ node = node, disco = disco.public, hostname = "x" })
+    assert(ok3 == nil and Control.retry_after(why3) >= Clock.seconds(5), why3!.message)
     assert(client:close())
   end)
 end
