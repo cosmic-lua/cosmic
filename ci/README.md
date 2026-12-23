@@ -462,7 +462,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   that one; with no other to land, both halves go, each on main.
   While that is found out, a failed train that holds no suspects does not count as one of the two: the other pull requests ride
   a train of their own on main meanwhile, and it goes on where that one lands first. A second
-  failed one does keep them waiting, as main may be at fault, and so does a train made by hand on the failed one.
+  failed one does keep them waiting, as main may be at fault, and so does a train made by hand on the failed one while that may still pass.
 - **a push to main** runs what fills the caches: a pull request's two jobs
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of

@@ -74,7 +74,7 @@
 ---
 --- One that failed holds nobody back while its jobs run again, its change at fault is
 --- looked for, or main alone is tested: a train of the others goes on main beside it,
---- unless one made by hand stands on it.
+--- unless one made by hand stands on it and it may still pass.
 --- Whichever passes first lands, and the other is built again. Where that one failed too,
 --- main may be at fault, and the others wait.
 ---
@@ -996,7 +996,7 @@ local record Going
   stands: Standing
   --- Whether it can still land, and is in its first attempt.
   sound: boolean
-  --- Whether it is no train of suspects, and failed: others go on beside it.
+  --- Whether it is no train of suspects, and failed, and none made by hand waits on it: others go on beside it.
   failed: boolean
 end
 
@@ -1601,6 +1601,8 @@ local record Settled
   sound?: boolean
   --- Whether it goes on, and failed: it runs again, or the step looks for who is at fault.
   failed?: boolean
+  --- Whether one that failed may still pass: its jobs run again, or may do so after the search.
+  again?: boolean
 end
 
 --- Does what the state of the train `name` at `sha` asks for. `new`
@@ -1651,11 +1653,12 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
       local search: Search = if next(so_far.messages) ~= nil then searched(c, name, sha, members, so_far, true) else { waiting = "" } end
       if search.waiting ~= "" or search.found ~= nil then
         cancelled(c, name, sha)
-        return { over = false, said = if search.waiting ~= "" then search.waiting else name .. " failed: its run is cancelled" end, failed = true }
+        return { over = false, said = if search.waiting ~= "" then search.waiting else name .. " failed: its run is cancelled" end,
+          failed = true, again = true }
       end
     end
     return { over = false, said = name .. " is in its run " .. tostring(run.id) .. ": " .. run.status, sound = not past and run.run_attempt == 1,
-      failed = run.run_attempt > 1 }
+      failed = run.run_attempt > 1, again = run.run_attempt > 1 }
   end
   if run.conclusion == "success" then
     -- One that main moves past would have to be built and tested again by whoever made it.
@@ -1690,7 +1693,9 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   -- Suspects were taken apart where no search told them apart. One off was put off by a step that stopped before the branch went.
   if final and #members > 1 and held ~= "suspect" then
     local search = searched(c, name, sha, members, failed, false)
-    if search.waiting ~= "" then return { over = false, said = search.waiting, failed = true } end
+    if search.waiting ~= "" then
+      return { over = false, said = search.waiting, failed = true, again = run.run_attempt == 1 }
+    end
     local found, by = search.found, search.run
     if found ~= nil and by ~= nil then
       if #found.culprits > 0 then
@@ -1707,7 +1712,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   -- It may be a flake, and its pull requests can board at once.
   if not final and past and held == "" then return rebuilt() end
   if not final and ran_again(c, run) then
-    return { over = false, said = name .. " failed its first attempt: its failed jobs run again", failed = true }
+    return { over = false, said = name .. " failed its first attempt: its failed jobs run again", failed = true, again = true }
   end
   local again = widened(share, failed)
   local blame = as_main_fails(c, name, base_of(c, sha), new, members, failed, pulls, again, broken)
@@ -1889,9 +1894,10 @@ function Train.step(c: Train.Context): string
       said[#said + 1] = made.said
       if not made.over then
         local stands = held_as(c, members_of(c, train.sha) or {})
+        -- One made by hand on it would be overtaken.
+        local free = made.again ~= true or by_hand_first(c, train.sha) == ""
         going[#going + 1] = { name = train.name, sha = train.sha, numbers = each.numbers,
-          stands = stands, sound = made.sound == true, -- One made by hand on it would be overtaken.
-          failed = made.failed == true and stands.state ~= "suspect" and by_hand_first(c, train.sha) == "" }
+          stands = stands, sound = made.sound == true, failed = made.failed == true and stands.state ~= "suspect" and free }
       else
         over[train.name] = true
         if not c.git({ "merge-base", "--is-ancestor", train.sha, MAIN }).ok then
