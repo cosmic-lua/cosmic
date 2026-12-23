@@ -1796,6 +1796,41 @@ local function test_a_train_made_by_hand_goes_first()
   Test.raises(function() hand(w, "2") end, "train/hand-1-900 goes first")
 end
 
+--- The context of `w`, where `pushes` makes another train as soon as a commit's message ends in `line`.
+local function meanwhile(w: World, line: string, pushes: function()): Train.Context
+  local c = context(w)
+  return {
+    client = c.client, repository = c.repository, name = c.name, most = c.most, push_token = c.push_token, now = c.now, writers = {}, broken = {},
+    git = function(argv: {string}, env?: {string:string}): Train.Ran
+      if argv[1] == "commit" and assert(argv[#argv]):sub(-#line) == line then pushes() end
+      return c.git(argv, env)
+    end,
+  }
+end
+
+--- A train of the other kind that is pushed while one is built, after it was looked for, would land in its place or
+--- never: the action builds none beside one made by hand, and by hand it is built again, on the action's.
+local function test_a_train_pushed_while_another_is_built_is_met()
+  local w = world()
+  open(w, { 1, 2 })
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+  local said = Train.step(meanwhile(w, "Landed-from: #2 at aa2\n", function()
+    by_hand(w, "train/hand-1-900", { 1 }, "in_progress", "")
+  end))
+  assert(said:find("train/hand-1-900 goes first: no train of #1, #2", 1, true) ~= nil and #w.pushes == 0, said)
+
+  w = world()
+  open(w, { 1 })
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+  w.git[NEWEST_SHARE .. TRAIN_SHA] = "ab\nFix 3 (#3)\n\nChecked-share: 1/4\nLanded-from: #3 at aa3\n\0\n"
+  said = Train.by_hand(meanwhile(w, "Landed-from: #1 at aa1\n", function()
+    train(w, { 3 }, "in_progress", "", 1)
+  end), { "1" })
+  assert(#w.unknown == 0, table.concat(w.unknown, "\n"))
+  assert(said:find("train/hand-1-1000 is pushed, on train/run-5-1. ", 1, true) == 1, said)
+  assert(#w.pushes == 1 and assert(w.ran[#w.ran]):find("HEAD:refs/heads/train/hand-1-1000", 1, true) ~= nil, w.ran[#w.ran])
+end
+
 --- A train that passed does not overtake one made by hand that does not
 --- stand on it, and lands before one that does.
 local function test_a_train_that_passed_waits_for_one_made_by_hand()
