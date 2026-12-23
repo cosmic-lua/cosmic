@@ -2715,9 +2715,9 @@ local function core_of(argv: {string}, opts: Options, merged: Rules.Policy, user
                        base: string?, reach: {Rules.Path}): (Proc.Relaunch | false) | (nil, Failure)
   local setup = merged.setup or {}
   local named_database = setup.database
-  local database: string = named_database and named_database.path -- checked: nil_not_allowed
+  local database = if named_database ~= nil then named_database.path else nil end
   local program: string?
-  if database ~= nil then -- checked: compare_disjoint
+  if database ~= nil then
     program = this_program(argv[1], opts.cwd) -- checked: index_may_be_nil
     if program == nil then
       return unplanned("database " .. database .. ": a program runs on a database only " ..
@@ -2728,11 +2728,11 @@ local function core_of(argv: {string}, opts: Options, merged: Rules.Policy, user
   end
   local found, relaunch_trouble = relaunch_of(user, database, named_database ~= nil and named_database.sha256 ~= nil)
   if found == nil and relaunch_trouble ~= "" then return unplanned(relaunch_trouble) end
-  if found == nil and database ~= nil then -- checked: compare_disjoint
+  if found == nil and database ~= nil then
     return unplanned("database " .. database .. ": this program is a host program, " ..
         "which has no core to start on a database")
   end
-  if found ~= nil and database ~= nil and program ~= nil then -- checked: compare_disjoint
+  if found ~= nil and database ~= nil and program ~= nil then
     -- The core a database program runs is the file it is started by only
     -- where this process is that core already, so there it is granted.
     local started, _ = Proc.relaunch()
@@ -3307,7 +3307,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- The directory the root of `isolate` file is built around, and the one
   -- the program starts in there: the caller's (or `cwd`'s) real path, which
   -- is what the grants' names are relative to.
-  local base: string = opts.cwd -- checked: nil_not_allowed
+  local base = opts.cwd
   if file then
     local here, here_why = real_cwd(opts)
     if here == nil then return nil, here_why end
@@ -3332,7 +3332,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- file, which holds every module of the tree, is none of the child's.
   local relaunch: Proc.Relaunch?
   local named_database = setup_of(merged).database
-  local database: string = named_database and named_database.path -- checked: nil_not_allowed
+  local database = if named_database ~= nil then named_database.path else nil end
   local core, relaunch_trouble = core_of(argv, opts, merged, user, base, require("cosmic.sandbox").paths(merged))
   if core == nil then return nil, relaunch_trouble end
   local found: Proc.Relaunch? = if core ~= false then core else nil end
@@ -3444,7 +3444,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if root ~= nil and link_name ~= nil and root_shows(root, link_name, link_real) then
     path = link_name
   end
-  if file and not holds_place(require("cosmic.sandbox").paths(merged), base) then
+  if file and not holds_place(require("cosmic.sandbox").paths(merged), (assert(base, "isolate file starts in a directory"))) then
     return unplanned("under isolate file the root holds only what is granted, so the " ..
         "directory the program starts in, " .. string.format("%q", base) .. ", must be at, " ..
         "beneath or above a grant: grant it, or start in a directory that is")
@@ -3512,7 +3512,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
       env.TMPDIR = "/tmp" -- checked: map_field
     end
   end
-  if relaunch ~= nil and database ~= nil then -- checked: compare_disjoint
+  if relaunch ~= nil and database ~= nil then
     -- A start that hands the database as a descriptor hashes that
     -- descriptor, which the core then reads; a `nest` start, which hands
     -- none, hashes the descriptor its root binds the database from.

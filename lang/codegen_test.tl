@@ -2215,6 +2215,42 @@ local function test_a_variable_named_as_a_local_of_a_check_is_the_programs_own()
   assert(said == "6 1 2 2 5 3 1.5|p;t.tl:11;g;__cosmic_r1=integer 1.5|r;t.tl:12;g;integer 1.5", said)
 end
 
+--- A `local` that declares its types is checked after it, on its last line: a name given a literal is not, nor one given
+--- twice, and an untyped name is only where a function of the Lua library gives its value.
+local function test_a_typed_local_is_checked_after_its_statement()
+  local source = table.concat({
+    "local function two(): integer, string return 1, \"x\" end",
+    "local function f(t: {integer}, c: boolean): integer",
+    "  local a, s: integer, string = two()",
+    "  local b: integer = 1",
+    "  local plain = two()",
+    "  local n: integer =",
+    "    t[1] or 0",
+    "  local d: integer = if c then n else a end",
+    "  local least = math.min(a, b)",
+    "  local _, _ = pcall(two)",
+    "  return #s + plain + n + d + least",
+    "end",
+    "local _ = f",
+    "",
+  }, "\n")
+  local with, without = with_return_checks(source)
+  assert(lines_of(with) == lines_of(without), with)
+  local function has(text: string)
+    assert(with:find(text, 1, true) ~= nil, text .. "\n" .. with)
+  end
+  has('   local a, s = two() if __cosmic_tc and (__cosmic_mt(a) ~= "integer" or __cosmic_ty(s) ~= "string") then ' ..
+      '__cosmic_tc(2, "l;t.tl:3;;a=integer;s=string", a, s) end\n')
+  has("   local b = 1\n")
+  has("   local plain = two()\n")
+  has('   local n =\n   t[1] or 0 if __cosmic_tc and __cosmic_mt(n) ~= "integer" then __cosmic_tc(2, "l;t.tl:6;;n=integer", n) end\n')
+  has('if c then d = n else d = a end if __cosmic_tc and __cosmic_mt(d) ~= "integer" then __cosmic_tc(2, "l;t.tl:8;;d=integer", d) end\n')
+  has('   local least = math.min(a, b) if __cosmic_tc and __cosmic_mt(least) ~= "integer" then ' ..
+      '__cosmic_tc(2, "l;t.tl:9;;least=integer", least) end\n')
+  has("   local _, _ = pcall(two)\n")
+  assert(without:find("__cosmic_tc", 1, true) == nil, without)
+end
+
 local function test_a_variadic_parameter_self_and_an_any_parameter_get_no_check()
   local source = table.concat({
     "local record R",

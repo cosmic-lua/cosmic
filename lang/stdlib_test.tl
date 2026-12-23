@@ -477,6 +477,8 @@ local function test_an_iterator_called_directly_returns_nil_at_the_end()
     { source = "for byte, code in utf8.codes(\"a\") do local sum: integer = byte + code end", codes = "" },
     { source = "local next_of, m, from = pairs({ [\"a\"] = 1 })", codes = "" },
     { source = "local key: string = (next_of(m, from))", codes = "nil_not_allowed" },
+    { source = "local before_first: string = from", codes = "nil_not_allowed" },
+    { source = "for k, v in next_of, m, from do local sum: integer = #k + v end", codes = "" },
     -- a `for` ends there, so its variables are never nil
     { source = "for w in (\"a\"):gmatch(\"a\") do local s: string = w end", codes = "" },
     { source = "for k, v in (\"a=1\"):gmatch(\"(%w)=(%w)\") do local s: string = k .. v end", codes = "" },

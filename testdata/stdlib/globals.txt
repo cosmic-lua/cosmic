@@ -232,7 +232,7 @@ value loadfile: function(p1?: string, p2?: string, p3?: mut {string: any}): ((fu
 value must: function<T>(T?): T
 value must: function<T, U>(T?, U, ...: any): T, U, any...
 value next: function<T is Key, U>({T: U}, p2?: T): T?, U?
-value pairs: function<T is Key, U>({T: U}): ((function({T: U}, p2?: T): (nil) | (T, U)), {T: U}, T)
+value pairs: function<T is Key, U>({T: U}): ((function({T: U}, p2?: T): (nil) | (T, U)), {T: U}, T?)
 value pcall: function(function()): (true) | (false, any)
 value pcall: function<T>(function(): T): (true, T) | (false, any)
 value pcall: function<T, U>(function(): T, U): (true, T, U) | (false, any)
