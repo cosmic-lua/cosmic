@@ -47,7 +47,7 @@ local coroutine_probe = assert(Compiled.load(table.concat({
   "  coroutine.yield(42)",
   "end",
 }, "\n"), "@coverage.coroutine.sessions", Globals.table()))
-local shared_thread = coroutine.create(coroutine_probe) -- checked: overload_none
+local shared_thread = coroutine.create(coroutine_probe)
 
 local function check_fresh_session_and_coroutine()
   local before = Hits.snapshot()
