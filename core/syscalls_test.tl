@@ -1610,7 +1610,8 @@ local function test_the_process_calls_are_off_the_public_table()
       "ignore_sigpipe", "landlock_abi", "mdwe", "exit_watch",
       "fork",
       "guard_child_signals", "unguard_child_signals", "child_signal_read", "child_signal_fd",
-      "watch_signal", "unwatch_signal", "watched_signal_count", "watch_signal_fd" }) do
+      "watch_signal", "unwatch_signal", "watched_signal_count", "watch_signal_fd",
+      "epoll_closed", "epoll_end" }) do
     assert(public[name] == nil, "cosmic.sys." .. name .. " is public")
     assert(type(raw[name]) == "function", name .. " is not in the raw process table")
   end
@@ -2298,7 +2299,7 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
     local ends = assert(sys.pipe())
     local ok, _, ctl_errno = sys.epoll_ctl(ends.reader, "add", ends.writer, sys.POLLIN, 0)
     local ready, _, wait_errno = sys.epoll_wait(ends.reader, 0)
-    local closed = sys.epoll_closed()
+    local closed = process.epoll_closed(-1)
     local _, _ = sys.close(ends.reader)
     local _, _ = sys.close(ends.writer)
     assert(not ok and ctl_errno == sys.ENOSYS and ready == nil and wait_errno == sys.ENOSYS)
@@ -2306,7 +2307,7 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
     return
   end
   local epoll: integer = made
-  local _ = sys.epoll_closed()
+  local _ = process.epoll_closed(-1)
   local held, dropped, never = assert(sys.pipe()), assert(sys.pipe()), assert(sys.pipe())
   assert(sys.epoll_ctl(epoll, "add", held.reader, sys.POLLIN, 1))
   assert(sys.epoll_ctl(epoll, "add", dropped.reader, sys.POLLIN, 2))
@@ -2314,11 +2315,44 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
   for _, fd in ipairs({ held.reader, dropped.reader, never.reader }) do
     local _, _ = sys.close(fd)
   end
-  local closed, then_closed = sys.epoll_closed(), sys.epoll_closed()
+  local closed, then_closed = process.epoll_closed(epoll), process.epoll_closed(epoll)
   for _, fd in ipairs({ held.writer, dropped.writer, never.writer, epoll }) do
     local _, _ = sys.close(fd)
   end
-  local _ = sys.epoll_closed()
+  local _ = process.epoll_closed(-1)
   assert(not (closed is boolean) and #closed == 1 and closed[1] == held.reader, "only the held number is noted")
   assert(then_closed == true, "a read empties the list")
+end
+
+--- An instance is the caller's to close until its number is closed or made another file's, another instance's too:
+--- `epoll_closed` says so as it reads, and `epoll_end` leaves such a number alone. `epoll_end`'s own close is not told
+--- of, so the next instance on the number is the caller's.
+local function test_an_epoll_instance_is_closed_only_while_it_is_the_callers()
+  local made, _, _ = sys.epoll_create()
+  if made == nil then
+    Test.skip("no epoll here")
+    return
+  end
+  local epoll: integer = made
+  local _ = process.epoll_closed(-1)
+  assert(process.epoll_end(epoll), "the caller's own is closed")
+  local again = assert(sys.epoll_create())
+  assert(again == epoll, "the least free number is taken again")
+  assert(process.epoll_closed(again) == true, "the caller's own close is not told of")
+  local ends = assert(sys.pipe())
+  assert(sys.dup2(ends.reader, again))
+  assert(not process.epoll_end(again), "the number is the program's")
+  assert(sys.write(ends.writer, "x") == 1)
+  assert(sys.read(again, 1) == "x", "a program's file on the number stays open")
+  assert(process.epoll_closed(again) == false, "the number is the program's")
+  assert(sys.close(again))
+  local _ = process.epoll_closed(-1)
+  local own = assert(sys.epoll_create())
+  assert(sys.close(own))
+  local theirs = assert(sys.epoll_create())
+  assert(theirs == own and not process.epoll_end(own), "a program's instance on the number stays open")
+  for _, fd in ipairs({ ends.reader, ends.writer, theirs }) do
+    assert(sys.close(fd))
+  end
+  local _ = process.epoll_closed(-1)
 end

@@ -104,6 +104,12 @@ local function bench_bulk_1_mib_with_20_ms_round_trip(b: Bench.B)
   bulk(b, { loss = 0, delay_ns = Clock.ms(10) }, MIB)
 end
 
+--- 1% of packets dropped each way at a 10 ms round trip: how much of its
+--- window a loss that no full link caused takes.
+local function bench_bulk_1_mib_with_1_percent_loss_and_10_ms_round_trip(b: Bench.B)
+  bulk(b, { loss = 0.01, delay_ns = Clock.ms(5) }, MIB)
+end
+
 --- 2% of packets dropped each way, the same drops in every batch (the
 --- link's source is seeded): how fast the stack recovers from them.
 local function bench_bulk_256_kib_over_2_percent_loss(b: Bench.B)

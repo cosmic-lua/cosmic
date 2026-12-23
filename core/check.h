@@ -52,8 +52,8 @@ void cosmic_argfd (lua_State *L, int arg, lua_Integer fd);
  * and a number taken by another file is not watched anew, so the set's
  * keeper reads which numbers changed under it. The bindings through which
  * a program closes a descriptor it may be waiting on tell it: `close`,
- * `dup2`, a socket's close. A library's own descriptors (curl's and
- * c-ares's sockets) are closed between their waits, which take them out
+ * `dup2`, a socket's close. A library's own descriptors
+ * (c-ares's sockets) are closed between their waits, which take them out
  * of the set as they end (cosmic/poll.tl's `epoll_drop`). */
 void cosmic_fd_closed (int fd);
 

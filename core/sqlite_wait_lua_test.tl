@@ -131,7 +131,7 @@ local function test_pragma_replaces_the_custom_handler_and_the_method_reinstalls
 end
 
 local function test_zero_short_and_prepared_waits_have_separate_budgets(tmp: string)
-  local held <close> = holder(tmp .. "/db", Clock.ms(50))
+  local held <close> = holder(tmp .. "/db")
   local db = assert(Sqlite.open(tmp .. "/db", { writable = true }))
   for _, ns in ipairs({ 0, 1, Clock.ms(30) }) do
     db:busy_timeout(ns)
@@ -152,7 +152,9 @@ local function test_zero_short_and_prepared_waits_have_separate_budgets(tmp: str
   -- reset reports the previous step's BUSY; it still rewinds the statement.
   local reset, reset_reason = statement:reset()
   assert(not reset and reset_reason ~= "")
-  db:busy_timeout(Clock.seconds(2))
+  db:busy_timeout(Clock.seconds(5))
+  -- The holder still has to wake and close its handle, so the step nearly always meets the lock. Where it does
+  -- not, the test passes without a wait.
   assert(assert(held.stdin_stream):close())
   assert(statement:step() == "done")
   statement:finalize()

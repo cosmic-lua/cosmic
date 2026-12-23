@@ -302,6 +302,9 @@ end
 --- SQLite's code for a lock another connection holds.
 local BUSY <const> = 5
 
+--- SQLite's code for a file it could not open.
+local CANTOPEN <const> = 14
+
 --- The first pause of a wait at a lock in a task, and the longest: each
 --- pause doubles, as the core's busy handler's do.
 local FIRST_PAUSE <const> = 1000000
@@ -988,7 +991,12 @@ local class Handle
   --- - version 0 on a database that holds a schema already (a table,
   ---   index, view or trigger): another program's, or one made before it
   ---   used `migrate`. Set its `user_version` to the step it is at, once,
-  ---   to adopt it.
+  ---   to adopt it;
+  --- - an empty database, or one at an earlier step, on a read-only
+  ---   handle, where no step and no `fresh` ever runs. So a program that
+  ---   only reads calls `migrate` too, to check that the database is at
+  ---   the version it knows. A writable handle since held to queries
+  ---   ([`Handle.reads_only`]) fails with [`Sqlite.AUTH`] instead.
   ---
   --- A refusal of the database has no `code`. Add steps only at the
   --- end: a step that has run on a database never runs on it again, so
@@ -1026,12 +1034,28 @@ local class Handle
       if row == nil then return nil, Failure.new("sqlite: migrate: " .. sql .. " gave no row") end
       return row:integer(1)
     end
-    local function refusal(at: integer): Failure?
+    --- The version the database is at, or why the steps never bring it to `wanted`.
+    local function version(): (integer) | (nil, Failure)
+      local at, at_why = counted("PRAGMA user_version")
+      if at == nil then return nil, at_why end
       if at > wanted or at < 0 then
-        return Failure.new(("sqlite: migrate: the database's schema is version %d, and the steps given end at " ..
+        return nil, Failure.new(("sqlite: migrate: the database's schema is version %d, and the steps given end at " ..
           "version %d: another program, or a newer one, made it"):format(at, wanted))
       end
-      return nil
+      if at ~= 0 or wanted == 0 then return at end
+      local objects, objects_why = counted("SELECT count(*) FROM main.sqlite_schema " ..
+          "WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
+      if objects == nil then return nil, objects_why end
+      if objects == 0 then return 0 end
+      -- Outside a transaction another handle's migrate may commit
+      -- between the two reads, its schema and version together: a 0 read
+      -- after the schema is a true one.
+      local again, again_why = counted("PRAGMA user_version")
+      if again == nil then return nil, again_why end
+      if again ~= 0 then return version() end
+      return nil, Failure.new("sqlite: migrate: the database holds a schema but no version (user_version 0): " ..
+          "another program's database, or one made before migrate; set PRAGMA user_version to the step it is " ..
+          "at to adopt it")
     end
     local function run_step(step: Migration): (true) | (nil, Failure)
       if step is string then return self:exec(step) end
@@ -1039,26 +1063,19 @@ local class Handle
     end
     -- Read first, with no lock: a database at its version, the usual
     -- case, waits behind no writer.
-    local first, first_why = counted("PRAGMA user_version")
+    local first, first_why = version()
     if first == nil then return nil, first_why end
-    local early = refusal(first)
-    if early ~= nil then return nil, early end
     if first == wanted then return wanted end
+    if self.connection:read_only() then
+      local what = if first == 0 then "the database is empty" else
+        ("the database's schema is version %d, older than version %d, which the steps given end at"):format(first, wanted) end
+      return nil, Failure.new("sqlite: migrate: " .. what .. ", and this handle cannot write it: migrate it once on a " ..
+          "handle opened with writable = true, of a file this process may write")
+    end
     local ok, why = self:transact(function(): (true) | (nil, Failure)
-      local at, at_why = counted("PRAGMA user_version")
+      local at, at_why = version()
       if at == nil then return nil, at_why end
-      local refused = refusal(at)
-      if refused ~= nil then return nil, refused end
       if at == wanted then return true end
-      if at == 0 then
-        local objects, objects_why = counted("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
-        if objects == nil then return nil, objects_why end
-        if objects ~= 0 then
-          return nil, Failure.new("sqlite: migrate: the database holds a schema but no version (user_version 0): " ..
-              "another program's database, or one made before migrate; set PRAGMA user_version to the step it is " ..
-              "at to adopt it")
-        end
-      end
       if at == 0 and fresh ~= nil then
         local made, made_why = self:exec(fresh)
         if not made then
@@ -1243,7 +1260,7 @@ local class Handle
   --- goes, and the file stays, an empty database. It reads none of the
   --- pages it drops, so it also empties a file whose pages are damaged
   --- ([`Sqlite.CORRUPT`]), which `DROP TABLE` cannot; one whose header is
-  --- no database's ([`Sqlite.NOTADB`]) may fail. SQLite's own locks hold,
+  --- no database's may fail ([`Sqlite.open`] refuses most). SQLite's own locks hold,
   --- waited for as [`Handle.busy_timeout`] says, so a file another
   --- connection has open is safe to erase, where removing it is not. It
   --- cannot be undone. Returns nil and why in a transaction, on a
@@ -1617,7 +1634,7 @@ end
 --- writable handle runs the DDL on it, in one transaction. Then each
 --- table the DDL creates must be in the file with the same columns, in
 --- the same order, of the same declared type, NOT NULL and key.
-local function hold_schema(handle: Handle, path: string, schema: Schema, writable: boolean): (true) | (nil, Failure)
+local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (true) | (nil, Failure)
   local wanted = declared(schema)
   local function objects(): (integer) | (nil, Failure)
     local row, why = handle:one("SELECT count(*) FROM main.sqlite_schema")
@@ -1636,7 +1653,7 @@ local function hold_schema(handle: Handle, path: string, schema: Schema, writabl
         if now ~= 0 then return true end
         local ran, ran_why = handle:exec(schema.ddl)
         if ran then return true end
-        local said = ("sqlite: schema: the DDL fails on %s: %s"):format(path, ran_why.message)
+        local said = "sqlite: schema: the DDL fails: " .. ran_why.message
         local code = ran_why.code
         if code == nil then return nil, Failure.new(said) end
         return nil, Failure.coded(said, code, ran_why.extended_code, ran_why.kind)
@@ -1658,8 +1675,8 @@ local function hold_schema(handle: Handle, path: string, schema: Schema, writabl
     end
   end
   if #differences == 0 then return true end
-  return nil, Failure.new(("sqlite: %s does not hold the schema: %s. A file another program made, or an older " ..
-    "one: migrate it on a handle given no schema ([`Handle.migrate`]), then give it the schema"):format(path, table.concat(differences, "; ")))
+  return nil, Failure.new(("sqlite: the database does not hold the schema: %s. A file another program made, or an older " ..
+    "one: migrate it on a handle given no schema ([`Handle.migrate`]), then give it the schema"):format(table.concat(differences, "; ")))
 end
 
 local record Sqlite
@@ -1879,11 +1896,42 @@ local function file_mode(path: string, mode: integer, create: boolean): (true) |
   return true
 end
 
+--- What more to say of an open SQLite refused with CANTOPEN, which it
+--- answers for every cause: why there is no file at `path`, and what
+--- would make one. "" where a file is there.
+local function missing_file(path: string, writable: boolean, create: boolean): string
+  local st, _, errno = sys.stat(path)
+  if st ~= nil or errno ~= sys.ENOENT then return "" end
+  local directory = path:match("^(.*)/[^/]*$") or "."
+  local _, _, directory_errno = sys.stat(if directory == "" then "/" else directory end)
+  if directory_errno == sys.ENOENT then
+    return ": there is no such file, nor the directory it would be in"
+  end
+  if not writable then
+    return ": there is no such file, and only an open with writable = true makes one"
+  end
+  if not create then return ": there is no such file, and create = false makes none" end
+  return ": there is no such file, and it could not be made"
+end
+
+--- The failure of an open of the file at `path` that SQLite refused as
+--- `outcome`.
+local function open_refusal(outcome: raw_sqlite.Outcome, path: string, writable: boolean, create: boolean): Failure
+  local why = failed(outcome)
+  local more = if outcome.code == CANTOPEN then missing_file(path, writable, create) else "" end
+  return Failure.coded(why.message .. more, outcome.code, outcome.extended_code, why.kind, path)
+end
+
 --- Opens the database file at `path`: read-only unless `opts.writable`
 --- is true, in which case a missing file is created unless `opts.create`
---- is false. Returns the handle, or `nil` and why, with SQLite's codes
---- ([`Failure`]'s `code` and `extended_code`): [`Sqlite.NOTADB`] for a
---- file that is no database. `opts` that is not a table raises.
+--- is false. Returns the handle, or `nil` and why, naming `path`, with
+--- SQLite's codes ([`Failure`]'s `code` and `extended_code`):
+--- [`Sqlite.NOTADB`] for a file that does not begin as a database does.
+--- An empty file is an empty database. With no option that runs a
+--- statement (`wal`, `synchronous`, `schema`), the open reads no more
+--- than that, so the first statement is what fails on a file damaged
+--- further on, on one a writer holds locked before its first page is
+--- written, and on a directory opened read-only. `opts` that is not a table raises.
 --- SQLite's special empty and `:memory:` paths still open temporary
 --- databases, including with `create = false`.
 ---
@@ -1994,13 +2042,15 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
       local _, _ = handle:close()
       error(opened, 0)
     end
-    return nil, Failure.coded("sqlite: " .. why, MISUSE)
+    return nil, Failure.coded("sqlite: " .. why, MISUSE, nil, nil, path)
   end
-  if opened.code ~= OK then return nil, failed(opened) end
+  if opened.code ~= OK then
+    return nil, open_refusal(opened, path, writable == true, create ~= false)
+  end
   local handle = handle_of(opened.handle)
   local function refused(why: Failure): nil, Failure
     local _, _ = handle:close()
-    return nil, why
+    return nil, Failure.about(why, path)
   end
   if wait ~= nil then handle:busy_timeout(wait) end
   if wal then
@@ -2013,7 +2063,7 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
   end
   local schema = opts and opts.schema
   if schema ~= nil then
-    local holds, why = hold_schema(handle, path, schema, writable == true)
+    local holds, why = hold_schema(handle, schema, writable == true)
     if not holds then return refused(why) end
   end
   if held then
@@ -2110,7 +2160,7 @@ end
 ---     assert(db:exec("PRAGMA page_size = 4096"))
 ---     local notes = assert(Sqlite.hold(db, Notes))
 function Sqlite.hold(db: Sqlite.Handle, schema: Sqlite.Schema): (Sqlite.Handle) | (nil, Failure)
-  local holds, why = hold_schema(db, "the database", schema, not db.connection:read_only())
+  local holds, why = hold_schema(db, schema, not db.connection:read_only())
   if not holds then return nil, why end
   return db
 end

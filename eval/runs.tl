@@ -214,7 +214,7 @@ end
 --- arm of a round.
 function Runs.open(path: string): (Runs.Store) | (nil, string)
   local db, why = Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" })
-  if db == nil then return nil, "runs database " .. path .. ": " .. tostring(why) end
+  if db == nil then return nil, "runs database " .. tostring(why) end
   local made, made_why = db:transact(function(): (true) | (nil, Failure)
     return db:exec(SHARED .. DDL)
   end)
@@ -434,7 +434,7 @@ end
 --- database is only read. Nil and why where the file is not a database of rounds or holds no such round.
 function Runs.against(path: string, round: string?, except: string): ({string: Runs.Earlier}) | (nil, string)
   local db, open_why = Sqlite.open(path)
-  if db == nil then return nil, tostring(open_why) end
+  if db == nil then return nil, open_why.message end
   local which = round
   if which == nil then
     local found, why = db:rows("SELECT id FROM rounds WHERE id <> ?1 AND EXISTS (SELECT 1 FROM runs WHERE runs.round = rounds.id) ORDER BY started_ns DESC, rowid DESC LIMIT 1",

@@ -46,8 +46,9 @@
 --- accept, to read or to write waits through the run, so its other
 --- tasks go on meanwhile: a server serves each connection in a task of
 --- its own. A cancelled task's wait there fails "cancelled", and a
---- signal does not end one. Anywhere else a wait holds the thread until
---- it ends.
+--- signal does not end one. A cancelled task's accept, receive and read
+--- fail so even where they would not wait. Anywhere else a wait holds
+--- the thread until it ends.
 ---
 --- [`Net.serve`] is that server, for any protocol: a function of a
 --- connection, run for each one accepted at any of its listeners, whose
@@ -85,6 +86,7 @@ local Connection = require("internal.cosmic.connection")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
 local Tls = require("cosmic.tls")
+local Waits = require("internal.cosmic.waits")
 
 --- The raw module behind this one lives under the reserved
 --- `internal.cosmic.` namespace, which only cosmic's own tree may require.
@@ -93,6 +95,17 @@ local type raw_socket = require("internal.cosmic.socket")
 local raw = require("internal.cosmic.socket")
 
 local waited = Connection.waited
+
+--- Asked each time before a call takes a connection or a datagram: one
+--- that finds its answer there never waits, where a cancel is otherwise
+--- seen, and one whose wait has ended may be cancelled before it goes on.
+local task_cancelled = assert(Waits.cancelled, "net: cosmic.poll sets cancelled as it loads")
+
+--- Called before accept or receive takes anything: a loop whose socket
+--- always has something queued never waits, so no other task could run to
+--- cancel it. The socket's timeout is read before it, for another task
+--- may set that meanwhile, and whether it is open after it.
+local give_way = assert(Waits.give_way, "net: cosmic.poll sets give_way as it loads")
 
 -- How a listener is made: a class ([`SocketListener`]) implementing the
 -- public interface it is returned as, so one costs one table and no
@@ -142,20 +155,22 @@ local class SocketListener
   --- (this call's, or the listener's). Nil and a [`Failure`] where none
   --- comes: of kind "timeout" when the wait ends, "cancelled" in a task of
   --- [`Poll.run`] that is cancelled or for a signal a [`Signal.guard`]
-  --- caught (message "interrupted"), else "other" (a closed listener, or
-  --- the system's words).
+  --- caught (message "interrupted"), "closed" for a closed listener, else
+  --- "other" (the system's words). A cancelled task's call fails so even
+  --- where a connection is there to take, and leaves it to the next call.
   function accept(self, wait_ns?: integer): (Connection.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    if not self.open then return nil, Failure.closed("net: the listener is closed") end
     wait_ns = wait_ns or self.limit
+    give_way()
     local fd = self.fd
     while true do
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
+      if not self.open then return nil, Failure.closed("net: the listener is closed") end
       local connection, why, errno = raw.accept(fd)
       if connection ~= nil then return Connection.new(connection, self.limit) end
       if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
       local ready, waiting = waited(fd, false, wait_ns)
       if not ready then return nil, Failure.of_words(waiting) end
-      if not self.open then return nil, Failure.closed("net: the listener is closed") end
     end
   end
 
@@ -283,23 +298,26 @@ local class UdpSocket
   --- one as long as `timeout_ns` (this call's, or the socket's). Nil and a
   --- [`Failure`] where none comes: of kind "timeout" when the wait ends,
   --- "cancelled" in a task of [`Poll.run`] that is cancelled or for a
-  --- caught signal, else "other". Datagrams arrive in no promised order,
-  --- and one the network or a full buffer dropped never does. With
-  --- `into`, a packet an earlier call returned, that table and its
-  --- address are filled and returned, not new ones: a loop that reads
-  --- each datagram before the next makes no tables for each.
+  --- caught signal, else "other". A cancelled task's call fails so even
+  --- where a datagram is there to take, and leaves it to the next call.
+  --- Datagrams arrive in no promised order, and one the network or a full
+  --- buffer dropped never does. With `into`, a packet an earlier call
+  --- returned, that table and its address are filled and returned, not
+  --- new ones: a loop that reads each datagram before the next makes no
+  --- tables for each.
   function receive(self, wait_ns?: integer, into?: raw_socket.Packet): (raw_socket.Packet) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     wait_ns = wait_ns or self.limit
+    give_way()
     local fd = self.fd
     while true do
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
+      if not self.open then return nil, Failure.of_words("net: the socket is closed") end
       local packet, why, errno = raw.recvfrom(fd, DATAGRAM_MAX, into)
       if packet ~= nil then return packet end
       if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
       local ready, waiting = waited(fd, false, wait_ns)
       if not ready then return nil, Failure.of_words(waiting) end
-      if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     end
   end
 
@@ -1299,10 +1317,6 @@ function Net.interfaces(): ({Net.Interface}) | (nil, Failure)
   return value
 end
 
--- TODO: take a unix listener too, once a use needs one: its Net.Address
--- would come from raw.bound, but the adopted Socket would not own the
--- socket file, which removing is the binder's.
---
 -- Net.listener_from, its failure in words.
 local function listener_from_text(fd: integer, opts?: Net.ListenOptions): Net.Listener?, string
   if math.type(fd) ~= "integer" or fd < 0 then
@@ -2409,7 +2423,7 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
         -- A stop or a signal during the load cut it short: no failure.
         if s.stopping then return end
         if not loaded then
-          s.unloaded = why
+          s.unloaded = tostring(why)
           stop(s)
           return
         end

@@ -8,11 +8,16 @@ local Fs = require("cosmic.fs")
 local Verb = require("cmd.cosmic.help.check")
 local clock = require("internal.build.clock")
 local Clock = require("cosmic.clock")
+local docs = require("internal.build.docs")
+local docs_verb = require("cmd.cosmic.docs")
 local fix = require("internal.build.fix")
+local log = require("internal.build.logger").log
+local narrow = require("internal.build.narrow")
 local plural = require("internal.build.plural")
 local project_root = require("internal.build.project_root")
 local standalone = require("internal.build.standalone")
 local tree = require("internal.build.tree")
+local trusted = require("internal.build.trusted")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local voice = require("internal.build.fix_voice")
 
@@ -88,6 +93,65 @@ local function check_alone(files: {string}, layout: boolean): integer
   return if unread then Flags.UNDONE elseif refused + unlaid > 0 then Flags.FAILED else 0 end
 end
 
+--- `cosmic check --trusted <path>...`: what the checker takes on trust in `files` and all they require
+--- ([`internal.build.trusted`]), a line each on stdout, then a summary. Returns the exit code.
+local function list_trusted(argv: {string}, files: {string}): integer
+  local exit = require("internal.build.reboot").stale_exit(argv, true)
+  if exit ~= nil then return exit end
+  local built, build_trouble = require("internal.build.rebuild").here_built("check")
+  local started = Clock.monotonic_ns()
+  local databases = docs.databases()
+  if #databases.opened == 0 then
+    voice.complain("--trusted reads the build of the tree, and there is none" .. (if build_trouble == "" then "" else ": " .. build_trouble end))
+    return Flags.UNDONE
+  end
+  local stale = docs_verb.stale_note("check", built, build_trouble, databases)
+  local root, root_trouble = Fs.absolute(".")
+  if root == nil then
+    voice.complain(tostring(root_trouble))
+    return Flags.UNDONE
+  end
+  local standing, standing_trouble = tree.standing(root)
+  if standing == nil then
+    voice.complain(standing_trouble)
+    return Flags.UNDONE
+  end
+  local sources: mut {trusted.Source} = {}
+  for i, handle in ipairs(databases.handles) do
+    sources[i] = { handle = handle, marked = standing.own or databases.public[i] == true }
+  end
+  local reach, trouble = trusted.reach(sources, narrow.paths(root, files))
+  if reach == nil then
+    voice.complain(trouble .. (if stale == "" then "" else ", " .. stale end))
+    return Flags.UNDONE
+  end
+  local bindings: mut {string: boolean} = {}
+  local binding_count, whole = 0, 0
+  for _, one in ipairs(reach.declared) do
+    if bindings[one.module] ~= true then
+      bindings[one.module] = true
+      binding_count = binding_count + 1
+    end
+    if one.symbol == "" then whole = whole + 1 end
+    local at = if one.file == "" then "" else one.file .. (if one.line == 0 then "" else ":" .. tostring(one.line) end) .. ": " end
+    local used = if one.symbol == "" then " (the module, required by " .. one.first .. ")"
+      else " " .. one.symbol .. " (" .. plural.count(one.uses, "line") .. ", first " .. one.first .. ")" end
+    log:say(at .. one.module .. used)
+  end
+  local held, casts = 0, 0
+  for _, one in ipairs(reach.held) do
+    held = held + one.count
+    if one.code == "cast_refused" then casts = casts + one.count end
+    log:say(one.file .. ":" .. tostring(one.line) .. ": marker " .. one.stage .. " " .. one.code ..
+        (if one.count == 1 then "" else "*" .. tostring(one.count) end))
+  end
+  voice.summary(plural.count(reach.modules, "module") .. " read: " .. plural.count(#reach.declared - whole, "declaration") ..
+      " of " .. plural.count(binding_count, "C module") .. " (" .. tostring(whole) .. " in whole)" .. ", " .. plural.count(held, "marked finding") .. " (" ..
+      plural.count(casts, "cast") .. ") and the declarations of Lua's library" ..
+      (if stale == "" then "" else ", " .. stale end) .. ", " .. clock.took(started))
+  return 0
+end
+
 --- Runs `cosmic check` on its command line, the verb at slot 1.
 local function run(argv: {string}): integer
   voice.verb = "check"
@@ -97,6 +161,13 @@ local function run(argv: {string}): integer
     return 2
   end
   local files = parsed.words
+  if parsed.set["--trusted"] == true then
+    if #files == 0 or parsed.set["--changed"] == true or parsed.set["--standalone"] == true then
+      voice.complain("--trusted takes the files to read, `cosmic check --trusted <file.tl>...`, and no other option")
+      return Flags.REFUSED
+    end
+    return list_trusted(argv, files)
+  end
   if parsed.set["--standalone"] == true then
     if #files == 0 or parsed.set["--changed"] == true then
       voice.complain("--standalone takes the files to check, `cosmic check --standalone <file.tl>...`, and no --changed")
