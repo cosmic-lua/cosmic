@@ -43,8 +43,14 @@ local function test_a_failed_standard_output_write_exits_5(tmp: string)
     Test.skip("this worker has no /dev/full")
     return
   end
+  assert(Fs.write(tmp .. "/a.tl", "-- TO" .. "DO: tidy this\nlocal x = 1\nreturn x\n"))
+  assert(Fs.write(tmp .. "/b.tl", "local   x = 1\nreturn x\n"))
   for _, words in ipairs({ { "codec", "hex" }, { "bom" }, { "bom", "--json" }, { "bom", "licenses" },
-      { "bom", "cyclonedx" } }) do
+      { "bom", "cyclonedx" }, { "docs", "cosmic.fs" }, { "docs", "--json", "cosmic.fs" },
+      { "uses", "--json", "Fs.read" }, { "todos", "areas" }, { "todos", "list" }, { "pack" }, { "agent", "prompt" }, { "agent", "policy" },
+      { "check", "--standalone", "b.tl" },
+      { "help" }, { "--version" },
+      { "-e", "return { 1 }" } }) do
     local full = assert(Fs.open_write("/dev/full")):release()
     local started = Test.cosmic(words, {
       cwd = tmp, stdout = full, stderr = "capture", input = "abc", timeout_ns = Clock.seconds(30),
@@ -52,7 +58,8 @@ local function test_a_failed_standard_output_write_exits_5(tmp: string)
     local result = assert(Child.run(started.argv, started.options))
     assert(Fs.close(full))
     local line = table.concat(words, " ")
-    assert(result.code == 5, line .. ": " .. tostring(result.code))
+    -- A run that did not pass keeps its code, and says what was lost all the same.
+    assert(result.code == (if words[1] == "check" then 1 else 5 end), line .. ": " .. tostring(result.code))
     assert((result.stderr or ""):find("cosmic: " .. words[1]! .. ": standard output: ", 1, true) ~= nil,
       line .. ": " .. tostring(result.stderr))
   end

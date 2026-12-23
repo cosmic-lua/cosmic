@@ -204,11 +204,24 @@ local function mutation_run(argv: {string}, root: string, asked: string, parsed:
     log:complain("test: --mutate: " .. file .. " is no Teal file of the tree; name one, as `--mutate cosmic/acme.tl`")
     return 2
   end
+  local old, new = parsed.values["--old"], parsed.values["--new"]
+  local edit: mutate.Edit? = nil
+  if old ~= nil or new ~= nil then
+    if old == nil or new == nil or lines ~= nil then
+      log:complain("test: --mutate: an edit takes both --old and --new, and a file with no line")
+      return 2
+    end
+    if old == new then
+      log:complain("test: --mutate: --old and --new are the same text, which changes nothing")
+      return 2
+    end
+    edit = { old = old, new = new }
+  end
   local selectors: mut {string} = {}
   for _, word in ipairs(parsed.words) do
     selectors[#selectors + 1] = TestSelection.selector(word, root)
   end
-  return mutate.run({ argv = argv, root = root, file = relative, lines = lines, selectors = selectors,
+  return mutate.run({ argv = argv, root = root, file = relative, lines = lines, edit = edit, selectors = selectors,
     passed = limit_words(parsed), seconds = mutant_seconds })
 end
 
@@ -239,6 +252,10 @@ local function options_of(argv: {string}): Read
     end
   end
   local mutated = parsed.values["--mutate"]
+  if mutated == "" then
+    log:complain("test: --mutate: an empty file name")
+    return { code = 2 }
+  end
   -- A quiet run's one line is of a run of tests that says no more: these ask it to print something.
   if parsed.set["--quiet"] == true then
     for _, flag in ipairs({ "--bench", "--census", "--check-types", "--list", "--mutate", "--show-output" }) do
@@ -249,6 +266,10 @@ local function options_of(argv: {string}): Read
         return { code = 2 }
       end
     end
+  end
+  if mutated == nil and (parsed.values["--old"] ~= nil or parsed.values["--new"] ~= nil) then
+    log:complain("test: --old and --new are the edit of a --mutate run: name its file with --mutate")
+    return { code = 2 }
   end
   if mutated ~= nil then return { code = mutation_run(argv, root, mutated, parsed) } end
   local fuzz_deep = false
@@ -382,6 +403,10 @@ local function options_of(argv: {string}): Read
   if parsed.set["--bench"] == true then
     local target_ms = assert(parsed.integers["--target-ms"], "--target-ms has a default")
     local old = parsed.values["--against"]
+    if old == "" then
+      log:complain("test: --against: an empty name of a cosmic, a round or a commit")
+      return { code = 2 }
+    end
     if old ~= nil then
       return { code = test_against.run({ root = root, selectors = selectors, old = old,
         rounds = parsed.integers["--rounds"], target_ms = target_ms,

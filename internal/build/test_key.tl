@@ -4153,18 +4153,21 @@ end
 --- a sandbox holds it, so that all it can write is its sandbox's /tmp, or its scratch directory alone where that
 --- is the host's (as it is for a module that declares `noexec`, whose /noexec is a bind of a directory in it),
 --- which its worker puts back between tests (the host caches a module declares apart, which every worker shares
---- as it is), it has no loopback, whose sockets one test would leave the next, a Landlock ruleset holds it (its
---- policy's, where it may run this program; one whose module declares `nests` has none), and this host's
---- Landlock scopes signals.
+--- as it is), a Landlock ruleset holds it (its policy's, where it may run this program; one whose module declares
+--- `nests` has none), and this host's Landlock scopes signals.
 ---
---- TODO: fork for a module that declares `loopback`, once a copy can be given a network namespace of its own, so
---- that no test meets the sockets an earlier one left closing.
+--- The tests of a module that declares `loopback` share its worker's network. A worker goes on to the next test only
+--- once the last left no process, and so no socket any process holds: what a test can meet of an earlier one's is a
+--- connection the kernel is still closing (TIME_WAIT), as in an unsandboxed run. A listener takes the port of one
+--- its server closed first all the same (core/socket.c's SO_REUSEADDR); one its client closed first holds only the
+--- port the kernel chose for that client.
+---
 --- TODO: fork in an unsandboxed run (macOS, COSMIC_TEST_SANDBOX=0), once a worker there can tell that a test left
 --- no process running, which a pid namespace of its own tells a sandboxed one.
 local function relay_for(s: Starting): Prepared?
   local declares = s.effective
   local scoped, _ = worker.forks_here()
-  if s.rec.sandbox and next(declares.network) == nil and declares.nests ~= true and scoped then
+  if s.rec.sandbox and declares.nests ~= true and scoped then
     local made_relay, relay_trouble = worker.relay()
     if made_relay == nil then
       return cannot("a stream for its worker's reports: " .. relay_trouble, false, nil)

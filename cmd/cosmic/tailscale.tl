@@ -240,7 +240,9 @@ end
 local function json_line(value: Json.Value): string
   local text = assert(Json.encode(value)):gsub("[\194-\244][\128-\191]*", function(char: string): string
     local c = assert(utf8.codepoint(char), "the encoder writes valid UTF-8")
-    return if bare.spoofing(c) then ("\\u%04x"):format(c) else char end
+    if not bare.spoofing(c) then return char end
+    if c < 0x10000 then return ("\\u%04x"):format(c) end
+    return ("\\u%04x\\u%04x"):format(0xD7C0 + (c >> 10), 0xDC00 + (c & 0x3FF))
   end)
   return text .. "\n"
 end

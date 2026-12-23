@@ -676,15 +676,21 @@ local OR_NOT_ROOT <const> = "; or start the sandbox as a user other than root, w
 --- Whether every directory above `path`, an absolute real path, may be
 --- searched by `user`, the user of a root caller's sandbox, as it must to
 --- reach it in the host's own tree: "" or the directory that may not.
-local function unsearchable_above(path: string, user: MappedUser): string
+--- `searched` holds the directories earlier climbs for this user passed,
+--- where this one stops, and takes those it passes. A climb that is refused
+--- has marked the directories beneath the one it names, so `searched` is of
+--- no use after a refusal.
+local function unsearchable_above(path: string, user: MappedUser, searched: mut {string:boolean}): string
   local at = Fs.dirname(path)
-  while true do
+  while searched[at] ~= true do
     local st, _ = sys.stat(at)
     local by = if st ~= nil then require("cosmic.sandbox").reach("x", st, user.uid, user.gid).by else "other" end
     if by ~= "other" and by ~= "user" then return at end
+    searched[at] = true
     if at == "/" or at == "." then return "" end
     at = Fs.dirname(at)
   end
+  return ""
 end
 
 --- Which of `merged`'s grants `user`, the user of a root caller's sandbox,
@@ -700,10 +706,12 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
                          user: MappedUser): {integer: boolean}?, string
   local Sandbox = require("cosmic.sandbox")
   local setup = merged.setup or {}
+  -- Thousands of grants may share the directories above them.
+  local searched: mut {string:boolean} = {}
   if setup.tmp == true and not file then
     local tmpdir = Fs.temp_dir()
     local real, _ = sys.realpath(tmpdir)
-    local above = if real ~= nil then unsearchable_above(real .. "/.", user) else "" end
+    local above = if real ~= nil then unsearchable_above(real .. "/.", user, searched) else "" end
     if above ~= "" then
       return nil, "tmp makes its directory in TMPDIR, " .. string.format("%q", tmpdir) ..
         ", which the user a root caller's program runs as cannot reach: " .. above ..
@@ -742,7 +750,7 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
         idmap[index] = true
       elseif not file then
         local real, _ = sys.realpath(named_at)
-        local above = if real ~= nil then unsearchable_above(real, user) else "" end
+        local above = if real ~= nil then unsearchable_above(real, user, searched) else "" end
         if above ~= "" then
           return nil, what() .. " is beneath the directory " .. above .. ", which the user a " ..
             "root caller's program runs as cannot search: change its mode, or isolate " ..
@@ -752,7 +760,7 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
     end
   end
   if not file then
-    local above = unsearchable_above(base .. "/.", user)
+    local above = unsearchable_above(base .. "/.", user, searched)
     if above ~= "" then
       return nil, "the directory the program starts in, " .. string.format("%q", base) ..
         ", or one above it, " .. above .. ", cannot be searched by the user a root caller's " ..

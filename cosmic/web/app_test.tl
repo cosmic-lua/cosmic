@@ -399,7 +399,7 @@ local function test_url_for_resolves_names_on_the_app()
   local app = Web.app{ routes = { Web.get("/items/:id", hello, { name = "item" }) } }
   assert(app:url_for("item", { id = 3 }) == "/items/3")
   local none, why = app:url_for("nope")
-  assert(none == nil and why:find("no route named", 1, true) ~= nil, why)
+  assert(none == nil and tostring(why):find("no route named", 1, true) ~= nil, why)
 end
 
 local function test_stopping_starts_false()

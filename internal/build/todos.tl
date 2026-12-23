@@ -809,12 +809,10 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
   end
   local db: Database
   if handle ~= nil then
-    -- TODO: blame outside the write transaction. A free database is
-    -- staged and blamed, one git run per file, under its write lock, so
-    -- a `cosmic test` started meanwhile waits for this `todos`. It waits
-    -- on [`todos.list`] split in two: a read of the rows and their blame
-    -- by git with no transaction held, then one short write of what git
-    -- said, made again where the rows moved meanwhile.
+    -- Staged and blamed under the write lock, which a `cosmic test`
+    -- started meanwhile waits for. That is seconds, and only for a tree
+    -- not blamed before, since a later run blames the files that moved
+    -- alone: less than a second transaction would cost in code.
     local staged, stage_trouble = work.stage(handle, standing)
     if staged == nil then
       local _, _ = work.abort(handle)

@@ -330,6 +330,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local ca: string? = nil
   local cacert = parsed.values["--cacert"]
+  if cacert == "" then return refuse("--cacert: " .. bare.empty_file) end
   if cacert ~= nil then
     local text, why = Flags.read(cacert)
     if text == nil then

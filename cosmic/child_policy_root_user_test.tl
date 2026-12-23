@@ -328,6 +328,14 @@ local function test_a_root_caller_s_directory_above_a_grant_it_cannot_search_fai
     { path = shut .. "/in", letters = "r" } } }, at.work)
   assert(why:find(shut, 1, true) and why:find("search", 1, true), why)
   assert(why:find("a user other than root", 1, true), why)
+  -- One beside it, reached first through the directories above both, leaves the refusal as it is.
+  local beside = tmp .. "/beside"
+  assert(Fs.mkdirs(beside))
+  assert(sys.chmod(beside, octal("755")))
+  local shared = ChildPolicy.refused(at.probe, { isolate = { "proc" }, grants = {
+    { path = at.probe, letters = "rx" }, { path = at.work, letters = "r" }, { path = beside, letters = "r" },
+    { path = shut .. "/in", letters = "r" } } }, at.work)
+  assert(shared:find("/shut, which the user", 1, true), shared)
   -- Under isolate file the root holds the grant without walking to it.
   local ran = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = {
     { path = at.probe, letters = "rx" }, { path = at.work, letters = "r" },

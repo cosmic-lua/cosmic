@@ -263,6 +263,9 @@ local function run_parsed(parsed: Flags.Parsed): integer
   end
   if #parsed.words > 1 then return refuse("it takes one file") end
   if parsed.words[1] == "" then return refuse("an empty file name") end
+  for _, option in ipairs({ "-o", "--cacert", "--onecrl", "--tzdata" }) do
+    if parsed.values[option] == "" then return refuse(option .. ": an empty file name") end
+  end
   local out = parsed.values["-o"]
   local with = split_list(parsed.values["--with"])
   local without = split_list(parsed.values["--without"])
