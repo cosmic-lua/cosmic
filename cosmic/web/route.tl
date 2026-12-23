@@ -38,7 +38,7 @@ local function made(level: integer, methods: string | {string}, pattern: string,
     error(("web: the body_limit of %q is %s, not an integer from 0"):format(pattern, tostring(limit)), level)
   end
   return { methods = list, pattern = pattern, handler = plain, input = input, body_limit = limit,
-    name = opts and opts.name or "", middleware = opts and opts.middleware or {} }
+    name = (opts and opts.name) or "", middleware = (opts and opts.middleware) or {} }
 end
 
 --- A route for `methods` at `pattern`. Patterns are written without
@@ -105,8 +105,8 @@ end
 --- @param opts MountOptions | nil Its name and middleware
 --- @return Types.Route The mount
 function Route.mount(prefix: string, routes: {Types.Route}, opts?: Types.MountOptions): Types.Route
-  return { methods = {}, pattern = prefix, routes = routes, name = opts and opts.name or "",
-    middleware = opts and opts.middleware or {}, reverse = opts and opts.reverse }
+  return { methods = {}, pattern = prefix, routes = routes, name = (opts and opts.name) or "",
+    middleware = (opts and opts.middleware) or {}, reverse = opts and opts.reverse }
 end
 
 --- Everything under `prefix` goes to `handler`, which reads the rest of the
@@ -117,8 +117,8 @@ end
 --- @param opts MountOptions | nil Its name, middleware and resolver
 --- @return Types.Route The mount
 function Route.mount_handler(prefix: string, handler: Types.Handler, opts?: Types.MountOptions): Types.Route
-  return { methods = {}, pattern = prefix, fallback = handler, name = opts and opts.name or "",
-    middleware = opts and opts.middleware or {}, reverse = opts and opts.reverse }
+  return { methods = {}, pattern = prefix, fallback = handler, name = (opts and opts.name) or "",
+    middleware = (opts and opts.middleware) or {}, reverse = opts and opts.reverse }
 end
 
 return Route

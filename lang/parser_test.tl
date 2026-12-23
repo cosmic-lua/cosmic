@@ -20,7 +20,7 @@ local parse = Cover.parsed
 local function clean(source: string, dialect?: Ast.Dialect): Parser.Parsed
   local parsed = parse(source, dialect)
   local first = parsed.errors[1]
-  assert(first == nil, "error " .. (first and first.code or "") .. ": " .. (first and first.msg or "") .. " in " .. source)
+  assert(first == nil, "error " .. ((first and first.code) or "") .. ": " .. ((first and first.msg) or "") .. " in " .. source)
   return parsed
 end
 

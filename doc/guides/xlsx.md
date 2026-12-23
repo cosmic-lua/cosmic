@@ -186,7 +186,7 @@ local flag = if pr ~= nil then pr.attributes["date1904"] else nil end
 local date1904 = flag == "1" or flag == "true"
 local function clock(fraction: number): string
   local seconds = math.floor(fraction * 86400 + 0.5)
-  return string.format("%02d:%02d:%02d", seconds // 3600, seconds // 60 % 60, seconds % 60)
+  return string.format("%02d:%02d:%02d", seconds // 3600, (seconds // 60) % 60, seconds % 60)
 end
 
 local function date(serial: number, from1904: boolean): string
@@ -265,7 +265,7 @@ for _, sheet in ipairs(Xml.children(assert(Xml.child(workbook, "sheets")), "shee
   local rows = Xml.subtrees("worksheet/sheetData/row")
   local function show(events: {Xml.Event})
     for _, row in ipairs(rows:take(events)) do
-      local number = math.tointeger(row.attributes["r"] or "") or last + 1
+      local number = math.tointeger(row.attributes["r"] or "") or (last + 1)
       assert(number > last, "row " .. tostring(number) .. " follows row " .. tostring(last))
       for skipped = last + 1, number - 1 do print(tostring(skipped)) end
       last = number

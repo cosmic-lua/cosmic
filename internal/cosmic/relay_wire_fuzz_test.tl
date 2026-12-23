@@ -416,24 +416,25 @@ local function gen_hidden(src: Fuzz.Source): string
   return text .. gen_hello(src)
 end
 
---- The watch for a hidden hello answers alike however its bytes are split.
-local function fuzz_the_watch_agrees_in_pieces(): Fuzz.Target
+--- The watch for a hidden hello, or for one after `first`, answers alike
+--- however its bytes are split.
+local function the_watch_agrees_in_pieces(name: string, first_hello?: Wire.Hello): Fuzz.Target
   return Fuzz.target({
-    name = "hidden client hello in pieces",
+    name = name,
     gen = gen_hidden,
     requires = { "hidden", "passed" },
     shares = { hidden = 0.1, passed = 0.05 },
     check = function(input: string): boolean, string
-      local all = Wire.hello_watch():feed(input)
+      local all = Wire.hello_watch(first_hello):feed(input)
       Fuzz.label(if all ~= nil then "hidden" else "passed" end)
       for cut = 0, #input do
-        local watch = Wire.hello_watch()
+        local watch = Wire.hello_watch(first_hello)
         local first = watch:feed(input:sub(1, cut))
         if (first or watch:feed(input:sub(cut + 1))) ~= all then
           return false, ("fed %d bytes and then the rest, it does not answer %s"):format(cut, tostring(all))
         end
       end
-      local watch = Wire.hello_watch()
+      local watch = Wire.hello_watch(first_hello)
       local found: string? = nil
       for at = 1, #input do
         found = found or watch:feed(input:sub(at, at))
@@ -441,6 +442,15 @@ local function fuzz_the_watch_agrees_in_pieces(): Fuzz.Target
       return found == all, "fed a byte at a time it answers " .. tostring(found)
     end,
   })
+end
+
+local function fuzz_the_watch_agrees_in_pieces(): Fuzz.Target
+  return the_watch_agrees_in_pieces("hidden client hello in pieces")
+end
+
+local function fuzz_the_watch_after_a_hello_agrees_in_pieces(): Fuzz.Target
+  return the_watch_agrees_in_pieces("second client hello in pieces",
+    { status = "name", consumed = 1, name = "svc.test" })
 end
 
 local function authority_of(host: string, kind: string, port: integer): string

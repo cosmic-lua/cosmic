@@ -324,7 +324,7 @@ function Github.app_jwt(app: Github.App, now?: integer): (string) | (nil, Failur
   if app.key.alg ~= "rsa" then
     return refuse("a GitHub App's key is RSA, and this one is " .. app.key.alg)
   end
-  local at = now or Clock.now_ns() // Clock.seconds(1)
+  local at = now or (Clock.now_ns() // Clock.seconds(1))
   return Jose.sign(app.key, { iat = at - 60, exp = at + 540, iss = app.id }, { typ = "JWT" })
 end
 

@@ -24,7 +24,7 @@ end
 
 local function choose(chooser: Chooser, limit: integer): integer
   chooser.state = (chooser.state * 1103515245 + 12345) % 2147483648
-  return chooser.state // 65536 % limit + 1
+  return (chooser.state // 65536) % limit + 1
 end
 
 --- The source of module `index`: a require of each module whose bit `edges`
@@ -34,11 +34,11 @@ end
 local function source_of(index: integer, edges: integer, salt: integer, declared: boolean): string
   local text = if declared then "--- @kind binding\n" else "" end
   for other = 1, library - 1 do
-    if (edges >> (other - 1)) & 1 == 1 then
+    if ((edges >> (other - 1)) & 1) == 1 then
       text = text .. "local r" .. tostring(other) .. " = require(\"m" .. tostring(other) .. "\")\n"
     end
   end
-  if (edges >> (library - 1)) & 1 == 1 then
+  if ((edges >> (library - 1)) & 1) == 1 then
     text = text .. "local fs = require(\"cosmic.fs\")\n"
   end
   local name = "m" .. tostring(index)
@@ -387,6 +387,20 @@ local function test_a_stage_of_a_template_moves_the_compile_key_with_the_module_
   assert(moved("u", { ["m.tl"] = m, ["u.tl"] = user }, function(root: string)
     assert(Fs.remove(root .. "/m.tl"))
   end), "the module gone")
+end
+
+--- The compile of a module that says it only computes asks it of each module it requires, so its key moves when one of
+--- them gains the line or loses it, and that of a module that does not say it stays.
+local function test_a_computes_line_moves_the_compile_key_of_a_module_that_says_it_too()
+  local m = "local record M\nend\nfunction M.f(): integer\n  return 1\nend\nreturn M\n"
+  local plain = "local M = require(\"m\")\nreturn { n = M.f() }\n"
+  local said, asking = "--- @computes\n" .. m, "--- @computes\n" .. plain
+  local function writes(text: string): function(root: string)
+    return function(root: string) assert(Fs.write(root .. "/m.tl", text)) end
+  end
+  assert(moved("u", { ["m.tl"] = m, ["u.tl"] = asking }, writes(said)), "the line gained")
+  assert(moved("u", { ["m.tl"] = said, ["u.tl"] = asking }, writes(m)), "the line lost")
+  assert(not moved("u", { ["m.tl"] = m, ["u.tl"] = plain }, writes(said)), "a module that does not ask it")
 end
 
 --- A module with a declaration beside its source: the keys of one that requires it hold both, and what each requires. A

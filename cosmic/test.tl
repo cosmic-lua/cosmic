@@ -346,7 +346,7 @@ local function declare(needs: Test.Needs)
   for _, relative in ipairs(needs.parent or {}) do
     declared.parents[relative] = true
   end
-  local handed = installed ~= nil and installed.handed or nil -- checked: map_field
+  local handed = (installed ~= nil and installed.handed) or nil -- checked: map_field
   if handed is function(Test.Needs) then handed(needs) end -- untyped: call
 end
 
@@ -606,7 +606,7 @@ function Test.parent(relative: string): string
         "{ path = \"/parent/%s\", letters = \"r\" } in Test.policy", relative, relative), 2)
   end
   local installed = runner_in(Test)
-  local base = installed ~= nil and installed.parent or nil -- checked: map_field
+  local base = (installed ~= nil and installed.parent) or nil -- checked: map_field
   if not (base is string) then
     error("test: parent is given by a runner only, and this one gives none", 2)
   end
@@ -717,7 +717,7 @@ end
 --- @param says text the message must hold; none checks only that it raised
 function Test.raises(fn: function(), says?: string): string
   local ok, err = pcall(fn)
-  local wanted = says and (" naming " .. string.format("%q", says)) or ""
+  local wanted = (says and (" naming " .. string.format("%q", says))) or ""
   assert(not ok, "test: expected a raise" .. wanted .. ", but the call returned")
   local message = tostring(err)
   assert(says == nil or message:find(says, 1, true) ~= nil,

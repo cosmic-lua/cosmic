@@ -159,8 +159,8 @@ local function program_modules(): Sqlite.Handle
   assert(db:run("CREATE TABLE modules (path TEXT, file TEXT)"))
   assert(db:run("CREATE TABLE imports (path TEXT, requires TEXT)"))
   for _, module in ipairs({ "internal.build.syntax_node", "internal.build.syntax_links", "internal.build.syntax_analyzer",
-      "internal.build.flow", "internal.build.c", "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree", "cosmic.flags",
-      "cmd.cosmic.help.fix", "cmd.cosmic.help.check", "internal.build.fix_voice", "cosmic.template",
+      "internal.build.flow", "internal.build.c", "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree",
+      "internal.build.fix_voice", "cosmic.template",
       "cosmic.string", "cosmic.child", "cosmic.net", "internal.cosmic.connection", "cosmic.sandbox", "cosmic.fs",
       "internal.build.c_rules" }) do
     assert(db:run("INSERT INTO modules VALUES (?1, ?2)",
@@ -1044,7 +1044,7 @@ local function test_a_file_written_keeps_its_mode(tmp: string)
   local chunk = assert(SyntaxNode.parse(source, file))
   assert(fix.lay_out_source(file, source, chunk, false, nil).state == "written")
   assert(assert(Fs.read(file)) == "local x = 1\n")
-  assert(assert(Fs.stat(file)).mode & 0xfff == 0x1ed, "the mode was lost")
+  assert((assert(Fs.stat(file)).mode & 0xfff) == 0x1ed, "the mode was lost")
 end
 
 --- A link is not written: a write would replace it with a copy and leave its target as it was.

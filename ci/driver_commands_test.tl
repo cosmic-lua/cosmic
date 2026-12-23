@@ -71,7 +71,7 @@ local function test_every_option_a_workflow_passes_is_the_commands()
             local command = DriverCommands.commands[word]
             for option in rest:gmatch("%s(%-%-[%w-]+)") do
               found = found + 1
-              local spec = command and command.spec or {}
+              local spec = (command and command.spec) or {}
               assert(spec[option] ~= nil, path .. ": cosmic-ci " .. word .. " " .. option ..
                   " names no option of its command's spec in ci/driver_commands.tl")
             end

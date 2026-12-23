@@ -1,0 +1,7 @@
+file: release/c/wuffs-v0.4.c
+note: A BCJ filter takes the place of the whole filter step, so one followed by a delta filter left the delta in: wrong bytes, and no error where the stream carries no check. The decoder already refuses a BCJ filter that is not the first; this refuses one that is not the only one before LZMA2. Seen with 0.4.0-alpha.13; not reported upstream.
+--- find
+      } else if (v_f != 0u) {
+--- replace
+      } else if ((v_f != 0u) || (self->private_impl.f_num_non_final_filters > 1u)) {
+--- end

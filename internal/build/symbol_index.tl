@@ -149,8 +149,8 @@ function symbol_index.add(index: symbol_index.Index, row: symbol_index.Row)
     end
   end
   local parent, last = source:match("^(.*)[.:]([^.:]*)$")
-  if parent ~= nil and last ~= nil and (row.kind == "metamethod" or last:sub(1, 1) ~= "_" and
-      (row.kind == "field" or row.kind == "value" or row.kind == "method" or alias_members.is_type(row))) then
+  if parent ~= nil and last ~= nil and (row.kind == "metamethod" or (last:sub(1, 1) ~= "_" and
+      (row.kind == "field" or row.kind == "value" or row.kind == "method" or alias_members.is_type(row)))) then
     put(index.under, module .. "\n" .. parent, row) -- checked: view_as_mut
   end
   if not row.shown then
@@ -222,7 +222,7 @@ local function symbols(index: symbol_index.Index, rows: {symbol_index.Row}): {li
   for _, row in ipairs(rows) do
     local key = row.module .. "\n" .. row.source_symbol
     local held = chosen[key]
-    if held == nil or row.exported and not held.exported then chosen[key] = row end
+    if held == nil or (row.exported and not held.exported) then chosen[key] = row end
   end
   local out: mut {link_resolve.Symbol} = {}
   local said: mut {string: boolean} = {}

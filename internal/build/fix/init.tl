@@ -49,9 +49,6 @@
 
 local build_paths = require("internal.build.paths")
 local check_memo = require("internal.build.check_memo")
-local CheckVerb = require("cmd.cosmic.help.check")
-local Verb = require("cmd.cosmic.help.fix")
-local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local identity = require("internal.build.identity")
@@ -117,10 +114,22 @@ local function ignored_notice(line: string)
 end
 
 local record fix
-  --- Runs `cosmic check` on its arguments and returns its exit status ([`cmd/cosmic/check.tl`] registers it).
-  check: function(argv: {string}): integer
-  --- Runs `cosmic fix` on its arguments and returns its exit status ([`cmd/cosmic/fix.tl`] registers it).
-  run: function(argv: {string}): integer
+  --- What a run is asked, as its verb read it of the command line.
+  record Asked
+    --- The whole line, the verb at slot 1, which a stale tool runs again once it is rebuilt.
+    argv: {string}
+    --- The files and directories named, none of them empty.
+    paths: {string}
+    --- Whether the files that changed since the whole tree passed are all it lays out (`--changed`).
+    changed: boolean
+    --- The `Old=new` of `--rename`.
+    rename?: string
+  end
+
+  --- Runs `cosmic check` on what `asked` holds and returns its exit status ([`cmd/cosmic/check.tl`] registers it).
+  check: function(asked: fix.Asked): integer
+  --- Runs `cosmic fix` on what `asked` holds and returns its exit status ([`cmd/cosmic/fix.tl`] registers it).
+  run: function(asked: fix.Asked): integer
   --- [`internal.build.fix.format`]'s `format`, as [`format_text`], the way in for what is not inside `internal/build/fix/`, such as the language server's
   --- formatting ([`internal.build.lsp.session`]).
   format_text: function(source: string, name: string): Format.Result
@@ -641,14 +650,14 @@ end
 
 --- The modules whose code checks each file alone, with every module each requires short of `file_check_runners`: the
 --- reading of Teal ([`internal.build.syntax_node`], [`internal.build.syntax_links`], [`internal.build.syntax_analyzer`]), the notes on the standard library
---- ([`internal.build.fix.near`]), the layout of YAML ([`internal.build.flow`]), of C and its rules ([`internal.build.c`]), and what reads the command
---- line, says the summary and tells cosmic's own tree ([`internal.build.tree`]), whose files a run over the whole of it covers. A
+--- ([`internal.build.fix.near`]), the layout of YAML ([`internal.build.flow`]), of C and its rules ([`internal.build.c`]), and what
+--- says the summary and tells cosmic's own tree ([`internal.build.tree`]), whose files a run over the whole of it covers. A
 --- change to one can change what a run says of a file that did not change, so a run of `--changed` naming one covers the
 --- whole tree ([`fix.narrowed`]). What checks the tree as a whole -- the build, the tree checks, the links -- is not among
 --- them: such a run makes those checks over the whole tree anyway.
 local file_checks: {string} = { "internal.build.syntax_node", "internal.build.syntax_links", "internal.build.syntax_analyzer", "internal.build.flow", "internal.build.c",
-  "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree", "cosmic.flags", "cmd.cosmic.help.fix",
-  "cmd.cosmic.help.check", "internal.build.fix_voice", "cosmic.template" }
+  "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree",
+  "internal.build.fix_voice", "cosmic.template" }
 
 --- `file_checks` but the C rules ([`internal.build.c`]): what a module must be reached from, beside them, to check a file
 --- other than a C file. A change to one only the C rules reach holds every C file to them and lays out no other
@@ -834,7 +843,7 @@ function fix.narrowed(root: string, every: fix.Chosen, changed: {string},
     local why, c_only = reason_of(path)
     if why ~= nil then
       if not c_only then return widened(path .. ": " .. why) end
-      c_widened = c_widened or path .. ": " .. why
+      c_widened = c_widened or (path .. ": " .. why)
     end
   end
   local function picked(files: {string}): {string}
@@ -1455,7 +1464,7 @@ local record Fix
   argv: {string}
   started: integer
 
-  -- The command line ([`read_command`]).
+  -- What the run is asked ([`fix.Asked`]), and where it runs.
   mut checking?: boolean
   mut paths?: {string}
   mut changes_only?: boolean
@@ -1518,33 +1527,6 @@ local record Fix
   -- The links ([`check_links`]).
   mut linked_out?: fix.Linked
   mut links_unbuilt?: string
-end
-
---- Reads the command line and the working directory into `ctx`.
---- @return integer | nil The exit code when either is refused, else nil
-local function read_command(ctx: Fix): integer?
-  local parsed, parse_trouble = Flags.parse(ctx.argv, 2, assert(if ctx.checking == true then CheckVerb.spec else Verb.spec end))
-  if parsed == nil then
-    voice.complain(tostring(parse_trouble))
-    return 2
-  end
-  ctx.paths = parsed.words
-  for _, path in ipairs(parsed.words) do
-    if path == "" then
-      voice.complain("an empty file name")
-      return 2
-    end
-  end
-  ctx.changes_only = parsed.set["--changed"] == true
-  ctx.rename = parsed.values["--rename"]
-
-  local root, root_trouble = Fs.absolute(".")
-  if root == nil then
-    log:complain(tostring(root_trouble))
-    return 5
-  end
-  ctx.root = root
-  return nil
 end
 
 --- Makes the `--rename` the command line asks for ([`internal.build.fix.rename`]), before the run lays out and builds the tree.
@@ -1983,7 +1965,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     if source ~= nil and held ~= nil and laid.format(kept, source, file).text == source then
       FixRead.take(file, source, held, nil, ready)
     elseif source == nil then
-      failures[#failures + 1] = read_trouble or file .. ": not read"
+      failures[#failures + 1] = read_trouble or (file .. ": not read")
     else
       parsed = parsed + 1
       local whole = SyntaxNode.parsed(source, file)
@@ -2880,18 +2862,22 @@ end
 
 --- `cosmic fix [path...]`, or `cosmic check [path...]` where `checking`. Each phase above does one part, in
 --- order, and the first to return an exit code ends the run.
---- @param argv {string} The command line, the verb at slot 1
+--- @param asked what the command line asks
 --- @param checking whether the run writes nothing, and fails on what a fix would write
 --- @return integer The exit code: 0 when nothing is left to fix
-local function fix_verb(argv: {string}, checking: boolean): integer
+local function fix_verb(asked: fix.Asked, checking: boolean): integer
   voice.verb = if checking then "check" else "fix" end
-  local ctx: Fix = { argv = argv, checking = checking, started = Clock.monotonic_ns() }
-  local code = read_command(ctx)
-  if code ~= nil then return code end
+  local root, root_trouble = Fs.absolute(".")
+  if root == nil then
+    log:complain(tostring(root_trouble))
+    return 5
+  end
+  local ctx: Fix = { argv = asked.argv, checking = checking, started = Clock.monotonic_ns(), paths = asked.paths,
+    changes_only = asked.changed, rename = asked.rename, root = root }
   -- In cosmic's own tree the rules are the tree's: a tool
   -- older than the tree would check with the old ones and say nothing, so
   -- it rebuilds itself first and re-enters this command line.
-  code = reboot.stale_exit(argv)
+  local code = reboot.stale_exit(asked.argv)
   if code ~= nil then return code end
   -- A run over the whole tree that reads what one that passed read finds what it found ([`internal.build.fix.verdict`]).
   local key = whole_key(ctx)
@@ -2911,7 +2897,6 @@ local function fix_verb(argv: {string}, checking: boolean): integer
     -- missed would hide: the build of them names any place left.
     local renamed = ctx.renamed
     if renamed ~= nil and #renamed > 0 and #assert(ctx.paths) == 0 and ctx.changes_only ~= true then
-      local root = assert(ctx.root)
       local Rename = require("internal.build.fix.rename")
       local module = assert(ctx.renamed_module)
       local seen: mut {string: boolean} = {}
@@ -2980,19 +2965,19 @@ end
 --- ([`links.Facts`]) from its parse to the end, and rebuilds its tree
 --- meanwhile: the incremental collector traverses all of it again at
 --- each cycle, which costs a whole run more than the rest of the links.
-local function collected(argv: {string}, checking: boolean): integer
+local function collected(asked: fix.Asked, checking: boolean): integer
   collectgarbage("generational")
-  local code = fix_verb(argv, checking)
+  local code = fix_verb(asked, checking)
   collectgarbage("incremental")
   return code
 end
 
-function fix.run(argv: {string}): integer
-  return collected(argv, false)
+function fix.run(asked: fix.Asked): integer
+  return collected(asked, false)
 end
 
-function fix.check(argv: {string}): integer
-  return collected(argv, true)
+function fix.check(asked: fix.Asked): integer
+  return collected(asked, true)
 end
 
 --- [`internal.build.fix.format`]'s `format` of `source`, the contents of the file `name`.

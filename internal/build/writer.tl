@@ -1381,7 +1381,7 @@ local function reuse(handle: work.Handle, out_path: string, aside: string, resul
     return false, out_path .. ": the projection is too short to be a database"
   end
   local cookie = (((b1 * 256 + b2) * 256 + b3) * 256 + b4 - 1) % 4294967296
-  bytes = bytes:sub(1, 40) .. string.char(cookie // 16777216, cookie // 65536 % 256, cookie // 256 % 256,
+  bytes = bytes:sub(1, 40) .. string.char(cookie // 16777216, (cookie // 65536) % 256, (cookie // 256) % 256,
     cookie % 256) .. bytes:sub(45)
   -- A journal a killed run left beside the copy would be rolled back into it as it is attached.
   for _, suffix in ipairs({ "", "-journal", "-wal", "-shm" }) do

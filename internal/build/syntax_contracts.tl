@@ -18,7 +18,8 @@
 --- values after its record (`(T) | (nil, Failure, boolean)`). A call of one that stands alone ignores the failure, and
 --- rule 1 refuses it. A value read alone from `(T) | (nil, Failure)` is `T?`, whose nil is the failure: the checker holds
 --- it to a test, so its record may be left unread. The lone `boolean` of an effect is a dropped slot, as a `boolean,
---- string` function's is.
+--- string` function's is. A function that returns a `Failure?` alone (an effect with no value) is dropped by a
+--- statement in the same way, and rule 1 refuses that call too.
 ---
 --- Two places lose the failure of a lone `T?` with no one told, and rule 1 refuses the call there. An `any` parameter takes
 --- the nil untested. An `or` whose value is used goes on with its right, whatever the failure on its left was (`f() or ""`,
@@ -285,6 +286,25 @@ end
 local function fallible_type(f: Types.Type?): boolean
   local members = results_of(f)
   return members ~= nil and fallible_results(members)
+end
+
+--- Whether a callee's one result is a `Failure?` ([`cosmic.failure`]): the failure of an effect with no value, which a
+--- statement drops.
+local function lone_failure(f: Types.Type?): boolean
+  local members, variadic = results_of(f)
+  if members == nil or variadic or #members ~= 1 then
+    return false
+  end
+  local t = members[1]!
+  if not ((t.tag == "union")) or not t.nilable or #t.members == 0 then
+    return false
+  end
+  for _, member in ipairs(t.members) do
+    if not is_failure_record(member) then
+      return false
+    end
+  end
+  return true
 end
 
 --- How many results a function type declares; 0 when it is not known.
@@ -779,8 +799,8 @@ local function taker(run: Run, n: Ast.Node): Ast.Node?, Ast.Node
   local at = n
   local above = run.index.parent[Node.base(at).id]
   while above ~= nil do
-    local passes = (above.kind == "Paren") or (above.kind == "IfExp") or (above.kind == "ExpArm") and above.value == at or
-      (above.kind == "Binary") and (above.op == "and" or above.op == "or") and above.right == at
+    local passes = (above.kind == "Paren") or (above.kind == "IfExp") or ((above.kind == "ExpArm") and above.value == at) or
+      ((above.kind == "Binary") and (above.op == "and" or above.op == "or") and above.right == at)
     if not passes then
       break
     end
@@ -2304,7 +2324,7 @@ local function check_modes(run: Run)
     elseif (at.kind == "Name") then
       local scope = scope_binding(at.text)
       local held = scope ~= nil and holding[Node.base(scope).id] or nil -- checked: and_ternary
-      return held ~= nil and held[at.text] or nil
+      return (held ~= nil and held[at.text]) or nil
     elseif (at.kind == "Field") then
       local decl = Report.decl_of(subject.types[Node.base(at.object).id])
       local own: {string: Declared}? = nil
@@ -2525,7 +2545,13 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
     if fallible then
       judged(run, "calls")
     end
-    if fallible and kept[Node.base(n).id] ~= true then
+    if is_call(n) and not is_assert(n) and statements[Node.base(n).id] == true and lone_failure(callee_fn(run, n)) then
+      judged(run, "calls")
+      if not is_quiet(run, n) then
+        report(run, "call_ignored", token_of(n), callee_text(n) .. ": its failure is ignored",
+          "handle it, or discard it on purpose: local _ = ...")
+      end
+    elseif fallible and kept[Node.base(n).id] ~= true then
       if statements[Node.base(n).id] == true then
         if not is_quiet(run, n) then
           report(run, "call_ignored", token_of(n), callee_text(n) .. ": its failure is ignored",

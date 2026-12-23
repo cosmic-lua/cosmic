@@ -108,7 +108,7 @@ function Ceilings.counted(count: Ceilings.Count, at?: string): string
     tail = ", marked " .. tostring(marked) .. tail .. " rather than add a marker"
   end
   return count.file .. ": " .. String.counted(count.count, "error") .. " of " .. count.code .. " in its " .. count.what ..
-    " " .. (at or "on line " .. tostring(count.line)) .. tail
+    " " .. (at or ("on line " .. tostring(count.line))) .. tail
 end
 
 function Ceilings.holds(stage: Ceilings.Stage, file: string, text: string, codes: {string}): {integer: {string: integer}}

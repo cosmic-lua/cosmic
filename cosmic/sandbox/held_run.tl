@@ -3,21 +3,30 @@
 ---
 --- * A terminal goes through the pty relay ([`TermRelay.run`]): the program gets a pty of its own, never the
 ---   caller's terminal, whose input it could push into. This holds for every policy.
---- * Under a policy that promises "nest", a regular file open for reading or writing alone (`> out.txt`,
----   `< in.txt`) goes through a pipe, which this process copies to or from the file while it waits on the program:
----   with Landlock given up, the program could reopen the file through /proc/self/fd for what it was not opened for.
----   Each stream gets a pipe of its own, so `> f 2>&1` keeps each stream's order but not their order between them.
---- * A pipe, a device, a file open for both and a socket are the program's as they are. A directory is refused,
+--- * A regular file open for appending (`>> log`) goes through a pipe, which this process copies to the file while it
+---   waits on the program: the program could empty the file, or clear O_APPEND and overwrite it. This holds for every
+---   policy.
+--- * Under a policy that promises "nest", so does a regular file open for reading or writing alone (`> out.txt`,
+---   `< in.txt`): with Landlock given up, the program could reopen the file through /proc/self/fd for what it was not
+---   opened for.
+--- * Standard output and standard error that are the same file (`>> log 2>&1`) share one pipe, which keeps their order.
+--- * A pipe, a device, any other file and a socket are the program's as they are. A directory is refused,
 ---   as [`Child.start`] refuses it, and so is, under "nest", a socket that can still reach a new address (any but a
 ---   unix stream or seqpacket one that is connected or listening), a device open one way (but /dev/null and its
 ---   like), and any descriptor opened with O_PATH. Descriptors above 2 are handed only as the start's `fds` names them.
 ---
 --- The copy needs no other process, so any program can run one, a `cosmic build` one included. Once the program has
 --- ended, its outputs are copied until every holder of the pipe's other end has closed it: a descendant that left the
---- program's process group, holding its output, keeps the run from returning. Its input is copied no further.
+--- program's process group, holding its output, keeps the run from returning until the run's `timeout_ns` is over. Its
+--- input is copied no further.
+---
+--- The program writes to a pipe, which no limit of its own on a file's size holds: the copy stops where the policy's
+--- `limits.file_bytes` would have stopped it. A pipe keeps a write of up to 4,096 bytes whole among those of other
+--- processes, and may split a longer one, which a file open for appending takes whole.
 ---
 --- SIGHUP, SIGINT and SIGTERM sent to this process are passed on to the program, which decides what they mean (a session
---- stops a tool, and goes on); a second one ends it. The run ends with the program, and returns its [`Child.Result`].
+--- stops a tool, and goes on); a second one ends it. Under a guard of the caller's the first ends the program, and is
+--- left to that guard. The run ends with the program, and returns its [`Child.Result`].
 ---
 ---     local HeldRun = require("cosmic.sandbox.held_run")
 ---     local policy: Sandbox.Policy = { isolate = { "file" }, grants = { { profile = "system" }, { calls = "nest" } } }
@@ -26,9 +35,9 @@
 --- @public
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Signal = require("cosmic.signal")
 local TermRelay = require("cosmic.sandbox.term_relay")
@@ -42,17 +51,27 @@ end
 --- How often a run with no terminal looks for its program's end and a signal to pass on.
 local POLL_MS <const> = 20
 
---- Whether this process's descriptor `fd` may be handed as it is to a child that promises nest: not a regular file
---- opened for less than reading and writing, which the child could open again for more through /proc/self/fd.
+--- Whether this process's descriptor `fd` is a regular file that a held child may not be handed ([`Child.start`]
+--- refuses it): one open for appending, which the child could empty or overwrite, or, where it promises nest, one
+--- opened for less than reading and writing, which it could open again for more through /proc/self/fd.
 --- TODO: relay a socket that [`Child.start`] refuses a nest child too, once a run is started with one as a standard
 --- stream (an inetd's, say): the copy takes a stream that never waits, which a socket is not.
-local function handable(fd: integer): boolean
+local function copied(fd: integer, nests: boolean): boolean
   local st, _ = sys.fstat(fd)
-  if st == nil or st.kind ~= "file" then return true end
-  local info, _ = Fs.read("/proc/self/fdinfo/" .. tostring(fd))
-  local flags = if info ~= nil then info:match("flags:%s*(%d+)") else nil end
-  local mode = if flags ~= nil then (math.tointeger(tonumber(flags, 8)) or 0) & 3 else 0 end
-  return mode == 2
+  if st == nil or st.kind ~= "file" then return false end
+  local found, _ = sys.fd_status(fd)
+  local flags = found or 0
+  return ((flags & sys.O_APPEND) ~= 0 and (flags & 3) ~= 0) or (nests and (flags & 3) ~= 2)
+end
+
+--- Whether [`HeldRun.run`] relays one of this process's standard streams to a program held to `policy`, rather than
+--- hand it over.
+function HeldRun.relays(policy: Sandbox.Policy): boolean
+  local nests = Sandbox.nests(policy)
+  for number = 0, 2 do
+    if sys.isatty(number) or copied(number, nests) then return true end
+  end
+  return false
 end
 
 --- The most bytes moved at a time, and the most one copy moves in a turn before the loop goes on.
@@ -67,6 +86,8 @@ local record Copy
   inward: boolean
   ours: integer
   stream: integer
+  --- The size its file is written to at most, or nil for no limit.
+  most?: integer
   mut pending: string
   mut sent: integer
   mut open: boolean
@@ -82,9 +103,28 @@ local function close_copy(copy: Copy)
   local _, _ = sys.close(copy.ours)
 end
 
---- Writes all of `data` to the regular file `fd`: why a write failed, or nil.
-local function put(fd: integer, data: string): string?
+--- How many more bytes the regular file `fd` takes before it is `most` long: the kernel's rule for RLIMIT_FSIZE, which
+--- counts from the file's end where it is open for appending, and from its offset otherwise.
+local function room(fd: integer, most: integer): integer
+  local found, _ = sys.fd_status(fd)
+  if ((found or 0) & sys.O_APPEND) ~= 0 then
+    local st, _ = sys.fstat(fd)
+    return if st ~= nil then most - st.size else 0 end
+  end
+  local at, _ = sys.lseek(fd, 0, sys.SEEK_CUR)
+  return if at ~= nil then most - at else 0 end
+end
+
+--- Writes all of `data` to the regular file `fd`, which it makes no longer than `most`: why a write failed, or nil.
+local function put(fd: integer, data: string, most?: integer): string?
   local at = 1
+  if most ~= nil then
+    local left = room(fd, most)
+    if left < #data then
+      local why = if left > 0 then put(fd, data:sub(1, left)) else nil end
+      return why or ("the file is at the policy's limits.file_bytes, " .. tostring(most))
+    end
+  end
   while at <= #data do
     local count, why, errno = sys.write(fd, data, at)
     if count == nil then
@@ -141,7 +181,7 @@ local function step(copy: Copy)
         moved = moved + #data
         -- A file that takes no more: the program's next write fails, as it would on the file, and the run's result
         -- says what the writes before it could not.
-        copy.lost = put(copy.stream, data)
+        copy.lost = put(copy.stream, data, copy.most)
         if copy.lost ~= nil then
           close_copy(copy)
           break
@@ -188,10 +228,23 @@ local function release(plumbing: Plumbing)
   plumbing.kept = {}
 end
 
+--- How long a run whose time is over, or that a signal ended, still copies its output.
+local GRACE_NS <const> = Clock.seconds(1)
+
+--- Until when a run that began at `began` with `timeout_ns` copies what its program, now ended, has written: the run's
+--- own limit, and [`GRACE_NS`] at least, or nil for no limit. `late` is a run that its limit or a signal ended.
+local function copied_until(began: integer, timeout_ns: integer, late: boolean): integer?
+  local least = Clock.monotonic_ns() + GRACE_NS
+  if late then return least end
+  if timeout_ns == Child.FOREVER then return nil end
+  return math.max(began + timeout_ns, least)
+end
+
 --- Ends `plumbing` once the program has ended: its input is copied no further, and each output is copied to its
---- pipe's end. Once this task is cancelled, each output is copied only as far as what its pipe holds goes in one turn:
---- the Failure of the wait that was, or nil.
-local function unplumb(plumbing: Plumbing): Failure?
+--- pipe's end, or until `limit`, whoever still holds the pipe. Where this task is cancelled, or `caller` catches a
+--- signal, the copies end there, and the Failure says so. What a pipe holds at such an end is still copied, as far as
+--- it goes in one turn.
+local function unplumb(plumbing: Plumbing, limit?: integer, caller?: Signal.Guard): Failure?
   release(plumbing)
   for _, copy in ipairs(plumbing.copies) do
     if copy.inward then close_copy(copy) end
@@ -207,57 +260,74 @@ local function unplumb(plumbing: Plumbing): Failure?
       end
     end
     if #open == 0 then return nil end
-    local ready, why = Turn.wait(fds, events)
-    if ready == nil then
-      for _, copy in ipairs(open) do
-        step(copy)
-        close_copy(copy)
+    local left = if limit ~= nil then Clock.ceil(limit - Clock.monotonic_ns(), Clock.ms(1)) else nil end
+    local over = left ~= nil and left <= 0
+    local cut: Failure? = nil
+    if caller ~= nil then
+      if caller:cancelled() ~= 0 then cut = Failure.cancelled("held run: cancelled by a signal") end
+      left = math.min(left or POLL_MS, POLL_MS)
+    end
+    if not over and cut == nil then
+      local ready, why = Turn.wait(fds, events, left)
+      if ready ~= nil then
+        for number, copy in ipairs(open) do
+          if (ready[number] or 0) ~= 0 then step(copy) end
+        end
+        continue
       end
-      return if why.kind == "cancelled" then why else nil end
+      if why.kind == "cancelled" then cut = why end
     end
-    for number, copy in ipairs(open) do
-      if (ready[number] or 0) ~= 0 then step(copy) end
+    for _, copy in ipairs(open) do
+      step(copy)
+      close_copy(copy)
     end
+    return cut
   end
 end
 
---- The plumbing of a run under `policy`: where it promises nest, each of this process's standard streams that is a
---- file open for reading or writing alone ([`handable`]) goes through a pipe this process copies; the rest, terminals
---- among them, are the program's as they are. Nil and why where a pipe cannot be made.
+--- Whether standard output and standard error are the same file, which one pipe then keeps in order.
+local function one_output(): boolean
+  local out, _ = sys.fstat(1)
+  local err, _ = sys.fstat(2)
+  return out ~= nil and err ~= nil and out.dev == err.dev and out.ino == err.ino
+end
+
+--- The plumbing of a run under `policy`: each of this process's standard streams that is a file its program may not
+--- hold ([`copied`]) goes through a pipe this process copies; the rest, terminals among them, are the program's as
+--- they are. Nil and why where a pipe cannot be made.
 local function plumbed(policy?: Sandbox.Policy): Plumbing?, string
   local plumbing: Plumbing = { streams = {}, copies = {}, kept = {}, notes = {} }
-  if policy == nil or not Sandbox.nests(policy) then return plumbing, "" end
+  local most = if policy ~= nil and policy.limits ~= nil then policy.limits.file_bytes else nil end
+  if policy == nil then return plumbing, "" end
+  local nests = Sandbox.nests(policy)
   for number = 0, 2 do
-    if not handable(number) then
+    local out = plumbing.streams[1]
+    if number == 2 and out ~= nil and one_output() then
+      plumbing.streams[2] = out
+    elseif copied(number, nests) then
       local inward = number == 0
       -- A write to a pipe whose program has gone fails with EPIPE rather than ending this process.
       if inward then
         local ignored, ignore_why = process.ignore_sigpipe()
         if not ignored then
-          release(plumbing)
+          plumbing:__close()
           return nil, ignore_why
         end
       end
       local ends, why = sys.pipe()
       if ends == nil then
-        release(plumbing)
-        for _, copy in ipairs(plumbing.copies) do
-          close_copy(copy)
-        end
+        plumbing:__close()
         return nil, "a pipe for standard stream " .. tostring(number) .. ": " .. why
       end
       local ours = if inward then ends.writer else ends.reader end
       local theirs = if inward then ends.reader else ends.writer end
-      local copy: Copy = { inward = inward, ours = ours, stream = number, pending = "", sent = 0, open = true }
+      local copy: Copy = { inward = inward, ours = ours, stream = number, most = most, pending = "", sent = 0, open = true }
       plumbing.copies[#plumbing.copies + 1] = copy
       plumbing.kept[#plumbing.kept + 1] = theirs
       plumbing.streams[number] = theirs
       local unblocked, unblock_why = sys.set_nonblocking(ours, true)
       if not unblocked then
-        release(plumbing)
-        for _, made in ipairs(plumbing.copies) do
-          close_copy(made)
-        end
+        plumbing:__close()
         return nil, "a pipe for standard stream " .. tostring(number) .. ": " .. unblock_why
       end
     end
@@ -265,10 +335,14 @@ local function plumbed(policy?: Sandbox.Policy): Plumbing?, string
   return plumbing, ""
 end
 
---- `result`, with why standard output's file did not take all that the program wrote, where it did not.
+--- `result`, with which output's file did not take all that the program wrote, and why, where one did not.
 local function with_loss(plumbing: Plumbing, result: Child.Result): Child.Result
   for _, copy in ipairs(plumbing.copies) do
-    if copy.stream == 1 and copy.lost ~= nil then return { ...result, lost_output = copy.lost } end
+    local lost = copy.lost
+    if lost ~= nil then
+      local name = if copy.stream == 1 then "standard output" else "standard error" end
+      return { ...result, lost_output = name .. ": " .. lost }
+    end
   end
   return result
 end
@@ -302,7 +376,12 @@ end
 ---
 --- `questions` are put to the person at the terminal meanwhile ([`TermRelay.Questions`]), where standard input is
 --- one: `start`'s `ask_connect` may wait for an answer.
-function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay.Questions): (Child.Result) | (nil, Failure)
+---
+--- With `caller`, a guard of the caller's, a signal it has caught, before the start included, ends the child, or the
+--- copying of its output once it has ended, gives a Failure of kind "cancelled", and stays the guard's to tell. It is
+--- for a run with no terminal, whose relay passes each signal on.
+function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay.Questions,
+                     caller?: Signal.Guard): (Child.Result) | (nil, Failure)
   if start.stdin ~= nil or start.stdout ~= nil or start.stderr ~= nil or start.input ~= nil then
     return nil, Failure.new("held run: start: the program's standard streams are this process's, so its options name none")
   end
@@ -330,8 +409,12 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
   -- Held to the end, however the run is left: a raise, or its task's kill.
   local plumbing <close>: Plumbing = made_plumbing
   if notes ~= nil then plumbing.notes = notes end
+  local began = Clock.monotonic_ns()
+  -- The relay is held too, so what standard error is copied through is its log.
+  local errors = plumbing.streams[2]
   local options: Child.Options = { ...start,
-    relay_log = if notes ~= nil then notes[2] else start.relay_log end,
+    relay_log = if notes ~= nil then notes[2] elseif errors ~= nil and start.relay_log == "inherit" then errors
+      else start.relay_log end,
     stdin = plumbing.streams[0], stdout = plumbing.streams[1], stderr = plumbing.streams[2] }
   if terminal then
     local watches: mut {TermRelay.Watch} = {}
@@ -342,7 +425,7 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
     local result, trouble = TermRelay.run(argv, options, { input = 0, output = 1, error = 2, watches = watches,
       questions = questions,
       notes = if notes ~= nil then notes[1] else nil end })
-    local cut = unplumb(plumbing)
+    local cut = unplumb(plumbing, copied_until(began, start.timeout_ns, result == nil or result.timed_out == true))
     if result == nil then
       if trouble.kind == "cancelled" then return nil, trouble end
       return nil, Failure.new("held run: start: " .. tostring(trouble))
@@ -351,7 +434,11 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
     return with_loss(plumbing, result)
   end
   -- A process with no descriptor left for a guard runs without one.
-  local guard, _ = Signal.guard()
+  local guard: Signal.Guard? = nil
+  if caller == nil then
+    local opened, _ = Signal.guard()
+    guard = opened
+  end
   local _guard_held <close> = Defer.new(function()
     if guard ~= nil then local _, _ = guard:close() end
   end)
@@ -370,6 +457,11 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
     end
     if state.finished and state.result ~= nil then
       result = state.result
+      break
+    end
+    if caller ~= nil and caller:cancelled() ~= 0 then
+      why = Failure.cancelled("held run: cancelled by a signal")
+      local _, _ = handle:close()
       break
     end
     local taken = if guard ~= nil then guard:take() else 0 end
@@ -400,7 +492,8 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
     end
   end
   if guard ~= nil then local _, _ = guard:release() end
-  local cut = unplumb(plumbing)
+  local late = result == nil or result.timed_out == true
+  local cut = unplumb(plumbing, copied_until(began, start.timeout_ns, late), if late then nil else caller end)
   if why ~= nil and why.kind == "cancelled" then return nil, why end
   if cut ~= nil then return nil, cut end
   if result == nil then

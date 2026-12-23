@@ -463,7 +463,7 @@ local function key(p: Place): string
   return string.format("%s %q %q %s %s %q %s %s %s %s %s %s %s %s %s %s %d %d %q %d %d %q %s %s %s %q %q %s %q %q %s %s %s %s %s %s %s %q", p.phase, p.tag,
     p.attr, p.closing, p.fresh, p.stack, p.murky, p.select, p.frameset, p.fontattr, p.slash, p.after_url, p.colon, p.bare,
     p.rooted, p.equiv, p.meta_line, p.meta_col, p.late, p.late_line, p.late_col, p.raw_tail, p.escaped, p.double, p.split, p.alts,
-    off and key(off) or "-", p.pinned, p.lead, p.seg, p.query, p.amp, p.wait,
+    (off and key(off)) or "-", p.pinned, p.lead, p.seg, p.query, p.amp, p.wait,
     p.ident, p.stuck, p.sole, p.sole_trail, p.quote)
 end
 
@@ -686,7 +686,7 @@ local function track(p: Place, text: string)
   p.seg = table.concat(out, "\0")
   local mark = text:find("[?#]")
   if not p.query then
-    p.amp = p.amp or text:sub(1, (mark or #text + 1) - 1):find("&", 1, true) ~= nil
+    p.amp = p.amp or text:sub(1, (mark or (#text + 1)) - 1):find("&", 1, true) ~= nil
   end
   if mark then
     p.query = true
@@ -1186,7 +1186,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
         i = i + 1
       end
     elseif phase == "tag_name" then
-      local stop = text:find("[ \t\r\n\f/>]", i) or n + 1
+      local stop = text:find("[ \t\r\n\f/>]", i) or (n + 1)
       p.tag = p.tag .. text:sub(i, stop - 1):lower()
       i = stop
       if i <= n then
@@ -1220,7 +1220,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
         p.attr = ""
       end
     elseif phase == "attr_name" then
-      local stop = text:find("[ \t\r\n\f/>=]", i) or n + 1
+      local stop = text:find("[ \t\r\n\f/>=]", i) or (n + 1)
       p.attr = p.attr .. text:sub(i, stop - 1):lower()
       i = stop
       if i <= n then
@@ -1261,7 +1261,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
       end
     elseif phase == "value_dq" or phase == "value_sq" then
       local close = text:find(if phase == "value_dq" then '"' else "'" end, i, true)
-      local last = (close or n + 1) - 1
+      local last = (close or (n + 1)) - 1
       if p.fresh then
         local seen = text:find("[^ \t\r\n\f]", i)
         if seen ~= nil and seen <= last then
@@ -1284,7 +1284,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
       if p.after_url then
         local seg = text:sub(i, last)
         local cut = seg:find("[/?#]")
-        if (cut and seg:sub(1, cut - 1) or seg):find("[:&]") then
+        if ((cut and seg:sub(1, cut - 1)) or seg):find("[:&]") then
           p.colon = true
         end
         if cut then
@@ -1423,7 +1423,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
       else
         found = plain_end(text, i, p.tag)
       end
-      local region = text:sub(i, (found or n + 1) - 1)
+      local region = text:sub(i, (found or (n + 1)) - 1)
       local tail = ""
       if found == nil then
         tail = if p.tag == "script" then script_tail(region, p.escaped) else plain_tail(region, p.tag) end

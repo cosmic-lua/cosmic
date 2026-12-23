@@ -14,7 +14,8 @@
 --- the checker names a place in another module today: the key stays exact
 --- so that one which does is never stale. The comments the key holds are
 --- the line `--- @public`, which says who may require the module
---- ([`internal.build.lsp.graph`]), and in cosmic's own tree the markers
+--- ([`internal.build.lsp.graph`]), the line `--- @computes`, which a module
+--- that only computes asks of it ([`internal.build.computes`]), and in cosmic's own tree the markers
 --- of its scopes and declarations ([`held_by`]), since a dependent is told
 --- of an error there that no marker holds.
 ---
@@ -101,9 +102,9 @@ end
 
 --- What the file `name` serves the modules that require it, where `open`
 --- gives the texts of the documents open ([`source.Open`]), as its
---- tokens and their places, whether it says it is open, and in cosmic's
---- own tree its markers: "" where it is no module the stage lists, which no
---- `require` reads.
+--- tokens and their places, whether it says it is open and that it
+--- only computes, and in cosmic's own tree its markers: "" where it is no
+--- module the stage lists, which no `require` reads.
 local function key_of(checker: check.Checker, name: string, open: source.Open): string
   local listed = source.module(checker.source, name)
   if listed == nil then return "" end
@@ -111,6 +112,7 @@ local function key_of(checker: check.Checker, name: string, open: source.Open): 
   if served == nil then return "" end
   local text = source.text_of(checker.source, name, open) or ""
   return (if AnalysisSchema.declares_open(text) then "open " else "" end) ..
+    (if AnalysisSchema.declares_computes(text) then "computes " else "" end) ..
     (if source.standing(checker.source).own then held_by(text) else "" end) ..
     Hash.hex_sha256(table.concat(syntax_read.token_parts(served.text, served.file), "\0"))
 end

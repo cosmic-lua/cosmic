@@ -183,7 +183,9 @@ local function fuzz_json_refusals_point_at_the_field_they_name(): Fuzz.Target
       if bad.status ~= 400 and bad.status ~= 422 then
         return false, "status " .. tostring(bad.status)
       end
-      if #bad.errors == 0 or bad.status == 400 and #bad.errors ~= 1 then return false, "errors" end
+      if #bad.errors == 0 or (bad.status == 400 and #bad.errors ~= 1) then
+        return false, "errors"
+      end
       for _, e in ipairs(bad.errors) do
         if e.message == "" or e.source ~= "body" then return false, "a bad error" end
         if bad.status == 400 then

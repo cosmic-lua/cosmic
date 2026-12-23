@@ -88,6 +88,7 @@ local RULES <const>: {Rule} = {
   { code = "record_as_map", name = "a record read or written as a map", tag = "prompt" },
   { code = "compare_disjoint", name = "a comparison of types that cannot meet", tag = "prompt" },
   { code = "and_ternary", name = "`a and b or c` as a conditional", tag = "prompt" },
+  { code = "mixed_operators", name = "operators that mix with no parentheses", tag = "prompt" },
   { code = "or_mix", name = "`or` mixed with another type", tag = "prompt" },
   { code = "concat_type", name = "a non-string joined with `..`", tag = "prompt" },
   { code = "operand_type", name = "an operator on the wrong type", tag = "prompt" },

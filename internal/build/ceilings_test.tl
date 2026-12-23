@@ -104,7 +104,7 @@ local function test_a_marker_above_a_line_holds_that_line_and_moved_code_keeps_i
   assert(#judged.lines == 0 and #judged.stale == 0)
   -- the finding left behind at its old line is unmarked and the marker is stale
   local left = Ceilings.marked("checked", "a.tl", moved, { finding("nil_not_allowed", 3) }, { "nil_not_allowed" }, "bodies")
-  assert(#left.unmarked == 0 and #left.stale == 1 or #left.lines > 0, "a marker holds the line it is on or above")
+  assert((#left.unmarked == 0 and #left.stale == 1) or #left.lines > 0, "a marker holds the line it is on or above")
 end
 
 --- A marker holds the findings of its line whatever the code: that a code no marker held at the merge base is refused is the
