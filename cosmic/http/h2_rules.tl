@@ -4,6 +4,7 @@
 --- list (RFC 9113 8.2) that a client reads a response under and a server
 --- a request: [`cosmic.http.h2`]'s client and the server of
 --- [`cosmic.http.server`].
+--- @computes
 
 local Fields = require("cosmic.http.fields")
 local Hpack = require("cosmic.http.hpack")

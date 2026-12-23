@@ -636,6 +636,33 @@ test: 2 tests passed
 store.query  The words a search matches in a note.
 ```
 
+## a module that only computes
+
+A module that reads bytes from outside has no use for a file, a process
+or the network. The line `--- @computes`, in the comment that opens the
+module, says so, and the build holds the module to it: each module it
+requires says the line too, as [`cosmic.html`] and [`cosmic.cbor`] do,
+and it uses no `print`, `load` or other global that does more than
+compute. The docs leave the line out.
+
+```text
+--- The title of a note.
+--- @computes
+local Fs = require("cosmic.fs")
+```
+
+```text
+note.tl:3:12: this module says `--- @computes`, and `cosmic.fs` may do
+more than compute (more_than_computes): take what it gives as a
+parameter, or move the code that needs it to a module of its own; ...
+```
+
+The cure here is a function that takes the text, with the read left to
+the caller. The line is a claim about the module's own code. A function
+that a caller passes in does what the caller's code does, and a memory
+fault in the C below is not contained: hold a process that you do not
+trust with [`cosmic.sandbox`].
+
 ## discarding a failure on purpose
 
 A call that returns `nil, why` or `false, why`, or a `Failure?` alone,
@@ -680,10 +707,13 @@ item as given to `any` itself, and its items need no common type: `Json.encode_a
 arguments, a nested literal's shape), and an item that may be nil is still refused (`array_of_optional`), except
 one typed `any`. A literal of mixed items given to `any` anywhere else is `any_use`, as any other value is.
 
+[`cosmic.cbor`]: ../../cosmic/cbor.tl
 [`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.failure`]: ../../cosmic/failure.tl
 [`cosmic.flags`]: ../../cosmic/flags.tl
+[`cosmic.html`]: ../../cosmic/html.tl
 [`cosmic.log`]: ../../cosmic/log.tl
+[`cosmic.sandbox`]: ../../cosmic/sandbox/init.tl
 [`cosmic.template`]: ../../cosmic/template/init.tl
 [`Flags.Command`]: ../../cosmic/flags.tl
 [`Flags.dispatch`]: ../../cosmic/flags.tl

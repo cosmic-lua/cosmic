@@ -38,6 +38,7 @@
 --- text, nest at most 16 deep, then stay text. A table's row with fewer cells
 --- than its header gets empty ones, up to 20,000 in a document; past that it
 --- stays short.
+--- @computes
 
 local Html = require("cosmic.html")
 local Slots = require("cosmic.template.slots")

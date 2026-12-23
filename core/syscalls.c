@@ -1623,8 +1623,8 @@ struct cpu_feature {
 
 static const struct cpu_feature cpu_features[] = {
   { "aes", "hw.optional.arm.FEAT_AES" }, { "asimd", "hw.optional.AdvSIMD" },
-  { "crc32", "hw.optional.armv8_crc32" }, { "pmull", "hw.optional.arm.FEAT_PMULL" },
-  { "sha1", "hw.optional.arm.FEAT_SHA1" }, { "sha2", "hw.optional.arm.FEAT_SHA256" },
+  { "pmull", "hw.optional.arm.FEAT_PMULL" }, { "sha1", "hw.optional.arm.FEAT_SHA1" },
+  { "sha2", "hw.optional.arm.FEAT_SHA256" },
   { "sha3", "hw.optional.armv8_2_sha3" }, { "sha512", "hw.optional.armv8_2_sha512" },
 };
 #elif defined(__x86_64__)
@@ -1685,7 +1685,7 @@ struct cpu_feature {
 };
 
 static const struct cpu_feature cpu_features[] = {
-  { "aes", 3 }, { "asimd", 1 }, { "crc32", 7 }, { "pmull", 4 }, { "sha1", 5 }, { "sha2", 6 },
+  { "aes", 3 }, { "asimd", 1 }, { "pmull", 4 }, { "sha1", 5 }, { "sha2", 6 },
   { "sha3", 17 }, { "sha512", 21 },
 };
 #endif
@@ -1943,6 +1943,19 @@ COSMIC_SYSCALL(getifaddrs, 0) {
 int cosmic_open_process (lua_State *L) {
   lua_newtable(L);
 #include "process.h"
+  return 1;
+}
+
+/* What an errno is called and says, apart from the calls that give one:
+ * [`cosmic.failure`] reads both, and most modules require it, so with these
+ * in the table of every system call no decoder could be shown to reach none. */
+int cosmic_open_errnos (lua_State *L) {
+  static const luaL_Reg module[] = {
+    {"name", cosmic_sys_errno_name},
+    {"message", cosmic_sys_errno_message},
+    {NULL, NULL},
+  };
+  luaL_newlib(L, module);
   return 1;
 }
 

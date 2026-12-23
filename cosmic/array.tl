@@ -6,6 +6,7 @@
 --- index and the length in the message.
 ---
 ---     local third = Array.at({ 10, 20, 30 }, 3) -- 30
+--- @computes
 
 local record Array
 end

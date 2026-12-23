@@ -6,6 +6,7 @@
 --- text, never a Lua pattern, so a `.` or `%` in one means itself.
 ---
 ---     for line in String.lines("a\n\nb") do print(line) end -- a, "", b
+--- @computes
 
 local record String
 end

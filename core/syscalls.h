@@ -57,6 +57,8 @@ const char *cosmic_path (lua_State *L, int index);
 
 /* Opens the table as the [`cosmic.sys`] module. */
 int cosmic_open_syscalls (lua_State *L);
+/* The table behind [`internal.cosmic.errnos`]. */
+int cosmic_open_errnos (lua_State *L);
 
 /* Whether `text`, `used` bytes of a /proc/<pid>/mountinfo, lists the
  * filesystem on `device` ("major:minor", as its third field writes it)

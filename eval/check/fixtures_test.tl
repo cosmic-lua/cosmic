@@ -128,8 +128,8 @@ end
 
 --- A program that writes any archive cosmic can, not those of the task alone.
 local function test_pack_takes_another_name(dir: string)
-  fails(dir, "pack", { { file = "pack.tl", from = "\".zip\" }) do", to = "\".zip\", \".tar.xz\" }) do" } }, {
-    "./pack create out.tar.xz src exited 0",
+  fails(dir, "pack", { { file = "pack.tl", from = "\".zip\" }) do", to = "\".zip\", \".tar.zst\" }) do" } }, {
+    "./pack create out.tar.zst src exited 0",
   })
 end
 

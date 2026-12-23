@@ -670,7 +670,9 @@ end
 local function test_create_refuses_what_it_cannot_name(tmp: string)
   local src = make_tree(tmp)
   local unknown = in_dir(src, { "create", tmp .. "/x.data", "loose.txt" })
-  assert(unknown.code == 2 and unknown.err:find("end it in .tar.gz, .tgz, .tar.xz, .txz, .tar.bz2, .tbz2, .tbz, .tar.zst, .tzst, .tar or .zip", 1, true) ~= nil, unknown.err)
+  assert(unknown.code == 2 and unknown.err:find("end it in .tar.gz, .tgz, .tar.zst, .tzst, .tar or .zip", 1, true) ~= nil, unknown.err)
+  local read_only = in_dir(src, { "create", tmp .. "/x.tar.xz", "loose.txt" })
+  assert(read_only.code == 2 and read_only.err:find("end the name in .tar.zst or .tar.gz", 1, true) ~= nil, read_only.err)
 end
 
 local function test_create_refuses_the_name_before_it_reads_the_paths(tmp: string)
@@ -679,32 +681,12 @@ local function test_create_refuses_the_name_before_it_reads_the_paths(tmp: strin
   assert(ran.code == 2 and ran.err:find("cannot tell the format from the name", 1, true) ~= nil, ran.err)
 end
 
-local function test_create_writes_an_xz_tar(tmp: string)
-  local src = make_tree(tmp)
-  for _, name in ipairs({ "x.tar.xz", "x.txz" }) do
-    local ran = in_dir(src, { "create", tmp .. "/" .. name, "loose.txt" })
-    assert(ran.code == 0 and ran.err == "", ran.err)
-    assert(assert(Fs.read(tmp .. "/" .. name)):sub(1, 6) == "\253" .. "7zXZ\0")
-    local listed = run({ "list", tmp .. "/" .. name })
-    assert(listed.code == 0 and listed.out:find("loose.txt\t5\t", 1, true) ~= nil, listed.out .. listed.err)
-  end
-end
-
 local function test_create_writes_a_zstd_tar(tmp: string)
   local src = make_tree(tmp)
   local ran = in_dir(src, { "create", tmp .. "/x.tar.zst", "loose.txt" })
   assert(ran.code == 0 and ran.err == "", ran.err)
   assert(assert(Fs.read(tmp .. "/x.tar.zst")):sub(1, 4) == "\40\181\47\253")
   local listed = run({ "list", tmp .. "/x.tar.zst" })
-  assert(listed.code == 0 and listed.out:find("loose.txt\t5\t", 1, true) ~= nil, listed.out .. listed.err)
-end
-
-local function test_create_writes_a_bzip2_tar(tmp: string)
-  local src = make_tree(tmp)
-  local ran = in_dir(src, { "create", tmp .. "/x.tar.bz2", "loose.txt" })
-  assert(ran.code == 0 and ran.err == "", ran.err)
-  assert(assert(Fs.read(tmp .. "/x.tar.bz2")):sub(1, 4) == "BZh9")
-  local listed = run({ "list", tmp .. "/x.tar.bz2" })
   assert(listed.code == 0 and listed.out:find("loose.txt\t5\t", 1, true) ~= nil, listed.out .. listed.err)
 end
 

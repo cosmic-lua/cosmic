@@ -7,7 +7,6 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local testing = require("internal.cosmic.testing")
-local Verb = require("cmd.cosmic.help.test")
 local logger = require("internal.build.logger")
 local mutate = require("internal.build.mutate")
 local log = logger.log
@@ -24,8 +23,8 @@ local verb_spec = require("cmd.cosmic.verb_spec")
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
-  --- Runs `cosmic test` on `argv` and returns its exit status.
-  run: function(argv: {string}): integer
+  --- Runs the `cosmic test` line read and returns its exit status.
+  run: function(read: verb_spec.Read): integer
 end
 
 --- The variable a test deadline's default is read from, in seconds.
@@ -234,16 +233,12 @@ end
 --- The command line read: where the run is, what it is told to do and
 --- which tests it is told to choose, or the exit code to stop with where the run goes no further: a command
 --- line it refuses, or a `--bench --against` run, which this answers itself.
-local function options_of(argv: {string}): Read
+local function options_of(read: verb_spec.Read): Read
+  local parsed, argv = read.line, read.argv
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain("test: " .. tostring(root_trouble))
     return { code = 5 }
-  end
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
-  if parsed == nil then
-    log:complain("test: " .. tostring(parse_trouble))
-    return { code = 2 }
   end
   for _, word in ipairs(parsed.words) do
     if word == "" then
@@ -437,11 +432,11 @@ local function options_of(argv: {string}): Read
   } }
 end
 
---- Reads `argv` and runs what it asks ([`test.run`]).
-function verb.run(argv: {string}): integer
-  local read = options_of(argv)
-  local options = read.options
-  if options == nil then return read.code end
+--- Runs what the line `read` asks ([`test.run`]).
+function verb.run(read: verb_spec.Read): integer
+  local asked = options_of(read)
+  local options = asked.options
+  if options == nil then return asked.code end
   return test.run(options)
 end
 
@@ -450,7 +445,7 @@ verb.spec = {
   name = "test",
   guide = "none: the verb is for the tree's own checks and is described by `cosmic help test`; the quickstart is about reading data and writing programs, not running a tree's suite",
   tests = { "internal.build.test_test", "internal.build.test_selection_test", "internal.build.test_selection_tool_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return verb.run(read) end,
   bare = false,
 }
 

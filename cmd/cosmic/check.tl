@@ -5,7 +5,6 @@ local Env = require("cosmic.env")
 local ErrorRender = require("internal.build.error_render")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Verb = require("cmd.cosmic.help.check")
 local clock = require("internal.build.clock")
 local Clock = require("cosmic.clock")
 local docs = require("internal.build.docs")
@@ -153,37 +152,33 @@ local function list_trusted(argv: {string}, files: {string}): integer
   return 0
 end
 
---- Runs `cosmic check` on its command line, the verb at slot 1.
-local function run(argv: {string}): integer
+--- Runs the `cosmic check` line read.
+local function run(read: verb_spec.Read): integer
   voice.verb = "check"
-  local parsed, trouble = Flags.parse(argv, 2, assert(Verb.spec))
-  if parsed == nil then
-    voice.complain(tostring(trouble))
-    return 2
-  end
+  local parsed = read.line
   local files = parsed.words
+  for _, file in ipairs(files) do
+    if file == "" then
+      voice.complain("an empty file name")
+      return 2
+    end
+  end
   if parsed.set["--trusted"] == true then
     if #files == 0 or parsed.set["--changed"] == true or parsed.set["--standalone"] == true then
       voice.complain("--trusted takes the files to read, `cosmic check --trusted <file.tl>...`, and no other option")
       return Flags.REFUSED
     end
-    return list_trusted(argv, files)
+    return list_trusted(read.argv, files)
   end
   if parsed.set["--standalone"] == true then
     if #files == 0 or parsed.set["--changed"] == true then
       voice.complain("--standalone takes the files to check, `cosmic check --standalone <file.tl>...`, and no --changed")
       return 2
     end
-    for _, file in ipairs(files) do
-      if file == "" then
-        voice.complain("an empty file name")
-        return 2
-      end
-    end
     return check_alone(files, false)
   end
   if parsed.set["--changed"] ~= true and stand_alone(files) then return check_alone(files, true) end
-  return fix.check(argv)
+  return fix.check({ argv = read.argv, paths = files, changed = parsed.set["--changed"] == true })
 end
 
 --- The `check` verb as [`cmd/cosmic/verb_list.tl`] lists it.
@@ -192,7 +187,7 @@ verb.spec = {
   summarizes_failure = true,
   guide = "none: a tree-maintenance verb, described by `cosmic help check`; the quickstart does not cover checking a tree",
   tests = { "cmd.cosmic.check_tool_test", "internal.build.fix.fix_test" },
-  run = run,
+  parsed = run,
   bare = false,
 }
 
