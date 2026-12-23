@@ -1,10 +1,11 @@
 --- The launcher's choice of a target, run on the shell the template renders: the kernel names the machine, and
---- uname where it does not. The full launch, cache and all, is ci/fixtures/launcher_test.tl's. Also here: the
---- list of the host's programs the launcher runs, held to the launcher's text, and what the modules that run it
---- grant, held to that list.
+--- uname where it does not. The full launch, cache and all, is ci/fixtures/launcher_test.tl's. Also here: where
+--- the launcher keeps its cores, held to the Teal rule for it; the list of the host's programs the launcher runs, held
+--- to the launcher's text; and what the modules that run it grant, held to that list.
 
 local Child = require("cosmic.child")
 local artifact = require("internal.build.artifact")
+local caches = require("internal.build.caches")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local launcher = require("internal.build.launcher")
@@ -107,6 +108,34 @@ local function test_the_kernel_names_the_machine_and_uname_answers_where_it_does
   assert(by_kernel.code == 126 and by_kernel.stderr == chose, tostring(by_kernel.stderr))
   local by_uname = launch_aarch64(tmp, true)
   assert(by_uname.code == 126 and by_uname.stderr == chose, tostring(by_uname.stderr))
+end
+
+--- The launcher keeps its cores where [`caches.default_cores`] says, on each system. An arm that sets `cosmic_os` stands
+--- for the system, and a leaf that is a link has the launcher say its path and stop.
+local function test_the_launcher_keeps_its_cores_where_the_teal_rule_says(tmp: string)
+  local kernel, script = tmp .. "/kernel", tmp .. "/launcher"
+  assert(Fs.mkdirs(kernel))
+  assert(Fs.write(kernel .. "/ostype", "Linux\n"))
+  assert(Fs.write(kernel .. "/arch", "aarch64\n"))
+  for _, system in ipairs({ "Linux", "Darwin" }) do
+    local home, xdg = tmp .. "/home-" .. system, tmp .. "/xdg-" .. system
+    local stands = arm64:gsub("cosmic_os=Linux", "cosmic_os=" .. system)
+    assert(Fs.write(script, launcher.render(stands, true), 0x1ed))
+    for _, given in ipairs({ { HOME = home }, { HOME = home, XDG_CACHE_HOME = "relative" },
+        { HOME = home, XDG_CACHE_HOME = xdg }, { XDG_CACHE_HOME = xdg } }) do
+      local leaf = assert(caches.default_cores(given, system))
+      assert(Fs.mkdirs(Fs.dirname(leaf)))
+      if not assert(Fs.status(leaf)).exists then assert(Fs.symlink(tmp, leaf)) end
+      local env: mut {string:string} = { PATH = "/usr/bin:/bin", COSMIC_PORTABLE_TEST_KERNEL = kernel }
+      for name, value in pairs(given) do
+        env[name] = value
+      end
+      local ran = assert(Child.run({ "/bin/sh", script }, { env = env, cwd = tmp,
+        stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+      assert(ran.code == 126 and ran.stderr == "cosmic portable: cache leaf is a symbolic link: " .. leaf .. "\n",
+        system .. ": " .. tostring(ran.stderr))
+    end
+  end
 end
 
 --- An arm64 macOS arm that says it was chosen, and goes no further.

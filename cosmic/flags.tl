@@ -2039,7 +2039,7 @@ end
 function Flags.reader(path: string): (Stream.Reader) | (nil, Failure)
   local streams = require("cosmic.stream")
   if path ~= "-" then return streams.open(path) end
-  if require("cosmic.proc").is_tty(Fs.stdin) then
+  if require("cosmic.proc").tty(Fs.stdin) then
     return nil, Failure.new("standard input is a terminal; pipe the input in, or name a file")
   end
   return streams.from_fd(Fs.stdin)

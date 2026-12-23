@@ -52,6 +52,7 @@
 --- most one "::" and an IPv4 tail, no zone. Anything else is refused as
 --- not numeric: a resolved address is untrusted bytes from DNS.
 --- @tree
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Grant = require("cosmic.relay.grant")

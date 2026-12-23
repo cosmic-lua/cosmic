@@ -21,6 +21,7 @@
 
 local Failure = require("cosmic.failure")
 local String = require("cosmic.string")
+local raw_hpack = require("internal.cosmic.hpack")
 
 local record Hpack
   --- One header field. Names are lowercase in HTTP/2; neither side here
@@ -142,114 +143,18 @@ do
   static_pair = pairs_
 end
 
---- The Huffman code's length for each byte 0..255 (RFC 7541 Appendix B).
---- The code is canonical, so the lengths alone fix it: codes are given
---- in order of length, then of symbol, each the last plus one, shifted
---- left as the length grows. EOS (256) is 30 ones.
-local CODE_LENGTHS <const>: {integer} = {
-  13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 30, 28, 28, 28, 28, 28,
-  28, 28, 28, 28, 6, 10, 10, 12, 13, 6, 8, 11, 10, 10, 8, 11, 8, 6, 6, 6, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7, 8, 15,
-  6, 12, 10, 13, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 8, 13, 19, 13, 14, 6,
-  15, 5, 6, 5, 6, 5, 6, 6, 6, 5, 7, 7, 6, 6, 6, 5, 6, 7, 6, 5, 5, 6, 7, 7, 7, 7, 7, 15, 11, 14, 13, 28, 20, 22,
-  20, 20, 22, 22, 22, 23, 22, 23, 23, 23, 23, 23, 24, 23, 24, 24, 22, 23, 24, 23, 23, 23, 23, 21, 22, 23, 22, 23,
-  23, 24, 22, 21, 20, 22, 22, 23, 23, 21, 23, 22, 22, 24, 21, 22, 23, 23, 21, 21, 22, 21, 23, 22, 23, 23, 20, 22,
-  22, 22, 23, 22, 22, 23, 26, 26, 20, 19, 22, 23, 22, 25, 26, 26, 26, 27, 27, 26, 24, 25, 19, 21, 26, 27, 27, 26,
-  27, 24, 21, 21, 26, 26, 28, 27, 27, 27, 20, 24, 20, 21, 22, 21, 21, 23, 22, 22, 25, 25, 24, 24, 26, 23, 26, 27,
-  26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26,
-}
-local EOS <const> = 256
-local EOS_LENGTH <const> = 30
-
---- Each byte's code, by byte from 0 (index byte + 1), and the symbol of
---- each code, keyed by its length times 2^32 plus the code.
-local codes: {integer: integer} = {}
-local symbols: {integer: integer} = {}
-do
-  local order: mut {integer} = {}
-  for sym = 0, EOS do
-    order[#order + 1] = sym
-  end
-  local function length(sym: integer): integer
-    return if sym == EOS then EOS_LENGTH else CODE_LENGTHS[sym + 1]! end
-  end
-  table.sort(order, function(a: integer, b: integer): boolean
-    local la, lb = length(a), length(b)
-    if la ~= lb then return la < lb end
-    return a < b
-  end)
-  local made: mut {integer: integer} = {}
-  local by_code: mut {integer: integer} = {}
-  local code, previous = -1, length(order[1]!)
-  for _, sym in ipairs(order) do
-    local l = length(sym)
-    code = (code + 1) << (l - previous)
-    previous = l
-    if sym ~= EOS then made[sym + 1] = code end
-    by_code[(l << 32) | code] = sym
-  end
-  codes = made
-  symbols = by_code
-end
-
 --- `text` in the Huffman code, padded to a byte with the start of EOS.
 function Hpack.huffman_encode(text: string): string
-  local out: mut {string} = {}
-  local bits, held = 0, 0
-  for i = 1, #text do
-    local b = text:byte(i)!
-    local l = CODE_LENGTHS[b + 1]!
-    bits = (bits << l) | codes[b + 1]!
-    held = held + l
-    while held >= 8 do
-      held = held - 8
-      out[#out + 1] = string.char((bits >> held) & 0xff)
-    end
-    bits = bits & ((1 << held) - 1)
-  end
-  if held > 0 then
-    out[#out + 1] = string.char(((bits << (8 - held)) | ((1 << (8 - held)) - 1)) & 0xff)
-  end
-  return table.concat(out)
-end
-
---- How many bytes [`Hpack.huffman_encode`] makes of `text`.
-local function huffman_length(text: string): integer
-  local bits = 0
-  for i = 1, #text do
-    bits = bits + CODE_LENGTHS[text:byte(i)! + 1]!
-  end
-  return (bits + 7) // 8
+  return raw_hpack.encode(text)
 end
 
 --- The text whose Huffman code is `data`, or nil and why: a code that is
 --- EOS, or padding that is longer than 7 bits or is not the start of EOS
 --- (RFC 7541 5.2).
 function Hpack.huffman_decode(data: string): (string) | (nil, Failure)
-  local out: mut {string} = {}
-  local code, length = 0, 0
-  for i = 1, #data do
-    local b = data:byte(i)!
-    for shift = 7, 0, -1 do
-      code = (code << 1) | ((b >> shift) & 1)
-      length = length + 1
-      if length >= 5 then
-        local sym = symbols[(length << 32) | code]
-        if sym ~= nil then
-          if sym == EOS then
-            return nil, Failure.coded("hpack: a string holds EOS", Hpack.MALFORMED)
-          end
-          out[#out + 1] = string.char(sym)
-          code, length = 0, 0
-        elseif length >= EOS_LENGTH then
-          return nil, Failure.coded("hpack: a string holds no code", Hpack.MALFORMED)
-        end
-      end
-    end
-  end
-  if length > 7 or code ~= (1 << length) - 1 then
-    return nil, Failure.coded("hpack: a string's padding is not the start of EOS", Hpack.MALFORMED)
-  end
-  return table.concat(out)
+  local text, why = raw_hpack.decode(data)
+  if text == nil then return nil, Failure.coded(why, Hpack.MALFORMED) end
+  return text
 end
 
 --- `n` with an `prefix`-bit prefix, the first byte's high bits `flags`
@@ -328,7 +233,7 @@ end
 
 --- A string literal: its length, Huffman flag and bytes.
 local function string_bytes(mode: Hpack.Huffman, text: string): string
-  local coded = mode == "always" or (mode == "shorter" and huffman_length(text) < #text)
+  local coded = mode == "always" or (mode == "shorter" and raw_hpack.encoded_length(text) < #text)
   if coded then
     local data = Hpack.huffman_encode(text)
     return integer_bytes(#data, 7, 0x80) .. data

@@ -573,7 +573,7 @@ function Dispatch.main(argv: {string}): integer
     -- A chunk read from standard input, run as `-e` runs one: `echo 'print(1)' | cosmic -`. Read here, not
     -- through cosmic.flags, which `-e` never loads.
     local Fs = require("cosmic.fs")
-    if require("cosmic.proc").is_tty(Fs.stdin) then
+    if require("cosmic.proc").tty(Fs.stdin) then
       log:complain("- runs standard input as a chunk, and standard input is a terminal: pipe the code in, " ..
           "or give a file; see `cosmic help -e`")
       return 5

@@ -25,6 +25,7 @@ local Hash = require("cosmic.hash")
 local launcher = require("internal.build.launcher")
 local support = require("internal.build.test_support_fixture")
 local sys = require("cosmic.sys")
+local Number = require("cosmic.number")
 local Test = require("cosmic.test")
 
 --- The host's shell and the programs the launcher runs, which
@@ -148,7 +149,8 @@ local function damaged(src: Fuzz.Source, field: string, value: string): string
   end
   if src:int(0, 7) == 0 then return "" end
   local near = math.tointeger(tonumber(value)) or 0
-  return tostring(Fuzz.pick(src, { 0, 1, -1, near - 1, near + 1, near + BLOCK, near * 2, 0x7fffffff, 0xffffffff,
+  return tostring(Fuzz.pick(src, { 0, 1, -1, Number.wrapping_sub(near, 1), Number.wrapping_add(near, 1),
+    Number.wrapping_add(near, BLOCK), near << 1, 0x7fffffff, 0xffffffff,
     0x100000000, math.maxinteger, math.mininteger }))
 end
 

@@ -6,6 +6,7 @@
 local Array = require("cosmic.array")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Number = require("cosmic.number")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
 local JsonFixture = require("internal.build.json_fixture")
@@ -673,7 +674,7 @@ end
 local function generator(seed: integer): function(integer, integer): integer
   local state = { value = seed }
   return function(lo: integer, hi: integer): integer
-    state.value = (state.value * 6364136223846793005 + 1442695040888963407)
+    state.value = Number.wrapping_add(Number.wrapping_mul(state.value, 6364136223846793005), 1442695040888963407)
     return lo + ((state.value >> 33) % (hi - lo + 1))
   end
 end
@@ -1075,7 +1076,7 @@ local function test_members_lists_what_a_walk_visits()
   local holed = Json.members((assert(Json.decode_array("[1, null, null, 4, null]"))))
   assert(holed.layout == "array" and holed.extent == 4, "a decoded array's extent")
   assert(#holed.keys == 0, "a marked array's keys are listed only when asked")
-  local holed_keys = Json.members(assert(Json.decode_array("[1, null, null, 4, null]")), true).keys
+  local holed_keys = Json.members(assert(Json.decode_array("[1, null, null, 4, null]")), { gaps = true }).keys
   assert(#holed_keys == 2 and holed_keys[1] == 1 and holed_keys[2] == 4, "a marked array's keys, past a gap")
   local dense = Json.members((assert(Json.decode_array("[1, 2]"))))
   assert(#dense.keys == 0 and dense.extent == 2, "a marked array with no gap lists no keys")
@@ -1091,13 +1092,13 @@ local function test_members_lists_what_a_walk_visits()
     assert(m.layout == "mixed" and #m.keys == 0 and m.extent == 0, tostring(stray))
   end
   assert(#Json.members((assert(Json.decode_array("[1, null, 3]")))).keys == 0, "no gap keys unless asked")
-  assert(#Json.members(assert(Json.decode_array("[1, null, 3]")), true).keys == 2)
+  assert(#Json.members(assert(Json.decode_array("[1, null, 3]")), { gaps = true }).keys == 2)
   -- `rawlen` of this table is 3, and its keys are as many, but 5 lies past it.
   local bordered: mut {any: any} = { 1, 2, 3 } -- declared: key_type
   bordered[2] = nil
   bordered[5] = 5
   assert(Json.layout(bordered) == "hole", "a border is not the extent")
-  local far = Json.members(Json.array({ [1 << 40] = 7 } as {any}) as {any: any}, true) -- declared: key_type -- checked: cast_refused*2
+  local far = Json.members(Json.array({ [1 << 40] = 7 } as {any}) as {any: any}, { gaps = true }) -- declared: key_type -- checked: cast_refused*2
   assert(far.layout == "array" and far.extent == (1 << 40) and #far.keys == 1)
 end
 

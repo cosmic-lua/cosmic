@@ -1,6 +1,6 @@
 --- doc/crypto.md lists every algorithm the crypto modules take: each
---- value of [`Key.Alg`], [`Hash.Algorithm`], [`Cipher.Algorithm`] and
---- [`Jose.Alg`], read from the modules' own source, is named in
+--- value of [`Key.Algorithm`], [`Hash.Algorithm`], [`Cipher.Algorithm`] and
+--- [`Jose.Algorithm`], read from the modules' own source, is named in
 --- backticks on the first line of a list entry of the doc. An algorithm added to one of the enums fails here until
 --- the doc has an entry for it.
 local Ast = require("lang.ast")
@@ -54,10 +54,10 @@ local function test_the_doc_lists_every_algorithm_the_crypto_modules_take()
     name: string
   end
   local enums: {Enum} = {
-    { path = "cosmic/key.tl", name = "Alg" },
+    { path = "cosmic/key.tl", name = "Algorithm" },
     { path = "cosmic/hash.tl", name = "Algorithm" },
     { path = "cosmic/cipher.tl", name = "Algorithm" },
-    { path = "cosmic/jose.tl", name = "Alg" },
+    { path = "cosmic/jose.tl", name = "Algorithm" },
   }
   local missing: mut {string} = {}
   for _, e in ipairs(enums) do

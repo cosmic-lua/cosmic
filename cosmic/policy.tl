@@ -89,7 +89,7 @@ function PolicyJson.decode(json: string): (Sandbox.Policy) | (nil, Failure)
   if database ~= nil and database.sha256 == nil then
     return nil, Failure.new("sandbox: " .. FieldPath.field(DATABASE, "sha256") .. ": missing")
   end
-  local verdict = Sandbox.check(policy, true)
+  local verdict = Sandbox.check(policy, { exact = true })
   if not verdict.ok then return nil, Failure.new(verdict.why) end
   if database ~= nil then
     local bytes, trouble = Fs.read(database.path)

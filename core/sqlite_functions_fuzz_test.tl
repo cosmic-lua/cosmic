@@ -12,6 +12,7 @@
 --- nightly run on the checked core is what holds their C to its bounds.
 
 local Fuzz = require("cosmic.fuzz")
+local Number = require("cosmic.number")
 local Sqlite = require("cosmic.sqlite")
 local FuzzFixture = require("internal.build.fuzz_fixture")
 
@@ -33,7 +34,7 @@ local function value(sql: string, values: {Sqlite.Value}): string?, string
   if rows == nil then return nil, tostring(trouble) end
   assert(#rows == 1, sql .. ": " .. tostring(#rows) .. " rows")
   local row = first_row(rows)
-  if row:is_null(1) then return "NULL", "" end
+  if row:null(1) then return "NULL", "" end
   return (assert(row:as_text(1))), ""
 end
 
@@ -425,7 +426,7 @@ local function fuzz_rtree_survives_damaged_trees(tmp: string): Fuzz.Target
           local j = 0
           while #parts < cells do
             j = j + 1
-            local child = if spread == 1 then 2 + j * (1 << 32) else j * 0xF1DE83E19937733D end
+            local child = if spread == 1 then 2 + j * (1 << 32) else Number.wrapping_mul(j, 0xF1DE83E19937733D) end
             if child >= 2 then
               assert(db:run("INSERT INTO b_node VALUES (?1, x'00000000')", { { integer = child } }))
               parts[#parts + 1] = string.pack(">i8", child) .. string.rep("\0", 16)

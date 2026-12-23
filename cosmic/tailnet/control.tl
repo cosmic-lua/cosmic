@@ -506,7 +506,7 @@ local function retry_after(response: H2.Response): integer
     wait = if #digits > 9 then math.maxinteger else Clock.seconds(math.tointeger(tonumber(digits)) or 0) end
   else
     local at, _ = Time.parse_http(value)
-    if at ~= nil then wait = at - Clock.now_ns() end
+    if at ~= nil then wait = math.max(at, 0) - Clock.now_ns() end
   end
   -- Go waits 5 to 10 seconds where the header gives no wait it takes.
   if wait <= 0 or wait > Clock.seconds(3600) then

@@ -480,15 +480,15 @@ local carry_uses <const> =
 ---
 --- The catalog, docs, examples and references add nothing: an extracted
 --- row changes only with the source it was parsed from, which moves that
---- module's key. A record-field use rides on a compile instead, which a
---- change to the code finding it redoes under the same key, so that
---- code's identity (`receivers` in `meta`) is signed too. A link's row
+--- module's key, and a record-field use only with the compile that found
+--- it, whose key holds the code finding it ([`internal.build.code_identity`]).
+--- A link's row
 --- is also a function of the files of the tree it names, which no key
 --- holds, so what they said is signed (`?4`, [`internal.build.link_index`]), and
 --- in a project what determines the standard library's docs they may
 --- name ([`link_index.running`]).
 local function signature_sql(metadata?: string): string
-  metadata = metadata or "('boot_hash', 'image_hash', 'compiler', 'runtime_basis', 'receivers')"
+  metadata = metadata or "('boot_hash', 'image_hash', 'compiler', 'runtime_basis')"
   return "SELECT lower(hex(sha256(" ..
     "coalesce((SELECT group_concat(p.path || ' ' || p.key || ' ' || i.file, " ..
     "char(10) ORDER BY p.path) FROM plan p JOIN inputs i ON i.path = p.path " ..
@@ -534,7 +534,7 @@ end
 --- only in the rows that name the core ([`reusable`]).
 local function code_signed(handle: work.Handle, result: importer.Result, pending: link_index.Pending,
                            code: string): string?, string
-  local row, trouble = handle.db:one(signature_sql("('compiler', 'runtime_basis', 'receivers')"),
+  local row, trouble = handle.db:one(signature_sql("('compiler', 'runtime_basis')"),
     { text(result.main or ""), text("portable-v1"), text(code), text(pending.digest) })
   if row == nil then
     if trouble ~= nil then return nil, tostring(trouble) end
@@ -654,8 +654,8 @@ local function fill_payload(db: Sqlite.Handle, statics?: function(): importer.Sh
         if open ~= nil then taken = open.look(key) end
       end
       if row:integer(4) == 1 then
-        packed = if row:is_null(5) then nil else row:blob(5) end
-        zstd = if row:is_null(6) then nil else row:blob(6) end
+        packed = if row:null(5) then nil else row:blob(5) end
+        zstd = if row:null(6) then nil else row:blob(6) end
       elseif taken ~= nil then
         packed, zstd = taken.gzip, taken.zstd
         local kept, kept_trouble = db:run(
@@ -721,9 +721,7 @@ local function put_declaration(db: Sqlite.Handle, module: string, source: string
 end
 
 --- The row of the working database's `meta` that names the projection last
---- signed and the record-field identity ([`internal.build.importer`]'s `receivers`)
---- it was signed with: a projection does not carry that identity, though its
---- uses depend on it.
+--- signed.
 local base_key <const> = "projection_base"
 
 --- The row of the working database's `meta` that names the projection last
@@ -811,8 +809,7 @@ local base_meta <const> = "('image_hash', 'compiler', 'runtime_basis', 'writer')
 
 --- Whether the projection attached as `prev` may stand in for the rows a
 --- write would fill: it was signed by the writer and the compiler this
---- write runs as (`by`, `tool`), on the core image and with the
---- record-field identity this write has, under the schema it creates in
+--- write runs as (`by`, `tool`), on the core image this write has, under the schema it creates in
 --- `out`, and it holds the same declarations by path, but for the two
 --- the checker is given ([`internal.build.checker_declarations`]). Each of those decides
 --- some row a module's own inputs do not, so where any differs, or cannot
@@ -839,8 +836,7 @@ local function usable_base(db: Sqlite.Handle, by: string, tool: string): boolean
       -- A lean write's rows ([`writer.write_result`]'s `lean`) leave out what a whole write would take from them.
       "NOT EXISTS (SELECT 1 FROM prev.meta WHERE key = '" .. writer.lean_key .. "') AND " ..
       "(SELECT count(*) FROM main.meta WHERE key = '" .. base_key .. "' AND value = " ..
-      "(SELECT p.value || char(10) || r.value FROM prev.meta p, main.meta r " ..
-      "WHERE p.key = 'projected' AND r.key = 'receivers')) = 1 AND " ..
+      "(SELECT value FROM prev.meta WHERE key = 'projected')) = 1 AND " ..
       "(SELECT coalesce(group_concat(path, char(10)), '') FROM " ..
       "(SELECT path FROM prev.decls WHERE path NOT IN (?3, ?4) ORDER BY path)) = " ..
       "(SELECT coalesce(group_concat(path, char(10)), '') FROM " ..
@@ -1079,12 +1075,11 @@ local function project(handle: work.Handle,
   if not carried then
     return false, tostring(meta_trouble)
   end
-  -- The identity the uses of this projection were found under, kept for the next write's [`usable_base`]; a lean
-  -- write finds no uses, so it leaves the whole one's record standing.
+  -- The projection signed last, for the next write's [`usable_base`]; a lean write is no base, so it leaves the whole
+  -- one's record standing.
   if not lean then
     local based_on, base_trouble = db:run(
-      "INSERT OR REPLACE INTO main.meta (key, value) SELECT '" .. base_key .. "', " ..
-        "?1 || char(10) || value FROM main.meta WHERE key = 'receivers'", { text(signature) })
+      "INSERT OR REPLACE INTO main.meta (key, value) VALUES ('" .. base_key .. "', ?1)", { text(signature) })
     if not based_on then
       return false, tostring(base_trouble)
     end
@@ -1359,7 +1354,7 @@ end
 local function rebase(handle: work.Handle, standing: string, signature: string): boolean, string
   local updated, why = handle.db:run(
     "UPDATE main.meta SET value = ?1 || substr(value, length(?2) + 1) " ..
-      "WHERE key IN ('" .. base_key .. "', '" .. vendored_key .. "') AND substr(value, 1, length(?2) + 1) = ?2 || char(10)",
+      "WHERE key IN ('" .. base_key .. "', '" .. vendored_key .. "') AND substr(value || char(10), 1, length(?2) + 1) = ?2 || char(10)",
     { text(signature), text(standing) })
   if not updated then return false, tostring(why) end
   return true, ""

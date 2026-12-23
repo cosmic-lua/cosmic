@@ -5,6 +5,7 @@
 --- trailer and manifest fields, cuts it or adds junk.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
+local Number = require("cosmic.number")
 local Fuzz = require("cosmic.fuzz")
 local Hash = require("cosmic.hash")
 local artifact = require("internal.build.artifact")
@@ -40,8 +41,8 @@ local function gen(programs: {string}): function(Fuzz.Source): string
         local f = Fuzz.pick(src, TRAILER_FIELDS)
         local at = #bytes - 48 + f.offset
         local near = big(bytes, at, f.width)
-        bytes = set_field(bytes, at, f.width, Fuzz.pick(src, { 0, 1, near - 1, near + 1,
-          near + 4096, -1, math.mininteger, #bytes }))
+        bytes = set_field(bytes, at, f.width, Fuzz.pick(src, { 0, 1, Number.wrapping_sub(near, 1),
+          Number.wrapping_add(near, 1), Number.wrapping_add(near, 4096), -1, math.mininteger, #bytes }))
       elseif what == 2 then
         bytes = bytes:sub(1, -49) .. Fuzz.mutate(src, bytes:sub(-48), 3)
       elseif what == 3 then

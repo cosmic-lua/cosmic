@@ -219,7 +219,7 @@ local function take_line(): string?
 end
 
 local function read_line(prompt: string): string?
-  if Proc.is_tty(Fs.stdin) then local _, _ = Fs.put(Fs.stdout, prompt) end
+  if Proc.tty(Fs.stdin) then local _, _ = Fs.put(Fs.stdout, prompt) end
   while true do
     local line = take_line()
     if line ~= nil then return line end
@@ -298,7 +298,7 @@ local standard: verb.Io = {
   read_all = read_all,
   typed = typed,
   hold = hold,
-  tty = function(): boolean return Proc.is_tty(Fs.stdin) end,
+  tty = function(): boolean return Proc.tty(Fs.stdin) end,
   env = Env.get,
 }
 

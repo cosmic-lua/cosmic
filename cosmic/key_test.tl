@@ -155,7 +155,7 @@ local function test_an_rsa_key_signs_and_checks_pss()
   assert(rsa.public:verify_pss("message", signature))
   assert(not rsa.public:verify("message", signature), "PSS is no PKCS #1 v1.5 signature")
   assert(not rsa.public:verify_pss("message", rsa:sign("message")), "nor the other way")
-  local others: {Key.Alg} = { "ed25519", "p256", "x25519", "ml-dsa-44", "ml-kem-768" }
+  local others: {Key.Algorithm} = { "ed25519", "p256", "x25519", "ml-dsa-44", "ml-kem-768" }
   for _, alg in ipairs(others) do
     local other = Key.generate(alg)
     assert(not other.public:verify_pss("message", signature), alg)
@@ -256,7 +256,7 @@ local function test_a_key_with_crlf_line_endings_is_read()
 end
 
 local function test_secret_refuses_bytes_sign_refuses()
-  local function refused(alg: Key.Alg, bytes: string, expected: string)
+  local function refused(alg: Key.Algorithm, bytes: string, expected: string)
     local key, why = Key.secret(alg, bytes)
     assert(key == nil, "refused")
     assert(why.message:find(expected, 1, true) ~= nil, why.message)
@@ -270,7 +270,7 @@ local function test_public_reads_bytes_from_anyone_and_refuses_a_wrong_shape()
   local key = Key.generate("ed25519")
   local public = assert(Key.public("ed25519", key.public.bytes))
   assert(public:verify("message", key:sign("message")))
-  local function refused(alg: Key.Alg, bytes: string, expected: string)
+  local function refused(alg: Key.Algorithm, bytes: string, expected: string)
     local read, why = Key.public(alg, bytes)
     assert(read == nil, "refused")
     assert(why.message:find(expected, 1, true) ~= nil, why.message)
@@ -524,7 +524,7 @@ local function test_an_ml_dsa_jwk_is_akp_and_its_spki_is_rfc_9881s()
 end
 
 local function test_each_ml_dsa_level_reads_back_as_itself_with_its_sizes()
-  local sizes: {Key.Alg: {integer}} = {
+  local sizes: {Key.Algorithm: {integer}} = {
     ["ml-dsa-44"] = { 1312, 2420, 2560 },
     ["ml-dsa-65"] = { 1952, 3309, 4032 },
     ["ml-dsa-87"] = { 2592, 4627, 4896 },
@@ -665,7 +665,7 @@ end
 --- holds it: a key's own reads, another key's of the same algorithm is
 --- refused.
 local function test_each_algorithms_pkcs8_public_key_is_compared_in_its_own_form()
-  local algs: {Key.Alg} = { "ed25519", "x25519", "p256", "rsa", "ml-dsa-44", "ml-kem-768" }
+  local algs: {Key.Algorithm} = { "ed25519", "x25519", "p256", "rsa", "ml-dsa-44", "ml-kem-768" }
   for _, alg in ipairs(algs) do
     local key, other = Key.generate(alg), Key.generate(alg)
     local algorithm, private = pkcs8_parts(key)
@@ -699,7 +699,7 @@ local function test_rfc_8410s_ed25519_key_with_its_public_key_reads()
 end
 
 --- One signature of a short message by a key of `alg`.
-local function signs(b: Bench.B, alg: Key.Alg)
+local function signs(b: Bench.B, alg: Key.Algorithm)
   local key = Key.generate(alg)
   b.reset()
   for _ = 1, b.n do
