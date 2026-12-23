@@ -244,21 +244,21 @@ local function test_a_lua_file_is_refused_and_not_run(tmp: string)
   assert(Fs.write(root .. "/notes.txt", "words\n"))
   for _, named in ipairs({ "hello.lua", "./hello.lua", root .. "/hello.lua" }) do
     local result = run_in(root, named)
-    assert(result.code == 1 and result.stdout == "", named .. ": " .. tostring(result.stdout) ..
+    assert(result.code == 5 and result.stdout == "", named .. ": " .. tostring(result.stdout) ..
         tostring(result.stderr))
     local said = result.stderr or ""
     assert(said:find("is Lua, and cosmic runs Teal, checked", 1, true) ~= nil and
         said:find("rename it to hello.tl", 1, true) ~= nil and said:find("cosmic fix", 1, true) ~= nil, said)
   end
   local other = run_in(root, "./notes.txt")
-  assert(other.code == 1 and other.stdout == "" and
+  assert(other.code == 5 and other.stdout == "" and
       (other.stderr or ""):find("is not a Teal source: cosmic runs files that end in .tl", 1, true) ~= nil,
     tostring(other.stderr))
   -- A directory that holds a program is refused with the file that runs it.
   assert(Fs.mkdirs(root .. "/cmd/hi"))
   assert(Fs.write(root .. "/cmd/hi/main.tl", "return function(): integer return 0 end\n"))
   local program = run_in(root, "cmd/hi")
-  assert(program.code == 1 and (program.stderr or ""):find("; did you mean cmd/hi/main.tl?", 1, true) ~= nil,
+  assert(program.code == 5 and (program.stderr or ""):find("; did you mean cmd/hi/main.tl?", 1, true) ~= nil,
     tostring(program.stderr))
 end
 
@@ -352,7 +352,7 @@ local function test_a_file_run_from_the_root_directory_is_refused(tmp: string)
   local root = tree_of(tmp, "lone", { ["x.tl"] = 'print("ran")\n' })
   local result = run_in("/", root .. "/x.tl")
   local said = tostring(result.stderr)
-  assert(result.code == 1 and result.stdout == "", said)
+  assert(result.code == 5 and result.stdout == "", said)
   assert(said:find("x.tl: this run would build the tree of `/`, the working directory, which holds the file, and " ..
       "cosmic does not build `/`; run the file from its project's root\n", 1, true) ~= nil, said)
 end
@@ -364,26 +364,22 @@ local function test_the_tree_hint_is_left_off_a_refusal_of_another_code(tmp: str
     tostring(result.stderr))
 end
 
---- A file run that starts itself again by [`Proc.relaunch`] runs the file, given `script` after `argv`: `argv` alone
---- starts cosmic, whose dispatcher would take the program's own word for a verb.
+--- A file run that starts itself again by [`Proc.relaunch_command`] runs the same file with the words it gives: the
+--- relaunch's `argv` alone starts cosmic, whose dispatcher would take the program's own word for a verb.
 local function test_a_file_run_relaunched_with_its_script_runs_the_file_again(tmp: string)
   local root = tree_of(tmp, "relaunched", { ["r.tl"] = [[
 local Child = require("cosmic.child")
-local Env = require("cosmic.env")
 local Proc = require("cosmic.proc")
 return function(argv: {string}): integer
   if argv[1] == "shard" then
     print("shard of " .. tostring(arg[0]))
     return 0
   end
-  local relaunch = assert(Proc.relaunch())
-  local env = Env.all()
-  for name, value in pairs(relaunch.env) do env[name] = value end
-  local again: mut {string} = { table.unpack(relaunch.argv) }
-  again[#again + 1] = assert(relaunch.script, "a file run's relaunch names its script")
-  again[#again + 1] = "shard"
-  local result = assert(Child.run(again, { timeout_ns = Child.FOREVER, env = env, fds = relaunch.fds, stdout = "capture", stderr = "capture" }))
-  print(relaunch.script)
+  local again, env, fds, cwd = Proc.relaunch_command({ "shard" })
+  if again == nil then error(tostring(env)) end
+  local result = assert(Child.run(again, { timeout_ns = Child.FOREVER, env = env, fds = fds, cwd = cwd,
+    stdout = "capture", stderr = "capture" }))
+  print(assert(Proc.relaunch()).script)
   print(result.code, result.stdout, result.stderr)
   return 0
 end
@@ -397,13 +393,13 @@ end
 end
 
 --- A file below its project's root, relaunched from another working directory, reaches the project's modules when the
---- child starts in `relaunch.cwd`: started where the parent now is, it would build another tree.
+--- child starts in the directory [`Proc.relaunch_command`] answers: started where the parent now is, it would build
+--- another tree.
 local function test_a_relaunched_file_run_started_in_its_cwd_builds_the_same_tree(tmp: string)
   local root = tree_of(tmp, "below", {
     ["lib/w.tl"] = "local record W\n  word: string\nend\nlocal w: W = { word = \"from lib\" }\nreturn w\n",
     ["tools/r.tl"] = [[
 local Child = require("cosmic.child")
-local Env = require("cosmic.env")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local w = require("lib.w")
@@ -413,13 +409,9 @@ return function(argv: {string}): integer
     return 0
   end
   assert(sys.chdir("tools"))
-  local relaunch = assert(Proc.relaunch())
-  local env = Env.all()
-  for name, value in pairs(relaunch.env) do env[name] = value end
-  local again: mut {string} = { table.unpack(relaunch.argv) }
-  again[#again + 1] = assert(relaunch.script)
-  again[#again + 1] = "shard"
-  local result = assert(Child.run(again, { timeout_ns = Child.FOREVER, env = env, fds = relaunch.fds, cwd = relaunch.cwd,
+  local again, env, fds, cwd = Proc.relaunch_command({ "shard" })
+  if again == nil then error(tostring(env)) end
+  local result = assert(Child.run(again, { timeout_ns = Child.FOREVER, env = env, fds = fds, cwd = cwd,
     stdout = "capture", stderr = "capture" }))
   print(result.code, result.stdout, result.stderr)
   return 0

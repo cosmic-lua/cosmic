@@ -63,7 +63,7 @@ end
 local function test_the_values_of_a_tag_are_one_string_constant()
   local tagged: Check.Narrowed = {
     id = 3, offset = 1, y = 1, x = 1, length = 1, text = "s", taken = { "nil" }, strings = nil, classes = nil, tag = "kind",
-    tags = { "square", "circle" },
+    tags = { "square", "circle" }, present = nil,
   }
   assert(FactWraps.arguments(tagged, "f.tl:1:1") == "\"nil\", \"s\", nil, nil, \"kind\", \"square,circle\", \"f.tl:1:1\"")
 end
@@ -71,7 +71,7 @@ end
 local function test_a_string_with_a_newline_or_a_quote_is_one_line_of_lua()
   local odd: Check.Narrowed = {
     id = 2, offset = 1, y = 1, x = 1, length = 1, text = "a\"b\nc", taken = { "nil" }, strings = { "q\"", "n\n" }, classes = nil,
-    tag = nil, tags = nil,
+    tag = nil, tags = nil, present = nil,
   }
   local text = FactWraps.arguments(odd, "f.tl:1:1")
   assert(not text:find("\n", 1, true), text)
@@ -287,4 +287,159 @@ local function test_the_last_test_of_a_chain_that_names_every_member_is_checked(
     "",
   }, "\n"))
   assert(assigned == 1, tostring(assigned))
+end
+
+local PRESENT <const> = table.concat({
+  "local record A",
+  "  n: integer",
+  "end",
+  "local record B",
+  "  s: string",
+  "end",
+  "local record C",
+  "  b: boolean",
+  "end",
+  "local type U = A | B | C",
+  "",
+}, "\n")
+
+--- `body` after the declarations of a union of records told apart by the field each alone requires, run with its facts
+--- checked.
+local function present(body: {string}): Programs.Execution
+  return Programs.execute(PRESENT .. table.concat(body, "\n") .. "\n", true)
+end
+
+--- Records no tag tells apart are told by a field each alone requires: a table narrowed to some of them has the field of
+--- one of those, on either side of the test.
+local function test_a_member_told_by_a_field_it_alone_has_is_held_to_it()
+  local ran = present({
+    "local function f(u: U): string",
+    "  if u is A then",
+    "    return tostring(u.n)",
+    "  end",
+    "  return if u is B then u.s else tostring(u.b) end",
+    "end",
+    "print(f({ n = 2 }), f({ s = \"x\" }), f({ b = false }))",
+  })
+  assert(ran.fault == nil and ran.printed[1] == "2\tx\tfalse", tostring(ran.fault) .. ran.lua)
+  assert(ran.lua:find("\"\", \"n\"", 1, true) ~= nil and ran.lua:find("\"\", \"b,s\"", 1, true) ~= nil and
+      ran.lua:find("\"\", \"b\"", 1, true) ~= nil, ran.lua)
+end
+
+--- The field of a record with type arguments may be nil by one of them, as `v` here: nothing is checked of it, alone or
+--- beside another member.
+local function test_a_record_whose_type_argument_may_be_nil_is_held_to_no_field()
+  local ran = Programs.execute(table.concat({
+    "local record A<T>",
+    "  v: T | integer",
+    "end",
+    "local record B",
+    "  s: string",
+    "end",
+    "local record C",
+    "  b: boolean",
+    "end",
+    "local function f(u: A<string?> | B | C): string",
+    "  if u is B then",
+    "    return u.s",
+    "  end",
+    "  if u is C then",
+    "    return \"c\"",
+    "  end",
+    "  return tostring(u.v)",
+    "end",
+    "local a: A<string?> = { v = nil }",
+    "print(f(a), f({ s = \"x\" }), f({ b = true }))",
+    "",
+  }, "\n"), true)
+  assert(ran.fault == nil and ran.printed[1] == "nil\tx\tc", tostring(ran.fault) .. ran.lua)
+  assert(ran.lua:find("\"\", \"s\"", 1, true) ~= nil and ran.lua:find("v\", \"t:", 1, true) == nil, ran.lua)
+end
+
+--- One that has such a field from an interface, whose argument is never nil, is held to it. Where the argument may be
+--- nil, the checker takes no such union: nothing tells its records apart.
+local function test_a_field_of_a_generic_interface_is_held_to()
+  local ran = Programs.execute(table.concat({
+    "local interface I<T>",
+    "  v: T | integer",
+    "end",
+    "local record A is I<string>",
+    "  n: integer?",
+    "end",
+    "local record B",
+    "  s: string",
+    "end",
+    "local record C",
+    "  b: boolean",
+    "end",
+    "local function f(u: A | B | C): string",
+    "  if u is B then",
+    "    return u.s",
+    "  end",
+    "  if u is C then",
+    "    return \"c\"",
+    "  end",
+    "  return tostring(u.v)",
+    "end",
+    "print(f({ v = 2, n = nil }))",
+    "",
+  }, "\n"), true)
+  assert(ran.fault == nil and ran.printed[1] == "2", tostring(ran.fault) .. ran.lua)
+  assert(ran.lua:find("\"\", \"v\"", 1, true) ~= nil, ran.lua)
+end
+
+--- A field with no name, or with a comma in it, cannot be told in a joined text, so nothing is checked.
+local function test_a_field_the_joined_text_cannot_hold_is_not_checked()
+  for _, name in ipairs({ "a,b", "" }) do
+    local field = "[\"" .. name .. "\"]"
+    local ran = Programs.execute(table.concat({
+      "local record A",
+      "  " .. field .. ": integer",
+      "end",
+      "local record B",
+      "  s: string",
+      "end",
+      "local record C",
+      "  b: boolean",
+      "end",
+      "local function f(u: A | B | C): string",
+      "  if u is C then",
+      "    return \"c\"",
+      "  end",
+      "  return if u is B then u.s else \"a\" end",
+      "end",
+      "print(f({ " .. field .. " = 1 }))",
+      "",
+    }, "\n"), true)
+    assert(ran.fault == nil and ran.printed[1] == "a", name .. ": " .. tostring(ran.fault) .. ran.lua)
+  end
+end
+
+--- Nor is a tag of no name, which the hook would take for fields.
+local function test_a_tag_of_no_name_is_not_checked()
+  local ran = Programs.execute(table.concat({
+    "local enum KA",
+    "  \"a\"",
+    "end",
+    "local enum KB",
+    "  \"b\"",
+    "end",
+    "local record A",
+    "  [\"\"]: KA",
+    "  n: integer",
+    "end",
+    "local record B",
+    "  [\"\"]: KB",
+    "  s: string",
+    "end",
+    "local function f(u: A | B): string",
+    "  if u is A then",
+    "    return tostring(u.n)",
+    "  end",
+    "  return u.s",
+    "end",
+    "print(f({ [\"\"] = \"a\", n = 1 }))",
+    "",
+  }, "\n"), true)
+  assert(ran.ran and ran.fault == nil and ran.printed[1] == "1", tostring(ran.fault) .. ran.lua)
 end

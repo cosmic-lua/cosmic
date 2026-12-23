@@ -114,6 +114,22 @@ local function test_decode_only_builds_the_selected_values()
   assert(next(none) == nil, "no path selects nothing")
 end
 
+--- A member's name reaches a failure with nothing a terminal acts on, the same from the core's pointer as from
+--- [`Json.quote`], which the messages written in Teal use.
+local function test_a_failures_pointer_escapes_terminal_controls()
+  for code = 0x80, 0x206f do
+    if code < 0x100 or (code >= 0x600 and code < 0x640) or code >= 0x2000 then
+      local name = "a" .. utf8.char(code) .. "2J"
+      local got, why = Json.decode('{"' .. name .. '": 1, "' .. name .. '": 2}')
+      assert(got == nil, "a duplicate key decoded")
+      local said = tostring(why)
+      assert(said:find("(pointer " .. Json.quote("/" .. name) .. ")", 1, true) ~= nil, ("U+%04X: %s"):format(code, said))
+    end
+  end
+  local _, why = Json.decode('{"\u{9b}2J": 1, "\u{9b}2J": 2}')
+  assert(tostring(why):find("\u{9b}", 1, true) == nil, tostring(why))
+end
+
 local function test_decode_only_keeps_array_positions()
   local v = assert(Json.decode_object('{"xs": [10, 20, {"a": 1, "b": 2}]}', { only = { { "xs", 2 }, { "xs", 3, "b" }, { "xs", 9 } } }))
   assert(Json.is_array(v["xs"]), "a selected array is still marked an array")
@@ -731,7 +747,7 @@ local function test_any_bytes_are_answered()
       text = table.concat(bytes)
     end
     local value, err = Json.decode(text)
-    if err == nil and value ~= nil then
+    if err == nil then
       -- Re-decoded with Json.null so no hole is left: encode refuses holes, which the fuzz property writes as nulls through the raw table.
       local whole, _ = Json.decode(text, { null_value = Json.null })
       assert(assert(Json.encode_any(whole)), "what decodes encodes: " .. string.format("%q", text))
@@ -1027,6 +1043,8 @@ end
 local function test_quote_spells_a_key_for_a_message()
   assert(Json.quote('a"b\\c\n') == '"a\\"b\\\\c\\u000a"')
   assert(Json.quote("\xff") == '"\xff"', "bytes that are not UTF-8 pass through")
+  assert(Json.quote("\u{9b}\u{61c}\u{200e}\u{2028}\u{202e}\u{2069}") == '"\\u009b\\u061c\\u200e\\u2028\\u202e\\u2069"')
+  assert(Json.quote("\u{a0}\u{600}\u{200d}\u{2030}\u{2065}\u{206a}") == '"\u{a0}\u{600}\u{200d}\u{2030}\u{2065}\u{206a}"')
 end
 
 --- `layout` is the one classification of a table: what `encode` and the

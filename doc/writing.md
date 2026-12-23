@@ -79,7 +79,8 @@ doctest machinery of its own.
   print on stdout is held to that output; stderr is not shown. a line
   exits 0, or the status a trailing `# exits <n>` names, and any other
   status fails the example. a `sh` block with no `output` block does
-  not run. a doc with a `sh` block declares the `cosmic` profile in its
+  not run. a `cosmic test` in one runs its tests unsandboxed, inside the
+  example's own sandbox. a doc with a `sh` block declares the `cosmic` profile in its
   policy line (below), which lets its examples start `cosmic`.
 - a block tagged `text` is prose in a box. nothing runs.
 - a line `<!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->`, alone and outside any

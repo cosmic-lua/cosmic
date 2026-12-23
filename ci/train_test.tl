@@ -1000,6 +1000,56 @@ local function test_the_change_at_fault_is_told_once()
   assert(assert(w.api[1]):find("failed with an older push", 1, true) ~= nil and w.api[1]!:find("off aa1", 1, true) == nil, w.api[1])
 end
 
+--- One that holds a pull request which was closed or made a draft is dropped at once, whether it runs, runs again or
+--- failed, and the others board the next train. One that the list misses is asked for, and suspects and a search run to the end.
+local function test_a_train_that_lost_a_pull_request_is_dropped_at_once()
+  local list = "pulls?state=open&base=main&sort=created&direction=asc&per_page=100"
+  -- A search is waited for and read; where it names nobody, no job runs again for one that cannot land.
+  for state, says in pairs({ found = "failed: put off, since the tests fail from it on: #2", pending = "failed: its changes are tested in the run 6",
+      nobody = "is built again: #1 was closed", again = "is built again: #1 was closed", twice = "is built again: #1 was closed",
+      checked = "is built again: #1 was closed", unbuilt = "is built again: #1 was closed" }) do
+    local w = search(if state == "found" then { ["2 #2"] = true, ["3 #3"] = true } else {} end, if state == "found" or state == "twice" or state == "checked" then 2 else 1 end)
+    if state == "checked" then
+      failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+    end
+    if state == "unbuilt" then
+      w.git["log -1 --format=%B " .. ASKS] = (ASKED:gsub("mainsha", "ab"):gsub("Test: [^\n]*", "Test: none, only the build"))
+      failed_job(w, 3, 8, "linux-x86_64", { "cosmic: cosmic/a.tl: the compiler refused it" }, "boot: the tree does not build")
+    end
+    if state == "nobody" then train(w, { 1, 2, 3 }, "completed", "cancelled", 1) end
+    if state == "again" then train(w, { 1, 2, 3 }, "in_progress", "", 2) end
+    if state == "pending" then
+      w.get[SEARCH_RUN] = '{"workflow_runs":[{"id":6,"status":"in_progress","conclusion":null,"run_attempt":1}]}'
+    end
+    w.get["pulls/1"] = pull(1):gsub('"draft":false', '"draft":true')
+    w.get[list] = "[" .. w.get["pulls/1"]! .. "," .. pull(2) .. "," .. pull(3) .. "]"
+    local said = step(w)
+    assert(said:find("train/run-5-1 " .. says, 1, true) == 1 and at(w.api, "POST actions/runs/3/rerun-failed-jobs") == nil, state .. ": " .. said)
+  end
+  for name, attempt in pairs({ draft = 1, closed = 2, failed = 2, missed = 1, suspect = 1 }) do
+    local w = world()
+    open(w, { 1, 2 })
+    train(w, { 1, 2 }, if name == "failed" then "completed" else "in_progress" end, if name == "failed" then "failure" else "" end, attempt)
+    if name == "suspect" then stands(w, 2, "suspect", "2 run-4-1") end
+    w.status["POST actions/runs/3/cancel"] = 202
+    if name == "draft" or name == "failed" or name == "suspect" then
+      w.get["pulls/1"] = pull(1):gsub('"draft":false', '"draft":true')
+      w.get[list] = "[" .. w.get["pulls/1"]! .. "," .. pull(2) .. "]"
+    else
+      if name == "closed" then w.get["pulls/1"] = pull(1):gsub('"open"', '"closed"') end
+      w.get[list] = "[" .. pull(2) .. "]"
+    end
+    local said = step(w)
+    if name ~= "missed" and name ~= "suspect" then
+      assert(said:find("train/run-5-1 is built again: #1 was closed or made a draft\n", 1, true) == 1 and
+          said:find("\ntrain/run-77-1 holds 1: #2", 1, true) ~= nil, name .. ": " .. said)
+      assert((at(w.api, "POST actions/runs/3/cancel") == nil) == (name == "failed") and table.concat(w.api, "|"):find("since #1 was closed or made a draft.", 1, true) ~= nil)
+    else
+      assert(said:find("train/run-5-1 is in its run 3: in_progress", 1, true) == 1 and at(w.api, "POST actions/runs/3/cancel") == nil, name .. ": " .. said)
+    end
+  end
+end
+
 --- One put off as the train's last, whose branch a stopped step left, makes no suspects of the others.
 local function test_a_train_whose_last_change_was_put_off_is_taken_up()
   local w = search({ ["3 #3"] = true }, 2)
@@ -1058,6 +1108,10 @@ local function test_what_the_second_attempt_fails_besides_is_asked_too()
     failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no", "test: FAIL  a.d_test test_e: no" })
     return w
   end
+  local function leaves(w: World)
+    w.get["pulls/1"] = pull(1):gsub('"draft":false', '"draft":true')
+    w.get["pulls?state=open&base=main&sort=created&direction=asc&per_page=100"] = "[" .. w.get["pulls/1"]! .. "," .. pull(2) .. "," .. pull(3) .. "]"
+  end
   local w = failed_more(2)
   local said = step(w)
   assert(said:find("train/run-5-1 failed: " .. again .. " tests each of its changes", 1, true) == 1, said)
@@ -1066,14 +1120,16 @@ local function test_what_the_second_attempt_fails_besides_is_asked_too()
   assert(made:sub(-#wanted) == wanted, made)
   assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/" .. again .. ": " .. TO .. "HEAD:refs/heads/" .. again) ~= nil and
       #w.api == 0 and #w.pushes == 1, table.concat(w.ran, "\n"))
-  for _, case in ipairs({ "waits", "found", "none", "main" }) do
+  for _, case in ipairs({ "waits", "found", "none", "main", "waits, left", "none, left" }) do
+    local waits = case:find("waits", 1, true) == 1
     w = failed_more(2)
+    if case:find("left", 1, true) ~= nil then leaves(w) end
     w.get["git/matching-refs/heads/" .. again] = '[{"ref":"refs/heads/' .. again .. '","object":{"sha":"a5a"}}]'
     w.get["git/matching-refs/heads/find/"] = '[{"ref":"refs/heads/find/5-1","object":{"sha":"' .. ASKS .. '"}},' ..
       '{"ref":"refs/heads/' .. again .. '","object":{"sha":"a5a"}}]'
     w.git["log -1 --format=%B a5a"] = wanted:gsub("mainsha", "ab")
     w.get["actions/workflows/find.yml/runs?event=push&branch=" .. again .. "&head_sha=a5a&per_page=1"] =
-      '{"workflow_runs":[{"id":7,"status":"' .. (if case == "waits" then "in_progress" else "completed" end) .. '","conclusion":null,"run_attempt":1}]}'
+      '{"workflow_runs":[{"id":7,"status":"' .. (if waits then "in_progress" else "completed" end) .. '","conclusion":null,"run_attempt":1}]}'
     local bad = if case == "found" or case == "main" then "failure" else "success" end
     local first = if case == "main" then "failure" else "success" end
     w.get["actions/runs/7/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":71,"name":"0 main","conclusion":"' .. first .. '"},' ..
@@ -1085,14 +1141,21 @@ local function test_what_the_second_attempt_fails_besides_is_asked_too()
     end
     said = step(w)
     local says <const>: {string:string} = { main = "train/main-77-1 runs main alone first", waits = "are tested in the run 7: in_progress",
-      found = "put off, since the tests fail from it on: #2", none = "suspects (3)" }
+      found = "put off, since the tests fail from it on: #2", none = "suspects (3)",
+      ["waits, left"] = "are tested in the run 7: in_progress", ["none, left"] = "is built again: #1 was closed or made a draft" }
     assert(said:find(assert(says[case]), 1, true) ~= nil, case .. ": " .. said)
     -- Both searches end with their train, not before.
     for name, sha in pairs({ ["find/5-1"] = ASKS, [again] = "a5a" }) do
       local ends = PUSH .. "--force-with-lease=refs/heads/" .. name .. ":" .. sha .. " " .. TO .. ":refs/heads/" .. name
-      assert((at(w.ran, ends) ~= nil) == (case == "found" or case == "none"), case .. ": " .. table.concat(w.ran, "\n"))
+      assert((at(w.ran, ends) ~= nil) == (not waits and case ~= "main"), case .. ": " .. table.concat(w.ran, "\n"))
     end
   end
+  -- One that a pull request left starts no second search.
+  w = failed_more(2)
+  leaves(w)
+  said = step(w)
+  assert(said:find("train/run-5-1 is built again: #1 was closed or made a draft", 1, true) == 1 and
+      at(w.ran, "commit --no-verify --quiet --allow-empty") == nil, said)
   w = failed_more(2)
   w.get["actions/runs/3/attempts/1"] = '{"id":3,"status":"completed","conclusion":"failure","run_attempt":1}'
   said = step(w)

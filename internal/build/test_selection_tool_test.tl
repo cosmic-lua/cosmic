@@ -578,6 +578,21 @@ local function test_a_named_file_whose_module_was_refused_is_shown_the_refusal_n
   assert(missing_text:find("no test module matches: nothing_test.tl", 1, true) ~= nil, missing_text)
 end
 
+--- What a run of every test and a run of one say of a file they could not compile repeats its source with no byte that
+--- a terminal acts on.
+local function test_a_refused_source_is_shown_escaped(tmp: string)
+  local root = tmp .. "/hostile"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/bad_test.tl", 'local n: integer = "\27]0;PWNED\7"\nlocal function test_it()\n  assert(n == 1)\nend\n'))
+  for index, words in ipairs({ { "--all" }, { "bad_test.tl" } }) do
+    local output = tmp .. "/hostile-" .. tostring(index) .. ".out"
+    local result = invoke_words(root, output, words)
+    local text = assert(Fs.read(output))
+    assert(not result.ok and text:find("\\x1B]0;PWNED\\x07", 1, true) ~= nil, text)
+    assert(text:find("[\27\7]") == nil, ("%q"):format(text))
+  end
+end
+
 --- What a refused module's file shows for a named run, however the module is named or reached.
 local function test_a_named_run_shows_the_refusals_whichever_way_the_file_is_named_or_reached(tmp: string)
   local bad = 'local n: integer = "x"\nreturn n\n'
@@ -784,7 +799,7 @@ end
 --- A mutation-testing script tells a mutant the checker refused from one a test killed by the exit status: 4 when the tree, or
 --- a module a named run needs, did not compile, whatever else failed with it, and 1 for a test that fails. One case for each
 --- place the status is decided: the summary of a whole run, with every test passing and with one failing, and of a named
---- one; a named run a refusal elsewhere leaves alone; a tree that stops at its compile; and a name that matches nothing.
+--- one; a named run a refusal elsewhere leaves alone; a tree that stops at its compile; and a file that is not there (5).
 --- Which refusals a named run fails for is internal/build/test_selection_test.tl's ([`internal.build.test_selection.refusals_of`]).
 local function test_a_tree_that_does_not_compile_exits_4_and_a_failing_test_exits_1(tmp: string)
   local record Case
@@ -802,7 +817,7 @@ local function test_a_tree_that_does_not_compile_exits_4_and_a_failing_test_exit
     { name = "named-cascade-and-failing", words = { "tally_test.tl", "fine_test.tl" }, code = 4, bad = true, failing = true },
     { name = "named-unaffected-by-a-refusal-elsewhere", words = { "fine_test.tl" }, code = 1, lone = true, failing = true },
     { name = "cycle", words = {}, code = 4, cycle = true },
-    { name = "named-absent", words = { "nothing_test.tl" }, code = 1 },
+    { name = "named-absent", words = { "nothing_test.tl" }, code = 5 },
   }
   for _, case in ipairs(cases) do
     local root = tmp .. "/" .. case.name

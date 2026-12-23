@@ -102,6 +102,10 @@ conflict with the parent's squash.
   self-rebuild`. It boots a candidate and runs CI's self-rebuild fixtures
   on it, as only the full run-local does otherwise; about 3 minutes after the
   build ([`ci/README.md`]).
+- a scripted edit (`sed`, a string replace) says nothing where its text is
+  not found, and `cosmic fix` may have laid that text out anew since you
+  read it. make the script fail unless it replaced as many places as you
+  expect, and read `git diff` before you commit.
 - a documentation-only edit needs no test run, but still
   `bin/cosmic fix` on the doc. comments follow [`doc/writing.md`].
 
@@ -265,7 +269,7 @@ not `ci`, since these jobs are not enough to move main. once it is green
 and reviewed, mark the pull request ready (`gh pr ready`): that hands it to
 the next train, so keep it a draft until then. a comment on it says which
 train it is on, and where one puts it off, and why; push a fix, and it boards
-again. make it a draft again to keep a change from landing. do not merge it by the button, and do not turn auto-merge
+again. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects or the change at fault in it is looked for, and the others board the next. do not merge it by the button, and do not turn auto-merge
 on. start a next PR that depends on this one only once it has landed.
 
 a change under .github/workflows/ is put off with a comment, since the App that

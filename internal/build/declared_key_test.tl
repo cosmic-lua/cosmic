@@ -1090,7 +1090,7 @@ local function test_a_programs_parts_are_kept_from_run_to_run(tmp: string)
   local digests = declared_key.digests(root)
   local first = assert(declared_key.program_parts(digests, path))
   local program = declared_key.program_identity(digests, { path })
-  assert(digests.read == 2, tostring(digests.read))
+  assert(digests.read == 1, "the program and its parts read it " .. tostring(digests.read) .. " times")
   local later = declared_key.digests(root, declared_key.kept(digests))
   assert(declared_key.program_identity(later, { path }) == program)
   local last = declared_key.digests(root, declared_key.kept(later))
@@ -1112,10 +1112,12 @@ local function test_a_programs_parts_are_kept_from_run_to_run(tmp: string)
 end
 
 --- Each table the program carries has a name a process tells a read of it by, a virtual one its shadow tables' rows;
---- a module's compile key, which moves with the compiler, is in no module's rows.
+--- a module's compile key, which moves with the compiler, is in no module's rows. The program's identity moves with
+--- every one of them, the compile key too.
 local function test_every_table_of_the_program_is_held_by_a_name(tmp: string)
   local root = assert(Fs.absolute(tmp))
   local path = root .. "/program"
+  local identities: mut {string} = {}
   local function parts_of(statements: string): declared_key.ProgramParts
     local _, _ = Fs.remove(path .. ".db")
     local db = assert(Sqlite.open(path .. ".db", { writable = true }))
@@ -1128,6 +1130,8 @@ local function test_every_table_of_the_program_is_held_by_a_name(tmp: string)
     local bytes = assert(artifact.host_program({ bytes = "core", target_id = 1, configuration_id = 1,
       digest = Hash.sha256("core") }, assert(Fs.read(path .. ".db"))))
     assert(Fs.write(path, bytes))
+    local identity = declared_key.program_identity(declared_key.digests(root), { path })
+    identities[#identities + 1] = identity
     return (assert(declared_key.program_parts(declared_key.digests(root), path)))
   end
   local rows = "INSERT INTO modules VALUES ('a', 'k', 'b'); INSERT INTO imports VALUES ('a', 'x');"
@@ -1146,6 +1150,10 @@ local function test_every_table_of_the_program_is_held_by_a_name(tmp: string)
   assert(declared_key.unheld(one, { "a", "table other" }) == "table other", "a table nothing holds is not told")
   for _, moved in ipairs({ keyed, required, documented, indexed }) do
     assert(moved.rest == one.rest, "a table a process tells a read of moved the rest")
+  end
+  assert(#identities == 5)
+  for i = 2, #identities do
+    assert(identities[i] ~= identities[1], "change " .. tostring(i - 1) .. " left the program's identity")
   end
 end
 
@@ -1354,7 +1362,7 @@ local function test_a_seeded_run_keys_the_program_reading_none_of_it(tmp: string
   declared_key.seed_launcher(child, seed)
   assert(declared_key.program_identity(child, { path }) == whole, "the seed gave another program identity")
   assert(child.read == 0, "a seeded run read the program")
-  assert(child.used["program-v4\0" .. path] == true, "a seeded run kept no row of the program")
+  assert(child.used["program-v5\0" .. path] == true, "a seeded run kept no row of the program")
   for _, bad in ipairs({ seed .. "0", seed:sub(1, -2), seed .. " " .. ("a"):rep(64), launcher_only .. " junk" }) do
     local other = declared_key.digests(root)
     declared_key.seed_launcher(other, bad)
