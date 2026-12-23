@@ -2211,14 +2211,14 @@ end
 
 --- A directory or file a grant writes: its path, the mount that is on, the
 --- path the grant shows it by (`shown`), and the mount that writes it there
---- where it is one's source (`by`), with the point of a mount that hides it,
---- or a part of it, from every name (`hidden_at`).
+--- where it is one's source (`by`), with the points of the mounts that hide it,
+--- or a part of it, from every name but those `by` shows (`hidden_at`).
 local record Root
   path: string
   mount: Mount?
   shown: string
   by?: Mount
-  hidden_at?: string
+  hidden_at?: {string}
 end
 
 --- Where a write at `path`, on `mount`, changes the mount's sources in
@@ -2260,11 +2260,11 @@ local function roots_of(source: string, shown: string, mount: Mount, by_point: {
   end
   if holds == nil then return {} end
   local out: mut {Root} = {}
-  local hidden_at: string? = nil
+  local hidden_at: mut {string} = {}
   for _, each in ipairs(mounts) do
     if within(each.point, top) and each ~= holds and (within(each.point, source) or within(source, each.point)) then
       if each.dev ~= holds.dev or each.root ~= joined(holds.root, tail_of(each.point, holds.point)) then
-        hidden_at = each.point
+        hidden_at[#hidden_at + 1] = each.point
       elseif each.point ~= source and within(each.point, source) then
         out[#out + 1] = { path = each.point, mount = each, shown = shown, by = mount }
       end
@@ -2486,23 +2486,35 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       if mount ~= nil and outside[mount.dev] == nil and shut_on[mount.dev] == nil then
         return nil
       end
-      local hidden_at = at_root.hidden_at
-      if hidden_at ~= nil and mount ~= nil then
+      local hiding: string? = nil
+      for _, point in ipairs(at_root.hidden_at or {}) do
         local left_out = false
         for _, held_there in ipairs(hidden) do
-          if within(hidden_at, held_there) or within(root, held_there) then left_out = true end
+          if within(point, held_there) or within(root, held_there) then left_out = true end
         end
-        if not left_out then
-          local first = outside[mount.dev]
-          return "grant \"" .. grant.path .. "\" writes " .. root .. ", which the mount at " .. hidden_at ..
-            " hides, or a part of it, so it cannot be read, and " .. (if first ~= nil
-              then first.path .. ", which a cap holds with fewer letters, has another name that may lie there"
-              else "a cap holds " .. shut_on[mount.dev]! .. ", which cannot be read either" end) ..
-            ": a cap meets a grant by name, not by file; unmount " .. hidden_at .. ", make the capped file a copy, " ..
-            "or give the grant no w"
-        end
+        if not left_out then hiding = point end
       end
-      local found = names_beneath(root, mount, if #hidden == 0 then points else skipped_names(by_point, hidden) end)
+      local first_there = if mount ~= nil then outside[mount.dev] else nil end
+      if hiding ~= nil and first_there ~= nil then
+        return "grant \"" .. grant.path .. "\" writes " .. root .. ", which the mount at " .. hiding ..
+          " hides, or a part of it, so it cannot be read, and " .. first_there.path .. ", which a cap holds with " ..
+          "fewer letters, has another name that may lie there: a cap meets a grant by name, not by file; unmount " ..
+          hiding .. ", make the capped file a copy, or give the grant no w"
+      end
+      local found: LinkedNames
+      if hiding ~= nil and mount ~= nil and by ~= nil then
+        -- Which file a name is there `by` need not tell, but it shows each, with how many names it has.
+        local seen = names_beneath(at_root.shown, by, skipped_names(by_point, capped))
+        found = { names = {}, unread = {} }
+        for _, name in ipairs(seen.names) do
+          found.names[#found.names + 1] = { ...name, on = mount.dev }
+        end
+        for _, dir in ipairs(seen.unread) do
+          found.unread[#found.unread + 1] = { ...dir, on = mount.dev }
+        end
+      else
+        found = names_beneath(root, mount, if #hidden == 0 then points else skipped_names(by_point, hidden) end)
+      end
       for _, name in ipairs(found.names) do
         local other = inside[name.key]
         -- A name in a place a cap holds is the capped name itself, shown by another mount, which is judged as one.

@@ -116,16 +116,21 @@ end)
 --- What hides a part of an overlay's upper directory `args[1]/up`, by the
 --- name in `args[3]`: the overlay itself, mounted within it (`within`) or on
 --- it (`on`); a file system beneath it (`beneath`); or a bind of a directory on
---- itself, which hides nothing (`same`). Prints what the fake says of a grant
---- of the path `args[5]` with a cap of `args[4]`, or `skip=<why>`. MS_BIND 0x1000.
+--- itself, which hides nothing (`same`); or two file systems (`two`). Prints
+--- what the fake says of a grant of the path `args[5]` with a cap of each of
+--- `args[4]`, or `skip=<why>`. MS_BIND 0x1000.
 test_child.register("hidden", function(args: {string}): integer
   local base, fake, case = args[1]!, args[2]!, args[3]!
   local at = if case == "within" then "up/at" elseif case == "on" then "up" else "shown" end
   local why = overlaid(base, "up", at)
-  if why == "" and (case == "beneath" or case == "same") then
-    local over = base .. "/up/at"
+  local over: mut {string} = {}
+  if why == "" and (case == "beneath" or case == "same" or case == "two") then
+    over[#over + 1] = base .. "/up/at"
+    if case == "two" then over[#over + 1] = base .. "/up/clear" end
+  end
+  for _, point in ipairs(over) do
     local bind = case == "same"
-    local mounted, trouble = testing.mount(if bind then over else "tmpfs" end, over,
+    local mounted, trouble = testing.mount(if bind then point else "tmpfs" end, point,
       if bind then nil else "tmpfs" end, if bind then 0x1000 else 0 end)
     if not mounted then why = tostring(trouble) end
   end
@@ -133,7 +138,13 @@ test_child.register("hidden", function(args: {string}): integer
     print("skip=" .. why)
     return 0
   end
-  print(asked(fake, { base .. "/" .. args[4]!, "--", base .. "/" .. args[5]! }))
+  local words: mut {string} = {}
+  for cap in args[4]!:gmatch("%S+") do
+    words[#words + 1] = base .. "/" .. cap
+  end
+  words[#words + 1] = "--"
+  words[#words + 1] = base .. "/" .. args[5]!
+  print(asked(fake, words))
   return 0
 end)
 
@@ -144,7 +155,8 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
   searchable.open(tmp)
   local base = assert(sys.realpath(tmp))
   local fake = assert(Fake.build(base .. "/fake", "internal.build.caps_closed_fake"))
-  for _, dir in ipairs({ "up/at/deep", "up/clear", "low", "work", "shown", "linked", "alone", "apart" }) do
+  for _, dir in ipairs({ "up/at/deep", "up/clear", "low", "work", "shown", "linked", "alone", "apart",
+      "up/kept", "up/tied", "up/plain" }) do
     assert(Fs.mkdirs(base .. "/" .. dir))
     searchable.open(base .. "/" .. dir)
   end
@@ -152,7 +164,11 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
   assert(sys.link(base .. "/linked/file", base .. "/up/at/deep/other"))
   assert(Fs.write(base .. "/alone/file", "kept"))
   assert(sys.link(base .. "/alone/file", base .. "/apart/file"))
-  -- A case, its cap, its grant, and what is said: "" that the cap is held.
+  assert(Fs.write(base .. "/up/kept/file", "kept"))
+  assert(Fs.write(base .. "/up/plain/file", "plain"))
+  assert(Fs.write(base .. "/up/tied/file", "kept"))
+  assert(sys.link(base .. "/up/tied/file", base .. "/up/clear/file"))
+  -- A case, its caps, its grant, and what is said: "" that the cap is held.
   local hides = ", which the mount at " .. base .. "/up"
   local cases: {{string}} = {
     { "within", "linked", "up/at", hides .. "/at hides" },
@@ -160,12 +176,19 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
     { "within", "linked", "up/at/at/deep", hides .. "/at hides" },
     { "within", "linked", "up/at/clear", "" },
     { "on", "linked", "up", hides .. " hides" },
+    -- What the overlay shows is read there: a name of a file not all of whose names are found is refused.
+    { "on", "up/kept", "up/plain", "" },
+    { "on", "up/kept", "up", "up/at/deep/other, a file with 2 names" },
+    { "on", "up/tied", "up", "another name of " .. base .. "/up/tied/file" },
     { "beneath", "linked", "shown", hides .. "/at hides" },
     { "beneath", "linked", "shown/at/deep", hides .. "/at hides" },
     { "beneath", "linked", "shown/clear", "" },
     { "same", "linked", "shown", "another name of " .. base .. "/linked/file" },
     { "same", "linked", "shown/at/deep", "another name of " .. base .. "/linked/file" },
     { "same", "alone", "shown", "" },
+    { "two", "linked shown/clear", "shown", hides .. "/at hides" },
+    { "two", "linked shown/at", "shown", hides .. "/clear hides" },
+    { "two", "linked shown/at shown/clear", "shown", "" },
   }
   for _, each in ipairs(cases) do
     local case, cap, grant, says = each[1]!, each[2]!, each[3]!, each[4]!
