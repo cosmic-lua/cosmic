@@ -147,7 +147,7 @@ local function plain_hits(path: string, text: string, needle: string, out: mut {
     local passed, last = raw.newlines(text, from, at - 1)
     line = line + passed
     if last > 0 then start = last + 1 end
-    local stop = (text:find("\n", at, true) or #text + 1) - 1
+    local stop = (text:find("\n", at, true) or (#text + 1)) - 1
     local held = bare(text:sub(start, stop))
     out[#out + 1] = { path = path, line = line, text = held, before = {}, after = {} }
     line, start, from = line + 1, stop + 2, stop + 2

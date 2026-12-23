@@ -62,7 +62,7 @@ local function test_exec_hands_on_sigpipe_at_its_default(tmp: string)
   -- everything it starts: a runner that ignores SIGPIPE has no case here.
   local own = assert(assert(Fs.read("/proc/self/status")):match("SigIgn:%s*(%x+)"))
   local own_mask = math.tointeger(tonumber(own, 16)) or 0
-  if own_mask & (1 << (sys.SIGPIPE - 1)) ~= 0 then
+  if (own_mask & (1 << (sys.SIGPIPE - 1))) ~= 0 then
     Test.skip("this runner ignores SIGPIPE, which everything it starts inherits")
   end
   -- The program it becomes, and the child it feeds: a fake, which
@@ -91,7 +91,7 @@ require("cosmic.sys").exit(1)
   assert(r.ok, tostring(r.stdout) .. tostring(r.stderr))
   local ignored = assert(assert(r.stdout):match("SigIgn:%s*(%x+)"), r.stdout)
   local mask = math.tointeger(tonumber(ignored, 16)) or 0
-  assert(mask & (1 << (sys.SIGPIPE - 1)) == 0, "SIGPIPE arrived ignored: " .. ignored)
+  assert((mask & (1 << (sys.SIGPIPE - 1))) == 0, "SIGPIPE arrived ignored: " .. ignored)
 end
 
 --- What the program a chunk becomes prints for its case `env-of FOO`: `exec` is

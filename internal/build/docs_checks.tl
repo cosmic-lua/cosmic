@@ -179,8 +179,8 @@ end
 --- @param files where given, the files whose modules alone are judged, by their paths from the root (a narrowed
 ---   `cosmic fix <paths>`): an exemption of another module's is not reported as stale
 function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {string: boolean}): {string}
-  local excused = exempt and exempt.undocumented or undocumented
-  local kept = exempt and exempt.surfaces or surfaces
+  local excused = (exempt and exempt.undocumented) or undocumented
+  local kept = (exempt and exempt.surfaces) or surfaces
   local out: mut {string} = {}
   local read_view, view_trouble = docs.view({ db }, { true })
   if read_view == nil then
@@ -670,7 +670,7 @@ function docs_checks.searches(db: Build, wanted?: {docs_checks.Search}): {string
         local name = if entry.symbol == "" then entry.module else entry.source_symbol end
         answers[at] = name .. " (" .. entry.file .. ":" .. tostring(entry.line) .. ")"
         for _, reach in ipairs(search.reaches) do
-          reached = reached or name == reach or reach:sub(-1) == "." and String.starts_with(name, reach)
+          reached = reached or name == reach or (reach:sub(-1) == "." and String.starts_with(name, reach))
         end
       end
       if not reached then

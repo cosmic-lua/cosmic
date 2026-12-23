@@ -247,7 +247,7 @@ local function embeddings(dims: integer, rows: integer, clusters: integer, queri
   end
   local asked: mut {string} = {}
   for i = 1, queries do
-    asked[#asked + 1] = around(assert(centers[i * 7 % clusters + 1]))
+    asked[#asked + 1] = around(assert(centers[(i * 7) % clusters + 1]))
   end
   return blobs, asked
 end
@@ -621,10 +621,10 @@ local function test_a_smaller_storage_holds_fewer_bytes()
   local f32 = held("f32")
   local f16 = held("f16")
   local int8 = held("int8")
-  assert(f32 >= rows * dims * 4 / 1024)
+  assert(f32 >= (rows * dims * 4) / 1024)
   assert(f16 < 0.6 * f32, "f16 held " .. tostring(f16) .. " KB of f32's " .. tostring(f32))
   assert(int8 < 0.35 * f32, "int8 held " .. tostring(int8) .. " KB of f32's " .. tostring(f32))
-  assert(int8 >= rows * dims / 1024)
+  assert(int8 >= (rows * dims) / 1024)
 end
 
 local function test_load_takes_the_storage()

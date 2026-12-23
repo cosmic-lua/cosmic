@@ -1468,7 +1468,7 @@ function Json.from_pointer(value: any, text: string): (Json.Steps) | (nil, Failu
   local at = value
   local start = 2
   while true do
-    local stop = text:find("/", start, true) or #text + 1
+    local stop = text:find("/", start, true) or (#text + 1)
     local segment = text:sub(start, stop - 1)
     local tilde = segment:find("~[^01]") or (if segment:sub(-1) == "~" then #segment else nil end)
     if tilde ~= nil then

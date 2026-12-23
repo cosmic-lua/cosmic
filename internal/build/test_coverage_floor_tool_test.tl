@@ -64,7 +64,7 @@ end
 local function under_figure(text: string): string
   local hit, total = text:match("test: coverage %d+%.%d%% %((%d+)/(%d+) lines")
   assert(hit ~= nil and total ~= nil, text)
-  return string.format("%.1f", (assert(math.tointeger(tonumber(hit))) * 1000 // assert(math.tointeger(tonumber(total)))) / 10)
+  return string.format("%.1f", ((assert(math.tointeger(tonumber(hit))) * 1000) // assert(math.tointeger(tonumber(total)))) / 10)
 end
 
 --- With neither flag the run reports its coverage and passes. A total floor

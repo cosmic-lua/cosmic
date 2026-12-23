@@ -909,7 +909,9 @@ end
 local function framing(reply: wire.Reply, settled: integer | false): integer?, boolean, boolean
   local close = reply.close == true
   local size = if settled == false then reply.length else settled end
-  if bodiless(reply.status) then return reply.status == 304 and size or nil, false, close end -- checked: and_ternary
+  if bodiless(reply.status) then
+    return if reply.status == 304 then size else nil end, false, close
+  end
   local body = reply.body
   if body == nil or body == "" then return size or 0, false, close end
   if body is string then return #body, false, close end
@@ -1453,7 +1455,7 @@ local class StepParser is wire.Parser
       end
       if LINE_PHASE[phase] == true then
         local lf = chunk:find("\n", pos, true)
-        local stop = lf or size + 1
+        local stop = lf or (size + 1)
         local got = stop - pos + (if lf ~= nil then 1 else 0 end)
         if self.line_size + got > self.budget then return over_budget(self) end
         self.used = self.used + got

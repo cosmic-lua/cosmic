@@ -323,7 +323,7 @@ function NodeFilter.allows_in(f: Filter, header: Packet.Header): boolean
     if length < 14 then return false end
     local flags = packet:byte(first + 13)!
     -- SYN without ACK opens a connection; anything else rides on one.
-    if flags & 0x12 ~= 0x02 then return true end
+    if (flags & 0x12) ~= 0x02 then return true end
     local _, dport = ports(header)
     return matched(f, header, dport)
   elseif protocol == Packet.UDP then
@@ -358,7 +358,7 @@ end
 --- replies to it come back in. The stack writes no extension header, so
 --- a packet that is not UDP's is told by one byte, unparsed.
 function NodeFilter.note_out(f: Filter, packet: string)
-  local at = if (string.byte(packet, 1) or 0) >> 4 == 6 then 7 else 10 end
+  local at = if ((string.byte(packet, 1) or 0) >> 4) == 6 then 7 else 10 end
   if string.byte(packet, at) ~= Packet.UDP then return end
   local header = Packet.parse(packet)
   if header == nil then return end

@@ -39,7 +39,7 @@ local function overrides_permissions(): boolean
   local effective = status:match("\nCapEff:%s*(%x+)")
   if effective == nil then return sys.getuid() == 0 end -- no /proc: root's are root's
   local bits = math.tointeger(tonumber(effective:sub(-8), 16)) or 0
-  return bits & 2 ~= 0
+  return (bits & 2) ~= 0
 end
 
 --- A file only others may run is not one this process may, unless it

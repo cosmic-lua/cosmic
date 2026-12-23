@@ -26,7 +26,7 @@ local function test_to_fd_writes_a_big_string_with_no_copies(tmp: string)
   assert(w:write(body))
   local peak = testing.heap_peak()
   assert(w:written() == #body)
-  assert(peak < 16 << 10, "the write allocated " .. tostring(peak) .. " bytes at its peak")
+  assert(peak < (16 << 10), "the write allocated " .. tostring(peak) .. " bytes at its peak")
   assert(sys.pread(fd, 1 << 30, 0) == body)
   local _, _ = sys.close(fd)
 end

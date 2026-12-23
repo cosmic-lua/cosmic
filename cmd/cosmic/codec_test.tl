@@ -226,14 +226,14 @@ end
 local function test_a_large_stream_is_coded_in_bounded_memory()
   -- 48 KiB, so its base64 is whole groups and repeats without padding.
   local block = string.rep("streamed bytes\n", 3 * 1024)
-  assert(#block % 3 == 0 and #block <= 1 << 16)
+  assert(#block % 3 == 0 and #block <= (1 << 16))
   local encoded = Codec.base64(block)
   assert(not encoded:find("=", 1, true))
   local rounds = 40 -- about 2 MiB
   local written, same, early, late = stream({ "base64" }, block, rounds, encoded, true)
   assert(written == rounds * #encoded and same, "encoded text differs")
   assert(early < 128 and late < early + 64,
-    ("encoding grew %.0f KiB, then %.0f KiB, over %d KiB"):format(early, late, rounds * #block // 1024))
+    ("encoding grew %.0f KiB, then %.0f KiB, over %d KiB"):format(early, late, (rounds * #block) // 1024))
   local plain, plain_same, plain_early, plain_late = stream({ "base64", "-d" }, encoded, rounds, block, false)
   assert(plain == rounds * #block and plain_same, "decoded bytes differ")
   assert(plain_early < 128 and plain_late < plain_early + 64,
@@ -522,7 +522,7 @@ local function test_a_long_stream_takes_bounded_memory()
     local chunk_kib = #chunk // 1024
     assert(late < early + chunk_kib,
       ("%s grew %.0f KiB, then %.0f KiB, over %d KiB of input"):format(
-        name, early, late, #chunk * rounds // 1024))
+        name, early, late, (#chunk * rounds) // 1024))
   end
 end
 
