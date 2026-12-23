@@ -168,19 +168,21 @@ local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: strin
       node = optional_node(node)
     end
     checks[#checks + 1] = ("local sh_c%d = %s "):format(k, inner)
-    reads[#reads + 1] = ("local sh_f%d, sh_v%d = sh_c%d.check(%s.build.get(sh_t, %q)) " ..
+    reads[#reads + 1] = ("local sh_f%d, sh_v%d = sh_c%d.check(sh_get(sh_t, %q)) " ..
       "if not sh_f%d then return false, %s.build.under(sh_v%d, %q) end"):format(
-        k, k, k, S, field.name, k, S, k, field.name)
+        k, k, k, field.name, k, S, k, field.name)
     names[#names + 1] = ("%q"):format(field.name)
     built[#built + 1] = ("[%q] = sh_v%d"):format(field.name, k)
     nodes[#nodes + 1] = ("[%q] = %s"):format(field.name, node)
   end
   g.holding[decl] = nil
   g.mode = outer
-  local check = ("(function(%s: %s.Mode): %s.Spec<%s> %sreturn { check = function(sh_value: any): (true, %s) | (false, %s.Miss) " ..
-    "local sh_f, sh_t = %s.build.object(sh_value, { %s }, %s) if not sh_f then return false, sh_t end %s " ..
-    "local sh_r: %s = { %s } return true, sh_r end } end)"):format(own, S, S, spelled, table.concat(checks), spelled, S, S,
-      table.concat(names, ", "), own, table.concat(reads, " "), spelled, table.concat(built, ", "))
+  local get = if #names > 0 then "local sh_get = " .. S .. ".build.get " else "" end
+  local check = ("(function(%s: %s.Mode): %s.Spec<%s> %slocal sh_n: {string} = { %s } " ..
+    "%sreturn { check = function(sh_value: any): (true, %s) | (false, %s.Miss) " ..
+    "local sh_f, sh_t = %s.build.object(sh_value, sh_n, %s) if not sh_f then return false, sh_t end %s " ..
+    "local sh_r: %s = { %s } return true, sh_r end } end)"):format(own, S, S, spelled, table.concat(checks),
+      table.concat(names, ", "), get, spelled, S, S, own, table.concat(reads, " "), spelled, table.concat(built, ", "))
   return { spec = check, node = ('{ kind = "record", optional = false, fields = { %s } }'):format(table.concat(nodes, ", ")) }, ""
 end
 
