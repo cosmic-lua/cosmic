@@ -783,8 +783,8 @@ local function test_a_malformed_hello_is_refused(tmp: string)
     local port = server.port
     local rig = start(tmp, { grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) } })
     local conn = connect_to(rig, "svc.test:" .. tostring(port))
-    -- Handshake records of length 0.
-    assert(conn:write(("\22\3\1\0\0"):rep(2)))
+    -- A record longer than TLS allows.
+    assert(conn:write("\22\3\1\64\1\1"))
     assert(read_all(conn) == "\21\3\3\0\2\2\40")
     local _, _ = conn:close()
     assert(#lines_with(rig, "refused a malformed TLS ClientHello") == 1, table.concat(rig.log, "\n"))
@@ -871,25 +871,35 @@ local function test_bytes_that_are_not_tls_pass_on_any_port(tmp: string)
   end)
 end
 
---- An alert record first, then a hello naming another host: a server may
---- skip the alert, so the relay refuses it rather than pass the
---- connection on as not TLS and never read the hello.
-local function test_a_tls_record_before_the_hello_is_refused(tmp: string)
+--- Records first, then a hello naming another host: a server may skip them,
+--- so the relay refuses the hello rather than pass it unread as part of what
+--- is not TLS, also where the records were passed on before the hello came.
+local function test_a_hello_behind_other_records_is_refused(tmp: string)
   Poll.run(function()
     local server = origin(function(conn: Net.Conn, seen: Origin)
       drain(conn, seen)
     end)
     local port = server.port
     local rig = start(tmp, { grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) } })
-    -- The last is of a major version that is not TLS's, which some servers skip too.
-    for i, before in ipairs({ "\21\3\1\0\2\1\90", "\21\3\1\0\2\1\90\21\4\1\0\2\1\90", "\21\4\1\0\2\1\90" }) do
+    local hello = Fixture.records(Fixture.hello({ name = "evil.test" }))
+    for i, before in ipairs({ "\21\3\1\0\2\1\90", "\21\4\1\0\2\1\90", "\25\0\0\0\0" }) do
       local conn = connect_to(rig, "svc.test:" .. tostring(port))
-      assert(conn:write(before .. Fixture.records(Fixture.hello({ name = "evil.test" }))))
+      assert(conn:write(before .. hello))
       assert(read_all(conn) == "\21\3\3\0\2\2\40")
-      assert(#lines_with(rig, "content type 21 before the ClientHello") == i, table.concat(rig.log, "\n"))
+      assert(#lines_with(rig, "refused a hidden TLS ClientHello") == i, table.concat(rig.log, "\n"))
       assert(server.received == "", server.received)
       local _, _ = conn:close()
     end
+    local late = connect_to(rig, "svc.test:" .. tostring(port))
+    assert(late:write("\25\0\0\0\2x"))
+    await("the server to receive the first bytes", function(): boolean
+      return #server.received == 6
+    end)
+    assert(late:write("y" .. hello))
+    assert(read_all(late) == "\21\3\3\0\2\2\40")
+    assert(#lines_with(rig, "refused a hidden TLS ClientHello") == 4, table.concat(rig.log, "\n"))
+    assert(server.received == "\25\0\0\0\2x", server.received)
+    local _, _ = late:close()
     finish(rig, server)
   end)
 end
@@ -918,7 +928,7 @@ end
 --- that then ends its side has them passed on before the half-close.
 local function test_bytes_held_for_the_hello_check_are_passed_on_at_a_half_close(tmp: string)
   Poll.run(function()
-    for _, held in ipairs({ "\22\3\1", "\20", "\21\3\1\0\2\1\90" }) do
+    for _, held in ipairs({ "\22\3\1", "\22\3\1\0\5", "\x80\x2e" }) do
       local server = origin(answers_after_eof)
       local target = "127.0.0.1:" .. tostring(server.port)
       local rig = start(tmp, { grants = { target } })
