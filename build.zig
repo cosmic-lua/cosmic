@@ -1489,8 +1489,8 @@ fn core(
     // One section per function and per object, so the linker's garbage
     // collection (on by default in a release link) drops each unreachable
     // function rather than keeping a whole file's code for the one
-    // function something calls: the parts of bzip2,
-    // AWS-LC and SQLite this core never reaches. Mach-O links get the
+    // function something calls: the parts of bzip2, AWS-LC and SQLite this
+    // core never reaches. Mach-O links get the
     // same effect from subsections-via-symbols already.
     exe.link_function_sections = true;
     exe.link_data_sections = true;

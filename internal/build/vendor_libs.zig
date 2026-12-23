@@ -829,7 +829,8 @@ pub fn vendorLibraries(
     });
 
     // AWS-LC: libssl, then the libcrypto it calls, so a link that reads
-    // the archives in order finds libssl's references in the next one. The files and flags are AWS-LC's own CMake build's
+    // the archives in order finds libssl's references in the next one. The
+    // files and flags are AWS-LC's own CMake build's
     // (internal/build/aws_lc.zig). CPU jitter entropy is off on every target (its
     // macOS source needs CoreServices.h, which zig's headers lack): the
     // DRBG's seed is the kernel's, getrandom() on Linux and getentropy()
@@ -993,8 +994,8 @@ pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (internal/build/vendor_libs.tl).
 pub const vendor_library_names = [_][]const u8{
-    "sqlite",     "sqlite-ext", "yyjson", "simdutf", "expat", "lua",  "miniz",      "sha1dc",
-    "nanopb",     "bzip2",      "xz",     "zstd",    "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm",
+    "sqlite",   "sqlite-ext", "yyjson", "simdutf", "expat", "lua",        "miniz",         "sha1dc",
+    "nanopb",   "bzip2",      "xz",     "zstd",    "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm",
     "mimalloc",
 };
 
