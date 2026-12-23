@@ -202,10 +202,10 @@ end
 --- why the process must not be replaced.
 local entering: (function(): {string:string}?, string)? = nil
 
---- A rebuild that failed in a process that goes on ([`reboot.recheck`]): what the checkout's tool was made of, as
---- [`identity.record_fingerprint`] has it, and when, on the monotonic clock.
+--- A rebuild that failed in a process that goes on ([`reboot.recheck`]): the checkout it read ([`staged_state`]), and
+--- when, on the monotonic clock.
 local record Attempt
-  boot: string
+  state: string
   at_ns: integer
 end
 
@@ -252,6 +252,15 @@ local function state_of(handle: work.Handle, seen?: reboot.Seen): reboot.State?,
     return "teal", ""
   end
   return "core", ""
+end
+
+--- A digest of every file staged in `handle`: a rebuild may be refused for one the tool does not carry, a program under
+--- `ci/` say, which its fingerprint leaves out.
+local function staged_state(handle: work.Handle): string?, string
+  local rows, trouble = handle.db:rows("SELECT lower(hex(sha256(group_concat(path || ' ' || sha256, char(10) " ..
+      "ORDER BY path)))) FROM (SELECT path, sha256 FROM files UNION SELECT path, sha256 FROM tool)")
+  if rows == nil then return nil, tostring(trouble) end
+  return assert(rows[1], "a hash query answers one row"):text(1), ""
 end
 
 --- Closes `handle`, which the caller is giving up, and returns `trouble`.
@@ -796,11 +805,7 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   entering, rechecking, attempted = before_enter, true, nil
   local code = reboot.stale_exit(argv, true, root, seen)
   entering, rechecking = nil, false
-  if code == nil then
-    failed_attempt = nil
-  elseif attempted ~= nil then
-    failed_attempt = attempted
-  end
+  if attempted ~= nil then failed_attempt = attempted end
   -- A root that can have no build directory (one the build home is in) stages nothing, so it needs no mark.
   if code ~= nil and directory ~= nil then unchecked_trees[directory] = true end
   -- A run that failed exits, which lets go of the rebuild lock it took; this process goes on.
@@ -944,17 +949,17 @@ local function serialize(handle: work.Handle, root: string,
   if taken == "held" then
     if not replaced(root, out) then
       if rechecking then
-        local fingerprint, fingerprint_trouble = identity.record_fingerprint(handle.db, handle.root)
-        if fingerprint == nil then
-          log:complain(closing(handle, fingerprint_trouble))
+        local state, state_trouble = staged_state(handle)
+        if state == nil then
+          log:complain(closing(handle, state_trouble))
           return 5
         end
         local last, now = failed_attempt, Clock.monotonic_ns()
-        if last ~= nil and last.boot == fingerprint.boot and now - last.at_ns < RETRY_NS then
+        if last ~= nil and last.state == state and now - last.at_ns < RETRY_NS then
           local _, _ = work.close(handle)
           return 3
         end
-        attempted = { boot = fingerprint.boot, at_ns = now }
+        attempted = { state = state, at_ns = now }
       end
       return nil
     end

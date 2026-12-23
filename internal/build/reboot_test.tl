@@ -112,6 +112,10 @@ local function test_a_recheck_boots_an_unchanged_checkout_once(tmp: string)
   assert(not boots(), "a checkout that had not changed was booted again")
   assert(Fs.write(checkout .. "/internal/build/importer.tl", "return { 1 }\n"))
   assert(boots(), "a checkout that changed was not booted")
+  -- A file the tool does not carry can be what a rebuild was refused for.
+  assert(Fs.mkdirs(checkout .. "/ci"))
+  assert(Fs.write(checkout .. "/ci/driver.tl", "return {}\n"))
+  assert(boots(), "a checkout whose ci/ changed was not booted")
 end
 
 --- A binding header the boot would refuse is refused before bin/zig
