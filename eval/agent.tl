@@ -352,7 +352,7 @@ return function(argv: {string}): integer
         local first = 1
         if cursor is string then
           local at = math.tointeger(tonumber(cursor))
-          if at == nil or at < 1 then return Mcp.result({ "list_items: no such cursor: " .. cursor }, true) end
+          if at == nil or at < 1 then return Mcp.result({ "list_items: no such cursor: " .. cursor }, { failed = true }) end
           first = at
         end
         local page: mut {Json.Value} = {}
@@ -372,7 +372,7 @@ return function(argv: {string}): integer
           { "id", "name", "category", "price_cents", "stock" }) },
       call = function(args: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
         local item = by_id[tostring(args["id"])]
-        if item == nil then return Mcp.result({ "no item " .. tostring(args["id"]) }, true) end
+        if item == nil then return Mcp.result({ "no item " .. tostring(args["id"]) }, { failed = true }) end
         return Mcp.structured(item)
       end,
     } },

@@ -397,6 +397,13 @@ exists.
   every other token and makes every error. over 1.8 MB of the tree's
   source, lexing took 159 ms in Teal and takes 64 ms. the lexer's fuzz
   test checks that the tokens of both tile any source.
+- the Huffman code of HTTP/2 header text is the core's own, written in
+  Wuffs ([`core/hpack.wuffs`]), for the reason above and because the
+  first half holds too: a peer writes those bytes before it signs in.
+  a connection's first 8 header fields took 69 us to read in Teal and
+  take 11 us. Teal keeps the header tables and every limit. the Wuffs
+  compiler proves each index and each sum in bounds. [`doc/c.md`] says
+  how such a file is kept.
 
 the benchmark harness, not taste, moves a module across the line in
 either direction.
@@ -1190,8 +1197,7 @@ goes:
   narrows none of it.
 
 the processor is keyed, for good, by the features a core chooses code
-by, alone (`dispatched` in [`internal/build/declared_key.tl`], which
-[`ci/host_id.tl`] mirrors). they are AWS-LC's AES, SHA and
+by, alone (`dispatched` in [`internal/build/declared_key.tl`]). they are AWS-LC's AES, SHA and
 carry-less multiply instructions, Wuffs' vector checksums, and the VNNI instructions of the core's own int8
 vector search. no Linux core links a libm that dispatches. every one,
 the checked core too, is static musl. the rest of /proc/cpuinfo's
@@ -2088,7 +2094,6 @@ with the status `proposed`.
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`internal/build/zig_fetch.tl`]: ../internal/build/zig_fetch.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/host_id.tl`]: ../ci/host_id.tl
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
 [`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
@@ -2161,6 +2166,7 @@ with the status `proposed`.
 [`Test.policy`]: ../cosmic/test.tl
 
 [`Child.start`]: ../cosmic/child/init.tl
+[`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`cosmic.cbor`]: ../cosmic/cbor.tl
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
@@ -2202,6 +2208,7 @@ with the status `proposed`.
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
 [`Csv.decode`]: ../cosmic/csv.tl
 [`CsvFile.read`]: ../cosmic/csv/file.tl
+[`doc/c.md`]: c.md
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl

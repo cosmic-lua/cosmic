@@ -2445,7 +2445,6 @@ local function test_the_compiler_modules_are_closed_under_require()
     ["internal.build.parse_derive"] = "the parse, keyed by the analyzer's identity, of which it is a root (`CodeWalk.analyzer_roots`), " ..
       "and held in every compile's key by the code that reads (`code_identity.coded`), not by the compiler's identity",
     ["internal.build.reads.analyzer"] = "a declaration of what text this module reads, which a test's store follows; no code",
-    ["internal.build.reads.receivers"] = "a declaration of what text this module reads, which a test's store follows; no code",
   }
   assert(covered["internal.build.importer"] ~= true, "cache coordination and diagnostics entered compiler identity")
   local used: mut {string:boolean} = {}
@@ -2534,7 +2533,6 @@ local function test_the_writer_modules_are_closed_under_require()
     ["internal.build.code_identity"] = "names the code that reads, which only the compile's key holds",
     ["internal.build.error_catalog"] = "writes the catalog of the checker's codes, held by the compile's key through the code that reads",
     ["internal.build.reads.analyzer"] = "a declaration of what text a module reads, which a test's store follows; no code",
-    ["internal.build.reads.receivers"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.links"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.pipeline"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.todo_scan"] = "fills the TODO tables, which no projection carries",
