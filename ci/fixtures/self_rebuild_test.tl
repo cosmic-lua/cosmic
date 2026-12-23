@@ -815,12 +815,15 @@ local function test_a_rebooted_run_refuses_without_waiting(tmp: string)
       assert(not Fixture.read(outcome.err):find("waiting for it", 1, true),
         "rebooted " .. entered .. ": waited for the rebuild lock")
     end
-    -- A stale tool's refusal of a line is not said: the tree may take what it refuses.
-    local refused = Fixture.call_with_environment("rebooted-refused", { program, "docs", "--zzqq" }, tree, diagnostics,
-      Fixture.environment({ COSMIC_PORTABLE_CACHE = cache, COSMIC_REBOOTED = "1" }))
-    assert(refused.result.code == 3, "refused: exit status was " .. tostring(refused.result.code) .. ", want 3")
-    assert(not Fixture.read(refused.err):find("no such option", 1, true),
-      "refused: a stale tool said its refusal: " .. Fixture.read(refused.err))
+    -- A stale tool's refusal of a line is not said: the tree may take what it refuses. `pack` is a `fresh` verb, held to
+    -- the tree before its line is read; `docs` is asked about once its line is refused.
+    for _, verb in ipairs({ "docs", "pack" }) do
+      local refused = Fixture.call_with_environment("rebooted-refused-" .. verb, { program, verb, "--zzqq" }, tree,
+        diagnostics, Fixture.environment({ COSMIC_PORTABLE_CACHE = cache, COSMIC_REBOOTED = "1" }))
+      assert(refused.result.code == 3, verb .. ": exit status was " .. tostring(refused.result.code) .. ", want 3")
+      assert(not Fixture.read(refused.err):find("no such option", 1, true),
+        verb .. ": a stale tool said its refusal: " .. Fixture.read(refused.err))
+    end
     return true
   end)
   local _, _ = lock:close()

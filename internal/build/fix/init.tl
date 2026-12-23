@@ -650,8 +650,8 @@ end
 
 --- The modules whose code checks each file alone, with every module each requires short of `file_check_runners`: the
 --- reading of Teal ([`internal.build.syntax_node`], [`internal.build.syntax_links`], [`internal.build.syntax_analyzer`]), the notes on the standard library
---- ([`internal.build.fix.near`]), the layout of YAML ([`internal.build.flow`]), of C and its rules ([`internal.build.c`]), and what reads the command
---- line, says the summary and tells cosmic's own tree ([`internal.build.tree`]), whose files a run over the whole of it covers. A
+--- ([`internal.build.fix.near`]), the layout of YAML ([`internal.build.flow`]), of C and its rules ([`internal.build.c`]), and what
+--- says the summary and tells cosmic's own tree ([`internal.build.tree`]), whose files a run over the whole of it covers. A
 --- change to one can change what a run says of a file that did not change, so a run of `--changed` naming one covers the
 --- whole tree ([`fix.narrowed`]). What checks the tree as a whole -- the build, the tree checks, the links -- is not among
 --- them: such a run makes those checks over the whole tree anyway.

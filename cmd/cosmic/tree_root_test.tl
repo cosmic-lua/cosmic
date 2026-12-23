@@ -140,6 +140,7 @@ local function test_paths_are_read_from_where_the_verb_started(tmp: string)
   local docs = moved_by({ "docs", "x_test.tl" }, {}, nil)
   local checked = moved_by({ "check", "x_test.tl" }, {}, nil)
   local made = moved_by({ "fix", "new/x.tl", "../x.tl", "/elsewhere/y" }, {}, nil, nil)
+  local dashed = moved_by({ "check", "../../--help", "--", "../../-x" }, {}, nil)
   local json = moved_by({ "json", "x" }, {}, nil)
   assert(sys.chdir(here))
   assert(made ~= nil)
@@ -153,6 +154,8 @@ local function test_paths_are_read_from_where_the_verb_started(tmp: string)
     table.concat(test.argv, " "))
   assert(uses ~= nil and table.concat(uses.argv, " ") == "uses Fs.read a/b/x_test.tl")
   assert(docs ~= nil and docs.root == root and table.concat(docs.argv, " ") == "docs x_test.tl")
+  -- A file whose name reads as an option at the root stays a file.
+  assert(dashed ~= nil and table.concat(dashed.argv, " ") == "check ./--help -- -x")
   assert(json == nil)
 end
 

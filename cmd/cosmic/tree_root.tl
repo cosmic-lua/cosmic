@@ -115,6 +115,8 @@ function tree_root.move(argv: {string},
       end
       if takes then
         local rewritten = from_root(name, from, root)
+        -- `../--help` names a file, which the root would read as an option.
+        if not literal and rewritten:sub(1, 1) == "-" then rewritten = "./" .. rewritten end
         rewrites[slot] = rewritten .. word:sub(#name + 1)
       end
     end
