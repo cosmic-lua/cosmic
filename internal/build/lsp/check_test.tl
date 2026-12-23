@@ -137,6 +137,37 @@ local function test_cosmics_own_library_never_requires_the_tool()
   assert(counts(test) == "0", messages_of(nth(test, 1)))
 end
 
+--- Cosmic's own tree is checked as its build checks it: an error that a marker of its line holds is none, in the document and
+--- in a module it requires, and its library requires its own internals. A project's marker holds nothing.
+local function test_cosmics_own_tree_is_held_by_its_markers()
+  local root = assert(Fs.mkdtemp("cosmic-lsp-"))
+  assert(Fs.mkdirs(root .. "/core"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/internal/build/importer.tl", EMPTY))
+  assert(Fs.mkdirs(root .. "/cosmic"))
+  local threaded = "local record Held\n  co: thread? -- declared: thread_type\nend\nlocal h: Held = { co = nil }\nreturn h\n"
+  assert(Fs.write(root .. "/cosmic/held.tl", threaded))
+  assert(Fs.write(root .. "/cosmic/bare.tl", (threaded:gsub(" %-%- declared: thread_type", ""))))
+  local built = assert(tree.built_from(root))
+  --- What `text` is told as the file `name` of the tree.
+  local function told(name: string, text: string): string
+    return messages_of(nth(served(root, { initialize(root), open(root, name, text) }, nil, built), 1))
+  end
+  assert(told("cosmic/held.tl", threaded) == "", told("cosmic/held.tl", threaded))
+  local wrong = 'local n: integer = "a"'
+  assert(told("internal/build/one.tl", wrong .. " -- checked: not_assignable\nprint(n)\n") == "")
+  assert(told("internal/build/one.tl", wrong .. "\nprint(n)\n"):find("not_assignable", 1, true) ~= nil)
+  local outside = project()
+  local marked = only(nth(served(outside, { initialize(outside),
+    open(outside, "one.tl", wrong .. " -- checked: not_assignable\nprint(n)\n") }), 1))
+  assert(marked.code == "not_assignable", marked.message)
+  assert(told("internal/build/one.tl", 'local h = require("cosmic.held")\nprint(h)\n') == "")
+  local bare = told("internal/build/one.tl", 'local h = require("cosmic.bare")\nprint(h)\n')
+  assert(bare:find("cosmic.bare is refused (cosmic/bare.tl:2:", 1, true) == 1, bare)
+  local inside = told("cosmic/two.tl", 'local errors = require("internal.cosmic.errors")\nprint(errors)\n')
+  assert(inside:find("a project may require", 1, true) == nil, inside)
+end
+
 local function test_a_cycle_of_imports_is_refused_in_each_document_of_it()
   local root = project()
   assert(Fs.write(root .. "/a.tl", importing("b")))
@@ -539,7 +570,7 @@ end
 --- The two files of the language's globals are accepted when they are opened in cosmic's own tree, and a project's file at the
 --- same path is refused for the kind.
 local function test_the_language_files_are_accepted_in_the_own_tree_and_refused_in_a_project()
-  local text = "--- @kind language\ndo\nend\n"
+  local text = "--- @kind language\nglobal thing: integer\n"
   local root = assert(Fs.mkdtemp("cosmic-lsp-"))
   assert(Fs.mkdirs(root .. "/core"))
   assert(Fs.mkdirs(root .. "/internal/build"))

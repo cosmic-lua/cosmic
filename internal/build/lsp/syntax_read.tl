@@ -89,18 +89,24 @@ end
 --- What the modules `sites` (the `require`s of a document) name that the stage lists are refused for when the program lowers
 --- them, the errors of reading their declarations (a type they name that is none): each at the `require` that reaches it, since
 --- the module is not checked and its own errors show only where it is open. The fork checked the document against the
---- module's type and flagged the use. `listed` says which modules the stage lists: the binary's own are not looked at.
-local function broken(pipeline: Pipeline.Built, sites: {Site}, listed: function(name: string): boolean): {Refusal}
+--- module's type and flagged the use. `listed` says which modules the stage lists: the binary's own are not looked at. An
+--- error that a marker of the module's own text (`written`) holds refuses nothing in cosmic's own tree.
+local function broken(pipeline: Pipeline.Built, sites: {Site}, listed: function(name: string): boolean,
+                      written: function(name: string): string?): {Refusal}
   local out: mut {Refusal} = {}
   for _, site in ipairs(sites) do
     if listed(site.name) then
       pipeline.build:lower({ site.name })
       local outcome = pipeline.build:result(site.name, false)
-      if outcome ~= nil then
-        for _, problem in ipairs(outcome.errors) do
-          out[#out + 1] = { line = site.line, column = site.column, message = site.name .. " is refused (" ..
-              outcome.source.filename .. ":" .. tostring(problem.y) .. ":" .. tostring(problem.x) .. "): " ..
-              problem.msg .. " (" .. problem.code .. "): " .. problem.fix }
+      if outcome ~= nil and #outcome.errors > 0 then
+        local own = pipeline.project ~= true
+        local left = Driver.unheld(outcome, own, if own then written(site.name) else nil end)
+        for _, problems in ipairs({ outcome.syntax, left.scope_errors, left.declared, left.bodies }) do
+          for _, problem in ipairs(problems) do
+            out[#out + 1] = { line = site.line, column = site.column, message = site.name .. " is refused (" ..
+                outcome.source.filename .. ":" .. tostring(problem.y) .. ":" .. tostring(problem.x) .. "): " ..
+                problem.msg .. " (" .. problem.code .. "): " .. problem.fix }
+          end
         end
       end
     end
@@ -140,9 +146,12 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
   for _, site in ipairs(Node.require_sites(chunk)) do
     requires[#requires + 1] = { name = site.name, line = site.y, column = site.x }
   end
-  for _, place in ipairs(Globals.found(chunk)) do
-    table.insert(refusals, plan.refusal_of(plans.global_refusal(name .. ":" ..
-        tostring(place.line) .. ":" .. tostring(place.column))))
+  -- The declarations of the language declare its globals ([`plans.global_refusals`]).
+  if not (own_tree and kind == "language") then
+    for _, place in ipairs(Globals.found(chunk)) do
+      table.insert(refusals, plan.refusal_of(plans.global_refusal(name .. ":" ..
+          tostring(place.line) .. ":" .. tostring(place.column))))
+    end
   end
   local scoped = Node.scope(chunk, name)
   local analysis, trouble = SyntaxAnalyzer.analysis_of(chunk, scoped, text, name)
@@ -249,12 +258,13 @@ local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Buil
 end
 
 --- [`generated_of`] and what the modules `sites` (the document's `require`s) are refused for ([`broken`]), where `listed` says
---- which the stage lists.
+--- which the stage lists and `written` gives the text of one.
 function syntax_read.generated(compiled: build_module.Plan, pipeline: Pipeline.Built,
                                hints: function(): {Sqlite.Handle}, {boolean}, sites: {Site},
-                               listed: function(name: string): boolean): plan.Compiled
+                               listed: function(name: string): boolean,
+                               written: function(name: string): string?): plan.Compiled
   local made = generated_of(compiled, pipeline, hints)
-  for _, refusal in ipairs(broken(pipeline, sites, listed)) do
+  for _, refusal in ipairs(broken(pipeline, sites, listed, written)) do
     made.refusals[#made.refusals + 1] = refusal -- checked: view_written
   end
   return made
