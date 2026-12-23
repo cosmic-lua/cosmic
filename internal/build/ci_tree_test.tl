@@ -87,6 +87,10 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   -- A check memo names the core by its bytes on CI, in the tool's `cosmic check`; a suite's worker, where it is unset,
   -- names it as a local run does. Its test hands the variables in as a table; cosmic/env.tl only names it.
   ["internal/build/check_memo.tl"] = { GITHUB_ACTIONS = true },
+  -- What main's checks passed is asked only off CI, in the tool's `cosmic check`; its test hands the variables in as a
+  -- table.
+  ["internal/build/landed.tl"] = { GITHUB_ACTIONS = true },
+  ["internal/build/landed_test.tl"] = { GITHUB_ACTIONS = true },
   -- Tests of the program stand on the modules they read only off CI, in the tool's `test`; the end-to-end test unsets
   -- it for the runs it starts.
   ["internal/build/test_key.tl"] = { GITHUB_ACTIONS = true },

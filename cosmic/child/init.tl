@@ -3760,8 +3760,9 @@ local function seal_relay(): RelayProgram?, string
   local searchable, search_trouble = sys.chmod(dir, 0x1ed)
   if not searchable then return fail(dir .. ": " .. search_trouble) end
   local path = dir .. "/relay.db"
+  -- Without the CA roots, which its closure calls for: a relay passes bytes on and checks no peer.
   local sealed, digest, seal_trouble = pcall(function(): string?, string
-    local sealed_digest, why = Store.seal(names, path, { main = RELAY_MAIN })
+    local sealed_digest, why = Store.seal(names, path, { main = RELAY_MAIN, data = false })
     if sealed_digest == nil then return nil, tostring(why) end
     return sealed_digest, ""
   end)

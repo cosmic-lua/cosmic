@@ -968,7 +968,15 @@ gates the merge.
 
 `cosmic test --check-types` (`COSMIC_TEST_CHECK_TYPES=1`) shows where the
 checker's conclusion from a test is false at run time. It compiles the
-tree with a check at the reads of a place a test narrowed (below).
+tree with a check at the reads of a place a test narrowed (below). A run
+that names its tests compiles so only the modules those tests may load
+([`internal.build.checked_reach`]), those they require for a type alone among
+them. The rest are the plain build's: taken from the last one, or compiled
+without checks where none stands. A module that an earlier run compiled with
+its checks keeps them. So after a build, a first checked run of one test file
+takes seconds, not a minute. A test
+module that declares `store` can read every module: a run that chooses one
+compiles the whole tree with checks.
 
 Its verdicts are its own. A checked run stands on the pass an earlier
 checked run earned under the same key, and never on an unchecked run's.
@@ -1685,6 +1693,7 @@ Other rules:
 [`Fuzz.targets`]: ../cosmic/fuzz.tl
 [`importer.checked_tool`]: ../internal/build/importer.tl
 [`internal.build.c`]: ../internal/build/c/init.tl
+[`internal.build.checked_reach`]: ../internal/build/checked_reach.tl
 [`internal.build.checker_declarations`]: ../internal/build/checker_declarations.tl
 [`internal.build.closure_store`]: ../internal/build/closure_store.tl
 [`internal.build.code_walk`]: ../internal/build/code_walk.tl

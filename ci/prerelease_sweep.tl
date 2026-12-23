@@ -44,6 +44,8 @@ local record PrereleaseSweep
   record FailedJob
     name: string
     said: {string}
+    --- Whether it said that the compiler refuses a file of the tree ([`Failures.UNBUILT`]).
+    unbuilt: boolean
   end
   --- What the failed jobs of a run said failed, as a set; `bare` where a
   --- job failed and said nothing.
@@ -150,6 +152,7 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
   for _, job in ipairs(assert(JOBS:decode_into(text)).jobs) do
     local ended = job.conclusion or "none"
     local lines: mut {string} = {}
+    local refused = false
     if ended == "failure" then
       local said = assert(GithubApi.get(client, "repos/" .. repository .. "/check-runs/" ..
           tostring(job.id) .. "/annotations?per_page=100"))
@@ -159,10 +162,11 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
         local said_why = note.message ~= nil and note.message:find("^Process completed with exit code") == nil
         if note.annotation_level == "failure" and note.message ~= nil and said_why then
           messages[note.message] = true
-          unbuilt = unbuilt or String.ends_with(note.title or "", Failures.UNBUILT)
+          refused = refused or String.ends_with(note.title or "", Failures.UNBUILT)
           lines[#lines + 1] = note.message
         end
       end
+      unbuilt = unbuilt or refused
       bare = bare or #lines == 0
     elseif ended ~= "success" and ended ~= "skipped" and ended ~= "neutral" then
       -- timed_out, cancelled, startup_failure: the runner's doing, so a re-run may help.
@@ -171,7 +175,7 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
     if ended == "success" then
       passed[job.name or ""] = true
     elseif ended ~= "skipped" and ended ~= "neutral" then
-      jobs[#jobs + 1] = { name = job.name or "", said = lines }
+      jobs[#jobs + 1] = { name = job.name or "", said = lines, unbuilt = refused }
     end
   end
   return { messages = messages, bare = bare, unbuilt = unbuilt, jobs = jobs, passed = passed }

@@ -445,8 +445,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   tree. A test that fails stops no other (no `--bail`): the changes of a
   train are several, and one run of a suite names each to leave out.
   But where the compiler refuses a file of the tree, each job that builds ends
-  at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the train is taken
-  apart after that one run. Any other failure has its failed
+  at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the change at
+  fault is looked for after that one run, as below, but each commit is only built. Any other failure has its failed
   jobs run again once, as it may be a flake. A flake seldom hits two machines,
   so where every test that failed did so in two jobs, the first failure counts.
   A train of several does not wait for its other jobs then: the next run of train.yml, which any
