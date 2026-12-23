@@ -282,8 +282,8 @@ local record Options
   ---
   --- On Linux these, and 0 to 2, give more than their open flags say. A
   --- file handed open for writing can be emptied and overwritten, one
-  --- opened with O_APPEND too (`nest` is handed no file open for writing
-  --- alone). A program that runs as the user who made a
+  --- opened with O_APPEND too (`nest` is handed such a file only where it is
+  --- open for reading too). A program that runs as the user who made a
   --- pipe can open the pipe's other end through /proc/self/fd/N. Give a
   --- program a pipe that no other process shares, and copy a log it may only
   --- add to from that pipe.
