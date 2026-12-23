@@ -1051,7 +1051,7 @@ local function starved(body: string | Stream.Reader)
   exchange(function(conn: Net.Conn)
     local p = handshake(conn, { { 0x4, 0 } })
     local _, f = read_request(p)
-    local pings = H2.frame({ type = H2.PING, flags = 0, stream = 0, payload = ("p"):rep(8) }):rep(100)
+    local pings = H2.frame({ type = H2.PING, flags = 0, stream = 0, payload = ("p"):rep(8) }):rep(4)
     local grown = H2.frame({ type = H2.WINDOW_UPDATE, flags = 0, stream = f.stream, payload = string.pack(">I4", 1) })
     local drain = Poll.spawn(function()
       while true do
@@ -1117,26 +1117,52 @@ local function test_the_headers_that_came_count_as_moved()
   end)
 end
 
---- A server that floods PINGs and reads nothing: the client stops reading
---- once its answers pile up, rather than queue them without end.
-local function test_a_ping_flood_into_a_stalled_write_is_bounded()
+--- A server that sends frames that do no work, without end, is dropped,
+--- also where it reads none of the answers, which would pile up: the
+--- clock is held, so the budget does not grow.
+local function test_a_flood_of_frames_that_do_no_work_ends_the_connection()
   local _time <close> = Testing.hold()
-  local parts: mut {string} = { H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" }) }
-  for i = 1, 100000 do
-    local ping = H2.frame({ type = H2.PING, flags = 0, stream = 0, payload = string.pack(">I8", i) })
-    parts[#parts + 1] = ping
+  local floods: {string: H2.Frame} = {
+    SETTINGS = { type = H2.SETTINGS, flags = 0, stream = 0, payload = "" },
+    ["SETTINGS ACK"] = { type = H2.SETTINGS, flags = H2.ACK, stream = 0, payload = "" },
+    PING = { type = H2.PING, flags = 0, stream = 0, payload = ("p"):rep(8) },
+    ["PING ACK"] = { type = H2.PING, flags = H2.ACK, stream = 0, payload = ("p"):rep(8) },
+    PRIORITY = { type = H2.PRIORITY, flags = 0, stream = 1, payload = ("\0"):rep(5) },
+    unknown = { type = 0xbe, flags = 0, stream = 0, payload = "" },
+  }
+  for name, frame in pairs(floods) do
+    Poll.run(function()
+      local settings = H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" })
+      local source: Fed = { data = settings .. H2.frame(frame):rep(2000), at = 1, wake = Poll.notifier(), skip = nil }
+      local sink: Stuck = { wake = Poll.notifier() }
+      local client <close> = H2.client(source, sink)
+      while client:usable() and source.at <= #source.data do
+        Clock.sleep(Clock.ms(50))!
+      end
+      local why = client:failure()
+      assert(why ~= nil and why.code == H2.ENHANCE_YOUR_CALM, name .. ": " .. tostring(why))
+    end)
   end
-  Poll.run(function()
-    local source: Fed = { data = table.concat(parts), at = 1, wake = Poll.notifier(), skip = nil }
-    local sink: Stuck = { wake = Poll.notifier() }
-    local client <close> = H2.client(source, sink)
-    local was = -1
-    while source.at ~= was do
-      was = source.at
-      Clock.sleep(Clock.ms(50))!
+end
+
+--- A server that answers each frame of a body with a PING, as gRPC's do,
+--- is no flood.
+local function test_a_ping_for_each_frame_of_an_upload_is_no_flood()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    while true do
+      local data = next_of(p, H2.DATA)
+      if data.flags & H2.END_STREAM ~= 0 then break end
+      send(p, H2.PING, 0, 0, ("p"):rep(8))
     end
-    assert(source.at < #source.data // 2, ("the client read %d of %d bytes"):format(source.at, #source.data))
-    assert(client:usable())
+    respond(p, f.stream, { { ":status", "200" } }, true)
+    -- The echoes come before it.
+    while next_frame(p).type ~= H2.GOAWAY do end
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a",
+      body = Stream.from_string(("u"):rep(2500), 1) }))
+    assert(response.status == 200)
   end)
 end
 
