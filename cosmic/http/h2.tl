@@ -611,11 +611,11 @@ local class ResponseReader is Stream.Reader
   --- The next chunk of the body, as [`Stream.Reader`] reads it,
   --- waiting for the server to send it; `false` at the body's end. The
   --- end of a 2xx waits for the server to have read the request's body
-  --- too (its answer to a PING sent after it), unless
-  --- the server resets the stream with NO_ERROR, which asks for no more
-  --- of it; a server that takes no more and does not say so holds the
-  --- read as long as [`Request.low_speed_bytes`] allows. A
-  --- cancelled wait leaves the response usable; one that fails by
+  --- too (its answer to a PING sent after it), unless the server resets
+  --- the stream with NO_ERROR, which asks for no more of it. A connection
+  --- that ends before that answer fails the read; a server that takes no
+  --- more and does not say so holds it as long as
+  --- [`Request.low_speed_bytes`] allows. A cancelled wait leaves the response usable; one that fails by
   --- [`Request.low_speed_bytes`] ends it.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes < 1 then
