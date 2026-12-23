@@ -1,0 +1,28 @@
+file: src/lmathlib.c
+note: An experiment, not to land (todo lang-integer-overflow-raises). Arithmetic that wraps on purpose.
+--- find
+static int math_ult (lua_State *L) {
+--- replace
+static int math_wrap_add (lua_State *L) {
+  lua_Integer a = luaL_checkinteger(L, 1);
+  lua_Integer b = luaL_checkinteger(L, 2);
+  lua_pushinteger(L, luaL_intop(+, a, b));
+  return 1;
+}
+
+static int math_wrap_sub (lua_State *L) {
+  lua_Integer a = luaL_checkinteger(L, 1);
+  lua_Integer b = luaL_checkinteger(L, 2);
+  lua_pushinteger(L, luaL_intop(-, a, b));
+  return 1;
+}
+
+static int math_wrap_mul (lua_State *L) {
+  lua_Integer a = luaL_checkinteger(L, 1);
+  lua_Integer b = luaL_checkinteger(L, 2);
+  lua_pushinteger(L, luaL_intop(*, a, b));
+  return 1;
+}
+
+static int math_ult (lua_State *L) {
+--- end

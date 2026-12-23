@@ -242,6 +242,10 @@ do
     sin: function(x: number): number
     sqrt: function(x: number): number
     tan: function(x: number): number
+    -- An experiment: arithmetic that wraps on purpose.
+    wrap_add: function(a: integer, b: integer): integer
+    wrap_mul: function(a: integer, b: integer): integer
+    wrap_sub: function(a: integer, b: integer): integer
     tointeger: function(x: any): integer?
     -- What kind of number `x` is, nil where it is no number.
     enum NumberType

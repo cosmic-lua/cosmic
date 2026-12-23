@@ -105,7 +105,7 @@ end
 
 --- The next 64 bits of xoshiro256**, as a Lua integer (any bit pattern).
 local function next64(st: State): integer
-  local result = rotl(st.s1 * 5, 7) * 9
+  local result = math.wrap_mul(rotl(math.wrap_mul(st.s1, 5), 7), 9)
   local t = st.s1 << 17
   st.s2 = st.s2 ~ st.s0
   st.s3 = st.s3 ~ st.s1
@@ -118,10 +118,10 @@ end
 
 --- One splitmix64 step from `x`: the next state and its output.
 local function splitmix(x: integer): integer, integer
-  x = x + 0x9e3779b97f4a7c15
+  x = math.wrap_add(x, 0x9e3779b97f4a7c15)
   local z = x
-  z = (z ~ (z >> 30)) * 0xbf58476d1ce4e5b9
-  z = (z ~ (z >> 27)) * 0x94d049bb133111eb
+  z = math.wrap_mul(z ~ (z >> 30), 0xbf58476d1ce4e5b9)
+  z = math.wrap_mul(z ~ (z >> 27), 0x94d049bb133111eb)
   return x, z ~ (z >> 31)
 end
 
@@ -154,12 +154,12 @@ function Rand.uniform(draw: function(): integer, min: integer, max: integer): in
     error(("rand: int(%d, %d): min is greater than max"):format(min, max), 2)
   end
   -- The width minus one, as unsigned; max - min wraps into it exactly.
-  local span = max - min
+  local span = math.wrap_sub(max, min)
   local mask = mask_for(span)
   while true do
     local candidate = draw() & mask
     if not math.ult(span, candidate) then
-      return min + candidate
+      return math.wrap_add(min, candidate)
     end
   end
 end

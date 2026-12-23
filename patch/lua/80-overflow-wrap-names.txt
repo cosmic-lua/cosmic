@@ -1,0 +1,10 @@
+file: src/lmathlib.c
+note: An experiment, not to land (todo lang-integer-overflow-raises). Their names.
+--- find
+  {"ult",   math_ult},
+--- replace
+  {"ult",   math_ult},
+  {"wrap_add", math_wrap_add},
+  {"wrap_sub", math_wrap_sub},
+  {"wrap_mul", math_wrap_mul},
+--- end
