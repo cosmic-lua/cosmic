@@ -751,6 +751,21 @@ local function test_a_map_reports_its_first_miss_in_byte_order()
   end
   local _, wrong = Shape.into(many, ints)
   assert(tostring(wrong) == "$.k14: want integer, got string", wrong)
+  -- Of many values that do not fit, few are checked: each miss costs its message.
+  local calls = 0
+  local counted: Shape.Spec<integer> = {
+    check = function(value: any): (true, integer) | (false, Shape.Miss)
+      calls = calls + 1
+      return Shape.integer.check(value)
+    end,
+  }
+  local bad: mut {string: string} = {}
+  for i = 1000, 1999 do
+    bad["k" .. tostring(i)] = "x"
+  end
+  local _, first = Shape.into(bad, Shape.map(counted))
+  assert(tostring(first) == "$.k1000: want integer, got string", first)
+  assert(calls < 200, calls)
 end
 
 -- Benches of 10000 lines of JSON, some 1.8 MB: the text decoded, and the values it holds checked and copied by a spec.

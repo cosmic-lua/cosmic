@@ -76,7 +76,7 @@
 ---   a value that is not there, or [`Json.null`], is `$.rows[1].id: missing`. A failure of
 ---   [`record_of`]'s `into` starts with the record's name, as
 ---   `Envelope: $.rows[1].id: missing`. A record's
----   fields and a map's keys are checked in byte order, and a list's
+---   fields and a map's keys are reported in byte order, and a list's
 ---   elements in index order, so the same value
 ---   always reports the same failure. Only the first is returned: a
 ---   config file whose author wants every mistake sees them one at a
@@ -296,7 +296,8 @@ local record Shape
   sparse_list: function<A>(of: Spec<A?>): Spec<{integer: A}>
 
   --- A table whose every key is a string and every value has shape `of`,
-  --- the empty table included.
+  --- the empty table included. The values are checked in no fixed order, and
+  --- the failure is that of the first key in byte order.
   --- @param of Spec<A> Each value's shape
   --- @return Spec<{string: A}> The map's shape
   map: function<A>(of: Spec<A>): Spec<{string: A}>
@@ -530,8 +531,8 @@ local function as_table(v: any): Shape.Table?
   return nil
 end
 
---- `v` as the `T` the caller says. The one cast of the module, for [`Shape.list`], which marks a dense array of what its
---- element spec checked (the mark is a call on a map, [`Json.with_holes`], and the array it marks is the same table).
+--- `v` as the `T` the caller says. The one cast of the module, for [`Shape.list`], which types as an array the dense table of
+--- what its element spec checked, before [`Json.array`] marks it.
 local function trust<T>(v: any): T
   return v as T -- checked: cast_refused
 end
@@ -688,14 +689,17 @@ local function map_of<A>(of: Shape.Spec<A?>): Shape.Spec<{string: A}>
       local worst: Shape.Miss? = nil
       for k, v in next, t do
         if not (k is string) then return false, refusal("map", least_refused(t, is_name)) end
-        local fits, got = check(v)
-        if not fits then
-          if least == nil or key_before(k, least) then least, worst = k, got end
-        elseif got ~= nil then
-          out[k] = got
+        -- After a miss, only an earlier key can change the answer, so a map of misses builds few of them.
+        if least == nil or key_before(k, least) then
+          local fits, got = check(v)
+          if not fits then
+            least, worst = k, got
+          elseif got ~= nil then
+            out[k] = got
+          end
         end
       end
-      if least ~= nil and worst ~= nil then return false, under(worst, least) end
+      if least ~= nil then return false, under(worst!, least) end
       return true, out
     end,
   }
