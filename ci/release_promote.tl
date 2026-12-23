@@ -20,6 +20,12 @@
 --- check it is. Where it is no prerelease, an earlier promotion made it
 --- one, and nothing is done. Where there is no candidate, nothing is done.
 ---
+--- Anyone who may write a release can give it such a tag, so before the
+--- edit the commit the tag names is held to the history of the branch main
+--- ([`MainBranch.holding`]). A candidate whose commit GitHub no longer
+--- holds, or is off main, fails the job, a dry run's too, and no older
+--- release is promoted in its place.
+---
 --- With DRY_RUN=true it says what it would promote and edits nothing.
 ---
 --- It reads REPOSITORY and DRY_RUN from its environment, with the client
@@ -28,6 +34,7 @@
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local GithubApi = require("ci.github_api")
+local MainBranch = require("ci.main_branch")
 local Shape = require("cosmic.shape")
 local StepEnv = require("ci.step_env")
 
@@ -122,6 +129,8 @@ function ReleasePromote.promote(c: ReleasePromote.Context): string
   if not release.prerelease then
     return tag .. " is the newest release and no prerelease: nothing to do"
   end
+  -- `newest` took only a tag of the form `<YYYYMMDD>-<commit>`.
+  MainBranch.holding(c.client, c.repository, tag:sub(-40), "release " .. tag)
   if c.dry_run then
     return tag .. " is the newest prerelease: a run without DRY_RUN would promote it"
   end

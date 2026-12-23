@@ -1,0 +1,53 @@
+--- What GitHub's API says of the branch main of a repository, for the
+--- commands that publish or promote a release: only a commit of its
+--- history may become one.
+local GithubApi = require("ci.github_api")
+local Shape = require("cosmic.shape")
+
+local record MainBranch
+end
+
+--- What is read of the branch.
+local record Commit
+  sha: string
+end
+local record BranchAnswer
+  name: string
+  commit: Commit
+end
+local BRANCH <const> = Shape.record_of("BranchAnswer")
+
+--- What is read of a comparison of two commits.
+local record CompareAnswer
+  status: string
+end
+local COMPARE <const> = Shape.record_of("CompareAnswer")
+
+--- Whether `text` is a commit's 40 hex digits.
+local function is_commit(text: string): boolean
+  return #text == 40 and text:find("^%x+$") ~= nil
+end
+
+--- The commit the branch main names in `repository`, where `sha` is it
+--- or one of its ancestors; raises otherwise, naming `named`, and where
+--- GitHub does not answer or holds no commit `sha`. The branch is read
+--- from `branches/main`, which no tag can answer, and compared by its
+--- commit, so a tag or a branch named main off main's history is refused.
+function MainBranch.holding(client: GithubApi.Client, repository: string, sha: string, named: string): string
+  assert(is_commit(sha), named .. ": not a commit: " .. sha)
+  local repo = "repos/" .. repository
+  local branch = assert(BRANCH:decode_into((assert(GithubApi.get(client, repo .. "/branches/main")))))
+  assert(branch.name == "main", "branches/main answered " .. branch.name)
+  local tip = branch.commit.sha
+  assert(is_commit(tip), "branches/main answered no commit: " .. tip)
+  if tip ~= sha then
+    local text, why = GithubApi.get(client, repo .. "/compare/" .. sha .. "..." .. tip .. "?per_page=1")
+    assert(text ~= nil, named .. ": GitHub does not compare the commit with main: " .. why)
+    local compared = assert(COMPARE:decode_into(text))
+    assert(compared.status == "ahead",
+      named .. ": the commit is not in main's history (main " .. tip .. " is " .. compared.status .. " of it)")
+  end
+  return tip
+end
+
+return MainBranch
