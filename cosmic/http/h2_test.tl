@@ -1071,6 +1071,24 @@ local function starved(body: string | Stream.Reader)
   end)
 end
 
+--- A body queued past the first write's piece goes once: the writes grow
+--- as the server takes them, over what is left alone.
+local function test_a_body_of_a_few_writes_goes_once()
+  for _, size in ipairs({ 16 * 1024, 20 * 1024, 40 * 1024, 60 * 1024 }) do
+    local body = ("0123456789abcdef"):rep(size // 16)
+    exchange(function(conn: Net.Conn)
+      local p = handshake(conn)
+      local _, f = read_request(p)
+      assert(read_body(p, f.stream) == body)
+      respond(p, f.stream, { { ":status", "200" } }, true)
+      next_of(p, H2.GOAWAY)
+    end, function(client: H2.Client)
+      local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
+      assert(response.status == 200)
+    end)
+  end
+end
+
 --- A Reader that gives a byte each time, which the server takes one of
 --- at a time, does not begin the count again.
 local function test_a_starved_upload_is_a_stall_whatever_else_is_written()
