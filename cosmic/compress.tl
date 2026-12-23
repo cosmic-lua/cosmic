@@ -84,7 +84,8 @@ local record Compress
   --- While [`pending()`] is true, `update("")` returns the next piece
   --- without new input (it may return "" once, when the limit fell
   --- exactly at the end). An encoder returns all of its output and
-  --- is never pending. On corrupt data `update` returns nil and a
+  --- is never pending. On corrupt data, and where the codec's library
+  --- fails (it can be out of memory), `update` returns nil and a
   --- Failure, and the stream is finished.
   ---
   --- [`finish()`] says no more input follows and returns what is left:
@@ -99,8 +100,8 @@ local record Compress
   ---     ...                                   -- at end of input:
   ---     local last = assert(s:finish())       -- a small tail at most
   ---
-  --- A decoder's `finish` fails when the compressed data stopped
-  --- early ("truncated ... stream"). After `finish`, after an error,
+  --- `finish` fails as `update` does, and a decoder's also when the
+  --- compressed data stopped early ("truncated ... stream"). After `finish`, after an error,
   --- after a raise inside `update` or `finish` (out of memory: the
   --- codec may have taken input it can no longer account for), or
   --- once closed, `update` and `finish` throw. A stream is closeable:
