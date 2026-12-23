@@ -13,7 +13,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Control = require("cosmic.tailnet.control")
 local ControlMap = require("cosmic.tailnet.control_map")
-local Derp = require("cosmic.tailnet.derp")
+local DerpMap = require("cosmic.tailnet.derp_map")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -207,7 +207,7 @@ local class FakeSock is Tailnet.Sock
   mut derp: integer
   mut closed: boolean
 
-  function set_derp_map(self, map: Derp.Map)
+  function set_derp_map(self, map: DerpMap.Map)
     self.derp = 0
     for id in pairs(map.regions or {}) do
       self.derp = self.derp + id

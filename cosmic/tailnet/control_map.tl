@@ -33,6 +33,7 @@
 --- @public
 
 local Clock = require("cosmic.clock")
+local DerpMap = require("cosmic.tailnet.derp_map")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
@@ -132,9 +133,9 @@ local record ControlMap
     peers: {ControlMap.Node}
     --- The profiles of the users the self node and the peers name, by ID.
     user_profiles: {integer: ControlMap.UserProfile}
-    --- The DERP map, as control sends it in JSON (`Regions`, `HomeParams`,
-    --- `OmitDefaultRegions`): nil until control sends one.
-    derp_map?: {string: Json.Value}
+    --- The DERP map, each that control sent over the last: nil until
+    --- control sends one, and the same table until it sends another.
+    derp_map?: DerpMap.Map
     --- The tailnet's domain, `example.ts.net`; "" until sent.
     domain: string
     --- The DNS configuration, as control sends it in JSON; nil until sent.
@@ -419,49 +420,10 @@ local record State
   mut self?: ControlMap.Node
   mut peers: {integer: ControlMap.Node}
   mut profiles: {integer: ControlMap.UserProfile}
-  mut derp_map?: {string: Json.Value}
+  mut derp_map?: DerpMap.Map
   mut domain: string
   mut dns?: {string: Json.Value}
   mut filters: {string: {Json.Value}}
-end
-
---- The DERP map `dm` merged over the last, as Go merges it: a map with no
---- `Regions` keeps the last one's regions (and `OmitDefaultRegions`),
---- one with no `HomeParams` keeps the last one's, and `HomeParams` with
---- no `RegionScore` keeps the last score. A region sent as null is
---- dropped, as Go drops it.
-local function merged_derp(dm: {string: Json.Value}, last?: {string: Json.Value}): {string: Json.Value}
-  local out = shallow(dm)
-  local regions = Json.object_of(out["Regions"])
-  if regions ~= nil then
-    local kept: mut {string: Json.Value} = {}
-    for id, region in pairs(regions) do
-      if region ~= Json.null then kept[id] = region end
-    end
-    out["Regions"] = kept
-  end
-  if last ~= nil then
-    if regions == nil then
-      for _, name in ipairs({ "Regions", "OmitDefaultRegions" }) do
-        local kept = last[name]
-        if kept ~= nil then out[name] = kept end
-      end
-    end
-    local params = Json.object_of(out["HomeParams"])
-    local old_params = last["HomeParams"]
-    if params == nil then
-      if old_params ~= nil then out["HomeParams"] = old_params end
-    else
-      local old = Json.object_of(old_params)
-      local score = if old ~= nil then old["RegionScore"] else nil end
-      if score ~= nil and Json.object_of(params["RegionScore"]) == nil then
-        local both = shallow(params)
-        both["RegionScore"] = score
-        out["HomeParams"] = both
-      end
-    end
-  end
-  return out
 end
 
 --- The NetMap `s` holds now.
@@ -595,14 +557,12 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
     profiles = next_profiles
   end
 
-  -- TODO: decode the DERP map into the DERP client's own types once it
-  -- has them, so the two read one shape; it stays control's JSON here.
   local derp_map = s.derp_map
   local dm = r["DERPMap"]
   if dm ~= nil and dm ~= Json.null then
-    local o = Json.object_of(dm)
-    if o == nil then return nil, refuse("DERPMap is not an object") end
-    derp_map = merged_derp(o, derp_map)
+    local read, why = DerpMap.decode(dm)
+    if read == nil then return nil, refuse(why.message) end
+    derp_map = DerpMap.merge(read, derp_map)
   end
 
   local filters = s.filters

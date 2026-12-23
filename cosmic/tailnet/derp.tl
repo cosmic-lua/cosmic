@@ -27,9 +27,8 @@
 --- failure other than a cancel is every later call's too: a caller then
 --- connects again.
 ---
---- [`Derp.map`] reads the DERP map a control server sends
---- (tailcfg.DERPMap), whose regions and nodes say where the servers
---- are.
+--- [`cosmic.tailnet.derp_map`] reads the DERP map a control server
+--- sends, whose regions and nodes say where the servers are.
 ---
 --- The protocol is Tailscale's, version 2 (derp/derp.go in its tree).
 --- @public
@@ -37,16 +36,15 @@
 local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
+local DerpMap = require("cosmic.tailnet.derp_map")
 local DerpWire = require("internal.cosmic.derp_wire")
 local Exchange = require("cosmic.tailnet.exchange")
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
-local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
-local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Tls = require("cosmic.tls")
@@ -316,92 +314,17 @@ local record Derp
     preferred?: boolean
     --- Of [`Derp.connect`]: the TLS client to dial with, in place of one
     --- that trusts what [`cosmic.http`] does: a private CA's, say. A
-    --- [`Node`] with `insecure_for_tests` or a `sha256-raw:` cert name
-    --- makes its own.
+    --- [`cosmic.tailnet.derp_map.Node`] with `insecure_for_tests` or a
+    --- `sha256-raw:` cert name makes its own.
     tls?: Tls.Client
-    --- Of [`Derp.connect`] to a [`Node`]: dials it over plain HTTP, at
-    --- port 3340 where its `derp_port` is 0, its certificate not asked
-    --- for: `derper -dev`'s server. With a URL, whose scheme says which,
-    --- it raises.
+    --- Of [`Derp.connect`] to a [`cosmic.tailnet.derp_map.Node`]: dials
+    --- it over plain HTTP, at port 3340 where its `derp_port` is 0, its
+    --- certificate not asked for: `derper -dev`'s server. With a URL,
+    --- whose scheme says which, it raises.
     http?: boolean
     --- Of [`Derp.connect`]: how a host is looked up, as [`Net.resolve`]
     --- takes it, for tests.
     resolve?: Net.ResolveOptions
-  end
-
-  --- One DERP server, as a [`Region`] lists it (tailcfg.DERPNode).
-  record Node
-    --- A name unique across regions ("1b"); no host name.
-    name: string
-    --- The id of its region.
-    region_id: integer
-    --- Its host name, to dial and to verify its certificate against.
-    host_name: string
-    --- The name its certificate holds, where it is not `host_name`; or
-    --- `sha256-raw:` and the hex SHA-256 of a self-signed certificate.
-    cert_name?: string
-    --- An IPv4 address to dial in place of resolving `host_name` for
-    --- one; nil or "" to resolve it; "none", or any other text that is
-    --- no IPv4 address, to dial no IPv4.
-    ipv4?: string
-    --- An IPv6 address, as `ipv4` is for IPv4.
-    ipv6?: string
-    --- Its STUN port: 0 for 3478, -1 for none.
-    stun_port: integer
-    --- Whether it serves STUN alone, and no DERP.
-    stun_only: boolean
-    --- Its HTTPS port: 0 for 443.
-    derp_port: integer
-    --- Whether its certificate goes unverified: for tests alone.
-    insecure_for_tests: boolean
-    --- The address STUN is asked at in tests, where not the node's own.
-    stun_test_ip?: string
-    --- Whether it answers plain HTTP at port 80, for captive portal
-    --- checks.
-    can_port80: boolean
-  end
-
-  --- A region of DERP servers, meshed together, as a [`Map`] holds it
-  --- (tailcfg.DERPRegion).
-  record Region
-    --- Its id: from 1; 900 to 999 are for servers of a tailnet's own.
-    region_id: integer
-    --- A short code: "nyc".
-    region_code: string
-    --- A long name: "New York City".
-    region_name: string
-    --- Where it is, roughly; 0 where not given.
-    latitude: number
-    --- Where it is, roughly; 0 where not given.
-    longitude: number
-    --- Whether a client keeps off it as a home, while connections there
-    --- stay.
-    avoid: boolean
-    --- Whether a client neither measures its latency nor takes it as a
-    --- home, but still reaches peers whose home it is.
-    no_measure_no_home: boolean
-    --- Its servers, the first the one to try first.
-    nodes: {Node}
-  end
-
-  --- Changes to how a client picks its home region.
-  record HomeParams
-    --- By region id, what that region's latency is multiplied by when
-    --- a home is picked: under 1 favours it, over 1 penalizes it.
-    --- Nil for no change; empty sets every score back to 1.
-    region_score?: {integer: number}
-  end
-
-  --- The DERP map (tailcfg.DERPMap). In a map response after the first,
-  --- each field that is nil, `regions` too, is unchanged.
-  record Map
-    --- Changes to how a home is picked; nil for none.
-    home_params?: HomeParams
-    --- The regions by id. Ids need not be contiguous.
-    regions?: {integer: Region}
-    --- Whether Tailscale's own servers are left out, for only those of
-    --- `regions`.
-    omit_default_regions: boolean
   end
 
   --- The most bytes of a packet [`Client.send`] sends, 64 KiB.
@@ -598,7 +521,7 @@ end
 --- resolving the host name; an address of the family, that address;
 --- anything else ("none"), not at all. Where `http`, it is dialed in
 --- the clear, and its cert name is not looked at.
-local function node_target(node: Derp.Node, http: boolean): (Target) | (nil, Failure)
+local function node_target(node: DerpMap.Node, http: boolean): (Target) | (nil, Failure)
   local t: Target = {
     host = node.host_name, path = "/derp", secure = not http,
     port = if node.derp_port ~= 0 then node.derp_port elseif http then HTTP_PORT else 443 end,
@@ -813,9 +736,9 @@ end
 --- key, in to it ([`Derp.client`]). `target` is a URL
 --- (`https://derp.example.com/derp`, or `http://` for a server in the
 --- clear, such as `derper -dev`'s), a host with an optional port, taken
---- as https, or a [`Node`] of a [`Map`]: its IPv4 and then its IPv6
---- addresses are dialed as its `ipv4` and `ipv6` say, its `derp_port`
---- in place of 443, and its `cert_name` verified (asked for by SNI in
+--- as https, or a [`cosmic.tailnet.derp_map.Node`] of a
+--- [`cosmic.tailnet.derp_map.Map`]: its IPv4 and then its IPv6 addresses
+--- are dialed as its `ipv4` and `ipv6` say, its `derp_port` in place of 443, and its `cert_name` verified (asked for by SNI in
 --- place of its host name). A host name resolves to every address it
 --- has, and they are raced as [`Net.dial`] races them, the families in
 --- turn, until one connects. A [`Node`] that gives an address of one
@@ -829,7 +752,7 @@ end
 --- upgrade's answer begins past 10 seconds from its request. Once logged
 --- in, a wait lasts at most [`Derp.DEAD_NS`], twice the span the server
 --- sends a keepalive in.
-function Derp.connect(target: string | Derp.Node, secret: Key.Secret,
+function Derp.connect(target: string | DerpMap.Node, secret: Key.Secret,
                       opts?: Derp.Options): (Derp.Client) | (nil, Failure)
   if secret.alg ~= "x25519" then error("derp: the secret must be an X25519 key", 2) end
   local o = opts or {}
@@ -859,121 +782,6 @@ function Derp.connect(target: string | Derp.Node, secret: Key.Secret,
   local here, _ = conn:address()
   if here ~= nil then client.local_host = here.host end
   return client
-end
-
--- The DERP map as the control server writes it, Go's field names and
--- all, which [`Shape.record_of`] checks; [`Derp.map`] builds the public
--- records from it.
-
-local record WireNode
-  Name: string
-  RegionID: integer
-  HostName: string
-  CertName?: string
-  IPv4?: string
-  IPv6?: string
-  STUNPort?: integer
-  STUNOnly?: boolean
-  DERPPort?: integer
-  InsecureForTests?: boolean
-  STUNTestIP?: string
-  CanPort80?: boolean
-end
-
-local record WireRegion
-  RegionID: integer
-  RegionCode: string
-  RegionName: string
-  Latitude?: number
-  Longitude?: number
-  Avoid?: boolean
-  NoMeasureNoHome?: boolean
-  Nodes?: {WireNode}
-end
-
-local record WireHomeParams
-  RegionScore?: {string: number}
-end
-
-local record WireMap
-  HomeParams?: WireHomeParams
-  Regions?: {string: WireRegion}
-  omitDefaultRegions?: boolean
-end
-
-local MAP_SHAPE <const> = Shape.record_of("WireMap")
-
---- A region id written as a JSON object's key, or nil where it is none.
-local function region_id(text: string): integer?
-  if not text:match("^%d+$") or #text > 16 then return nil end
-  return math.tointeger(tonumber(text))
-end
-
---- The DERP map `value` holds: a tailcfg.DERPMap as JSON text, or
---- already decoded (the `DERPMap` of a map response that
---- [`cosmic.json`] read). A region must give its RegionID, RegionCode
---- and RegionName, and a node its Name, RegionID and HostName; other
---- fields the map does not give are their zero values, as Go reads
---- them. Nil and a [`Failure`] naming the field where it does not fit
---- (a required one missing, a `null` region or node), or where a
---- region's key is not its id.
----
----     local derp_map = assert(Derp.map(text))
----     for id, region in pairs(derp_map.regions or {}) do print(id, region.region_code, #region.nodes) end
-function Derp.map(value: string | Json.Value): (Derp.Map) | (nil, Failure)
-  local wire: WireMap? = nil
-  local bad = ""
-  if value is string then
-    wire, bad = Shape.decode_into(value, MAP_SHAPE.spec)
-  else
-    wire, bad = MAP_SHAPE:into(value)
-  end
-  if wire == nil then return nil, Failure.new("derp: the DERP map does not fit: " .. bad) end
-  local home_params: Derp.HomeParams? = nil
-  local home = wire.HomeParams
-  if home ~= nil then
-    local region_score: {integer: number}? = nil
-    local scores = home.RegionScore
-    if scores ~= nil then
-      local by_id: mut {integer: number} = {}
-      for key, score in pairs(scores) do
-        local id = region_id(key)
-        if id == nil then
-          return nil, Failure.new("derp: a RegionScore key is no region id: " .. key)
-        end
-        by_id[id] = score
-      end
-      region_score = by_id
-    end
-    home_params = { region_score = region_score }
-  end
-  local regions: {integer: Derp.Region}? = nil
-  local wire_regions = wire.Regions
-  if wire_regions ~= nil then
-    local by_id: mut {integer: Derp.Region} = {}
-    for key, r in pairs(wire_regions) do
-      local id = region_id(key)
-      if id == nil or id ~= r.RegionID then
-        return nil, Failure.new("derp: the region at key " .. key .. " is not region " .. key)
-      end
-      local nodes: mut {Derp.Node} = {}
-      for _, n in ipairs(r.Nodes or {}) do
-        nodes[#nodes + 1] = {
-          name = n.Name, region_id = n.RegionID, host_name = n.HostName, cert_name = n.CertName, ipv4 = n.IPv4,
-          ipv6 = n.IPv6, stun_port = n.STUNPort or 0, stun_only = n.STUNOnly == true, derp_port = n.DERPPort or 0,
-          insecure_for_tests = n.InsecureForTests == true, stun_test_ip = n.STUNTestIP,
-          can_port80 = n.CanPort80 == true,
-        }
-      end
-      by_id[id] = {
-        region_id = id, region_code = r.RegionCode, region_name = r.RegionName, latitude = r.Latitude or 0,
-        longitude = r.Longitude or 0, avoid = r.Avoid == true, no_measure_no_home = r.NoMeasureNoHome == true,
-        nodes = nodes,
-      }
-    end
-    regions = by_id
-  end
-  return { home_params = home_params, regions = regions, omit_default_regions = wire.omitDefaultRegions == true }
 end
 
 return Derp
