@@ -409,7 +409,8 @@ void staged_message (int stage, int number, const char *path, char *message,
   } else {
     snprintf(message, room,
              "this sandbox's root could not be built (%s): it needs mounts in a user namespace "
-             "of its own (mount, mount_setattr, open_tree, move_mount and pivot_root), which a "
+             "of its own (mount, mount_setattr, open_tree, move_mount and pivot_root, or chroot "
+             "where this process is held by the nest promise), which a "
              "container's seccomp or AppArmor profile may refuse, as may "
              "a Landlock ruleset the starting process is held by, and a mapped user, which a "
              "root inside another sandbox lacks", what);
@@ -547,6 +548,49 @@ static int place_proc (const char *target) {
   return staged(STAGE_PROC, errno);
 }
 
+/* SYSFS_MAGIC, as statfs(2) names it. */
+#define COSMIC_SYSFS_MAGIC 0x62656572
+
+/* Moves this process into the root built at `root`, a path of the one it
+ * is in. A pivot takes every process of the namespace there, and the old
+ * root is then detached. A start made by a program that holds the `nest`
+ * promise is refused the pivot (core/promises.c's `nest_calls`): its root
+ * is mounted over the old one instead, and this process's root is changed
+ * to it. The old root is then beneath the program's, which no name of its
+ * own leads to: the program has no capability here to move or unmount its
+ * root, one that makes namespaces is held by that promise's filter,
+ * and /proc/self/mountinfo lists what is in its root alone. The init
+ * ([`start_init`]) keeps the old root there, and is undumpable, so
+ * /proc/1/root is no way to it. A filter that lets umount2 through is
+ * not that promise's: the start then fails, rather than leave a host's
+ * root there. The kernel lets a user namespace mount a sysfs where the
+ * mount namespace has a whole one uncovered, reachable or not, so one at
+ * the old root's /sys is covered in part first. 0, or an errno.
+ * TODO: cover a whole sysfs bound at another name too, once a start can
+ * list its mounts without memory of its own. */
+static int enter_root (const char *root) {
+  char old[PATH_MAX];
+  int length = snprintf(old, sizeof old, "%s/.old", root);
+  if (length < 0 || (size_t)length >= sizeof old) return ENAMETOOLONG;
+  if (mkdir(old, 0700) != 0) return errno;
+  if (syscall(SYS_pivot_root, root, old) == 0) {
+    if (chdir("/") != 0) return errno;
+    if (umount2("/.old", MNT_DETACH) != 0) return errno;
+    return rmdir("/.old") != 0 ? errno : 0;
+  }
+  if (errno != EPERM) return errno;
+  /* On a directory that is no mount point: EINVAL where the call is let through. */
+  if (umount2(old, MNT_DETACH) == 0 || errno != EPERM) return EPERM;
+  struct statfs sys;
+  if (statfs("/sys/kernel", &sys) == 0 && sys.f_type == COSMIC_SYSFS_MAGIC &&
+      mount("tmpfs", "/sys/kernel", "tmpfs", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) != 0)
+    return errno;
+  if (rmdir(old) != 0 || chdir(root) != 0 || mount(".", "/", NULL, MS_MOVE, NULL) != 0 ||
+      syscall(SYS_chroot, ".") != 0 || chdir("/") != 0)
+    return errno;
+  return 0;
+}
+
 /* In an unveiled child's program's process ([`start_program`]), in its
  * namespaces -- user, pid, mount, System V IPC, and the network with
  * `offline` -- before anything else of it:
@@ -564,8 +608,7 @@ static int place_proc (const char *target) {
  * empty directory the parent made to build on; `mapped` says whether
  * the child's user is mapped ([`map_ids`]); `own` says, once it is built,
  * whether its /proc is a procfs of its own ([`place_proc`]). The root is
- * this process's own and its working directory's, and every process's
- * in the namespace whose root was the old one. 0, or an errno.
+ * this process's own and its working directory's ([`enter_root`]). 0, or an errno.
  * It has a /tmp where `tmp_bytes` is not 0: a tmpfs of that size,
  * noexec unless `tmp_exec`. Each path `noexec` flags is mounted noexec.
  * A tmpfs takes no file from a user its namespace does not map, so
@@ -733,13 +776,7 @@ static int build_root (const char *root, char *const *paths, char *const *names,
     if (made < 0 || (size_t)made >= sizeof target) return ENAMETOOLONG;
     if ((number = make_link(target, strlen(root), dev_links[i][1])) != 0) return number;
   }
-  int length = snprintf(target, sizeof target, "%s/.old", root);
-  if (length < 0 || (size_t)length >= sizeof target) return ENAMETOOLONG;
-  if (mkdir(target, 0700) != 0) return errno;
-  if (syscall(SYS_pivot_root, root, target) != 0) return errno;
-  if (chdir("/") != 0) return errno;
-  if (umount2("/.old", MNT_DETACH) != 0) return errno;
-  if (rmdir("/.old") != 0) return errno;
+  if ((number = enter_root(root)) != 0) return number;
   /* Nothing is made at the root itself once it is built. */
   if (mount(NULL, "/", NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV, NULL) != 0)
     return errno;
@@ -1059,7 +1096,7 @@ static int raise_descriptor (int fd, int top, int *placed) {
  * as 2, and nothing else -- from / as the host has it still, where a
  * core linked dynamically (the checked one) finds its loader and
  * libraries, whatever the child is given. Its root and directory move
- * to the child's own when the program pivots ([`start_program`]). A
+ * to the child's own where the program pivots ([`enter_root`]). A
  * failure before that exec is its errno in the shared `init_error`. */
 static _Noreturn int start_init (void *argument) {
   struct sandbox_start *start = argument;
