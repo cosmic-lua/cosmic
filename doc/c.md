@@ -9,11 +9,14 @@ The core's own C builds under `own_warnings` in `build.zig`, as errors.
 Fix a warning rather than silencing it. `-Wcast-qual` is left out only
 because the core's calls take const-dropping casts by design.
 
-`bin/zig build analyze` runs the static analyzer over the same files, and
-`bin/zig build sanitized` runs it too, so CI fails on a finding. `cosmic
-fix` runs it too, over each of those files it is given, so a finding
-fails the local loop first; it keeps a pass in the build directory, and a
-file whose inputs have not changed is not analyzed again.
+`cosmic check` runs clang's static analyzer over the same files, and
+fails on a finding. A file that names a macro of another system or
+architecture, such as `__APPLE__`, or includes a header of the tree that
+does, is also analyzed for the target that has it. So a finding in macOS
+code fails on Linux. `cosmic fix` does the same
+for each file it is given. A pass is kept in the build directory, and a file
+whose inputs have not changed is not analyzed again. No build runs the
+analyzer.
 
 ## calling a vendored library
 

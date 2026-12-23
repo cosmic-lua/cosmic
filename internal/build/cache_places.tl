@@ -28,6 +28,8 @@ local narrow = require("internal.build.narrow")
 local build_paths = require("internal.build.paths")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local retire = require("internal.build.retire")
+local host_holders = require("internal.build.host_holders")
+local holders = require("internal.cosmic.holders")
 
 local record cache_places
   --- What `clean` does with a place.
@@ -497,7 +499,7 @@ end
 --- makes a new one. One that recorded it before the listing and waits for the rebuild lock makes a new one once the wait
 --- ends ([`rebuild_lock.take`]). One that recorded it before, takes no lock and opens its first file there after
 --- the processes were listed is not seen.
-local function set_tree_aside(path: string, use: string, asker: retire.Asker, into: Removal): boolean
+local function set_tree_aside(path: string, use: string, asker: host_holders.Asker, into: Removal): boolean
   local parent = Fs.dirname(path)
   local why = unsafe_parent(parent)
   local present = there(path)
@@ -508,8 +510,8 @@ local function set_tree_aside(path: string, use: string, asker: retire.Asker, in
   end
   -- Only what an earlier removal left has no lock to take.
   if not present then return true end
-  local holders = retire.held(asker)
-  local pid = if holders ~= nil then retire.holder_of(path, holders) else nil end
+  local held = host_holders.held(asker)
+  local pid = if held ~= nil then holders.holder_of(path, held) else nil end
   if pid ~= nil then
     into.troubles[#into.troubles + 1] = path .. ": the running process " .. tostring(pid) .. " uses it, so it stays"
     return false
@@ -544,7 +546,7 @@ function cache_places.clean(places: {Place}, root: string, environment?: {string
   local variables = environment or Env.all()
   local into: Removal = { removed = {}, troubles = {} }
   local aside: mut {string} = {}
-  local asker = retire.asker()
+  local asker = host_holders.asker()
   for _, place in ipairs(places) do
     if place.rule == "kept" then
       into.troubles[#into.troubles + 1] = place.path .. ": " .. place.why

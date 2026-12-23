@@ -12,7 +12,9 @@
 --- line, checks no dependent, and any change of a type changes a token.
 --- A dependent is checked again once a token moves, though no message of
 --- the checker names a place in another module today: the key stays exact
---- so that one which does is never stale.
+--- so that one which does is never stale. The one comment the key holds is
+--- the line `--- @public`, which says who may require the module
+--- ([`internal.build.lsp.graph`]).
 ---
 --- What the dependents were last checked against is what was keyed of
 --- the module, by its file: closing a document compares that with what
@@ -25,6 +27,7 @@
 --- read and waiting, nor has arrived to be read ([`protocol.Frames`]'s
 --- `waiting`), and those left are checked once that message is handled.
 
+local AnalysisSchema = require("internal.build.analysis_schema")
 local Hash = require("cosmic.hash")
 local check = require("internal.build.lsp.check")
 local publish = require("internal.build.lsp.publish")
@@ -70,14 +73,17 @@ function dependents.new(): Queue
 end
 
 --- What the file `name` serves the modules that require it now, as its
---- tokens and their places: "" where it is no module the stage lists,
---- which no `require` reads.
+--- tokens and their places, and whether it says it is public: "" where it
+--- is no module the stage lists, which no `require` reads.
 local function key_of(checker: check.Checker, name: string): string
   local listed = source.module(checker.source, name)
   if listed == nil then return "" end
-  local served = source.served(checker.source, listed.path, check.open_files(checker), true)
+  local open = check.open_files(checker)
+  local served = source.served(checker.source, listed.path, open, true)
   if served == nil then return "" end
-  return Hash.hex_sha256(table.concat(syntax_read.token_parts(served.text, served.file), "\0"))
+  local public = AnalysisSchema.declares_public(source.text_of(checker.source, name, open) or "")
+  return (if public then "public " else "" end) ..
+    Hash.hex_sha256(table.concat(syntax_read.token_parts(served.text, served.file), "\0"))
 end
 
 --- Takes `uri` out of the dependents to check: its document was just

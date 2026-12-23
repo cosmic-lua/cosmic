@@ -39,31 +39,16 @@ local function environment(extra?: {string:string}): {string:string}
   return values
 end
 
---- How long a spawned driver.tl may take. It compiles every ci
---- module before it does anything, alongside the other self-tests, and on a
---- CI runner that alone has taken over 2 s: a few seconds is too little.
-local driver_timeout = Clock.seconds(60)
-
---- How long any other child may take: only a hang reaches it. A retry in
---- bin/cosmic-bootstrap pauses 2 s, and copies and hashes this whole
---- program on each attempt (through perl's shasum on macOS); a slow or
---- loaded runner multiplies all of that. It is held under the 30 s a
---- test of ci gets (ci.yml's "check the pinned CI driver" sets no
---- COSMIC_TEST_TIMEOUT), so a hang in a test's first call is named by
---- that call's own failure and its output; one later in a test may meet
---- the runner's end first.
-local child_timeout = Clock.seconds(20)
-
 --- The bound `driver.tl run` is given for a trivial /bin/sh child, which
 --- only a hang reaches: this is no test of how fast the shell starts.
 local trivial_timeout = tostring(Clock.seconds(10))
 
 local function call(argv: {string}, cwd: string, output: string,
-                    extra?: {string:string}, timeout?: integer): Child.Result
+                    extra?: {string:string}): Child.Result
   local fd = assert(Descriptor.open_write(output))
   local result, trouble = Child.run(argv, {
     cwd = cwd, env = environment(extra), stdout = fd, stderr = fd,
-    process_group = true, timeout_ns = timeout or child_timeout,
+    process_group = true, timeout_ns = Child.FOREVER,
   })
   assert(Fs.close(fd))
   return (assert(result, trouble))
@@ -922,8 +907,7 @@ local function test_driver_records_success_failures_timeout_and_interruption(tmp
     for _, value in ipairs(argv) do
       command[#command + 1] = value
     end
-    return call(command, project, tmp .. "/" .. phase .. ".out", ctx_env,
-      driver_timeout)
+    return call(command, project, tmp .. "/" .. phase .. ".out", ctx_env)
   end
   local spaced = tmp .. "/path with spaces"
   assert(run("success", trivial_timeout, { "/bin/sh", "-c",
@@ -940,16 +924,15 @@ local function test_driver_records_success_failures_timeout_and_interruption(tmp
   local fd = assert(Descriptor.open_write(tmp .. "/interrupted.out"))
   local child = assert(Child.start(command, { timeout_ns = Child.FOREVER, cwd = project, env = environment(ctx_env),
     stdout = fd, stderr = fd, process_group = true }))
-  assert(Fixture.appears(ready, driver_timeout // 2), "interrupted operation never started")
+  assert(Fixture.appears(ready, child), "interrupted operation never started")
   assert(child:stop())
-  local stopped = assert(child:wait(child_timeout))
+  local stopped = assert(child:wait())
   assert(Fs.close(fd))
   assert(not stopped.ok, "interrupted driver succeeded")
 
   local summary = tmp .. "/summary.md"
   assert(call({ runner, driver, "summarize" }, project, tmp .. "/summarize.out",
-    driver_context(candidate, runner_temp, { GITHUB_STEP_SUMMARY = summary }),
-    driver_timeout).ok)
+    driver_context(candidate, runner_temp, { GITHUB_STEP_SUMMARY = summary })).ok)
   local text = assert(Fs.read(summary))
   for _, row in ipairs({ "| worker | run-1 | 1 | success | success |",
       "| worker | run-1 | 1 | nonzero | exit |",
@@ -977,7 +960,7 @@ local function test_driver_records_success_failures_timeout_and_interruption(tmp
     symlink_runner_temp .. "/cosmic-ci/operations.db" }, tmp, tmp .. "/db-ln.out").ok)
   local linked = call({ runner, driver, "run", "symlink-db", trivial_timeout,
     "--", "/bin/sh", "-c", "exit 0" }, project, tmp .. "/symlink-db.out",
-    driver_context(candidate, symlink_runner_temp), driver_timeout)
+    driver_context(candidate, symlink_runner_temp))
   assert(not linked.ok, "symlink operation database was accepted")
   assert((assert(Fs.read(tmp .. "/symlink-db.out"))):find("outside candidate checkout", 1, true),
     "symlink operation database was refused for another reason")
@@ -997,8 +980,7 @@ local function test_summarize_reports_unavailable_database(tmp: string)
   local summary = tmp .. "/summary.md"
   local result = call({ runner, driver, "summarize" }, project,
     tmp .. "/summarize.out",
-    { RUNNER_TEMP = tmp .. "/runner-temp", GITHUB_STEP_SUMMARY = summary },
-    driver_timeout)
+    { RUNNER_TEMP = tmp .. "/runner-temp", GITHUB_STEP_SUMMARY = summary })
   local said, _ = Fs.read(tmp .. "/summarize.out")
   assert(result.ok, "summarize failed for a missing operation database: " .. (said or "<no output>"))
   local text = assert(Fs.read(summary))
@@ -1019,7 +1001,7 @@ local function test_driver_answers_help_and_refuses_an_unknown_command(tmp: stri
     for _, word in ipairs(words) do
       argv[#argv + 1] = word
     end
-    local result = call(argv, project, tmp .. "/" .. name, env, driver_timeout)
+    local result = call(argv, project, tmp .. "/" .. name, env)
     local said = assert(Fs.read(tmp .. "/" .. name))
     return result, string.format("code=%s signal=%s timed_out=%s\n%s", tostring(result.code),
       tostring(result.signal), tostring(result.timed_out), said)

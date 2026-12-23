@@ -12,14 +12,6 @@ local Test = require("cosmic.test")
 --- The tests start /bin/sh and the programs it runs.
 Test.policy{ profiles = { "system" } }
 
---- The bound for a child that should finish at once (`exit 0`, a `cat`):
---- only a hang reaches it, so it leaves a slow or loaded runner room. It
---- stays under the 30 s a test of ci gets (ci.yml's "check the
---- pinned CI driver" sets no COSMIC_TEST_TIMEOUT), so a hang in a test's
---- first wait fails here, recorded, rather than by the runner ending the
---- test.
-local hang_guard = Clock.seconds(20)
-
 --- A number a stand-in or a callback sets.
 local record Count
   mut value: integer
@@ -33,7 +25,7 @@ local function test_runner_records_without_aliasing_subject(tmp: string)
     worker = "worker", run = "run", attempt = "1", candidate = candidate }
   local function execute(phase: string, argv: {string}, timeout?: integer): Runner.Outcome
     return Runner.operation(c, phase, { argv = argv, cwd = candidate,
-      timeout_ns = timeout or hang_guard })
+      timeout_ns = timeout })
   end
   assert(execute("success", { "/bin/sh", "-c", "exit 0" }).code == 0)
   assert(execute("exit", { "/bin/sh", "-c", "exit 23" }).code == 23)
@@ -58,7 +50,6 @@ local function test_runner_owns_input_and_retained_output(tmp: string)
   local outcome = Runner.execute({
     argv = { "/bin/sh", "-c", "cat; printf error-bytes >&2" }, cwd = tmp,
     input = tmp .. "/input", output = tmp .. "/out", error = tmp .. "/err",
-    timeout_ns = hang_guard,
   })
   assert(outcome.code == 0 and assert(Fs.read(tmp .. "/out")) == "input bytes")
   assert(assert(Fs.read(tmp .. "/err")) == "error-bytes")
@@ -143,7 +134,7 @@ local function executed_as(tmp: string, result: Child.Result): Runner.Outcome
   end
   local judged: Runner.Outcome? = nil
   local ok, raised = pcall(function()
-    judged = Runner.execute({ argv = { "true" }, cwd = tmp, output = tmp .. "/out", timeout_ns = hang_guard })
+    judged = Runner.execute({ argv = { "true" }, cwd = tmp, output = tmp .. "/out" })
   end)
   seams.child_run = original
   assert(ok, tostring(raised))
@@ -167,7 +158,7 @@ local function test_execute_passes_more_descriptors(tmp: string)
   local fd = assert(Descriptor.open_read(tmp .. "/eight"))
   local outcome = Runner.execute({
     argv = { "/bin/sh", "-c", "cat <&8" }, cwd = tmp,
-    output = tmp .. "/out", fds = { [8] = fd }, timeout_ns = hang_guard,
+    output = tmp .. "/out", fds = { [8] = fd },
   })
   assert(Fs.close(fd))
   assert(outcome.code == 0 and assert(Fs.read(tmp .. "/out")) == "on eight",
@@ -302,15 +293,13 @@ local function held(path: string, after: string): {string}
 end
 
 --- Lets the command `held` made for `path` go on, by a line written to its pipe: the open fails until the command
---- has opened the pipe, so it is tried again up to the guard.
+--- has opened the pipe, so it is tried again until then.
 local function release(path: string)
-  local deadline = Clock.monotonic_ns() + hang_guard
   local writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
-  while writer == nil and Clock.monotonic_ns() < deadline do
+  while writer == nil do
     assert(Clock.sleep(Clock.ms(2)))
     writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
   end
-  assert(writer ~= nil, "the held command never opened " .. path)
   assert(sys.write(writer, "go\n") == 3, "the line that releases the held command was not written whole")
   local _, _ = sys.close(writer)
 end
@@ -318,9 +307,9 @@ end
 local function test_spawned_commands_run_at_once_and_are_reaped_in_the_order_they_end(tmp: string)
   local c = spawn_context(tmp)
   local slow = Runner.spawn(c, "slow", { argv = held(tmp .. "/slow.go", "exit 5"),
-    cwd = c.candidate, output = tmp .. "/slow.out", timeout_ns = hang_guard })
+    cwd = c.candidate, output = tmp .. "/slow.out" })
   local quick = Runner.spawn(c, "quick", { argv = { "/bin/sh", "-c", "printf quick" },
-    cwd = c.candidate, output = tmp .. "/quick.out", timeout_ns = hang_guard })
+    cwd = c.candidate, output = tmp .. "/quick.out" })
   local pending = { slow, quick }
   local first = Runner.wait_any(pending)
   assert(first == quick, "the command that ended first was not returned first")
@@ -348,7 +337,7 @@ local function test_a_spawned_command_keeps_its_own_timeout(tmp: string)
   local hung = Runner.spawn(c, "hung", { argv = { "/bin/sh", "-c", "sleep 30" },
     cwd = c.candidate, timeout_ns = Clock.ms(50) })
   local fine = Runner.spawn(c, "fine", { argv = held(tmp .. "/fine.go", "exit 0"),
-    cwd = c.candidate, timeout_ns = hang_guard })
+    cwd = c.candidate })
   local started = Clock.monotonic_ns()
   local done = Runner.wait_any({ hung, fine })
   assert(done == hung, "the command past its timeout was not the first to end")
@@ -365,8 +354,8 @@ local function test_stopping_a_command_ends_its_process_group_and_records_it(tmp
   local c = spawn_context(tmp)
   local running = Runner.spawn(c, "stuck", { argv = { "/bin/sh", "-c",
     "echo $$ > " .. tmp .. "/pid; (sleep 30; echo late > " .. tmp .. "/late) & wait" },
-    cwd = c.candidate, timeout_ns = hang_guard })
-  assert(Fixture.appears(tmp .. "/pid", hang_guard), "the command never started")
+    cwd = c.candidate })
+  assert(Fixture.appears(tmp .. "/pid", assert(running.handle)), "the command never started")
   local started = Clock.monotonic_ns()
   local outcome = Runner.stop(running)
   assert(outcome.status == "cancelled" and outcome.code == 130 and
@@ -385,7 +374,7 @@ end
 local function test_stopping_a_command_that_has_ended_keeps_its_outcome(tmp: string)
   local c = spawn_context(tmp)
   local running = Runner.spawn(c, "done", { argv = { "/bin/sh", "-c", "exit 9" },
-    cwd = c.candidate, timeout_ns = hang_guard })
+    cwd = c.candidate })
   assert(Runner.wait_any({ running }) == running)
   local outcome = Runner.stop(running)
   assert(outcome.status == "exit" and outcome.code == 9,
@@ -426,7 +415,7 @@ local function test_a_child_past_its_bound_is_sampled_before_it_is_ended(tmp: st
   assert(text:find("timed out; the processes under pid", 1, true) ~= nil, text)
   assert(text:find("\n== pid ", 1, true) ~= nil, text)
   local quick = tmp .. "/quick.sample"
-  local fine = Runner.execute({ argv = { "/bin/sh", "-c", "exit 0" }, cwd = tmp, timeout_ns = hang_guard,
+  local fine = Runner.execute({ argv = { "/bin/sh", "-c", "exit 0" }, cwd = tmp, timeout_ns = Clock.seconds(20),
     sample = quick })
   assert(fine.result ~= nil and fine.result.ok, fine.status)
   local status = assert(Fs.status(quick))

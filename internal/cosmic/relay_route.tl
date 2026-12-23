@@ -139,11 +139,11 @@ local class Ends is Stream.Duplex
     self.limit = wait_ns
   end
 
-  function shutdown(self, how: Stream.Shutdown): boolean, string
-    if not self.open then return false, "route: the end is closed" end
-    local done, why = raw.shutdown(self.socket:fd(), how)
-    if not done then return false, why end
-    return true, ""
+  function shutdown(self, how: Stream.Shutdown): (true) | (nil, Failure)
+    if not self.open then return nil, Failure.new("route: the end is closed") end
+    local done, why, errno = raw.shutdown(self.socket:fd(), how)
+    if not done then return nil, Failure.of_errno(errno, why) end
+    return true
   end
 
   function close(self): (true) | (nil, Failure)

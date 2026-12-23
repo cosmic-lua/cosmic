@@ -1858,6 +1858,15 @@ function Calls.refine(ctx: Ctx, call: Literals.Call, f: Fn): Fn
   return f
 end
 
+--- The overload `f` of `gsub` with the function `callback` in the place of the replacement it declares.
+function Calls.with_callback(ctx: Ctx, f: Fn, callback: Type): Type
+  local params: mut {Types.Param} = {}
+  for i, p in ipairs(f.params) do
+    params[i] = if i == 3 then { type = callback, omittable = p.omittable } else p end
+  end
+  return ctx.store:fn({ tparams = f.tparams, params = params, rest = f.rest, rets = f.rets })
+end
+
 --- The overloads `list` of `gsub` called with a literal pattern, where a callback takes the captures the pattern gives: the
 --- type of each capture, so that a `()` is an integer, and no more parameters than there are captures (a pattern with none
 --- passes the whole match). A callback that takes more is no overload.
@@ -1893,17 +1902,60 @@ function Calls.refine_overloads(ctx: Ctx, call: Literals.Call, list: {Type}): {T
           params[i] = { type = given[i] } -- checked: index_may_be_nil
         end
         local made = ctx.store:fn({ tparams = callback.tparams, params = params, rest = nil, rets = callback.rets })
-        local rebuilt: mut {Types.Param} = {}
-        for i, p in ipairs(each.params) do
-          rebuilt[i] = if i == 3 then { type = made, omittable = p.omittable } else p end
-        end
-        out[#out + 1] = ctx.store:fn({ tparams = each.tparams, params = rebuilt, rest = each.rest, rets = each.rets })
+        out[#out + 1] = Calls.with_callback(ctx, each, made)
       end
     else
       out[#out + 1] = each
     end
   end
   return out
+end
+
+--- The overload `gsub` with a computed pattern is held to where `given`, its replacement, is a function, and `list`, those
+--- declared, where it is none. How many captures the pattern has is not known, and Lua passes a function one string for
+--- each: so the first parameter takes a string, each one after it a string or nil, and a rest parameter strings.
+function Calls.of_callback(ctx: Ctx, given: Ast.Exp?, list: {Type}): {Type}
+  if given == nil then
+    return list
+  end
+  local at = peel(given)
+  local taken, variadic = 0, false
+  if at.kind == "FunctionLit" then
+    for _, p in ipairs(at.fn.params) do
+      if p.variadic then
+        variadic = true
+      else
+        taken = taken + 1
+      end
+    end
+  elseif at.kind == "String" or at.kind == "Table" or at.kind == "Binary" then
+    return list
+  else
+    -- Read ahead of the call, quiet: the call's own check of the argument reports what it finds.
+    local read: mut {Type} = {}
+    Unfilled.quietly(ctx, function()
+      read[1] = ctx.walk.expr(ctx, given, nil)
+    end)
+    local held = read[1]
+    if held == nil or held.tag ~= "fn" then
+      return list
+    end
+    taken, variadic = #held.params, held.rest ~= nil
+  end
+  for _, each in ipairs(list) do
+    local third = if each.tag == "fn" then each.params[3] else nil end
+    local callback = if third ~= nil then third.type else nil end
+    if each.tag == "fn" and callback ~= nil and callback.tag == "fn" then
+      local store = ctx.store
+      local params: mut {Types.Param} = {}
+      for i = 1, taken do
+        params[i] = { type = if i == 1 then store.string else store:optional(store.string) end }
+      end
+      local made = store:fn({ tparams = callback.tparams, params = params, rest = if variadic then store.string else nil end, rets = callback.rets })
+      return { Calls.with_callback(ctx, each, made) }
+    end
+  end
+  return list
 end
 
 --- The literal arguments of a call of the string library, written `string.f(...)`, `s:f(...)` on text, or `f(...)` of a local
@@ -2289,7 +2341,11 @@ function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee:
     if #list == 1 and (first.tag == "fn") then
       refined = Calls.refine(ctx, library, first)
     else
-      list = Calls.refine_overloads(ctx, library, list)
+      if library.fn == "gsub" and library.literals[2] == nil then
+        list = Calls.of_callback(ctx, args[if recv ~= nil then 2 else 3 end], list)
+      else
+        list = Calls.refine_overloads(ctx, library, list)
+      end
       first = list[1] or first
     end
   end

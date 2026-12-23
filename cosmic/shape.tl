@@ -488,7 +488,7 @@ end
 --- or nil when it refuses none.
 local function least_refused(t: {any: any}, good: function(any): boolean): any -- declared: key_type
   local least: any = nil -- checked: any_use
-  for k in next, t do -- checked: overload_value
+  for k in next, t do
     if not good(k) and (least == nil or key_before(k, least)) then least = k end
   end
   return least
