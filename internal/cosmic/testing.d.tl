@@ -4,7 +4,8 @@
 --- test instruments". The exceptions are the raw calls a sandbox's own
 --- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`), the
 --- socket calls ([`abstract_listen`], [`abstract_connect`],
---- [`unbound_socket`], [`path_connect`], [`loopback_reach`]), [`sysv_make`], [`sysv_remove`],
+--- [`unbound_socket`], [`path_connect`], [`loopback_reach`]), [`path_attribute`], [`path_watch`],
+--- [`sysv_make`], [`sysv_remove`],
 --- [`vector_kernel`], [`with_thread`], [`start_memory`],
 --- [`process_seen`] and [`entropy_source`], which are
 --- real in every core. `configuration` says which core is running,
@@ -217,6 +218,15 @@ local record testing
   --- connects, a datagram socket sends one byte. True, or false, a
   --- message and the errno (ENOSYS off Linux).
   loopback_reach: function(fd: integer, port: integer): (true) | (false, string, integer)
+
+  --- getxattr(2) with no room for the value: true where the file at `path`
+  --- has the extended attribute `name`, or false, a message and the errno
+  --- (ENOSYS off Linux).
+  path_attribute: function(path: string, name: string): (true) | (false, string, integer)
+
+  --- Makes an inotify(7) watch of the file at `path` and closes it again:
+  --- true, or false, a message and the errno (ENOSYS off Linux).
+  path_watch: function(path: string): (true) | (false, string, integer)
 
   --- Makes a System V object for this user alone: of `kind` "shm" shared
   --- memory, "sem" a semaphore, "msg" a message queue. Its id, which the
