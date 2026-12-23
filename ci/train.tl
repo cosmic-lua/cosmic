@@ -25,7 +25,8 @@
 --- - a train that main moved past, by another that landed, is dropped, its
 ---   run is cancelled, and it is built again. One whose change at fault is looked
 ---   for goes on until that is known, and so does one whose jobs run again, or that failed for good, since
----   its change at fault would fail the next train too. One of suspects goes on too, as
+---   its change at fault would fail the next train too; one that failed once with nobody named, or
+---   as main does, is built again. One of suspects goes on too, as
 ---   what it fails still says who is at fault; where it passes, its pull
 ---   requests are suspects no more;
 --- - one whose run is going is left to it, but where two of its jobs failed the
@@ -64,7 +65,7 @@
 ---   is closed, with the commit that holds it. Where the line names an older
 ---   head of it, it stays open for the rest, and main is merged into its branch.
 ---
---- At most two trains go at once: one of the pull requests that are no
+--- At most two trains go at once, beside one that failed: one of the pull requests that are no
 --- suspects, and one of a half of the suspects. The second is built on top of
 --- the first, so that both can land: it is left alone until the first landed,
 --- and dropped where that one did not. Where there is no first, or its first
@@ -72,7 +73,8 @@
 --- where there are only suspects.
 ---
 --- One that failed holds nobody back while its jobs run again, its change at fault is
---- looked for, or main alone is tested: a train of the others goes on main beside it.
+--- looked for, or main alone is tested: a train of the others goes on main beside it,
+--- unless one made by hand stands on it.
 --- Whichever passes first lands, and the other is built again. Where that one failed too,
 --- main may be at fault, and the others wait.
 ---
@@ -1456,8 +1458,9 @@ end
 
 --- The name of a train made by hand that goes before the action's, ""
 --- for none: one that may still land. The action deletes one that main
---- holds, or that no longer stands on main.
-local function by_hand_first(c: Train.Context): string
+--- holds, or that no longer stands on main. With `on`, the one that stands on
+--- that commit, of a train of the action's.
+local function by_hand_first(c: Train.Context, on?: string): string
   local first = ""
   for _, train in ipairs(trains(c, "hand")) do
     git(c, { "fetch", "--no-tags", "origin", train.sha })
@@ -1472,7 +1475,8 @@ local function by_hand_first(c: Train.Context): string
       -- The time is what its builder's clock said, or whoever pushed it made up.
       local age = c.now - (math.tointeger(tonumber(train.name:match("%d+$"))) or 0)
       local members = members_of(c, train.sha)
-      if age > -HAND_WITHIN and age < HAND_WITHIN and members ~= nil and under(train.name, members) == nil then
+      if age > -HAND_WITHIN and age < HAND_WITHIN and members ~= nil and
+          (if on == nil then under(train.name, members) == nil else c.git({ "merge-base", "--is-ancestor", on, train.sha }).ok end) then
         local run = run_of(c, train.name, train.sha)
         if (run == nil or run.status ~= "completed" or run.conclusion == "success") and changed(c, members) == "" then
           first = train.name
@@ -1886,7 +1890,8 @@ function Train.step(c: Train.Context): string
       if not made.over then
         local stands = held_as(c, members_of(c, train.sha) or {})
         going[#going + 1] = { name = train.name, sha = train.sha, numbers = each.numbers,
-          stands = stands, sound = made.sound == true, failed = made.failed == true and stands.state ~= "suspect" }
+          stands = stands, sound = made.sound == true, -- One made by hand on it would be overtaken.
+          failed = made.failed == true and stands.state ~= "suspect" and by_hand_first(c, train.sha) == "" }
       else
         over[train.name] = true
         if not c.git({ "merge-base", "--is-ancestor", train.sha, MAIN }).ok then

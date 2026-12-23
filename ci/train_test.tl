@@ -1698,6 +1698,28 @@ local function test_a_train_that_passed_waits_for_one_made_by_hand()
   end
 end
 
+--- One made by hand on a train that then failed is not overtaken: no other train begins beside that one, until its
+--- run failed too.
+local function test_one_made_by_hand_on_a_failed_train_holds_the_others()
+  for _, waits in ipairs({ true, false }) do
+    local w = world()
+    open(w, { 1, 2, 3 })
+    by_hand(w, "train/hand-2-900", { 1 }, "in_progress", "")
+    train(w, { 1 }, "in_progress", "", 2)
+    w.git["log -1 --format=%B d2"] = "Fix (#2)\n\nLanded-from: #2 at aa2\n"
+    w.git["rev-list --reverse " .. MAIN .. "..f00d"] = "c1\nd2\n"
+    w.git["merge-base --is-ancestor f00d " .. MAIN] = "!"
+    w.git["merge-base --is-ancestor " .. MAIN .. " f00d"] = ""
+    w.git["merge-base --is-ancestor " .. TRAIN_SHA .. " f00d"] = ""
+    w.get["git/matching-refs/heads/train/hand-"] = '[{"ref":"refs/heads/train/hand-2-900","object":{"sha":"f00d"}}]'
+    w.get["actions/workflows/ci.yml/runs?event=push&branch=train/hand-2-900&head_sha=f00d&per_page=1"] =
+      if waits then '{"workflow_runs":[{"id":4,"status":"in_progress","conclusion":null,"run_attempt":1}]}'
+        else '{"workflow_runs":[{"id":4,"status":"completed","conclusion":"failure","run_attempt":1}]}' end
+    local said = step(w)
+    assert((said:find("train/run-77-1 holds 2: #2, #3", 1, true) == nil) == waits and #w.pushes == (if waits then 0 else 1 end), said)
+  end
+end
+
 --- The line that deletes the branch `name`, which stood at `sha`.
 local function deletes(name: string, sha: string): string
   return PUSH .. "--force-with-lease=refs/heads/" .. name .. ":" .. sha .. " " .. TO .. ":refs/heads/" .. name
