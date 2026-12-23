@@ -101,6 +101,7 @@
         join: "${{ steps.choose.outputs.join }}",
         alone: "${{ steps.choose.outputs.alone }}",
         products: "${{ steps.choose.outputs.products }}",
+        train: "${{ steps.train.outputs.run }}",
       },
       steps: [
         {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
@@ -126,6 +127,78 @@
           env: {BASE: "${{ steps.base.outputs.sha }}", MACOS: "${{ inputs.macos }}"},
           run: "cosmic-ci jobs",
         },
+        # The green train's run that tested the commit main moved to
+        # (ci/carry.tl); none where it finds none.
+        {
+          name: "find the train that tested main's commit",
+          id: "train",
+          if: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+          env: {GH_TOKEN: "${{ github.token }}"},
+          run: "cosmic-ci carry-find",
+        },
+      ],
+    },
+    # On a push to main, what the train that tested this very commit left of
+    # each Linux leg's suite: its verdicts and compiles, saved as main's
+    # newest before a suite starts. So main's suites stand on them, and a
+    # pull request made on the commit need not wait for main's run to end.
+    # Every step may fail: the suites then run what does not stand.
+    carry: {
+      needs: ["jobs"],
+      if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success') && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.jobs.outputs.train != ''",
+      name: "carry-${{ matrix.leg }}",
+      strategy: {
+        "fail-fast": false,
+        matrix: {leg: ["linux-x86_64", "linux-aarch64", "alpine-x86_64"]},
+      },
+      defaults: {run: {"working-directory": "ci", shell: "sh"}},
+      "runs-on": "ubuntu-24.04",
+      # actions: to download the train's artifacts.
+      permissions: {contents: "read", actions: "read"},
+      "timeout-minutes": 10,
+      steps: [
+        {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
+        {name: "fetch the pinned CI driver", run: "sh ../.github/scripts/cosmic-driver.sh"},
+        # Into the paths the legs restore them to: a cache is found only
+        # under the path it was saved from.
+        {
+          name: "download the train's verdicts and compiles",
+          id: "download",
+          "continue-on-error": true,
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {
+            name: "carry-${{ matrix.leg }}",
+            path: "${{ runner.temp }}",
+            "run-id": "${{ needs.jobs.outputs.train }}",
+            "github-token": "${{ github.token }}",
+          },
+        },
+        {
+          name: "name the train's caches",
+          id: "keys",
+          if: "steps.download.outcome == 'success'",
+          run: "cosmic-ci carry-keys \"${{ matrix.leg }}\" \"$RUNNER_TEMP/carry-keys\"",
+        },
+        {
+          name: "save the train's verdicts as main's",
+          if: "env.COSMIC_CI_SAVES == 'true' && steps.keys.outputs.verdicts != ''",
+          "continue-on-error": true,
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/verdicts",
+            key: "${{ steps.keys.outputs.verdicts }}",
+          },
+        },
+        {
+          name: "save the train's compiles as main's",
+          if: "env.COSMIC_CI_SAVES == 'true' && steps.keys.outputs.compiles != ''",
+          "continue-on-error": true,
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/build-cache",
+            key: "${{ steps.keys.outputs.compiles }}",
+          },
+        },
       ],
     },
     # A platform leg, whole (part `all`) or one part of it. A pull request
@@ -146,7 +219,7 @@
     # shows is met there, after the change landed, and holds up the
     # prerelease.
     platform: {
-      needs: ["jobs"],
+      needs: ["jobs", "carry"],
       if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success')",
       name: "${{ matrix.name }}",
       defaults: {run: {"working-directory": "ci", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"}},
@@ -167,6 +240,9 @@
       env: {
         COSMIC_WORKER: "${{ matrix.leg }}",
         TARGET: "${{ matrix.target }}",
+        # Whether the job uploads what it used for main's push to take
+        # (`carry` above): a train's suites.
+        COSMIC_CI_CARRIES: "${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && matrix.part == 'suite' }}",
         # The checked suite and the format check run in jobs and steps
         # of their own (`checked`, "check the tree's format" below).
         COSMIC_CI_CHECKED_SUITE: "skip",
@@ -514,7 +590,7 @@
         {
           name: "keep only this run's compiles and parses",
           id: "compiles-trim",
-          if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && env.COSMIC_CI_SAVES == 'true'",
+          if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
           run: "cosmic-ci compiles-trim \"${{ steps.setup.outputs.since }}\" \"${{ runner.temp }}/compiles-restored.db\"",
         },
         # A run that failed keeps what it restored too (`whole`). Else cut
@@ -522,7 +598,7 @@
         {
           name: "keep only this run's test verdicts",
           id: "verdicts-trim",
-          if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && env.COSMIC_CI_SAVES == 'true'",
+          if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
           run: "cosmic-ci verdicts-trim ${{ job.status == 'success' && steps.setup.outputs.since || 'whole' }}",
         },
         # The driver's records, the container's removal and the tree's
@@ -538,6 +614,31 @@
             diagnostics: "${{ runner.temp }}/cosmic-ci/platform/local-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/portable-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/checked-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/fixture-test-diagnostics\n",
             image: "${{ matrix.image }}",
             shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}",
+          },
+        },
+        # A train's, for main's push to save under the names given here: only
+        # a green train's are taken (ci/carry.tl), and one that cannot be
+        # uploaded costs main's push time, never the train.
+        {
+          name: "name the caches main takes from this train",
+          id: "carry",
+          if: "env.COSMIC_CI_CARRIES == 'true' && steps.verdicts-trim.outputs.digest != '' && steps.compiles-trim.outputs.digest != ''",
+          shell: "sh",
+          env: {VERDICTS: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}", COMPILES: "compiles-${{ matrix.leg }}-${{ steps.compiles-trim.outputs.digest }}"},
+          run: "printf '%s\\n' \"$VERDICTS\" \"$COMPILES\" > \"$RUNNER_TEMP/carry-keys\"",
+        },
+        {
+          name: "upload the verdicts and compiles main takes from this train",
+          if: "steps.carry.outcome == 'success'",
+          "continue-on-error": true,
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "carry-${{ matrix.leg }}",
+            path: "${{ runner.temp }}/carry-keys\n${{ runner.temp }}/verdicts\n${{ runner.temp }}/build-cache\n",
+            "if-no-files-found": "error",
+            # A job run again uploads again.
+            overwrite: true,
+            "retention-days": 1,
           },
         },
         # Whatever failed (a failing verdict takes a passing one out),
@@ -808,7 +909,7 @@
     # since a skipped required check passes.
     ci: {
       name: "${{ github.event_name == 'push' && 'ci' || 'gate' }}",
-      needs: ["jobs", "platform", "checked"],
+      needs: ["jobs", "carry", "platform", "checked"],
       if: "always() && !(cancelled() && github.event_name == 'pull_request')",
       "runs-on": "ubuntu-24.04",
       # actions: to list the train's ref's caches again.
@@ -847,6 +948,8 @@
           env: {
             RESULT: "${{ needs.platform.result }}",
             CHECKED: "${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'success' || needs.checked.result }}",
+            # Main's push alone has it, and only where a train tested the commit.
+            CARRY: "${{ needs.carry.result == 'skipped' && 'success' || needs.carry.result }}",
             JOBS: "${{ github.event_name == 'pull_request' && 'success' || needs.jobs.result }}",
             # A run on a tag fails: its head_branch is the tag's name, so one
             # on a tag named main would read as main's to prerelease.yml, and
@@ -854,7 +957,7 @@
             # code on that tag may have saved.
             REF_TYPE: "${{ github.ref_type }}",
           },
-          run: "echo \"jobs: $JOBS; legs: $RESULT; checked suites: $CHECKED; ref type: $REF_TYPE\"; [ \"$REF_TYPE\" != tag ] && [ \"$JOBS\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]",
+          run: "echo \"jobs: $JOBS; carry: $CARRY; legs: $RESULT; checked suites: $CHECKED; ref type: $REF_TYPE\"; [ \"$REF_TYPE\" != tag ] && [ \"$JOBS\" = success ] && [ \"$CARRY\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]",
         },
         {
           name: "bootstrap the pinned provenance driver",
