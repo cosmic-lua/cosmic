@@ -21,7 +21,7 @@ local REPAIRED <const> = "\nmain.tl: with `local` written for `global`, as the f
 --- What the grammar says of a `function NAME()` that declares a global.
 local function bare(name: string): string
   return ": `function " .. name .. "(...)` declares a global (bare_function): write `local function " .. name ..
-    "(...)`; a module shares a function by returning it for others to `require`"
+    "(...)`, or `" .. name .. " = function(...)` where a local `" .. name .. "` is declared above; a module shares a function by returning it for others to `require`"
 end
 
 --- Compiles the project of `files` (filename -> source) under `tmp/<case>`: the result, or nil and what the build

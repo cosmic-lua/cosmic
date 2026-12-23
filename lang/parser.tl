@@ -2375,7 +2375,8 @@ local function parse_function_statement(): Ast.Stat
       fix)
   elseif #path == 1 then
     report("bare_function", first, "`function " .. joined .. "(...)` declares a global",
-      "write `local function " .. joined .. "(...)`; a module shares a function by returning it for " ..
+      "write `local function " .. joined .. "(...)`, or `" .. joined .. " = function(...)` where a local " ..
+        "`" .. joined .. "` is declared above; a module shares a function by returning it for " ..
         "others to `require`")
   elseif #path > 2 then
     local parts: mut {string} = {}

@@ -325,9 +325,9 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     end
   end
   local e = peel(node)
-  -- An argument of a library's function: the program cannot edit what that takes.
+  -- An argument of a library's function, or a field of its record: the program cannot edit what that takes.
   local argument = ctx.argument
-  local library = argument ~= nil and Naming.fixed(ctx, argument.module)
+  local library = Naming.fixed(ctx, if argument ~= nil then argument.module else ctx.wanted_by end)
   if code == "nil" then
     -- A function given may be called with nil where it takes none: `r` is of the parameter alone.
     local first, second = r.path[1], r.path[2]
