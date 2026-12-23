@@ -141,7 +141,7 @@ local function test_a_listed_file_that_is_missing_is_a_complaint(tmp: string)
   local report = Islands.check(root, { "internal/build/missing.tl" }, Env.all())
   assert(#report.complaints == 1, table.concat(report.complaints, "\n"))
   local missing = assert(report.complaints[1])
-  assert(missing:find("internal/build/missing.tl (listed in ci/bootstrap-files.txt): its check exited 1, not 0: ", 1, true) == 1, missing)
+  assert(missing:find("internal/build/missing.tl (listed in ci/bootstrap-files.txt): its check exited 5, not 0: ", 1, true) == 1, missing)
   assert(missing:find("No such file or directory", 1, true) ~= nil, missing)
 end
 

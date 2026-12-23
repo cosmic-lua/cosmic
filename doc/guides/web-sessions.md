@@ -303,34 +303,17 @@ local function test_a_user_lists_their_sessions_and_ends_one_by_its_id()
 end
 ```
 
-`cosmic test` builds the project and runs the file. The next block does it
-through [`cosmic.child`], as the guide for the command line does.
+`cosmic test` builds the project and runs the file. `--quiet` leaves out the
+figures of a run that passes.
 
-```teal
-local Child = require("cosmic.child")
-local Env = require("cosmic.env")
-local Proc = require("cosmic.proc")
-local Clock = require("cosmic.clock")
-
-local relaunch = assert(Proc.relaunch())
-local env = Env.all()
-for name, value in pairs(relaunch.env) do env[name] = value end
-env["COSMIC_TEST_SANDBOX"] = "0"
-local argv = { table.unpack(relaunch.argv) }
-argv[#argv + 1] = "test"
-local said = assert(Child.run(argv,
-  { env = env, fds = relaunch.fds, cwd = tmp, stdout = "capture", stderr = "capture",
-    timeout_ns = Clock.seconds(120) }))
-local out = (said.stderr or "") .. (said.stdout or "")
--- The whole run where it did not pass, so a failure says which test and why.
-print(out:match("test: %d+ tests? passed") or out)
+```sh
+cosmic test --quiet
 ```
 
 ```output
 test: 8 tests passed
 ```
 
-[`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.web`]: ../../cosmic/web/init.tl
 [`Dev.app`]: ../../cosmic/web/dev.tl
 [`Secret.generate`]: ../../cosmic/web/secret.tl

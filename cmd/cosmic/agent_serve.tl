@@ -551,14 +551,14 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local handed, hand_why = Auth.hand()
   if handed == nil then
     say("serve: the session did not start: " .. tostring(hand_why))
-    return 2
+    return 5
   end
   local child, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream",
     env = handed.env, fds = handed.fds })
   handed.release()
   if child == nil then
     say("serve: the session did not start: " .. tostring(why))
-    return 2
+    return 5
   end
   local stdin = assert(child.stdin_stream)
   -- The session's first line comes once it has started: held to its sandbox, with a database and a credential. Only
@@ -592,7 +592,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
       elseif first_why ~= nil then tostring(first_why) .. "; " else "" end
     say("serve: the session did not start: " .. late ..
         "the rpc process ended" .. ended .. "; no page is served")
-    return if result ~= nil and result.code ~= nil and result.code ~= 0 then result.code else 2 end
+    return if result ~= nil and result.code ~= nil and result.code ~= 0 then result.code else 5 end
   end
   local over = false
   local built = Serve.build{
@@ -622,7 +622,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
         if signalled ~= nil then return end
         local ended = if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end
         built.finish(if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end)
-        code = if result ~= nil and result.code ~= nil and cut == "" then result.code else 1 end
+        code = if result ~= nil and result.code ~= nil and cut == "" then result.code else 5 end
         -- The page reads the exit event before the server goes.
         local _, _ = Clock.sleep(Serve.LINGER_NS)
         server:stop()
@@ -647,7 +647,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   if guard ~= nil then local _, _ = guard:release() end
   if served == nil then
     say("serve: " .. tostring(trouble))
-    return 2
+    return 5
   end
   local signo = signalled
   if signo ~= nil then return 128 + signo end

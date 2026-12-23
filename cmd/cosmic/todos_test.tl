@@ -710,7 +710,7 @@ local function test_todos_refuses_a_held_database_of_another_schema(tmp: string)
     env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) } })
   assert(held:exec("ROLLBACK"))
   assert(held:close())
-  assert(result.code == 1, tostring(result.code) .. ": " .. result.stdout .. result.stderr)
+  assert(result.code == 5, tostring(result.code) .. ": " .. result.stdout .. result.stderr)
   assert(result.stderr:find("another tool's", 1, true), result.stderr)
   assert(not result.stdout:find("a.tl", 1, true), result.stdout)
 end
@@ -741,7 +741,7 @@ local function test_todos_reads_a_held_database_only_where_its_own_code_staged_i
   local other = invoke.run({ "todos", "list" }, { cwd = root, env = env })
   assert(held:exec("ROLLBACK"))
   assert(held:close())
-  assert(other.code == 1, tostring(other.code) .. ": " .. other.stdout .. other.stderr)
+  assert(other.code == 5, tostring(other.code) .. ": " .. other.stdout .. other.stderr)
   assert(other.stderr:find("was staged by the tool of boot hash another tool", 1, true), other.stderr)
   assert(not other.stdout:find("a.tl", 1, true), other.stdout)
 end

@@ -82,6 +82,16 @@ local function test_the_analyzer_fails_a_null_dereference_and_passes_its_fix(tmp
   end
 end
 
+--- While dumps and analyses are both left, the dumps have one slot and the analyzer the others.
+local function test_a_dump_has_a_slot_until_none_is_left()
+  assert(not c.analysis_next(3, 0, 0, 4), "no analysis is left")
+  assert(c.analysis_next(0, 2, 3, 4), "no dump is left")
+  assert(c.analysis_next(3, 2, 2, 4))
+  assert(not c.analysis_next(3, 2, 3, 4), "the analyzer took the dumps' slot")
+  assert(not c.analysis_next(3, 2, 0, 1), "with one slot the dumps go first")
+  assert(c.analysis_next(0, 2, 0, 1))
+end
+
 --- A file whose compile reads what it read where main's checks ran passes the analyzer there, and is not analyzed; a
 --- tree whose every file is so is not compiled either. One file changed has the others dumped again and not analyzed.
 local function test_what_main_checked_is_not_checked_again(tmp: string)

@@ -790,7 +790,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
   local standing, standing_trouble = reboot.standing(root, seen)
   if standing == nil then
     log:complain("todos: " .. standing_trouble)
-    return nil, 1
+    return nil, 5
   end
   -- Made again where it is of another schema and no run holds it, as a
   -- build makes it; where the check above went on without holding the
@@ -803,7 +803,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
     local opening, open_trouble = work.try_open_remaking(root)
     if opening == nil then
       log:complain("todos: " .. open_trouble)
-      return nil, 1
+      return nil, 5
     end
     handle, other = opening.handle, opening.other_schema
   end
@@ -819,7 +819,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
     if staged == nil then
       local _, _ = work.abort(handle)
       log:complain("todos: " .. stage_trouble)
-      return nil, 1
+      return nil, 5
     end
     db = handle.db
   else
@@ -830,13 +830,13 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
       local opened, read_trouble = Sqlite.open(working)
       if opened == nil then
         log:complain("todos: " .. working .. ": " .. tostring(read_trouble))
-        return nil, 1
+        return nil, 5
       end
       local found, schema_trouble = work.other_schema(opened)
       if found == nil and schema_trouble ~= "" then
         local _, _ = opened:close()
         log:complain("todos: " .. schema_trouble)
-        return nil, 1
+        return nil, 5
       end
       if found == nil then
         readable = opened
@@ -848,20 +848,20 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
     if readable == nil then
       work.tell_other_schema("todos", working, other or "", root)
       log:complain("todos: no TODOs listed, the working database being another tool's")
-      return nil, 1
+      return nil, 5
     end
     -- Rows this process did not stage: another code's it reads none of.
     local staged_by, staged_by_trouble = work.other_code(readable)
     if staged_by == nil and staged_by_trouble ~= "" then
       local _, _ = readable:close()
       log:complain("todos: " .. staged_by_trouble)
-      return nil, 1
+      return nil, 5
     end
     if staged_by ~= nil then
       local _, _ = readable:close()
       work.tell_other_code("todos", working, staged_by, root)
       log:complain("todos: no TODOs listed, the working database being staged by another tool's code")
-      return nil, 1
+      return nil, 5
     end
     -- A file whose tables are not this tool's, though its stamps say so, is read no more than another tool's is.
     local typed, typed_trouble = Sqlite.hold(readable, work_schema.Database)
@@ -869,11 +869,11 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
       local _, _ = readable:close()
       if typed_trouble.code ~= nil then
         log:complain("todos: " .. tostring(typed_trouble))
-        return nil, 1
+        return nil, 5
       end
       work.tell_other_schema("todos", working, "of another shape", root)
       log:complain("todos: no TODOs listed, the working database being another tool's")
-      return nil, 1
+      return nil, 5
     end
     db = typed
   end
@@ -886,7 +886,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
       local _, _ = db:close()
     end
     log:complain("todos: " .. trouble)
-    return 1
+    return 5
   end
   local listing, list_trouble: todos.Listing?, string
   if handle ~= nil then
@@ -918,7 +918,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
     local closed, close_trouble = work.close(handle)
     if not closed then
       log:complain("todos: " .. close_trouble)
-      return nil, 1
+      return nil, 5
     end
   else
     local _, _ = db:close()

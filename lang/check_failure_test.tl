@@ -113,8 +113,8 @@ local function test_three_lists_are_tied_by_the_one_that_is_nil()
     "  if k == 1 then\n    return true, 1\n  elseif k == 2 then\n    return false, \"c\"\n  end\n  return nil, \"no\"\nend\n"
   Programs.stands(head .. "local v, why = f(3)\nif v == nil then\n  print(#why)\nelse\n  print(v, why)\nend\n", "2")
   assert(Programs.type_of(head .. "local v, why = f(1)\nif v ~= nil then\n  local seen = why\nend\n", "seen") == "integer | string")
-  -- `false` is a value of the second list, so a test of truth tells nothing.
-  Programs.refused(head .. "local v, why = f(3)\nif v then\n  print(why)\nelse\n  print(#why)\nend\n", "condition_type operand_type")
+  -- `false` is a value of the second list, so a test of truth leaves two lists where it fails.
+  Programs.refused(head .. "local v, why = f(3)\nif v then\n  print(why + 1)\nelse\n  print(#why)\nend\n", "condition_type")
 end
 
 local function test_a_function_that_assigns_a_local_leaves_it_untied()

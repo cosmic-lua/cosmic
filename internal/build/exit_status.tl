@@ -9,7 +9,7 @@ local log = require("internal.build.logger").log
 
 local record exit_status
   --- The exit code of a run whose tree, or a module the run needs, did not compile: the checker refused it, or it
-  --- does not parse. A failing test, a failed write and a lost file are 1.
+  --- does not parse. A failing test is 1, a failed write or a lost file 5.
   mut uncompiled: integer
 end
 

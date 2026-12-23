@@ -251,7 +251,7 @@ do
     print("relay: SKIP the relay's lines on the terminal: the relay cannot start here:" .. shown_of(caller))
     finish(caller)
   else
-    assert(result.code == 1, "exit status " .. tostring(result.code) .. shown_of(caller))
+    assert(result.code == 5, "exit status " .. tostring(result.code) .. shown_of(caller))
     local line = "relay: #1 socks5 example.invalid:443: refused: not granted: --connect example.invalid:443\r\n"
     assert(caller.shown:find(line, 1, true), "the relay's decision line is not one of the terminal's: " ..
         shown_of(caller))

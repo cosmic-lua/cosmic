@@ -179,7 +179,7 @@ local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): 
   local absolute, absolute_trouble = Fs.absolute(file)
   if absolute == nil then
     log:complain("test: --mutate: " .. tostring(absolute_trouble))
-    return 2
+    return 5
   end
   if absolute:sub(1, #root + 1) ~= root .. "/" then
     log:complain("test: --mutate: " .. file .. " is not in the tree at " .. root)
@@ -220,7 +220,7 @@ local function options_of(argv: {string}): Read
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain("test: " .. tostring(root_trouble))
-    return { code = 1 }
+    return { code = 5 }
   end
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
@@ -228,6 +228,17 @@ local function options_of(argv: {string}): Read
     return { code = 2 }
   end
   local mutated = parsed.values["--mutate"]
+  -- A quiet run's one line is of a run of tests that says no more: these ask it to print something.
+  if parsed.set["--quiet"] == true then
+    for _, flag in ipairs({ "--bench", "--census", "--check-types", "--list", "--mutate", "--show-output" }) do
+      if parsed.set[flag] == true or parsed.values[flag] ~= nil or
+          flag == "--check-types" and Env.read("COSMIC_TEST_CHECK_TYPES") == "1" then
+        local asked = if parsed.set[flag] == true or parsed.values[flag] ~= nil then flag else "COSMIC_TEST_CHECK_TYPES=1" end
+        log:complain("test: " .. asked .. " asks for output that --quiet leaves out: ask for one")
+        return { code = 2 }
+      end
+    end
+  end
   if mutated ~= nil then return { code = mutation_run(root, mutated, parsed) } end
   local fuzz_deep = false
   local floors: test_report.Floors? = nil
@@ -296,7 +307,7 @@ local function options_of(argv: {string}): Read
   local absent = TestSelection.absent(selectors, root)
   if #absent > 0 then
     log:complain(TestSelection.unmatched(absent, root))
-    return { code = 1 }
+    return { code = 5 }
   end
   local list = parsed.set["--list"] == true
   if list then
@@ -386,7 +397,7 @@ local function options_of(argv: {string}): Read
     argv = argv, root = root, limits = limits, sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,
     consult = consult, accept_foreign = accept_foreign, census = census, checks = checks, bail = bail,
     show_output = show_output, shard = shard, floors = floors, profile = profile, bench = bench,
-    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case, list = list,
+    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case, list = list, quiet = parsed.set["--quiet"] == true,
   } }
 end
 

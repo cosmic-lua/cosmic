@@ -8,6 +8,7 @@ local Naming = require("lang.check.naming")
 local ValueLists = require("lang.check.values")
 local Refusals = require("lang.check.refusals")
 local Lookup = require("lang.check.members")
+local Places = require("lang.check.places")
 local type Type = Types.Type
 local type Ctx = Context.Ctx
 local base_of = Context.base_of
@@ -303,6 +304,9 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
     return "true"
   end
   local fix = "remove the condition: " .. s .. " is never false"
+  local tested = Places.place_of(ctx, ctx.flow, node)
+  local narrowed = if tested ~= nil and nilable(tested.declared) then
+    ", or remove the condition where it asks for nil: " .. s .. " is not nil here" else "" end
   if (t.tag == "var") then
     fix = "a type parameter may be nil or false: test it with `" .. text_of(ctx, node) .. " ~= nil` where it is bounded"
   elseif default ~= nil then
@@ -319,9 +323,9 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
       "" end) ..
       ", so the default is never used: " .. cut
   elseif all_text(t) then
-    fix = "write the test: `" .. text_of(ctx, node) .. " ~= \"\"`"
+    fix = "write the test: `" .. text_of(ctx, node) .. " ~= \"\"`" .. narrowed
   elseif tag == "integer" or tag == "number" then
-    fix = "write the test: `" .. text_of(ctx, node) .. " ~= 0`"
+    fix = "write the test: `" .. text_of(ctx, node) .. " ~= 0`" .. narrowed
   end
   report(ctx, "condition_type", node, s .. " is " .. tq(ctx, t) .. ", which is no boolean or optional, so it is no condition",
     fix, { show(ctx, t) })
