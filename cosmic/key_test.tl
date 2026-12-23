@@ -697,3 +697,21 @@ local function test_rfc_8410s_ed25519_key_with_its_public_key_reads()
   assert(Codec.hex(key.public.bytes) == "19bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1",
     Codec.hex(key.public.bytes))
 end
+
+--- One signature of a short message by a key of `alg`.
+local function signs(b: Bench.B, alg: Key.Alg)
+  local key = Key.generate(alg)
+  b.reset()
+  for _ = 1, b.n do
+    local _ = key:sign("message")
+  end
+end
+
+local function bench_sign_p256(b: Bench.B) signs(b, "p256") end
+local function bench_sign_ml_dsa_44(b: Bench.B) signs(b, "ml-dsa-44") end
+local function bench_sign_ml_dsa_65(b: Bench.B) signs(b, "ml-dsa-65") end
+local function bench_generate_ml_dsa_65(b: Bench.B)
+  for _ = 1, b.n do
+    local _ = Key.generate("ml-dsa-65")
+  end
+end
