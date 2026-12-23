@@ -90,7 +90,7 @@ assert(Fs.put(Fs.stdout, "ready\n"))
 while not assert(Fs.status(top .. "/../stop")).exists do
   for _, name in ipairs(assert(Fs.list(top))) do
     if name:find("^cosmic%-root%-") ~= nil then
-      -- The start opens it right after it makes it, and does not find one moved before that.
+      -- The start opens it right after it makes it, and most often has by then.
       assert(Clock.sleep(200000))
       -- Written first: a start may fail of the move before `moved` is written.
       assert(Fs.write(top .. "/../moving", ""))
@@ -108,16 +108,22 @@ end
   local child <close> = assert(Child.start(mover.argv, mover.options))
   assert(assert(child.stdout_stream):read(6) == "ready\n")
   local runs = 0
-  while Fs.read(tmp .. "/moved") == nil do
+  -- A start whose directory went before it opened it holds none to remove, and says so: that one stays, and another
+  -- start is tried.
+  local early = 0
+  while (math.tointeger(tonumber(Fs.read(tmp .. "/moved") or "0")) or 0) <= early do
     runs = runs + 1
     assert(runs < 100, "no start's directory was moved")
     local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--grant", tmp .. ":r",
       "--grant", program .. ":rx", "--", program, "--version" }, top)
     if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then Test.skip(ran.err) end
     assert(ran.code == 0 or Fs.read(tmp .. "/moving") ~= nil, tostring(ran.code) .. ran.err)
+    if ran.err:find("child: start: No such file or directory", 1, true) ~= nil then
+      early = early + 1
+    end
   end
   assert(Fs.write(tmp .. "/stop", ""))
   assert(child:wait())
   local left = assert(Fs.list(top))
-  assert(#left == 0, table.concat(left, " "))
+  assert(#left == early, tostring(early) .. ": " .. table.concat(left, " "))
 end
