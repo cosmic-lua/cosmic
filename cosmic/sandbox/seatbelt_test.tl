@@ -127,7 +127,98 @@ local function test_a_cap_pins_the_directories_on_its_way()
   assert(read.text:find("CAP_DIR_", 1, true) == nil, read.text)
 end
 
---- ROOT, `tmp`, the terminal and each grant are a parameter; a start takes at most
+--- Many files of the same letters are named by few anchored patterns, each
+--- value a parameter, in which "." stands for itself; a directory, a path a
+--- pattern does not take as it is, a socket and the files of a few keep a
+--- rule each.
+local function test_many_files_of_the_same_letters_share_patterns()
+  local grants: mut {Sandbox.Grant} = {}
+  local paths: mut {string:Seatbelt.Path} = {}
+  local function add(path: string, letters: string, directory: boolean)
+    grants[#grants + 1] = { path = path, letters = letters }
+    paths[path] = { path = path, directory = directory }
+  end
+  for i = 1, 400 do
+    add(string.format("/data/a b/@x~1+y/file-%03d.txt", i), "r", false)
+  end
+  add("/data/dir", "r", true)
+  add("/data/(odd)", "r", false)
+  add("/data/caf\u{e9}", "r", false)
+  add("/data/written", "rw", false)
+  add("/data/socket", "ru", false)
+  local out = compile({ grants = grants }, paths)
+  local seen: mut {string:boolean} = {}
+  local patterns, bytes = 0, 0
+  for name, value in pairs(out.parameters) do
+    if name:find("^FILES_") ~= nil then
+      patterns = patterns + 1
+      bytes = math.max(bytes, #value)
+      assert(out.text:find('(allow file-read* file-map-executable (regex (param "' .. name .. '")))', 1, true), out.text)
+      local inner = assert(value:match("^%^%((.*)%)%$$"), value)
+      for one in inner:gmatch("[^|]+") do
+        assert(one:find("[^\\][.+]") == nil, one)
+        seen[one:gsub("\\([.+])", "%1")] = true
+      end
+    end
+  end
+  assert(patterns > 1 and patterns < 10 and bytes < 5000, tostring(patterns) .. " patterns, the longest " .. tostring(bytes))
+  local count = 0
+  for path in pairs(seen) do
+    assert(paths[path] ~= nil, path)
+    count = count + 1
+  end
+  assert(count == 400, tostring(count))
+  local rest: mut {string} = {}
+  for i = 1, 5 do
+    rest[i] = out.parameters["PATH_" .. tostring(i)]!
+  end
+  table.sort(rest)
+  assert(table.concat(rest, " ") == "/data/(odd) /data/caf\u{e9} /data/dir /data/socket /data/written")
+  assert(out.parameters["PATH_6"] == nil and not out.text:find("/data", 1, true), out.text)
+  -- A few files are a rule each.
+  local few = compile({ grants = { grants[1]!, grants[2]! } }, paths)
+  assert(few.parameters["PATH_2"] ~= nil and few.parameters["FILES_1"] == nil, few.text)
+end
+
+--- A pattern holds the files of one set of letters, 32 or more, and gives
+--- them those letters alone: a capped file is among those of the letters its
+--- cap leaves.
+local function test_a_pattern_gives_its_files_their_letters_alone()
+  local paths: mut {string:Seatbelt.Path} = {}
+  local function files(count: integer, prefix: string, letters: string, into: mut {Sandbox.Grant})
+    for i = 1, count do
+      local path = prefix .. tostring(i)
+      into[#into + 1] = { path = path, letters = letters }
+      paths[path] = { path = path, directory = false }
+    end
+  end
+  local grants: mut {Sandbox.Grant} = { { calls = "fattr" }, { at_most = "/w/1", letters = "r" } }
+  files(32, "/r/", "r", grants)
+  files(33, "/w/", "rw", grants)
+  files(31, "/x/", "rx", grants)
+  local out = compile({ grants = grants }, paths)
+  local given: mut {string:mut {string}} = {}
+  for operations, name in out.text:gmatch('%(allow ([^()]+) %(regex %(param "([%w_]+)"%)%)%)') do
+    local members = assert(out.parameters[name]):sub(3, -3)
+    local first = if ("|" .. members):find("|/r/1|", 1, true) ~= nil then "r" else members:sub(2, 2) end
+    local rules_of: mut {string} = given[first] or {}
+    rules_of[#rules_of + 1] = operations
+    given[first] = rules_of
+    local own = 0
+    for one in members:gmatch("[^|]+") do
+      assert(one:sub(1, 3) == "/" .. first .. "/" or (first == "r" and one == "/w/1"), first .. " holds " .. one)
+      if one ~= "/w/1" then own = own + 1 end
+      assert(first == "r" or one ~= "/w/1", "a capped file is in a pattern that writes")
+    end
+    assert(own == 32, members)
+  end
+  assert(table.concat(given["r"] or {}, "; ") == "file-read* file-map-executable", out.text)
+  assert(table.concat(given["w"] or {}, "; ") == "file-read* file-map-executable; file-write-data; " ..
+      "file-write-mode file-write-owner file-write-times file-write-flags file-write-xattr", out.text)
+  assert(given["x"] == nil, "31 files share a pattern")
+end
+
+--- ROOT, `tmp`, the terminal and each grant count as a parameter; a start takes at most
 --- SEATBELT_PARAMETER_MAX.
 local function test_more_parameters_than_a_start_takes_are_refused()
   local most = require("internal.cosmic.process").SEATBELT_PARAMETER_MAX
