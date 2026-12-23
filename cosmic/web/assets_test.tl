@@ -223,6 +223,11 @@ local function test_directory_of_the_filesystem_root_serves_its_files(tmp: strin
   assert(Fs.write(tmp .. "/f.txt", "inside"))
   local real = assert(Fs.absolute(tmp))
   local asset, why = Assets.directory("/"):get(real:sub(2) .. "/f.txt")
+  if real:find("/.", 1, true) ~= nil then
+    -- A TMPDIR in a hidden directory, as cosmic agent gives its commands: the file is found, and refused for that alone.
+    assert(asset == nil and tostring(why):find("(a hidden file)", 1, true) ~= nil, why)
+    return
+  end
   assert(asset ~= nil and asset.data == "inside", why)
 end
 
