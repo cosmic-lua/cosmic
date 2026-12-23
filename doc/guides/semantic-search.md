@@ -173,7 +173,7 @@ local function chunk(text: string, limit: integer): {Span}
   local pos = 1
   while pos <= #text do
     local gap_from, gap_to = text:find("\n%s*\n", pos)
-    local stop = (gap_from or #text + 1) - 1
+    local stop = (gap_from or (#text + 1)) - 1
     if stop >= pos then
       paragraphs[#paragraphs + 1] = { start = pos, stop = stop }
     end

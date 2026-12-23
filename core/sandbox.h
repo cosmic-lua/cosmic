@@ -42,6 +42,13 @@ struct sandbox_file_id {
    * bind of a directory above it (core/spawn.c's `settle_names`), which so
    * shows the host's directory the path was resolved in. */
   bool shown;
+  /* The path placed at its nearest directory above, or -1; whether the
+   * directories between the two are mount points of their own; and whether
+   * this path is above one so held (core/spawn.c's `settle_names`,
+   * core/sandbox_root.c's `hold_way`). */
+  int by;
+  bool held;
+  bool holds;
 };
 
 /* Everything a spawned child reads between starting and exec, made ready
@@ -144,6 +151,9 @@ struct spawn_plan {
   const char *const *bound_at;
   const int *unveiled_writable;
   const int *unveiled_noexec;
+  /* Whether each path is bound from what the root shows at its name
+   * already, not from the host's path (a bind's `over`). */
+  const int *unveiled_over;
   /* With `dropping`: whether each path is mounted idmapped, so the user
    * the child runs as owns what the path's owner does (core/sandbox_root.c's `idmapped_tree`);
    * and, where the child makes each mount, its descriptor, which it

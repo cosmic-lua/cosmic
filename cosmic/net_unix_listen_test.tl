@@ -43,7 +43,7 @@ local function test_mode_sets_the_socket_files_bits(tmp: string)
   local _server <close> = server
   assert(after == 0x12, "the umask changed")
   local st = seen(path)
-  assert(st.kind == "socket" and st.mode & 0x1ff == 0x180, ("%o"):format(st.mode))
+  assert(st.kind == "socket" and (st.mode & 0x1ff) == 0x180, ("%o"):format(st.mode))
   local _conn <close> = assert(Net.connect(server.address))
   local _accepted <close> = assert(server:accept())
 end
@@ -66,7 +66,7 @@ local function test_replace_takes_a_stale_socket_files_name(tmp: string)
   local path = tmp .. "/s.sock"
   stale_at(tmp, path)
   local server <close> = assert(Net.listen(Net.unix(path), { stale = "replace", mode = 0x180 }))
-  assert(seen(path).mode & 0x1ff == 0x180)
+  assert((seen(path).mode & 0x1ff) == 0x180)
   local _conn <close> = assert(Net.connect(server.address))
   local _accepted <close> = assert(server:accept())
 end
@@ -166,7 +166,7 @@ local function test_replace_and_mode_hold_for_a_long_path(tmp: string)
   local path = dir .. "/long.sock"
   stale_at(dir, path)
   local server <close> = assert(Net.listen(Net.unix(path), { stale = "replace", mode = 0x180 }))
-  assert(seen(path).mode & 0x1ff == 0x180)
+  assert((seen(path).mode & 0x1ff) == 0x180)
   local _conn <close> = assert(Net.connect(server.address))
   local _accepted <close> = assert(server:accept())
   local live, why = Net.listen(Net.unix(path), { stale = "replace" })

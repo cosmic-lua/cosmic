@@ -92,7 +92,7 @@ local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local type Ctx = Context.Ctx
 local type Tie = Context.Tie
-local type Fill = Context.Fill
+local type Range = Context.Range
 local type Grow = Context.Grow
 local type Loop = Context.Loop
 local type Lost = Context.Lost
@@ -485,7 +485,7 @@ local function apply_call(ctx: Ctx, node: Ast.Call, ft: Type, expected: Type?): 
       -- A weak table: an empty literal with `{ __mode = ... }`, which only tells the collector what it may drop. It is
       -- the map that its place declares.
       local wanted = if expected ~= nil then ctx.store:non_nil(expected) else nil end
-      if wanted ~= nil and ((wanted.tag == "map") and wanted.mut or wanted == ctx.invalid) then
+      if wanted ~= nil and (((wanted.tag == "map") and wanted.mut) or wanted == ctx.invalid) then
         -- An invalid type was refused where it is written.
         if (ft.tag == "fn") and ctx.typed then
           ctx.callees[base_of(node).id] = ft
@@ -1856,8 +1856,8 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       local v = ctx.scoped.vars[id]
       local declared = ctx.vars[id]
       local t = vals ~= nil and value_at(ctx, vals, i) or nil -- checked: and_ternary
-      local given = t ~= nil and declared ~= nil and v ~= nil and PLACE_KINDS[v.kind] and not v.closure_assigned and -- checked: or_mix
-        value_narrowing(ctx, t, declared) or nil
+      local given = (t ~= nil and declared ~= nil and v ~= nil and PLACE_KINDS[v.kind] and not v.closure_assigned and -- checked: or_mix
+        value_narrowing(ctx, t, declared)) or nil
       if given ~= nil and declared ~= nil then
         ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, id), given, declared)
       end
@@ -2148,8 +2148,8 @@ local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.S
 end
 
 --- Opens a loop: where its `break`s and `continue`s are met.
-local function open_loop(ctx: Ctx, fill?: Fill, grow?: Grow, span?: Span, lost?: Lost): Loop
-  local loop: Loop = { fill = fill, grow = grow, span = span, lost = lost } -- checked: literal_missing
+local function open_loop(ctx: Ctx, grow?: Grow, span?: Span, lost?: Lost): Loop
+  local loop: Loop = { grow = grow, span = span, lost = lost } -- checked: literal_missing
   ctx.loops[#ctx.loops + 1] = loop
   return loop
 end
@@ -2257,7 +2257,7 @@ end
 --- What stopped each range test the condition of `arm` is written as ([`Writes.range_tests`]) and `ranges` does not
 --- hold from proving the keys of its array: the earliest code of the condition or the block that may change it
 --- ([`breaker_of`]).
-local function lost_ranges_of(ctx: Ctx, arm: Ast.Arm, ranges: {Fill}, walked: boolean): {Lost}
+local function lost_ranges_of(ctx: Ctx, arm: Ast.Arm, ranges: {Range}, walked: boolean): {Lost}
   local out: mut {Lost} = {}
   for _, test in ipairs(Writes.range_tests(arm.cond)) do
     local object = peel(test.object)
@@ -2297,10 +2297,8 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   -- The calls of the limit and the body, whose arguments say whether they run code of the program
   -- ([`Writes.keeps_length`]).
   local waiting: mut {Ast.Node} = {}
-  local fill = Writes.fill_of(s, waiting)
   local span = Writes.span_of(s, waiting)
-  local array = if fill ~= nil then fill.object elseif span ~= nil then span.object else nil end
-  local pending = if array ~= nil then Writes.may_reach(ctx, waiting, array, s.var.id, s.first, s.last) else waiting end
+  local pending = if span ~= nil then Writes.may_reach(ctx, waiting, span.object, s.var.id, s.first, s.last) else waiting end
   local grow: Grow? = nil
   if Writes.counts_from_one(s) then
     grow = Writes.grow_in(ctx, s, s.var, s.body)
@@ -2309,13 +2307,13 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   local walked = false
   local function walk(head: Flow.State): Flow.State, Flow.State
     ctx.flow = head
-    local loop = open_loop(ctx, fill, grow, span, lost)
+    local loop = open_loop(ctx, grow, span, lost)
     declare_local(ctx, s.var.id, false)
     ctx.walk.block(ctx, s.body)
     local back, breaks = close_loop(ctx, loop, ctx.flow)
     return back, merge_maybe(ctx, head, breaks)
   end
-  if #pending > 0 and (fill ~= nil or span ~= nil) then
+  if #pending > 0 and span ~= nil then
     -- The loop holds its keys if no call in it that may reach the array ([`Writes.may_reach`]) runs code of the program. A quiet run of the loop with the keys held
     -- types the arguments of each call: where each is inert, nothing ran to shorten the array before it, so the reads
     -- before it were elements, and by induction over the passes every read is. The run that reports starts from the
@@ -2333,10 +2331,10 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
       inert = all_inert(ctx, pending)
     end
     if not inert then
-      fill, span = nil, nil
+      span = nil
     end
   end
-  if fill == nil and span == nil then
+  if span == nil then
     lost = lost_of(ctx, s, walked)
   end
   ctx.flow = run_loop(ctx, entry, walk)
@@ -2539,7 +2537,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     -- The iterator runs before each pass and when the loop ends, and may shorten an array.
     local ran = Flow.forget_lengths(head)
     ctx.flow = ran
-    local loop = open_loop(ctx, nil, grow)
+    local loop = open_loop(ctx, grow)
     for _, v in ipairs(s.vars) do
       declare_local(ctx, v.id, false)
     end
@@ -2691,7 +2689,7 @@ local function if_statement(ctx: Ctx, s: Ast.If)
     local yes, no = edges(ctx, ctx.flow, arm.cond)
     ctx.flow = yes
     local waiting: mut {Ast.Node} = {}
-    local ranges: mut {Fill} = {}
+    local ranges: mut {Range} = {}
     -- Each array has code of its own that may reach it: what ends the range of one leaves the others.
     local reaching: mut {{Ast.Node}} = {}
     local unsettled = false
@@ -2729,7 +2727,7 @@ local function if_statement(ctx: Ctx, s: Ast.If)
       ctx.proving = ctx.proving - 1
       ctx.flow = yes
       walked = true
-      local kept: mut {Fill} = {}
+      local kept: mut {Range} = {}
       local kept_reaching: mut {{Ast.Node}} = {}
       for k, nodes in ipairs(reaching) do
         if all_inert(ctx, nodes) then
@@ -3095,7 +3093,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     if (top.kind == "Function") and #top.path == 2 then
       local binding = assert(top.path[1]).binding
       local entry = binding ~= nil and lowered.entries[binding] or nil -- checked: and_ternary
-      local decl = entry ~= nil and entry.decl or nil
+      local decl = (entry ~= nil and entry.decl) or nil
       if decl ~= nil then
         local names = ctx.pending[decl] or {}
         if names[assert(top.path[2]).text] ~= true then

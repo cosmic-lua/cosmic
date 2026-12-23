@@ -32,23 +32,23 @@ local function test_every_listed_module_has_its_spec()
     if loader ~= nil then
       local spec = loader()
       assert(spec.name == name, name .. ": its spec names " .. tostring(spec.name))
-      local run: any = spec.run -- checked: any_use
       local bare: any = spec.bare -- checked: any_use
-      assert(type(run) == "function", name .. ": no run")
+      if spec.parsed == nil or spec.program_slot ~= nil or spec.own_line == true then
+        assert(spec.run ~= nil, name .. ": no run, and dispatch may not hand it the line read")
+      end
       assert(type(bare) == "boolean", name .. ": say whether it is bare")
     end
   end
 end
 
---- A verb that runs the line Flags.dispatch read (its spec's `parsed`) is typed by its name, the only verbs whose
---- line dispatch reads.
+--- A verb that runs the line Flags.dispatch read (its spec's `parsed`) is one whose line dispatch reads.
 local function test_a_verb_that_takes_the_read_line_reads_no_line_of_its_own()
   local taking = 0
   for name, entry in pairs(verb_list.verbs) do
     local loader = entry.spec
     if loader ~= nil and loader().parsed ~= nil then
       taking = taking + 1
-      assert(loader().fresh ~= true and loader().own_line ~= true, name .. ": reads its own line")
+      assert(loader().own_line ~= true, name .. ": reads its own line")
     end
   end
   assert(taking > 0, "some verb takes the line Flags.dispatch read")

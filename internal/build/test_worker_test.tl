@@ -577,7 +577,7 @@ local function test_a_benchs_next_n_follows_its_rate()
   -- One operation, which a body may do on a smaller fixture, and a batch too short to measure.
   assert(worker.next_operations(1, 5 * ms, 50 * ms) == 2)
   assert(worker.next_operations(10, ms - 1, 50 * ms) == 20 and worker.next_operations(10, 0, 50 * ms) == 20)
-  assert(worker.next_operations(1 << 29, ms, 60000 * ms) == 1 << 30)
+  assert(worker.next_operations(1 << 29, ms, 60000 * ms) == (1 << 30))
 end
 
 --- The batch that first takes the target is the first of those timed, not thrown away; `n` grows until it does.

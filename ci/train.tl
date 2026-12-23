@@ -1411,7 +1411,7 @@ local function by_hand_first(c: Train.Context, on?: string, passed?: boolean): s
           again = ahead and on == nil and c.push_token ~= "" and run.conclusion == "failure" and run.run_attempt == 1
           ahead = run.conclusion == "success" and (on ~= nil or not sits(c, run))
         end
-        local failed = again or run ~= nil and run.run_attempt > 1 and run.conclusion ~= "success"
+        local failed = again or (run ~= nil and run.run_attempt > 1 and run.conclusion ~= "success")
         if (ahead or again) and changed(c, members, failed) == "" then
           if again and run ~= nil then
             local jobs = FailedJobs.of(c.client, c.repository, run.id)
@@ -1815,7 +1815,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     end
     -- No change is at fault, so it may be a flake after all. A run that was cancelled for the search said too little:
     -- main alone is held to what a whole run failed.
-    final = run.run_attempt > 1 or run.conclusion ~= "cancelled" and (broken or found == nil)
+    final = run.run_attempt > 1 or (run.conclusion ~= "cancelled" and (broken or found == nil))
   end
   -- It may be a flake, and its pull requests can board at once. So can those of one whose search named nobody, where one left it.
   if left ~= "" or (not final and past and held == "") then return rebuilt() end
@@ -1898,7 +1898,7 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
     local members = members_of(c, train.sha) or {}
     if not failed and c.git({ "merge-base", "--is-ancestor", MAIN, train.sha }).ok and held_as(c, members).state ~= "suspect" then
       base, stands_on = train.sha, train.name
-    elseif not failed or run ~= nil and (run.status ~= "completed" or run.run_attempt == 1) then
+    elseif not failed or (run ~= nil and (run.status ~= "completed" or run.run_attempt == 1)) then
       -- It may yet land, or say that they are at fault.
       for _, aboard in ipairs(each.numbers) do
         for _, number in ipairs(numbers) do

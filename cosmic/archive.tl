@@ -41,12 +41,10 @@ local record Archive
   --- declared in [`cosmic.stream`] for the reason [`Entry`] is.
   type Writer = Stream.ArchiveWriter
 
-  --- What [`Archive.create`] writes: a tar compressed with gzip, xz,
-  --- bzip2 or zstd, a plain tar, or a zip.
+  --- What [`Archive.create`] writes: a tar compressed with gzip or
+  --- zstd, a plain tar, or a zip.
   enum Format
     "tar.gz"
-    "tar.xz"
-    "tar.bz2"
     "tar.zst"
     "tar"
     "zip"
@@ -131,7 +129,7 @@ local function detect(head: string): string
   -- A zstd frame, or a skippable frame (0x184D2A50 to 0x184D2A5F,
   -- little-endian), which a parallel zstd writes ahead of its frames.
   local first = head:byte(1) or 0
-  if head:sub(1, 4) == ZSTD_MAGIC or (first & 0xf0 == 0x50 and head:sub(2, 4) == "\42\77\24") then
+  if head:sub(1, 4) == ZSTD_MAGIC or ((first & 0xf0) == 0x50 and head:sub(2, 4) == "\42\77\24") then
     return "zstd"
   end
   if #head >= 262 and head:sub(258, 262) == "ustar" then return "tar" end
@@ -381,31 +379,29 @@ end
 
 --- The format [`Archive.create`] would write at `path`, from the
 --- suffix the name ends in, whatever its case: `.tar.gz` or `.tgz`,
---- `.tar.xz` or `.txz`, `.tar.bz2`, `.tbz2` or `.tbz`, `.tar.zst` or
---- `.tzst`, `.tar`, `.zip`. Any other name is nil and a Failure, naming the
---- suffixes it knows. Nothing is read or created, so a caller can refuse a
+--- `.tar.zst` or `.tzst`, `.tar`, `.zip`. Any other name is nil and a
+--- Failure, naming the suffixes it knows. Nothing is read or created, so a caller can refuse a
 --- name before doing work for it.
 function Archive.format_of(path: string): (Archive.Format) | (nil, Failure)
   local lower = path:lower()
   if lower:match("%.zip$") then return "zip" end
   if lower:match("%.tar%.gz$") or lower:match("%.tgz$") then return "tar.gz" end
-  if lower:match("%.tar%.xz$") or lower:match("%.txz$") then return "tar.xz" end
   if lower:match("%.tar%.zst$") or lower:match("%.tzst$") then return "tar.zst" end
   if lower:match("%.tar$") then return "tar" end
-  if lower:match("%.tar%.bz2$") or lower:match("%.tbz2?$") then return "tar.bz2" end
-  return refuse(path .. ": cannot tell the format from the name; end it in .tar.gz, .tgz, .tar.xz, .txz, .tar.bz2, .tbz2, .tbz, .tar.zst, .tzst, .tar or .zip")
+  if lower:match("%.tar%.xz$") or lower:match("%.txz$") or lower:match("%.tar%.bz2$") or lower:match("%.tbz2?$") then
+    return refuse(path .. ": cosmic reads xz and bzip2 and does not write them; end the name in .tar.zst or .tar.gz")
+  end
+  return refuse(path .. ": cannot tell the format from the name; end it in .tar.gz, .tgz, .tar.zst, .tzst, .tar or .zip")
 end
 
 --- The compression of each compressed tar format [`Archive.create`] writes.
-local compression_of: {Archive.Format:Compress.Format} = {
-  ["tar.gz"] = "gzip", ["tar.xz"] = "xz", ["tar.bz2"] = "bz2", ["tar.zst"] = "zstd",
+local compression_of: {Archive.Format:Compress.EncodeFormat} = {
+  ["tar.gz"] = "gzip", ["tar.zst"] = "zstd",
 }
 
 --- A writer of a new archive at `path`, of the format its name ends
 --- in, whatever its case: `.tar.gz` or `.tgz` (a tar compressed with
---- gzip), `.tar.xz` or `.txz` (with xz, at preset 6), `.tar.bz2`,
---- `.tbz2` or `.tbz` (with bzip2, at the `bzip2` command's block size),
---- `.tar.zst` or `.tzst` (with zstd, at its default level), `.tar` or
+--- gzip), `.tar.zst` or `.tzst` (with zstd, at its default level), `.tar` or
 --- `.zip`. The inverse of [`Archive.open`], which
 --- reads any of them back. The bytes go to a temporary neighbor, as
 --- [`Stream.create`] writes, so `path` holds nothing until `close`
@@ -422,7 +418,7 @@ local compression_of: {Archive.Format:Compress.Format} = {
 function Archive.create(path: string, opts?: Archive.CreateOptions): (Archive.Writer) | (nil, Failure)
   local format, why = Archive.format_of(path)
   if format == nil then return nil, why end
-  local deterministic = opts ~= nil and opts.deterministic or false
+  local deterministic = (opts ~= nil and opts.deterministic) or false
   local codec: Compress.Stream?
   local compressed = compression_of[format]
   if compressed ~= nil then

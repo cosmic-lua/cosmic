@@ -121,7 +121,7 @@ local function test_facts_given_and_taken_at_random_are_those_a_plain_table_hold
   local seed = 7
   local function pick(n: integer): integer
     seed = (seed * 1103515245 + 12345) % 2147483648
-    return seed // 65536 % n + 1
+    return (seed // 65536) % n + 1
   end
   local f = Flow.start()
   local model: mut {string: Types.Type} = {}

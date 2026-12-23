@@ -21,7 +21,9 @@ local Store = require("cosmic.store")
 local artifact = require("internal.build.artifact")
 local embed = require("internal.build.embed")
 local tree = require("internal.build.tree")
+local BuildHelp = require("cmd.cosmic.help.build")
 local build_verb = require("cmd.cosmic.build")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local invoke = require("cmd.cosmic.invoke")
 local Test = require("cosmic.test")
 local source_run = require("internal.cosmic.source_run")
@@ -919,6 +921,13 @@ local function test_a_host_program_tool_names_the_ways_out_of_a_portable_build(t
   assert(host.ok, (host.stdout or "") .. (host.stderr or ""))
 end
 
+--- Runs the line `argv` of `cosmic build` in the tree at `root`, as dispatch does, and returns the exit code.
+local function build_run(argv: {string}, root: string, carried?: string): integer
+  return verb_spec.run("build", BuildHelp, argv, function(read: verb_spec.Read): integer
+    return build_verb.run(read, root, carried)
+  end, function(_: string) end, function(_: string) end)
+end
+
 --- `pack` refuses what is no program and never writes the file it reads; `build --from` has moved to it.
 local function test_from_refuses_what_it_cannot_make_a_program_of(tmp: string)
   assert(Fs.write(tmp .. "/plain", "not a program"))
@@ -928,7 +937,7 @@ local function test_from_refuses_what_it_cannot_make_a_program_of(tmp: string)
   assert(packed({ "pack", tmp .. "/plain", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 5)
   assert(packed({ "pack", tmp .. "/missing", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 5)
   assert(packed({ "pack", tmp .. "/plain", "--rebase" }) == 2, "needs -o")
-  assert(build_verb.run({ "build", "--host", "--from", tmp .. "/plain", "-o", tmp .. "/o" }, tmp) == 2, "moved to pack")
+  assert(build_run({ "build", "--host", "--from", tmp .. "/plain", "-o", tmp .. "/o" }, tmp) == 2, "moved to pack")
   assert(Fs.read(tmp .. "/plain") == "not a program" and not assert(Fs.status(tmp .. "/o")).exists)
 end
 
@@ -948,14 +957,14 @@ local function test_build_in_cosmic_s_own_tree_takes_out_alone(tmp: string)
     for _, word in ipairs(words) do
       argv[#argv + 1] = word
     end
-    assert(build_verb.run(argv, root, own) == 2, table.concat(words, " ") .. " was taken")
+    assert(build_run(argv, root, own) == 2, table.concat(words, " ") .. " was taken")
   end
   assert(not assert(Fs.status(tmp .. "/refused")).exists, "a refused command line wrote a copy")
-  assert(build_verb.run({ "build", "-o", tmp .. "/dist" }, root, own) == 0)
+  assert(build_run({ "build", "-o", tmp .. "/dist" }, root, own) == 0)
   assert(assert(Fs.read(tmp .. "/dist/cosmic")) == assert(Fs.read(tool)), "the copy differs from the tool")
   assert(not assert(Fs.status(support.build_dir(root) .. "/bin/hello")).exists, "a program of the tree was built")
   assert(Fs.remove(tool))
-  assert(build_verb.run({ "build" }, root, own) == 5, "a tree with no tool answered for one")
+  assert(build_run({ "build" }, root, own) == 5, "a tree with no tool answered for one")
 end
 
 --- A host program runs without checking its own core's digest, but the
@@ -1566,7 +1575,7 @@ local function test_out_copies_each_executable_under_its_name(tmp: string)
   for _, name in ipairs({ "one", "two" }) do
     local copy = assert(Fs.read(out .. "/" .. name))
     assert(copy == assert(Fs.read(bin .. "/" .. name)), name .. " differs from the built one")
-    assert(assert(Fs.stat(out .. "/" .. name)).mode & 0x49 == 0x49, name .. " is not executable")
+    assert((assert(Fs.stat(out .. "/" .. name)).mode & 0x49) == 0x49, name .. " is not executable")
   end
   local ran = run_program(out .. "/one")
   assert(ran.code == 1, tostring(ran.code))

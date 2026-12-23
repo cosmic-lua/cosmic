@@ -1055,6 +1055,9 @@ COSMIC_SYSCALL(rename_new, 2) {
   if (from == NULL) return cosmic_fail_effect(L, EINVAL);
   const char *to = cosmic_path(L, 2);
   if (to == NULL) return cosmic_fail_effect(L, EINVAL);
+  /* The checked core's fault point is a file system with no such move and
+   * no hard link to stand for it. */
+  if (COSMIC_FAULT("rename_new_no_link")) return cosmic_fail_effect(L, EOPNOTSUPP);
   int number = renamed_new(from, to);
   if (number == 0) return cosmic_ok(L);
   /* EINVAL is Linux's answer for a file system without the move (NFS),
@@ -1714,11 +1717,11 @@ COSMIC_SYSCALL(lchown, 3) {
   return cosmic_ok(L);
 }
 
-COSMIC_SYSCALL(readlink, 1) {
-  const char *path = cosmic_path(L, 1);
-  if (path == NULL) return cosmic_fail(L, EINVAL);
+/* The target of the link `name`, from the directory `dir` where the name
+ * is relative, as a syscall answers it. */
+static int link_target (lua_State *L, int dir, const char *name) {
   char room[PATH_MAX];
-  ssize_t got = readlink(path, room, sizeof room);
+  ssize_t got = readlinkat(dir, name, room, sizeof room);
   if (got < 0) {
     return cosmic_fail(L, errno);
   }
@@ -1728,6 +1731,19 @@ COSMIC_SYSCALL(readlink, 1) {
   if ((size_t)got >= sizeof room) return cosmic_fail(L, ENAMETOOLONG);
   lua_pushlstring(L, room, (size_t)got);
   return 1;
+}
+
+COSMIC_SYSCALL(readlink, 1) {
+  const char *path = cosmic_path(L, 1);
+  if (path == NULL) return cosmic_fail(L, EINVAL);
+  return link_target(L, AT_FDCWD, path);
+}
+
+COSMIC_SYSCALL(readlinkat, 2) {
+  int dir = cosmic_checkfd(L, 1);
+  const char *name = cosmic_path(L, 2);
+  if (name == NULL || !one_name(name)) return cosmic_fail(L, EINVAL);
+  return link_target(L, dir, name);
 }
 
 /* Arguments `index` (whole seconds since the epoch) and `index + 1`

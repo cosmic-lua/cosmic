@@ -213,7 +213,7 @@ local function check_lines(command: Flags.Command, at: Level)
       error(line .. ": runs " .. ran:sub(2):gsub("%z", " ") .. ", not " .. at.path:sub(2):gsub("%z", " "))
     end
   end
-  local topics = documented and documented.topics or {}
+  local topics = (documented and documented.topics) or {}
   for _, other in ipairs(command.see or {}) do
     assert(other ~= at.name, typed .. " points at itself")
     local answered = other == "help" or (other == "docs" and documented ~= nil) or topics[other] ~= nil

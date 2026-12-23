@@ -545,7 +545,7 @@ local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
   if proxy == nil then return nil, unread end
   if public_alone(hop, opts) then
     return nil, ("http: opts.public_only cannot hold %s to a public address through the proxy that %s names, " ..
-      "which makes the connection itself: name the host in no_proxy to go to it directly"):format(host, proxy.variable)
+      "which makes the connection itself: name the host in no_proxy to go to it directly, or in opts.private_hosts to let the proxy choose"):format(host, proxy.variable)
   end
   return proxy, ""
 end

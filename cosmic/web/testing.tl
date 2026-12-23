@@ -179,8 +179,8 @@ local function prepare(method: string, path: string, opts: Options): Prepared
     error("web: test client: the path must start with '/'", 3)
   end
   local at = path:find("?", 1, true)
-  local base = at and path:sub(1, at - 1) or path
-  local query = at and path:sub(at + 1) or ""
+  local base = (at and path:sub(1, at - 1)) or path
+  local query = (at and path:sub(at + 1)) or ""
   local opts_query = opts.query
   if opts_query ~= nil then
     local extra = Url.encode_query(pairs_of(opts_query))
@@ -624,7 +624,7 @@ local function read_reply(lb: Testing.Loopback, method: string, sending: Sending
   lb.buf = chunk:sub(read.next)
   local connection = (got.headers["connection"] or ""):lower()
   if connection:find("close", 1, true) ~= nil or
-      got.protocol == "HTTP/1.0" and connection:find("keep-alive", 1, true) == nil then
+      (got.protocol == "HTTP/1.0" and connection:find("keep-alive", 1, true) == nil) then
     sending.over = true
   end
   local lines: mut {HeaderLine} = {}

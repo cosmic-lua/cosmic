@@ -32,6 +32,7 @@
 ---     local target = assert(Grant.parse("API.Example.com.:443"))
 ---     print(target.kind, target.text) -- name  api.example.com:443
 --- @tree
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
@@ -173,7 +174,7 @@ function Grant.parse(text: string): (Grant.Target) | (nil, Failure)
   end
   local inner = host:match("^%[(.*)%]$")
   if inner ~= nil then
-    local bytes = inner:find(":", 1, true) and Ip.address(inner) or nil
+    local bytes = (inner:find(":", 1, true) and Ip.address(inner)) or nil
     if bytes == nil or #bytes ~= 16 then
       return nil, Failure.new("brackets hold an IPv6 address and nothing else")
     end

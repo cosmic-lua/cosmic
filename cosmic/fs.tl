@@ -357,6 +357,15 @@ local class Dir
     return true
   end
 
+  --- What the symbolic link `name` leads to, as [`Fs.readlink`]; a name that is no link fails, EINVAL.
+  function readlink(self, name: string): (string) | (nil, Failure)
+    local named = self.path .. "/" .. name
+    if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
+    local target, why, errno = sys.readlinkat(self.fd, name)
+    if target == nil then return nil, Failure.of_errno(errno, why, named) end
+    return target
+  end
+
   --- The directory `name` in this one, opened from this one's descriptor: a link at the name fails, ELOOP.
   function dir(self, name: string): (Dir) | (nil, Failure)
     local named = self.path .. "/" .. name
@@ -1148,7 +1157,7 @@ function Fs.private_dir(path: string): (true) | (nil, Failure)
   if st.uid ~= sys.getuid() then
     return nil, Failure.new("owned by another user", path)
   end
-  if st.mode & 0x12 ~= 0 then
+  if (st.mode & 0x12) ~= 0 then
     return nil, Failure.new("writable by its group or others", path)
   end
   return true
