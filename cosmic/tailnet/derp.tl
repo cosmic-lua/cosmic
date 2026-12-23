@@ -59,6 +59,10 @@ local MAX_PACKET <const> = 64 * 1024
 --- each wait to secure and log in; and how long after the upgrade's
 --- request a read of its answer may begin.
 local CONNECT_NS <const> = Clock.seconds(10)
+--- How long the addresses a node gives are dialed alone, before those
+--- its host name was looked up for beside them: enough to connect and
+--- secure to a far server, so a working one is not dialed twice.
+local GIVEN_FIRST_NS <const> = Clock.seconds(1)
 --- The port of a server in the clear, `derper -dev`'s, where the map
 --- gives none.
 local HTTP_PORT <const> = 3340
@@ -320,6 +324,9 @@ local record Derp
     --- for: `derper -dev`'s server. With a URL, whose scheme says which,
     --- it raises.
     http?: boolean
+    --- Of [`Derp.connect`]: how a host is looked up, as [`Net.resolve`]
+    --- takes it, for tests.
+    resolve?: Net.ResolveOptions
   end
 
   --- One DERP server, as a [`Region`] lists it (tailcfg.DERPNode).
@@ -632,32 +639,119 @@ local function tls_for(t: Target, given?: Tls.Client): (Tls.Client) | (nil, Fail
   return Tls.client({ classical = true })
 end
 
---- The addresses to dial for `t`, in turn, or nil and why.
-local function addresses_of(t: Target): ({string}) | (nil, Failure)
+--- The addresses `t` gives, in turn.
+local function given_addresses(t: Target): {string}
   local addresses: mut {string} = {}
-  local found: {Net.Resolved}? = nil
-  local unresolved: Failure? = nil
   for _, slot in ipairs(t.slots) do
     local address = slot.address
-    if address ~= nil then
-      addresses[#addresses + 1] = address
-    else
-      if found == nil and unresolved == nil then
-        local resolved, why = Net.resolve(t.host, { timeout_ns = CONNECT_NS })
-        if resolved == nil then unresolved = Failure.within(why, "derp: resolving " .. t.host) end
-        found = resolved
-      end
-      for _, resolved in ipairs(found or {}) do
-        if slot.family == nil or resolved.family == slot.family then
-          addresses[#addresses + 1] = resolved.address
-        end
+    if address ~= nil then addresses[#addresses + 1] = address end
+  end
+  return addresses
+end
+
+--- The addresses the host of `t` has, looked up as `resolve` says
+--- within what is left to `deadline`, of each family `t` gives no
+--- address of, or nil and why there is none.
+local function looked_up(t: Target, resolve: Net.ResolveOptions?, deadline: integer): ({string}) | (nil, Failure)
+  local how = resolve or {}
+  local left_ns = math.max(deadline - Clock.monotonic_ns(), 0)
+  local found, why = Net.resolve(t.host, {
+    timeout_ns = math.min(how.timeout_ns or left_ns, left_ns), servers = how.servers, hosts_file = how.hosts_file,
+    complete = how.complete })
+  if found == nil then return nil, Failure.within(why, "resolving " .. t.host) end
+  local addresses: mut {string} = {}
+  for _, slot in ipairs(t.slots) do
+    for _, resolved in ipairs(found) do
+      if slot.address == nil and (slot.family == nil or resolved.family == slot.family) then
+        addresses[#addresses + 1] = resolved.address
       end
     end
   end
-  if #addresses == 0 then
-    return nil, unresolved or Failure.new("derp: " .. t.host .. " has no address")
-  end
+  if #addresses == 0 then return nil, Failure.new(t.host .. " has no address") end
   return addresses
+end
+
+--- Two dials of one server, of which the first to connect is kept. As
+--- the scope that holds it ends, by a kill too, it cancels the tasks
+--- still dialing and closes a connection no one took.
+local class Race
+  mut tasks: {Poll.Task}
+  mut conn?: Net.Conn
+  mut over: boolean
+
+  --- Takes `conn`, or closes it where it comes second.
+  function offer(self, conn: Net.Conn)
+    if self.over or self.conn ~= nil then
+      local _, _ = conn:close()
+    else
+      self.conn = conn
+    end
+  end
+
+  function __close(self)
+    self.over = true
+    for _, task in ipairs(self.tasks) do
+      task:cancel()
+    end
+    local conn = self.conn
+    if conn ~= nil then
+      local _, _ = conn:close()
+    end
+  end
+end
+
+--- `dial`'s connection to an address of `given`, or to one `look_up`
+--- finds: the lookup runs beside the dial of `given`, so that a resolver
+--- that does not answer costs those addresses no time. What it finds is
+--- dialed once `given` fails or has had GIVEN_FIRST_NS. Nil and why
+--- where neither connects.
+local function raced(given: {string}, look_up: function(): ({string}) | (nil, Failure),
+                     dial: function({string}): (Net.Conn) | (nil, Failure)): (Net.Conn) | (nil, Failure)
+  local won: Net.Conn? = nil
+  local lost: Failure? = nil
+  Poll.within(function()
+    local race <close>: Race = { tasks = {}, conn = nil, over = false }
+    local settled = Poll.notifier()
+    local left = 2
+    local refused, unfound: Failure?, Failure? = nil, nil
+    local began = Clock.monotonic_ns()
+    local first = Poll.spawn(function()
+      local conn, why = dial(given)
+      if conn ~= nil then race:offer(conn) else refused = why end
+      left = left - 1
+      settled:notify_all()
+    end)
+    local second = Poll.spawn(function()
+      local found, why = look_up()
+      if found == nil then
+        unfound = why
+      else
+        local _, _ = first:join(math.max(began + GIVEN_FIRST_NS - Clock.monotonic_ns(), 0))
+        if race.conn == nil and not race.over then
+          local conn, why2 = dial(found)
+          if conn ~= nil then race:offer(conn) else unfound = why2 end
+        end
+      end
+      left = left - 1
+      settled:notify_all()
+    end)
+    race.tasks = { first, second }
+    while race.conn == nil and left > 0 do
+      local ok, why = settled:wait()
+      if ok == nil then
+        lost = why
+        return
+      end
+    end
+    won, race.conn = race.conn, nil
+    if won == nil then
+      local text = refused!.message .. "; " .. unfound!.message
+      lost = if refused!.kind == "timeout" then Failure.timeout(text) else Failure.new(text) end
+    end
+  end)
+  local conn = won
+  if conn == nil then return nil, lost! end
+  return conn
 end
 
 -- TODO: send the host name as SNI and verify the certificate against
@@ -665,13 +759,11 @@ end
 -- cosmic.tls verifies a name other than the one it asks for; the
 -- cert name is asked for in its place.
 --- A connection to `t`, secured where it is https, or nil and why.
-local function dialed(t: Target, given?: Tls.Client): (Net.Conn) | (nil, Failure)
+local function dialed(t: Target, given?: Tls.Client, resolve?: Net.ResolveOptions): (Net.Conn) | (nil, Failure)
   local deadline = Clock.monotonic_ns() + CONNECT_NS
   if t.port < 1 or t.port > 65535 then
     return nil, Failure.new("derp: the server's port " .. tostring(t.port) .. " is not from 1 to 65535")
   end
-  local addresses, unresolved = addresses_of(t)
-  if addresses == nil then return nil, unresolved end
   local tls: Tls.Client? = nil
   local name: string? = nil
   if t.secure then
@@ -682,10 +774,27 @@ local function dialed(t: Target, given?: Tls.Client): (Net.Conn) | (nil, Failure
     -- own addresses.
     name = t.cert_name
   end
-  local conn, why = Net.dial(t.host, t.port,
-    { addresses = addresses, tls = tls, server_name = name, timeout_ns = CONNECT_NS,
-      connect_ns = math.max(deadline - Clock.monotonic_ns(), 0) })
-  if conn == nil then return nil, Failure.within(why, "derp") end
+  local function dial(addresses: {string}): (Net.Conn) | (nil, Failure)
+    return Net.dial(t.host, t.port,
+      { addresses = addresses, tls = tls, server_name = name, timeout_ns = CONNECT_NS,
+        connect_ns = math.max(deadline - Clock.monotonic_ns(), 0) })
+  end
+  local function look_up(): ({string}) | (nil, Failure)
+    return looked_up(t, resolve, deadline)
+  end
+  local conn: Net.Conn? = nil
+  local why: Failure? = nil
+  local addresses = given_addresses(t)
+  if #addresses == #t.slots then
+    conn, why = dial(addresses)
+  elseif #addresses > 0 then
+    conn, why = raced(addresses, look_up, dial)
+  else
+    local found, unfound = look_up()
+    if found == nil then return nil, Failure.within(unfound, "derp") end
+    conn, why = dial(found)
+  end
+  if conn == nil then return nil, Failure.within(why!, "derp") end
   local hash = t.cert_sha256
   if hash ~= nil then
     local info = conn:tls()
@@ -709,7 +818,10 @@ end
 --- in place of 443, and its `cert_name` verified (asked for by SNI in
 --- place of its host name). A host name resolves to every address it
 --- has, and they are raced as [`Net.dial`] races them, the families in
---- turn, until one connects. Nil and a [`Failure`]
+--- turn, until one connects. A [`Node`] that gives an address of one
+--- family alone is dialed there at once, while its host name is looked
+--- up for the other, whose addresses are dialed too once the first
+--- fails or has had a second. Nil and a [`Failure`]
 --- where none connects, TLS fails, or the login fails.
 ---
 --- Looking the host up, connecting and securing last at most 10 seconds
@@ -734,7 +846,7 @@ function Derp.connect(target: string | Derp.Node, secret: Key.Secret,
     if made == nil then return nil, why end
     t = made
   end
-  local conn, why = dialed(t, o.tls)
+  local conn, why = dialed(t, o.tls, o.resolve)
   if conn == nil then return nil, why end
   local client, refused = logged_in(conn, conn, function(): (true) | (nil, Failure)
     return conn:close()
