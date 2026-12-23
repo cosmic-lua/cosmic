@@ -506,7 +506,7 @@ local function test_an_edited_file_of_the_checker_is_told_from_one_as_head_has_i
   assert(Fs.mkdirs(tmp .. "/.git/refs/heads"))
   assert(Fs.write(tmp .. "/.git/HEAD", "ref: refs/heads/main\n"))
   assert(Fs.write(tmp .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
-  local repo = assert(Git.open(tmp, true))
+  local repo = assert(Git.open(tmp, { plain = true }))
   local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
   local named: mut {string} = {}
   for name in pairs(files) do
