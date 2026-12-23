@@ -454,7 +454,7 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
       local env: mut {string:string} = { PATH = "/usr/bin:/bin" }
       env[if under_home then "HOME" else "COSMIC_PORTABLE_CACHE" end] = if under_home then home else leaf end
       local ended, said = launch(program, env)
-      local left = assert(sys.lstat(leaf)).mode & 0x1ff
+      local left = assert(sys.lstat(leaf)).mode & 0xfff
       assert(Fs.chmod(leaf, 0x1c0))
       if ended == nil then return false, said end
       Fuzz.label(ended)
@@ -467,8 +467,9 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
         return false, "took another's lock"
       end
       -- A leaf under HOME may be given the sticky bit, and no leaf another bit.
-      if ("%03o"):format(left) ~= mode:sub(2) then
-        return false, ("left mode %03o on a leaf of mode %s: %s"):format(left, mode, said)
+      local given = assert(math.tointeger(tonumber(mode, 8)))
+      if left ~= given and not (under_home and left == given | 0x200) then
+        return false, ("left mode %04o on a leaf of mode %s: %s"):format(left, mode, said)
       end
       if mode == "0500" and state_of(leaf) ~= before then
         return false, "changed a read-only cache: " .. said
