@@ -788,8 +788,10 @@ local function test_a_region_given_another_server_is_connected_to_there()
     local stun_port = derp_fixture.start_stun(spawn)
     local k = keys()
     local public = k.node.public.bytes
+    local roomy = 0
     local sock = assert(Magicsock.new{
       node = k.node, disco = k.disco, host = "127.0.0.1", derp_http = true, clock = clock,
+      on_room = function() roomy = roomy + 1 end,
       receive = function(_: string, _: string, _?: string) end,
     })
     local function set(port: integer, code?: string)
@@ -803,7 +805,11 @@ local function test_a_region_given_another_server_is_connected_to_there()
     local before = sock.derps[900]!
     set(old.port, "renamed")
     assert(sock.derps[900] == before and not before.closed, "the same servers keep the connection")
+    -- A sender that waits for room in the old queue is told of the new one.
+    assert(sock:send_derp(900, public, "waits"))
+    local told = roomy
     set(new.port, "renamed")
+    assert(roomy == told + 1, "on_room as the queue is dropped")
     assert(before.closed and sock:home_derp() == 900, "the old server is left")
     eventually(function(): boolean
       return new.clients[public] ~= nil and new.heard[public] ~= nil and new.heard[public]![1] == "preferred 1"
