@@ -79,3 +79,17 @@ local function test_standalone_reads_a_file_and_never_runs_it(tmp: string)
   local unused = tool_fixture.cosmic(tmp, { "check", "--standalone", "unused.tl" })
   assert(unused.code == 1 and unused.out:find("unused_variable", 1, true) ~= nil, unused.out .. unused.err)
 end
+
+--- A refusal repeats a file's name and its source, and shows neither to the terminal as a control sequence, nor does
+--- the hint that a file run alone belongs to a project.
+local function test_a_refusal_escapes_a_hostile_name_and_source(tmp: string)
+  local hostile = "\27]0;PWNED\7"
+  local root = tmp .. "/hostile"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/b.tl", "return {}\n"))
+  local name = "a" .. hostile .. ".tl"
+  assert(Fs.write(root .. "/" .. name, 'local b = require("b")\nprint(b)\n'))
+  local ran = tool_fixture.cosmic(root, { "--standalone", name })
+  assert(ran.code ~= 0 and ran.err:find("PWNED.* belongs to a project") ~= nil, ran.err)
+  assert((ran.out .. ran.err):find("[\27\7]") == nil, ("%q"):format(ran.err))
+end

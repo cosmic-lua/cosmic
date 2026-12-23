@@ -99,7 +99,7 @@
 --- that its group or others may read; for `browse`, also no browser
 --- found, or a managed policy that sets its proxy. `run` exits with the
 --- program's status, 126 where it cannot be run and 127 where it is not
---- there; `connect` exits 1 where the connection failed.
+--- there; `connect` exits 5 where the connection failed.
 ---
 --- `cosmic tailscale browse [options]`: the same proxy, and a browser of
 --- its own that reaches the tailnet through it. The browser opens at the
