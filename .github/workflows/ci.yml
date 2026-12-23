@@ -421,7 +421,8 @@
             "if-no-files-found": "warn",
             # A job run again writes its half's list again.
             overwrite: true,
-            "retention-days": 1,
+            # A job may be run again some days later.
+            "retention-days": 7,
           },
         },
         {
@@ -872,7 +873,8 @@
             "if-no-files-found": "error",
             # A job run again writes its share's list again.
             overwrite: true,
-            "retention-days": 1,
+            # A job may be run again some days later.
+            "retention-days": 7,
           },
         },
         # A run that failed keeps what it restored too (`whole`). Else cut
@@ -1018,7 +1020,7 @@
         },
         {
           name: "fail for a C function no share entered",
-          if: "!cancelled() && (steps.unentered-download.outcome == 'success' || steps.unentered-retry.outcome == 'success')",
+          if: "!cancelled() && (steps.driver.outcome == 'success' || steps.driver-fetch.outcome == 'success') && (steps.unentered-download.outcome == 'success' || steps.unentered-retry.outcome == 'success')",
           "working-directory": "ci",
           run: "cosmic-ci unentered-join \"${{ runner.temp }}/unentered\"",
         },

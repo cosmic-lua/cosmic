@@ -2994,7 +2994,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   end
 end
 
---- A pull request runs, in three jobs at once, linux-x86_64's native suite, the format check and root tests, and
+--- A pull request runs, in four jobs at once, linux-x86_64's native suite, the format check and root tests, and
 --- assemble and the regressions, as the train does, so a failure there shows before the change joins one. The format check covers the paths the
 --- pull request changed since its merge base with main (`cosmic check --changed`, every check spanning files over the
 --- whole tree), the markers held to that base. The suite stands on main's verdicts. No saved cache, and no other job.
