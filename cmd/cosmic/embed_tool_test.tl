@@ -967,8 +967,8 @@ end
     "and the guidance that matches it: " .. err)
 end
 
---- An error that is not a string is reported as a failure with nothing
---- beneath it: no line to name, and no message to find guidance for.
+--- An error that is not a string is reported as a failure with its line
+--- alone beneath it: it has no message to find guidance for.
 local function test_an_uncaught_error_that_is_no_string_says_it_failed(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/boom"))
   assert(Fs.write(tmp .. "/cmd/boom/main.tl", [[
@@ -981,14 +981,15 @@ end
   assert(names ~= nil and names[1] == "boom", trouble)
   local r = run_program(support.build_dir(tmp) .. "/bin/boom")
   assert(r.code == 1, "exit " .. tostring(r.code))
-  -- Its report is one line and nothing beneath it.
+  -- Its report is that and its line, with no guidance for a text it has not.
   local reported: mut {string} = {}
   for line in assert(r.stderr):gmatch("[^\n]+") do
     if line:sub(1, 8) == "cosmic: " then
       reported[#reported + 1] = line
     end
   end
-  assert(#reported == 1 and reported[1] == "cosmic: failed", tostring(r.stderr))
+  assert(#reported == 2 and reported[1] == "cosmic: failed" and
+      reported[2] == "cosmic: at cmd/boom/main.tl:3: error(failure)", tostring(r.stderr))
 end
 
 --- A [`cosmic.failure`] that nothing catches is reported by the text its
@@ -1035,6 +1036,26 @@ return lib
   local err = assert(r.stderr)
   assert(err:find('cosmic: at lib.tl:4: error("kaboom from lib")', 1, true),
     "the line is read back: " .. err)
+end
+
+--- The top level of a built program's main finds its words in `...`, as a file run's does; a module it requires finds its
+--- own name there.
+local function test_a_built_programs_main_finds_its_words_at_its_top_level(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cmd/words"))
+  assert(Fs.write(tmp .. "/named.tl", "print((...))\nlocal record Named\nend\nreturn Named\n"))
+  assert(Fs.write(tmp .. "/cmd/words/main.tl", [[
+local _ = require("named")
+print(select("#", ...), ...)
+return function(argv: {string}): integer
+  print(table.concat(argv, ","))
+  return 0
+end
+]]))
+  local names, trouble = embed.tree(tmp, true)
+  assert(names ~= nil and names[1] == "words", trouble)
+  local r = assert(Child.run({ support.build_dir(tmp) .. "/bin/words", "a", "b" },
+    { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(r.code == 0 and r.stdout == "named\n2\ta\tb\na,b\n", tostring(r.stdout) .. tostring(r.stderr))
 end
 
 --- Joining the standard library and project in their fixed batches

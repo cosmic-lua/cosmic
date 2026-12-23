@@ -14,10 +14,10 @@ local record Waits
   --- [`Poll.wait`] on a descriptor whose owner says of its close: before
   --- it closes it, or puts another file on its number, it calls
   --- [`Poll.closing`], or does it through a call the core notes
-  --- (`epoll_closed` of cosmic.sys: `close`, `dup2`, a socket's close).
+  --- (core/syscalls.c's `cosmic_fd_closed`: `close`, `dup2`, a socket's close).
   --- The run then keeps the descriptor in its epoll set from one wait to
-  --- the next. A descriptor a library closes by itself, as curl and
-  --- c-ares do, is waited on by [`Poll.wait`] alone: the next file under
+  --- the next. A descriptor a library closes by itself, as c-ares
+  --- does, is waited on by [`Poll.wait`] alone: the next file under
   --- its number would be taken for it, and never watched. True, or false
   --- and why, in the words of [`Poll.wait`]'s Failure.
   mut owned?: function(fd: integer, events: integer, timeout_ns: integer?): boolean, string

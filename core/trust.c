@@ -3,14 +3,14 @@
 #define _POSIX_C_SOURCE 200809L
 #define _DARWIN_C_SOURCE
 
-/* The trust store every TLS connection of core/http.c verifies a peer
- * against, and what Mozilla's root store and OneCRL say of a chain beyond
- * it ([`cosmic_roots_distrust`], which core/tls.c's connections ask too),
- * and the reading of one certificate for cosmic.http
- * (`check_certificate`, `public_key`, `roots`), and the checking of a
- * chain against the caller's own anchors for cosmic.x509
- * (`verify_chain`, `verify_signature`). The curl transfer that
- * uses them is core/http.c's. */
+/* The CA roots the binary carries and those $SSL_CERT_FILE adds, what
+ * Mozilla's root store and OneCRL say of a chain beyond them
+ * ([`cosmic_roots_distrust`], which core/tls.c's connections ask), the
+ * store of the roots a client chooses ([`cosmic_trust_chosen_store`]),
+ * and the raw module [`internal.cosmic.x509`]: the reading of one
+ * certificate ([`check_certificate`], [`public_key`], `roots`), and the
+ * checking of a chain against the caller's own anchors for cosmic.x509
+ * ([`verify_chain`], [`verify_signature`]). */
 
 #include "trust.h"
 
@@ -44,16 +44,11 @@
 #include "store.h"
 #include "tls.h"
 
-/* The trust store: every CA root the binary's own database carries
- * (`ca_roots`, which internal/build/roots.tl fills from Mozilla's bundle), plus
- * the certificates in $SSL_CERT_FILE when it names a readable file --
- * which is how a TLS-intercepting proxy's own CA gets trusted. Parsed
- * once and kept for the life of the process: core/http.c's `use_roots`
- * hands it to every TLS connection, a proxy's included, of a request
- * that chose no roots of its own (`ca_blob`). `root_list` holds the same
- * certificates in the order they were read, for [`cosmic_trust_roots`]:
- * an X509_STORE gives them back in no set order. */
-static X509_STORE *roots;
+/* The CA roots the binary's own database carries (`ca_roots`, which
+ * internal/build/roots.tl fills from Mozilla's bundle), then the
+ * certificates in $SSL_CERT_FILE when it names a readable file -- which
+ * is how a TLS-intercepting proxy's own CA gets trusted -- in the order
+ * they were read. Parsed once and kept for the life of the process. */
 static STACK_OF(X509) *root_list;
 
 static int roots_ready;
@@ -118,10 +113,9 @@ static X509 *read_der (const unsigned char *der, size_t len) {
   return crt;
 }
 
-/* Trusts `crt`, which the store and `root_list` then hold. False when
- * there was no memory to. */
+/* Trusts `crt`, which `root_list` then holds. False when there was no
+ * memory to. */
 static bool trust (X509 *crt) {
-  if (!X509_STORE_add_cert(roots, crt)) return false;
   if (sk_X509_push(root_list, crt) == 0) return false;
   X509_up_ref(crt);
   return true;
@@ -292,16 +286,9 @@ static const char *load_roots (lua_State *L) {
     sqlite3_finalize(stmt);
     return "no CA roots: the binary's database has no ca_roots table";
   }
-  roots = X509_STORE_new();
   root_list = sk_X509_new_null();
   const char *trouble = NULL;
-  /* As curl's own store would: an anchor need not be self-signed, so an
-   * intermediate trusted here ends a chain, and a chain is built through
-   * the store's certificates before any the peer sent. */
-  if (roots == NULL || root_list == NULL ||
-      !X509_STORE_set_flags(roots, X509_V_FLAG_TRUSTED_FIRST | X509_V_FLAG_PARTIAL_CHAIN)) {
-    trouble = "no memory for the CA roots";
-  }
+  if (root_list == NULL) trouble = "no memory for the CA roots";
   int trusted = 0;
   int rc = SQLITE_DONE;
   while (trouble == NULL && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
@@ -339,8 +326,6 @@ static const char *load_roots (lua_State *L) {
     trouble = "no memory for $SSL_CERT_FILE";
   }
   if (trouble != NULL) {
-    X509_STORE_free(roots);
-    roots = NULL;
     sk_X509_pop_free(root_list, X509_free);
     root_list = NULL;
     for (size_t i = 0; i < distrusted_count; i++) X509_free(distrusted[i].cert);
@@ -499,31 +484,19 @@ void cosmic_roots_note (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note) 
   }
 }
 
-const char *cosmic_trust_ready (lua_State *L) {
-  if (roots_ready) return NULL;
-  return load_roots(L);
-}
-
-X509_STORE *cosmic_trust_store (void) {
-  return roots;
-}
-
-/* A store of the roots that core/http.c's transfers (`ca_blob`) and
- * core/tls.c's clients choose, kept with the exact bytes it was read
- * from. curl would read every root of a
- * blob again for each new connection, about 23 us a root; a transfer
- * naming the same roots takes the store already made. A lookup compares
- * every byte, so a changed `ca` or list of roots is read into a store of
- * its own and never served an older one. Past CHOSEN_MOST the one used
- * longest ago is dropped: a program that trusts a new `ca` per request
- * holds no more than that. */
+/* A store of the roots that core/tls.c's clients choose, kept with the
+ * exact bytes it was read from: reading them takes about 23 us a root,
+ * and a client naming the same roots takes the store already made. A
+ * lookup compares every byte, so a changed `ca` or list of roots is read
+ * into a store of its own and never served an older one. Past
+ * CHOSEN_MOST the one used longest ago is dropped: a program that trusts
+ * a new `ca` per request holds no more than that. */
 #define CHOSEN_MOST 8
 struct chosen_store {
   char *pem;
   size_t len;
   X509_STORE *store;
   unsigned long used;
-  bool partial;
 };
 static struct chosen_store chosen[CHOSEN_MOST];
 static unsigned long chosen_clock;
@@ -532,20 +505,20 @@ static unsigned long chosen_clock;
 lua_Integer cosmic_trust_chosen_reads;
 #endif
 
-/* A store of every certificate of `pem`, or NULL. With `partial` it has
- * the flags of the trust store and of curl's own store of a blob. Stricter than curl's
- * read of a blob: every block must be a CERTIFICATE that reads as
- * strictly as the trust store's own roots ([`read_der`]), and anything
- * but the clean end of the PEM -- a block that is not closed or not
- * base64, an allocation that failed -- refuses the whole of it, never
- * keeps the certificates read before. */
-static X509_STORE *store_of_pem (const char *pem, size_t len, bool partial) {
+/* A store of every certificate of `pem`, or NULL. A chain is built
+ * through its certificates before any the peer sent, and ends only at
+ * one that signed itself. Every block must be a CERTIFICATE that reads
+ * as strictly as the binary's own roots ([`read_der`]), and anything but
+ * the clean end of the PEM -- a block that is not closed or not base64,
+ * an allocation that failed -- refuses the whole of it, never keeps the
+ * certificates read before. */
+static X509_STORE *store_of_pem (const char *pem, size_t len) {
   if (len == 0 || len > INT_MAX) return NULL;
   ERR_clear_error();
   X509_STORE *store = X509_STORE_new();
   BIO *in = BIO_new_mem_buf(pem, (int)len);
   bool ok = store != NULL && in != NULL &&
-    X509_STORE_set_flags(store, X509_V_FLAG_TRUSTED_FIRST | (partial ? X509_V_FLAG_PARTIAL_CHAIN : 0));
+    X509_STORE_set_flags(store, X509_V_FLAG_TRUSTED_FIRST);
   int added = 0;
   while (ok) {
     char *name = NULL;
@@ -574,11 +547,11 @@ static X509_STORE *store_of_pem (const char *pem, size_t len, bool partial) {
   return store;
 }
 
-X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len, bool partial) {
+X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len) {
   struct chosen_store *slot = NULL;
   for (size_t i = 0; i < CHOSEN_MOST; i++) {
     struct chosen_store *c = &chosen[i];
-    if (c->store != NULL && c->partial == partial && c->len == len && memcmp(c->pem, pem, len) == 0) {
+    if (c->store != NULL && c->len == len && memcmp(c->pem, pem, len) == 0) {
       c->used = ++chosen_clock;
       return X509_STORE_up_ref(c->store) ? c->store : NULL;
     }
@@ -592,7 +565,7 @@ X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len, bool partial
 #ifdef COSMIC_CHECKED
   cosmic_trust_chosen_reads++;
 #endif
-  X509_STORE *store = store_of_pem(pem, len, partial);
+  X509_STORE *store = store_of_pem(pem, len);
   if (store == NULL) return NULL;
   char *copy = cosmic_malloc(len);
   /* Without memory for the copy the store serves this connection alone. */
@@ -603,7 +576,7 @@ X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len, bool partial
   memcpy(copy, pem, len);
   X509_STORE_free(slot->store);
   cosmic_free(slot->pem);
-  *slot = (struct chosen_store){copy, len, store, ++chosen_clock, partial};
+  *slot = (struct chosen_store){copy, len, store, ++chosen_clock};
   return store;
 }
 
@@ -619,7 +592,7 @@ static int failed (lua_State *L, const char *why) {
  * new bundle to, so a root the binary would drop is refused before it
  * is written. Raises when AWS-LC had no memory to read it, which
  * core/allocation_test.tl walks. */
-int cosmic_trust_check_certificate (lua_State *L) {
+static int check_certificate (lua_State *L) {
   size_t len;
   const char *der = luaL_checklstring(L, 1, &len);
   ERR_clear_error();
@@ -645,10 +618,10 @@ int cosmic_trust_check_certificate (lua_State *L) {
 /* roots(): the trust store's certificates, as DER, in a table: under
  * `carried` the binary's own roots, each as [`load_roots`] read it, and
  * under `extra` those $SSL_CERT_FILE added; or `nil, err` when the
- * store could not be made, as `open` would fail. What
- * cosmic/http/init.tl builds a request's own roots from. */
-int cosmic_trust_roots (lua_State *L) {
-  const char *trouble = cosmic_trust_ready(L);
+ * store could not be made. What internal/cosmic/trust.tl builds a
+ * client's roots from. */
+static int trust_roots (lua_State *L) {
+  const char *trouble = roots_ready ? NULL : load_roots(L);
   if (trouble != NULL) return failed(L, trouble);
   lua_createtable(L, 0, 2);
   lua_createtable(L, carried_roots, 0);
@@ -740,11 +713,10 @@ static X509 *read_one_pem (const char *cert, size_t len, char *why, size_t size,
 }
 
 /* public_key(cert): the DER of the SubjectPublicKeyInfo of `cert`, one
- * certificate as PEM or DER, written as curl writes the peer's key to
- * check a pin against (i2d_X509_PUBKEY), so a pin made of it is one curl
- * matches; or `nil, err` when AWS-LC cannot read it as one. Raises when
+ * certificate as PEM or DER, written as a peer's key is to check a pin
+ * against (i2d_X509_PUBKEY); or `nil, err` when AWS-LC cannot read it as one. Raises when
  * there was no memory to read it. */
-int cosmic_trust_public_key (lua_State *L) {
+static int public_key (lua_State *L) {
   size_t len;
   const char *cert = luaL_checklstring(L, 1, &len);
   struct cosmic_guard *guard = cosmic_guard_push(L, crt_release);
@@ -870,7 +842,7 @@ static const char *chain_fill (lua_State *L, struct chain_check *check, int chai
  * Mozilla's distrust dates and OneCRL are not asked: the anchors are
  * the caller's, not the trust store's. Raises on arguments of the wrong
  * shape and when there was no memory. */
-int cosmic_trust_verify_chain (lua_State *L) {
+static int verify_chain (lua_State *L) {
   lua_Integer at = luaL_checkinteger(L, 3);
   size_t host_len = 0;
   const char *host = luaL_optlstring(L, 4, NULL, &host_len);
@@ -977,7 +949,7 @@ static bool signature_out_of_memory (void) {
  * certificate AWS-LC cannot read, a key it cannot use or a signature
  * that does not verify. Raises on another digest name, and when there
  * was no memory to check it. */
-int cosmic_trust_verify_signature (lua_State *L) {
+static int verify_signature (lua_State *L) {
   size_t cert_len;
   size_t message_len;
   size_t signature_len;
@@ -1004,5 +976,19 @@ int cosmic_trust_verify_signature (lua_State *L) {
   }
   ERR_clear_error();
   lua_pushboolean(L, verified);
+  return 1;
+}
+
+static const luaL_Reg module[] = {
+  {"roots", trust_roots},
+  {"public_key", public_key},
+  {"check_certificate", check_certificate},
+  {"verify_chain", verify_chain},
+  {"verify_signature", verify_signature},
+  {NULL, NULL},
+};
+
+int cosmic_open_x509 (lua_State *L) {
+  luaL_newlib(L, module);
   return 1;
 }

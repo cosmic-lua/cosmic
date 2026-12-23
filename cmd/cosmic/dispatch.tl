@@ -199,7 +199,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   local load_module = require("internal.build.load_module")
   local entry = standalone.entry(load_module.run(name, words))
   if entry ~= nil then
-    return exit_status.of(file, entry(arguments))
+    return exit_status.of(file, standalone.call(entry, arguments))
   end
   return 0
 end
@@ -559,8 +559,9 @@ function Dispatch.main(argv: {string}): integer
   if word == "--profile" then
     return profiled(argv, Dispatch.main)
   end
-  -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version` runs on it.
-  if require("cosmic.store").meta("lean") ~= nil then
+  -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version`, or an editor's
+  -- session it was handed, runs on it.
+  if require("cosmic.store").meta("lean") ~= nil and not require("cmd.cosmic.stale").goes_on(argv) then
     local lean = require("internal.build.reboot").lean_exit(argv)
     if lean ~= nil then return lean end
   end

@@ -776,8 +776,8 @@ local function execute(argv: {string}, program: string): integer
         local reading <close>: Opened = { fd = opened }
         local reader = Stream.lines(Stream.from_fd(opened), 65536)
         local lines = 0
-        -- `each` and `failure`, which return alike on the pinned release
-        -- and this tree, whose reads end differently.
+        -- `each`, which returns alike on the pinned release and this
+        -- tree, whose reads end differently.
         for line in reader:each() do
           -- A complaint names the trouble; a failing test says FAIL.
           if line:match("^FAIL") ~= nil or line:find(" FAIL", 1, true) ~= nil or line:match("^cosmic: ") ~= nil or
@@ -787,8 +787,11 @@ local function execute(argv: {string}, program: string): integer
             if lines >= 20 then break end
           end
         end
-        local stopped = reader:failure()
-        if stopped ~= "" then say("log diagnostics stopped: " .. stopped) end
+        -- The pinned release answers "" for none, and this tree nil.
+        local stopped = tostring(reader:failure())
+        if stopped ~= "" and stopped ~= "nil" then
+          say("log diagnostics stopped: " .. stopped)
+        end
         local _, _ = reading:close()
       else
         say("cannot read phase log: " .. tostring(read_why))

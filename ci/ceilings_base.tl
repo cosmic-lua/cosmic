@@ -37,13 +37,12 @@
 local ChangedPaths = require("ci.changed_paths")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local Github = require("ci.github")
 local StepEnv = require("ci.step_env")
 
 local record CeilingsBase
   --- Writes `sha=<base>` to $GITHUB_OUTPUT: 0, or 1 where the run must
   --- hold a base and none was found, 2 where the step cannot be read.
-  ceilings_base: function(env: {string:string}, host: Github.Host, git: ChangedPaths.Git): integer
+  ceilings_base: function(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   --- `driver.tl ceilings-base`, in the process's environment.
   ceilings_base_command: function(argv: {string}): integer
 end
@@ -73,7 +72,7 @@ local function merged_into(git: ChangedPaths.Git, sha: string): string
   local ran = git({ "rev-list", "--parents", "-n", "1", sha }, LOCAL_SECONDS)
   if not ran.ok then return "" end
   local commit, first, second, more = ran.output:match("^(%x+) (%x+) (%x+)( ?)")
-  if commit ~= sha or more ~= "" or not (Github.is_commit(first or "") and Github.is_commit(second or "")) then
+  if commit ~= sha or more ~= "" or not (ChangedPaths.is_commit(first or "") and ChangedPaths.is_commit(second or "")) then
     return ""
   end
   return first or ""
@@ -84,16 +83,16 @@ end
 --- doubles from FIRST_WAIT seconds to at most LAST_WAIT, `fetching.tries`
 --- in all. A fetch that would bring nothing (all of `want` is reached by
 --- `exclude`) fails as one the network failed does.
-local function fetched(git: ChangedPaths.Git, host: Github.Host, fetching: Fetching, exclude: string, want: string): boolean
+local function fetched(git: ChangedPaths.Git, step: StepEnv.Step, fetching: Fetching, exclude: string, want: string): boolean
   local wait = FIRST_WAIT
   for try = 1, fetching.tries do
     if git({ "fetch", "--quiet", "--no-tags", "--shallow-exclude=" .. exclude, "origin", want }, fetching.seconds).ok then
       return true
     end
-    host.print("could not fetch " .. want .. " down to " .. exclude .. " (try " .. tostring(try) .. " of " ..
+    step.print("could not fetch " .. want .. " down to " .. exclude .. " (try " .. tostring(try) .. " of " ..
         tostring(fetching.tries) .. ")")
     if try < fetching.tries then
-      host.sleep(wait)
+      step.sleep(wait)
       wait = math.min(wait * 2, LAST_WAIT)
     end
   end
@@ -110,7 +109,7 @@ local function cut_off_at(git: ChangedPaths.Git, tip: string): {string}?
   local parents: mut {string} = {}
   local seen: mut {string:boolean} = {}
   for line in walked.output:gmatch("[^\n]+") do
-    if Github.is_commit(line) then
+    if ChangedPaths.is_commit(line) then
       local commit = git({ "cat-file", "commit", line }, LOCAL_SECONDS)
       if not commit.ok then return nil end
       -- The header ends at the first empty line; the message after it may hold anything.
@@ -152,14 +151,14 @@ end
 --- The merge base of the run's commit `sha`, which origin's `ref` names,
 --- with origin's main, and how it was found; "" where it cannot
 --- be.
-local function grew_from(git: ChangedPaths.Git, host: Github.Host, fetching: Fetching, sha: string,
+local function grew_from(git: ChangedPaths.Git, step: StepEnv.Step, fetching: Fetching, sha: string,
                          ref: string): string, string
   local branch = "refs/heads/main"
   -- Every way from the commit down to main leaves the fetched history through one of these parents, so one alone is the
   -- merge base. Several may hold a parent that is off main (a commit cut off has all its parents hidden), so they only
   -- bound it.
   local parents: {string} = {}
-  local reached = fetched(git, host, fetching, branch, sha)
+  local reached = fetched(git, step, fetching, branch, sha)
   if reached then
     parents = cut_off_at(git, sha) or {}
     if #parents == 1 then
@@ -169,30 +168,30 @@ local function grew_from(git: ChangedPaths.Git, host: Github.Host, fetching: Fet
   local now = named_now(git, fetching, { branch, ref })
   local tip = now[branch] or ""
   -- The tip of main as a parent in the commit's history, or as the commit, is an ancestor no commit of main is above.
-  if Github.is_commit(tip) and (tip == sha or holds(parents, tip)) then
+  if ChangedPaths.is_commit(tip) and (tip == sha or holds(parents, tip)) then
     return tip, "the tip of main, which its history holds"
   end
   -- Main's own history down to the run's ref: main is one line of commits, so it is cut off at one, whose parent is the
   -- newest commit of main the ref reaches. The ref must still name the run's commit, or that parent says nothing of it.
-  if ref:match("^refs/") == nil or not fetched(git, host, fetching, ref, branch) then
+  if ref:match("^refs/") == nil or not fetched(git, step, fetching, ref, branch) then
     return "", ""
   end
   local head = git({ "rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}" }, LOCAL_SECONDS)
   local top = head.output:match("^(%x+)") or ""
-  if not head.ok or not Github.is_commit(top) then return "", "" end
+  if not head.ok or not ChangedPaths.is_commit(top) then return "", "" end
   local under = cut_off_at(git, top) or {}
   local base = under[1] or ""
   if #under ~= 1 or not (holds(parents, base) or (not reached and base == sha)) then
     return "", ""
   end
   if named_now(git, fetching, { ref })[ref] ~= sha then
-    host.print(ref .. " no longer names " .. sha .. ", so main's history down to it says nothing of this commit")
+    step.print(ref .. " no longer names " .. sha .. ", so main's history down to it says nothing of this commit")
     return "", ""
   end
   return base, "the commit main's history down to " .. ref .. " is cut off at"
 end
 
-function CeilingsBase.ceilings_base(env: {string:string}, host: Github.Host, git: ChangedPaths.Git): integer
+function CeilingsBase.ceilings_base(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local seconds, why = whole(env, "FETCH_SECONDS", 60)
   local tries: integer?
   if seconds ~= nil then tries, why = whole(env, "TRIES", 6) end
@@ -206,34 +205,36 @@ function CeilingsBase.ceilings_base(env: {string:string}, host: Github.Host, git
   local asks = event == "pull_request" or
     ((event == "push" or event == "workflow_dispatch") and ref ~= "refs/heads/main")
   if not asks then
-    host.print("a run of main itself: the markers of the tree are held to no base")
+    step.print("a run of main itself: the markers of the tree are held to no base")
     return 0
   end
   local base, from = "", ""
-  if Github.is_commit(sha) then
+  if ChangedPaths.is_commit(sha) then
     if event == "pull_request" and env["PR_BASE_REF"] == "main" then
       base, from = merged_into(git, sha), "the main this pull request's merge commit was merged into (its first parent)"
       if base == "" then
-        host.print("the checkout does not show the commit as a merge of two: fetching its history down to main")
+        step.print("the checkout does not show the commit as a merge of two: fetching its history down to main")
       end
     end
     if base == "" then
-      base, from = grew_from(git, host, { seconds = seconds, tries = tries }, sha, ref)
+      base, from = grew_from(git, step, { seconds = seconds, tries = tries }, sha, ref)
     end
   end
-  if not Github.is_commit(base) then
-    Github.say(host, "no base on main found, so the markers of the tree cannot be held to it and the job fails here: " ..
-        "the format check refuses a change with no base rather than let a raised marker through. Run the job again")
+  if not ChangedPaths.is_commit(base) then
+    local said = "no base on main found, so the markers of the tree cannot be held to it and the job fails here: " ..
+      "the format check refuses a change with no base rather than let a raised marker through. Run the job again"
+    step.print(said)
+    step.summary(said)
     return 1
   end
-  host.output("sha=" .. base)
-  host.print("the base the markers are held to: " .. base .. ", " .. from)
+  step.output("sha=" .. base)
+  step.print("the base the markers are held to: " .. base .. ", " .. from)
   return 0
 end
 
 function CeilingsBase.ceilings_base_command(_argv: {string}): integer
   local env = Env.all()
-  return CeilingsBase.ceilings_base(env, Github.live(env), ChangedPaths.live_git(env))
+  return CeilingsBase.ceilings_base(env, StepEnv.live(env), ChangedPaths.live_git(env))
 end
 
 return CeilingsBase

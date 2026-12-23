@@ -58,7 +58,7 @@ local function store_of(module: string, path: string): boolean, string
   if basis == nil or basis == "" then return false, "the running binary names no runtime basis" end
   local _, _ = Fs.remove(path)
   local opened, open_trouble = Sqlite.open(path, { writable = true })
-  if opened == nil then return false, path .. ": " .. tostring(open_trouble) end
+  if opened == nil then return false, tostring(open_trouble) end
   local db, hold_trouble = schema.hold(opened)
   if db == nil then
     local _, _ = opened:close()

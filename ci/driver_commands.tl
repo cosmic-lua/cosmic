@@ -13,7 +13,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
 local HostId = require("ci.host_id")
-local Github = require("ci.github")
+local GithubReach = require("ci.github_reach")
 local Identity = require("ci.identity")
 local Images = require("ci.images")
 local Islands = require("ci.islands")
@@ -139,7 +139,7 @@ local commands: {string:Command} = {
   ["ref-caches"] = { about = "fail a train's run whose own ref, GITHUB_REF, holds a cache, which only code a run of it ran could have saved",
     usage = "", handler = RefCaches.command },
   ["github-reach"] = { about = "fail where the pinned driver gets no answer from GitHub's API",
-    usage = "", handler = Github.reach_command },
+    usage = "", handler = GithubReach.command },
   ["zig-prune"] = { about = "remove the zig build outputs no manifest of a current step vouches for",
     usage = "", handler = ZigPrune.prune_command },
   ["zig-restat"] = { about = "take restored zig caches' new inodes into their manifests",

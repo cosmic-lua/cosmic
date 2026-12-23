@@ -829,7 +829,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
       if not reboot.unchecked(root) then work.tell_busy("todos", working) end
       local opened, read_trouble = Sqlite.open(working)
       if opened == nil then
-        log:complain("todos: " .. working .. ": " .. tostring(read_trouble))
+        log:complain("todos: " .. tostring(read_trouble))
         return nil, 5
       end
       local found, schema_trouble = work.other_schema(opened)

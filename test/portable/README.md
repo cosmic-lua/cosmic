@@ -120,8 +120,9 @@ in all supported platform environments.
 `self_rebuild_test.tl` archives a fresh `git archive HEAD` tree per case
 (`COSMIC_FIXTURE_ROOT`) and places the fixture-only runtime
 (`COSMIC_FIXTURE_RUNTIME`) as its tool, in the build directory its
-[`internal/build/paths.tl`] names. Each child selects only
-`embed_test.tl`, so unrelated tests remain untouched and cannot run. It uses
+[`internal/build/paths.tl`] names. The tree holds
+none of its tests but the ones a case runs, `embed_test.tl` here: the tool
+carries none, and a rebuild would compile each. It uses
 the same fixture-only startup pause to
 rename and unlink the artifact after descriptor adoption. In each case a
 deterministic Teal edit causes exactly one database-only rebuild and

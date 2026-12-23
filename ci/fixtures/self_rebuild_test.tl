@@ -1,7 +1,9 @@
 local BuildPaths = require("ci.build_paths")
+local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Sqlite = require("cosmic.sqlite")
 local Fs = require("cosmic.fs")
+local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Fixture = require("ci.fixture")
 local Process = require("ci.process")
@@ -74,18 +76,13 @@ local fifo, await_ready, release = Process.fifo, Process.await_ready, Process.re
 -- case takes back the compiles the leg's boot made of the tree
 -- ([`seeded_compiles`]), so it compiles only what it edited: what they
 -- check is the rebuild's way through the lock, the artifact and the
--- re-entry, which a compile of every module only slows. The leg's boot
--- compiles the whole tree cold already. The docs verb's case and the
--- refused test's once compiled it cold too, at once, and that followed the
--- tree: 140 to 177 s for 952 modules on four cores of a development host,
--- and on a three-core macOS runner beside the other cases it ran past this
--- bound (push run 45879986997, 2026-11-26: "docs-rebuild: 270493 ms;
--- timed_out=true"). The bound names a hung rebuild rather than a slow one.
--- The driver bounds each test here at 300 s (orchestration.tl), which
--- this leaves room inside.
--- TODO: bring this bound down to a few times a seeded rebuild's time once
--- CI's fixture logs show that time on each leg.
-local rebuild_timeout_ns <const> = Clock.seconds(270)
+-- re-entry, which a compile of every module only slows. A case took 41 s
+-- at most, all its runs together, beside the file's others on a four-core
+-- host (December 23, 2026), so the bound, over three times that, names a
+-- hung rebuild rather than a slow one. The driver bounds each test here
+-- too (orchestration.tl's `self_rebuild_per_test_timeout_s`), which this
+-- leaves room inside for the `rename` case's last run (`rerun_timeout_ns`).
+local rebuild_timeout_ns <const> = Clock.seconds(150)
 
 -- The `rename`/`unlink` cases' run once the rebuilt tool is released: it
 -- builds the tree from the seeded compiles, runs four tests, and writes
@@ -192,9 +189,15 @@ end
 
 -- A fresh tree, the tree the product was booted from
 -- (COSMIC_FIXTURE_SOURCE), the same fixture every rebuild/refusal case
--- starts from.
-local function archive_tree(tree: string)
+-- starts from, but without its tests ([`Fixture.leave_out_tests`]): the tool
+-- carries none, and a rebuild would compile each. `kept` names, by their paths
+-- from the tree's root, those a case runs.
+local function archive_tree(tree: string, kept?: {string})
   Fixture.source_tree(tree)
+  Fixture.leave_out_tests(tree)
+  for _, path in ipairs(kept or {}) do
+    Fixture.copy(Fixture.required("COSMIC_FIXTURE_SOURCE") .. "/" .. path, tree .. "/" .. path)
+  end
 end
 
 -- Copies the fixture-only runtime into the archived tree's tool,
@@ -257,7 +260,7 @@ local function run_rebuild_case(fixture_dir: string,
   local cache = case_root .. "/cache"
   local diagnostics = case_root .. "/logs"
   Fixture.mkdir(diagnostics)
-  archive_tree(tree)
+  archive_tree(tree, { "internal/build/embed_test.tl" })
   local program = place_runtime(fixture_dir, tree)
   local original_hash = Fixture.hash(program)
   local prefix_length = Fixture.read_prefix_length(fixture_dir)
@@ -553,6 +556,51 @@ local function test_a_rebuild_that_fails_before_it_names_the_compiler_boots(tmp:
     line = "return {}", auto_boot = "1", boots = true })
 end
 
+-- A message of the language server protocol, framed.
+local function framed(body: string): string
+  return "Content-Length: " .. tostring(#body) .. "\r\n\r\n" .. body
+end
+
+-- A session of `cosmic lsp` in a project, its tool outdated by `edit` once the
+-- session has begun: the message that would stage the project has the tool
+-- rebuilt from its checkout and the process replaced, and the tool that took
+-- its place goes on with the session, which it was not sent the start of.
+local function lsp_session_across_a_rebuild(program: string, case_root: string,
+                                            values: {string:string}, edit: function())
+  local project = case_root .. "/project"
+  Fixture.mkdir(project)
+  local said = case_root .. "/logs/lsp-rebuild.err"
+  local fd = assert(Fs.open_write(said)):release()
+  local handle <close> = assert(Child.start({ program, "lsp" }, { cwd = project, env = values,
+    stdin = "stream", stdout = "stream", stderr = fd, timeout_ns = rebuild_timeout_ns }))
+  assert(sys.close(fd))
+  local input = assert(handle.stdin_stream)
+  local output = assert(handle.stdout_stream)
+  local before_hash = Fixture.hash(program)
+  assert(input:write(framed('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file://' ..
+      project .. '","capabilities":{}}}')))
+  local answered = ""
+  while answered:find('"serverInfo"', 1, true) == nil do
+    local chunk, why = output:read()
+    assert(chunk ~= nil and chunk ~= false, "lsp: no answer to initialize: " .. tostring(why) .. Fixture.read(said))
+    answered = answered .. tostring(chunk)
+  end
+  edit()
+  assert(input:write(framed('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://' ..
+      project .. '/main.tl","languageId":"teal","version":1,"text":"return 1\\n"}}}') ..
+      framed('{"jsonrpc":"2.0","id":2,"method":"shutdown"}') .. framed('{"jsonrpc":"2.0","method":"exit"}')))
+  assert(input:close())
+  local rest = assert(Stream.read_all(output))
+  local result = assert(handle:wait(Clock.seconds(30)))
+  local err = Fixture.read(said)
+  assert(result.code == 0, "lsp: exit status was " .. tostring(result.code) .. ", want 0: " .. err)
+  assert(Fixture.count_occurrences(err, "the tool is stale; rebuilding it from the tree") == 1,
+    "lsp: the session did not rebuild its tool once: " .. err)
+  assert(Fixture.hash(program) ~= before_hash, "lsp: the rebuild did not change the artifact")
+  assert(rest:find('/main.tl', 1, true) ~= nil and rest:find('"id":2,"result":null', 1, true) ~= nil,
+    "lsp: the session did not go on after the rebuild: " .. rest .. err)
+end
+
 -- `cosmic docs` never compiles the tree itself, unlike `test`, so it relies
 -- entirely on `internal.build.reboot.stale_exit` to notice a stale embedded copy of
 -- `internal.build.docs` and rebuild before running. That is the case AGENTS.md's
@@ -570,6 +618,8 @@ local function test_self_rebuild_docs_verb(tmp: string)
   archive_tree(tree)
   local program = place_runtime(fixture_dir, tree)
   local before_hash = Fixture.hash(program)
+  local documented = tree .. "/" .. TreeMarkers.docs_marker.path
+  local unedited = Fixture.read(documented)
   apply_docs_marker_edit(tree)
 
   local seed = seeded_compiles(case_root)
@@ -597,6 +647,10 @@ local function test_self_rebuild_docs_verb(tmp: string)
   Fixture.contains(second.out, "step8-docs-marker")
   assert(not Fixture.read(second.err):find("the tool is stale", 1, true),
     "docs: second invocation reported staleness though the tool is fresh")
+
+  lsp_session_across_a_rebuild(program, case_root, values, function()
+    Fixture.write(documented, unedited)
+  end)
 end
 
 -- A tree whose only refusal is a test's still rebuilds the tool: the tool carries no test, so the rebuild says the
@@ -673,7 +727,7 @@ local function test_self_rebuild_by_concurrent_runs(tmp: string)
   local cache = case_root .. "/cache"
   local diagnostics = case_root .. "/logs"
   Fixture.mkdir(diagnostics)
-  archive_tree(tree)
+  archive_tree(tree, { "cmd/cosmic/version_test.tl" })
   local program = place_runtime(fixture_dir, tree)
   local before_hash = Fixture.hash(program)
   apply_docs_marker_edit(tree)
@@ -850,7 +904,7 @@ local function test_a_cosmic_outside_the_tree_is_a_project_to_it_and_rebuilds_no
   local cache = case_root .. "/cache"
   local diagnostics = case_root .. "/logs"
   Fixture.mkdir(diagnostics)
-  archive_tree(tree)
+  archive_tree(tree, { "internal/build/embed_test.tl" })
   local program = case_root .. "/elsewhere/cosmic"
   Fixture.mkdir(case_root .. "/elsewhere")
   Fixture.copy(fixture_dir .. "/runtime.old", program, 0x1ed)
@@ -896,7 +950,7 @@ local function test_a_tool_of_the_trees_build_directory_built_from_another_refus
   local tree = case_root .. "/tree"
   local diagnostics = case_root .. "/logs"
   Fixture.mkdir(diagnostics)
-  archive_tree(tree)
+  archive_tree(tree, { "internal/build/embed_test.tl" })
   local program = BuildPaths.directory(tree) .. "/bin/cosmic"
   Fixture.mkdir(BuildPaths.directory(tree) .. "/bin")
   local values = Fixture.environment({ COSMIC_PORTABLE_CACHE = case_root .. "/cache" })

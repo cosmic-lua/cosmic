@@ -405,10 +405,9 @@ local function test_a_receiver_that_is_a_method_call_is_taken_for_the_type_the_m
   assert(offered(base, head .. 'local _ = c:me():me().|\n', { "n" }) == "n")
 end
 
-local function test_a_receiver_is_found_after_two_separate_edits_since_the_last_parse()
+local function test_a_receiver_is_found_after_two_separate_edits()
   local base = POINT .. 'local _ = p\n'
-  -- A line added at the top and another statement after the one typed, which does not parse either, so the text is not
-  -- checked as typed: the texts share nothing at their starts, and a line at their ends is all they share.
+  -- A line added at the top and another statement after the one typed, which does not parse either.
   assert(offered(base, '-- a comment\n' .. POINT .. 'local _ = p.|\nlocal z = )\n', { "x", "y" }) == "x,y")
   -- A change of line endings.
   assert(offered(base, (POINT .. 'local _ = p.|\nlocal z = )\n'):gsub("\n", "\r\n"), { "x", "y" }) == "x,y")
@@ -418,21 +417,19 @@ local NARROW <const> = 'local record Cat\n  meow: integer\nend\nlocal record Dog
   'local function a(x: Cat | Dog)\n  if x is Cat then\n    local _ = 1\n  end\nend\nreturn a\n'
 
 local function test_a_name_just_typed_where_it_is_narrowed_has_the_type_it_was_narrowed_to()
-  -- The last text that parsed reads `x` nowhere in the `if`; the text with the read is checked to type it.
   assert(offered(NARROW, (NARROW:gsub("local _ = 1", "local _ = x.|", 1)), { "meow", "bark" }) == "meow")
   local dog = NARROW:gsub("x is Cat", "x is Dog", 1)
   assert(offered(NARROW, (dog:gsub("local _ = 1", "local _ = x.|", 1)), { "meow", "bark" }) == "bark")
 end
 
-local function test_a_call_typed_since_the_last_parse_is_typed_with_the_type_arguments_it_is_given()
+local function test_a_call_just_typed_is_typed_with_the_type_arguments_it_is_given()
   local base = POINT .. 'local function first<T>(list: {T}): T\n  return list[1]\nend\nlocal many: {Point} = { p }\nlocal _ = 1\n'
   -- The result of a generic function is its type parameter until the call is checked.
   assert(offered(base, base:sub(1, -13) .. 'local _ = first(many).|\n', { "x", "y", "origin" }) == "x,y")
 end
 
 local function test_a_name_is_narrowed_at_the_cursor_where_another_statement_does_not_parse()
-  -- A statement that is broken elsewhere (an unclosed call above, a `local` with no value below, a stray `)`) is left out of
-  -- the text the checker reads, so the cursor's statement has the checker's narrowing.
+  -- An unclosed call above, a `local` with no value below, a stray `)`.
   local typed = NARROW:gsub("local _ = 1", "local _ = x.|", 1)
   assert(offered(NARROW, typed:gsub("^", "print(\n"), { "meow", "bark" }) == "meow")
   assert(offered(NARROW, typed:gsub("return a", "local z =\nreturn a"), { "meow", "bark" }) == "meow")
@@ -469,8 +466,84 @@ local function test_a_broken_declaration_does_not_let_the_name_be_read_as_an_out
   assert(seen('do\n  local x: Foo = make(\n  local _ = x.|\nend\n') == "foo")
   assert(seen('local x = (\nlocal _ = x.|\n') == "")
   assert(seen('local x = (\nlocal _ = x.|\nlocal y = )\n') == "")
-  -- A broken declaration of a function or a type is not left out, so the name is not read as an outer one.
+  -- A broken declaration of a function or a type declares its name too.
   assert(seen('local function x(\nlocal _ = x.|\n') == "")
+  assert(seen('local function make(): Bar\n  return (\nend\nlocal _ = make().|\n') == "bar")
+  assert(seen('local type Foo = \nlocal y: Foo = make()\nlocal _ = y.|\n') == "")
+end
+
+local function test_a_name_is_narrowed_where_the_statement_of_the_cursor_does_not_parse()
+  local function seen(typed: string): string
+    return offered(NARROW, (NARROW:gsub("local _ = 1", typed, 1)), { "meow", "bark" })
+  end
+  -- The call is left open around the cursor.
+  assert(seen("print(x.|") == "meow")
+  assert(seen("print(1, { x.|") == "meow")
+  assert(seen("local y = (x.|") == "meow")
+  -- A block above the cursor has no `end`, inside the test and before it.
+  assert(seen("for _ = 1, 2 do\n    local _ = x.|") == "meow")
+  assert(seen("while true do\n    print(x.|") == "meow")
+  local dog = NARROW:gsub("x is Cat", "x is Dog", 1):gsub("local function a", "do\nlocal function a", 1)
+  assert(offered(NARROW, (dog:gsub("local _ = 1", "print(x.|", 1)), { "meow", "bark" }) == "bark")
+end
+
+local function test_a_generic_call_is_typed_where_the_statement_of_the_cursor_does_not_parse()
+  local head = POINT .. 'local function first<T>(list: {T}): T\n  return list[1]\nend\nlocal many: {Point} = { p }\n'
+  local base = head .. 'local _ = 1\n'
+  assert(offered(base, head .. 'print(first(many).|\n', { "x", "y", "origin" }) == "x,y")
+  assert(offered(base, head .. 'if first(many).|\n', { "x", "y", "origin" }) == "x,y")
+end
+
+local function test_the_names_of_a_broken_declaration_are_typed()
+  local base = POINT .. 'local _ = 1\n'
+  local function seen(typed: string): string
+    return offered(base, POINT .. typed, { "x", "y", "near", "far" })
+  end
+  -- A record with no `end`, a broken field in one, and a function whose body is broken.
+  assert(seen('local record Pair\n  near: Point\n  far: \nend\nlocal q: Pair = nil\nlocal _ = q.|\n') == "near,far")
+  assert(seen('local function give(): Point\n  local z = \n  return p\nend\nlocal _ = give().|\n') == "x,y")
+  assert(seen('local function take(q: Point)\n  print(q.|\n') == "x,y")
+end
+
+local function test_a_text_a_build_refuses_for_a_require_is_typed_all_the_same()
+  -- A module that requires itself is a cycle, which a build refuses before it checks the module.
+  local base = 'local _ = require("main")\n' .. POINT .. 'local _ = p\n'
+  assert(offered(base, base:sub(1, -2) .. '.|\n', { "x", "y" }) == "x,y")
+  assert(offered(base, base:sub(1, -3) .. 'p.|)\n', { "x", "y" }) == "x,y")
+end
+
+local function test_nothing_is_offered_where_a_word_goes_on_from_a_number()
+  local base = POINT .. 'local _ = p\n'
+  assert(offered(base, POINT .. 'local _ = 1|\n', { "p", "print" }) == "")
+end
+
+local function test_the_name_being_typed_is_no_part_of_what_is_offered()
+  local base = POINT .. 'local _ = p\n'
+  -- The last two are of a parameter being typed, which the function's own item gives a place to in a call.
+  for _, typed in ipairs({ 'function Point.|', 'function Point.C|', 'local function |', 'local C|',
+      'function Point.|()\nend', 'local record R\n  C|\nend', 'local function foo(|',
+      'local function foo(a: integer, |)\nend' }) do
+    local root = session_fixture.project()
+    local text, line, character = marked(POINT .. typed .. '\n')
+    local ran = served(root, { initialize(root, SNIPPETS), open(root, "main.tl", base),
+      change(root, "main.tl", text), ask(2, root, "main.tl", line, character) })
+    assert(answer(ran, 2):find("COSMIC_COMPLETION_HERE", 1, true) == nil, typed .. answer(ran, 2))
+    local foo = items(ran, 2)["foo"]
+    if typed:find("foo", 1, true) ~= nil then
+      local inserts = if typed:find("a: ", 1, true) ~= nil then "foo(${1:a}, ${2:arg2})" else "foo(${1:arg1})" end
+      assert(foo ~= nil and answer(ran, 2):find(inserts, 1, true) ~= nil, typed .. answer(ran, 2))
+    end
+  end
+end
+
+local function test_a_record_found_by_its_name_is_typed_where_the_text_does_not_parse()
+  local head = 'local Shape = require("cosmic.shape")\nlocal record Signup\n  email: string\nend\n' ..
+    'local SIGNUP <const> = Shape.record_of("Signup")\nlocal s = SIGNUP:decode_into("{}")\nif s == nil then return end\n'
+  local base = head .. 'local _ = s\n'
+  assert(offered(base, head .. 'print(s.|\n', { "email" }) == "email")
+  assert(offered(base, head .. 'local _ = s.|\n', { "email" }) == "email")
+  -- A call that names no record leaves the rest typed.
+  assert(offered(base, POINT .. head:gsub('"Signup"', '"Nobody"', 1) .. 'print(p.|\n', { "x", "y" }) == "x,y")
 end
 
 local function test_an_enum_value_is_offered_the_members_of_string()
@@ -486,15 +559,15 @@ local function test_a_string_is_offered_the_members_of_string_as_a_receiver()
   assert(offered(base, 'local s = "x"\n("x"):|\n', { "len", "sub", "nope" }) == "len,sub")
 end
 
-local function test_a_name_declared_since_the_last_parse_is_offered_and_typed()
+local function test_a_name_just_declared_is_offered_and_typed()
   local base = POINT .. 'local _ = 1\n'
   assert(offered(base, POINT .. 'local q: Point = Point.origin()\nlocal _ = q.|\n', { "x", "y" }) == "x,y")
   assert(offered(base, POINT .. 'local fresh = 2\nlocal _ = fre|\n', { "fresh", "p" }) == "fresh")
 end
 
-local function test_a_name_declared_again_since_the_last_parse_is_not_typed_by_the_old_binding()
+local function test_a_name_just_declared_again_is_not_typed_by_the_old_binding()
   local base = POINT .. 'local _ = p\n'
-  -- Another statement that does not parse: the text is not checked as typed, and the lines edited say what was declared.
+  -- With another statement that does not parse, and without one.
   assert(offered(base, POINT .. 'local p = { z = 1 }\nlocal _ = p.|\nlocal z = )\n', { "x", "y" }) == "")
   assert(offered(base, POINT .. 'local q = { z = 1 }\nlocal _ = p.|\nlocal z = )\n', { "x", "y" }) == "x,y")
   assert(offered(base, POINT .. 'local function f(p) return p end\nlocal _ = p.|\nlocal z = )\n', { "x", "y" }) == "x,y")

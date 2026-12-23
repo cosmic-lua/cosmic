@@ -21,7 +21,8 @@
 --- line for each directory it removed, and for each it left with why. It
 --- removes nothing while another run of `test`, `build` or a rebuild of
 --- the tool uses a build directory in your cache, or in the one that
---- `COSMIC_BUILD_HOME` names. It does not see other runs, such as a
+--- `COSMIC_BUILD_HOME` names. A build directory that a run begins to use
+--- meanwhile stays. It does not see other runs, such as a
 --- download by [`bin/zig`], which then starts over.
 ---
 --- `clean` removes only what cosmic makes. A directory with the name of a
