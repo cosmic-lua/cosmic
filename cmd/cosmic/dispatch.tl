@@ -152,9 +152,8 @@ local function with_tree_hint(trouble: string, root: Root): string
   if trouble:find("(require_unknown)", 1, true) == nil then
     return trouble
   end
-  -- TODO: leave out the checker's "did you mean" of `trouble` where this hint is given, once lang/check/init.tl's
-  -- `require_unknown` suggestion can be told the project's root: from a directory above the project it names the
-  -- module from the run's tree (`proj.m`), a require that works only from there.
+  -- The build's "did you mean `proj.m`" stays beside this line: it is the fix where the tree is the right one, and a
+  -- run from a directory above the project cannot tell that it is not.
   return trouble .. "\n" .. "cosmic: this run built the tree " .. root.dir .. ", " .. root.chosen ..
     "; a module is named from the tree's root, so if the file belongs to a project elsewhere, run it from that " ..
     "project's root"
