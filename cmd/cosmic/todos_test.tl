@@ -528,15 +528,15 @@ end
 --- file under `patch/` that is no record, and the vendored tree, are not.
 local function test_own_tree_lists_a_patch_record_s_own_todos()
   local root = assert(Fs.mkdtemp("cosmic-todos-test-"))
-  assert(Fs.mkdirs(root .. "/patch/curl"))
-  assert(Fs.mkdirs(root .. "/vendor/curl"))
-  assert(Fs.write(root .. "/patch/curl/01-x.txt", record_text))
+  assert(Fs.mkdirs(root .. "/patch/lua"))
+  assert(Fs.mkdirs(root .. "/vendor/lua"))
+  assert(Fs.write(root .. "/patch/lua/01-x.txt", record_text))
   -- The same bytes elsewhere, staged first, are scanned as the record is:
   -- a file's TODOs are kept by its bytes alone.
   assert(Fs.mkdirs(root .. "/aaa"))
   assert(Fs.write(root .. "/aaa/copy.txt", record_text))
-  assert(Fs.write(root .. "/patch/curl/notes.md", text({ "# TODO: not a record" })))
-  assert(Fs.write(root .. "/vendor/curl/PIN", text({ "# TODO: upstream's pin" })))
+  assert(Fs.write(root .. "/patch/lua/notes.md", text({ "# TODO: not a record" })))
+  assert(Fs.write(root .. "/vendor/lua/PIN", text({ "# TODO: upstream's pin" })))
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = true }))
   local listed = assert(todos.list(handle.db, root)).todos
@@ -551,8 +551,8 @@ local function test_own_tree_lists_a_patch_record_s_own_todos()
   table.sort(seen)
   assert(table.concat(seen, "|") == "aaa/copy.txt:2: drop this once upstream takes it|" ..
       "aaa/copy.txt:9: ours, once ci/cosmic-driver.pin names a release carrying it|" ..
-      "patch/curl/01-x.txt:2: drop this once upstream takes it|" ..
-      "patch/curl/01-x.txt:9: ours, once ci/cosmic-driver.pin names a release carrying it",
+      "patch/lua/01-x.txt:2: drop this once upstream takes it|" ..
+      "patch/lua/01-x.txt:9: ours, once ci/cosmic-driver.pin names a release carrying it",
     table.concat(seen, "|"))
   local hits: mut {string} = {}
   for id in pairs((assert(todos.search(handle.db, "\"cosmic-driver.pin\"")))) do
@@ -560,7 +560,7 @@ local function test_own_tree_lists_a_patch_record_s_own_todos()
     assert(where, "a hit is a todo listed above")
     hits[#hits + 1] = where
   end
-  assert(#hits == 1 and hits[1] == "patch/curl/01-x.txt:9", table.concat(hits, " "))
+  assert(#hits == 1 and hits[1] == "patch/lua/01-x.txt:9", table.concat(hits, " "))
   assert(work.close(handle))
   assert(Fs.remove_tree(root))
 end

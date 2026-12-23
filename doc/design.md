@@ -161,7 +161,7 @@ kernel                               Linux; macOS
     malloc                           mimalloc, vendored, patched (Linux)
     lua 5.5                          vendored, patched (patch/)
     sqlite3, its ext/misc functions  vendored, patched (patch/)
-    miniz, curl, yyjson              vendored, patched (patch/)
+    miniz, yyjson                    vendored, patched (patch/)
     bzip2, xz, zstd, c-ares, expat,  vendored pristine
     nanopb, sha1dc, aws-lc
     regex                            the core's own C, a Pike VM
@@ -1293,12 +1293,12 @@ the build by name.
 
 vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
 extensions, miniz, bzip2, xz's liblzma (decoder and LZMA2
-encoder), zstd, c-ares, curl, yyjson, expat, nanopb, sha1dc,
+encoder), zstd, c-ares, yyjson, expat, nanopb, sha1dc,
 mimalloc, AWS-LC, Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads. a library that needs a
 configuration header gets a hand-written one under `core/`
-(`curl_config.h`, `ares_config.h`, `xz_config/config.h`,
+(`ares_config.h`, `xz_config/config.h`,
 `expat_config.h`). AWS-LC needs none:
 [`internal/build/vendor_libs.zig`] names its sources
 and defines. it never gets one
@@ -1324,8 +1324,7 @@ their own:
   Apple Public Source License 2.0 (APSL-2.0), not c-ares' MIT license.
   only the macOS core includes it.
 - c-ares' `ares_sortaddrinfo.c` is BSD-3-Clause.
-- c-ares' `inet_ntop.c` and `inet_net_pton.c`, like curl's
-  `curlx/inet_ntop.c` and `inet_pton.c`, carry ISC's text.
+- c-ares' `inet_ntop.c` and `inet_net_pton.c` carry ISC's text.
 
 each PIN also names its component's SPDX license, and the notices a
 copy must travel with (`license`, `notice`). some of what the build

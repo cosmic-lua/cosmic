@@ -123,7 +123,7 @@ local function include_dirs(root: string, cwd: string): {string}
   local out: mut {string} = {}
   for _, dir in ipairs({
       "core", "vendor/lua/src", "vendor/sqlite", "vendor/miniz",
-      "vendor/aws-lc/include", "vendor/aws-lc", "vendor/bzip2", "vendor/xz/src/liblzma/api", "vendor/cares/include", "vendor/curl/include",
+      "vendor/aws-lc/include", "vendor/aws-lc", "vendor/bzip2", "vendor/xz/src/liblzma/api", "vendor/cares/include",
       "vendor/yyjson/src", "vendor/zstd/lib", "vendor/expat/lib",
       "vendor/nanopb", "vendor/sha1dc", "vendor/mimalloc/include",
   }) do
