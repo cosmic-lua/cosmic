@@ -790,6 +790,80 @@ local record Signals
   mut pending: integer
 end
 
+--- The parent of each process of this host, by pid: Linux's /proc, and
+--- what `ps` lists elsewhere. nil where neither can be read, as where a
+--- signal this process was sent ended the `ps`.
+local function parents(): {integer:integer}?
+  local found: mut {integer:integer} = {}
+  local names, _ = Fs.list("/proc")
+  for _, name in ipairs(names or {}) do
+    local pid = if name:match("^%d+$") ~= nil then math.tointeger(tonumber(name)) else nil end
+    if pid ~= nil then
+      -- A process gone since the listing has no file to read. Its name, in
+      -- parentheses, may hold any byte: the last `)` ends it.
+      local text, _ = Fs.read("/proc/" .. name .. "/stat")
+      local parent = math.tointeger(tonumber((text or ""):match("^.*%) %a (%d+) ")))
+      if parent ~= nil then found[pid] = parent end
+    end
+  end
+  if next(found) ~= nil then return found end
+  local listed, _ = Child.run({ "/bin/ps", "-axo", "pid=,ppid=" }, { stdout = "capture", stderr = "null",
+    timeout_ns = Clock.seconds(5) })
+  if listed == nil or not listed.ok then return nil end
+  for own, above in (listed.stdout or ""):gmatch("(%d+)[ \t]+(%d+)") do
+    local pid, parent = math.tointeger(tonumber(own)), math.tointeger(tonumber(above))
+    if pid ~= nil and parent ~= nil then found[pid] = parent end
+  end
+  return found
+end
+
+--- SIGSTOP and SIGCONT on Linux; macOS numbers them 17 and 19.
+-- TODO: take both from [`cosmic.sys`], which names neither yet, once ci/cosmic-driver.pin names a release that does.
+local SIGSTOP <const> = 19
+local SIGCONT <const> = 18
+
+--- Sends `signal` to the child `pid` and to every process descended from
+--- it. `zig build` execs its maker at zig's own pid, and the maker exits
+--- on a signal at once: one sent to it alone leaves the compiles it
+--- started building on to their end, with no parent. Each process is
+--- stopped before its children are looked for, so it starts none that is
+--- missed, and goes on once the signal is with all of them. The rest of
+--- this process group, a pipeline's `tee` or the script that ran this, is
+--- sent nothing. Where the processes cannot be listed, asked
+--- three times, those found by then are signalled. This process ended by
+--- SIGKILL in the middle leaves the ones it stopped as they are.
+function Zig.signal_tree(pid: integer, signal: integer)
+  local name, _ = sys.uname()
+  local darwin = name ~= nil and name.sysname == "Darwin"
+  local stop, go_on = if darwin then 17 else SIGSTOP end, if darwin then 19 else SIGCONT end
+  local held: mut {integer} = { pid }
+  local _, _ = sys.kill(pid, stop)
+  local seen: mut {integer:boolean} = { [pid] = true }
+  local failed = 0
+  while failed < 3 do
+    local above = parents()
+    if above == nil then failed = failed + 1 end
+    local grew = above == nil
+    -- Each pass takes the children of what is held; a grandchild waits
+    -- for the pass after its parent's.
+    for child, parent in pairs(above or {}) do
+      if seen[parent] == true and seen[child] ~= true then
+        seen[child] = true
+        held[#held + 1] = child
+        local _, _ = sys.kill(child, stop)
+        grew = true
+      end
+    end
+    if not grew then break end
+  end
+  for _, each in ipairs(held) do
+    local _, _ = sys.kill(each, signal)
+  end
+  for _, each in ipairs(held) do
+    local _, _ = sys.kill(each, go_on)
+  end
+end
+
 --- Runs `argv` (`argv[1]` an exact path) to its end in this process
 --- group, with the standard streams shared, and returns its status.
 ---
@@ -797,7 +871,8 @@ end
 --- process outlives the child whatever it is sent. A terminal's Ctrl-C
 --- reaches the child directly, since it shares this group. A signal sent
 --- to this process alone does not, so one the child has not acted on by
---- exiting within a quarter second is passed on to it; the delay keeps a
+--- exiting within a quarter second is passed on to it and to every
+--- process it started ([`Zig.signal_tree`]); the delay keeps a
 --- child the terminal already interrupted from being interrupted twice.
 ---
 --- A child ended by SIGHUP, SIGINT or SIGTERM ends this process with the same
@@ -845,17 +920,7 @@ function Zig.run(argv: {string}, env?: {string:string}): integer
         signals.pending = taken
       end
       if signals.pending ~= 0 and now >= pass_on_at then
-        -- TODO: this reaches zig's own pid alone -- `zig build` execs its
-        -- maker there, which exits on it -- so the compile jobs the
-        -- maker started outlive it, orphaned, and build on to the end
-        -- (a SIGINT sent to bin/zig alone mid-build leaves them). Pass
-        -- it on to zig's descendants as well -- or to this whole process
-        -- group with kill(0, signal), weighing that it also reaches the
-        -- rest of a pipeline such as `| tee`, and that this same guard
-        -- catches the signal sent to the group: such a fix must drop its
-        -- own reflected signal rather than take it as a new one and pass
-        -- it on again every PASS_ON_NS.
-        local _, _ = h:stop(signals.pending)
+        Zig.signal_tree(h.pid, signals.pending)
         signals.pending = 0
       end
       local _, _ = sys.nanosleep(POLL_NS)
