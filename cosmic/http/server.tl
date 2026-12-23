@@ -29,8 +29,8 @@ local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
 local type Tls = require("cosmic.tls")
 local errors = require("internal.cosmic.errors")
-local H2 = require("cosmic.http.h2")
-local h2_server = require("cosmic.http.h2_server")
+-- Only the type: HTTP/2 loads where a connection speaks it.
+local type h2_server = require("cosmic.http.h2_server")
 local wire = require("cosmic.http.wire")
 
 local record Server
@@ -1343,16 +1343,18 @@ end
 
 --- [`body_refusal`] of an HTTP/2 request's `body`, as a reply.
 local function h2_refused(body: h2_server.Body): h2_server.Reply?
+  local h2 = require("cosmic.http.h2_server")
   local failure = body.failure
   local refusal = if failure ~= nil then body_refusal(body.state, failure) else nil end
   if refusal == nil then return nil end
-  return h2_server.own(refusal.status, refusal.why)
+  return h2.own(refusal.status, refusal.why)
 end
 
 --- The reply to the HTTP/2 request `call` on `conn`: the handler's, or
 --- the server's own as an HTTP/1 request's would be; nil where the
 --- stream is gone and nothing is sent.
 local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2_server.Call): h2_server.Reply?
+  local h2 = require("cosmic.http.h2_server")
   local head = call.head
   local where = head.method .. " " .. head.target
   local unread: Unread = { skip = nil }
@@ -1366,7 +1368,7 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
   local bytes = s.limits.body_bytes
   if s.spec.body_limit ~= nil and head.length ~= 0 then
     local chosen = chosen_limit(s, request)
-    if chosen == nil then return h2_server.own(500, "") end
+    if chosen == nil then return h2.own(500, "") end
     bytes = chosen
   end
   if not body:limit(bytes) then return h2_refused(body) end
@@ -1378,16 +1380,16 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
   end
   if not ok then
     report(s, "http: " .. where .. ": " .. tostring(reply))
-    return h2_server.own(500, "")
+    return h2.own(500, "")
   end
   local done = settled(s, where, reply, head.method, head.headers["accept-encoding"])
-  if done == nil then return h2_server.own(500, "") end
+  if done == nil then return h2.own(500, "") end
   local given = done.reply
   if given.upgrade ~= nil then
     -- HTTP/2 has no Upgrade (RFC 9113 section 8.6), and the server
     -- offers no extended CONNECT (RFC 8441) for a WebSocket.
     report(s, "http: " .. where .. ": an HTTP/2 request cannot be upgraded")
-    return h2_server.own(500, "")
+    return h2.own(500, "")
   end
   local handed = done.handed
   local watched: Stream.Reader? = nil
@@ -1398,8 +1400,9 @@ end
 
 --- Serves HTTP/2 on `conn`, `first` the bytes of it read already.
 local function serve_h2(s: Serving, conn: Net.Conn, first: string, peer: Net.Address?)
+  local h2 = require("cosmic.http.h2_server")
   conn:set_timeout(s.timeout_ns)
-  h2_server.serve(conn, conn, first, {
+  h2.serve(conn, conn, first, {
     handle = function(call: h2_server.Call): h2_server.Reply?
       return h2_reply(s, conn, peer, call)
     end,
@@ -1433,7 +1436,7 @@ end
 --- all of it, false once it holds a byte that differs, nil where the
 --- connection ended or failed first. Reads until it can say.
 local function prior_knowledge(input: wire.Input): boolean?
-  local preface = H2.PREFACE
+  local preface = wire.H2_PREFACE
   while true do
     local held = input.buf:sub(input.at)
     local n = math.min(#held, #preface)

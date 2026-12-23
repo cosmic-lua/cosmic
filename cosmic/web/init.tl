@@ -56,7 +56,8 @@ local Request = require("cosmic.web.request")
 local Response = require("cosmic.web.response")
 local Route = require("cosmic.web.route")
 local Router = require("cosmic.web.router")
-local Testing = require("cosmic.web.testing")
+-- Only the type: the test clients load where a test asks for one.
+local type Testing = require("cosmic.web.testing")
 local Typed = require("cosmic.web.typed")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
@@ -398,9 +399,15 @@ Web.passkey_store = function(db: Sqlite.Handle, opts?: Passkeys.StoreOptions): (
   return require("cosmic.web.passkeys").sqlite_store(db, opts)
 end
 Web.serve = App.serve
-Web.test_client = Testing.test_client
-Web.with_client = Testing.with_client
-Web.with_server = Testing.with_server
+Web.test_client = function(app: Types.App): Testing.Client
+  return require("cosmic.web.testing").test_client(app)
+end
+Web.with_client = function(app: Types.App, fn: function(client: Testing.Client))
+  require("cosmic.web.testing").with_client(app, fn)
+end
+Web.with_server = function(app: Types.App, fn: function(client: Testing.Loopback), opts?: Testing.ServerOptions)
+  require("cosmic.web.testing").with_server(app, fn, opts)
+end
 
 --- Compiles `routes` into a router without an app, for tests and for
 --- generated modules: `router:match(method, path)` says what an app would
