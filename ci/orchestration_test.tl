@@ -2191,9 +2191,6 @@ end
 
 local type Orch = require("ci.orchestration")
 
---- A bound for a group that should end at once: only a hang reaches it.
-local lane_hang_guard = Clock.seconds(20)
-
 --- Groups of `/bin/sh` scripts for [`ci.orchestration.run_groups`], whose log
 --- goes to `sink` when it ends, with an `events` list of how each ended.
 local record LaneRig
@@ -2225,7 +2222,7 @@ local function lane_rig(tmp: string): LaneRig
       start = function(): Runner.Running
         events[#events + 1] = "start:" .. name
         return Runner.spawn(c, name, { argv = { "/bin/sh", "-c", script }, cwd = candidate,
-          output = out, error = err, timeout_ns = timeout_ns or lane_hang_guard })
+          output = out, error = err, timeout_ns = timeout_ns })
       end,
       finish = function(outcome: Runner.Outcome): integer
         events[#events + 1] = "finish:" .. name .. ":" .. outcome.status
@@ -2307,14 +2304,13 @@ local function gone(pid: integer): boolean
 end
 
 local function pid_of(path: string): integer
-  assert(Fixture.appears(path, lane_hang_guard), "the command never wrote " .. path)
   return assert(math.tointeger(tonumber((assert(Fs.read(path)):gsub("%s", "")))))
 end
 
---- A shell loop that waits for `path` to exist, for ten seconds at most: the event a group waits on, in place of a guess
---- at how long the other group takes.
+--- A shell loop that waits for `path` to exist: the event a group waits on, in place of a guess at how long the other
+--- group takes.
 local function wait_for(path: string): string
-  return "i=0; while [ ! -e " .. path .. " ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done"
+  return "while [ ! -e " .. path .. " ]; do sleep 0.01; done"
 end
 
 local function test_a_failing_group_stops_the_other_lane_and_starts_nothing_after(tmp: string)

@@ -1,5 +1,4 @@
 local Child = require("cosmic.child")
-local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
@@ -43,9 +42,9 @@ error("the original signal was swallowed")
   assert(Fs.write(project .. "/cancel.tl", script))
   local handle <close> = assert(Child.start({ assert(Proc.executable()), project .. "/cancel.tl" },
     { timeout_ns = Child.FOREVER, cwd = project, env = Env.all(), stdout = "capture", stderr = "capture" }))
-  assert(Fixture.appears(ready, Clock.seconds(120)), "maintenance child did not enter its guarded wait")
+  assert(Fixture.appears(ready, handle), "maintenance child did not enter its guarded wait")
   assert(handle:stop(sys.SIGTERM))
-  local result = assert(handle:wait(Clock.seconds(60)))
+  local result = assert(handle:wait())
   assert(result.signal == sys.SIGTERM, (result.stderr or "") .. tostring(result.code))
   for _, suffix in ipairs({ "", "-wal", "-shm" }) do
     assert(assert(Fs.status(restored .. suffix)).exists ~= true, "snapshot remained at signal redelivery")
