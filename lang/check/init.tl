@@ -1494,7 +1494,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
             (Writes.is_append(target) and not (runs_code and Writes.may_shorten(ctx, target.object, s))) then
           report(ctx, "view_written", target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, target) ..
               " cannot be assigned",
-            "declare " .. owner .. " `mut " .. show(ctx, base) .. "` where it is made or received" .. read_out(ctx, target, base),
+            Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)) .. read_out(ctx, target, base),
             { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
         else
           -- The values say whether the write may leave a hole, which is an `array_hole` beside this error: see below.
@@ -1514,7 +1514,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       if not base.mut then
         report(ctx, "view_written", target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, target) ..
             " cannot be assigned",
-          "declare " .. owner .. " `mut " .. show(ctx, base) .. "` where it is made or received" .. read_out(ctx, target, base),
+          Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)) .. read_out(ctx, target, base),
           { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
       end
       return base.value, true
@@ -1726,14 +1726,15 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
   for _, p in ipairs(pending) do
     if p.view then
       local owner, base = p.owner, p.base
-      local destination = "`mut " .. show(ctx, base) .. "`"
+      local destination = "mut " .. show(ctx, base)
       local plain = destination
       local element = if base.tag == "array" then base.element else nil end
       if element ~= nil and not leaves_no_hole(p) then
-        destination = "`mut {integer: " .. show(ctx, element) .. "}` (a map: this write may leave a hole in an array)"
+        destination = "mut {integer: " .. show(ctx, element) .. "}"
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
-          " cannot be assigned", "declare " .. owner .. " " .. destination .. " where it is made or received" .. read_out(ctx, p.target, base),
+          " cannot be assigned", Naming.declare_mut(ctx, p.target.object, destination) ..
+          (if destination ~= plain then " (a map: this write may leave a hole in an array)" else "" end) .. read_out(ctx, p.target, base),
         { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end)
     end
     if not leaves_no_hole(p) then

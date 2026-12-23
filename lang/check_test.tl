@@ -775,9 +775,57 @@ local function test_the_default_of_a_value_a_test_made_non_nil_is_deleted_not_ma
   local own = first_error("local function g(y: integer?): integer\n  return (y or 9) or 3\nend\n", "condition_type")
   assert(has(own.fix, "is never nil, so the default") and not has(own.fix, "narrowed"), own.fix)
   local bare = first_error("local n = 1\nif n then\nend\n", "condition_type")
-  assert(has(bare.fix, "write the test: `n ~= 0`"), bare.fix)
+  assert(has(bare.fix, "remove the condition") and has(bare.fix, "declare it `integer?` and write the test `n ~= nil`"), bare.fix)
   local text = first_error("local s = \"a\"\nlocal t = s or \"b\"\n", "condition_type")
   assert(has(text.fix, "delete `or ...`") and not has(text.fix, "~="), text.fix)
+end
+
+--- 0 is true in Lua, so `~= 0` is no other spelling of a number as a condition: it is told only for what an operator gives,
+--- which no declaration makes nil.
+local function test_a_number_as_a_condition_is_told_to_be_removed_or_declared_optional()
+  local function fix(source: string): string
+    return first_error(source, "condition_type").fix
+  end
+  local value = fix("local function f(v: number): string\n  return v and \"x\" or \"none\"\nend\n")
+  assert(has(value, "declare it `number?`") and has(value, "`v ~= nil`") and not has(value, "~= 0"), value)
+  local tested = fix("local function f(v: number?)\n  if v ~= nil then\n    if v then end\n  end\nend\n")
+  assert(has(tested, "remove the condition: `v` is not nil here") and not has(tested, "declare"), tested)
+  local masked = fix("local function f(v: integer)\n  if v & 1 then end\nend\n")
+  assert(has(masked, "write the test: `v & 1 ~= 0`") and not has(masked, "declare"), masked)
+end
+
+--- The `mut` that makes the elements of a field writable stands before its type, not before its name.
+local function test_a_view_held_by_a_field_is_told_the_whole_declaration_of_the_field()
+  local function fix(fields: string, body: string, code: Codes.Code): string
+    return first_error("local record Room\n  " .. fields .. "\nend\nlocal function f(r: Room)\n  " .. body .. "\nend\n", code).fix
+  end
+  local fixed = fix("items: {string}", "r.items[#r.items + 1] = \"a\"", "view_written")
+  assert(fixed == "declare the field `items: mut {string}` in `Room`", fixed)
+  local reassigned = fix("mut items: {string: integer}", "r.items[\"a\"] = 1", "view_written")
+  assert(reassigned == "declare the field `items: mut {string: integer}` in `Room`: the `mut` before `items` lets the field " ..
+      "be assigned, not its elements", reassigned)
+  local optional = fix("items: {string}?", "if r.items ~= nil then r.items[1] = \"a\" end", "view_written")
+  assert(optional == "declare the field `items: mut {string}?` in `Room`", optional)
+  local passed = fix("items: {string}", "table.insert(r.items, \"a\")", "overload_none")
+  assert(has(passed, "declare the field `items: mut {string}` in `Room`"), passed)
+  local removed = fix("items: {string}", "table.remove(r.items)", "view_as_mut")
+  assert(has(removed, "declare the field `items: mut {string}` in `Room`"), removed)
+  local generic = first_error("local record Box<T>\n  items: {T}\nend\nlocal function f(b: Box<string>)\n  b.items[1] = \"a\"\nend\n",
+    "view_written").fix
+  assert(generic == "declare the field `items` in `Box` with `mut` before its type: `items: mut ...`", generic)
+  local hole = fix("items: {string}", "r.items[5] = \"a\"", "view_written")
+  assert(hole == "declare the field `items: mut {integer: string}` in `Room` (a map: this write may leave a hole in an array)", hole)
+  local nested = first_error("local record In\n  xs: {string}\nend\nlocal record Out\n  ins: {In}\nend\n" ..
+      "local function f(o: Out)\n  for _, i in ipairs(o.ins) do i.xs[1] = \"a\" end\nend\n", "view_written").fix
+  assert(has(nested, "declare the field `xs: mut {string}` in `In`"), nested)
+  -- what it says to write is taken
+  for _, field in ipairs({ "items: mut {string}", "items: mut {string}?" }) do
+    local r = Programs.run("local record Room\n  " .. field .. "\nend\nlocal function f(r: Room)\n" ..
+        "  if r.items ~= nil then r.items[1] = \"a\" end\nend\n")
+    for _, e in ipairs(r.errors) do
+      assert(e.code ~= "view_written", field .. ": " .. e.msg)
+    end
+  end
 end
 
 --- A probe of a module's table (`Http and nil`, `if Fs then`) always holds: it is taken, and `and` answers the right.

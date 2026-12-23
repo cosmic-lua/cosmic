@@ -15,6 +15,8 @@ local type Ctx = Context.Ctx
 local type Type = Types.Type
 local type Decl = Types.Decl
 local members_index = Lookup.members_index
+local put_in = Lookup.put_in
+local peel = Ast.peel
 local names_of = Lookup.names_of
 local base_of = Context.base_of
 local dropped_by = Context.dropped_by
@@ -218,6 +220,59 @@ end
 function Naming.owner(decl: Decl): string
   local name = Types.decl_name(decl)
   return if Naming.language(decl.module) and name:sub(1, 4) == "std." then name:sub(5) else name end
+end
+
+--- The type that `e` was declared with, where it is a local, a field of a record or a class, or an element of a collection
+--- reached from one, whatever a test says of it at this place. Nil for any other expression.
+local function declared_type(ctx: Ctx, e: Ast.Node): Type?
+  local at = peel(e)
+  if at.kind == "Name" then
+    local id = at.binding
+    return if id ~= nil then ctx.vars[id] else nil end
+  elseif at.kind ~= "Field" and at.kind ~= "Index" then
+    return nil
+  end
+  local above = declared_type(ctx, at.object)
+  if above == nil then return nil end
+  local owner = ctx.store:non_nil(above)
+  if at.kind == "Index" then
+    return if owner.tag == "array" then owner.element elseif owner.tag == "map" then owner.value else nil end
+  elseif owner.tag ~= "named" then
+    return nil
+  end
+  local index = members_index(ctx, owner.decl, owner.value)
+  local held = if index ~= nil then index.by_name[at.name] else nil end
+  local member = if held ~= nil then held[1] else nil end
+  return if member ~= nil then put_in(ctx, owner, member.type) else nil end
+end
+
+--- The fix of a write to the view `node`, or of its use where a `mut` collection is wanted: to declare it as `made`
+--- (`mut {T}`). For a field it is the whole declaration of the field in the record that has it, since a `mut` before the
+--- name of a field (`mut items: {T}`) lets the field be assigned and leaves the collection a view.
+function Naming.declare_mut(ctx: Ctx, node: Ast.Node, made: string): string
+  local at = peel(node)
+  local plain = "declare " .. Context.subject(ctx, node) .. " `" .. made .. "` where it is made or received"
+  if at.kind ~= "Field" then return plain end
+  local above = declared_type(ctx, at.object)
+  local owner = if above ~= nil then ctx.store:non_nil(above) else nil end
+  if owner == nil or owner.tag ~= "named" or Types.inferred_record(owner.decl) or Types.shape_record(owner.decl) then
+    return plain
+  end
+  local index = members_index(ctx, owner.decl, owner.value)
+  local held = if index ~= nil then index.by_name[at.name] else nil end
+  local member = if held ~= nil then held[1] else nil end
+  local written = if member ~= nil and not member.method then ctx.store:non_nil(member.type) else nil end
+  if member == nil or written == nil or not (written.tag == "array" or written.tag == "map") then
+    return plain
+  elseif Naming.fixed(ctx, owner.decl.module) then
+    return "write a copy that you make (`local own: " .. made .. " = {}`): a program does not change what a library holds"
+  end
+  local optional = if written ~= member.type then "?" else "" end
+  local field, of = "the field `" .. at.name, "` in " .. quoted(Naming.owner(owner.decl))
+  -- A field whose type names a type parameter is not declared with the type it has here.
+  return "declare " .. (if written.open ~= 0 then field .. of .. " with `mut` before its type: `" .. at.name .. ": mut ...`"
+    else field .. ": " .. made .. optional .. of end) ..
+    (if member.mut then ": the `mut` before `" .. at.name .. "` lets the field be assigned, not its elements" else "" end)
 end
 
 --- The module of the first of the union's `members` whose declaration the program cannot edit, or nil. A text has the
