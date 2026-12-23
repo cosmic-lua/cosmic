@@ -518,8 +518,8 @@ local ADDED <const>: {{string}} = {
 
 --- Makes the table, or brings one an earlier version made up to date:
 --- adds the columns it lacks, gives each row without one a public id and
---- indexes them and who is logged in. Inside one IMMEDIATE transaction, so two processes that
---- open the file at once do not both alter it.
+--- indexes them and who is logged in. Inside one IMMEDIATE transaction, so
+--- two processes that open the file at once do not both alter it.
 local function migrate(db: Sqlite.Handle, name: string): (true) | (nil, Failure)
   return immediate(db, function(): (true) | (nil, Failure)
     local ok, why = db:exec(([[
@@ -563,9 +563,10 @@ CREATE INDEX IF NOT EXISTS %s_subject ON %s (subject) WHERE subject IS NOT NULL;
     end
     local done, done_why = db:exec(("CREATE UNIQUE INDEX IF NOT EXISTS %s_public_id ON %s (public_id)"):format(name, name))
     if not done then return nil, done_why end
-    -- An earlier version kept who logged in as the binding, which now would name them still after another's login. Only
-    -- a table without these indexes has such rows: later, a binding is the app's, also one of the same text.
-    local newest, newest_why = db:rows("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?1", { { text = name .. "_login_1" } })
+    -- An earlier version kept who logged in as the binding, which now would name them still after another's login. Once
+    -- these indexes are there, a binding is taken for the app's, also one of the same text; one that an earlier version
+    -- running beside this one still writes stays until the session ends.
+    local newest, newest_why = db:rows("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?1 COLLATE NOCASE", { { text = name .. "_login_1" } })
     if newest == nil then return nil, newest_why end
     if #newest == 0 then
       for i = 2, #SUBJECTS do
@@ -586,7 +587,9 @@ end
 --- sets WAL, `synchronous=NORMAL` and a 250 ms busy timeout unless
 --- `configure` is false. A table an earlier version made gains the
 --- columns of public ids, labels and last-seen, and each of its sessions
---- a public id, once, at the first open. Nil and a [`Failure`] when the table
+--- a public id, once, at the first open; a binding that names who is logged
+--- in, as an earlier version's login made, goes, since the login finds the
+--- session. Nil and a [`Failure`] when the table
 --- cannot be made. Raises for a table name that is not a plain
 --- identifier, which is put in SQL.
 --- @param db Sqlite.Handle The database
