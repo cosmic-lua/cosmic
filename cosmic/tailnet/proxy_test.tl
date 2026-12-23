@@ -342,6 +342,7 @@ local function test_a_hosts_name_does_not_choose_the_reply()
   local cases: {Case} = {
     { host = "unreachable.example.ts.net", why = missing .. "unreachable.example.ts.net", reply = "\4" },
     { host = "refused", why = missing .. "refused", reply = "\4" },
+    { host = "refused.example", why = (missing .. "refused.exa"), reply = "\4" },
     { host = "refused", why = "dial refused:22: Network is unreachable", reply = "\3" },
     { host = "d", why = "100.64.0.3:22: Connection refused", reply = "\5" },
     { host = "ref", why = "connection refused", reply = "\5" },

@@ -502,15 +502,16 @@ function Proxy.is_outside(why: Failure): boolean
 end
 
 --- The refusal that tells of a dial to `host` that failed with `why`.
-local function failed(host: string, why: Failure): Front.Refusal
+local function failed(why: Failure): Front.Refusal
   local words = tostring(why)
   if Proxy.is_outside(why) then return Front.refusal(words, 403, "not_allowed") end
   if why.message == Poll.TIMEOUT then return Front.unreached(words, why.message) end
   -- The client chose the host's name, whose words must not choose the
-  -- reply: a message that ends by naming it gives no cause, and the cause
-  -- of any other is past its last ": ", which no host holds.
-  local named = "named " .. host
-  local cause = if words:sub(-#named) == named then "" else words:match("^.*: (.*)$") or words end
+  -- reply: a message that names it (cut short, from a further proxy) gives
+  -- no cause, and the cause of any other is past its last ": ". No host
+  -- holds a space.
+  local named = words:find(" is named ", 1, true) ~= nil
+  local cause = if named then "" else words:match("^.*: (.*)$") or words end
   return Front.unreached(words, cause)
 end
 
@@ -751,7 +752,7 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
   local far, why = run.dial(host, port, run.connect)
   if far == nil then
     run.log(("%s: %s"):format(target(host, port), tostring(why)))
-    Front.refuse(conn, protocol, failed(host, why), run.terms)
+    Front.refuse(conn, protocol, failed(why), run.terms)
     return
   end
   if forward ~= nil then
