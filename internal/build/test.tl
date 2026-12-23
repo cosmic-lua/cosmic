@@ -3495,7 +3495,7 @@ local function list_tests(ctx: Run): integer
 end
 
 --- Appends to `on_checked` each chosen test, as the selector that runs it, that is not applicable for want of the
---- checked core: a module that lacks another requirement too, and is skipped for it, is not one.
+--- checked core. One may lack another requirement too, for which the checked core then skips it.
 local function append_checked(ctx: Run, on_checked: mut {string})
   local rec = assert(ctx.rec)
   for _, m in ipairs(assert(ctx.selected_modules)) do
@@ -3585,8 +3585,7 @@ function test.run(options: test.Options): integer
   rebuild_lock.release()
   local asked: test_checked.Asked = { root = options.root, selectors = options.selectors, limit_words = options.limit_words,
     forced = options.forced, consult = options.consult, bail = options.bail, show_output = options.show_output,
-    quiet = options.quiet == true,
-    alone = options.checks or options.census or options.accept_foreign or options.list == true or
+    alone = options.quiet == true or options.limits.deadline_s ~= nil or options.checks or options.census or options.accept_foreign or options.list == true or
       options.fuzz_deep == true or options.fuzz_case ~= nil or options.bench ~= nil or options.profile ~= nil or
       options.shard ~= nil or options.floors ~= nil }
   if code ~= 0 or #on_checked == 0 or not test_checked.wanted(asked) then return code end

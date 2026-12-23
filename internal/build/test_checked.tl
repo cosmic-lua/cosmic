@@ -3,6 +3,7 @@
 --- checked core, which takes seconds where its C stands and minutes where nothing is built yet, and runs them on it.
 
 local Child = require("cosmic.child")
+local Env = require("cosmic.env")
 local logger = require("internal.build.logger")
 local build_paths = require("internal.build.paths")
 local reboot = require("internal.build.reboot")
@@ -21,11 +22,17 @@ local record test_checked
     consult: boolean
     bail: boolean
     show_output: boolean
-    quiet: boolean
-    --- Whether the run is one a second run cannot carry on: a list, a bench, a share and the like.
+    --- Whether the run is one a second run cannot carry on: a list, a bench, a share, one with a
+    --- deadline, a quiet one and the like.
     alone: boolean
   end
+
+  --- The variable that keeps a run off the checked core where it is "0", as `cosmic test --mutate` sets it for the runs
+  --- it starts: each judges a mutant by the tests it names, and a checked build of each would take minutes.
+  VARIABLE: Env.Name
 end
+
+test_checked.VARIABLE = "COSMIC_TEST_ON_CHECKED"
 
 --- The command line, after the tool, that runs `tests`, each `FILE:TEST`, as `asked` asks for them.
 function test_checked.words(asked: test_checked.Asked, tests: {string}): {string}
@@ -34,7 +41,6 @@ function test_checked.words(asked: test_checked.Asked, tests: {string}): {string
   if not asked.consult then words[#words + 1] = "--no-shared" end
   if asked.bail then words[#words + 1] = "--bail" end
   if asked.show_output then words[#words + 1] = "--show-output" end
-  if asked.quiet then words[#words + 1] = "--quiet" end
   for _, more in ipairs({ asked.limit_words, tests }) do
     for _, word in ipairs(more) do
       words[#words + 1] = word
@@ -46,7 +52,8 @@ end
 --- Whether a run as `asked` goes on to the checked core: one that names files of tests, of a tree that builds its own
 --- core, where a tool may boot by itself (`COSMIC_AUTO_BOOT`, which CI's runs turn off: a leg of theirs runs these).
 function test_checked.wanted(asked: test_checked.Asked, environment?: {string:string}): boolean
-  if asked.alone or not reboot.auto_boot(environment) then return false end
+  local set: string? = if environment ~= nil then environment[test_checked.VARIABLE] else Env.read(test_checked.VARIABLE) end
+  if set == "0" or asked.alone or not reboot.auto_boot(environment) then return false end
   return TestSelection.names_files(asked.selectors, asked.root)
 end
 

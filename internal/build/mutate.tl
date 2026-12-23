@@ -49,6 +49,7 @@ local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local TestReached = require("internal.build.test_reached")
+local test_checked = require("internal.build.test_checked")
 local build_paths = require("internal.build.paths")
 local identity = require("internal.build.identity")
 local logger = require("internal.build.logger")
@@ -472,7 +473,8 @@ end
 
 --- `env` without the marks a reboot entered this process with ([`internal.build.reboot`]'s `marker`), and without the
 --- portable startup test's handshake: a child that inherits the marks takes itself for a rebuilt tool and refuses as
---- still stale to rebuild for its mutant, and one that inherits the handshake waits for a signal no one sends.
+--- still stale to rebuild for its mutant, and one that inherits the handshake waits for a signal no one sends. No child
+--- goes on to the checked core ([`test_checked`]).
 local DROPPED <const>: {string: boolean} = {
   COSMIC_REBOOTED = true, COSMIC_REBOOTED_TOOL = true,
   COSMIC_PORTABLE_STARTUP_TEST_READY = true, COSMIC_PORTABLE_STARTUP_TEST_GO = true,
@@ -483,6 +485,7 @@ function mutate.child_environment(env: {string: string}): mut {string: string}
   for name, value in pairs(env) do
     if DROPPED[name] ~= true then out[name] = value end
   end
+  out[test_checked.VARIABLE] = "0"
   return out
 end
 

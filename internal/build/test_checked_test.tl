@@ -9,7 +9,7 @@ local _ = require("internal.build.tool_fake")
 --- What a run of `selectors` in `root` asks for.
 local function asked(root: string, selectors: {string}, alone?: boolean): test_checked.Asked
   return { root = root, selectors = selectors, limit_words = { "--jobs", "2" }, forced = true, consult = true,
-    bail = false, show_output = true, quiet = false, alone = alone == true }
+    bail = false, show_output = true, alone = alone == true }
 end
 
 --- The run on the checked core is given the options the first one had, and the tests by name.
@@ -24,6 +24,7 @@ local function test_only_a_run_of_named_files_goes_on(tmp: string)
   assert(Fs.write(tmp .. "/core/a_test.tl", ""))
   assert(test_checked.wanted(asked(tmp, { "core/a_test.tl" }), {}))
   assert(not test_checked.wanted(asked(tmp, { "core/a_test.tl" }), { COSMIC_AUTO_BOOT = "0" }))
+  assert(not test_checked.wanted(asked(tmp, { "core/a_test.tl" }), { COSMIC_TEST_ON_CHECKED = "0" }))
   assert(not test_checked.wanted(asked(tmp, { "core/a_test.tl" }, true), {}))
   assert(not test_checked.wanted(asked(tmp, { "core" }), {}))
   assert(not test_checked.wanted(asked(tmp, {}), {}))
