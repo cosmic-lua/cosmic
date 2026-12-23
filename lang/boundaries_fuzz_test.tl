@@ -9,6 +9,7 @@ local Test = require("cosmic.test")
 local Types = require("lang.types")
 local FuzzFixture = require("internal.build.fuzz_fixture")
 local BoundariesFixture = require("internal.build.boundaries_fixture")
+local worker = require("internal.build.test_worker")
 
 Test.policy{}
 
@@ -25,7 +26,7 @@ local function pick(walk: Walk, n: integer): integer
 end
 
 --- Where the values made for a type go: `send` crosses the hook, and `enum` and `class` say which member or class a value
---- stands for, since the hook sees neither.
+--- stands for, since a mapping could name others.
 local record Sink
   send: function(value: any)
   enum: function(value: string)
@@ -95,8 +96,10 @@ local function emit(walk: Walk, t: Types.Type, sink: Sink): boolean
     else
       if kind == "class" and not current.value then
         sink.class(current.decl)
+        sink.send(worker.instance(Boundaries.class_name(current.decl)))
+      else
+        sink.send(table_value)
       end
-      sink.send(table_value)
     end
   else
     -- `any`, a variable or `invalid`: a value of any kind.

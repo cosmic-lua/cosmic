@@ -139,6 +139,8 @@ local record importer
   --- on purpose hand one in ([`importer.telling`]); a lookup, which says a refusal in a line of its own, does not.
   record Outcome
     mut refused: boolean
+    --- Whether a file checked alone was refused for a `require` of a module that is not there; a tree's compile says none.
+    mut unfound?: boolean
     tell?: function(string)
     patience_ns?: integer
   end
@@ -2241,7 +2243,7 @@ end
 --- compile cached with the one never serves a request for the other,
 --- nor for none.
 function importer.checked_tool(tool: string, wraps?: boolean): string
-  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0class-checks\0counted" else "\0run-time-checks" end))
+  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0class-names\0counted" else "\0run-time-checks" end))
 end
 
 --- What a compile that asked to be reused stood on, and what it made.

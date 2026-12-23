@@ -952,6 +952,40 @@ local function test_fetch_takes_a_shallow_remotes_cut_where_parents_are_absent(t
   assert(Fs.read(tmp .. "/r/.git/shallow") == THIRD .. "\n")
 end
 
+--- So is its cut at a commit whose parents the store holds, where the history no ref reaches ends further on: at
+--- FIRST here, which the store lacks. One whose whole history is here keeps it.
+local function test_fetch_takes_a_shallow_remotes_cut_where_the_history_ends_short(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  -- Another commit on FIRST, and one with no parent.
+  local tree = assert(source:commit_info(THIRD)).tree
+  local beside = commit_text(tree, { FIRST })
+  local alone = commit_text(tree, {})
+  local alone_oid = GitFixture.loose(root, "commit", alone)
+  local above = commit_text(tree, { alone_oid })
+  local above_oid = GitFixture.loose(root, "commit", above)
+  local beside_oid = GitFixture.loose(root, "commit", beside)
+  assert(Fs.write(root .. "/.git/shallow", SECOND .. "\n"))
+  assert(assert(Git.open(root)):index_pack(cut_pack(source, SECOND)))
+  assert(assert(Git.open(root)):index_pack(cut_pack(source, THIRD)))
+  assert(Fs.remove(root .. "/.git/shallow"))
+  local repo = assert(Git.open(root))
+  assert(repo:has(THIRD) and repo:has(SECOND) and not repo:has(FIRST))
+  local lines = pkt("shallow " .. THIRD .. "\n") .. pkt("shallow " .. beside_oid .. "\n") ..
+    pkt("shallow " .. above_oid .. "\n")
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin",
+    script = { advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }, CAPS, lines),
+      packed(cut_pack(source, THIRD)), packed(cut_pack(source, THIRD)) },
+  })
+  assert(got ~= nil and repo:rev("refs/remotes/origin/main") == THIRD, tostring(why))
+  local cuts = { THIRD, beside_oid }
+  table.sort(cuts)
+  local kept = assert(Fs.read(root .. "/.git/shallow"))
+  assert(kept == table.concat(cuts, "\n") .. "\n", kept)
+end
+
 --- Commits of one second: a have that reaches the tip's parent is walked
 --- before it, however many haves there are.
 local function test_pack_walks_commits_of_one_second(tmp: string)
