@@ -169,6 +169,7 @@ local hashing = require("internal.build.digest")
 local identity = require("internal.build.identity")
 local host_names = require("internal.build.host_names")
 local host_requires = require("internal.build.host_requires")
+local test_checked = require("internal.build.test_checked")
 local worker = require("internal.build.test_worker")
 local results = require("internal.build.results")
 local test_key = require("internal.build.test_key")
@@ -213,6 +214,8 @@ local record test
     --- The tree's root, absolute.
     root: string
     limits: State.Limits
+    --- The options of the command line that set `limits`, for a run this one starts.
+    limit_words: {string}
     --- What [`test_sandbox.mode`] answered.
     sandbox_mode: string
     --- The selectors, each as [`internal.build.test_selection`]'s `selector` spells it.
@@ -3491,12 +3494,27 @@ local function list_tests(ctx: Run): integer
   return if #refused > 0 then exit_status.uncompiled else 0 end
 end
 
+--- Appends to `on_checked` each chosen test, as the selector that runs it, that is not applicable for want of the
+--- checked core: a module that lacks another requirement too, and is skipped for it, is not one.
+local function append_checked(ctx: Run, on_checked: mut {string})
+  local rec = assert(ctx.rec)
+  for _, m in ipairs(assert(ctx.selected_modules)) do
+    local unmet = rec.unmet[m.path]
+    if ctx.own_tree == true and unmet ~= nil and unmet.kind == "na" and unmet.why:find("requires checked:", 1, true) ~= nil then
+      for _, name in ipairs(chosen_tests(assert(ctx.selected_tests), m)) do
+        on_checked[#on_checked + 1] = m.file .. ":" .. name
+      end
+    end
+  end
+end
+
 --- Builds the tree at `options.root` and runs every test it
 --- discovered that its selectors choose ([`internal.build.test_selection`]'s `matching`), printing its
 --- summary and returning the exit code: 0
 --- when every test passed. Each phase above does one part, in order,
---- and the first to return an exit code ends the run.
-local function run(options: test.Options, held?: logger.Held): integer
+--- and the first to return an exit code ends the run. The tests that only
+--- the checked core can run are appended to `on_checked`.
+local function run(options: test.Options, on_checked: mut {string}, held?: logger.Held): integer
   -- Captured once, up front, and threaded through everything below as
   -- this run's own identifier: see internal/build/work.tl for why a nanosecond
   -- timestamp, not an autoincrement id, identifies a run.
@@ -3547,21 +3565,32 @@ local function run(options: test.Options, held?: logger.Held): integer
   spent.workers = assert(ctx.limits).jobs
   phase:next("test settling")
   settle(ctx)
+  append_checked(ctx, on_checked)
   spent.settling_ns = Clock.monotonic_ns() - mark
   phase:next("test reporting")
   return report(ctx)
 end
 
+--- [`run`], then, of a run by hand that names files, what it found for the checked core alone ([`test_checked`]). A run
+--- that fails stops before that.
 function test.run(options: test.Options): integer
-  if options.quiet ~= true then
-    local code = run(options)
-    rebuild_lock.release()
-    return code
+  local on_checked: mut {string} = {}
+  local code: integer
+  if options.quiet == true then
+    local held <close> = logger.hold()
+    code = run(options, on_checked, held)
+  else
+    code = run(options, on_checked)
   end
-  local held <close> = logger.hold()
-  local code = run(options, held)
   rebuild_lock.release()
-  return code
+  local asked: test_checked.Asked = { root = options.root, selectors = options.selectors, limit_words = options.limit_words,
+    forced = options.forced, consult = options.consult, bail = options.bail, show_output = options.show_output,
+    quiet = options.quiet == true,
+    alone = options.checks or options.census or options.accept_foreign or options.list == true or
+      options.fuzz_deep == true or options.fuzz_case ~= nil or options.bench ~= nil or options.profile ~= nil or
+      options.shard ~= nil or options.floors ~= nil }
+  if code ~= 0 or #on_checked == 0 or not test_checked.wanted(asked) then return code end
+  return test_checked.run(asked, on_checked)
 end
 
 return test

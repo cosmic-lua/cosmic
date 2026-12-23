@@ -804,6 +804,10 @@ requirement and the fix. Run `bin/zig version` to install the pinned zig.
 A test of what only the checked (sanitized) core reaches, such as a
 refused allocation or a fault point, declares `requires = { "checked" }`.
 Every other core finds it not applicable. The checked leg promises it.
+`cosmic test FILE` of such a file builds the checked core
+(`bin/zig build sanitized`) and runs the file's tests on it, after the
+rest of the run passed. It does so for files named on the command line,
+not for a directory or a whole run, and not with `COSMIC_AUTO_BOOT=0`.
 
 ### CI legs
 
