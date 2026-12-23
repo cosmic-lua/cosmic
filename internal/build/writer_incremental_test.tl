@@ -96,7 +96,8 @@ local function example_source(spec: Spec): string
 end
 
 local function declaration_source(spec: Spec): string
-  return "--- @kind binding\n--- Declared " .. spec.name .. " " .. tostring(spec.declared) .. ".\nlocal record M\n" ..
+  local required = if spec.dep ~= "-" then 'local type _D = require("' .. spec.dep .. '")\n' else "" end
+  return "--- @kind binding\n--- Declared " .. spec.name .. " " .. tostring(spec.declared) .. ".\n" .. required .. "local record M\n" ..
     "  value: function(): integer\nend\nreturn M\n"
 end
 

@@ -184,4 +184,7 @@ local function test_a_require_site_is_where_the_string_naming_its_module_stands(
   -- A schema requires cosmic.sqlite, and writes no string that names it.
   local schema = Node.require_sites((assert(Node.parse("local schema S [[CREATE TABLE t (a TEXT) STRICT]]\nreturn S\n", "t.tl"))))
   assert(#schema == 1 and schema[1]!.name == "cosmic.sqlite" and schema[1]!.y == 0, tostring(#schema))
+  local both = Node.require_sites((assert(Node.parse("local schema S [[CREATE TABLE t (a TEXT) STRICT]]\n" ..
+      "local Sqlite = require(\"cosmic.sqlite\")\nreturn { S, Sqlite }\n", "t.tl"))))
+  assert(#both == 1 and both[1]!.y == 2, "the `require` written is the place")
 end

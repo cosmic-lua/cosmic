@@ -440,12 +440,12 @@ local insert_typed_uses_reusing <const> =
   "ORDER BY r.module, r.member, p.path, r.line"
 
 --- The uses of the modules that stand, which both statements above
---- left out: each is a row of the base, whichever of the two wrote it. A
---- declaration's are read anew ([`insert_declared_requires`]).
+--- left out: each is a row of the base, whichever of the two wrote it. No
+--- declaration stands, so its rows are read anew ([`insert_declared_requires`]).
 local carry_uses <const> =
   "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, from_file, line) " ..
   "SELECT module, symbol, from_module, from_file, line FROM prev.uses " ..
-  "WHERE from_module IN " .. reused_modules .. " AND from_file NOT GLOB '*.d.tl'"
+  "WHERE from_module IN " .. reused_modules
 
 --- What the shipped database is a function of, as one hash: this run's
 --- plan with each module's file, the declarations, fingerprints,
