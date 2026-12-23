@@ -1618,13 +1618,15 @@ end
 --- one is hidden by a mount made on it at its own point, and by one made
 --- at a directory above its point on the mount it lies on; and so is each
 --- that lies on a hidden one, but for the mount that hides it. A mount
---- that is hidden itself hides nothing else. Nil where /proc cannot tell.
+--- hides nothing that lies on another, wherever that is. Nil where /proc
+--- cannot tell.
 local function mounts_of(): {Mount}?
   local text, _ = Fs.read("/proc/self/mountinfo")
   if text == nil then return nil end
   local all: mut {Mount} = {}
   local by_id: mut {string:Mount} = {}
-  local on: mut {string:mut {Mount}} = {}
+  -- The points of the mounts that lie on each mount, by its id.
+  local on: mut {string:mut {string:boolean}} = {}
   for line in text:gmatch("[^\n]+") do
     local id, parent, dev, root, point, flags = line:match("^(%S+) (%S+) (%S+) (%S+) (%S+) (%S+)")
     local kind, source, options = line:match(" %- (%S+) (%S*) (%S*)$")
@@ -1637,33 +1639,33 @@ local function mounts_of(): {Mount}?
         kind = kind or "", readonly = readonly, sources = sources, written = written }
       all[#all + 1] = mount
       by_id[id] = mount
-      local siblings: mut {Mount} = on[parent] or {}
-      siblings[#siblings + 1] = mount
-      on[parent] = siblings
-    end
-  end
-  -- Whether another mount on the one `mount` lies on covers its point.
-  local covered: mut {string:boolean} = {}
-  for _, siblings in pairs(on) do
-    for _, mount in ipairs(siblings) do
-      for _, other in ipairs(siblings) do
-        if other.id ~= mount.id and other.point ~= mount.point and within(mount.point, other.point) then
-          covered[mount.id] = true
-        end
+      -- The first mount of all may name itself as its parent.
+      if parent ~= id then
+        local siblings: mut {string:boolean} = on[parent] or {}
+        siblings[mount.point] = true
+        on[parent] = siblings
       end
     end
   end
+  -- Whether a directory above the point of `mount` has a mount of its own on the one `mount` lies on.
+  local function covered(mount: Mount): boolean
+    local siblings = on[mount.parent] or {}
+    local at = mount.point
+    while at ~= "/" and at:sub(1, 1) == "/" do
+      at = Fs.dirname(at)
+      if siblings[at] == true then return true end
+    end
+    return false
+  end
   local out: mut {Mount} = {}
   for _, mount in ipairs(all) do
-    local hidden = false
-    for _, other in ipairs(on[mount.id] or {}) do
-      if other.id ~= mount.id and other.point == mount.point then hidden = true end
-    end
+    local lying = on[mount.id]
+    local hidden = lying ~= nil and lying[mount.point] == true
     local seen: mut {string:boolean} = {}
     local at: Mount? = mount
     while at ~= nil and seen[at.id] == nil do
       seen[at.id] = true
-      if covered[at.id] == true then hidden = true end
+      if covered(at) then hidden = true end
       at = by_id[at.parent]
     end
     if not hidden then out[#out + 1] = mount end
@@ -1862,6 +1864,7 @@ local function cap_aliases(at: string, shown: Shown): {Alias}
     end
     return through
   end
+  -- The names of `place`, those a mount hides among them: what is hidden may be an overlay's own directory.
   local function names(place: Place): {string}
     local out: mut {string} = {}
     for _, mount in ipairs(shown.by_dev[place.dev] or {}) do
