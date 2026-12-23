@@ -212,9 +212,8 @@ local function test_a_seeded_refusal_ends_the_boot()
   for _, status in ipairs({ 1, 2, 4 }) do
     assert(Zig.seeded_status(status, false) == nil, tostring(status))
   end
-  -- A tree that kept moving ends the boot, but where it holds no release's core.
+  -- A tree that kept moving ends the boot, refused or not.
   assert(Zig.seeded_status(1, true) == 1 and Zig.seeded_status(3, true) == 1)
-  assert(Zig.seeded_status(4, true) == nil)
 end
 
 --- A boot with zig learns that its stage refused the tree from the mark the stage leaves in the build directory
@@ -301,7 +300,7 @@ local function test_snapshot_holds_what_a_build_reads_and_nothing_else(tmp: stri
     paths[#paths + 1] = path
   end
   table.sort(paths)
-  assert(table.concat(paths, " ") == "bin/zig.pin build.zig core/a.c doc/guides/internal/how.md doc/guides/start.md " ..
+  assert(table.concat(paths, " ") == "bin/zig.pin build.zig ci/run.tl core/a.c doc/guides/internal/how.md doc/guides/start.md " ..
       "test/portable/probe.c test/unit_test.tl vendor/lua/lua.c", table.concat(paths, " "))
 end
 
@@ -377,7 +376,7 @@ local function test_a_build_a_source_moved_during_is_run_again_and_only_so_often
         return raced
       end
       return calm
-    end)
+    end, 4)
     return string.format("%d after %d%s", ended.status, held.runs, if ended.moved then ", raced" else "" end)
   end
   local function check(got: string, wanted: string)
@@ -391,6 +390,8 @@ local function test_a_build_a_source_moved_during_is_run_again_and_only_so_often
   check(build(1, 7, 8), "8 after 2")
   check(build(9, 7, 0), "7 after 3, raced")
   check(build(0, 0, 7), "7 after 1")
+  -- One that built nothing raced nothing.
+  check(build(9, 4, 0), "4 after 1")
   -- A build a signal ended is over.
   check(build(9, 128 + sys.SIGINT, 0), tostring(128 + sys.SIGINT) .. " after 1")
 end
