@@ -642,10 +642,10 @@ local record Options
   --- it would hold the child to nothing; so is a list whose layers name
   --- different setup (`set_env`, `user`, `group`, `database`, `mark`).
   ---
-  ---     local base = { grants = { { path = "/srv", letters = "rwc" }, { calls = "fork" } } }
-  ---     local tool = { grants = { { path = "/srv/data", letters = "r" } } }
+  ---     local base: Sandbox.Policy = { grants = { { path = "/srv", letters = "rwc" }, { calls = "fork" } } }
+  ---     local tool: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "r" } } }
   ---     -- The child reads /srv/data and nothing else, and does not fork.
-  ---     Child.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = base, layers = { tool } })
+  ---     assert(Child.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = base, layers = { tool } }))
   layers?: {Rules.Policy}
   --- Whether the policy's `database` is a file made for this start alone,
   --- in a directory of its own that no other user may search. Where a root

@@ -42,7 +42,7 @@
 --- Calls made from tasks of one run ([`Poll.run`]) are out at once, and the agent serves each as it can, so calls that
 --- wait on a server overlap:
 ---
----     local got: {integer: string} = {}
+---     local got: mut {integer: string} = {}
 ---     Poll.run(function()
 ---       for i = 1, 3 do local _ = Poll.spawn(function() got[i] = notes.get({ id = i }).text end) end
 ---     end)

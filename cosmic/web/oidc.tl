@@ -3,6 +3,7 @@
 --- token checked against the provider's published keys, and who logged
 --- in kept in the app's session.
 ---
+---     local Html = require("cosmic.html")
 ---     local Session = require("cosmic.web.session")
 ---     local SessionCookie = require("cosmic.web.session.cookie")
 ---     local Web = require("cosmic.web")
@@ -11,7 +12,7 @@
 ---       routes = {
 ---         Web.get("/", function(req: Web.Request): Web.Response
 ---           local who = Web.who(req).oidc
----           if who == nil then return Web.html('<a href="/auth/login">log in</a>') end
+---           if who == nil then return Web.html(Html.trust('<a href="/auth/login">log in</a>')) end
 ---           return Web.text("hello " .. (who.name or who.subject))
 ---         end),
 ---         Web.get("/admin", function(_: Web.Request): Web.Response

@@ -10,7 +10,7 @@
 ---     local PolicyJson = require("cosmic.policy")
 ---
 ---     local policy = assert(PolicyJson.decode('{"grants":[{"path":"data","letters":"r"}],"setup":{"tmp":true}}'))
----     print(policy.grants[1].path, assert(policy.setup).tmp) -- data  true
+---     print(#policy.grants!, policy.setup!.tmp) -- 1  true
 
 local FieldPath = require("internal.cosmic.field_path")
 local Failure = require("cosmic.failure")

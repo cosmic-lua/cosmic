@@ -9,7 +9,7 @@
 ---       local node = assert(Tailnet.start{ hostname = "worker", state = "/var/lib/worker/tailnet" })
 ---       print(table.concat(node:addresses(), " "))
 ---       local conn <close> = assert(node:dial("db", 5432))
----       ...
+---       -- ... what talks over conn ...
 ---       node:close()
 ---     end)
 ---
@@ -39,7 +39,7 @@
 ---         return function() node:close() end
 ---       end,
 ---     }
----     assert(Web.serve(app, { listening = { node:listen(80) } }))
+---     assert(Web.serve(app, { listening = { assert(node:listen(80)) } }))
 ---
 --- [`Web.tailnet`] with `node` names who each request comes from by the
 --- node's own map ([`Node.whois`]): the connection's address on the
@@ -1914,7 +1914,7 @@ local class Node is WebTailnet.Node
   ---         return function() node:close() end
   ---       end,
   ---     }
-  ---     assert(Web.serve(app, { listening = { node:listen(443) }, tls = node:certs({ ca_classical = true }) }))
+  ---     assert(Web.serve(app, { listening = { assert(node:listen(443)) }, tls = node:certs({ ca_classical = true }) }))
   ---
   --- Each load serves the one kept in `opts.dir` while it is valid, and
   --- otherwise has Let's Encrypt issue one by dns-01, whose TXT record

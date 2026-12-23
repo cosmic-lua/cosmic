@@ -1439,7 +1439,7 @@ end
 --- moment is still whole seconds toward the past and nanoseconds toward the future: -1.5 s is
 --- `Time.instant(-2, 500000000)`. Raises for an `ns` outside 0 to 999999999.
 ---
----     Time.instant(1700000000, 500000000) -- 1700000000500000000
+---     print(Time.instant(1700000000, 500000000)!) -- 1700000000500000000
 --- @param s integer Whole seconds since 1970
 --- @param ns integer Nanoseconds past them
 --- @return integer | nil The nanoseconds since 1970

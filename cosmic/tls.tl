@@ -52,7 +52,7 @@
 ---
 ---     local client = assert(Tls.client({ alpn = { "http/1.1" } }))
 ---     local conn = assert(Net.connect(Net.tcp(address, 443), { tls = client, server_name = "example.com" }))
----     print(assert(conn:tls()).peer.issuer)
+---     print(assert(conn:tls()).peer!.issuer)
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")

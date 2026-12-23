@@ -19,6 +19,11 @@
 --- doctest has no notion of a companion written into the current
 --- directory instead.
 ---
+--- The indented blocks of the standard library's doc comments ([`internal.build.comment_blocks`]) are compiled too. A
+--- block is often a fragment: it may read a name it does not declare, leave a local unused, and leave out the `require` of
+--- a module of cosmic's. What it does with the names it has is refused as anywhere: a call of a function that is gone, a
+--- failure not tested. A block that does not parse is text, unless a line of it starts with `local`.
+---
 --- An example is compiled by the new checker as a file alone ([`internal.build.pipeline`]'s `checked_alone`): the standard library
 --- is the declarations the tool carries. What the examples still write that the checker refuses is held by markers, as in
 --- the rest of the tree ([`internal.build.markers`]): `-- checked: <code>` at the end of the line, which is part of the text shown, so a
@@ -33,6 +38,7 @@ local Markers = require("internal.build.markers")
 local build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
 local String = require("cosmic.string")
+local comment_blocks = require("internal.build.comment_blocks")
 local doctest = require("internal.build.doctest")
 local symbols = require("internal.cosmic.symbols")
 local type Driver = require("internal.build.driver")
@@ -395,8 +401,83 @@ local function guide(text: string, file: string, options: function(): Pipeline.O
   return lines
 end
 
---- Both of the above over the tree at `root`: the projection `db`'s
---- examples and each of `guides` (default the user guides, each Markdown
+--- The findings let stand in a block of a doc comment, which is a part of a program and not one: the names it takes from
+--- the program around it, and those it leaves to the program after it.
+local FRAGMENT <const>: {string: boolean} = { unknown_variable = true, unknown_type = true, require_unknown = true,
+  unused_variable = true, unused_function = true, unused_argument = true, unused_type = true, unused_label = true, unread = true }
+
+--- Each indented block of the doc comments of the standard library's public modules, compiled with the `require` lines it
+--- leaves out. A finding names its place in the file. Only a block with no finding is kept, under its own text, so a block
+--- that only moved is not compiled again.
+local function commented(db: Build, options: function(): Pipeline.Options?, string, root: string,
+                         kept?: example_checks.Kept): {string}
+  local rows, trouble = db:rows("SELECT DISTINCT file, module FROM docs WHERE file GLOB 'cosmic/*.tl' AND " ..
+      symbols.public_only("module", true) .. " ORDER BY file")
+  if rows == nil then
+    return { "reading the docs: " .. tostring(trouble) }
+  end
+  local texts: mut {string: string} = {}
+  -- The module each name is bound to by custom, "" where two modules share the name.
+  local custom: mut {string: string} = {}
+  for _, row in ipairs(rows) do
+    local text, read_trouble = Fs.read(root .. "/" .. row:text(1))
+    if text == nil then return { tostring(read_trouble) } end
+    texts[row:text(1)] = text
+    local name = comment_blocks.returned(text)
+    if name ~= nil and name:find("^%u") ~= nil then
+      custom[name] = if custom[name] == nil then row:text(2) else "" end
+    end
+  end
+  local items: mut {{string}} = {}
+  local blocks: mut {comment_blocks.Block} = {}
+  local keys: mut {string} = {}
+  for _, row in ipairs(rows) do
+    local file = row:text(1)
+    local text = assert(texts[file])
+    local names: mut {string: string} = {}
+    for name, module in pairs(custom) do
+      if module ~= "" then names[name] = module end
+    end
+    for name, module in pairs(comment_blocks.required(text)) do
+      names[name] = module
+    end
+    local own = comment_blocks.returned(text)
+    if own ~= nil then names[own] = row:text(2) end
+    for _, block in ipairs(comment_blocks.blocks(text)) do
+      local implied = comment_blocks.implied(block, names)
+      local key = check_memo.key(if kept ~= nil then kept.salt else "" end, "comment", implied .. "\0" .. block.source)
+      if recalled(kept, key) == nil then
+        items[#items + 1] = { file, comment_blocks.chunk(block, implied) }
+        blocks[#blocks + 1] = block
+        keys[#keys + 1] = key
+      end
+    end
+  end
+  if #items == 0 then return {} end
+  local made, made_trouble = options()
+  if made == nil then return { made_trouble } end
+  local out: mut {string} = {}
+  for i, said in ipairs(problems(made, items)) do
+    local lines: mut {string} = {}
+    local parses = true
+    for _, line in ipairs(said) do
+      local problem = line.problem
+      if problem ~= nil and (problem.stage == "syntax" or problem.code == "not_a_statement") then
+        parses = false
+      end
+      if problem ~= nil and FRAGMENT[problem.code] ~= true then lines[#lines + 1] = line.text end
+    end
+    if not parses and not comment_blocks.meant(assert(blocks[i])) then lines = {} end
+    if #lines == 0 then keep(kept, assert(keys[i]), {}) end
+    for _, line in ipairs(lines) do
+      out[#out + 1] = line
+    end
+  end
+  return out
+end
+
+--- All of the above over the tree at `root`: the projection `db`'s
+--- examples, the blocks of its doc comments, and each of `guides` (default the user guides, each Markdown
 --- file directly under `doc/guides/`, read from `doc/guides/<name>.md`). A
 --- guide under `doc/guides/internal/` is not held to it: its examples
 --- require the tree's own modules, which the reader these are shown to,
@@ -419,6 +500,9 @@ function example_checks.run(db: Build, root: string, guides?: {string}, kept?: e
   end
   local out = examples(db, options, root, kept)
   if tried and made == nil then return out end
+  for _, line in ipairs(commented(db, options, root, kept)) do
+    out[#out + 1] = line
+  end
   local named = guides
   if named == nil then
     -- A tree with no guides has no such directory.

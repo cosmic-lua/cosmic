@@ -16,8 +16,8 @@
 --- from what this session pushed to it (in this run or, where the session is gone on with or forked, an earlier
 --- one): never forced.
 ---
----     local forge = assert(AgentGithub.from(Env.get))
----     if forge then
+---     local forge = AgentGithub.from(Env.get)!
+---     if forge ~= false then
 ---       local repo = assert(Git.open("."))
 ---       local pushed = assert(AgentGithub.push(forge, repo, "agent/trim"))
 ---       print(assert(AgentGithub.pull(forge, repo, { branch = pushed.branch, title = "Trim lines" })).url)

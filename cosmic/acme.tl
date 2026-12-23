@@ -3,7 +3,7 @@
 --- challenge, and returns the certificate chain as PEM.
 ---
 ---     local Failure = require("cosmic.failure")
----     local served: {string: string} = {} -- what a web server on port 80 serves
+---     local served: mut {string: string} = {} -- what a web server on port 80 serves
 ---     local account = Key.generate("p256")
 ---     local client = Acme.client({ directory = Acme.LETS_ENCRYPT_STAGING, key = account, classical = true })
 ---     assert(client:account({ contact = { "mailto:ops@example.com" }, terms_agreed = true }))

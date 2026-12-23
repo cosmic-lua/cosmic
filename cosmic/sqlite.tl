@@ -18,7 +18,8 @@
 ---     assert(db:run("INSERT INTO t (body) VALUES (?1)", { "hi" }))
 ---     local rows = assert(db:rows("SELECT id, body FROM t WHERE id = ?1",
 ---       { db:last_insert_rowid() }))
----     print(rows[1]:integer(1), rows[1]:text(2)) -- 1  hi
+---     local row = rows[1]!
+---     print(row:integer(1), row:text(2)) -- 1  hi
 ---
 --- An integer, a float, a string (as text) and a boolean (as 1 or 0) bind
 --- as themselves; `Sqlite.blob(b)` binds bytes as a blob and [`Sqlite.NULL`]
@@ -85,7 +86,7 @@ end
 ---
 ---     local db = assert(Sqlite.memory())
 ---     local rows = assert(db:rows("SELECT 7, 'seven', NULL, x'ff'"))
----     local row = rows[1]
+---     local row = rows[1]!
 ---     print(row:count(), row:integer(1), row:text(2), row:is_null(3), #row:blob(4))
 ---
 --- `rows` returns, and [`Handle.query`] reads, rows that keep each
@@ -701,7 +702,10 @@ end
 --- is open.
 ---
 ---     local insert <close> = assert(db:prepare("INSERT INTO t (owner, n) VALUES (?1, ?2)"))
----     for n = 1, 3 do assert(insert:run({ "me", n })) end
+---     for n = 1, 3 do
+---       local values: {string | integer} = { "me", n }
+---       assert(insert:run(values))
+---     end
 local class Statement
   --- Internal: the compiled statement. No caller reads or writes it.
   statement: raw_sqlite.Statement
@@ -917,7 +921,7 @@ local class Handle
   ---       { 0 }, function(r: Sqlite.Row): Named
   ---         return { name = r:text(1), n = r:integer(2) }
   ---       end))
-  ---     print(#found, found[2].name) -- 2  b
+  ---     print(#found, found[2]!.name) -- 2  b
   function map<T>(self, sql: string, values: {raw_sqlite.Param}?,
                   project: function(Row): T): ({T}) | (nil, Failure)
     local statement, trouble = prepared(self.connection, sql, values, false, true)
@@ -1224,7 +1228,10 @@ local class Handle
   --- their recent SQL too; a [`Statement`] skips even finding it again.
   ---
   ---     local insert <close> = assert(db:prepare("INSERT INTO t (owner, n) VALUES (?1, ?2)"))
-  ---     for n = 1, 3 do assert(insert:run({ "me", n })) end
+  ---     for n = 1, 3 do
+  ---       local values: {string | integer} = { "me", n }
+  ---       assert(insert:run(values))
+  ---     end
   function prepare(self, sql: string): (Statement) | (nil, Failure)
     local statement, trouble = prepared(self.connection, sql, nil, true)
     if statement == nil then return nil, trouble end
@@ -1338,7 +1345,7 @@ local class Handle
   ---     local db = assert(Sqlite.open("notes.db", { reads_only = true }))
   ---     assert(db:rows("SELECT count(*) FROM t"))
   ---     local ok, why = db:run("DELETE FROM t")
-  ---     print(ok, why.code == Sqlite.AUTH) -- false  true
+  ---     print(ok, why!.code == Sqlite.AUTH) -- false  true
   function reads_only(self): (true) | (nil, Failure)
     local held, why = self.connection:reads_only()
     if not held then return nil, Failure.coded("sqlite: " .. why, ERROR) end
@@ -1941,7 +1948,7 @@ end
 --- `opts.synchronous` sets how hard a commit is kept through a power
 --- loss: a file that readers share beside one writer opens as
 ---
----     Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" })
+---     local db = assert(Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" }))
 ---
 --- Every handle is in SQLite's defensive mode, so no SQL it runs can
 --- corrupt the file on purpose: a write to `sqlite_schema` or to the shadow tables
@@ -1982,7 +1989,7 @@ end
 --- and write bits (0x180), without `writable`, or with a temporary
 --- database (`""` or `:memory:`) raises.
 ---
----     Sqlite.open(path, { writable = true, mode = 0x180, wal = true })
+---     local db = assert(Sqlite.open(path, { writable = true, mode = 0x180, wal = true }))
 ---
 --- `handle:limit(name, value)` sets one of the connection's limits and
 --- returns the old one. A handle may attach 10 databases

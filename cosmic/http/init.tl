@@ -5,7 +5,7 @@
 --- only when `opts.decompress` says so.
 ---
 ---     local got = assert(Http.get("https://example.com/", { timeout_ns = Clock.seconds(30) }))
----     if got.status // 100 ~= 2 then error("HTTP " .. got.status .. ": " .. got.body) end
+---     if got.status // 100 ~= 2 then error("HTTP " .. tostring(got.status) .. ": " .. got.body) end
 ---     local put = assert(Http.request("PUT", "https://example.com/item",
 ---       { timeout_ns = Clock.seconds(30), headers = { ["Content-Type"] = "text/plain" }, body = "new" }))
 ---     local ok, trouble = Http.download(

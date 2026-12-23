@@ -4,12 +4,12 @@
 --- (`path`) and the errno that says why (`errno`) apart, so a caller tests
 --- the cause (`why.errno == sys.ENOENT`) and does not match the words.
 ---
----     local function load(path: string): (string) | (nil, Failure)
+---     local function read_config(path: string): (string) | (nil, Failure)
 ---       local fd, _, errno = sys.open(path, sys.O_RDONLY)
 ---       if fd == nil then
 ---         return nil, Failure.system(errno, path)
 ---       end
----       ...
+---       return read_all(fd)
 ---     end
 ---
 --- `tostring` gives the text a person reads, `path: message`, and so do

@@ -11,7 +11,7 @@
 ---     if who == nil then error(tostring(why)) end
 ---     if who ~= false then print(who.user.login_name, who.node.name, who.tagged) end
 ---     local status = assert(ts:status())
----     print(status.self.dns_name, #status.peers)
+---     print(status.self!.dns_name, #status.peers)
 ---
 --- [`Tailscale.connect`] finds the daemon but keeps no connection open:
 --- each call is one HTTP request to it, so a daemon that is down or
@@ -1383,9 +1383,11 @@ local class Client is Types.Source
   --- them, so a file need not fit in memory, and `body` must hold `size`
   --- bytes exactly. True once the peer has it all.
   ---
-  ---     local file <close> = assert(Stream.open("report.pdf"))
+  ---     local file = assert(Stream.open("report.pdf"))
   ---     local size = assert(Fs.stat("report.pdf")).size
-  ---     assert(ts:send_file(target.node.stable_id, "report.pdf", file, size))
+  ---     local sent, why = ts:send_file(target.node.stable_id, "report.pdf", file, size)
+  ---     file:close()!
+  ---     if sent == nil then error(tostring(why)) end
   function send_file(self, to: string, name: string, body: Stream.Reader, size: integer,
                      opts?: FileOptions): (true) | (nil, Failure)
     if to == "" or to:find("[^%w]") ~= nil then

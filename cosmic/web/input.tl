@@ -5,13 +5,14 @@
 ---
 ---     local record Signup
 ---       email: string
----       age: integer | nil
+---       age: integer?
 ---       news: boolean
 ---     end
 ---     local SIGNUP <const> = Shape.record_of("Signup")
 ---
----     local form, bad = Input.form_into(req, SIGNUP, { secret = { "password" } })
----     if form == nil then
+---     local form = Input.form_into(req, SIGNUP, { secret = { "password" } })
+---     local signup, bad = form.value, form.invalid
+---     if signup == nil then
 ---       return render(req, bad)   -- bad.errors lists every field at once
 ---     end
 ---

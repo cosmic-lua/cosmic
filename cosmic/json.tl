@@ -31,7 +31,7 @@
 ---
 ---     local text = '{\n  # what GitHub shows\n  name: "ci",\n}'
 ---     local workflow = assert(Json.decode_object(text, { json5 = true, hash_comments = true }))
----     assert(workflow.name == "ci")
+---     assert(workflow["name"] == "ci")
 ---
 ---     local value, why = Json.decode('{"name": "cosmic", "tags": ["lua"]}')
 ---     if value == nil then error(tostring(why)) end
@@ -753,7 +753,7 @@ end
 --- [`Failure`] when `opts` is refused.
 ---
 ---     local lines = assert(Json.line_reader('{"n": 1}\n{"n": 2}\n'))
----     local values = assert(lines:read(100))
+---     local values = lines:read(100)!
 ---     assert(values ~= false and #values == 2 and lines:read(100) == false)
 function Json.line_reader(text: string, opts?: Json.DecodeOptions): (Json.LineReader) | (nil, Failure)
   local line_opts: Json.DecodeOptions = opts or {}
@@ -1103,8 +1103,8 @@ end
 --- refused. The result may nest as deep as [`Json.depth_limit`], deeper than
 --- [`Json.encode`] writes by default: pass `max_depth` to that.
 ---
----     local decoded = assert(Json.decode('{"tools": ["a", "b"]}'))
----     local value = assert(Json.to_value(decoded))
+---     local decoded = Json.decode('{"tools": ["a", "b"]}')!
+---     local value = Json.to_value(decoded)!
 function Json.to_value(value: any): (Json.Value) | (nil, Failure)
   return Check.value(value, "", 1, {}, {}, {})
 end
@@ -1456,7 +1456,7 @@ end
 --- or holding a `~` that is not `~0` or `~1` -- or names no value in
 --- `value`, `-` (past the last element) included.
 ---
----     local doc = assert(Json.decode('{"users": [{"name": "ada"}]}'))
+---     local doc = Json.decode('{"users": [{"name": "ada"}]}')!
 ---     local steps = assert(Json.from_pointer(doc, "/users/0/name"))
 ---     assert(steps[1] == "users" and steps[2] == 1 and Json.get(doc, steps) == "ada")
 function Json.from_pointer(value: any, text: string): (Json.Steps) | (nil, Failure)
@@ -1683,11 +1683,11 @@ end
 --- object. More steps than [`Json.depth_limit`] are refused, as no value
 --- nests deeper.
 ---
----     local config = assert(Json.decode('{"server": {"port": 80}, "tags": ["a"]}'))
----     local port = assert(Json.set(config, { "server", "port" }, 8080))
----     local both = assert(Json.set(port, { "tags", 2 }, "b"))
+---     local config = Json.decode('{"server": {"port": 80}, "tags": ["a"]}')!
+---     local port = Json.set(config, { "server", "port" }, 8080)!
+---     local both = Json.set(port, { "tags", 2 }, "b")!
 ---     assert(assert(Json.encode(both)) == '{"server":{"port":8080},"tags":["a","b"]}')
----     assert(assert(Json.get(config, { "server", "port" })) == 80)
+---     assert(Json.get(config, { "server", "port" })! == 80)
 function Json.set(value: any, steps: Json.Steps, v: Json.Value): (Json.Value) | (nil, Failure)
   if #steps == 0 then return v end
   if #steps > Json.depth_limit then return refuse(too_long()) end
@@ -1702,9 +1702,9 @@ end
 --- it, and when `steps` is empty: the whole value is in nothing it could be
 --- removed from.
 ---
----     local config = assert(Json.decode('{"debug": true, "tags": ["a", "b", "c"]}'))
----     local quiet = assert(Json.remove(config, { "debug" }))
----     local fewer = assert(Json.remove(quiet, { "tags", 2 }))
+---     local config = Json.decode('{"debug": true, "tags": ["a", "b", "c"]}')!
+---     local quiet = Json.remove(config, { "debug" })!
+---     local fewer = Json.remove(quiet, { "tags", 2 })!
 ---     assert(assert(Json.encode(fewer)) == '{"tags":["a","c"]}')
 function Json.remove(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
   if #steps == 0 then
@@ -2106,7 +2106,7 @@ end
 --- a [`Failure`] for a table with mixed keys on the way, or a descendant
 --- segment walking past `max_depth` or `max_walked`.
 ---
----     local doc = assert(Json.decode('{"a": {"id": 1}, "b": [{"id": 2}]}'))
+---     local doc = Json.decode('{"a": {"id": 1}, "b": [{"id": 2}]}')!
 ---     local found = assert(Json.select(doc, assert(Json.query("$..id"))))
 ---     assert(#found == 2 and found[1].value == 1 and found[2].value == 2)
 ---     assert(Json.pointer(found[2].steps) == "/b/0/id")

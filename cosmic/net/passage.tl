@@ -10,7 +10,8 @@
 --- listener in a task of its run:
 ---
 ---     local gate <close> = assert(Passage.open())
----     local child = assert(Child.start(argv, { policy = policy, fds = { [3] = gate.child_fd } }))
+---     local child = assert(Child.start(argv, { timeout_ns = Child.FOREVER, policy = policy,
+---       fds = { [3] = gate.child_fd } }))
 ---     gate:started()
 ---     Poll.spawn(function()
 ---       gate:serve(node_listener, { accept = function(conn: Net.Conn): boolean
@@ -653,10 +654,12 @@ local class Gate
   ---
   ---     local b = assert(Passage.open())
   ---     -- child b listens at descriptor 3: Passage.listen(3)
-  ---     Child.start(serve_b, { policy = policy_b, fds = { [3] = b.child_fd } })
+  ---     local server = assert(Child.start(serve_b, { timeout_ns = Child.FOREVER, policy = policy_b,
+  ---       fds = { [3] = b.child_fd } }))
   ---     b:started()
-  ---     Child.start(client_a, { policy = { grants = { { connect = "b:8080" } } },
-  ---       routes = { ["b:8080"] = b:route(Net.tcp("a", 0)) } })
+  ---     local client = assert(Child.start(client_a, { timeout_ns = Child.FOREVER,
+  ---       policy = { grants = { { connect = "b:8080" } } },
+  ---       routes = { ["b:8080"] = b:route(Net.tcp("a", 0)) } }))
   function route(self, peer?: Net.Address): function(string, integer, integer): (Stream.Duplex) | (nil, Failure)
     return function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
       local conn, failure = self:dial(peer)
