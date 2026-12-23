@@ -1013,7 +1013,7 @@ local function call_tool(self: State, params: any, call: McpServer.Call, inputs:
   end
   local held, unheld = assert(self.inputs[p.name]):check(arguments)
   if not held then
-    return result(self, McpJson.tool_result(Mcp.result({ "the arguments do not hold to the tool's inputSchema: " .. tostring(unheld) }, true)))
+    return result(self, McpJson.tool_result(Mcp.result({ "the arguments do not hold to the tool's inputSchema: " .. tostring(unheld) }, { failed = true })))
   end
   local answered: Mcp.ToolResult? = nil
   local failure: Failure? = nil
@@ -1032,7 +1032,7 @@ local function call_tool(self: State, params: any, call: McpServer.Call, inputs:
   if lacks ~= nil then return nil, lacks end
   local done = answered
   if done == nil then
-    done = Mcp.result({ if failure ~= nil then tostring(failure) else "the tool failed" end }, true)
+    done = Mcp.result({ if failure ~= nil then tostring(failure) else "the tool failed" end }, { failed = true })
   end
   local output = self.outputs[p.name]
   if output ~= nil and done.isError ~= true then
@@ -2022,7 +2022,7 @@ end
 local function protected(oauth: McpServer.OAuth, path: string): Protected
   local parts, why = Url.parse(oauth.resource)
   if parts == nil then error("mcp: handler: oauth.resource: " .. tostring(why), 4) end
-  if not Url.secure(parts, true) then
+  if not Url.secure(parts, { browser = true }) then
     error("mcp: handler: oauth.resource must be https (http only for loopback)", 4)
   end
   if parts.query ~= nil or parts.fragment ~= nil or parts.userinfo ~= nil then
@@ -2507,7 +2507,7 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
       local input, bad = Json.encode(arguments)
       if input == nil then return nil, bad end
       if running.count >= most then
-        return Mcp.result({ "the tool is running " .. String.counted(most, "call") .. " already: try again" }, true)
+        return Mcp.result({ "the tool is running " .. String.counted(most, "call") .. " already: try again" }, { failed = true })
       end
       running.count = running.count + 1
       local _slot <close>: Slot = { running = running }
@@ -2518,15 +2518,17 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
       if ran == nil then
         error("command: " .. name .. ": the program did not start, or did not run to its end: " .. tostring(trouble), 0)
       end
-      if ran.timed_out then return Mcp.result({ "the tool ran past its time" }, true) end
+      if ran.timed_out then
+        return Mcp.result({ "the tool ran past its time" }, { failed = true })
+      end
       if ran.truncated then
-        return Mcp.result({ "the tool printed more than " .. String.counted(limit, "byte") }, true)
+        return Mcp.result({ "the tool printed more than " .. String.counted(limit, "byte") }, { failed = true })
       end
       local out, err = ran.stdout or "", ran.stderr or ""
       -- Only the stream the client is sent must be text.
       if ran.ok then
         if utf8.len(out) == nil then
-          return Mcp.result({ "the tool printed bytes that are not UTF-8 text" }, true)
+          return Mcp.result({ "the tool printed bytes that are not UTF-8 text" }, { failed = true })
         end
         return Mcp.result({ out })
       end
@@ -2534,9 +2536,9 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
         (if ran.code ~= nil then "the tool exited " .. tostring(ran.code) else
           "the tool was ended by signal " .. tostring(ran.signal) end) end
       if utf8.len(said) == nil then
-        return Mcp.result({ "the tool failed and printed bytes that are not UTF-8 text" }, true)
+        return Mcp.result({ "the tool failed and printed bytes that are not UTF-8 text" }, { failed = true })
       end
-      return Mcp.result({ capped(said) }, true)
+      return Mcp.result({ capped(said) }, { failed = true })
     end,
   }
 end

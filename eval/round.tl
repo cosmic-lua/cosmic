@@ -300,7 +300,9 @@ end
 --- are not read), "unknown" where there is none or HEAD names no commit
 --- yet.
 function Round.short_commit(root: string): string
-  local repo, _ = Git.open(root, true)
+  -- TODO: pass { plain = true } once ci/cosmic-driver.pin names a release with Git.OpenOptions, and drop the
+  -- wrapper's unset.
+  local repo, _ = Git.open(root)
   if repo == nil then return "unknown" end
   local head, _ = repo:head()
   if head == nil or head == false then return "unknown" end
