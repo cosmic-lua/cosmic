@@ -1510,20 +1510,6 @@ local function observed_keep(rec: Recording, rest_key: string, key: string?, pas
   if not kept and observed.unkept == "" then observed.unkept = tostring(trouble) end
 end
 
---- The set of the names of `m`'s import closure (`closures`), made
---- once a run.
-local function closure_set(rec: Recording, m: Module): {string:boolean}
-  local held = rec.closure_sets[m.path]
-  local set: mut {string: boolean} = held or {}
-  if held == nil then
-    for _, name in ipairs(rec.closures[m.path] or {}) do
-      set[name] = true
-    end
-    rec.closure_sets[m.path] = set
-  end
-  return set
-end
-
 --- Whether the test `id` of `m` may turn on the module `path`, written in `file`, by more than its own hits tell: it may
 --- read the file, or a store that holds its text, or a process it starts may run the module's code. None does where its
 --- worker is kept from running the program ([`hold_of`]), nor where the processes of its last pass told what they read
@@ -1532,9 +1518,12 @@ end
 --- process is not told here.
 function test_key.may_turn_on(rec: Recording, m: Module, id: string, path: string, file: string): boolean
   local effective = assert(rec.effective[m.path])
-  if effective.files[file] == true or effective.store or effective.store_text == true or
-      closure_set(rec, m)["internal.build.reads.all"] == true then
+  if effective.files[file] == true or effective.store or effective.store_text == true then
     return true
+  end
+  -- A closure that holds a module of these is given a store with the text of modules it need not import.
+  for _, name in ipairs(rec.closures[m.path] or {}) do
+    if name:find("internal.build.reads.", 1, true) == 1 then return true end
   end
   for _, read in ipairs(effective.reads) do
     if read == "." or Fs.within(file, read) then return true end
@@ -1586,6 +1575,20 @@ function test_key.observed_summary(rec: Recording): string?
     said = said .. "; a record of what one read was not kept, or not read back: " .. observed.unkept
   end
   return said
+end
+
+--- The set of the names of `m`'s import closure (`closures`), made
+--- once a run.
+local function closure_set(rec: Recording, m: Module): {string:boolean}
+  local held = rec.closure_sets[m.path]
+  local set: mut {string: boolean} = held or {}
+  if held == nil then
+    for _, name in ipairs(rec.closures[m.path] or {}) do
+      set[name] = true
+    end
+    rec.closure_sets[m.path] = set
+  end
+  return set
 end
 
 --- What of this process's environment says how it was started and

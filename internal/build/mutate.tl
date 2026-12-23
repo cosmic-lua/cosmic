@@ -107,6 +107,8 @@ local record mutate
 
   --- What a `--mutate` run is asked.
   record Options
+    --- The command line, which a tool older than the tree runs again once it has rebuilt itself.
+    argv: {string}
     --- The tree's root.
     root: string
     --- The module, as a path relative to the root.
@@ -484,25 +486,37 @@ function mutate.child_environment(env: {string: string}): mut {string: string}
   return out
 end
 
---- Puts the program this process runs, kept as a link at `kept`, back at its path `program`, where a mutant's run left
---- its own build. A run started as this process was finds itself as new as the tree and builds nothing, so its tests
---- would start the mutant's program. Nil, or why it could not.
-local function tool_back(program: string, kept: string): string?
-  local now, _ = sys.stat(program)
-  local held, why = sys.stat(kept)
+--- In cosmic's own tree, where a mutant's build is renamed over this program: its path, and a link that keeps it.
+local record Tool
+  program: string
+  kept: string
+end
+
+--- Puts the program this process runs, kept as a link, back at its path, where a mutant's run left
+--- its own build. The next run of the file as it is, started as this process was, finds itself as new as the tree and
+--- builds nothing, so its tests would start the mutant's program; and the next mutant would be built by this one's
+--- program, which may not be able to. Nil, or why it could not.
+local function tool_back(tool: Tool): string?
+  local now, _ = sys.stat(tool.program)
+  local held, why = sys.stat(tool.kept)
   if held == nil then return tostring(why) end
   if now ~= nil and now.dev == held.dev and now.ino == held.ino then return nil end
-  local next_to = kept .. ".put"
+  local next_to = tool.kept .. ".put"
   local _, _ = Fs.remove(next_to)
-  local linked, link_why = sys.link(kept, next_to)
+  local linked, link_why = sys.link(tool.kept, next_to)
   if not linked then return tostring(link_why) end
-  local moved, move_why = Fs.rename(next_to, program)
+  local moved, move_why = Fs.rename(next_to, tool.program)
   return if moved then nil else tostring(move_why) end
 end
 
---- Runs `cosmic test` on `tests` for at most `seconds`; with `bail`, to the first that fails. With `into`, a run of the
---- file as it is, which writes there which lines of the file each test reached.
-local function run_tests(options: mutate.Options, tests: {string}, bail: boolean, into?: string): mutate.Ran?, string
+--- Runs `cosmic test` on `tests`, as this program, put back first (`tool`), for at most `seconds`; with `bail`, to the
+--- first that fails. The run writes which lines of the file each test reached to `into`, where that is given.
+local function run_tests(options: mutate.Options, tool: Tool?, tests: {string}, bail: boolean,
+                         into?: string): mutate.Ran?, string
+  if tool ~= nil then
+    local why = tool_back(tool)
+    if why ~= nil then return nil, "cannot put this program back: " .. why end
+  end
   local words: mut {string} = { "test" }
   if bail then words[#words + 1] = "--bail" end
   for _, word in ipairs(options.passed) do
@@ -545,8 +559,7 @@ local record Stages
   named: boolean
   --- Whether a stage was found unable to judge a mutant, which ends the run.
   mut unproven: boolean
-  --- In cosmic's own tree, the path of the program this process runs, and the link that keeps it ([`tool_back`]).
-  mut tool?: { program: string, kept: string }
+  mut tool?: Tool
 end
 
 --- The test modules whose tests failed in the run that printed `output`, by their dotted path.
@@ -571,12 +584,7 @@ local function prove(options: mutate.Options, path: string, record: string, orig
   while #stage.tests > 0 do
     -- What a run that was killed left may tell of another file.
     local _, _ = Fs.remove(into)
-    local kept_tool = stages.tool
-    if kept_tool ~= nil then
-      local tool_why = tool_back(kept_tool.program, kept_tool.kept)
-      if tool_why ~= nil then return false, "cannot put this program back: " .. tool_why end
-    end
-    local base, trouble = run_tests(options, stage.tests, stages.named, into)
+    local base, trouble = run_tests(options, stages.tool, stage.tests, stages.named, into)
     local told, _ = Fs.read(into)
     local _, _ = Fs.remove(into)
     if base == nil then return false, trouble end
@@ -667,7 +675,7 @@ local function try(options: mutate.Options, path: string, record: string, origin
     local wrote, why = Fs.write(path, text, mode)
     if not wrote then return nil, tostring(why) end
     judged_by_test = true
-    local ran, ran_trouble = run_tests(options, tests, true)
+    local ran, ran_trouble = run_tests(options, stages.tool, tests, true)
     if ran == nil then
       verdict, trouble = nil, ran_trouble
       break
@@ -723,6 +731,9 @@ function mutate.run(options: mutate.Options): integer
     log:complain("test: --mutate: " .. recover_trouble)
     return 5
   end
+  -- A tool older than the tree would be put back over the one its first run builds.
+  local stale = require("internal.build.reboot").stale_exit(options.argv, false, root)
+  if stale ~= nil then return stale end
   -- The projection names each module's imports, which choose the tests; a build writes it as the tree stands. It
   -- follows the recovery, since a mutant left behind may not build.
   local built, built_trouble = rebuild.here("test", true, root)
@@ -765,22 +776,6 @@ function mutate.run(options: mutate.Options): integer
     log:complain("test: --mutate: " .. standing_why)
     return 5
   end
-  if standing.own then
-    -- A mutant's build is renamed over the program, so a link keeps this one.
-    local kept = record .. ".tool"
-    local program, program_why = Proc.executable()
-    local _, _ = Fs.remove(kept)
-    if program == nil then
-      log:complain("test: --mutate: " .. tostring(program_why))
-      return 5
-    end
-    local linked, link_why = sys.link(program, kept)
-    if not linked then
-      log:complain("test: --mutate: cannot keep " .. program .. ": " .. tostring(link_why))
-      return 5
-    end
-    stages.tool = { program = program, kept = kept }
-  end
   if stages.named then
     table.insert(stages.list, { tests = options.selectors, proven = false })
   else
@@ -801,6 +796,23 @@ function mutate.run(options: mutate.Options): integer
   if guard == nil then
     log:complain("test: --mutate: signal guard: " .. tostring(guard_trouble))
     return 5
+  end
+  if standing.own then
+    local program, program_why = Proc.executable()
+    if program == nil then
+      local _, _ = guard:close()
+      log:complain("test: --mutate: " .. tostring(program_why))
+      return 5
+    end
+    local tool: Tool = { program = program, kept = record .. ".tool" }
+    local _, _ = Fs.remove(tool.kept)
+    local linked, link_why = sys.link(program, tool.kept)
+    if not linked then
+      local _, _ = guard:close()
+      log:complain("test: --mutate: cannot keep " .. program .. ": " .. tostring(link_why))
+      return 5
+    end
+    stages.tool = tool
   end
   local code = 0
   local written: mut {string} = {}
@@ -836,10 +848,13 @@ function mutate.run(options: mutate.Options): integer
   if put then
     local _, _ = Fs.remove(record)
     -- So that the next command of the tree does not find a mutant's build.
-    local kept_tool = stages.tool
-    if kept_tool ~= nil then
-      local _ = tool_back(kept_tool.program, kept_tool.kept)
-      local _, _ = Fs.remove(kept_tool.kept)
+    local tool = stages.tool
+    if tool ~= nil then
+      local why = tool_back(tool)
+      if why ~= nil then
+        log:complain("test: --mutate: " .. tool.program .. " is a mutant's build: " .. why)
+      end
+      local _, _ = Fs.remove(tool.kept)
     end
   else
     local kept, _ = Fs.status(record)
