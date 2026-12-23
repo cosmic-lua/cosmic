@@ -266,6 +266,30 @@ function TestHits.decode_kept(kept: string, met: mut {string: State.SharedLine},
   return table.concat(out)
 end
 
+--- The lines of the module `path` that a test's `row` names, placed as [`TestHits.decode_hits`] places them, none where
+--- it names none; nil where some are numbered in a text or bytecode that is not this run's, so the test's lines of it
+--- are not known.
+function TestHits.lines_in(row: string, path: string, identities: {string:string},
+                           lines_of: function(string): {integer}?, string,
+                           codes: {string:string}): {integer:boolean}?
+  local kept: mut {string} = {}
+  local head = "\n" .. path .. " "
+  local whole = "\n" .. row
+  local at = whole:find(head, 1, true)
+  while at ~= nil do
+    local ends = whole:find("\n", at + 1, true) or #whole
+    kept[#kept + 1] = whole:sub(at + 1, ends)
+    at = whole:find(head, ends, true)
+  end
+  if #kept == 0 then return {} end
+  local hits: Coverage.Tally = {}
+  local stale: mut {string:string} = {}
+  local distances = row:sub(1, #distances_mark) == distances_mark
+  local _ = fold_row(table.concat(kept), distances, hits, identities, stale, nil, lines_of, codes)
+  if next(stale) ~= nil then return nil end
+  return hits[path] or {}
+end
+
 --- The key of what `credited` makes of the rows it names: the tests each run credits, and the texts and bytecode
 --- (`identities`, `codes`) their lines are numbered against, which are all [`fold_credits`] reads besides the rows.
 local function credit_key(credited: TestHits.Credited, identities: {string:string}, codes: {string:string}): string

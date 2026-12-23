@@ -24,7 +24,7 @@ local function echo(conn: Net.Conn)
   for line in lines:each() do
     assert(conn:write(line .. "\n"))
   end
-  assert(lines:failure() == "", lines:failure())
+  assert(lines:failure() == nil, lines:failure())
 end
 
 --- The address a server listens at: a socket file at `path`, or, with none,

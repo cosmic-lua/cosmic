@@ -161,7 +161,7 @@ local mutant_seconds <const> = 1800
 
 --- `cosmic test --mutate <file>[:<line>,...]` ([`internal.build.mutate`]): the file relative to the tree's root, the
 --- lines it names, and the selectors and the options it passes on to each run of the tests.
-local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): integer
+local function mutation_run(argv: {string}, root: string, asked: string, parsed: Flags.Parsed): integer
   local file, listed = asked:match("^(.-):([%d,]+)$")
   if file == nil then file = asked end
   local lines: {integer}? = nil
@@ -203,7 +203,7 @@ local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): 
       passed[#passed + 1] = value
     end
   end
-  return mutate.run({ root = root, file = relative, lines = lines, selectors = selectors, passed = passed,
+  return mutate.run({ argv = argv, root = root, file = relative, lines = lines, selectors = selectors, passed = passed,
     seconds = mutant_seconds })
 end
 
@@ -245,7 +245,7 @@ local function options_of(argv: {string}): Read
       end
     end
   end
-  if mutated ~= nil then return { code = mutation_run(root, mutated, parsed) } end
+  if mutated ~= nil then return { code = mutation_run(argv, root, mutated, parsed) } end
   local fuzz_deep = false
   local floors: test_report.Floors? = nil
   local shard: TestSelection.Shard? = nil

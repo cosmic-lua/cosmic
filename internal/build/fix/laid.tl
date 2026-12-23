@@ -234,7 +234,7 @@ function laid.fan(kept: laid.Kept, files: {{string}}): integer
 end
 
 function laid.finish(kept: laid.Kept, whole: boolean)
-  check_memo.finish(kept.memo, kept.kind, nil, not whole)
+  check_memo.finish(kept.memo, kept.kind, not whole)
 end
 
 return laid

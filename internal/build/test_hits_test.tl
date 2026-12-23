@@ -409,3 +409,18 @@ local function test_a_row_of_hits_holds_its_modules_in_the_order_of_their_paths(
   assert(row == "internal.build.a " .. text .. "\t2\n" .. "internal.build.a.z " .. text .. "\t4\n" .. "internal.build.b " .. text .. "\t3\n" ..
       "internal.build.c " .. text .. "\t1\n" .. "internal.build.a " .. text .. "\t8\n" .. "internal.build.b " .. text .. "\t9\n", row)
 end
+
+--- One module's lines are read from a row, those of its load and of its test, whether the row writes lines or distances;
+--- none where it names another text, and an empty set where it does not name the module.
+local function test_the_lines_of_one_module_are_read_from_a_row()
+  local texts = { ["a.b"] = "0123456789abcdef", ["a.bc"] = "1123456789abcdef" }
+  local row = "a.b 0123456789abcdef\t1,3+2\na.bc 1123456789abcdef\t7\na.b 0123456789abcdef\t9\n"
+  local function told(from: string, path: string, of: {string:string}): string
+    local lines = TestHits.lines_in(from, path, of, no_lines, {})
+    return if lines == nil then "unknown" else raw_text.runs(lines) end
+  end
+  assert(told(row, "a.b", texts) == "1,3+2,9", told(row, "a.b", texts))
+  assert(told(row, "a.bc", texts) == "7" and told(row, "b", texts) == "")
+  assert(told(row, "a.b", { ["a.b"] = "f123456789abcdef" }) == "unknown")
+  assert(told("lines as distances\na.b 0123456789abcdef\t2,3+1\n", "a.b", texts) == "2,5+1")
+end
