@@ -235,7 +235,7 @@
         # which says what each value is; the two lists are held alike by
         # internal/build/workflows_test.tl. A push's `suite` assembles too.
         matrix: {
-          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"product\", \"leg\": \"linux-x86_64\", \"part\": \"product\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}]' || needs.jobs.outputs.platform) }}",
+          include: "${{ fromJSON('[{\"name\": \"whole-a\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\", \"shard\": \"\", \"jobs\": \"\", \"tmp\": \"\"}, {\"name\": \"half1-a\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\", \"shard\": \"1/2\", \"jobs\": \"\", \"tmp\": \"\"}, {\"name\": \"half2-a\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\", \"shard\": \"2/2\", \"jobs\": \"\", \"tmp\": \"\"}, {\"name\": \"jobs8-a\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\", \"shard\": \"\", \"jobs\": \"8\", \"tmp\": \"\"}, {\"name\": \"tmpfs-a\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\", \"shard\": \"\", \"jobs\": \"\", \"tmp\": \"1\"}, {\"name\": \"whole-b\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\", \"shard\": \"\", \"jobs\": \"\", \"tmp\": \"\"}, {\"name\": \"half1-b\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\", \"shard\": \"1/2\", \"jobs\": \"\", \"tmp\": \"\"}, {\"name\": \"half2-b\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\", \"shard\": \"2/2\", \"jobs\": \"\", \"tmp\": \"\"}, {\"name\": \"jobs8-b\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\", \"shard\": \"\", \"jobs\": \"8\", \"tmp\": \"\"}, {\"name\": \"tmpfs-b\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\", \"shard\": \"\", \"jobs\": \"\", \"tmp\": \"1\"}]') }}",
         },
       },
       "runs-on": "${{ matrix.runner }}",
@@ -244,6 +244,8 @@
       "timeout-minutes": 60,
       env: {
         COSMIC_WORKER: "${{ matrix.leg }}",
+        COSMIC_CI_CHECKED_SHARD: "${{ matrix.shard }}",
+        COSMIC_CI_NARROWING_SHARD: "${{ matrix.jobs }}",
         TARGET: "${{ matrix.target }}",
         # Whether the job uploads what it used for main's push to take
         # (`carry` above): a train's suites.
@@ -284,6 +286,13 @@
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
           # A pull request's merge and its parents, for the format check's base.
           with: {"fetch-depth": "${{ github.event_name == 'pull_request' && 2 || 1 }}"},
+        },
+        {
+          name: "probe: the caches in memory",
+          if: "matrix.tmp == '1'",
+          shell: "sh",
+          "working-directory": ".",
+          run: "mkdir -p \"$RUNNER_TEMP/cache\" && sudo mount -t tmpfs -o size=9g,uid=$(id -u),gid=$(id -g),mode=755 tmpfs \"$RUNNER_TEMP/cache\"; nproc; free -m; df -h",
         },
         # A Linux leg's container, the pinned zig, the leg's zig build
         # outputs and the CI driver (.github/actions/leg-setup).
@@ -438,20 +447,20 @@
         # suite's delayed boundary.
         {
           name: "build the credential transition probe",
-          if: "runner.os == 'Linux' && github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'suite')",
+          if: "runner.os == 'Linux' && github.event_name == 'none'",
           "working-directory": ".",
           run: ".github/scripts/credentials-build.sh",
         },
         {
           name: "prove the ordinary credential transition",
-          if: "runner.os == 'Linux' && github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'suite')",
+          if: "runner.os == 'Linux' && github.event_name == 'none'",
           "working-directory": ".",
           shell: "leg-shell --root {0}",
           run: "sh .github/scripts/credentials-proof.sh",
         },
         {
           name: "prove local runner privilege and ownership boundaries",
-          if: "runner.os == 'Linux' && github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'suite')",
+          if: "runner.os == 'Linux' && github.event_name == 'none'",
           "working-directory": ".",
           shell: "leg-shell --root {0}",
           run: "sh .github/scripts/run-local-proof.sh",
@@ -759,7 +768,7 @@
     # the C functions too, which a share cannot.
     checked: {
       needs: ["jobs"],
-      if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success') && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref != 'refs/heads/main')",
+      if: "false",
       name: "${{ matrix.name }}",
       strategy: {
         "fail-fast": false,

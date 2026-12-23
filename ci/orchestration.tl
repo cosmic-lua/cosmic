@@ -307,7 +307,15 @@ end
 --- environment, which then forgets the run ([`forget_run`]).
 function Orchestration.suite_run(extra?: {string:string}): Orchestration.SuiteRun
   local values = environment(extra)
-  local words = Orchestration.test_words(values)
+  local words: mut {string} = {}
+  for _, word in ipairs(Orchestration.with_share(Orchestration.test_words(values), given(values, "COSMIC_CI_CHECKED_SHARD"))) do
+    words[#words + 1] = word
+  end
+  local probe_jobs = given(values, "COSMIC_CI_NARROWING_SHARD") or ""
+  if probe_jobs ~= "" then
+    words[#words + 1] = "--jobs"
+    words[#words + 1] = probe_jobs
+  end
   return { words = words, env = Orchestration.forget_run(values) }
 end
 
