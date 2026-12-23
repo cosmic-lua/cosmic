@@ -1626,7 +1626,12 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
     runs = runs or Tests.has_call(ctx, value)
   end
   local function leaves_no_hole(p: Pending): boolean
-    return (not runs and Writes.is_append(p.target)) or Writes.leaves_no_hole(ctx, vals, p)
+    if not runs and Writes.is_append(p.target) then
+      return true
+    end
+    local written = value_at(ctx, vals, p.at)
+    return (not runs and written ~= nil and ValueLists.present(ctx, written) and Tests.overwrites(ctx, p.target, p.base)) or
+      Writes.leaves_no_hole(ctx, vals, p)
   end
   for _, p in ipairs(pending) do
     if p.view then
@@ -1642,7 +1647,7 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
         { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end)
     end
     if not leaves_no_hole(p) then
-      Writes.report_hole(ctx, vals, p)
+      Writes.report_hole(ctx, vals, p, Tests.element_shown(ctx, p.target, p.base))
     end
   end
   local counted = check_counts(ctx, s, #s.targets, vals, s.values, "target")
