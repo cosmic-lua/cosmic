@@ -2733,6 +2733,35 @@ local function final_value(first: integer, e: Ast.Exp): Ast.Stat?
   return { kind = "Return", id = 0, first = first, last = S.pos - 1, values = { whole } }
 end
 
+--- The operators other languages join to a `=`: `a += 1`.
+local COMPOUND <const>: {string: boolean} = {
+  ["+"] = true, ["-"] = true, ["*"] = true, ["/"] = true, ["//"] = true, ["%"] = true, ["^"] = true, [".."] = true,
+  ["|"] = true, ["&"] = true, ["<<"] = true, [">>"] = true,
+}
+
+--- `target += value`, which Lua does not have: refused with the assignment to write, and read on as that assignment, at
+--- the operator.
+local function compound_assignment(first: integer, target: Ast.Exp): Ast.Stat
+  local op = S.text
+  local at = S.pos
+  local named = quoted_text(first, at - 1)
+  advance()
+  advance()
+  local reported = #S.errors
+  local values = parse_explist()
+  local fix = "write the whole assignment, as `a = a " .. op .. " b`"
+  -- A target with a call or parentheses in it cannot be written twice as it is.
+  local bare = named:gsub("%[[\"'][^\"']*[\"']%]", "")
+  if bare:find("[({\"']") == nil and #values == 1 and #S.errors == reported then
+    local value = quoted_text(at + 2, S.pos - 1)
+    -- An operator in the value may bind looser than this one.
+    if S.pos - 1 > at + 2 then value = "(" .. value .. ")" end
+    fix = "write `" .. named .. " = " .. named .. " " .. op .. " " .. value .. "`"
+  end
+  report("not_a_statement", at, "the language has no `" .. op .. "=`", fix)
+  return { kind = "Assign", id = 0, first = first, last = S.pos - 1, targets = { target }, values = values }
+end
+
 --- A call, or an assignment, which begins with a name or a parenthesis.
 local function parse_expression_statement(): Ast.Stat
   local first = S.pos
@@ -2771,6 +2800,9 @@ local function parse_expression_statement(): Ast.Stat
     return { kind = "CallStat", id = 0, first = first, last = S.pos - 1, call = e }
   elseif (e.kind == "Error") then
     return e
+  end
+  if COMPOUND[S.text] == true and peek_text(1) == "=" then
+    return compound_assignment(first, e)
   end
   local final = final_value(first, e)
   if final ~= nil then

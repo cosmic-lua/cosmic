@@ -659,7 +659,7 @@ local function test_lines_stops_where_it_can(tmp: string)
   assert(run({ "--lines", "--exists", "$.a", file(tmp, text) }).code == 0)
   local bad = run({ "--lines", "$.a", "-" }, text)
   assert(bad.code == 5 and bad.out == "1\n", bad.out)
-  assert(bad.err:find("standard input: json: invalid JSON at line 5002", 1, true) ~= nil, bad.err)
+  assert(bad.err:find("cosmic: json: standard input: invalid JSON at line 5002", 1, true) ~= nil, bad.err)
   local empty = run({ "--lines", "$.a", file(tmp, "") })
   assert(empty.code == 1 and empty.out == "" and empty.err:find("no match in any line", 1, true) ~= nil, empty.err)
 end
