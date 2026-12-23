@@ -220,10 +220,6 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                              test TEXT NOT NULL,
                                              hits TEXT NOT NULL,
                                              PRIMARY KEY (ran_at_ns, test))]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS coverage_by_test (ran_at_ns INTEGER NOT NULL,
-                                                 test TEXT NOT NULL,
-                                                 hits TEXT NOT NULL,
-                                                 PRIMARY KEY (ran_at_ns, test))]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS type_violations (ran_at_ns INTEGER NOT NULL,
                                                 kind TEXT NOT NULL,
                                                 site TEXT NOT NULL,
@@ -538,12 +534,6 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- says so ([`internal.build.test_hits`]'s `decode_kept`): one row per line hit would be millions a
 --- run, and writing them, then deleting the last run's, cost a full run
 --- most of its time.
----
---- `coverage_by_test` is the table of rows before `hits_by_test`: the same, but each line a number of its own, where
---- `hits_by_test` writes a run of adjacent lines as one ([`internal.cosmic.text`]'s `runs`). A binary before that reads
---- `coverage_by_test` alone, so it never reads a run as two lines. This one writes and reads none there, and prunes
---- them as before. Every key holds the code of [`internal.build.shared_verdicts`] ([`internal.build.test_key`]), which changed with the
---- runs, so no verdict a binary from before reached stands for this one, nor one of this for that.
 ---
 --- `type_violations` holds what the last `cosmic test --check-types` run
 --- reported ([`internal.build.test`]'s `keep_violations`): a row for each distinct

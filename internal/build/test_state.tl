@@ -380,9 +380,6 @@ local record test_state
     --- them when it ends.
     mut shared?: shared_verdicts.Cache
     owed: shared_verdicts.Owed
-    --- Each key a verdict of this run stands under, its
-    --- shared key, for `owed.used`.
-    shared_keys: mut {string:string}
     --- What names this checkout among the rows it shares (`checkout_id`).
     origin: string
     --- Each selected module's effective inputs, by path, and the program

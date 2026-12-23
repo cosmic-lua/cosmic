@@ -1548,9 +1548,7 @@ cosmic sql --build "SELECT path, count(*) AS lines, sum(hit > 0) AS hit
 `hits_by_test` holds the lines each test reached. Each module's lines
 are beside the text they are numbered in. A run of adjacent lines is
 written as its first line, a `+`, and the count of lines after it: `5+3`
-is lines 5 to 8. The older table `coverage_by_test` writes each line as a
-number of its own. A binary from before `hits_by_test` reads only that
-table, so it never reads `5+3` as the two lines 5 and 3. A module a pure store imported
+is lines 5 to 8. A module a pure store imported
 is the exception. For it the row holds the numbers of the instructions it
 ran, each past 2^24 ([`internal.build.lua_tail`]'s `ordinal_base`). They are beside
 a prefix of the digest of its bytecode stripped. A row taken from another
