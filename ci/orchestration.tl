@@ -1430,11 +1430,16 @@ end
 --- The candidate's cores and boot, on a fresh checkout: the `build`
 --- phase without its native suite. It is all the `boot` phase runs, for
 --- a job that runs no native suite (ci.yml's `checked`,
---- `checked-narrowing` and `format`) and for `ci/run-local boot`.
-local function boot(p: PlatformContext): integer
+--- `checked-narrowing`, `check` and `product`) and for `ci/run-local boot`. With
+--- `checked_core` (`platform boot checked`) the same build makes the
+--- checked core and its tool too, for a job that needs them: apart, the
+--- second build would stage the tree again.
+local function boot(p: PlatformContext, checked_core: boolean): integer
   local c = p.operation
   local root = p.root
   assert(not assert(Fs.status(BuildPaths.directory(root) .. "/build.db")).exists, "build requires fresh working database")
+  -- What stands there after this boot is its own ([`checked_build`]).
+  assert(Fs.remove_tree(BuildPaths.directory(root) .. "/sanitized"))
   -- zig's caches are used where CI restored them: its global cache
   -- (COSMIC_ZIG_GLOBAL_CACHE, internal/build/zig.tl) and the project cache, the
   -- zig-cache under COSMIC_ZIG_CACHE_SEED (see `operation`). A
@@ -1492,7 +1497,10 @@ local function boot(p: PlatformContext): integer
   local unfinished = (seed or "") .. ".unfinished"
   -- Left where a signal or a failure ends the build, whose cache ci/run-local then starts again.
   if seed then assert(Fs.write(unfinished, "")) end
-  local s = checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0,
+  local words: mut {string} = { root .. "/bin/zig", "build", "cores", "boot" }
+  if checked_core then words[#words + 1] = "sanitized" end
+  words[#words + 1] = "-Dboot-cores=all"
+  local s = checked(c, "core build and boot", words, 0,
     nil, environment({ COSMIC_BOOT_WHOLE = "1" }))
   -- A tree the compiler refuses is refused once the cores are built (above), or before zig runs: the cache is whole.
   if seed and (s == 0 or s == TREE_REFUSED) then assert(Fs.remove(unfinished)) end
@@ -1835,9 +1843,17 @@ end
 --- `boot`, then the native suite (`local-suite`): ci/run-local's first
 --- phase.
 local function phase_build(p: PlatformContext): integer
-  local s = boot(p)
+  local s = boot(p, false)
   if s ~= 0 then return s end
   return phase_local_suite(p)
+end
+
+--- The checked core and its tool, where the boot has not built them.
+local function checked_build(p: PlatformContext): integer
+  if assert(Fs.status(BuildPaths.directory(p.root) .. "/sanitized/bin/cosmic")).exists then
+    return 0
+  end
+  return checked(p.operation, "checked build", { p.root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
 end
 
 --- What the `checked` phase reads, on a booted tree, where assemble
@@ -1848,7 +1864,7 @@ end
 local function phase_checked_build(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
-  local s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
+  local s = checked_build(p)
   if s ~= 0 then return s end
   s = checked(c, "format decoder build", { root .. "/bin/zig", "build", "portable-format-" .. p.target })
   if s ~= 0 then return s end
@@ -2025,7 +2041,7 @@ local function phase_assemble(p: PlatformContext): integer
   assert(LauncherSetup.build(root, contract .. "/launcher", target,
     work .. "/launcher-setup") == contract .. "/launcher",
     "launcher setup returned the wrong output")
-  s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
+  s = checked_build(p)
   if s ~= 0 then return s end
   s = checked_suite(c, target, work, contract .. "/format/format-test-" .. target)
   if s ~= 0 then return s end
@@ -2383,13 +2399,15 @@ local function phase_host(p: PlatformContext): integer
   return 0
 end
 
-local function platform_impl(phase: string, p: PlatformContext): integer
+local function platform_impl(phase: string, option: string, p: PlatformContext): integer
   assert(targets[p.target] == true, "unsupported target")
+  assert(option == "" or phase == "boot", "phase " .. phase .. " takes no option")
   mkdir(p.work)
   if phase == "build" then
     return phase_build(p)
   elseif phase == "boot" then
-    return boot(p)
+    assert(option == "" or option == "checked", "unknown boot: " .. option)
+    return boot(p, option == "checked")
   elseif phase == "local-suite" then
     return phase_local_suite(p)
   elseif phase == "named-suite" then
@@ -2409,7 +2427,7 @@ local function platform_impl(phase: string, p: PlatformContext): integer
   elseif phase == "checked-build" then
     return phase_checked_build(p)
   -- Assemble's checked core, verified and (COSMIC_CI_CHECKED_SUITE) its
-  -- suite run, alone, on a checked build already there: assemble's, or
+  -- suite run, alone, on a checked build already there: the boot's, assemble's, or
   -- `checked-build`'s.
   elseif phase == "checked" then
     return checked_suite(p.operation, p.target, p.work,
@@ -2473,7 +2491,7 @@ local function provenance_impl(products: string, expected: integer): integer
 end
 
 function Orchestration.platform(a: {string}): integer
-  local phase = assert(a[1], "usage: driver.tl platform PHASE")
+  local phase = assert(a[1], "usage: driver.tl platform PHASE (boot takes `checked`)")
   local ctx = ContextEnv.read()
   local target = ContextEnv.target()
   local c: Context = { state = ctx.state, worker = ctx.worker, root = ctx.root,
@@ -2485,7 +2503,7 @@ function Orchestration.platform(a: {string}): integer
     portable_diagnostics = ctx.work .. "/portable-diagnostics",
     fresh = ctx.work .. "/portable-source" }
   return Runner.phase(function(): integer
-    return platform_impl(phase, p)
+    return platform_impl(phase, a[2] or "", p)
   end)
 end
 

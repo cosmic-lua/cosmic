@@ -395,7 +395,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   GitHub's API for an answer through the driver where the driver's pin moves
   (`driver.tl github-reach`), and runs the test modules that require the
   checked core and load a module the pull request changed, on the core that
-  assemble built (`changed-core`): all of them where it changed what the core
+  its boot built (`changed-core`): all of them where it changed what the core
   is built from, or the paths changed are not known. A draft runs the same check, and marking it ready runs
   nothing. The native
   suite stands on main's verdicts ([`ci/orchestration.tl`]'s

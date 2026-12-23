@@ -78,8 +78,8 @@ local record paths
     tool: string
     --- The raw cores, a directory for each target ([`core`]).
     cores: string
-    --- Where `bin/zig build sanitized` boots the checked core: a build
-    --- directory of its own, as [`under`] names it.
+    --- Where `bin/zig build sanitized` puts the checked core and its tool,
+    --- each by its name in a build directory, as [`under`] names it.
     sanitized: string
     --- The rebuild lock ([`internal.build.rebuild_lock`]), the one lock every
     --- build in the directory takes.
