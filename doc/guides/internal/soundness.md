@@ -51,43 +51,6 @@ limits. Of the open programs:
 
 ## open
 
-### a fixed field is a view of a field that changes
-
-Todo `lang-fixed-field-view-of-a-mut-field`. The record of a literal
-with no type has a `mut` field where the program assigns one. It is
-below a declared record whose field is fixed, and a test of a fixed
-field holds across a call. So the call can write nil, or another member
-of a union, through the literal's own name.
-
-```teal file=fixed_view.tl
-local record Job
-  note: string?
-end
-
-local function note(): string?
-  return "by size"
-end
-
-local function read(job: Job, run: function()): string
-  if job.note ~= nil then
-    run()
-    return job.note
-  end
-  return ""
-end
-
-local mine = { note = note() }
-print(type(read(mine, function() mine.note = nil end)))
-```
-
-```sh
-cosmic fixed_view.tl
-```
-
-```output
-nil
-```
-
 ### a position capture of a computed pattern is an integer
 
 Todo `lang-computed-pattern-captures`. The checker types the captures of
@@ -465,6 +428,42 @@ cosmic sort_shrinks.tl
 
 ```output
 1 2 3 4
+```
+
+### a fixed field is a view of a field that changes
+
+The record of a literal with no type has a `mut` field where the program
+assigns one. A test of a fixed field holds across a call. So where the
+type of the field may be tested (a union, an optional or an enum), such
+a record is not below one that declares the field fixed: the call could
+write another member through the literal's own name.
+
+```teal file=fixed_view.tl
+local record Job
+  note: string?
+end
+
+local function note(): string?
+  return "by size"
+end
+
+local function read(job: Job, run: function()): string
+  if job.note ~= nil then
+    run()
+    return job.note
+  end
+  return ""
+end
+
+local mine = { note = note() }
+print(type(read(mine, function() mine.note = nil end)))
+```
+
+```sh
+cosmic fixed_view.tl # exits 4
+```
+
+```output
 ```
 
 [`doc/design.md`]: ../../design.md
