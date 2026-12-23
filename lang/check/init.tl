@@ -2295,7 +2295,7 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
     return back, merge_maybe(ctx, head, breaks)
   end
   if #pending > 0 and (fill ~= nil or span ~= nil) then
-    -- The loop holds its keys if no call in it runs code of the program. A quiet run of the loop with the keys held
+    -- The loop holds its keys if no call in it that may reach the array ([`Writes.may_reach`]) runs code of the program. A quiet run of the loop with the keys held
     -- types the arguments of each call: where each is inert, nothing ran to shorten the array before it, so the reads
     -- before it were elements, and by induction over the passes every read is. The run that reports starts from the
     -- same state and walks the same way, so its calls are the same.
@@ -2632,11 +2632,16 @@ local function if_statement(ctx: Ctx, s: Ast.If)
     local yes, no = edges(ctx, ctx.flow, arm.cond)
     ctx.flow = yes
     local waiting: mut {Ast.Node} = {}
-    local ranges = Writes.ranges_of(arm.cond, arm.body, waiting)
+    local ranges: mut {Fill} = {}
     local pending: mut {Ast.Node} = {}
-    for _, range in ipairs(ranges) do
-      for _, node in ipairs(Writes.may_reach(ctx, waiting, range.object, range.var, base_of(arm.cond).first, arm.body.last)) do
-        pending[#pending + 1] = node
+    for _, range in ipairs(Writes.ranges_of(arm.cond, arm.body, waiting)) do
+      -- Each array has code of its own that may reach it: what ends the range of one leaves the others.
+      local reaching = Writes.may_reach(ctx, waiting, range.object, range.var, base_of(arm.cond).first, arm.body.last)
+      if may_be_inert(reaching) then
+        ranges[#ranges + 1] = range
+        for _, node in ipairs(reaching) do
+          pending[#pending + 1] = node
+        end
       end
     end
     local lost: {Lost} = {}
@@ -2656,19 +2661,15 @@ local function if_statement(ctx: Ctx, s: Ast.If)
         ctx.lost_ranges[#ctx.lost_ranges] = nil
       end
     end
-    if #ranges > 0 and #pending > 0 then
+    if #pending > 0 and ctx.proving == 0 then
       -- As in a counted loop ([`for_numeric`]): a quiet walk with the ranges types the calls, which the condition's
       -- walk has typed already, and the ranges stand if none runs code of the program.
-      local inert = may_be_inert(pending)
-      if inert and ctx.proving == 0 then
-        ctx.proving = ctx.proving + 1
-        Unfilled.quietly(ctx, walk)
-        ctx.proving = ctx.proving - 1
-        ctx.flow = yes
-        walked = true
-        inert = all_inert(ctx, pending)
-      end
-      if not inert then
+      ctx.proving = ctx.proving + 1
+      Unfilled.quietly(ctx, walk)
+      ctx.proving = ctx.proving - 1
+      ctx.flow = yes
+      walked = true
+      if not all_inert(ctx, pending) then
         ranges = {}
       end
     end

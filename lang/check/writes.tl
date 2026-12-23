@@ -210,8 +210,9 @@ end
 --- the walk of the body finds (`ctx.inert`, set where the call is checked, and `ctx.runs`, where the comparison is). So
 --- does the call of `ipairs` or `pairs` that a generic `for` loops over ([`Writes.walks_table`]): where it is inert, the
 --- C iterator it returns runs no code of the program either. A loop over another iterator and a `<close>` local run code of
---- the program and wait there too, since the array may be one that no such code can name ([`Writes.may_reach`]). The caller walks the body quietly with the proof and keeps the proof only if each call there
---- was inert (lang/check/init.tl's `for_numeric` and `if_statement`).
+--- the program and wait there too, since the array may be one that no such code can name ([`Writes.may_reach`]). The caller
+--- walks the body quietly with the proof and keeps the proof only if each call there that may reach the array was inert
+--- (lang/check/init.tl's `for_numeric` and `if_statement`).
 function Writes.scalar_math(call: Ast.Call, var: integer): boolean
   local callee = call.callee
   if not ((callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.binding == nil and callee.object.text == "math") then
@@ -785,13 +786,14 @@ end
 
 --- The nodes of `pending` ([`Writes.length_breaker`]) that may change the length of the array `object` or assign `var`, its
 --- index, by the code they run, while the tokens `first` to `last` run: all of them, but where [`Writes.unreachable`] says
---- that no such code can name the array and no function assigns `var`. Then it is only the calls given the array itself,
+--- that no such code can name the array, and `var` is assigned neither by another function nor, where this function reads it
+--- from the code around, after this function is made (a coroutine may wait in the body meanwhile). Then it is only the calls given the array itself,
 --- which [`Writes.stays_private`] leaves to the functions of the library that keep no hold of it (`table.remove(xs)`).
 function Writes.may_reach(ctx: Ctx, pending: {Ast.Node}, object: Ast.Exp, var: integer, first: integer, last: integer): {Ast.Node}
   local array = peel(object)
   local id = if array.kind == "Name" then array.binding else nil end
   local index = ctx.scoped.vars[var]
-  if #pending == 0 or id == nil or index == nil or index.closure_assigned or
+  if #pending == 0 or id == nil or index == nil or index.closure_assigned or ctx.unfixed_now[var] == true or
       not Writes.unreachable(ctx, id, first, last) then
     return pending
   end

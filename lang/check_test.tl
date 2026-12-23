@@ -2638,6 +2638,16 @@ local function test_a_read_of_an_array_no_other_code_can_name_is_not_optional_pa
   -- a function reads the array, or assigns the index of a range test
   stays("local function drop()\n  table.remove(xs)\nend\nfor i = 1, #xs do\n  drop()\n  total = xs[i]\nend\n")
   stays("local i = 2\nlocal function move()\n  i = 9\nend\nif i >= 1 and i <= #xs then\n  move()\n  total = xs[i]\nend\n")
+  -- the function reads the index from the code around, which assigns it while a coroutine waits in the block
+  stays("local i = 1\nlocal function f()\n  local zs: mut {integer} = { 1, 2 }\n  if i >= 1 and i <= #zs then\n" ..
+      "    coroutine.yield()\n    total = zs[i]\n  end\nend\nf()\ni = 9\n")
+  local written = own("local i = 1\nlocal function f()\n  local zs: mut {integer} = { 1, 2 }\n  if i >= 1 and i <= #zs then\n" ..
+      "    coroutine.yield()\n    zs[i] = 5\n  end\nend\nf()\ni = 9\n")
+  assert(written == "array_hole", written)
+  is_element("local function f()\n  local zs: mut {integer} = { 1, 2 }\n  local i = 1\n  if i >= 1 and i <= #zs then\n" ..
+      "    other()\n    total = zs[i]\n  end\n  i = 9\nend\nf()\n")
+  -- what shortens one array of two leaves the range of the other
+  is_element("local i = 1\nif i >= 1 and i <= #xs and i <= #ys then\n  other()\n  table.remove(ys)\n  total = xs[i]\nend\n")
   -- one array of two in a condition may be named by other code
   stays("local i = 1\nkept[1] = { items = ys }\nif i >= 1 and i <= #xs and i <= #ys then\n  other()\n  total = ys[i]\nend\n")
   -- the body itself still ends the proof

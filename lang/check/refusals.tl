@@ -180,7 +180,8 @@ local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
       "in the body, before the read or after it, calls a function that may run code of the program: one it declares, " ..
       "one of the library that may (`table.remove`, `pcall`), or one given a function or a class value " ..
       "(`print`, `tostring`, `string.*`, `math.*`, `table.insert`, `ipairs`, `pairs` and a string's methods, given " ..
-      "strings, numbers or tables of them, do not count), compares values of a class with `<`, `<=`, `>` or `>=`, " ..
+      "strings, numbers or tables of them, do not count, nor does a call not given " .. quoted(xs) .. " where it is a local " ..
+      "made with a table literal that nothing else has been given), compares values of a class with `<`, `<=`, `>` or `>=`, " ..
       "loops with `for ... in` over other than `ipairs` or `pairs`, or assigns " .. quoted(xs) .. " or " .. quoted(key) ..
       "; else "
   end
