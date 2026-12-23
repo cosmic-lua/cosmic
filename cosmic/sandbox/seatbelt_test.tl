@@ -127,6 +127,59 @@ local function test_a_cap_pins_the_directories_on_its_way()
   assert(read.text:find("CAP_DIR_", 1, true) == nil, read.text)
 end
 
+--- Many files of the same letters are named by few anchored patterns, each
+--- value a parameter, in which "." stands for itself; a directory, a path a
+--- pattern does not take as it is, a socket and the files of a few keep a
+--- rule each.
+local function test_many_files_of_the_same_letters_share_patterns()
+  local grants: mut {Sandbox.Grant} = {}
+  local paths: mut {string:Seatbelt.Path} = {}
+  local function add(path: string, letters: string, directory: boolean)
+    grants[#grants + 1] = { path = path, letters = letters }
+    paths[path] = { path = path, directory = directory }
+  end
+  for i = 1, 400 do
+    add(string.format("/data/a b/file-%03d.txt", i), "r", false)
+  end
+  add("/data/dir", "r", true)
+  add("/data/(odd)", "r", false)
+  add("/data/caf\u{e9}", "r", false)
+  add("/data/written", "rw", false)
+  add("/data/socket", "ru", false)
+  local out = compile({ grants = grants }, paths)
+  local seen: mut {string:boolean} = {}
+  local patterns, bytes = 0, 0
+  for name, value in pairs(out.parameters) do
+    if name:find("^FILES_") ~= nil then
+      patterns = patterns + 1
+      bytes = math.max(bytes, #value)
+      assert(out.text:find('(allow file-read* file-map-executable (regex (param "' .. name .. '")))', 1, true), out.text)
+      local inner = assert(value:match("^%^%((.*)%)%$$"), value)
+      for one in inner:gmatch("[^|]+") do
+        assert(one:find("[^\\]%.") == nil, one)
+        seen[one:gsub("\\%.", ".")] = true
+      end
+    end
+  end
+  assert(patterns > 1 and patterns < 10 and bytes < 5000, tostring(patterns) .. " patterns, the longest " .. tostring(bytes))
+  local count = 0
+  for path in pairs(seen) do
+    assert(paths[path] ~= nil, path)
+    count = count + 1
+  end
+  assert(count == 400, tostring(count))
+  local rest: mut {string} = {}
+  for i = 1, 5 do
+    rest[i] = out.parameters["PATH_" .. tostring(i)]!
+  end
+  table.sort(rest)
+  assert(table.concat(rest, " ") == "/data/(odd) /data/caf\u{e9} /data/dir /data/socket /data/written")
+  assert(out.parameters["PATH_6"] == nil and not out.text:find("/data", 1, true), out.text)
+  -- A few files are a rule each.
+  local few = compile({ grants = { grants[1]!, grants[2]! } }, paths)
+  assert(few.parameters["PATH_2"] ~= nil and few.parameters["FILES_1"] == nil, few.text)
+end
+
 --- ROOT, `tmp`, the terminal and each grant are a parameter; a start takes at most
 --- SEATBELT_PARAMETER_MAX.
 local function test_more_parameters_than_a_start_takes_are_refused()

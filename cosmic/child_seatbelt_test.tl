@@ -264,23 +264,45 @@ local function test_more_paths_than_a_start_takes_are_refused(tmp: string)
   assert(why:find("^child: start: sandbox: seatbelt: grants: ") and why:find("past the most", 1, true), why)
 end
 
---- A start takes more grants than argv once held (512): each is a
---- parameter the profile pipe carries, so none is bounded by argv. The
---- profile still holds: an ungranted file is refused in the same start.
-local function test_a_start_takes_more_grants_than_argv_held_and_reads_the_last(tmp: string)
+--- A start takes thousands of grants, more than argv once held (512), in
+--- a few seconds. The files share patterns (cosmic/sandbox/seatbelt.tl's
+--- `patterns`), which match a name whole and take its "." for itself, and
+--- a cap still holds a file that one names. A name no pattern takes, and
+--- an ungranted file, are each held as in a small policy.
+local function test_a_start_takes_thousands_of_grants_and_holds_each(tmp: string)
   SeatbeltFixture.macos_only()
+  local real = assert(sys.realpath(tmp))
+  local function file(name: string, text: string): string
+    assert(Fs.write(real .. "/" .. name, text))
+    return real .. "/" .. name
+  end
   local grants: mut {Sandbox.Grant} = { { profile = "system" } }
-  local last = ""
-  for i = 1, 1000 do
-    last = tmp .. "/many-" .. tostring(i)
-    assert(Fs.write(last, "bytes-" .. tostring(i)))
+  local first, last = "", ""
+  for i = 1, 4000 do
+    last = file("many-" .. tostring(i) .. ".txt", "bytes-" .. tostring(i))
+    if i == 1 then first = last end
     grants[#grants + 1] = { path = last, letters = "r" }
   end
-  local _, other = files(tmp)
-  local result = run({ CAT, last }, { grants = grants })
-  expect(result.ok and result.stdout == "bytes-1000", result)
-  local refused = run({ CAT, other }, { grants = grants })
-  expect(not refused.ok and (refused.stderr or ""):find("Operation not permitted", 1, true) ~= nil, refused)
+  local odd = file("od(d) |caf\u{e9}", "odd")
+  grants[#grants + 1] = { path = odd, letters = "r" }
+  local started = Clock.monotonic_ns()
+  local result = run({ CAT, first, last, odd }, { grants = grants })
+  local took = Clock.monotonic_ns() - started
+  expect(result.ok and result.stdout == "bytes-1bytes-4000odd", result)
+  assert(took < Clock.seconds(5), "a start under 4000 grants took " .. tostring(took // 1000000) .. " ms")
+  -- Each is a name a pattern would match if it were not anchored, or took "." for any byte.
+  for _, name in ipairs({ "many-1xtxt", "many-1.txt2", "many-4001.txt", "od" }) do
+    local refused = run({ CAT, file(name, "secret") }, { grants = grants })
+    expect(not refused.ok and refused.stdout == "" and
+        (refused.stderr or ""):find("Operation not permitted", 1, true) ~= nil, refused)
+  end
+  local writable: mut {Sandbox.Grant} = { { profile = "system" }, { at_most = first, letters = "r" } }
+  for i = 1, 40 do
+    writable[#writable + 1] = { path = real .. "/many-" .. tostring(i) .. ".txt", letters = "rw" }
+  end
+  local wrote = run({ SH, "-c", 'echo new > "$2"; echo new > "$1"', "sh", first, real .. "/many-2.txt" },
+    { grants = writable })
+  assert(not wrote.ok and Fs.read(first) == "bytes-1" and Fs.read(real .. "/many-2.txt") == "new\n", describe(wrote))
 end
 
 local function test_a_grant_that_is_not_there_fails_the_start_naming_it(tmp: string)
