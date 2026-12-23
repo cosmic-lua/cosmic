@@ -753,6 +753,57 @@ local function test_a_shared_function_only_its_file_uses_is_found(tmp: string)
     finding.file .. " " .. finding.within)
 end
 
+--- A function that only another target's code calls from another file is shared, and one that only another target's code
+--- defines is its file's own, found under that target.
+local function test_sharing_is_judged_over_every_target(tmp: string)
+  local found = only(checked(tmp, {
+    ["shared.h"] = "int called (int x);\n#ifdef __APPLE__\nint alone (int x);\n#endif\n",
+    ["a.c"] = [[
+#include "shared.h"
+int called (int x) { return x + 2; }
+#ifdef __APPLE__
+int alone (int x) { return x * 3; }
+#endif
+]],
+    ["b.c"] = [[
+#include "shared.h"
+int total (void);
+int total (void) {
+#ifdef __APPLE__
+  return called(1);
+#else
+  return 5;
+#endif
+}
+]],
+  }, { "a.c", "b.c" }), "single-file")
+  one(found, "single-file", 3)
+  local finding = Array.at(found, 1)
+  assert(finding.within == "alone", finding.within)
+  assert(table.concat(assert(finding.variants), " ") == "aarch64-macos", table.concat(assert(finding.variants), " "))
+end
+
+--- Two files that each define a function for a target of its own, and call it there, do not share it: it is each one's
+--- own, and a call to the one is no use of the other.
+local function test_a_function_two_targets_define_is_each_files_own(tmp: string)
+  local function defining(condition: string): string
+    return "#include \"shared.h\"\n#if " .. condition .. "\nint apart (int x) { return x + 2; }\n" ..
+      "int uses (void) { return apart(1); }\n#endif\n"
+  end
+  local sources: mut {string: string} = {
+    ["shared.h"] = "int apart (int x);\n",
+    ["linux.c"] = defining("defined(__linux__)"),
+    ["mac.c"] = defining("defined(__APPLE__)"),
+  }
+  local found = only(checked(tmp, sources, { "linux.c", "mac.c" }), "single-file")
+  -- One line of the header, told once.
+  one(found, "single-file", 1)
+  assert(Array.at(found, 1).message:find("used only by linux.c", 1, true) ~= nil, Array.at(found, 1).message)
+  -- A third file that needs the one target's keeps the declaration in the header.
+  sources["third.c"] = "#include \"shared.h\"\n#ifdef __APPLE__\nint third (void) { return apart(2); }\n#endif\n"
+  none(only(checked(tmp, sources, { "linux.c", "mac.c", "third.c" }), "single-file"))
+end
+
 --- With one file of two checked, what the other refers to is not
 --- known, and nothing is said.
 local function test_a_partial_check_says_nothing_of_sharing(tmp: string)
@@ -781,6 +832,11 @@ local function test_an_unreadable_file_says_nothing_of_sharing(tmp: string)
   end
   local outcomes = c.check(root, { "a.c", "b.c" }, tmp)
   assert(Array.at(outcomes, 2).findings == nil, "b.c was read")
+  none(only(assert(Array.at(outcomes, 1).findings), "single-file"))
+  -- Nor where only another target's code cannot be read.
+  assert(Fs.write(tmp .. "/b.c", "#ifdef __APPLE__\nint total (void) { return undeclared; }\n#endif\n"))
+  outcomes = c.check(root, { "a.c", "b.c" }, tmp)
+  assert(assert(Array.at(outcomes, 2).trouble):find("aarch64-macos", 1, true) ~= nil, Array.at(outcomes, 2).trouble)
   none(only(assert(Array.at(outcomes, 1).findings), "single-file"))
 end
 
