@@ -340,6 +340,11 @@ local function chunks(text: string, at: integer, major: integer): string, intege
   end
 end
 
+--- Whether the head `b` starts an array, a map or a tag, which hold other items.
+local function holds_items(b: integer): boolean
+  return b >= 0x80 and b < 0xe0
+end
+
 --- The item of `text` from `at`, inside `depth - 1` others, and where the
 --- bytes after it start. Inside a map key, `spelled_keys` takes the bytes
 --- of each key of a map there: the outer key is spelled with them, so that
@@ -350,7 +355,7 @@ local function read(text: string, at: integer, depth: integer, max_depth: intege
   if b == nil then stop("the bytes end inside an item") end
   local major, ai = b >> 5, b & 0x1f
   at = at + 1
-  if major >= 4 and major <= 6 and depth > max_depth then
+  if holds_items(b) and depth > max_depth then
     stop(("items nest past max_depth (%d)"):format(max_depth))
   end
   if major == 2 or major == 3 then
@@ -401,8 +406,7 @@ local function read(text: string, at: integer, depth: integer, max_depth: intege
         break
       end
       local key, value: Item, Item
-      -- Only an array, a map or a tag has other items in it.
-      local inside: mut {Item: string}? = if (text:byte(next_at) or 0) >> 5 >= 4 then {} else nil end
+      local inside: mut {Item: string}? = if holds_items(text:byte(next_at) or 0) then {} else nil end
       key, next_at = read(text, next_at, depth + 1, max_depth, inside)
       local met: boolean?
       if key.kind == "text" then
