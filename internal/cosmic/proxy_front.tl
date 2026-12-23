@@ -7,14 +7,15 @@
 --- may be, how it is reached and how the bytes are carried are theirs.
 ---
 --- What it reads is untrusted, by [`internal.cosmic.relay_wire`]'s
---- readers, each within a wait and a count of bytes. With a password, a
---- program gives it before anything else is said of its request: a
+--- readers, each within a wait and a count of bytes. With a password, no
+--- target is handed to the caller before the program has given it: a
 --- CONNECT or a plain request as the password of a Basic
 --- `Proxy-Authorization`, SOCKS5 by RFC 1929's username and password, the
 --- only method then taken; the user name is any. It is compared in
 --- constant time, and no reason a refusal gives holds any of it.
 ---
----     local asked = Front.read(conn, Front.protocol(first), first, deadline, terms)
+---     -- the caller closes conn, whatever this decides:
+---     local asked = Front.read(conn, protocol, first, deadline, terms)
 ---     local refused = asked.refused
 ---     if refused ~= nil then
 ---       log(refused.reason)
@@ -49,8 +50,9 @@ local record Front
     realm: string
     --- Whose cap `cap` is, for a refusal ("the relay").
     server: string
-    --- The wait that the deadline [`Front.read`] is given ends, for a
-    --- refusal to name: for the request, and its password where it gives one.
+    --- How long the program is given to send its request, or with a
+    --- password a SOCKS5 greeting and the password. A late refusal names
+    --- it; the `deadline` of [`Front.read`] is what enforces it.
     first_ns: integer
     --- The wait for a SOCKS5 request once its password has passed, and for
     --- each reply to be taken.
@@ -63,8 +65,8 @@ local record Front
   enum Cause
     --- The client ended its side, or went away, before the request was whole.
     "closed"
-    --- A request that gives no password where one is needed: what a client
-    --- first sends that waits to be asked.
+    --- An HTTP request with no password that can be read where one is
+    --- needed: what a client sends first that waits to be asked.
     "unauthenticated"
     --- Any other.
     "request"
@@ -91,8 +93,9 @@ local record Front
     host: string
     kind: Wire.Kind
     port: integer
-    --- The bytes sent after the request. Of an HTTP request that is
-    --- refused for what it holds, every byte read.
+    --- The bytes sent after the request. Of an HTTP request that
+    --- [`Wire.connect_reader`] refuses, every byte read; of any other
+    --- refused, "".
     rest: string
     --- For a plain HTTP request, the head to send its target in place of
     --- the program's: it gets no reply that it was accepted.
@@ -331,7 +334,7 @@ local function read_socks(from: Incoming, terms: Front.Terms, authenticated: fun
   -- nothing but a program that has sent it.
   if digest ~= nil and greeted.method ~= 2 then
     local _ = Front.send(conn, Wire.socks_method_reply(255), terms.head_ns)
-    return no("not authenticated: only username/password authentication is taken", "failure", false)
+    return no("not authenticated: " .. terms.server .. " takes only username/password authentication", "failure", false)
   end
   if not Front.send(conn, Wire.socks_method_reply(assert(greeted.method)), terms.head_ns) then
     return closed()
@@ -392,7 +395,7 @@ function Front.read(conn: Net.Conn, protocol: Front.Protocol, first: string, dea
 end
 
 --- Tells the program why it is refused, where it is owed a reply, and ends
---- the connection ([`Front.close_refused`]).
+--- what is sent to it ([`Front.close_refused`]). The caller closes `conn`.
 function Front.refuse(conn: Net.Conn, protocol: Front.Protocol, why: Front.Refusal, terms: Front.Terms)
   if why.owed then
     local phrase = if why.http == 407 then "Proxy Authentication Required" else why.reason end

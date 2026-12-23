@@ -305,6 +305,47 @@ local function test_an_unreachable_target_is_told_apart()
   end)
 end
 
+local function test_the_wait_starts_again_once_a_socks5_password_has_passed()
+  with_proxy({ password = "sesame", head = Clock.seconds(2) }, function(port: integer)
+    local conn <close> = client(port)
+    assert(Clock.sleep(Clock.ms(1200)))
+    assert(conn:write("\5\1\2" .. "\1\1u\6sesame"))
+    assert(read_until(conn, "\5\2\1\0") == "\5\2\1\0")
+    -- Past the first wait, and within the second.
+    assert(Clock.sleep(Clock.ms(1200)))
+    assert(conn:write("\5\1\0\3\4wiki\0\22yo"))
+    assert(read_until(conn, "re yo"):find("re yo", 1, true) ~= nil)
+  end)
+end
+
+local function test_requests_split_at_every_byte()
+  with_proxy({ password = "sesame" }, function(port: integer)
+    for _, request in ipairs({ "\5\1\2" .. "\1\1u\6sesame" .. "\5\1\0\3\4wiki\0\22" .. "yo",
+        "CONNECT wiki:443 HTTP/1.1\r\nProxy-Authorization: Basic " .. Codec.base64("u:sesame") .. "\r\n\r\nyo" }) do
+      local conn <close> = client(port)
+      for i = 1, #request do
+        assert(conn:write(request:sub(i, i)))
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      assert(read_until(conn, "re "):find("re ", 1, true) ~= nil)
+    end
+  end)
+end
+
+local function test_a_hosts_name_does_not_choose_the_reply()
+  local unknown = Failure.new("no node or service of the tailnet is named unreachable.example.ts.net")
+  Net.with_loopback(function(near: Net.Conn)
+    Proxy.serve(near, { dial = function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+      return nil, unknown
+    end })
+  end, function(port: integer)
+    local asked <close> = client(port)
+    assert(asked:write("\5\1\0" .. "\5\1\0\3\26unreachable.example.ts.net\0\22"))
+    local got, _ = read_to_end(asked)
+    assert(got:sub(1, 4) == "\5\0\5\4", Codec.hex(got))
+  end)
+end
+
 local function test_a_half_close_passes_through()
   with_proxy({}, function(port: integer)
     local conn <close> = client(port)

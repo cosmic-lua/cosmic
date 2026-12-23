@@ -552,7 +552,7 @@ local function fuzz_a_refusal_reply_is_one_status_line_of_visible_text(): Fuzz.T
       local rest = reply:sub(#phrase + #tostring(status) + 13)
       -- The headers a status adds (`connect_refusal`): the method a 405 allows, and the credentials a 407 asks for.
       local added = if status == 405 then "Allow: CONNECT\r\n"
-        elseif status == 407 then "Proxy-Authenticate: Basic realm=\"cosmic sandbox\"\r\n" else "" end
+        elseif status == 407 then "Proxy-Authenticate: Basic realm=\"proxy\"\r\n" else "" end
       if rest ~= added .. "Connection: close\r\nContent-Length: 0\r\n\r\n" then
         return false, ("%q gave more than a status line: %q"):format(reason, reply)
       end

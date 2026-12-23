@@ -706,7 +706,7 @@ end
 --- shows (`403 not granted: --connect api.github.com:443`). The phrase is
 --- cut to visible ASCII, `?` for any other byte, and to 200 bytes. A 405
 --- names the method allowed, and a 407 asks for Basic credentials of
---- `realm` ("cosmic sandbox" where nil), which holds no quote. Raises on a
+--- `realm` ("proxy" where nil), which holds no quote. Raises on a
 --- status outside 400 through 599.
 function relay_wire.connect_refusal(status: integer, why: string, realm?: string): string
   if status < 400 or status > 599 then
@@ -720,7 +720,7 @@ function relay_wire.connect_refusal(status: integer, why: string, realm?: string
   if status == 405 then
     extra = "Allow: CONNECT\r\n"
   elseif status == 407 then
-    extra = ("Proxy-Authenticate: Basic realm=\"%s\"\r\n"):format(realm or "cosmic sandbox")
+    extra = ("Proxy-Authenticate: Basic realm=\"%s\"\r\n"):format(realm or "proxy")
   end
   return ("HTTP/1.1 %d %s\r\n%sConnection: close\r\nContent-Length: 0\r\n\r\n"):format(status, phrase, extra)
 end

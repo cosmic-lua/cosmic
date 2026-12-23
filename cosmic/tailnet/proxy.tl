@@ -501,13 +501,14 @@ function Proxy.is_outside(why: Failure): boolean
   return why.message:find(OUTSIDE, 1, true) ~= nil
 end
 
---- The refusal that tells of a dial that failed with `why`.
-local function failed(why: Failure): Front.Refusal
+--- The refusal that tells of a dial to `host` that failed with `why`.
+local function failed(host: string, why: Failure): Front.Refusal
   local words = tostring(why)
-  -- First: Proxy.tailnet's words name the host the client asked for,
-  -- which may hold any of the words [`Front.unreached`] looks for.
   if Proxy.is_outside(why) then return Front.refusal(words, 403, "not_allowed") end
-  return Front.unreached(words, if why.message == Poll.TIMEOUT then why.message else words end)
+  -- The client chose the host's name, which may hold words that would
+  -- choose the reply.
+  local cause = words:gsub(host:gsub("%W", "%%%0"), "")
+  return Front.unreached(words, if why.message == Poll.TIMEOUT then why.message else cause end)
 end
 
 --- A reply of the proxy's own page, `body` of type `kind`.
@@ -729,7 +730,9 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
       return
     end
     -- A client sends its credential once asked: no news until it is wrong.
-    if refused.cause ~= "unauthenticated" then run.log("refused a request: " .. refused.reason) end
+    if refused.cause ~= "unauthenticated" then
+      run.log(("refused %s request: %s"):format(if protocol == "socks5" then "a SOCKS5" else "an HTTP" end, refused.reason))
+    end
     Front.refuse(conn, protocol, refused, run.terms)
     return
   end
@@ -745,7 +748,7 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
   local far, why = run.dial(host, port, run.connect)
   if far == nil then
     run.log(("%s: %s"):format(target(host, port), tostring(why)))
-    Front.refuse(conn, protocol, failed(why), run.terms)
+    Front.refuse(conn, protocol, failed(host, why), run.terms)
     return
   end
   if forward ~= nil then
