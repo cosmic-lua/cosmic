@@ -81,6 +81,7 @@ local function test_a_moved_root_directory_is_removed(tmp: string)
   assert(Fs.mkdirs(top))
   local program = assert(Proc.executable())
   local mover = Test.cosmic({ "-e", [[
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local top = arg[1]!
@@ -89,6 +90,8 @@ assert(Fs.put(Fs.stdout, "ready\n"))
 while not assert(Fs.status(top .. "/../stop")).exists do
   for _, name in ipairs(assert(Fs.list(top))) do
     if name:find("^cosmic%-root%-") ~= nil then
+      -- The start opens it right after it makes it, and does not find one moved before that.
+      assert(Clock.sleep(200000))
       local ok, _ = sys.rename(top .. "/" .. name, top .. "/moved-" .. tostring(moved + 1))
       if ok then
         moved = moved + 1

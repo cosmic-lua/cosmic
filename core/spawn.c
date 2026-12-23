@@ -1951,6 +1951,9 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
     if (prepare_error) r->root_dir[0] = '\0';
     else r->root_fd = open(r->root_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (!prepare_error && r->root_fd < 0) {
+      /* TODO: remove one a program moved before this open, which no
+       * descriptor names yet, and start on another; waits on a system
+       * that makes a directory and opens it in one step. */
       prepare_error = errno;
       rmdir(r->root_dir);
       r->root_dir[0] = '\0';
@@ -2288,6 +2291,7 @@ COSMIC_SYSCALL(spawn, 1) {
   root.resolved_ids = tail_ids;
   root.given_names = tail_given;
   root.root_dir[0] = '\0';
+  root.root_fd = -1;
   root.resolved = NULL;
   root.link_places = root.link_targets = NULL;
   root.link_text = NULL;
