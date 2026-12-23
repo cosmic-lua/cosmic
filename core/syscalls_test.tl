@@ -475,6 +475,24 @@ local function test_link_names_a_file_twice(tmp: string)
   assert(assert(sys.lstat(tmp .. "/ln2")).kind == "link")
 end
 
+--- futimens sets the file a descriptor is open on, whatever its name has
+--- become, and leaves the time it is not given.
+local function test_futimens_sets_the_file_the_descriptor_holds(tmp: string)
+  local path = tmp .. "/f"
+  local fd = assert(sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x180))
+  assert(sys.rename(path, tmp .. "/moved"))
+  assert(sys.futimens(fd, 1000, 7, nil, nil))
+  assert(sys.futimens(fd, nil, nil, 2000))
+  local st = assert(sys.stat(tmp .. "/moved"))
+  assert(st.atime == 1000 and st.atime_ns == 7, tostring(st.atime) .. "." .. tostring(st.atime_ns))
+  assert(st.mtime == 2000 and st.mtime_ns == 0, tostring(st.mtime) .. "." .. tostring(st.mtime_ns))
+  raises(sys.futimens, fd, nil, nil, nil, nil)
+  raises(sys.futimens, fd, nil, nil, 2000, 1000000000)
+  assert(sys.close(fd))
+  local set, _, errno = sys.futimens(fd, nil, nil, 2000)
+  assert(not set and errno == sys.EBADF, tostring(errno))
+end
+
 --- lchown acts on a link itself, to what its owner is, or leaves either at
 --- -1; an id past a 32-bit one's range raises.
 local function test_lchown_changes_the_link_not_its_target(tmp: string)

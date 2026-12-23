@@ -438,11 +438,17 @@ local record Fs
   --- [`Fs.output`] writes the path in place there is no neighbor: both
   --- only close it, and what was written stays. `abort` always returns
   --- true. Every failure names the path, never the neighbor, and is
-  --- sticky: every later `write`, `sync` and `close` returns it.
+  --- sticky but [`set_mtime`]'s: every later `write`, `sync` and `close`
+  --- returns it.
   interface Staged is Writer
     --- Flushes what was written to storage, so that the rename `close`
     --- makes cannot reach it before the data does.
     sync: function(Staged): (true) | (nil, Failure)
+    --- Sets the file's modification time, as [`Fs.set_mtime`] takes it,
+    --- before `close` puts the file at its path. Call it after the last
+    --- `write`, since a write sets the time to now. Its own failure is
+    --- not sticky: the bytes are whole, and `close` still keeps them.
+    set_mtime: function(Staged, seconds: integer, ns?: integer): (true) | (nil, Failure)
   end
 
   --- A directory held by a descriptor, as [`Fs.dir`] opens it.
@@ -649,6 +655,14 @@ local function discard(self: StagedFile)
   if temporary ~= nil then local _, _ = sys.unlink(temporary) end
 end
 
+--- Raises, at the caller of the function that calls this, for nanoseconds
+--- that are no part of a second.
+local function check_nanoseconds(ns: integer?)
+  if ns ~= nil and (ns < 0 or ns >= 1000000000) then
+    error("fs: nanoseconds are outside [0, 1e9)", 3)
+  end
+end
+
 --- What [`Fs.create`] and [`Fs.output`] return: its methods live on the
 --- record's own table, so creating a file costs a table, not four closures.
 local class StagedFile is Fs.Staged
@@ -682,6 +696,16 @@ local class StagedFile is Fs.Staged
       return true
     end
     return nil, failing(self, why, errno)
+  end
+
+  function set_mtime(self, seconds: integer, ns?: integer): (true) | (nil, Failure)
+    check_nanoseconds(ns)
+    if self.closed then return nil, Failure.new("the file is closed", self.path) end
+    local failed = self.failure
+    if failed ~= nil then return nil, failed end
+    local set, _, errno = sys.futimens(self.fd, nil, nil, seconds, ns)
+    if not set then return nil, Failure.system(errno, self.path) end
+    return true
   end
 
   function abort(self): (true) | (nil, Failure)
@@ -1583,9 +1607,7 @@ end
 --- is, as `touch -h -m -d` does. Changes the link itself, not its
 --- target. `ns` outside [0, 1e9) raises.
 function Fs.set_mtime(path: string, seconds: integer, ns?: integer): (true) | (nil, Failure)
-  if ns ~= nil and (ns < 0 or ns >= 1000000000) then
-    error("fs: nanoseconds are outside [0, 1e9)", 2)
-  end
+  check_nanoseconds(ns)
   local set, _, number = sys.utimensat(path, nil, nil, seconds, ns)
   if not set then
     return nil, Failure.system(number, path)

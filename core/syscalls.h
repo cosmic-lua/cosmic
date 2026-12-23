@@ -1071,6 +1071,22 @@ COSMIC_SYSCALL(readlink, 1);
 COSMIC_SYSCALL(utimensat, 5);
 
 /*
+ * --- Sets the access time, modification time, or both of the file a
+ * --- descriptor is open on, whatever its name has become, each given as
+ * --- [`cosmic.sys.utimensat`] takes it. A later write through the
+ * --- descriptor moves the modification time on.
+ * ---@param fd integer the descriptor of the file
+ * ---@param atime_s? integer the access time's seconds, or nil to keep it
+ * ---@param atime_ns? integer the nanoseconds after atime_s, default 0
+ * ---@param mtime_s? integer the modification time's seconds, or nil to keep it
+ * ---@param mtime_ns? integer the nanoseconds after mtime_s, default 0
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(futimens, 5);
+
+/*
  * --- Flushes a descriptor's data and metadata to storage.
  * ---@param fd integer the descriptor to flush
  * ---@return boolean ok false on failure
