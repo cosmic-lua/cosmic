@@ -12,7 +12,7 @@
 --- Other assets (the host programs `cosmic-<system>`, or what a later
 --- publish adds) need not be there, so a release from before them counts.
 --- `publish` makes a release only from a ci run on main that tested all
---- four legs and passed, so a candidate is a green one; a run still going
+--- four legs and passed, so one it made is a green one; a run still going
 --- has no release yet, and the newest published one is taken. The newest
 --- candidate is the one of the latest day, and of a day's the one
 --- published last. Where it is a prerelease, it is edited to no longer be
@@ -20,11 +20,13 @@
 --- check it is. Where it is no prerelease, an earlier promotion made it
 --- one, and nothing is done. Where there is no candidate, nothing is done.
 ---
---- Anyone who may write a release can give it such a tag, so before the
---- edit the commit the tag names is held to the history of the branch main
---- ([`MainBranch.holding`]). A candidate whose commit GitHub no longer
---- holds, or is off main, fails the job, a dry run's too, and no older
---- release is promoted in its place.
+--- Whoever may write a release can give it such a tag, so the newest
+--- candidate is held to its commit first: the commit must be in the
+--- history of the branch main ([`MainBranch.holding`]), and the tag the
+--- name `publish` gives that commit, its own day included. One whose
+--- commit is off main, or is one GitHub no longer holds, fails the job,
+--- promoted already or not and in a dry run too, and no older release is
+--- promoted in its place.
 ---
 --- With DRY_RUN=true it says what it would promote and edits nothing.
 ---
@@ -35,6 +37,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local GithubApi = require("ci.github_api")
 local MainBranch = require("ci.main_branch")
+local Prerelease = require("ci.prerelease")
 local Shape = require("cosmic.shape")
 local StepEnv = require("ci.step_env")
 
@@ -126,11 +129,14 @@ function ReleasePromote.promote(c: ReleasePromote.Context): string
     return "no published prerelease on the first page of releases: nothing to do"
   end
   local tag = release.tag_name
+  -- `newest` took only a tag of the form `<YYYYMMDD>-<commit>`.
+  local commit = tag:sub(-40)
+  MainBranch.holding(c.client, c.repository, commit, "release " .. tag)
+  local named = Prerelease.release_name(c.client, c.repository, commit)
+  assert(named == tag, "release " .. tag .. ": the release of its commit is named " .. named)
   if not release.prerelease then
     return tag .. " is the newest release and no prerelease: nothing to do"
   end
-  -- `newest` took only a tag of the form `<YYYYMMDD>-<commit>`.
-  MainBranch.holding(c.client, c.repository, tag:sub(-40), "release " .. tag)
   if c.dry_run then
     return tag .. " is the newest prerelease: a run without DRY_RUN would promote it"
   end
