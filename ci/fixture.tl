@@ -292,6 +292,26 @@ function Fixture.source_tree(tree: string)
   assert(copied, "source tree: " .. tostring(trouble))
 end
 
+--- Removes the test modules (`*_test.tl`) of the tree at `tree`, a copy ([`source_tree`]), but for those `kept` names
+--- by their paths from its root. The tool carries no test, yet a rebuild compiles every module of its tree, and over
+--- half of them are tests: a case that checks the tool a rebuild writes needs none of them. What the tool holds is the
+--- same without them, which ci/fixtures/fixed_point_test.tl's comparison with the booted tool shows.
+function Fixture.leave_out_tests(tree: string, kept?: {string})
+  local keep: mut {string:boolean} = {}
+  for _, path in ipairs(kept or {}) do
+    assert(assert(Fs.status(tree .. "/" .. path)).exists, "no such test in the source tree: " .. path)
+    keep[path] = true
+  end
+  local removed = 0
+  for _, path in ipairs((assert(Fs.walk(tree)))) do
+    if path:match("_test%.tl$") ~= nil and keep[path] ~= true then
+      assert(Fs.remove(tree .. "/" .. path))
+      removed = removed + 1
+    end
+  end
+  assert(removed > 0, "the source tree holds no test to leave out")
+end
+
 --- The `meta` rows of the database `path` carries, by key.
 function Fixture.meta(path: string, scratch: string): {string:string}
   return ArtifactRow.meta(Fixture.read(path), scratch)
@@ -404,8 +424,7 @@ end
 --- that file would stand in for it (fixed_point_test's compiler cases'
 --- settles, self_rebuild_test's docs verb). A case that checks a rebuild's
 --- way and not its compile names a file of its own (self_rebuild_test's
---- and fixed_point_test's `seeded_compiles`, fixed_point_test's
---- COSMIC_FIXTURE_SHARED_COMPILES).
+--- and fixed_point_test's `seeded_compiles`).
 ---
 --- Nor does a `cosmic test` the child runs sandbox its workers
 --- (COSMIC_TEST_SANDBOX=0): what a fixture asserts of such a run is its

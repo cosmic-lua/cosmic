@@ -709,37 +709,12 @@ local self_rebuild_test_timeout_ns <const> = Clock.seconds(600)
 -- ([`seed_compiles`]), in seconds. The bound is above the case's own
 -- (`rebuild_timeout_ns` in fixtures/self_rebuild_test.tl, 270 s).
 local self_rebuild_per_test_timeout_s <const> = "300"
--- Each fixed-point test rebuilds the product twice from a fresh tree. The
--- compiler's three cases share no compiles with another case
--- (fixtures/fixed_point_test.tl says why): each takes the leg's compiles
--- back in its edited stage's first rebuild (COSMIC_FIXTURE_COMPILES) and
--- compiles the whole tree cold in each stage's settle, under the edited
--- compiler's identity and then the product's. On a four-core x86-64
--- host, with an every-core product and the tree of October 31 (1107
--- modules), they took 158 to 168 s beside the file's other tests, their
--- settles 58 to 61 s. The other four share one file of compiles made
--- afresh each run (COSMIC_FIXTURE_SHARED_COMPILES): the first compiles
--- the tree cold in 97 s, and the rest, started after it, only what their
--- edits move, in 32 to 36 s. So the file ends about when the last
--- compiler case does: 206 s on four workers. The x86-64 legs take 1.23
--- (linux-x86_64) to 1.28 (alpine-x86_64) times that host's time on a
--- cold rebuild (134 s on October 31 and 139 s on October 30, against
--- 109 s) and 1.30 to 1.35 times on a settle (84 to 87 s against 63 to 66
--- s). So on alpine-x86_64 the longest stage takes about 130 s, a
--- compiler case about 220 s and the file about 275 s. The bounds keep
--- 1.5 to 1.6 times that, as #2834 did for the suite's: the group's 440 s,
--- a test's 340 s, and a stage's 210 s (fixtures/fixed_point_test.tl),
--- which names a hung stage as long as the stage before it took under 130
--- s. The stage's 270 s, sized on October 9 from a first rebuild of 134 s
--- on a four-core x86-64 host, ended the compiler cases' edited stages on
--- alpine-x86_64 on October 30 and on both x86-64 legs on October 31,
--- where those stages compiled the tree cold twice and the identity
--- cases' parsed it again after.
--- The compiler cases still compile the whole tree cold, so the file's
--- cost follows the tree (about 5% a day the week of October 3) and these
--- bounds will be passed again. Each fixture says its time against its
--- bound, and warns from 75% of it ([`Orchestration.bound_lines`]), so the
--- growth shows on a run that passes.
+-- Each fixed-point test rebuilds the product twice from a fresh tree without its tests (fixtures/fixed_point_test.tl
+-- says why), taking back the leg's compiles (COSMIC_FIXTURE_COMPILES) but in four settles, which compile that tree
+-- (970 modules on December 23, 2026) cold: both of the compiler case's and one of each identity case's. So the file
+-- ends about when the compiler case does.
+-- Those settles' cost follows the tree, so these bounds can be passed again. Each fixture says its time against its
+-- bound, and warns from 75% of it ([`Orchestration.bound_lines`]), so the growth shows on a run that passes.
 local fixed_point_test_timeout_ns <const> = Clock.seconds(440)
 local fixed_point_per_test_timeout_s <const> = "340"
 --- The whole suite on the checked core: see [`checked_suite`]'s comment
@@ -999,11 +974,9 @@ end
 --- to the next, nor the boot's work taken back. A child a fixture starts
 --- takes none ([`Fixture.environment`]): what a fresh tree compiles, and
 --- what the tool built from it compiles again (fixed_point_test's
---- compiler cases' settles, self_rebuild_test's docs verb), it must
---- compile and parse. The other self-rebuild cases, and the fixed-point
---- compiler cases' first rebuild, take a copy of the leg's
---- ([`seed_compiles`]), and the other fixed-point cases share a file of
---- their own, made afresh for each run (COSMIC_FIXTURE_SHARED_COMPILES).
+--- compiler case's settles), it must
+--- compile and parse. The self-rebuild cases, and every other fixed-point
+--- rebuild, take a copy of the leg's ([`seed_compiles`]).
 ---
 --- Where the leg promises (COSMIC_TEST_PROMISES), each COSMIC_FIXTURE_* variable `env` sets is promised too (`env:`
 --- NAME): a fixture requires each it reads, and the leg's run fails one whose variable the driver did not set, rather
@@ -2434,16 +2407,8 @@ local function phase_fixtures(p: PlatformContext): integer
     local _, _ = Fs.put(Fs.stderr, "fixture: fixed-point-regression: skipped on this leg " ..
         "(COSMIC_CI_FIXED_POINT=skip)\n")
   else
-    -- The compiles its sharing cases share, made afresh for each run.
-    local shared = work .. "/fixed-point-compiles"
-    s = step(c, "fixed-point compiles", function(): boolean, string
-      local removed, why = Fs.remove_tree(shared)
-      if not removed then return false, tostring(why) end
-      return true, ""
-    end)
-    if s ~= 0 then return s end
-    -- The leg's compiles, which the other cases' edited stages take back
-    -- (fixtures/fixed_point_test.tl's `seeded_compiles`).
+    -- The leg's compiles, which its rebuilds take back but where a case compiles cold (fixtures/fixed_point_test.tl's
+    -- `seeded_compiles`).
     local seed = work .. "/fixed-point-seed.db"
     s = step(c, "fixed-point compiles seed", function(): boolean, string
       if assert(Fs.status(seed)).exists then assert(Fs.remove(seed)) end
@@ -2454,7 +2419,6 @@ local function phase_fixtures(p: PlatformContext): integer
       fixed_point_test_timeout_ns, {
         COSMIC_FIXTURE_SOURCE = source,
         COSMIC_FIXTURE_PRODUCT = product,
-        COSMIC_FIXTURE_SHARED_COMPILES = shared .. "/cache.db",
         COSMIC_FIXTURE_COMPILES = seed,
         COSMIC_TEST_TIMEOUT = fixed_point_per_test_timeout_s,
       })
