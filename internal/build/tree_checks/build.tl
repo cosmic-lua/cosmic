@@ -129,6 +129,8 @@ launcher_allowed["internal.build.c.rules_test"] = "names COSMIC_PORTABLE_CACHE i
   "c.own_caches, a pure function, and reads none from its own process"
 launcher_allowed["internal.build.declared_key_test"] = "names COSMIC_PORTABLE_CACHE as a variable of the " ..
   "environment a spec it keys holds, and reads none from its own process"
+launcher_allowed["internal.build.launcher_fuzz_test"] = "runs launchers it renders in children of its own, with " ..
+  "COSMIC_PORTABLE_CACHE named in their environment"
 launcher_allowed["internal.build.launcher_test"] = "renders the launcher's text with internal.build.launcher and runs " ..
   "it in a child of its own, with COSMIC_PORTABLE_TEST_KERNEL named in the " ..
   "child's environment"

@@ -2,8 +2,10 @@
 --- what it reads of its own header, and the core it takes from the cache.
 --- The header names where a core lies, how long it is and its digest, and
 --- a download can damage either; a cache leaf outlives the launcher that
---- filled it. Whatever they hold, the launcher runs the core its header
---- names the digest of, or refuses by name, and never runs other bytes.
+--- filled it. The launcher runs the core its header names the digest of, or
+--- refuses by name, and never runs other bytes. Not drawn, since startup
+--- and not the launcher answers for it: an entry written over and dated
+--- back to before its stamp, which a warm start runs.
 --- What startup then checks of the manifest is
 --- internal/build/locator_fuzz_test.tl's.
 ---
@@ -212,6 +214,17 @@ local function whole(given: Artifact): boolean
   return range(given.payload, field(6), field(7)) == STUB and field(8) == Hash.hex_sha256(STUB)
 end
 
+--- Whether damage missed all that the launcher reads of `given`: the bytes
+--- are whole, and each field a start of this kind uses is the true one.
+local function untouched(given: Artifact): boolean
+  local packed = support.nth(given.fields, 7) ~= ""
+  local wanted = true_fields(packed)
+  for _, i in ipairs(if packed then { 1, 3, 4, 5, 6, 7, 8 } else { 2, 4, 5, 7 } end) do
+    if given.fields[i] ~= wanted[i] then return false end
+  end
+  return whole(given)
+end
+
 local function fuzz_a_damaged_header_runs_the_core_it_names_or_none(tmp: string): Fuzz.Target
   local program = tmp .. "/program"
   local leaf = tmp .. "/cores"
@@ -230,10 +243,8 @@ local function fuzz_a_damaged_header_runs_the_core_it_names_or_none(tmp: string)
       if ended == "ran" and not whole(given) then
         return false, "ran a core its header does not name"
       end
-      local arm = table.concat(given.fields, "\n")
-      if ended == "refused" and given.payload == PAYLOAD and
-          (arm == table.concat(true_fields(false), "\n") or arm == table.concat(true_fields(true), "\n")) then
-        return false, "refused an undamaged artifact: " .. said
+      if ended == "refused" and untouched(given) then
+        return false, "refused a whole artifact: " .. said
       end
       for _, name in ipairs(Fs.list(leaf) or {}) do
         if Fs.read(leaf .. "/" .. name) ~= CORE then
@@ -271,8 +282,9 @@ local DAMAGES <const>: {Damage} = {
 --- Those that leave other bytes to run in the entry's place.
 local SWAPS <const>: {Damage} = { "rewrite the entry", "replace the entry", "link the entry elsewhere" }
 
---- The modes a leaf is left with: the launcher's own, one its group can
---- read, one its owner cannot write, and two others can write.
+--- The modes a leaf is left with: the launcher's own, the same with no
+--- sticky bit, one its group can read, one its owner cannot write, one
+--- its group can write and one anyone can.
 local MODES <const>: {string} = { "1700", "0700", "0750", "0500", "0770", "1777" }
 
 local function gen_cache(src: Fuzz.Source): string
@@ -383,6 +395,18 @@ local function harm(leaf: string, damage: Damage, value: string, outside: string
   end
 end
 
+--- What `leaf` holds: each name, and what lstat(2) says a write would change.
+local function state_of(leaf: string): string
+  local names: mut {string} = { table.unpack(assert(Fs.list(leaf))) }
+  table.sort(names)
+  local out: mut {string} = {}
+  for _, name in ipairs(names) do
+    local st = assert(sys.lstat(leaf .. "/" .. name))
+    out[#out + 1] = ("%s %s %d %d %d %d"):format(name, st.kind, st.mode, st.size, st.ino, st.mtime)
+  end
+  return table.concat(out, "\n")
+end
+
 local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fuzz.Target
   local program = tmp .. "/program"
   assert(Fs.write(program, header(true_fields(true)) .. PAYLOAD))
@@ -413,6 +437,8 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
       local entry = leaf .. "/" .. entry_name()
       local stuck = assert(Fs.status(entry .. "/held")).exists
       local mode = support.nth(fields, 2)
+      local private = mode ~= "0770" and mode ~= "1777"
+      local before = state_of(leaf)
       assert(Fs.chmod(leaf, assert(math.tointeger(tonumber(mode, 8)))))
       local env: mut {string:string} = { PATH = "/usr/bin:/bin" }
       env[if under_home then "HOME" else "COSMIC_PORTABLE_CACHE" end] = if under_home then home else leaf end
@@ -422,18 +448,28 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
       Fuzz.label(ended)
       if said:find("repairing", 1, true) ~= nil then Fuzz.label("repaired") end
       if assert(Fs.read(outside)) ~= OTHER then return false, "wrote through a symbolic link" end
-      local stray = left_behind(leaf, ".repair-" .. entry_name())
+      local lock = ".repair-" .. entry_name()
+      local stray = left_behind(leaf, if locked then lock else "" end)
       if stray ~= nil then return false, "left " .. stray .. " in the cache: " .. said end
+      if locked and not assert(Fs.status(leaf .. "/" .. lock)).exists then
+        return false, "took another's lock"
+      end
+      if mode == "0500" and state_of(leaf) ~= before then
+        return false, "changed a read-only cache: " .. said
+      end
       if ended == "ran" then
         local there = assert(sys.lstat(entry))
         if there.kind ~= "file" or Fs.read(entry) ~= CORE then
           return false, "ran, with other bytes cached"
         end
-        -- A leaf under HOME that others can write is startup's to refuse.
-        if not under_home and mode:find("[2367].?$") ~= nil then
-          return false, "ran from a leaf others can write"
+        -- A warm start under HOME reads neither mode: they are startup's to check.
+        if not under_home and there.mode & 0xfff ~= 0x140 then
+          return false, "ran an entry that is not 0500"
         end
-      elseif mode:find("7[05]0$") ~= nil and not locked and not stuck then
+        if not under_home and not private then return false, "ran from a leaf others can write" end
+      elseif private and #fields == 2 then
+        return false, "refused an undamaged cache: " .. said
+      elseif private and mode ~= "0500" and not locked and not stuck then
         return false, "refused a cache it can repair: " .. said
       end
       return true, ""
