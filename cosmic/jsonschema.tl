@@ -802,10 +802,14 @@ local function cut_short(build: Build, at: integer): Failure?
   return nil
 end
 
---- Whether `v`, not a string, a number or a boolean, is nested no more than [`MAX_DEPTH`] levels.
+--- Whether `v` is nested no more than [`MAX_DEPTH`] levels.
 local function shallow(v: Json.Value, depth: integer): boolean
   if depth > MAX_DEPTH then return false end
   local _, items, members = read(v)
+  if depth == MAX_DEPTH then
+    -- A member of any kind is a level too far, one the loops below do not call for too.
+    return (items == nil or items[1] == nil) and (members == nil or next(members) == nil)
+  end
   if items ~= nil then
     for _, each in ipairs(items) do
       if not (each is string or each is number or each is boolean) and not shallow(each, depth + 1) then

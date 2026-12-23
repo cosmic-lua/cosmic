@@ -438,6 +438,24 @@ local function test_the_names_of_a_wide_object_count_as_steps()
   assert(not ok and assert(why).message:find("steps", 1, true) ~= nil, tostring(why))
 end
 
+--- What a value holds counts as a level whatever it is, so `not` never judges a value that was not read to its end.
+local function test_a_scalar_past_the_deepest_level_is_refused()
+  local function read(text: string): Json.Value return Json.decode(text, { max_depth = 80 })! end
+  for _, scalar in ipairs({ "1", '"x"', "true", "[]" }) do
+    for name, around in pairs({ array = { "[", "]" }, object = { '{"n":', "}" } }) do
+      local function nested(levels: integer): string
+        return around[1]!:rep(levels) .. scalar .. around[2]!:rep(levels)
+      end
+      local deep = nested(65)
+      for _, schema in ipairs({ "true", "{}", '{"not":{"const":' .. deep .. "}}" }) do
+        local ok, why = JsonSchema.compile(read(schema))!:check(read(deep))
+        assert(not ok and assert(why).message:find("nested past 64", 1, true) ~= nil, name .. " of " .. scalar)
+      end
+      assert(JsonSchema.compile(read("{}"))!:check(read(nested(64))), name .. " of " .. scalar)
+    end
+  end
+end
+
 local function test_a_value_nested_too_deep_fails()
   local v: Json.Value = 1
   for _ = 1, 70 do
