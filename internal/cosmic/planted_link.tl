@@ -25,7 +25,8 @@ end
 
 --- Whether the link at `step`, in the directory `dir` (absolute, walked
 --- with no link on it), is the system's: root's, in a directory only root
---- writes, as is each above it, so that what the link says next is the
+--- writes, and each above it root's too, written by root alone or sticky
+--- (as /nix/store is: no one else moves a directory of root's in one), so that what the link says next is the
 --- system's too. core/sandbox_rules.c's [`system_link`] judges the link and
 --- its directory alone, by descriptors it holds.
 local function system_link(step: string, dir: string): boolean
@@ -34,9 +35,8 @@ local function system_link(step: string, dir: string): boolean
   local at = dir
   while true do
     local held, _ = sys.lstat(at)
-    if held == nil or held.kind ~= "dir" or held.uid ~= 0 or held.mode & 18 ~= 0 then
-      return false
-    end
+    if held == nil or held.kind ~= "dir" or held.uid ~= 0 then return false end
+    if held.mode & 18 ~= 0 and (at == dir or held.mode & 512 == 0) then return false end
     if at == "/" or at == "." then return at == "/" end
     at = Fs.dirname(at)
   end
@@ -79,7 +79,7 @@ local function leads_out(hold: Hold): string
     return through .. "a grant that gives w or c (" .. named .. "): a program a sandbox held there may have " ..
       "put it there; grant the real path"
   end
-  return through .. "the grant " .. named .. " and is not the system's (root's, in directories only root " ..
+  return through .. "the grant " .. named .. " and is not the system's (root's, in a directory only root " ..
     "writes): a program a sandbox held may have put it there; grant the real path"
 end
 
