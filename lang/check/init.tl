@@ -2321,6 +2321,36 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   ctx.flow = run_loop(ctx, entry, walk)
 end
 
+--- Holds what a `for` passes its iterator beside the values the loop names to the parameters. Lua calls it with the state
+--- and the control value, which are the second and third of the values `given` and nil where the loop names none, and passes
+--- the first value of each pass, of type `first`, back as the control value of the next. `own` says that the iterator
+--- is a local function, whose parameters the program can change.
+local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, first: Type?, own: boolean)
+  for place, role in ipairs({ "state", "first control value" }) do
+    local param = iterator.params[place]
+    local wanted = if param ~= nil then param.type else iterator.rest end
+    if wanted == nil or wanted.tag == "any" or Refusals.names_invalid(wanted) then
+      continue
+    end
+    local named = given[place + 1]
+    if named == nil and not below(ctx, ctx.nil_type, wanted) then
+      report(ctx, "arity", at, "the iterator takes " .. tq(ctx, wanted) .. " as its " .. (if place == 1 then "first" else "second" end) ..
+          " argument, and this `for` names no " .. role .. ", so it gets nil",
+        "name it after the iterator (`for x in iterator, state, control do`)" ..
+          (if own then ", or declare the parameter optional" else "" end), { show(ctx, wanted) })
+      return
+    elseif place == 2 and first ~= nil and first.tag ~= "invalid" and not below(ctx, first, wanted) and
+        (named == nil or below(ctx, named, wanted)) then
+      -- The first pass gives it the value that the loop names, or nil.
+      local takes = ctx.store:union({ named or ctx.nil_type, first })
+      report(ctx, "not_assignable", at, "the iterator answers " .. tq(ctx, first) .. " first, which a `for` passes back to it as " ..
+          "its second argument, and it takes " .. tq(ctx, wanted) .. " there",
+        (if own then "declare its second parameter " .. tq(ctx, takes) .. ", or loop" else "loop" end) ..
+          " over a function of your own that takes nothing and calls it", { show(ctx, first), show(ctx, wanted) })
+    end
+  end
+end
+
 local function for_generic(ctx: Ctx, s: Ast.ForIn)
   local store = ctx.store
   Calls.for_rows(ctx, s)
@@ -2454,6 +2484,12 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
             "leave it out, or declare the parameter that the iterator takes it in")
         end
       end
+    end
+    if stepped ~= nil and vals.tail == nil then
+      local at = peel(stepped)
+      local bound = if at.kind == "Name" then at.binding else nil end
+      local held = if bound ~= nil then ctx.scoped.vars[bound] else nil end
+      passed_back(ctx, stepped, iterator, vals.types, types[1], held ~= nil and held.kind == "function")
     end
   else
     report(ctx, "not_callable", s.iterators[1], subject(ctx, s.iterators[1]) .. " is " .. tq(ctx, iterator) .. -- checked: index_may_be_nil*2
