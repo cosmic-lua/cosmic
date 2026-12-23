@@ -1,0 +1,8 @@
+version 0.4.0-alpha.13
+url https://github.com/google/wuffs-mirror-release-c/archive/refs/tags/v0.4.0-alpha.13.tar.gz
+sha256 579afa95aa8f373940aee05d514a51b94786400c040f824705f1d25ab87152c0
+strip wuffs-mirror-release-c-0.4.0-alpha.13/
+keep LICENSE-MIT
+keep release/c/wuffs-v0.4.c
+license Apache-2.0 OR MIT
+notice LICENSE-MIT

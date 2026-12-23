@@ -108,8 +108,6 @@ local exempt: {string: string} = {
   ["core/promises.c:cosmic_no_x_apply"] = "runs only in a process a restriction holds with no `x` grant, which no " ..
     "grant lets write its worker's coverage directory once it has; cosmic/sandbox_restrict_test.tl sees what it " ..
     "refuses, and core/promises_test.tl runs the program it installs on every host",
-  ["core/compress.c:bz_internal_error"] =
-    "libbzip2 calls it only when one of its own internal assertions fails, which no input reaches",
 }
 
 --- The C functions no test can enter on one kind of host, by its

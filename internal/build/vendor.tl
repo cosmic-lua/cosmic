@@ -42,7 +42,19 @@
 --- and names the digest of the bytes it got. (The old digest would match the
 --- old release's cached download where both files have one name.) Hold the
 --- new one against what upstream publishes, or a download from another host,
---- before it goes in the PIN, then run it again.
+--- before it goes in the PIN, then run it again. Move a `signature` line's
+--- URL too: the run then holds the new release to upstream's key.
+---
+--- A PIN with a `signature <url>` line names the detached OpenPGP signature
+--- upstream publishes of the download, and its `signer <fingerprint>` line
+--- the primary key that must have made it (its 40 hex digits), vendored as
+--- `vendor/keys/<fingerprint>.gpg` (`gpg --export --export-options
+--- export-minimal <fingerprint>`). A download that key did not sign is
+--- refused though its digests match ([`Vendor.signed_by`]): a digest taken
+--- from a bad download matches it. `gpgv` checks the signature, so GnuPG
+--- must be installed to refetch such a tree, and the signature is fetched
+--- each time, though the download be cached. Take a new signer's
+--- fingerprint from two places that do not share a host.
 ---
 --- A PIN with a `file <name>` line vendors a single file that is not an
 --- archive at all (a `.pem`, say): its bytes become `<name>`, and every
@@ -88,6 +100,10 @@ local record Vendor
     url: string
     sha256: string
     sha3_256: string
+    --- The URL of the download's detached OpenPGP signature, and the
+    --- fingerprint of the primary key it must be by; both empty for none.
+    signature: string
+    signer: string
     strip: string
     --- The name a single-file PIN vendors its download as; empty for
     --- an archive.
@@ -137,6 +153,7 @@ local log = Log.new("vendor")
 --- first line naming it wins.
 function Vendor.read_pin(text: string): Vendor.Pin
   local url, sha256, sha3_256, strip, file, feed, chain, chains, chain_sha256 = "", "", "", "", "", "", "", "", ""
+  local signature, signer = "", ""
   local keep: mut {string} = {}
   local drop: mut {string} = {}
   local seen: mut {string:boolean} = {}
@@ -156,6 +173,10 @@ function Vendor.read_pin(text: string): Vendor.Pin
         sha256 = value
       elseif key == "sha3-256" then
         sha3_256 = value
+      elseif key == "signature" then
+        signature = value
+      elseif key == "signer" then
+        signer = value
       elseif key == "strip" then
         strip = value
       elseif key == "file" then
@@ -171,8 +192,9 @@ function Vendor.read_pin(text: string): Vendor.Pin
       end
     end
   end
-  return { url = url, sha256 = sha256, sha3_256 = sha3_256, strip = strip, file = file, feed = feed,
-    chain = chain, chains = chains, chain_sha256 = chain_sha256, keep = keep, drop = drop }
+  return { url = url, sha256 = sha256, sha3_256 = sha3_256, signature = signature, signer = signer,
+    strip = strip, file = file, feed = feed, chain = chain, chains = chains, chain_sha256 = chain_sha256,
+    keep = keep, drop = drop }
 end
 
 --- `vendor/<name> <archive>`: argv[1] names a tree directly (it holds
@@ -371,6 +393,52 @@ local function git_archive(source: Vendor.GitArchive, prefix: string, cache: str
   return nil, ("git archive of %s %s does not match the PIN: got %s. If the PIN's version did not change, the ref " ..
     "moved, or the gzip on PATH is not GNU's: do not take this digest"):format(source.remote, source.ref,
       if bytes ~= nil then "sha256 " .. Hash.hex_sha256(bytes) else "unread: " .. tostring(unread) end)
+end
+
+--- Whether `status`, what `gpgv --status-fd` wrote for a signature that it
+--- found good, says that the key whose primary fingerprint is `signer` made
+--- it: "", or why not. Any signature by a key past its expiry counts, since
+--- the vendored copy is not renewed, and a release it signed in its time is
+--- refetched later; one by a revoked key, or past an expiry of its own,
+--- does not.
+function Vendor.signed_by(status: string, signer: string): string
+  local good, by = false, ""
+  for line in status:gmatch("[^\r\n]+") do
+    local word, rest = line:match("^%[GNUPG:%] (%u+) ?(.*)$")
+    if word == "GOODSIG" or word == "EXPKEYSIG" then
+      good = true
+    elseif word == "VALIDSIG" and rest ~= nil then
+      -- The primary key's fingerprint is the last word; the first is that
+      -- of the subkey that signed.
+      by = rest:match("(%x+)%s*$") or ""
+    end
+  end
+  if not good or by == "" then return "holds no good signature" end
+  if by:upper() ~= signer:upper() then return "is signed by " .. by .. ", not " .. signer end
+  return ""
+end
+
+--- Holds the file at `path` to the detached signature at `signature`, by
+--- the key vendored under `keys` as `<signer>.gpg`: "", or why it is refused.
+function Vendor.check_signature(path: string, signature: string, keys: string, signer: string): string
+  if signer:match("^%x+$") == nil or #signer ~= 40 then
+    return "signer " .. signer .. " is not a fingerprint of 40 hex digits"
+  end
+  local keyring = keys .. "/" .. signer .. ".gpg"
+  local held = Fs.status(keyring)
+  if held == nil or not held.exists then return keyring .. ": the signer's key is not vendored" end
+  local gpgv, missing = Proc.find("gpgv")
+  if gpgv == nil then
+    return "gpgv, which checks its signature, is needed (install GnuPG): " .. tostring(missing)
+  end
+  local result, trouble = Child.run({ gpgv, "--status-fd", "1", "--weak-digest", "SHA1", "--keyring", keyring,
+    signature, path }, { stdout = "capture", stderr = "capture", timeout_ns = Child.FOREVER })
+  if result == nil then return "gpgv: " .. tostring(trouble) end
+  if result.code ~= 0 then
+    return path .. " does not hold to its signature: " .. String.trim(result.stderr or "")
+  end
+  local why = Vendor.signed_by(result.stdout or "", signer)
+  return if why == "" then "" else path .. " " .. why end
 end
 
 --- A glob as an anchored Lua pattern.
@@ -817,6 +885,9 @@ local function fetch_and_rewrite(root: string, cache_dir: function(): (string, s
   if #digests == 0 then
     return nil, tree .. "/PIN names no sha256 or sha3-256"
   end
+  if (pin.signature == "") ~= (pin.signer == "") then
+    return nil, tree .. "/PIN: a signature line and a signer line go together"
+  end
   local cache, cache_trouble = cache_dir()
   if cache == "" then
     return nil, cache_trouble
@@ -836,6 +907,17 @@ local function fetch_and_rewrite(root: string, cache_dir: function(): (string, s
   end
   if fetched == nil then
     return nil, ftrouble
+  end
+  if pin.signature ~= "" then
+    -- The key is what the signature is held to, so no digest pins its bytes.
+    local signed = path .. ".signature"
+    local _, _ = Fs.remove(signed)
+    local ok, trouble = Http.download(pin.signature, signed, { timeout_ns = Http.FOREVER, roots = "mozilla",
+      classical = true })
+    if not ok then return nil, tostring(trouble) end
+    local refused = Vendor.check_signature(path, signed, root .. "/vendor/keys", pin.signer)
+    local _, _ = Fs.remove(signed)
+    if refused ~= "" then return nil, tree .. ": " .. refused end
   end
   return rewrite(tree, fetched)
 end

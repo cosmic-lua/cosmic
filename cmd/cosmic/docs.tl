@@ -1,9 +1,7 @@
 --- The `docs` verb: its command line, and what it prints of the databases [`internal.build.docs`] opens.
 
 local Clock = require("cosmic.clock")
-local DocsCommand = require("cmd.cosmic.help.docs")
 local Doc = require("cosmic.doc")
-local Flags = require("cosmic.flags")
 local String = require("cosmic.string")
 local clock = require("internal.build.clock")
 local docs = require("internal.build.docs")
@@ -44,13 +42,9 @@ end
 --- `cosmic docs <words...>`: prints what [`Doc.answer`] says of the
 --- words, then its summary on stderr; fails when a word finds nothing.
 --- With `--json` it prints [`Doc.records`] instead.
-local function run(argv: {string}): integer
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(DocsCommand.spec))
-  if parsed == nil then
-    log:complain("docs: " .. tostring(parse_trouble))
-    return 2
-  end
-  local exit = require("internal.build.reboot").stale_exit(argv, true)
+local function run(read: verb_spec.Read): integer
+  local parsed = read.line
+  local exit = require("internal.build.reboot").stale_exit(read.argv, true)
   if exit ~= nil then
     return exit
   end
@@ -101,7 +95,7 @@ docs_verb.spec = {
   summarizes_failure = true,
   guide = "looking up a symbol and where it is used",
   tests = { "internal.build.docs_test" },
-  run = function(argv: {string}): integer return run(argv) end,
+  parsed = run,
   bare = false,
   reads = true,
 }
