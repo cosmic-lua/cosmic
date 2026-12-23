@@ -319,12 +319,6 @@ end
 --- A result waiting to publish keeps the rows and signature it compiled,
 --- even when another run commits a failed or a different successful plan.
 local function test_a_waiting_projection_keeps_its_compiled_snapshot(tmp: string)
-  -- TODO: check this on a checked run too. It waits on a way to read the
-  -- tree's projection and the binary's own modules there, as the checked
-  -- worker is given the checked ones (internal/build/test.tl's TODO on the same).
-  if Test.mode().types_checked then
-    Test.skip("a checked run's modules carry checks, so their bytecode is not the binary's")
-  end
   for _, succeeds in ipairs({ false, true }) do
     local root = tmp .. (if succeeds then "/valid" else "/failed" end)
     assert(support.build_dir(root))

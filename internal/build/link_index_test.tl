@@ -963,6 +963,47 @@ local function test_the_librarys_docs_sign_a_projects_projection(tmp: string)
   assert(work.close(handle))
 end
 
+--- A tool names its library by what a link reads of its docs: a comment reworded or a line moved leaves the digest as
+--- it was, and a changed signature, a new symbol or a new module moves it.
+local function test_the_library_digest_moves_with_what_a_link_reads(tmp: string)
+  local function digest_of(files: {string:string}): string
+    local db = fixture.database(tmp, files)
+    local digest = assert(link_index.library_digest(db))
+    assert(db:close())
+    return digest
+  end
+  local function files_of(comment: string, signature: string, extra?: string): {string}
+    return { comment, "local record Fs", "end", "", "--- Reads.", signature, "  return path", "end", "",
+      extra or "", "return Fs" }
+  end
+  local takes = "function Fs.read(path: string): string"
+  local function fs(lines: {string}): string return source(table.unpack(lines)) end
+  local first = digest_of({ ["cosmic/fs.tl"] = fs(files_of("--- Files.", takes)) })
+  assert(digest_of({ ["cosmic/fs.tl"] = fs(files_of("--- Files, reworded\n--- over two lines.", takes)) }) == first,
+    "a comment moved it")
+  local moved: {{string:string}} = {
+    { ["cosmic/fs.tl"] = fs(files_of("--- Files.", "function Fs.read(path: string, limit?: integer): string")) },
+    { ["cosmic/fs.tl"] = fs(files_of("--- Files.", takes, "--- Writes.\nfunction Fs.write() end\n")) },
+    { ["cosmic/fs.tl"] = fs(files_of("--- Files.", takes)), ["cosmic/io.tl"] = source("--- Io.", "return {}") },
+  }
+  for i, files in ipairs(moved) do
+    assert(digest_of(files) ~= first, "change " .. tostring(i) .. " did not move it")
+  end
+  -- A row of each table a link is resolved from, and a module's being public.
+  for i, change in ipairs({ "INSERT INTO bound VALUES ('cosmic.fs', 'Io', 'cosmic.io')", "INSERT INTO public_modules VALUES ('cosmic.other')",
+      "UPDATE docs SET exported = 1 - exported", "UPDATE docs SET file = 'cosmic/other.tl'" }) do
+    local whole = fixture.database(tmp, { ["cosmic/fs.tl"] = fs(files_of("--- Files.", takes)) })
+    local path = tmp .. "/changed-" .. tostring(i) .. ".db"
+    assert(whole:run("VACUUM INTO ?1", { { text = path } }))
+    assert(whole:close())
+    local db = assert(Sqlite.open(path, { writable = true }))
+    assert(link_index.library_digest(db) == first)
+    assert(db:exec(change))
+    assert(link_index.library_digest(db) ~= first, change .. " did not move it")
+    assert(db:close())
+  end
+end
+
 --- cosmic's own tree documents its standard library itself: its links
 --- are resolved against its own projection, whatever the binary
 --- building it carries.
