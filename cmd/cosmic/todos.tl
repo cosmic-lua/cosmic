@@ -233,7 +233,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     listing[#listing + 1] = rest[index]!
   end
   local parsed, parse_trouble = Flags.parse(listing, 2, assert(assert(Verb.subcommands)["list"]).spec or {})
-  if parsed == nil then return refuse(parse_trouble, "list") end
+  if parsed == nil then return refuse(tostring(parse_trouble), "list") end
   if list_first == 2 and parsed.words[1] ~= nil then
     return refuse("name the command first, as in `cosmic todos list <path>`, not " .. parsed.words[1])
   end

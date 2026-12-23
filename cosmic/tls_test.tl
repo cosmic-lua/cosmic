@@ -5,6 +5,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local Tls = require("cosmic.tls")
 local Test = require("cosmic.test")
@@ -67,7 +68,7 @@ end
 local function test_a_load_refuses_what_cannot_be_served_and_keeps_what_it_had()
   local a: Tls.Pair = TlsFixture.pair("a")
   local given: {Tls.Pair} = { a }
-  local certs = Tls.certs(function(_?: integer): {Tls.Pair}?, string return given, "" end)
+  local certs = Tls.certs(function(_?: integer): ({Tls.Pair}) | (nil, Failure) return given end)
   assert(certs:load())
   local served = certs:config()
   local cases: {{string: {Tls.Pair}}} = {
@@ -88,7 +89,9 @@ local function test_a_load_refuses_what_cannot_be_served_and_keeps_what_it_had()
       assert(certs:config() == served, want .. ": the pairs before are served still")
     end
   end
-  local raising = Tls.certs(function(_?: integer): {Tls.Pair}?, string error("no daemon") end)
+  local raising = Tls.certs(function(_?: integer): ({Tls.Pair}) | (nil, Failure)
+    error("no daemon")
+  end)
   local ok, why = raising:load()
   assert(not ok and tostring(why):find("^tls: the source raised: .*no daemon") ~= nil, why)
 end
@@ -123,11 +126,11 @@ local function test_keep_loads_retries_and_stops()
   local a: Tls.Pair = TlsFixture.pair("a")
   local calls = 0
   local asked: mut {integer} = {}
-  local certs = Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+  local certs = Tls.certs(function(min_validity_ns?: integer): ({Tls.Pair}) | (nil, Failure)
     calls = calls + 1
     asked[#asked + 1] = min_validity_ns or -1
-    if calls <= 2 then return nil, "not yet " .. tostring(calls) end
-    return { a }, ""
+    if calls <= 2 then return nil, Failure.new("not yet " .. tostring(calls)) end
+    return { a }
   end, { retry_ns = Clock.ms(1) })
   local reports: mut {string} = {}
   local started = Clock.monotonic_ns()
@@ -154,11 +157,11 @@ end
 local function test_keep_asks_again_for_pairs_a_source_lacks()
   local a: Tls.Pair = TlsFixture.pair("a")
   local calls = 0
-  local certs = Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+  local certs = Tls.certs(function(min_validity_ns?: integer): ({Tls.Pair}) | (nil, Failure)
     calls = calls + 1
     assert(min_validity_ns == nil, "no leaf is due, so none is asked to last longer")
-    if calls == 2 then return nil, "no answer" end
-    return { a }, ""
+    if calls == 2 then return nil, Failure.new("no answer") end
+    return { a }
   end, {
     retry_ns = Clock.ms(1),
     lacking = function(): string?
@@ -188,9 +191,9 @@ end
 local function test_a_renewal_asks_for_half_the_life_and_a_cancel_ends_keep()
   local a: Tls.Pair = TlsFixture.pair("a")
   local asked: mut {integer} = {}
-  local certs = Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+  local certs = Tls.certs(function(min_validity_ns?: integer): ({Tls.Pair}) | (nil, Failure)
     asked[#asked + 1] = min_validity_ns or -1
-    return { a }, ""
+    return { a }
   end)
   assert(certs:load())
   -- Due now: as though a third of the life were left.

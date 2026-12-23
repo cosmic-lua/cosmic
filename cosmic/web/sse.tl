@@ -1,8 +1,8 @@
---- Server-sent events for [`cosmic.web`]: [`Sse.format_event`] writes one
---- event in the wire format, [`Sse.EventStream`] responds to a request
---- with a stream of them, and [`Sse.Hub`] fans events out to the streams
---- of many clients, with a replay ring for a browser that reconnects.
---- The other side, which reads a stream, is [`cosmic.http.sse`].
+--- Server-sent events for [`cosmic.web`]: [`Sse.EventStream`] responds to
+--- a request with a stream of them, and [`Sse.Hub`] fans events out to the
+--- streams of many clients, with a replay ring for a browser that
+--- reconnects. [`cosmic.http.sse`] writes one event in the wire format,
+--- and reads a stream.
 ---
 ---     local hub = Sse.new_hub{}
 ---     local app = Web.app{
@@ -30,6 +30,7 @@ local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Html = require("cosmic.html")
+local HttpSse = require("cosmic.http.sse")
 local Json = require("cosmic.json")
 local Response = require("cosmic.web.response")
 local Stream = require("cosmic.stream")
@@ -38,28 +39,9 @@ local Failure = require("cosmic.failure")
 local Share = require("internal.cosmic.web_share")
 
 local record Sse
-  --- One event. Every field is optional; a field that holds a line ending
-  --- where the wire format could not carry it raises in [`Sse.format_event`].
-  record Event
-    --- The `id:` field: the client echoes the last one it saw in
-    --- `Last-Event-ID`. Must not hold CR, LF or NUL (raises). An empty id
-    --- resets the client's.
-    id?: string
-    --- The `event:` field (a client sees "message" when none): htmx's
-    --- `sse-swap="name"` listens for it. Must not hold CR, LF or NUL
-    --- (raises; a browser drops an event whose name holds NUL).
-    event?: string
-    --- The `data:` field; any line ending (LF, CR, CRLF) splits it into
-    --- one `data:` line each, so a client rejoins them with LF. For htmx,
-    --- an HTML fragment. A client drops an event that has no data.
-    data?: string
-    --- The `retry:` field, the client's reconnection delay in
-    --- milliseconds; nil or 0 for none. Anything else but a positive
-    --- integer raises.
-    retry?: integer
-    --- A comment (`: text` lines), which a client ignores: a heartbeat.
-    comment?: string
-  end
+  --- One event ([`HttpSse.Event`]); a field that holds a line ending where the wire format could not
+  --- carry it raises in [`HttpSse.format`].
+  type Event = HttpSse.Event
 
   --- Where a stream gets its events from.
   interface EventSource
@@ -128,7 +110,7 @@ local record Sse
     --- An event without an id, or with an empty one, gets the hub's next
     --- (a count, as text): an empty id would reset the client's, and the
     --- event could not be resumed after.
-    --- Raises for an event [`Sse.format_event`] refuses and one whose data
+    --- Raises for an event [`HttpSse.format`] refuses and one whose data
     --- is over `max_event_bytes`: a fault of the program.
     publish: function(Hub, topic: string, ev: Event): integer
     --- A subscription to `topics`, starting after the event with id
@@ -189,9 +171,6 @@ local record Sse
     after?: string
   end
 
-  --- Writes `ev` in the wire format.
-  format_event: function(ev: Event): string
-
   --- A hub with no subscribers and no events kept. Raises for an option
   --- out of range.
   new_hub: function(opts?: HubOptions): Hub
@@ -214,72 +193,7 @@ local DEFAULT_EVENT_BYTES <const> = 65536
 local DEFAULT_IDLE_NS <const> = Clock.seconds(3600)
 local LAST_EVENT_ID_BYTES <const> = 1024
 
-local HEARTBEAT <const> = ": ping\n\n"
-
---- The lines of `text`, any of LF, CR and CRLF ending one; a final line
---- ending gives a last empty line.
-local function lines_of(text: string): {string}
-  local unified = text:gsub("\r\n", "\n")
-  unified = unified:gsub("\r", "\n")
-  local lines: mut {string} = {}
-  for line in (unified .. "\n"):gmatch("([^\n]*)\n") do
-    lines[#lines + 1] = line
-  end
-  return lines
-end
-
---- Raises unless `value` is a string without the bytes in `forbidden`
---- (a pattern class).
-local function field_text(name: string, value: any, forbidden: string): string
-  if not value is string then error("sse: " .. name .. " must be a string", 3) end
-  if value:find(forbidden) then
-    error("sse: " .. name .. " must not hold a line ending" .. (if forbidden:find("%z", 1, true) then " or NUL" else "" end), 3)
-  end
-  return value
-end
-
---- Writes `ev` in the wire format: lines `field: value`, ended by a
---- blank line. Whatever `ev` holds, the result is one event at most: a
---- line ending in `data` or `comment` starts another line of the same
---- field, and an `id`, `event` or `retry` that could start a field of
---- its own raises. An event with no field gives "". The text is not
---- checked to be UTF-8; a client reads bad bytes as U+FFFD.
-local function format_event(ev: Sse.Event): string
-  if type(ev) ~= "table" then error("sse: an event must be a table", 2) end
-  local out: mut {string} = {}
-  local comment = ev.comment
-  if comment ~= nil then
-    if type(comment) ~= "string" then error("sse: comment must be a string", 2) end
-    for _, line in ipairs(lines_of(comment)) do
-      out[#out + 1] = ": " .. line .. "\n"
-    end
-  end
-  local event = ev.event
-  if event ~= nil and event ~= "" then
-    out[#out + 1] = "event: " .. field_text("event", event, "[\r\n%z]") .. "\n"
-  end
-  local id = ev.id
-  if id ~= nil then
-    out[#out + 1] = "id: " .. field_text("id", id, "[\r\n%z]") .. "\n"
-  end
-  local retry = ev.retry
-  if retry ~= nil and retry ~= 0 then
-    if retry < 0 then
-      error("sse: retry must be a positive integer of milliseconds", 2)
-    end
-    out[#out + 1] = ("retry: %d\n"):format(retry)
-  end
-  local data = ev.data
-  if data ~= nil then
-    if type(data) ~= "string" then error("sse: data must be a string", 2) end
-    for _, line in ipairs(lines_of(data)) do
-      out[#out + 1] = "data: " .. line .. "\n"
-    end
-  end
-  if #out == 0 then return "" end
-  out[#out + 1] = "\n"
-  return table.concat(out)
-end
+local HEARTBEAT <const> = HttpSse.format({ comment = "ping" })
 
 --- An event named `name` whose data is the markup `body`; typed
 --- [`Html.SafeHtml`] so a handler cannot send an unescaped string as
@@ -443,7 +357,7 @@ function Body.read(self: Body, max_bytes?: integer): (string | false) | (nil, Fa
       finish(self, "end")
       return false
     else
-      local ok, text = pcall(format_event, ev)
+      local ok, text = pcall(HttpSse.format, ev)
       if not ok then
         finish(self, "failed: " .. tostring(text))
         return false
@@ -519,10 +433,10 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
   if full ~= nil then return refused(source, full) end
   local retry_ms = given.retry_ms or DEFAULT_RETRY_MS
   local first: mut {string} = {}
-  if retry_ms > 0 then first[1] = ("retry: %d\n\n"):format(retry_ms) end
+  if retry_ms > 0 then first[1] = HttpSse.format({ retry = retry_ms }) end
   local initial: {Sse.Event} = given.initial or {}
   for _, ev in ipairs(initial) do
-    local ok, text = pcall(format_event, ev)
+    local ok, text = pcall(HttpSse.format, ev)
     if not ok then bad(tostring(text)) end
     first[#first + 1] = text -- checked: any_use
   end
@@ -673,7 +587,7 @@ end
 
 function State.publish(self: State, name: string, ev: Sse.Event): integer
   if not name is string then error("sse: publish takes a topic name", 2) end
-  format_event(ev)
+  HttpSse.format(ev)
   local ev_data = ev.data
   if ev_data ~= nil and #ev_data > self.max_event_bytes then
     error(("sse: the event's data (%d) is over the hub's max_event_bytes (%d)"):
@@ -902,7 +816,6 @@ local function new_hub(opts?: Sse.HubOptions): Sse.Hub
   return hub
 end
 
-Sse.format_event = format_event
 Sse.last_event_id = last_event_id
 Sse.from_queue = from_queue
 Sse.EventStream = event_stream

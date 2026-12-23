@@ -413,10 +413,10 @@ end
 local function a_signal_during_the_first_load_is_a_clean_stop(clear: {Net.Address})
   local stopped = false
   local ready = false
-  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+  local certs = Tls.certs(function(_min?: integer): ({Tls.Pair}) | (nil, Failure)
     assert(sys.kill(sys.getpid(), sys.SIGTERM))
     local _, _ = Clock.sleep(Clock.seconds(30))
-    return nil, "the source gave up"
+    return nil, Failure.new("the source gave up")
   end)
   -- Released below: the server's guard does not deliver it again.
   local outer <close> = assert(Signal.guard())
@@ -454,7 +454,7 @@ end
 --- process. With `hurried`, a second signal ends the wait for the source.
 local function a_signal_during_a_load_that_guards_signals(hurried: boolean)
   local closed: Ended = { ended = false }
-  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+  local certs = Tls.certs(function(_min?: integer): ({Tls.Pair}) | (nil, Failure)
     local _held <close> = closed
     local _inner <close> = assert(Signal.guard())
     assert(sys.kill(sys.getpid(), sys.SIGTERM))
@@ -466,7 +466,7 @@ local function a_signal_during_a_load_that_guards_signals(hurried: boolean)
         assert(Clock.sleep(Clock.seconds(30)))
       end
     end)
-    return nil, "the source gave up"
+    return nil, Failure.new("the source gave up")
   end)
   assert(Net.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, tls = certs, serve = function(_conn: Net.Conn)
   end })
@@ -487,11 +487,11 @@ local function test_a_stop_during_a_load_that_goes_on_still_ends_connections_at_
   local serving: Ended = { ended = false }
   local loading: Ended = { ended = false }
   local begun, waited_for = false, false
-  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+  local certs = Tls.certs(function(_min?: integer): ({Tls.Pair}) | (nil, Failure)
     local _held <close> = loading
     Poll.shielded(function() assert(Clock.sleep(Clock.seconds(5))) end)
     waited_for = true
-    return nil, "the source gave up"
+    return nil, Failure.new("the source gave up")
   end)
   assert(Net.serve{
     listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, tls = certs,

@@ -122,7 +122,7 @@ end
 function verb_spec.read(verb: string, command: Flags.Command, argv: {string}): string, verb_spec.Read?, string
   local read: mut {verb_spec.Read} = {}
   local ran, why = Flags.dispatch(argv, 1, { [verb] = described_only(command, read, {}) }, "cosmic")
-  if ran == nil then return why, nil, "" end
+  if ran == nil then return tostring(why), nil, "" end
   return "", read[1], ran.help
 end
 

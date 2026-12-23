@@ -153,13 +153,20 @@ local CONNECTION_WINDOW <const> = 1024 * 1024
 --- make each of `max_streams` streams hold one (HPACK makes a large one
 --- a few bytes on the wire).
 local HEADS_HELD <const> = 8
---- What one read of a reply's Reader asks for.
-local CHUNK <const> = 64 * 1024
 --- How many bytes of its replies a client must take for each `timeout_ns`
 --- they wait for its window: as many as one write of an HTTP/1.1 reply.
 local PACE <const> = 64 * 1024
+--- The most one write sends, but for a head in one larger frame.
+local WRITE_MOST <const> = 64 * 1024
+--- The largest frame of a reply's body, and what one read of its Reader
+--- asks for: one write takes it whole.
+local FRAME_MOST <const> = WRITE_MOST - h2_rules.HEAD_BYTES
 --- How long the writer has to send what is queued once the connection ends.
 local FLUSH_NS <const> = Clock.seconds(1)
+--- How long a connection that has opened no stream is not yet idle: a
+--- client sends its first request as it connects, and a full server that
+--- closed the connection before it was read would serve none.
+local FRESH_NS <const> = Clock.ms(250)
 
 --- A Reader of `first`, then of `rest`: the bytes read past the preface
 --- of a connection in the clear, before its own.
@@ -594,7 +601,7 @@ end
 --- 1 for a head, which no window bounds.
 local function window_of(c: Link, x: Exchange): integer
   if x.want == 0 then return 1 end
-  return math.min(x.want, c.core.flow.send_window, x.flow.send_window, c.core.peer_frame_size)
+  return math.min(x.want, c.core.flow.send_window, x.flow.send_window, c.core.peer_frame_size, FRAME_MOST)
 end
 
 --- What the waits of `x`'s reply for the client's window come to since the
@@ -806,7 +813,7 @@ local function send_reply(c: Link, x: Exchange, method: string, reply: h2_server
   end)
   local left = length
   while true do
-    local piece, why = r:read(if left ~= nil then math.min(left, CHUNK) else CHUNK end)
+    local piece, why = r:read(if left ~= nil then math.min(left, FRAME_MOST) else FRAME_MOST end)
     if piece == nil then
       if not x.reset and c.core.failed == nil then
         c.o.report("http: " .. where .. ": the reply's body: " .. tostring(why))
@@ -1030,22 +1037,33 @@ function Steps.on_body(c: Link, id: integer, data: string, length: integer, endi
   if ending then remote_end(c, x) end
 end
 
---- Writes what is queued, in one write each time it wakes, until the
---- connection has ended and the queue is empty.
+--- Writes what is queued each time it wakes, until the connection has
+--- ended and the queue is empty: at most [`WRITE_MOST`] bytes at once, so
+--- that each has the connection's time limit, as over HTTP/1.1.
 local function run_writer(c: Link)
   while true do
-    if #c.core.queue == 0 then
+    local queue = c.core.queue
+    if #queue == 0 then
       if c.core.failed ~= nil then return end
       local ok, _ = c.core.wake_writer:wait()
       if not ok then return end
     else
-      local data = table.concat(c.core.queue)
       c.core.queue, c.core.queued = {}, 0
-      local ok, why = c.writer:write(data)
+      local ok, why: (true)?, Failure? = true, nil
+      local first = 1
+      while ok and first <= #queue do
+        local last, size = first, #queue[first]!
+        while last < #queue and size + #queue[last + 1]! <= WRITE_MOST do
+          last = last + 1
+          size = size + #queue[last]!
+        end
+        ok, why = c.writer:write(table.concat(queue, "", first, last))
+        first = last + 1
+      end
       c.core.room:notify_all()
       Steps.pass_turn(c)
       if not ok then
-        Steps.finish(c, why)
+        Steps.finish(c, why!)
         return
       end
     end
@@ -1131,13 +1149,26 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
       end_all()
     end
   end)
+  local began = Clock.monotonic_ns()
+  local settled_at = began + math.min(FRESH_NS, o.idle_ns)
+  --- How long the connection is still fresh, 0 once it is not.
+  local function fresh(): integer
+    return if c.last_id == 0 and not c.draining then math.max(0, settled_at - Clock.monotonic_ns()) else 0 end
+  end
+  local leaving = false
   o.started(function()
-    Steps.goaway(c, H2.NO_ERROR, "")
+    leaving = true
+    if fresh() == 0 then Steps.goaway(c, H2.NO_ERROR, "") end
   end)
   -- The connection's own task: ends one idle past `idle_ns`, and one
   -- draining once its last stream is done.
   while c.core.failed == nil do
-    if c.active == 0 then
+    local unsettled = fresh()
+    if leaving and unsettled == 0 then Steps.goaway(c, H2.NO_ERROR, "") end
+    if c.active == 0 and unsettled > 0 then
+      local ok, why = c.busy:wait(unsettled)
+      if not ok and why.kind ~= "timeout" then break end
+    elseif c.active == 0 then
       if c.draining then
         Steps.finish(c, Failure.coded("h2: the connection ended with GOAWAY", H2.NO_ERROR))
         break
@@ -1145,7 +1176,9 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
       o.idle(true)
       -- A full server ends it at once, before there is a wait to wake.
       if not c.draining then
-        local ok, why = c.busy:wait(o.idle_ns)
+        -- The time it was fresh is idle time too.
+        local waited = if c.last_id == 0 then Clock.monotonic_ns() - began else 0 end
+        local ok, why = c.busy:wait(math.max(0, o.idle_ns - waited))
         if not ok then
           if why.kind ~= "timeout" then
             o.idle(false)

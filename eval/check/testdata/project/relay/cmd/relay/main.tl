@@ -47,7 +47,7 @@ return function(argv: {string}): integer
     return 0
   end
   local got, refused = Flags.parse(argv, 1, COMMAND.spec or {})
-  if got == nil then return complain(refused) end
+  if got == nil then return complain(tostring(refused)) end
   local port = math.tointeger(tonumber(got.words[1] or ""))
   if port == nil or port < 0 or port > 65535 then return complain("the listen port is no port") end
   local target = relay.target(got.words[2] or "")
