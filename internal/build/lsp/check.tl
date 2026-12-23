@@ -456,6 +456,8 @@ end
 
 --- The options of the session's program: the declarations of the standard library the tool carries, which in cosmic's own tree
 --- is the tree's own, built of it. Every error refuses in a project, and in cosmic's own tree every one that no marker holds.
+--- Whether a marker may stand (a new one may not, and one that holds nothing goes) is told by `cosmic check` alone
+--- ([`internal.build.ceilings_base`]).
 local function options_of(checker: Checker): Pipeline.Options
   local own = source.standing(checker.source).own
   local reused = checker.options

@@ -6,6 +6,7 @@
 
 local Fs = require("cosmic.fs")
 local session_fixture = require("internal.build.lsp.session_fixture")
+local tree = require("internal.build.tree")
 
 local at, change, initialize = session_fixture.at, session_fixture.change, session_fixture.initialize
 local open, project, publications = session_fixture.open, session_fixture.project, session_fixture.publications
@@ -94,6 +95,30 @@ local function test_a_change_of_the_public_line_checks_the_dependents_again()
   local refused = "[lib.priv.helper is private to lib/priv/; only a file inside it may import it (its entry is " ..
     "lib/priv/init.tl), or the module can say `--- @public`]"
   assert(told_main(ran) == refused .. "[]" .. refused, told_main(ran))
+end
+
+--- In cosmic's own tree a marker that comes to a declaration or goes checks the dependents again, which are told of its error
+--- where no marker holds it; a marker of a body checks none.
+local function test_a_change_of_a_marker_of_a_declaration_checks_the_dependents_again()
+  local root = assert(Fs.mkdtemp("cosmic-lsp-"))
+  -- What tells cosmic's own tree ([`internal.build.tree`]).
+  assert(Fs.mkdirs(root .. "/core"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/internal/build/importer.tl", "return 1\n"))
+  local function holding(marker: string): string
+    return "local record Held\n  co: thread?" .. marker .. "\nend\nlocal h: Held = { co = nil }\nreturn h\n"
+  end
+  assert(Fs.write(root .. "/helper.tl", holding(" -- declared: thread_type")))
+  local main = 'local helper = require("helper")\nprint(helper)\n'
+  local ran = served_between(root, {
+    { initialize(root), open(root, "helper.tl", holding(" -- declared: thread_type")), open(root, "main.tl", main) },
+    { change(root, "helper.tl", holding("")) },
+    { change(root, "helper.tl", holding(" -- checked: map_field")) },
+    { change(root, "helper.tl", holding(" -- declared: thread_type")) },
+  }, function(_after: integer) end, nil, (assert(tree.built_from(root))))
+  local told = told_main(ran)
+  assert(told:find("[][helper is refused (helper.tl:2:", 1, true) == 1 and told:sub(-3) == "][]", told)
+  assert(ran.dependents == 2, tostring(ran.dependents))
 end
 
 --- Whether the request was sent.

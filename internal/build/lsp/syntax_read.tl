@@ -100,8 +100,14 @@ local function broken(pipeline: Pipeline.Built, sites: {Site}, listed: function(
       local outcome = pipeline.build:result(site.name, false)
       if outcome ~= nil and #outcome.errors > 0 then
         local own = pipeline.project ~= true
-        local left = Driver.unheld(outcome, own, if own then written(site.name) else nil end)
-        for _, problems in ipairs({ outcome.syntax, left.scope_errors, left.declared, left.bodies }) do
+        local told: mut {{Driver.Problem}} = {}
+        if own then
+          local left = Driver.unheld(outcome, true, written(site.name))
+          told = { outcome.syntax, left.scope_errors, left.declared, left.bodies }
+        else
+          told = { outcome.errors }
+        end
+        for _, problems in ipairs(told) do
           for _, problem in ipairs(problems) do
             out[#out + 1] = { line = site.line, column = site.column, message = site.name .. " is refused (" ..
                 outcome.source.filename .. ":" .. tostring(problem.y) .. ":" .. tostring(problem.x) .. "): " ..
