@@ -1445,7 +1445,7 @@ function writer.write_result(handle: work.Handle, out: string,
       -- A module left out is in no signature, so its file may be gone while the projection stands.
       local took, _ = hold_lock(handle, out, reader)
       if took ~= nil then
-        local _, _ = LeftRows.again(db, layout)
+        local _, _ = LeftRows.again(db, layout, pending)
         if took then rebuild_lock.release() end
       end
     end
@@ -1531,7 +1531,7 @@ function writer.write_result(handle: work.Handle, out: string,
   end
   -- Kept only for what reads the documentation, so a failure costs the modules left out their pages, not the write.
   if ok and partial and is_projection then
-    local _, _ = LeftRows.keep(db, layout)
+    local _, _ = LeftRows.keep(db, layout, pending)
   end
   if ok then
     local vacuumed, vacuum_why = db:run("VACUUM out INTO ?1", { text(out .. ".building") })

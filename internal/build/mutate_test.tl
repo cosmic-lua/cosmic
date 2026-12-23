@@ -159,6 +159,7 @@ end
 local function test_a_child_takes_no_reboot_mark()
   local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = "/t", PATH = "/bin" })
   assert(env["COSMIC_REBOOTED"] == nil and env["COSMIC_REBOOTED_TOOL"] == nil and env["PATH"] == "/bin")
+  assert(env["COSMIC_TEST_ON_CHECKED"] == "0", "a mutant would be judged on the checked core")
 end
 
 --- The tests are the modules whose imports reach the module, those that import it first, then those named like it; in

@@ -251,6 +251,18 @@ function Ip.unmap_text(host: string): string
   return if #four == 4 then table.concat(four, ".") else host end
 end
 
+--- Whether `host` is a number, or ends in one, and is no address in full:
+--- `127.1`, `2130706433` and `0x7f000001` reach 127.0.0.1 by the system's
+--- reading, and look like a name to every rule here.
+---
+---     assert(Ip.partial("127.1") and not Ip.partial("127.0.0.1"))
+function Ip.partial(host: string): boolean
+  -- Its last label a number, in either spelling; most names end in none.
+  return host:find("[%xxX]%.?$") ~= nil and (host:find("^%d+%.?$") ~= nil or host:find("%.%d+%.?$") ~= nil or
+    host:find("^0[xX]%x*%.?$") ~= nil or host:find("%.0[xX]%x*%.?$") ~= nil) and
+    host:find(":", 1, true) == nil and Ip.address(host) == nil
+end
+
 --- Whether `host` is an address of 127/8 in the strict IPv4 spelling
 --- (`127.0.0.1`). A name (`localhost`), a shortened or octal spelling, an
 --- IPv6 address or a port is none.

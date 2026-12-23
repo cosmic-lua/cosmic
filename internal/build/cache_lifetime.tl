@@ -26,7 +26,7 @@
 --- - its rebuild lock ([`internal.build.rebuild_lock`]) is taken, so no run is
 ---   building, testing or writing there, and stays held to the end;
 --- - no live process runs or has open a file in it
----   ([`retire.holders`]): a tool left running for weeks with no other
+---   ([`host_holders.all`]): a tool left running for weeks with no other
 ---   run in its checkout reads its modules from there. Where that cannot be
 ---   told, every directory stays;
 --- - the directory is renamed aside before anything is removed, under
@@ -70,6 +70,8 @@ local sys = require("cosmic.sys")
 local build_paths = require("internal.build.paths")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local retire = require("internal.build.retire")
+local host_holders = require("internal.build.host_holders")
+local holders = require("internal.cosmic.holders")
 
 local record cache_lifetime
   --- What a pass did.
@@ -200,7 +202,7 @@ local function remove(path: string, name: string, base: string, now: integer,
 end
 
 --- One entry of the base, a candidate by its name.
-local function consider(base: string, name: string, now: integer, asker: retire.Asker,
+local function consider(base: string, name: string, now: integer, asker: host_holders.Asker,
                         report: cache_lifetime.Report)
   local path = base .. "/" .. name
   local st = look(path)
@@ -216,8 +218,8 @@ local function consider(base: string, name: string, now: integer, asker: retire.
   if not expired(layout.used, name, now) then return end
   if not built(layout) then return end
   -- Before the lock: a run in that checkout would wait for the answer.
-  local holders = retire.held(asker)
-  if holders == nil or retire.holder_of(path, holders) ~= nil then
+  local held = host_holders.held(asker)
+  if held == nil or holders.holder_of(path, held) ~= nil then
     report.busy[#report.busy + 1] = path
     return
   end
@@ -238,14 +240,14 @@ end
 --- removed if its record of use is stale, names a checkout that is gone,
 --- or is missing (a removal that began takes it first), and no process
 --- holds it, as the pass would have.
-local function sweep(base: string, name: string, now: integer, asker: retire.Asker, report: cache_lifetime.Report)
+local function sweep(base: string, name: string, now: integer, asker: host_holders.Asker, report: cache_lifetime.Report)
   local path = base .. "/" .. name
   local st = look(path)
   if st == nil or st.kind ~= "dir" or st.uid ~= sys.getuid() then return end
   local used = build_paths.under(path).used
   if age(used, now) ~= "missing" and not expired(used, name:sub(1, 64), now) then return end
-  local holders = retire.held(asker)
-  if holders == nil or retire.holder_of(path, holders) ~= nil then return end
+  local held = host_holders.held(asker)
+  if held == nil or holders.holder_of(path, held) ~= nil then return end
   local gone, gone_why = Fs.remove_tree(path)
   if gone then
     report.removed[#report.removed + 1] = path
@@ -311,7 +313,7 @@ end
 --- say, at `now` (default the present), starting no removal after `budget`
 --- nanoseconds (default five seconds), judging records of use in `view`
 --- (default this process's, [`internal.build.paths`]' `view`), and what processes hold by `procs`
---- ([`retire.holders`]). Never removes `own`, only the checkout a compare
+--- ([`host_holders.all`]). Never removes `own`, only the checkout a compare
 --- wrote in it.
 function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view?: string,
                               procs?: string): cache_lifetime.Report
@@ -334,7 +336,7 @@ function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view
   report.ran = true
   prune_against(own, now, report)
   local own_name = Fs.basename(own)
-  local asker = retire.asker(procs)
+  local asker = host_holders.asker(procs)
   local started_ns = Clock.monotonic_ns()
   local finished = true
   for _, name in ipairs(names) do

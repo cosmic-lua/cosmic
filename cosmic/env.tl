@@ -79,6 +79,8 @@ local record Env
     "COSMIC_TEST_LEG"
     --- "1" stands on no shared verdict, "unsandboxed" on none where no worker is sandboxed.
     "COSMIC_TEST_NO_SHARED"
+    --- "0" leaves the tests that need the checked core not applicable, and builds no such core for them.
+    "COSMIC_TEST_ON_CHECKED"
     --- For a test of the runner, and CI's run of changed tests as macOS runs
     --- them: "other" stands in for another platform.
     "COSMIC_TEST_PLATFORM"

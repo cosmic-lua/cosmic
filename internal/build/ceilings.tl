@@ -33,9 +33,6 @@ local record Ceilings
   --- The pseudo code of a call the checker gave no function ([`internal.build.syntax_contracts`]'s `untyped`), the one finding of the
   --- stage `untyped`: a marker (`-- untyped: call`) names it as it names a code of the checker.
   mut untyped_code: string
-  --- The words of that finding: what it is and what to do.
-  mut untyped_message: string
-  mut untyped_fix: string
 
   --- A place where a finding and a marker disagree, for the check that tells it and the fix that mends it.
   type Spot = Markers.Spot
@@ -103,8 +100,6 @@ local record Ceilings
 end
 
 Ceilings.untyped_code = "call"
-Ceilings.untyped_message = "a call the checker gave no function, which no rule of the discipline judged"
-Ceilings.untyped_fix = "type what it calls through"
 
 function Ceilings.counted(count: Ceilings.Count, at?: string): string
   local marked = count.marked

@@ -75,6 +75,27 @@ local function test_a_change_to_a_comment_or_a_space_checks_no_dependent()
   assert(together.dependents == 1, tostring(together.dependents))
 end
 
+--- The line that opens a member of a closed directory to every importer checks its dependents again where it comes or goes,
+--- though it moves no token; the same line half typed checks none.
+local function test_a_change_of_the_public_line_checks_the_dependents_again()
+  local root = project()
+  assert(Fs.mkdirs(root .. "/lib/priv"))
+  assert(Fs.write(root .. "/lib/priv/init.tl", "local record priv\nend\nreturn priv\n"))
+  local closed = "--- @publi\n\n" .. integer
+  assert(Fs.write(root .. "/lib/priv/helper.tl", closed))
+  local main = 'local helper = require("lib.priv.helper")\nlocal n: integer = helper.twice(2)\nreturn n\n'
+  local ran = served_between(root, {
+    { initialize(root), open(root, "lib/priv/helper.tl", closed), open(root, "main.tl", main) },
+    { change(root, "lib/priv/helper.tl", "--- @publ\n\n" .. integer) },
+    { change(root, "lib/priv/helper.tl", "--- @public\n\n" .. integer) },
+    { change(root, "lib/priv/helper.tl", closed) },
+  }, function(_after: integer) end)
+  assert(ran.dependents == 2, tostring(ran.dependents))
+  local refused = "[lib.priv.helper is private to lib/priv/; only a file inside it may import it (its entry is " ..
+    "lib/priv/init.tl), or the module can say `--- @public`]"
+  assert(told_main(ran) == refused .. "[]" .. refused, told_main(ran))
+end
+
 --- Whether the request was sent.
 local record Asked
   mut asked: boolean

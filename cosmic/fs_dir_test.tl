@@ -1,4 +1,5 @@
 --- [`Fs.dir`]: a directory reached with no link on its path, and acted on one name at a time, never through a link.
+local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 
@@ -136,6 +137,52 @@ local function test_a_dir_removes_directories_and_makes_links(tmp: string)
   assert(errno == sys.EINVAL, tostring(errno))
   local _, _, rerrno = sys.rmdirat(d.fd, "../x")
   assert(rerrno == sys.EINVAL, tostring(rerrno))
+end
+
+--- What a descriptor holds is removed by the name it has now, and nothing that stands where it was.
+local function test_what_a_descriptor_holds_is_removed_where_it_was_moved(tmp: string)
+  local root = real(tmp)
+  assert(Fs.mkdirs(root .. "/a/empty"))
+  assert(Fs.mkdirs(root .. "/a/full/inner"))
+  assert(Fs.write(root .. "/a/file", "held"))
+  local function hold(name: string): integer
+    return (assert(sys.open(root .. "/a/" .. name, sys.O_RDONLY | sys.O_NOFOLLOW)))
+  end
+  local file, empty, full = hold("file"), hold("empty"), hold("full")
+  local _ <close> = Defer.new(function()
+    for _, fd in ipairs({ file, empty, full }) do
+      local _, _ = sys.close(fd)
+    end
+  end)
+  -- The file moves alone, and then the directory above both does.
+  assert(sys.rename(root .. "/a/file", root .. "/a/moved"))
+  assert(Fs.write(root .. "/a/file", "another"))
+  assert(sys.rename(root .. "/a", root .. "/b"))
+  assert(Fs.mkdirs(root .. "/a/empty"))
+  assert(sys.remove_held(file, root .. "/a/file"))
+  assert(sys.remove_held(empty, root .. "/a/empty"))
+  assert(Fs.read(root .. "/b/file") == "another" and not assert(Fs.status(root .. "/b/moved")).exists)
+  assert(assert(Fs.status(root .. "/a/empty")).is_dir and not assert(Fs.status(root .. "/b/empty")).exists)
+  -- Of a file with a second link, the name it was opened by goes and the other stays.
+  assert(Fs.write(root .. "/first", "linked"))
+  local linked = assert(sys.open(root .. "/first", sys.O_RDONLY))
+  assert(sys.link(root .. "/first", root .. "/second"))
+  assert(sys.remove_held(linked, root .. "/first"))
+  assert(sys.close(linked))
+  assert(not assert(Fs.status(root .. "/first")).exists and Fs.read(root .. "/second") == "linked")
+  -- A link that stands where it was, to another link of the file, is not followed.
+  local moved = assert(sys.open(root .. "/second", sys.O_RDONLY))
+  assert(sys.link(root .. "/second", root .. "/other"))
+  assert(sys.rename(root .. "/second", root .. "/third"))
+  assert(sys.symlink("other", root .. "/second"))
+  assert(sys.remove_held(moved, root .. "/second"))
+  assert(sys.close(moved))
+  assert(sys.readlink(root .. "/second") == "other", "the link is not removed")
+  assert(assert(Fs.status(root .. "/other")).exists ~= assert(Fs.status(root .. "/third")).exists, "one name goes")
+  local _, _, errno = sys.remove_held(full, root .. "/a/full")
+  assert(errno == sys.ENOTEMPTY, tostring(errno))
+  local again, _ = sys.remove_held(file, root .. "/a/file")
+  assert(not again, "a file with no name left is not removed again")
 end
 
 --- A held directory removes one name, a link as itself, and changes the mode of a file through the descriptor of that file.

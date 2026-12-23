@@ -531,6 +531,29 @@ local function test_proxy_and_browse_ask_no_daemon(tmp: string)
   assert(run(tmp, { "status" }).joined == nil)
 end
 
+--- The modules of a tailnet node that this process has loaded.
+local function node_modules(): string
+  local found: mut {string} = {}
+  for name in pairs(package.loaded) do
+    local text = tostring(name)
+    if (text .. "."):find("^cosmic%.tailnet%.") ~= nil or text:find("^cmd%.cosmic%.tailnet") ~= nil then
+      found[#found + 1] = text
+    end
+  end
+  table.sort(found)
+  return table.concat(found, " ")
+end
+
+--- A command that asks the daemon loads no module of the node, whose
+--- WireGuard and network stack would slow its start; the real `join` does.
+local function test_asking_the_daemon_loads_no_node(tmp: string)
+  for _, words in ipairs({ { "status" }, { "whois", "100.64.0.2" }, { "cert", "box.tail1234.ts.net" },
+      { "ping", "100.64.0.2" }, { "file", "list" }, { "file", "targets" } }) do
+    assert(#run(tmp, words).seen > 0, table.concat(words, " ") .. " asked no daemon")
+  end
+  assert(node_modules() == "", node_modules())
+end
+
 --- The words of the program a `run` names are its own, `--help` among them.
 local function test_run_leaves_the_programs_words_alone(tmp: string)
   local slot = assert(tailscale.spec.program_slot)
