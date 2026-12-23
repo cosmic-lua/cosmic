@@ -158,6 +158,10 @@ local CHUNK <const> = 64 * 1024
 --- How many bytes of its replies a client must take for each `timeout_ns`
 --- they wait for its window: as many as one write of an HTTP/1.1 reply.
 local PACE <const> = 64 * 1024
+--- The most one write sends.
+local WRITE_MOST <const> = 64 * 1024
+--- The largest frame of a reply's body: one write takes it whole.
+local FRAME_MOST <const> = WRITE_MOST - h2_rules.HEAD_BYTES
 --- How long the writer has to send what is queued once the connection ends.
 local FLUSH_NS <const> = Clock.seconds(1)
 
@@ -594,7 +598,7 @@ end
 --- 1 for a head, which no window bounds.
 local function window_of(c: Link, x: Exchange): integer
   if x.want == 0 then return 1 end
-  return math.min(x.want, c.core.flow.send_window, x.flow.send_window, c.core.peer_frame_size)
+  return math.min(x.want, c.core.flow.send_window, x.flow.send_window, c.core.peer_frame_size, FRAME_MOST)
 end
 
 --- What the waits of `x`'s reply for the client's window come to since the
@@ -1030,22 +1034,33 @@ function Steps.on_body(c: Link, id: integer, data: string, length: integer, endi
   if ending then remote_end(c, x) end
 end
 
---- Writes what is queued, in one write each time it wakes, until the
---- connection has ended and the queue is empty.
+--- Writes what is queued each time it wakes, until the connection has
+--- ended and the queue is empty: at most [`WRITE_MOST`] bytes at once, so
+--- that each has the connection's time limit, as over HTTP/1.1.
 local function run_writer(c: Link)
   while true do
-    if #c.core.queue == 0 then
+    local queue = c.core.queue
+    if #queue == 0 then
       if c.core.failed ~= nil then return end
       local ok, _ = c.core.wake_writer:wait()
       if not ok then return end
     else
-      local data = table.concat(c.core.queue)
       c.core.queue, c.core.queued = {}, 0
-      local ok, why = c.writer:write(data)
+      local ok, why: (true)?, Failure? = true, nil
+      local first = 1
+      while ok and first <= #queue do
+        local last, size = first, #queue[first]!
+        while last < #queue and size + #queue[last + 1]! <= WRITE_MOST do
+          last = last + 1
+          size = size + #queue[last]!
+        end
+        ok, why = c.writer:write(table.concat(queue, "", first, last))
+        first = last + 1
+      end
       c.core.room:notify_all()
       Steps.pass_turn(c)
       if not ok then
-        Steps.finish(c, why)
+        Steps.finish(c, why!)
         return
       end
     end
