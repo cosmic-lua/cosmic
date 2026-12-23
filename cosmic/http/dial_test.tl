@@ -1043,8 +1043,6 @@ local function test_a_killed_request_ends_its_connection()
   end
 end
 
---- Stacks no task runs any more keep their connections open and quiet:
---- a later run must not take one for a good one.
 local function test_a_kept_connection_closes_when_its_run_ends()
   local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local taken: Net.Conn? = nil
@@ -1070,6 +1068,8 @@ local function test_a_kept_connection_closes_when_its_run_ends()
   assert(conn:read() == false)
 end
 
+--- Stacks no task runs any more keep their connections open and quiet:
+--- a later run must not take one for a good one.
 local function test_a_connection_of_an_ended_run_is_not_used_though_it_looks_open()
   local asked = 0
   local current: Netstack.Stack? = nil

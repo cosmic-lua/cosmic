@@ -38,7 +38,8 @@ local record Waits
   --- has; 0 outside one.
   mut run?: function(): integer
   --- Called with a run's number once it has ended, when set: closes what
-  --- [`cosmic.http.fetch`] kept for later requests of that run.
+  --- [`cosmic.http.fetch`] kept for later requests of that run
+  --- alone. A connection of its own to the network serves later runs too.
   mut run_ended?: function(run: integer)
   --- When the nearest time wait of the run in progress ends, by
   --- [`Clock.monotonic_ns`]; nil outside a run, and where none waits.
