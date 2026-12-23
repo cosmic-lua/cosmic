@@ -562,6 +562,50 @@ this repository, where the agent's way of working shows in what it spends.
 [`eval/printed.tl`]: printed.tl
 [`eval/solved.tl`]: solved.tl
 
+## work on cosmic's own tree
+
+[`eval/tree`] measures what an agent pays to change cosmic: it says which of two commits of cosmic, or which of two
+agents or models on one commit, costs less for each solved task.
+
+```sh
+eval/tree --arm old=origin/main~40 --arm new=HEAD --out /tmp/tree --prepare       # asks no model
+ANTHROPIC_API_KEY=... eval/tree --arm old=origin/main~40 --arm new=HEAD --out /tmp/tree --model haiku \
+  --reps 6 --run-usd 0.2 --round-usd 10
+```
+
+A task ([`eval/tree_tasks.tl`]) is a small fix that has landed. Its change is kept in
+`eval/testdata/files/<task>/change.diff`. It is undone in each arm's own commit, not taken from the commit before it: a
+checkout builds its own tool, so two arms on one old commit would measure one tool. A run gets the tree without the
+fix and without its tests, as a repository of one commit with no remote, and is graded by those tests.
+
+`--prepare` proves the graders and costs nothing: on each commit, the tests must fail without the change and pass with
+it. A task that fails that, or whose change no longer undoes, is said to be UNFIT, leaves every arm, and makes the exit
+status 1. Take such a task out, or put a later fix in its place. The first tree in each of the `--jobs` slots
+takes some minutes to build, and each further one about a minute. A prepared task takes about 0.7 GB in `--out`, and
+each slot about 4 GB.
+
+The pinned release that a checkout builds with is newer than some of the fixes. A run that asks it for
+documentation, which may tell the fix, fails, and the report's "pinned release" source shows it.
+
+Both sandboxes refuse a server on the loopback address or a Unix socket, so `cosmic test` skips the tests that need one
+in a run, and the grade runs them. In a Claude Code cloud session, `git` is a wrapper that can fail in a run: run a
+paid round elsewhere.
+
+A round spends money, so it needs `--round-usd`: no run starts unless `--run-usd` more still fits, and `--run-usd` ends
+each run. Both agents look at it between requests, so a run can pass it by its last request. It goes on where it stopped, as [`eval/agent`] does, and its report is the same.
+
+`--runner claude` has the host's Claude Code do the tasks in place of the arm's `cosmic agent` ([`eval/claude.tl`]), as
+`--runner new=claude` for one arm. It has what the checkout gives it (AGENTS.md, `.claude/`), its usual tools and its
+subagents, in a sandbox that reaches the API's host alone. It has no web tools, as the fixes are public, and nothing
+that a user adds: no connectors, plugins, memory or instructions of their own. So it starts at fewer tokens than a
+session in use does. Two arms on one commit compare the two agents. The report says at how many tokens a run starts and
+what of its cost its subagents spent. Its "refused" are tool calls that failed, and a run past `--timeout` counts as
+having spent `--run-usd`, as Claude Code says no cost then. `--provider openrouter` sends either agent to OpenRouter.
+
+[`eval/claude.tl`]: claude.tl
+[`eval/tree`]: tree
+[`eval/tree_tasks.tl`]: tree_tasks.tl
+
 ## recording the agent guide
 
 doc/guides/agent.md quotes real `cosmic agent ask --model haiku` runs on
