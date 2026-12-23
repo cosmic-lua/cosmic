@@ -89,7 +89,7 @@ function Request.trusts_host(hosts: {string}, value?: string): boolean
   for _, host in ipairs(hosts) do
     -- "loopback" is a rule, never the name itself: a Host of `loopback` could resolve anywhere.
     if host == "loopback" then
-      if Url.loopback(named.host, true) then return true end
+      if Url.loopback(named.host, { browser = true }) then return true end
     elseif host == named.host then
       return true
     end

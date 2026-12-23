@@ -172,7 +172,8 @@ local record Passkeys
     --- is taken.
     require_verification?: boolean
     --- How long a login counts, in nanoseconds, at least a second; nil for
-    --- as long as the session.
+    --- as long as the session. It counts in whole seconds: a fraction is
+    --- dropped.
     max_age_ns?: integer
     --- The time in seconds since the epoch, for a test.
     now?: function(): integer
@@ -314,8 +315,8 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
   end
   local store = opts.store
   local max_age_ns = opts.max_age_ns
-  if max_age_ns ~= nil and max_age_ns < Clock.seconds(1) then
-    error("web: passkeys: max_age_ns is a number of nanoseconds, at least a second", 2)
+  if max_age_ns ~= nil and (math.type(max_age_ns) ~= "integer" or max_age_ns < Clock.seconds(1)) then
+    error("passkeys: max_age_ns is a number of nanoseconds, at least a second", 2)
   end
   local max_age = if max_age_ns ~= nil then max_age_ns // Clock.seconds(1) else nil end
   local verification: Webauthn.UserVerification = if opts.require_verification == true then "required" else "preferred" end

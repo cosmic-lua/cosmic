@@ -23,6 +23,7 @@ local tree_declares = require("internal.build.tree_checks.declares")
 local tree_docs = require("internal.build.tree_checks.docs")
 local tree_durations = require("internal.build.tree_checks.durations")
 local tree_failures = require("internal.build.tree_checks.failures")
+local tree_flags = require("internal.build.tree_checks.flags")
 local tree_readers = require("internal.build.tree_checks.readers")
 local tree_tests = require("internal.build.tree_checks.tests")
 local writer = require("internal.build.writer")
@@ -386,6 +387,46 @@ local function test_a_quieted_method_no_record_declares_is_refused(dir: string)
   assert(support.nth(found, 2):find("^cosmic%.gone Gone is quieted") ~= nil, found[2])
 end
 
+--- A public field or parameter that names a length of time with no unit is refused by its place, and so is a listed
+--- one that names none; one that names its unit passes, and a listed one that does not passes.
+local function test_a_duration_with_no_unit_is_refused(dir: string)
+  local db = fixture.database(dir, {
+    ["cosmic/thing.tl"] = source(
+      "local record Thing",
+      "end",
+      "--- Waits.",
+      "function Thing.wait(_timeout: integer) end",
+      "--- Sleeps.",
+      "function Thing.sleep(_timeout_ns?: integer) end",
+      "return Thing"),
+  })
+  local found = tree_durations.durations(db, {})
+  assert(#found == 1, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("^cosmic/thing%.tl:4: cosmic%.thing wait names `_timeout`") ~= nil, found[1])
+  found = tree_durations.durations(db, { "cosmic.thing wait", "cosmic.thing gone" })
+  assert(#found == 1 and support.nth(found, 1):find("^cosmic%.thing gone is listed") ~= nil, table.concat(found, "\n"))
+end
+
+--- A public function that takes a flag by its place is refused by its place, and so is a listed one that takes none;
+--- one that takes an options record passes, and a listed one that does take a flag passes.
+local function test_a_flag_taken_by_its_place_is_refused(dir: string)
+  local db = fixture.database(dir, {
+    ["cosmic/thing.tl"] = source(
+      "local record Thing",
+      "end",
+      "--- Opens.",
+      "function Thing.open(_path: string, _plain?: boolean) end",
+      "--- Reads.",
+      "function Thing.read(_opts?: {string: boolean}) end",
+      "return Thing"),
+  })
+  local found = tree_flags.flags(db, {})
+  assert(#found == 1, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("^cosmic/thing%.tl:4: cosmic%.thing open takes `_plain%?: boolean`") ~= nil, found[1])
+  found = tree_flags.flags(db, { "cosmic.thing open", "cosmic.thing gone" })
+  assert(#found == 1 and support.nth(found, 1):find("^cosmic%.thing gone is listed") ~= nil, table.concat(found, "\n"))
+end
+
 --- A public function that answers words where it fails is refused by its place, whether its module declares it or its
 --- record's field does; one that answers a `Failure`, or takes such a function, passes, and so does one listed until it
 --- answers a Failure too.
@@ -442,6 +483,29 @@ local function test_which_signatures_name_no_unit()
       "function T.f(opts?: T.Options): integer",
   }) do
     assert(#tree_durations.named(signature) == 0, signature)
+  end
+end
+
+--- Only an optional boolean taken by its place is a flag: not one of a record, a callback's, or a required one.
+local function test_which_signatures_take_a_flag()
+  for _, signature in ipairs({
+      "function T.f(a: string, plain?: boolean): string",
+      "function T:f<T>(x: {string: T}, force?: boolean)",
+      "f: function(self: T, path: string, force?: boolean): (true) | (nil, Failure)",
+      "mut f?: (function(browser?: boolean): boolean)?",
+      "function T.f(a: string, mut plain?: boolean)",
+  }) do
+    assert(#tree_flags.positional(signature) == 1, signature)
+  end
+  for _, signature in ipairs({
+      "function T.f(opts?: T.Options): boolean",
+      "function T.f(fn: function(flag?: boolean): string)",
+      "function T.f(value: boolean): T.Value",
+      "function T.f(w: T.Writing, value: boolean?)",
+      "function T.f(a: string): (true) | (nil, Failure)",
+      "plain?: boolean",
+  }) do
+    assert(#tree_flags.positional(signature) == 0, signature)
   end
 end
 

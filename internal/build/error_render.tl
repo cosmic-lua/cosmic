@@ -104,7 +104,13 @@ local function docs_pointer(result: Driver.Outcome, problem: Driver.Problem, hin
     return ""
   end
   local databases, public = hints()
-  local found = symbols.named(databases, public, name)
+  local found: mut {string} = {}
+  for _, symbol in ipairs(symbols.named(databases, public, name)) do
+    -- A refused `require` says the module is not there, and the docs a last build left may still hold it.
+    if problem.code ~= "require_unknown" or symbol ~= name then
+      found[#found + 1] = symbol
+    end
+  end
   if #found == 0 then
     return ""
   end

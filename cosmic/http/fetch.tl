@@ -556,7 +556,7 @@ end
 local function networked(host: string, port: integer, client: Tls.Client?, deadline: integer?, public: boolean): (Net.Conn) | (nil, Failure)
   if port == 0 then return nil, Failure.new(host .. " port 0: there is no such port") end
   -- A name of this machine's leads nowhere else, whatever DNS says.
-  local addresses = if Url.loopback(host, true) and Ip.address(host) == nil then { "127.0.0.1", "::1" } else nil end
+  local addresses = if Url.loopback(host, { browser = true }) and Ip.address(host) == nil then { "127.0.0.1", "::1" } else nil end
   return Net.dial(host, port, { connect_ns = Clock.left(deadline), addresses = addresses, tls = client, public_only = public })
 end
 

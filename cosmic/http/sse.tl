@@ -29,7 +29,7 @@ local record Sse
     --- The `retry:` field, the client's reconnection delay in
     --- milliseconds; nil or 0 for none. Anything else but a positive
     --- integer raises.
-    retry?: integer
+    retry_ms?: integer
     --- A comment (`: text` lines), which a client ignores: a heartbeat.
     comment?: string
   end
@@ -151,10 +151,10 @@ function Sse.format(ev: Sse.Event): string
   if id ~= nil then
     out[#out + 1] = "id: " .. field_text("id", id, "[\r\n%z]") .. "\n"
   end
-  local retry = ev.retry
+  local retry = ev.retry_ms
   if retry ~= nil and retry ~= 0 then
     if retry < 0 then
-      error("sse: retry must be a positive integer of milliseconds", 2)
+      error("sse: retry_ms must be a positive integer of milliseconds", 2)
     end
     out[#out + 1] = ("retry: %d\n"):format(retry)
   end

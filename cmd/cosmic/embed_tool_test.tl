@@ -995,7 +995,7 @@ return function(): integer
   -- The zones the program carries: the only ones any program reads.
   local zone = assert(Time.zone("Asia/Kolkata"))
   print(Time.format_rfc3339(0, zone, { zone_name = true }))
-  error("coverage collection is already active", 0)
+  error("coverage: collection is already active", 0)
 end
 ]]))
   local names, trouble = embed.tree(tmp, true)
@@ -1005,7 +1005,7 @@ end
   assert(r.stdout == "1970-01-01T05:30:00+05:30[Asia/Kolkata]\n",
     "a program reads the zones it carries: " .. tostring(r.stdout))
   local err = assert(r.stderr)
-  assert(err:find("cosmic: coverage collection is already active", 1, true),
+  assert(err:find("cosmic: coverage: collection is already active", 1, true),
     "the message is reported: " .. err)
   assert(err:find("Coverage.start (cosmic/coverage.tl:", 1, true),
     "and the guidance that matches it: " .. err)
@@ -1135,7 +1135,7 @@ local function test_stamp_names_the_commit_a_program_is_built_from(tmp: string)
   assert(Fs.write(root .. "/cmd/ver/main.tl", stamp_source))
   -- 2026-01-01 00:05 UTC, a day earlier where it was committed.
   local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "-0800" }
-  local repo = assert(Git.open(root, true))
+  local repo = assert(Git.open(root, { plain = true }))
   assert(repo:add({ "cmd/ver/main.tl" }))
   local oid = assert(repo:commit({ message = "ver", author = who, committer = who }))
   local program = support.build_dir(root) .. "/bin/ver"
