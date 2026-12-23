@@ -12,6 +12,7 @@ local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
 local build_paths = require("internal.build.paths")
+local exit_status = require("internal.build.exit_status")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local Fake = require("cosmic.fake")
 local Json = require("cosmic.json")
@@ -208,7 +209,7 @@ end
 --- would only say a refusal's findings again.
 local function test_a_seeded_refusal_ends_the_boot()
   assert(Zig.seeded_status(0, false) == 0)
-  assert(Zig.seeded_status(3, false) == Zig.refused_status and Zig.refused_status == 5)
+  assert(Zig.seeded_status(3, false) == Zig.refused_status and Zig.refused_status == exit_status.uncompiled)
   for _, status in ipairs({ 1, 2, 4 }) do
     assert(Zig.seeded_status(status, false) == nil, tostring(status))
   end

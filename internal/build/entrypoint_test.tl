@@ -66,7 +66,7 @@ printf '%s/o\n' "$3"
   assert(Fs.write(root .. "/bin/zig", [[#!/bin/sh
 printf '%s|%s\n' "$(pwd -P)" "$*" >> "$ZIG_CALLS"
 echo 'boot: what zig says'
-[ -z "${BOOT_FAILS:-}" ] || exit 5
+[ -z "${BOOT_FAILS:-}" ] || exit "$BOOT_FAILS"
 mkdir -p o/bin
 cat > o/bin/cosmic <<'EOF'
 #!/bin/sh
@@ -133,27 +133,30 @@ local function test_it_refuses_to_boot_under_cosmic_auto_boot_0(tmp: string)
   assert(zig_calls(tmp) == "", zig_calls(tmp))
 end
 
---- A boot that fails passes its status on, and no tool runs.
-local function test_a_failed_boot_answers_its_status(tmp: string)
+--- After a boot that fails no tool runs, and it exits with the table's codes ([`cmd.cosmic.help`]): 4 for a tree that
+--- does not compile, and 3 for no tool, whatever number the boot failed with; the status of one a signal ended is kept.
+local function test_a_failed_boot_answers_the_codes_every_verb_has(tmp: string)
   local root, bootstrap = checkout(tmp)
-  local result = run(tmp, root, bootstrap, root, { "test" }, { BOOT_FAILS = "1" })
-  assert(result.code == 5, tostring(result.stderr))
-  assert(result.stdout == "", tostring(result.stdout))
-  assert(tostring(result.stderr):find("bin/zig build boot failed (status 5)", 1, true),
-    tostring(result.stderr))
+  for status, code in pairs({ ["1"] = 3, ["4"] = 4, ["5"] = 3, ["130"] = 130 }) do
+    local result = run(tmp, root, bootstrap, root, { "test" }, { BOOT_FAILS = status })
+    assert(result.code == code, status .. ": " .. tostring(result.code) .. "\n" .. tostring(result.stderr))
+    assert(result.stdout == "", tostring(result.stdout))
+    assert(tostring(result.stderr):find("bin/zig build boot failed (status " .. status .. ")", 1, true),
+      tostring(result.stderr))
+  end
 end
 
 --- A failed boot whose internal/build/zig.tl the pinned release's checker refuses says that the file runs on the pinned
---- release, not on the tree; one that failed with the file accepted says nothing more. Either keeps the boot's status.
+--- release, not on the tree; one that failed with the file accepted says nothing more. Either exits as any failed boot does.
 local function test_a_boot_the_pinned_release_refuses_names_the_pin(tmp: string)
   local root, bootstrap = checkout(tmp)
   local note = "bin/cosmic: internal/build/zig.tl is in ci/bootstrap-files.txt, so it runs on the release " ..
     "ci/cosmic-driver.pin names, not on the tree"
-  local refused = run(tmp, root, bootstrap, root, { "test" }, { BOOT_FAILS = "1", ZIG_TL_REFUSED = "1" })
-  assert(refused.code == 5, tostring(refused.stderr))
+  local refused = run(tmp, root, bootstrap, root, { "test" }, { BOOT_FAILS = "4", ZIG_TL_REFUSED = "1" })
+  assert(refused.code == 4, tostring(refused.stderr))
   assert(tostring(refused.stderr):find(note, 1, true), tostring(refused.stderr))
   local other = run(tmp, root, bootstrap, root .. "/sub/dir", { "test" }, { BOOT_FAILS = "1" })
-  assert(other.code == 5, tostring(other.stderr))
+  assert(other.code == 3, tostring(other.stderr))
   assert(not tostring(other.stderr):find(note, 1, true), tostring(other.stderr))
 end
 

@@ -1279,11 +1279,12 @@ function Zig.with_lock(output: string, environment: {string:string},
 end
 
 --- The exit status of a boot that ended where its stage refused the tree,
---- a seeded boot's or zig's ([`Zig.stage_refused`]), having said why: one
---- no other way out of bin/zig gives (a zig build exits 1, and the pinned
---- release's refusal of this file exits 4), so internal/build/reboot.tl can
---- tell it says the findings.
-Zig.refused_status = 5
+--- a seeded boot's or zig's ([`Zig.stage_refused`]), having said why:
+--- internal/build/exit_status.tl's `uncompiled`, what every verb exits with
+--- for code that does not compile. The pinned release exits with it too
+--- where it refuses this file; the mark the stage leaves tells
+--- internal/build/reboot.tl the two apart.
+Zig.refused_status = 4
 
 --- The mark internal/build/boot.tl's `--stage` leaves in the build directory where the tree's checker refused the
 --- tree, by its name there (internal/build/paths.tl's [`Layout.refused`], which internal/build/zig_test.tl holds this
