@@ -137,6 +137,13 @@ local record link_index
     resolved_by: string?
   end
 
+  --- Every link the parse recorded in a planned module or a declaration,
+  --- each under the module its docs name, in file and line order. The compiler a boot puts in, which [`internal.build.derivation`] names
+  --- `lang/`, is the tree's by no link: it is that tree's Lua.
+  --- Then every link the stage read of a file that is no module (`linked`).
+  --- Its columns are those of [`link_index.Raw`].
+  raw_links: string
+
   --- The row of `meta` a tool's database names its library by ([`link_index.library_digest`]).
   library_key: string
 
@@ -198,13 +205,9 @@ end
 
 local text = bind.text
 
---- Every link the parse recorded in a planned module or a declaration,
---- each under the module its docs name, in file and line order. The compiler a boot puts in, which [`internal.build.derivation`] names
---- `lang/`, is the tree's by no link: it is that tree's Lua.
---- Then every link the stage read of a file that is no module (`linked`).
-local raw_links =
-  "SELECT m.path, i.file, l.line, l.column, l.form, " ..
-  "CASE l.doc WHEN 1 THEN 'doc' ELSE 'comment' END, l.text, l.target, l.own, l.alias " ..
+link_index.raw_links =
+  "SELECT m.path AS from_module, i.file AS from_file, l.line, l.column, l.form, " ..
+  "CASE l.doc WHEN 1 THEN 'doc' ELSE 'comment' END AS source, l.text, l.target, l.own, l.alias " ..
   "FROM (SELECT path FROM plan UNION SELECT path FROM inputs WHERE " .. AnalysisSchema.declaration("kind") .. ") m " ..
   "JOIN inputs i ON i.path = m.path AND i.origin <> 'vendor' " ..
   "JOIN links l ON l.source_hash = i.source_hash " ..
@@ -213,7 +216,7 @@ local raw_links =
   "FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind " ..
   "ORDER BY 2, 3, 4"
 
---- One digest of what the rows of [`raw_links`] are a function of, without reading a link: the links of a source are
+--- One digest of what the rows of [`link_index.raw_links`] are a function of, without reading a link: the links of a source are
 --- what `meta`'s `analyzer` parsed of the text its hash names, and those of a file that is no module what its
 --- `links_by` found in the bytes `linked` names, so the two, the sources and files with their hashes, which of them
 --- are parsed, and the plan say every row. A change to either code forgets the rows it made
@@ -574,9 +577,9 @@ local function remember(db: Database, fingerprint: string, code: string, root: s
   put:close()
 end
 
---- The rows of [`raw_links`] in `db`, or nil and why.
+--- The rows of [`link_index.raw_links`] in `db`, or nil and why.
 local function raw_rows(db: Database): {link_index.Raw}?, string
-  local found, trouble = db:rows(raw_links)
+  local found, trouble = db:rows(link_index.raw_links)
   if found == nil then
     return nil, tostring(trouble)
   end

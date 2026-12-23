@@ -189,12 +189,22 @@ local function answers_for(view: View, index: integer, module: string): boolean
   return view.owners[module] == index
 end
 
+--- Whether the database at `index` of `view` covers a link that `from_module` makes to `module`: it covers the caller
+--- ([`answers_for`]), or it keeps the last good rows of `module`, which no other database has a link to.
+local function answers_for_link(view: View, index: integer, from_module: string, module: string): boolean
+  local kept = view.kept
+  return answers_for(view, index, from_module) or
+    (kept ~= nil and kept[index] == true and module ~= "" and view.owners[module] == index)
+end
+
 --- One lookup over `databases`, in order, with a module found in an
 --- earlier database hiding it in every later one.
 --- @param look what to read from each database
+--- @param linked_module the module an item links to, "" for an item that is no link
 function Usage.across<T>(view: View,
                          look: function(Sqlite.Handle, boolean): {T}?, string,
-                         module_of: function(T): string): mut {T}?, string
+                         module_of: function(T): string,
+                         linked_module?: function(T): string): mut {T}?, string
   local out: mut {T} = {}
   for index, db in ipairs(view.databases) do
     local documented, documented_trouble = has_docs(db)
@@ -207,7 +217,8 @@ function Usage.across<T>(view: View,
         return nil, trouble
       end
       for _, item in ipairs(found) do
-        if answers_for(view, index, module_of(item)) then
+        local linked = if linked_module ~= nil then linked_module(item) else "" end
+        if answers_for_link(view, index, module_of(item), linked) then
           out[#out + 1] = item
         end
       end
@@ -222,6 +233,44 @@ end
 
 function Usage.calling_module(use: Use): string
   return use.from_module
+end
+
+--- The module `use` links to, "" for a use that is no link.
+function Usage.linked_module(use: Use): string
+  return if use.link then use.module else "" end
+end
+
+--- The functions [`Usage.unused_of`] finds in each database of `view`, less those that a module of another uses: one
+--- the build lacks, whose last good rows are in a database of their own ([`View.kept`]).
+function Usage.unused_across(view: View): {Unused}?, string
+  local found, trouble = Usage.across(view, Usage.unused_of, function(u: Unused): string
+    return u.module
+  end)
+  if found == nil then return nil, trouble end
+  -- By the function's module and name: whether a module that is no test uses it.
+  local used: mut {string: boolean} = {}
+  for index, db in ipairs(view.databases) do
+    if view.kept ~= nil and view.kept[index] == true then
+      local rows, rows_trouble = db:rows("SELECT DISTINCT module, symbol, from_module FROM uses WHERE module <> from_module")
+      if rows == nil then return nil, tostring(rows_trouble) end
+      for _, row in ipairs(rows) do
+        local from = row:text(3)
+        if view.owners[from] == index then
+          local key = row:text(1) .. "\n" .. row:text(2)
+          used[key] = used[key] == true or from:sub(-5) ~= "_test"
+        end
+      end
+    end
+  end
+  local out: mut {Unused} = {}
+  for _, one in ipairs(found) do
+    local by = used[one.module .. "\n" .. one.symbol]
+    if by ~= true then
+      out[#out + 1] = { module = one.module, symbol = one.symbol, file = one.file, line = one.line,
+        own_file = one.own_file, tests = one.tests or by == false }
+    end
+  end
+  return out, ""
 end
 
 --- The database `owner` stands for: an owner is the index of a database
@@ -383,7 +432,7 @@ local function count_links(view: View, module: string,
           (is_public(view, module) and is_public(view, from_module) and not symbols.is_tool_page(from_module))
         -- One place per line, as [`Doc.uses`] lists them.
         local position = row:text(2) .. "\n" .. tostring(row:integer(3))
-        if counted and answers_for(view, index, from_module) and seen[position] ~= true then
+        if counted and answers_for_link(view, index, from_module, module) and seen[position] ~= true then
           seen[position] = true
           total = total + 1
         end

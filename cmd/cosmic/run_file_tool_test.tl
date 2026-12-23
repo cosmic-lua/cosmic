@@ -517,7 +517,7 @@ local function test_a_left_out_sibling_is_told_on_every_run(tmp: string)
 end
 
 --- What a run left out keeps its last good documentation, for as long as its file is in the tree: a broken module, what
---- requires it, and the uses each makes of the others. The next whole build leaves nothing of it behind.
+--- requires it, the uses each makes of the others and the links other files make to it. The next whole build leaves nothing of it behind.
 local function test_a_left_out_module_keeps_its_last_good_documentation(tmp: string)
   local function lib(name: string, before: string, value: string): string
     return "--- The module " .. name .. ".\n" .. before .. "local record M\nend\n--- Answers of " .. name ..
@@ -526,7 +526,11 @@ local function test_a_left_out_module_keeps_its_last_good_documentation(tmp: str
   local bad <const> = 'local Good = require("good")\n'
   local root = tree_of(tmp, "kept", { ["good.tl"] = lib("one", "", "1"), ["bad.tl"] = lib("two", bad, "Good.one()"),
     ["leans.tl"] = lib("three", 'local Bad = require("bad")\n', "Bad.two()"),
-    ["main.tl"] = 'print(require("good").one())\n' })
+    ["kit/leans.tl"] = lib("five", 'local Bad = require("bad")\n', "Bad.two()"),
+    ["linker.tl"] = lib("four", "-- See [`bad.two`] and [`good.one`].\n", "4"),
+    ["main.tl"] = 'print(require("good").one() - require("linker").four() + 4)\n' })
+  local readme <const> = "# Notes\n\n[`kit.leans`] uses [`bad.two`].\n"
+  assert(Fs.write(root .. "/README.md", readme))
   local function said(words: {string}): string
     local env = Test.environment()
     -- `cosmic test` cannot hold workers of its own inside this one's sandbox.
@@ -553,7 +557,20 @@ local function test_a_left_out_module_keeps_its_last_good_documentation(tmp: str
     expect({ "docs", "leans.three" }, "Answers of three.", true)
     expect({ "uses", "good.one" }, "bad.tl:", true)
     expect({ "uses", "bad.two" }, "leans.tl:", true)
+    expect({ "uses", "kit.leans" }, "README.md:3: link kit.leans\n", true)
+    expect({ "uses", "bad.two" }, "README.md:3: link bad two\n", true)
+    expect({ "uses", "bad.two" }, "\nlinker.tl:2: link bad two\n", true)
+    expect({ "docs", "bad.two" }, "linked from 2; ", true)
+    -- The modules left out alone use it.
+    expect({ "uses", "--unused" }, "good.one", false)
+    expect({ "uses", "--unused" }, "leans.tl:", true)
   end
+  -- A link follows its line, and goes with it.
+  assert(Fs.write(root .. "/README.md", "\n" .. readme:gsub("%[`kit.leans`%]", "It", 1)))
+  assert(Fs.write(root .. "/good.tl", lib("one", "", "6")))
+  assert(run_in(root, "main.tl").code == 0)
+  expect({ "uses", "bad.two" }, "README.md:4: link bad two\n", true)
+  expect({ "uses", "kit.leans" }, "README.md:", false)
   -- `cosmic test` refuses the broken module where a file run leaves it out.
   assert(Fs.write(root .. "/good.tl", lib("one", "", "5")))
   expect({ "test" }, "bad.tl:", true)
@@ -562,6 +579,7 @@ local function test_a_left_out_module_keeps_its_last_good_documentation(tmp: str
   -- Its file gone, a module is none of the tree's, though nothing the projection holds has moved.
   assert(run_in(root, "main.tl").code == 0)
   assert(Fs.remove(root .. "/leans.tl"))
+  assert(Fs.remove(root .. "/kit/leans.tl"))
   assert(run_in(root, "main.tl").code == 0)
   expect({ "docs", "leans.three" }, "Answers of three.", false)
   expect({ "docs", "bad.two" }, "Answers of two.", true)

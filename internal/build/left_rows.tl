@@ -2,8 +2,10 @@
 --- ([`internal.build.importer`]'s `compile_for`) and `cosmic test` refuses, and each module that requires it. The
 --- projection holds none of their rows, so their last good ones are kept in a database beside it, which `cosmic docs`
 --- and `cosmic uses` read after it ([`internal.build.docs`]'s `databases`). They stay out of the projection itself
---- because a module there is one that may be loaded, and one that the next write may take the rows of. A link from
---- another module or a Markdown file to one of these is not kept, and `cosmic uses --unused` counts no use these make.
+--- because a module there is one that may be loaded, and one that the next write may take the rows of. The projection
+--- resolves no link to one of these, so the links that other modules and Markdown files made to them are kept with them,
+--- where the file still has the link. A link written since is resolved by the next whole build. The database is marked
+--- ([`symbols.kept_key`]), so that a reader of several takes those links from it.
 ---
 --- [`internal.build.writer`] calls [`LeftRows.keep`] as it replaces a projection with one that lacks a module,
 --- [`LeftRows.again`] where the projection stands and a file of these is gone, and [`LeftRows.drop`] once a
@@ -13,6 +15,8 @@ local Fs = require("cosmic.fs")
 local schema = require("internal.build.schema")
 local Sqlite = require("cosmic.sqlite")
 local bind = require("internal.build.bind")
+local link_index = require("internal.build.link_index")
+local symbols = require("internal.cosmic.symbols")
 local type build_paths = require("internal.build.paths")
 
 local record LeftRows
@@ -36,6 +40,27 @@ local tables: {{table: string, module: string, columns: string}} = {
   { table = "catalog", module = "module", columns = "NULL, kind, module, symbol, message, text, file, line" },
 }
 
+--- What each other file's links to a module of `temp.left_out` were in the database attached as `from`, with the place each has
+--- now in its file. A link is known by its file, its form and its text: the one at the same place is the same link, and
+--- where there is none the file was edited, so each with that text is.
+local function links_to(from: string): {string}
+  local same = "w.from_module = r.from_module AND w.from_file = r.from_file AND w.form = r.form AND w.source = r.source " ..
+    "AND w.text = r.text"
+  return {
+    "DROP TABLE IF EXISTS temp.linked_before",
+    "CREATE TEMP TABLE linked_before AS SELECT * FROM " .. from .. ".links WHERE from_module NOT IN " ..
+      "(SELECT path FROM temp.left_out)",
+    "CREATE INDEX temp.linked_before_by_text ON linked_before (from_file, text)",
+    "WITH r AS MATERIALIZED (" .. link_index.raw_links .. ") " ..
+      "INSERT OR IGNORE INTO kept.links SELECT w.module, w.symbol, w.path, w.anchor, r.from_file, r.line, r.column, " ..
+      "r.from_module, w.kind, w.form, w.source, w.text FROM r CROSS JOIN temp.linked_before w ON " .. same ..
+      " WHERE w.kind = 'symbol' AND w.module IN (SELECT path FROM temp.left_out) AND " ..
+      "((w.line = r.line AND w.column = r.column) OR NOT EXISTS (SELECT 1 FROM temp.linked_before w WHERE " .. same ..
+      " AND w.line = r.line AND w.column = r.column)) ORDER BY 1, 2, 3, 4, 5, 6, 7",
+    "DROP TABLE temp.linked_before",
+  }
+end
+
 --- Whether the database attached as `from` may be read as the projection attached as `out` is: its tables are the
 --- same, and the same writer wrote it under the same compiler.
 local function alike(db: Sqlite.Handle, from: string): boolean
@@ -58,7 +83,8 @@ local function fill(db: Sqlite.Handle, sources: {string}): boolean, string
   local made, trouble = each(schema.settings("kept."))
   if made then made, trouble = each(schema.create("kept.")) end
   if made then
-    made, trouble = each({ "INSERT INTO kept.meta SELECT * FROM out.meta ORDER BY key" })
+    made, trouble = each({ "INSERT INTO kept.meta SELECT * FROM out.meta ORDER BY key",
+      "INSERT INTO kept.meta (key, value) VALUES ('" .. symbols.kept_key .. "', '1')" })
   end
   if not made then return false, trouble end
   for _, from in ipairs(sources) do
@@ -76,6 +102,7 @@ local function fill(db: Sqlite.Handle, sources: {string}): boolean, string
           (if one.columns:find("^NULL") ~= nil then "id" else one.module end)
       end
       made, trouble = each(statements)
+      if made then made, trouble = each(links_to(from)) end
       if not made then return false, trouble end
     end
   end
