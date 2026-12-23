@@ -13,7 +13,8 @@
 --- the session keeps none.
 ---
 --- The file is `lsp-handoff-<pid>-<nonce>.json` in the build directory of
---- the tree the process was started in, version 1. It is written only
+--- the checkout the tool was built from ([`fresh_tool.checkout`]), whatever
+--- project the session is of and wherever the process was started, version 1. It is written only
 --- once the rebuild has succeeded, immediately before the exec
 --- ([`reboot.recheck`]), and the nonce, drawn afresh, is handed to the
 --- successor in its environment (`COSMIC_LSP_HANDOFF`): the successor
@@ -71,10 +72,10 @@ end
 
 local SESSION <const>: Shape.Typed<handoff.Session> = Shape.record_of("handoff.Session")
 
---- The directory the files of the tree `launch`, the tree a process was
---- started in, are below, or nil and why it can have none.
-local function directory_of(launch: string): string?, string
-  return build_paths.directory(launch)
+--- The directory the files of the checkout `home`, which the tool of both
+--- processes was built from, are in, or nil and why it can have none.
+local function directory_of(home: string): string?, string
+  return build_paths.directory(home)
 end
 
 --- The name of the file of the process `pid` that `nonce` names.
@@ -119,11 +120,11 @@ local function sweep(directory: string, keep: string)
   end
 end
 
---- Writes `session` for the successor of this process, started in the tree `launch`, under `nonce`, which only that
+--- Writes `session` for the successor of this process, whose tool is of the checkout `home`, under `nonce`, which only that
 --- successor is told ([`handoff.take`]); first it removes the files nothing is to read ([`sweep`]). False and why
 --- where it cannot be written: the caller does not replace its process then.
-function handoff.put(launch: string, nonce: string, session: handoff.Session): boolean, string
-  local directory, trouble = directory_of(launch)
+function handoff.put(home: string, nonce: string, session: handoff.Session): boolean, string
+  local directory, trouble = directory_of(home)
   if directory == nil then return false, trouble end
   local name = name_of(session.pid, nonce)
   sweep(directory, name)
@@ -138,21 +139,21 @@ function handoff.put(launch: string, nonce: string, session: handoff.Session): b
 end
 
 --- Removes the file `put` wrote under `nonce` for this process: it was not replaced.
-function handoff.drop(launch: string, nonce: string)
-  local directory, _ = directory_of(launch)
+function handoff.drop(home: string, nonce: string)
+  local directory, _ = directory_of(home)
   if directory ~= nil then
     local _, _ = Fs.remove(directory .. "/" .. name_of(sys.getpid(), nonce))
   end
 end
 
---- The session this process was entered with, started in the tree `launch`, as the file `nonce` names holds it; nil
+--- The session this process was entered with, its tool of the checkout `home`, as the file `nonce` names holds it; nil
 --- and "" where none was left for it, `nonce` nil (nothing told a process of one). The files of this pid that
 --- `nonce` does not name are removed unread, as are the files nothing is to read ([`sweep`]): a process of this pid
 --- that died in the middle of a rebuild left one, which a reused pid is not to take for its own. The file is removed
 --- as it is read. Nil and why where one was named and cannot be taken: the stream it holds the start of is then lost,
 --- and the process ends.
-function handoff.take(launch: string, nonce?: string): handoff.Session?, string
-  local directory, path_trouble = directory_of(launch)
+function handoff.take(home: string, nonce?: string): handoff.Session?, string
+  local directory, path_trouble = directory_of(home)
   if directory == nil then return nil, path_trouble end
   local named = ""
   if nonce ~= nil and nonce:match("^%x+$") ~= nil then named = name_of(sys.getpid(), nonce) end

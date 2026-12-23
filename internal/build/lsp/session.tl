@@ -533,8 +533,8 @@ local function reentering(s: Session, body: string, unanswered: function(): stri
   end)
   if code == nil or s.told_stale then return nil end
   s.told_stale = true
-  return "cosmic: the tool is older than the tree and could not be rebuilt (exit " .. tostring(code) ..
-    "; the server's log says why): it goes on with its own code, which stages nothing, until the tree builds"
+  return "cosmic: the tool is older than the checkout it was built from and could not be rebuilt (exit " .. tostring(code) ..
+    "; the server's log says why): it goes on with its own code, which stages nothing, until that checkout builds"
 end
 
 --- The messages to send in reply to the message `body`, encoded, and what to show the person of a

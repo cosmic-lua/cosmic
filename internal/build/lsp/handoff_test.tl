@@ -9,10 +9,12 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local build_paths = require("internal.build.paths")
+local fresh_tool = require("internal.build.fresh_tool")
 local handoff = require("internal.build.lsp.handoff")
 local lsp = require("internal.build.lsp")
 local protocol = require("internal.build.lsp.protocol")
 local session_fixture = require("internal.build.lsp.session_fixture")
+local tree = require("internal.build.tree")
 
 Test.policy{}
 
@@ -240,9 +242,29 @@ local function test_the_session_is_written_only_for_an_exec_and_the_entry_releas
   assert(not assert(Fs.status(file)).exists, "a process that was not replaced left its file")
   local first = assert(nonces[1])
   assert(first:match("^%x+$") ~= nil and #first >= 16)
-  -- A tree that is not cosmic's own has nothing to check.
+  -- A tool held to no tree ([`lsp.holds`]) has nothing to check.
   local foreign = lsp.reentry(launch, recheck, release, function(_root: string): boolean
     return false
   end)
   assert(foreign("/x", state) == nil)
+end
+
+--- The tool of a checkout is held to that checkout from a project as from the checkout itself; a copy of it run from
+--- elsewhere, and a release, which records no checkout, are held to nothing in a project, nor is any tool where the
+--- editor's root is no directory.
+local function test_a_session_in_a_project_holds_the_tool_of_a_checkout_to_it(tmp: string)
+  local checkout, project = tmp .. "/checkout", tmp .. "/project"
+  assert(Fs.mkdirs(checkout .. "/core"))
+  assert(Fs.mkdirs(project))
+  local layout = build_paths.resolve(checkout)
+  assert(Fs.mkdirs(layout.bin))
+  local meta: {string:string} = { built_from = assert(tree.built_from(checkout)) }
+  local own: fresh_tool.Seen = { tool = layout.tool, environment = {}, meta = meta }
+  assert(lsp.holds(checkout, own), "the checkout's own session is held to no tree")
+  assert(lsp.holds(project, own), "a project's session is held to no checkout")
+  assert(not lsp.holds(tmp .. "/none", own), "a root that is not there is held to a tree")
+  local copy: fresh_tool.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = meta }
+  assert(not lsp.holds(project, copy), "a copy of the tool is held to the checkout")
+  local release: fresh_tool.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = { built_from = "" } }
+  assert(not lsp.holds(project, release), "a release is held to a checkout")
 end

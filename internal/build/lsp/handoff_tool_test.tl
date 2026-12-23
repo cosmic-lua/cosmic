@@ -1,0 +1,79 @@
+--- A session of `cosmic lsp` handed over an `exec` ([`internal.build.lsp.handoff`]) to this program itself, run by its
+--- launcher as a rebuilt tool is. What a session hands over, and when, is in handoff_test.tl.
+
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
+local protocol = require("internal.build.lsp.protocol")
+local session_fixture = require("internal.build.lsp.session_fixture")
+
+--- The program itself, and the system's shell, which runs its launcher.
+Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" } } }
+
+--- Serves standard input in the project it runs in, as `cosmic lsp` does, and at a save takes the tool for one the
+--- checkout has outdated and rebuilt: [`reboot.recheck`]'s part, its hook asked and the process replaced by the program
+--- running `lsp`, is done here, since a test's worker sees no checkout to rebuild a tool from.
+local REPLACED <const> = [[
+local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
+local Stream = require("cosmic.stream")
+local bare = require("internal.build.bare")
+local lsp = require("internal.build.lsp")
+local session = require("internal.build.lsp.session")
+local root = assert(Fs.absolute("."))
+local checks = 0
+local reenter = lsp.reentry(root, function(_at: string, before_enter: function(): {string:string}?, string): integer?
+  checks = checks + 1
+  -- The open is the first check, and the save the second.
+  if checks == 1 then return nil end
+  local environment = Env.all()
+  for name, value in pairs((assert(before_enter()))) do
+    environment[name] = value
+  end
+  environment["COSMIC_REBOOTED"] = "1"
+  error(tostring(Proc.exec({ assert(Proc.executable()), "lsp" }, { env = environment })))
+end, function() end, function(_at: string): boolean return true end)
+local _ = session.serve(session.new(root, { reenter = reenter }), Stream.from_fd(0), bare.out)
+error("the process was not replaced")
+]]
+
+--- A project's session goes on in the program that replaces its process: the save that was about to be handled is
+--- handled there, against the project's modules and the text the editor holds, and so is what the editor sends after.
+local function test_a_projects_session_goes_on_in_the_program_that_replaces_its_process()
+  local root = session_fixture.project()
+  assert(Fs.write(root .. "/helper.tl",
+    "local record helper\nend\n\nfunction helper.twice(n: integer): integer\n  return n * 2\nend\n\nreturn helper\n"))
+  local good = 'local helper = require("helper")\nlocal n: integer = helper.twice(2)\nreturn n\n'
+  local bad = 'local helper = require("helper")\nlocal n: string = helper.twice(2)\nreturn n\n'
+  local started = Test.cosmic({ "-e", REPLACED }, {
+    cwd = root, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(30),
+  })
+  local handle <close> = assert(Child.start(started.argv, started.options))
+  local input = assert(handle.stdin_stream)
+  local frames = protocol.frames(assert(handle.stdout_stream))
+  assert(input:write(protocol.frame(session_fixture.initialize(root)) .. protocol.frame(session_fixture.open(root, "main.tl", good)) ..
+      protocol.frame(session_fixture.change(root, "main.tl", bad)) ..
+      protocol.frame(session_fixture.save(root, "main.tl"))))
+  -- The first process: the response to `initialize`, and what it published of the open and the change.
+  for _ = 1, 3 do
+    assert(frames:next())
+  end
+  -- The second, of the save: it was sent no `initialize` and no document, and finds the error of the unsaved text.
+  local published = frames:next()
+  if published == nil then
+    local ended = assert(handle:wait(Clock.seconds(20)))
+    error("the session ended at the hand-over: " .. (ended.stderr or ""))
+  end
+  assert(session_fixture.sent(published).method == "textDocument/publishDiagnostics" and
+      published:find("string", 1, true) ~= nil, published)
+  assert(input:write(protocol.frame(session_fixture.at(7, "textDocument/definition", root, "main.tl", 1, 26)) ..
+      protocol.frame(session_fixture.SHUTDOWN) .. protocol.frame(session_fixture.EXIT)))
+  local defined = assert(frames:next())
+  assert(session_fixture.sent(defined).id == 7 and defined:find("/helper.tl", 1, true) ~= nil, defined)
+  assert(input:close())
+  local result = assert(handle:wait(Clock.seconds(20)))
+  -- An exit of 0 is the successor's, after the `shutdown` it was sent.
+  assert(result.code == 0, tostring(result.code) .. ": " .. (result.stderr or ""))
+end
