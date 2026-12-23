@@ -338,7 +338,8 @@ local function test_a_reference_to_a_module_the_library_keeps_is_named()
   Array.at(rows, MODULE).text = table.concat({
     "Things, made and counted. See `cosmic.thing.inner` and",
     "`cosmic/thing/inner.tl`, and `Inner.turn` there; `cosmic.thing.open`",
-    "and `Open.wide` are a caller's.",
+    "and `Open.wide` are a caller's. `cosmic.thing.inner.Inner.turn` is not,",
+    "and `cosmic.thing.open.Open.wide` is.",
   }, "\n")
   table.insert(rows, row("cosmic.thing.inner", "", "module", "", "The workings."))
   rows[#rows + 1] = { module = "cosmic.thing.inner", symbol = "Inner.turn", source_symbol = "Inner.turn", kind = "function",
@@ -349,7 +350,9 @@ local function test_a_reference_to_a_module_the_library_keeps_is_named()
   local db = projection(rows)
   assert(db:exec("DELETE FROM public_modules WHERE path = 'cosmic.thing.inner'"))
   local found = docs_checks.references(db, {}, { "test" }, {})
-  assert(#found == 3, table.concat(found, "\n"))
+  assert(#found == 4, table.concat(found, "\n"))
+  assert(#mentioning(found, "`cosmic.thing.inner.Inner.turn` names a module the library keeps to itself") == 1,
+    table.concat(found, "\n"))
   assert(#mentioning(found, "`cosmic.thing.inner` names a module the library keeps to itself") == 1,
     table.concat(found, "\n"))
   assert(#mentioning(found, "`cosmic/thing/inner.tl` names a module the library keeps to itself") == 1,

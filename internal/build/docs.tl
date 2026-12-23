@@ -206,13 +206,19 @@ local function closed_in(db: Sqlite.Handle): {string: string}
     if row:text(3) == "module" and recorded[module] ~= true then
       -- Only a module of a closed directory is asked, so few sources are inflated. One whose source cannot be read, or
       -- is not held (a row written without it), cannot be judged, and counts as open, which leaves its mark off.
+      local for_tree = false
       local reach = positions.reach(file, entries, function(): boolean
         local sources, _ = db:rows(
           "SELECT CAST(inflate(source) AS TEXT) FROM modules WHERE path = ?1 AND length(source) > 0",
           { text(module) })
-        return sources == nil or #sources == 0 or AnalysisSchema.declares_public(sources[1]:text(1))
+        if sources == nil or #sources == 0 then return true end
+        local source = sources[1]:text(1)
+        for_tree = AnalysisSchema.declares_open(source) and not AnalysisSchema.declares_public(source)
+        return AnalysisSchema.declares_open(source)
       end)
-      if reach ~= nil then
+      if reach == nil and for_tree then
+        out[module] = "for this tree alone"
+      elseif reach ~= nil then
         local rule = if reach.internal then "internal to " else "private to " end
         out[module] = rule .. reach.within .. "/"
       end
