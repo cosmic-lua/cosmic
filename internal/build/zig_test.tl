@@ -207,11 +207,14 @@ end
 --- ends the boot, the second with a status of its own; any other status leaves it to zig, which
 --- would only say a refusal's findings again.
 local function test_a_seeded_refusal_ends_the_boot()
-  assert(Zig.seeded_status(0) == 0)
-  assert(Zig.seeded_status(3) == Zig.refused_status and Zig.refused_status == 5)
+  assert(Zig.seeded_status(0, false) == 0)
+  assert(Zig.seeded_status(3, false) == Zig.refused_status and Zig.refused_status == 5)
   for _, status in ipairs({ 1, 2, 4 }) do
-    assert(Zig.seeded_status(status) == nil, tostring(status))
+    assert(Zig.seeded_status(status, false) == nil, tostring(status))
   end
+  -- A tree that kept moving ends the boot, but where it holds no release's core.
+  assert(Zig.seeded_status(1, true) == 1 and Zig.seeded_status(3, true) == 1)
+  assert(Zig.seeded_status(4, true) == nil)
 end
 
 --- A boot with zig learns that its stage refused the tree from the mark the stage leaves in the build directory
@@ -361,33 +364,35 @@ local function test_a_build_a_source_moved_during_is_run_again_and_only_so_often
   local root = sources(tmp)
   local record Held
     mut runs: integer
-    mut edits: integer
   end
-  local held: Held = { runs = 0, edits = 0 }
-  -- Each of the first `racing` runs is made to race an edit, as the
-  -- command of one does in passing.
-  local function build(racing: integer, status: integer): integer, integer
-    held.runs, held.edits = 0, 0
-    local result = Zig.watched_build(root, function(): {string}?
-      held.edits = held.edits + 1
-      if held.edits <= racing then
-        assert(Fs.write(root .. "/core/a.c", "edit " .. tostring(held.edits)))
-      end
-      return { "zig" }
-    end, function(_argv: {string}): integer
+  local held: Held = { runs = 0 }
+  -- Each of the first `racing` runs races an edit and returns `raced`; one that does not returns `calm`.
+  -- Says the status, how many runs it took, and whether the last one raced.
+  local function build(racing: integer, raced: integer, calm: integer): string
+    held.runs = 0
+    local ended = Zig.watched(root, function(): integer
       held.runs = held.runs + 1
-      return status
+      if held.runs <= racing then
+        assert(Fs.write(root .. "/core/a.c", "edit " .. tostring(held.runs)))
+        return raced
+      end
+      return calm
     end)
-    return result, held.runs
+    return string.format("%d after %d%s", ended.status, held.runs, if ended.moved then ", raced" else "" end)
   end
-  local status, ran = build(0, 0)
-  assert(status == 0 and ran == 1, "an undisturbed build ran " .. tostring(ran))
-  status, ran = build(1, 0)
-  assert(status == 0 and ran == 2, "a build disturbed once ran " .. tostring(ran))
-  status, ran = build(9, 0)
-  assert(status ~= 0 and ran == 3, "a build always disturbed ran " .. tostring(ran))
-  status, ran = build(9, 7)
-  assert(status == 7 and ran == 1, "a build that failed ran " .. tostring(ran))
+  local function check(got: string, wanted: string)
+    assert(got == wanted, got .. ", not " .. wanted)
+  end
+  check(build(0, 0, 0), "0 after 1")
+  check(build(1, 0, 0), "0 after 2")
+  check(build(9, 0, 0), "1 after 3, raced")
+  -- A failure an edit raced may be the edit's: the tree as it stands is built, whatever it then gives.
+  check(build(1, 7, 0), "0 after 2")
+  check(build(1, 7, 8), "8 after 2")
+  check(build(9, 7, 0), "7 after 3, raced")
+  check(build(0, 0, 7), "7 after 1")
+  -- A build a signal ended is over.
+  check(build(9, 128 + sys.SIGINT, 0), tostring(128 + sys.SIGINT) .. " after 1")
 end
 
 local function test_run_answers_as_the_child_did(tmp: string)
