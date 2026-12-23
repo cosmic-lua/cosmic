@@ -250,7 +250,7 @@ end
 --- the exported member `name` of the record the module's value is typed
 --- as (`Module.order` of a module that returns `local module: Module`);
 --- else the member of a type an alias of the module stands for
---- (`Handle.close` of [`cosmic.sqlite`]): [`cosmic.doc`]' `member_of`.
+--- ([`Handle.close`] of [`cosmic.sqlite`]): [`cosmic.doc`]' `member_of`.
 local function members_of(index: symbol_index.Index, module: string,
                           name: string): {symbol_index.Row}
   local dotted = name:gsub(":", ".")

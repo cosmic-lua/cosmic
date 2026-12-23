@@ -111,8 +111,7 @@ end
 --- each dump it captures until it is read. Eight at once on two processors held about 800 MB.
 local parallel <const> = math.min(8, Proc.cpu_count())
 
---- How much of a dump is kept: core/vector.c's is 19 MB, more than Child's default of 16 MiB (core/http.c's was 41 MB
---- before its dump left out curl's type-checking macros, see [`command`]), and a dump that lost its beginning would be
+--- How much of a dump is kept: core/vector.c's is 19 MB, more than Child's default of 16 MiB, and a dump that lost its beginning would be
 --- checked only from where it resumes.
 local dump_limit <const> = 256 * 1024 * 1024
 
@@ -187,7 +186,7 @@ c.own_warnings = {
 --- extras it names), written out here as the variants are; internal/build/c/variants_test.tl holds them to build.zig.
 c.analyzed = {
   "assertions.c", "bigint.c", "boot.c", "cache_owner.c", "cipher.c", "coverage.c", "compress.c", "crypto.c", "csv.c",
-  "environment.c", "errnos.c", "executable.c", "hash.c", "html.c", "http.c", "json.c", "lexer.c", "xml.c", "namespace_calls.c",
+  "environment.c", "errnos.c", "executable.c", "hash.c", "html.c", "json.c", "lexer.c", "xml.c", "namespace_calls.c",
   "sign.c", "protobuf.c", "regex.c", "socket.c", "sqlite.c", "store.c", "strnlen.c", "surface.c", "sandbox_root.c", "sandbox_rules.c", "spawn.c", "syscalls.c", "syscalls_fs.c", "text.c",
   "tls.c", "trust.c", "vector.c", "vfs.c", "main.c", "portable.c", "profile.c", "hook.c", "promises.c", "rand.c", "read.c", "startup.c",
   "entry.c", "startup_hook.c", "testing.c", "testing_checked.c", "unzstd.c",
@@ -212,11 +211,7 @@ local function command(root: string, zig: string, file: string, cwd: string, var
       out[#out + 1] = word
     end
   else
-    -- CURL_DISABLE_TYPECHECK: curl's type-checking macros wrap each curl_easy_setopt and curl_easy_getinfo in a
-    -- statement expression that tests the value against every option's type. They only warn, and only in a build;
-    -- in a dump they made core/http.c's tree 41 MB of text and 120 MB once read, against 4 MB and 5 MB without them.
-    -- What the rules read of the file is the same, but for the references to curl's own warning functions.
-    for _, word in ipairs({ "-E", "-o", "/dev/null", "-Xclang", "-ast-dump", "-DCURL_DISABLE_TYPECHECK" }) do
+    for _, word in ipairs({ "-E", "-o", "/dev/null", "-Xclang", "-ast-dump" }) do
       out[#out + 1] = word
     end
   end

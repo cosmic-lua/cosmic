@@ -461,7 +461,7 @@ end
 
 --- Takes `fd`, which nothing waits on now, out of the run's epoll set, while the number still names the file
 --- added, and forgets it. The last wait on it to leave does so at once, unless its owner says of its close
---- ([`leave`]): a module that closes it next and opens another under its number, as curl and c-ares close their
+--- ([`leave`]): a module that closes it next and opens another under its number, as c-ares closes its
 --- sockets, tells no one, and the set would watch the old file in the new one's place. A failure (the number closed
 --- already) leaves at most the old file, whose events come under a tag the run no longer knows ([`epoll_ready`]). A child
 --- forked during the run leaves its parent's set alone ([`epoll_of`]).
