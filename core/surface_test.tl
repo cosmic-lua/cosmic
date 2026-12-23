@@ -145,7 +145,9 @@ local function test_big_strings_keep_their_bytes_through_reused_blocks()
     for index, size in ipairs(sizes) do
       local byte = string.char(65 + (index + round) % 26)
       local pieces: mut {string} = {}
-      for i = 1, size // 1000 do pieces[i] = string.rep(byte, 1000) end
+      for i = 1, size // 1000 do
+        pieces[i] = string.rep(byte, 1000)
+      end
       pieces[#pieces + 1] = string.rep(byte, size % 1000)
       local joined = table.concat(pieces)
       local repeated = string.rep(byte, size)
@@ -185,6 +187,60 @@ local function test_floor_and_ceil_return_an_integer_or_raise()
   for _, wrong in ipairs({ "nil", "'x'", "1e300", "{}" }) do
     local why = Test.raises(function() read(wrong) end)
     assert(why:find("bad argument #1 to 'floor'", 1, true) ~= nil, why)
+  end
+end
+
+--- `table.sort` sorts a short list on the stack and a longer one in a copy: a comparator sees neither, so one that
+--- shortens the list is never given nil, and one that raises leaves the list as it was.
+local function test_sort_gives_a_comparator_the_elements_alone()
+  for _, n in ipairs({ 0, 1, 2, 3, 7, 16, 17, 100 }) do
+    local up: mut {integer} = {}
+    for i = 1, n do
+      up[i] = (i * 37) % 101
+    end
+    local down: mut {integer} = { table.unpack(up) }
+    local cut: mut {integer} = { table.unpack(up) }
+    table.sort(up)
+    table.sort(down, function(a: integer, b: integer): boolean return a > b end)
+    table.sort(cut, function(a: integer, b: integer): boolean
+      while #cut > 0 do table.remove(cut) end
+      return a < b
+    end)
+    assert(#up == n and #down == n and #cut == n, tostring(n))
+    for i = 1, n do
+      assert(up[i] == down[n + 1 - i] and up[i] == cut[i] and (i == 1 or up[i - 1]! <= up[i]!), tostring(n) .. " at " .. tostring(i))
+    end
+  end
+  for _, n in ipairs({ 5, 50 }) do
+    local list: mut {integer} = {}
+    for i = 1, n do
+      list[#list + 1] = -i
+    end
+    Test.raises(function()
+      table.sort(list, function(a: integer, b: integer): boolean
+        if a < -3 or b < -3 then error("enough") end
+        return a < b
+      end)
+    end, "enough")
+    assert(list[1] == -1 and list[n] == -n)
+  end
+  -- an order that says each is before the other ends, whatever it leaves
+  for _, n in ipairs({ 16, 17 }) do
+    local list: mut {integer} = {}
+    for i = 1, n do
+      list[#list + 1] = i
+    end
+    local _, _ = pcall(function() table.sort(list, function(_a: integer, _b: integer): boolean return true end) end)
+    assert(#list == n)
+  end
+  local words: mut {string} = { "b", "a", "c" }
+  table.sort(words)
+  assert(table.concat(words) == "abc")
+  local why = Test.raises(function() assert(load("table.sort({ 1, 'a' })"))() end)
+  assert(why:find("attempt to compare", 1, true) ~= nil, why)
+  for _, comparator in ipairs({ "5", "setmetatable({}, { __call = print })" }) do
+    local wrong = Test.raises(function() assert(load("table.sort({ 3, 2, 1 }, " .. comparator .. ")"))() end)
+    assert(wrong:find("function expected", 1, true) ~= nil, wrong)
   end
 end
 

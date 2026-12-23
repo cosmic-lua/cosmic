@@ -88,33 +88,6 @@ cosmic fixed_view.tl
 nil
 ```
 
-### a comparator of table.sort that shortens the array is given nil
-
-Todo `lang-sort-comparator-shortens-the-array`. `table.sort` reads
-elements by the length it took at the start.
-
-```teal file=sort_shrinks.tl
-local xs: mut {integer} = { 4, 3, 2, 1 }
-local _, _ = pcall(function()
-  table.sort(xs, function(a: integer, b: integer): boolean
-    if math.type(a) ~= "integer" then
-      print(type(a), type(b))
-      error("stop")
-    end
-    xs[#xs] = nil
-    return a < b
-  end)
-end)
-```
-
-```sh
-cosmic sort_shrinks.tl
-```
-
-```output
-nil	number
-```
-
 ### a position capture of a computed pattern is an integer
 
 Todo `lang-computed-pattern-captures`. The checker types the captures of
@@ -468,6 +441,30 @@ cosmic static_field.tl # exits 4
 ```
 
 ```output
+```
+
+### a comparator of table.sort that shortens the array is given nil
+
+Lua takes the length of the list once and sorts in place. So a
+comparator that took elements away was given nil. `table.sort` now sorts
+a copy and writes it back.
+
+```teal file=sort_shrinks.tl
+local xs: mut {integer} = { 4, 3, 2, 1 }
+table.sort(xs, function(a: integer, b: integer): boolean
+  if math.type(a) ~= "integer" then print(type(a), type(b)) end
+  xs[#xs] = nil
+  return a < b
+end)
+print(table.concat(xs, " "))
+```
+
+```sh
+cosmic sort_shrinks.tl
+```
+
+```output
+1 2 3 4
 ```
 
 [`doc/design.md`]: ../../design.md

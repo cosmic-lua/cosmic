@@ -1,6 +1,7 @@
 #include "surface.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -954,6 +955,103 @@ static int surface_ceil (lua_State *L) {
   return whole(L, ceil);
 }
 
+/* The longest list [`surface_sort`] sorts on the stack. */
+#define STACK_SORT 16
+
+/* Whether the value at `a` goes before the one at `b`: by the comparator at
+ * 2, or by `<` where that is nil. Leaves the stack as it was. */
+static int goes_before (lua_State *L, int a, int b) {
+  if (lua_isnil(L, 2)) {
+    return lua_compare(L, a, b, LUA_OPLT);
+  }
+  lua_pushvalue(L, 2);
+  lua_pushvalue(L, a);
+  lua_pushvalue(L, b);
+  lua_call(L, 2, 1);
+  int before = lua_toboolean(L, -1);
+  lua_pop(L, 1);
+  return before;
+}
+
+/* Sorts the values from `first` to the top of the stack by the comparator
+ * at 2, or by `<` where that is nil: each goes in where a binary search of
+ * those before it says. An order that contradicts itself ends all the same. */
+static void sort_on_stack (lua_State *L, int first) {
+  int last = lua_gettop(L);
+  luaL_checkstack(L, 3, NULL);
+  for (int i = first + 1; i <= last; i++) {
+    int low = first, high = i;
+    while (low < high) {
+      /* The first look is at the last value, where a sorted list ends it. */
+      int middle = high == i ? i - 1 : (low + high) / 2;
+      if (goes_before(L, i, middle)) {
+        high = middle;
+      } else {
+        low = middle + 1;
+      }
+    }
+    if (low < i) {
+      lua_pushvalue(L, i);
+      lua_insert(L, low);
+      lua_remove(L, i + 1);
+    }
+  }
+}
+
+/* `table.sort(list, comp?)` over a copy of the list, which it writes back
+ * sorted. Lua's own sort, the upvalue, takes the length once and sorts in
+ * place, so a comparator (or an `__lt`) that shortens the list would be
+ * given nil, which its declared parameters say it never is. No comparator
+ * reaches the copy. A short one is on the stack, and costs no table. */
+static int surface_sort (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  lua_settop(L, 2);
+  lua_Integer n = luaL_len(L, 1);
+  if (n < 2) {
+    return 0;
+  }
+  luaL_argcheck(L, n < INT_MAX, 1, "array too big");
+  int runs_code = !lua_isnil(L, 2);
+  if (runs_code) {
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+  } else {
+    int first = lua_geti(L, 1, 1);
+    runs_code = first == LUA_TTABLE || first == LUA_TUSERDATA;
+    lua_pop(L, 1);
+  }
+  if (runs_code && n <= STACK_SORT) {
+    luaL_checkstack(L, STACK_SORT, NULL);
+    for (lua_Integer i = 1; i <= n; i++) {
+      lua_geti(L, 1, i);
+    }
+    sort_on_stack(L, 3);
+    for (lua_Integer i = n; i >= 1; i--) {
+      lua_seti(L, 1, i);
+    }
+    return 0;
+  }
+  if (runs_code) {
+    lua_createtable(L, (int)n, 0);
+    for (lua_Integer i = 1; i <= n; i++) {
+      lua_geti(L, 1, i);
+      lua_rawseti(L, 3, i);
+    }
+  } else {
+    lua_pushvalue(L, 1);
+  }
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_pushvalue(L, 3);
+  lua_pushvalue(L, 2);
+  lua_call(L, 2, 0);
+  if (runs_code) {
+    for (lua_Integer i = 1; i <= n; i++) {
+      lua_rawgeti(L, 3, i);
+      lua_seti(L, 1, i);
+    }
+  }
+  return 0;
+}
+
 lua_State *cosmic_surface_open (const char *logical_executable) {
   lua_State *L = luaL_newstate();
   if (L == NULL) {
@@ -975,6 +1073,11 @@ lua_State *cosmic_surface_open (const char *logical_executable) {
   open_library(L, LUA_LOADLIBNAME, luaopen_package, 1);
   open_library(L, LUA_COLIBNAME, luaopen_coroutine, 1);
   open_library(L, LUA_TABLIBNAME, luaopen_table, 1);
+  lua_getglobal(L, LUA_TABLIBNAME);
+  lua_getfield(L, -1, "sort");
+  lua_pushcclosure(L, surface_sort, 1);
+  lua_setfield(L, -2, "sort");
+  lua_pop(L, 1);
   open_library(L, LUA_STRLIBNAME, luaopen_string, 1);
   open_library(L, LUA_MATHLIBNAME, luaopen_math, 1);
   lua_getglobal(L, LUA_MATHLIBNAME);
