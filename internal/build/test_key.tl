@@ -3560,7 +3560,7 @@ function test_key.lookup(rec: Recording, m: Module, id: string,
     local found, read = seen.elsewhere, seen.read
     if found ~= nil and read ~= nil then
       elsewhere, outcome = found, "share"
-      kept_as = { key = key, test = id, hits = "", packed = { found.kept }, elapsed_ns = found.elapsed_ns }
+      kept_as = { key = key, test = id, packed = { found.kept }, elapsed_ns = found.elapsed_ns }
       read_as = { rest_key = read.rest_key, names = read.names, digest = read.digest, verdict = key }
     end
   end
@@ -3739,9 +3739,9 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
   -- A pass another run shared under its key goes too where it failed.
   if key ~= nil and not passed then
     rec.owed.failed[#rec.owed.failed + 1] = key
-  elseif passed and checked and held and judged.report ~= nil then
-    rec.owed.kept[#rec.owed.kept + 1] = { key = key, test = id, hits = rec.by_test[id], -- checked: index_may_be_nil, nil_not_allowed
-      packed = rec.packed_by_test[id], elapsed_ns = elapsed }
+  elseif key ~= nil and passed and checked and held and judged.report ~= nil then
+    rec.owed.kept[#rec.owed.kept + 1] = { key = key, test = id,
+      packed = assert(rec.packed_by_test[id], "a reported test's hits are taken"), elapsed_ns = elapsed }
   end
   local rest_key = job.rest_key
   if rest_key ~= nil then

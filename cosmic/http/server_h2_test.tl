@@ -115,6 +115,19 @@ local function test_a_body_past_the_limit_gets_413()
   assert(#said == 0, table.concat(said, "\n"))
 end
 
+--- A request with no body has nothing to limit, and `body_limit` is not asked for one.
+local function test_body_limit_is_asked_of_a_request_with_a_body_alone()
+  local said = with_client({ body_limit = function(_: Server.Request): integer?
+    error("no limit here")
+  end, handle = function(_: Server.Request): Server.Reply return { status = 200 } end }, function(client: H2.Client)
+    local bare <close> = get(client, "/")
+    assert(bare.status == 200, tostring(bare.status))
+    local bodied <close> = assert(client:request({ method = "POST", path = "/", authority = "a", body = "x" }))
+    assert(bodied.status == 500, tostring(bodied.status))
+  end)
+  assert(#said == 1 and said[1]:find("no limit here", 1, true) ~= nil, table.concat(said, "\n"))
+end
+
 local function test_a_handler_that_raises_gets_500_and_is_reported()
   local said = with_client({ handle = function(_: Server.Request): Server.Reply
     error("broken")

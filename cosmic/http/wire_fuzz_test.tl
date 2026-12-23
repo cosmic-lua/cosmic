@@ -190,12 +190,11 @@ local function transcript(data: string, sizes: {integer}): string
   local input = wire.input(pieces(data, sizes))
   local out: mut {string} = {}
   for count = 1, #data + 1 do
-    local read = wire.read_head(input, LIMITS)
-    local head = read.head
+    local head, refusal = wire.read_head(input, LIMITS)
     if head == nil then
-      assert(read.status == 0 or REFUSALS[read.status] == true, "status " .. tostring(read.status))
-      if read.status ~= 0 then Fuzz.label("refused") end
-      out[#out + 1] = "end " .. tostring(read.status) .. " " .. read.why
+      assert(refusal.status == 0 or REFUSALS[refusal.status] == true, "status " .. tostring(refusal.status))
+      if refusal.status ~= 0 then Fuzz.label("refused") end
+      out[#out + 1] = "end " .. tostring(refusal.status) .. " " .. refusal.why
       return table.concat(out, "\n")
     end
     Fuzz.label("head")
@@ -378,10 +377,11 @@ local function fuzz_a_written_request_reads_back(): Fuzz.Target
       local body = table.concat(r.chunks)
       if #body > LIMITS.body_bytes then return true, "" end
       local in_put = wire.input(Stream.from_string(written(r)))
-      local read = wire.read_head(in_put, LIMITS)
-      local head = read.head
+      local head, refusal = wire.read_head(in_put, LIMITS)
       if r.eol ~= "\r\n" then
-        if read.status ~= 400 then return false, "a head of bare LFs was not refused 400" end
+        if head ~= nil or refusal.status ~= 400 then
+          return false, "a head of bare LFs was not refused 400"
+        end
         Fuzz.label("refused bare LF")
         return true, ""
       end
@@ -397,12 +397,16 @@ local function fuzz_a_written_request_reads_back(): Fuzz.Target
       end
       for _, expectation in ipairs(expectations) do
         if expectation ~= "100-continue" then
-          if read.status ~= 417 then return false, "an expectation was taken: " .. expectation end
+          if head ~= nil or refusal.status ~= 417 then
+            return false, "an expectation was taken: " .. expectation
+          end
           Fuzz.label("refused expectation")
           return true, ""
         end
       end
-      if head == nil then return false, "refused: " .. tostring(read.status) .. " " .. read.why end
+      if head == nil then
+        return false, "refused: " .. tostring(refusal.status) .. " " .. refusal.why
+      end
       if head.method ~= r.method or head.target ~= target_field(r.target, 1) or head.version ~= r.version or
           head.path ~= target_field(r.target, 2) or head.query ~= target_field(r.target, 3) then
         return false, "the request line read differs"

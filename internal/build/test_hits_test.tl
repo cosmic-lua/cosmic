@@ -2,77 +2,66 @@
 
 local type plans = require("internal.build.plans")
 local type test_state = require("internal.build.test_state")
+local type worker = require("internal.build.test_worker")
+local Test = require("cosmic.test")
 local lua_tail = require("internal.build.lua_tail")
 local test_report = require("internal.build.test_report")
-local worker = require("internal.build.test_worker")
+local raw_text = require("internal.cosmic.text")
 local TestHits = require("internal.build.test_hits")
 
---- Each line of a row goes to `packed_out` too, packed as the shared verdicts keep it, a run's first as its
---- distance from the line before, and a line packed once is looked up after.
-local function test_a_rows_lines_are_packed_once_as_the_shared_verdicts_keep_them()
-  local packs: mut {string:string} = {}
-  local packed_out: mut {string} = {}
-  local texts = { ["internal.build.a"] = "0123abcd" }
-  local row = TestHits.take_hits({}, {}, {}, {},
-    { ["internal.build.a"] = { [3] = true, [4] = true, [5] = true, [9] = true } },
-    texts, nil, nil, nil, packs, packed_out) ..
-    TestHits.take_hits({}, {}, {}, {}, { ["internal.build.b"] = { [2] = true } }, texts, nil, nil, nil, packs,
-      packed_out)
-  assert(row == "internal.build.a 0123abcd\t3+2,9\ninternal.build.b -\t2\n", row)
-  local packed = table.concat(packed_out)
-  assert(packed == "internal.build.a 0123abcd\t3+2,4\ninternal.build.b -\t2\n", packed)
-  packs["internal.build.b -\t2\n"] = "held\n"
-  local again: mut {string} = {}
-  local _ = TestHits.take_hits({}, {}, {}, {}, { ["internal.build.b"] = { [2] = true } }, texts, nil, nil, nil, packs,
-    again)
-  assert(table.concat(again) == "held\n", "a line packed once is looked up")
+--- A run that has taken nothing yet, its modules' texts `texts`, and `unowned` not its own.
+local function run_of(texts: {string:string}, unowned?: {string:{integer:boolean}}): test_state.Taking
+  return { hits = {}, unowned = unowned or {}, identities = texts, folded = {}, unplaced = {} }
+end
+
+--- `hits`, each module's lines as text, as a report's are read.
+local function read(hits: {string:string}): {string:worker.Lines}
+  local out: mut {string:worker.Lines} = {}
+  for path, runs in pairs(hits) do
+    out[path] = { runs = runs, largest = assert(raw_text.runs_end(runs, 1 << 24), runs) }
+  end
+  return out
+end
+
+--- No module's instructions, where none is numbered by instruction.
+local function no_lines(path: string): {integer}?, string
+  error("the instructions of " .. path .. " were asked for")
+end
+
+--- The row of a new run whose modules' texts are `texts`, of `hits`.
+local function row_of(hits: {string:string}, texts: {string:string}): string
+  return table.concat(TestHits.take(run_of(texts), read(hits), no_lines, {}).rows)
+end
+
+--- The lines of `path` in `hits`, as text; "" where none.
+local function lines_in(hits: {string:mut {integer:boolean}}, path: string): string
+  return raw_text.runs(hits[path] or {})
 end
 
 --- A worker's load hits and test hits of one module are two lines of its
 --- row, each naming the module's text, the run's hits hold their union, and
---- a table taken before is not folded or spelled again.
+--- a table taken before is not folded or spelled again. Each line comes packed too, as the shared verdicts keep it,
+--- a run's first as its distance from the line before.
 local function test_a_modules_load_and_test_hits_are_two_lines_of_its_row()
-  local hits: mut {string:mut {integer:boolean}} = {}
-  local folded: {{integer:boolean}:boolean} = {} -- declared: key_type
-  local spelled: {{integer:boolean}:string} = {} -- declared: key_type
-  local loaded: {integer:boolean} = { [3] = true, [1] = true }
   local texts = { ["internal.build.a"] = "0123abcd" }
-  local row = TestHits.take_hits(hits, { ["core"] = {} }, folded, spelled,
-    { ["internal.build.a"] = loaded, ["core"] = { [9] = true } }, texts) ..
-    TestHits.take_hits(hits, { ["core"] = {} }, folded, spelled, { ["internal.build.a"] = { [7] = true } }, texts)
-  assert(row == "internal.build.a 0123abcd\t1,3\ninternal.build.a 0123abcd\t7\n", row)
-  local taken = assert(hits["internal.build.a"], "internal.build.a is taken")
-  assert(taken[1] == true and taken[3] == true and taken[7] == true)
-  assert(hits["core"] == nil)
-  taken[1] = nil
-  row = TestHits.take_hits(hits, {}, folded, spelled, { ["internal.build.a"] = loaded }, texts)
-  local retaken = hits["internal.build.a"]
-  assert(row == "internal.build.a 0123abcd\t1,3\n" and retaken ~= nil and retaken[1] == nil, "a taken table is folded once")
-  local again = TestHits.take_hits({}, {}, {}, {}, { ["internal.build.a"] = loaded }, texts)
-  assert(again == row)
+  local run = run_of(texts, { ["core"] = {} })
+  local loaded = read({ ["internal.build.a"] = "1,3+2,9", ["core"] = "9" })
+  local first = TestHits.take(run, loaded, no_lines, {})
+  local tested = TestHits.take(run, read({ ["internal.build.a"] = "7" }), no_lines, {})
+  assert(first.whole and #first.rows == 1 and first.rows[1] == "internal.build.a 0123abcd\t1,3+2,9\n", first.rows[1])
+  assert(#first.packed == 1 and first.packed[1] == "internal.build.a 0123abcd\t1,2+2,4\n", first.packed[1])
+  assert(tested.rows[1] == "internal.build.a 0123abcd\t7\n", tested.rows[1])
+  assert(lines_in(run.hits, "internal.build.a") == "1,3+2,7,9", lines_in(run.hits, "internal.build.a"))
+  assert(run.hits["core"] == nil)
+  assert(run.hits["internal.build.a"])[1] = nil
+  local again = TestHits.take(run, loaded, no_lines, {})
+  assert(again.rows[1] == first.rows[1] and lines_in(run.hits, "internal.build.a") == "3+2,7,9", "a taken table is folded once")
+  -- Another run folds the same table into its own hits.
+  local other = run_of(texts, { ["core"] = {} })
+  assert(TestHits.take(other, loaded, no_lines, {}).rows[1] == first.rows[1])
+  assert(lines_in(other.hits, "internal.build.a") == "1,3+2,9", lines_in(other.hits, "internal.build.a"))
   -- A path that is no module of the run (the core's C) names no text: the key holds it.
-  assert(TestHits.take_hits({}, {}, {}, {}, { ["core/a.c"] = { [2] = true } }, texts) == "core/a.c -\t2\n")
-end
-
---- A test's lines as its report wrote them are spelled as written, the row the same as of the lines sorted.
-local function test_a_tests_lines_as_its_report_wrote_them_spell_its_row()
-  local texts = { ["internal.build.a"] = "0123abcd" }
-  local report: worker.Report = { loaded = true, passed = true, message = "", elapsed_ns = 1, load_hits = {},
-    test_hits = { ["internal.build.a"] = { [7] = true, [2] = true, [30] = true, [31] = true } }, modules = {} }
-  local back = assert(worker.decode(worker.encode(report)))
-  local tested = assert(back.test_hits["internal.build.a"], "the report has lines of internal.build.a")
-  local runs = assert(back.test_runs, "the report's lines come with their text")
-  local sorted = TestHits.take_hits({}, {}, {}, {}, { ["internal.build.a"] = tested }, texts)
-  local given = TestHits.take_hits({}, {}, {}, {}, { ["internal.build.a"] = tested }, texts, nil, nil, runs)
-  assert(sorted == "internal.build.a 0123abcd\t2,7,30+1\n" and given == sorted, given)
-  -- The text is taken as given: the row is the report's.
-  local taken = TestHits.take_hits({}, {}, {}, {}, { ["internal.build.a"] = tested }, texts, nil, nil,
-    { ["internal.build.a"] = "2,7,30+1" })
-  assert(taken == sorted, taken)
-  -- Lines placed elsewhere than reported, of a module no code names, are spelled sorted.
-  local placed = TestHits.take_hits({}, {}, {}, {}, { ["internal.build.a"] = tested }, texts,
-    { ["internal.build.a"] = { [5] = true, [1] = true } }, nil, runs)
-  assert(placed == "internal.build.a 0123abcd\t1,5\n", placed)
+  assert(row_of({ ["core/a.c"] = "2" }, texts) == "core/a.c -\t2\n")
 end
 
 --- A run of adjacent lines is spelled as its first, a `+` and how many follow, and read back as each of its lines; a
@@ -80,11 +69,10 @@ end
 local function test_a_run_of_adjacent_lines_is_spelled_as_one_and_read_as_each()
   local named = string.rep("a", 16)
   local texts = { ["internal.build.a"] = named }
-  local tested: {integer:boolean} = { [2] = true, [3] = true, [4] = true, [5] = true, [9] = true, [11] = true,
-    [12] = true }
-  local row = TestHits.take_hits({}, {}, {}, {}, { ["internal.build.a"] = tested }, texts)
+  local row = TestHits.row_line(named, "internal.build.a", { [2] = true, [3] = true, [4] = true, [5] = true, [9] = true,
+    [11] = true, [12] = true })
   assert(row == "internal.build.a " .. named .. "\t2+3,9,11+1\n", row)
-  local function read(encoded: string): string
+  local function decoded(encoded: string): string
     local hits: mut {string:mut {integer:boolean}} = {}
     local _ = TestHits.decode_hits(encoded, hits, texts, {})
     local lines: mut {integer} = {}
@@ -94,17 +82,47 @@ local function test_a_run_of_adjacent_lines_is_spelled_as_one_and_read_as_each()
     table.sort(lines)
     return table.concat(lines, ",")
   end
-  assert(read(row) == "2,3,4,5,9,11,12", read(row))
-  assert(read("internal.build.a " .. named .. "\t2,3,4,5,9\n") == "2,3,4,5,9", "a row of one number a line reads as it did")
+  assert(decoded(row) == "2,3,4,5,9,11,12", decoded(row))
+  assert(decoded("internal.build.a " .. named .. "\t2,3,4,5,9\n") == "2,3,4,5,9", "a row of one number a line reads as it did")
   -- Distances: a run's first is its distance from the last line of the run before.
-  assert(read("lines as distances\ninternal.build.a " .. named .. "\t2,1+2,4\n") == "2,3,4,5,9")
-  assert(read("lines as distances\ninternal.build.a " .. named .. "\t2,1,1,1,4\n") == "2,3,4,5,9")
+  assert(decoded("lines as distances\ninternal.build.a " .. named .. "\t2,1+2,4\n") == "2,3,4,5,9")
+  assert(decoded("lines as distances\ninternal.build.a " .. named .. "\t2,1,1,1,4\n") == "2,3,4,5,9")
+end
+
+--- Every line of a report's text goes into the run's hits: what the core folds is what its `runs` spelled, and a text
+--- that is no list of lines is an error.
+local function test_the_lines_a_text_spells_are_the_ones_folded()
+  local seed = 11
+  for _ = 1, 300 do
+    local set: mut {integer:boolean} = {}
+    local largest = -1
+    for _ = 1, 30 do
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      local line = (seed >> 8) % 60
+      set[line] = true
+      largest = math.max(largest, line)
+    end
+    local spelled = raw_text.runs(set)
+    assert(raw_text.runs_end(spelled, 1 << 24) == largest, spelled)
+    local back: mut {integer:boolean} = {}
+    assert(raw_text.add_runs(back, spelled) == nil)
+    for line = -1, 61 do
+      assert(back[line] == set[line], spelled .. ": " .. tostring(line))
+    end
+  end
+  -- Past a base, the line put is the one placed there; the first that has none is told, and none of them is put.
+  local at: mut {integer:boolean} = {}
+  assert(raw_text.add_runs(at, "2,10+2,14", 9, { 4, 7, 4 }) == 14 and raw_text.runs(at) == "2,4,7", raw_text.runs(at))
+  assert(raw_text.add_runs(at, "9+2", 9, { 5, 6 }) == nil and raw_text.runs(at) == "2,4+3,9", raw_text.runs(at))
+  assert(raw_text.add_runs(at, "20+3", 9, {}) == 20 and raw_text.runs(at) == "2,4+3,9", raw_text.runs(at))
+  for _, bad in ipairs({ "", "3,4", "4,3", "3,", "x" }) do
+    Test.raises(function() local _ = raw_text.add_runs({}, bad) end, "not a list of lines")
+  end
 end
 
 --- A worker given a pure store reports the lines of an imported module's numbered chunk as instruction ordinals
---- ([`lua_tail.numbered`]), placed at the source lines this run's text gives each instruction; a module's own lines
---- and those of a module with no ordinal are left as they are, the same table for the same table, and an ordinal
---- that cannot be placed is dropped and named, never put on another line.
+--- ([`lua_tail.numbered`]), folded at the source lines this run's text gives each instruction; a module's own lines
+--- are left as they are, and an ordinal that cannot be placed is dropped and named, never put on another line.
 local function test_a_pure_stores_instruction_ordinals_are_placed_at_this_runs_lines()
   local base = lua_tail.ordinal_base
   local lines: {string:{integer}} = { ["internal.build.lib"] = { 4, 4, 9 } }
@@ -115,57 +133,38 @@ local function test_a_pure_stores_instruction_ordinals_are_placed_at_this_runs_l
     if known == nil then return nil, "no module of the projection" end
     return known, ""
   end
-  local modules = { ["internal.build.lib"] = "0123abcd", ["internal.build.lib_test"] = "4567cdef", ["internal.build.gone"] = "89abcdef" }
-  local placed: mut {string:mut {test_state.Placed}} = {}
-  local unplaced: mut {string:string} = {}
-  local plain: {string:{integer:boolean}} = { ["internal.build.lib_test"] = { [2] = true } }
-  local same = TestHits.place_hits(plain, modules, lines_of, placed, unplaced)
-  assert(same.hits == plain and same.whole, "hits with no ordinal were made again")
-  local loaded: {integer:boolean} = { [base + 1] = true, [base + 3] = true }
-  local hits: {string:{integer:boolean}} = { ["internal.build.lib"] = loaded, ["internal.build.lib_test"] = { [2] = true } }
-  local placing = TestHits.place_hits(hits, modules, lines_of, placed, unplaced)
-  local out = placing.hits
-  assert(placing.whole, "hits every one of which was placed are said not to be")
-  local lib = assert(out["internal.build.lib"], "the library's hits are dropped")
-  assert(lib[4] == true and lib[9] == true and lib[base + 1] == nil and lib[1] == nil, "an ordinal is not placed at its line")
-  assert(out["internal.build.lib_test"] == hits["internal.build.lib_test"], "the test's own lines were made again")
-  local again = TestHits.place_hits({ ["internal.build.lib"] = loaded }, modules, lines_of, placed, unplaced).hits
-  assert(again["internal.build.lib"] == lib and asked == 1, "the same table of hits was placed twice")
-  assert(next(unplaced) == nil)
-  local past_hits: {integer:boolean} = { [base + 4] = true, [5] = true }
-  local past = TestHits.place_hits({ ["internal.build.lib"] = past_hits }, modules, lines_of, placed, unplaced)
-  local kept = assert(past.hits["internal.build.lib"])
-  assert(not past.whole, "hits some of which were dropped are said to be whole")
-  -- The same table again, remembered placed, is still said not to be whole: its test keeps no verdict either.
-  assert(not TestHits.place_hits({ ["internal.build.lib"] = past_hits }, modules, lines_of, placed, unplaced).whole,
+  local run = run_of({ ["internal.build.lib"] = "0123abcd", ["internal.build.lib_test"] = "4567cdef", ["internal.build.gone"] = "89abcdef" })
+  local loaded = read({ ["internal.build.lib"] = raw_text.runs({ [base + 1] = true, [base + 3] = true }),
+    ["internal.build.lib_test"] = "2" })
+  local taken = TestHits.take(run, loaded, lines_of, {})
+  assert(taken.whole, "hits every one of which was placed are said not to be")
+  assert(lines_in(run.hits, "internal.build.lib") == "4,9", lines_in(run.hits, "internal.build.lib"))
+  assert(lines_in(run.hits, "internal.build.lib_test") == "2")
+  -- With no bytecode to name, the row holds the lines placed, under the module's text.
+  assert(taken.rows[1] == "internal.build.lib 0123abcd\t4,9\n", taken.rows[1])
+  assert(TestHits.take(run, loaded, lines_of, {}).whole and asked == 1, "the same table of hits was placed twice")
+  assert(next(run.unplaced) == nil)
+  local past = read({ ["internal.build.lib"] = raw_text.runs({ [base + 4] = true, [5] = true }) })
+  assert(not TestHits.take(run, past, lines_of, {}).whole, "hits some of which were dropped are said to be whole")
+  -- The same table again is still said not to be whole: its test keeps no verdict either.
+  assert(not TestHits.take(run, past, lines_of, {}).whole,
     "a remembered table some of whose hits were dropped is said to be whole")
-  assert(kept[5] == true and kept[4] == nil and kept[9] == nil, "an ordinal past the instructions was put on a line")
-  assert(unplaced["internal.build.lib"] ~= nil, "an ordinal past the instructions was dropped unsaid")
-  local gone = TestHits.place_hits({ ["internal.build.gone"] = { [base + 1] = true } }, modules, lines_of, placed,
-    unplaced)
-  assert(next(assert(gone.hits["internal.build.gone"])) == nil and unplaced["internal.build.gone"] == "no module of the projection")
+  assert(lines_in(run.hits, "internal.build.lib") == "4+1,9", "an ordinal past the instructions was put on a line")
+  assert(run.unplaced["internal.build.lib"] ~= nil, "an ordinal past the instructions was dropped unsaid")
+  local gone = TestHits.take(run, read({ ["internal.build.gone"] = tostring(base + 1) }), lines_of, {})
+  assert(lines_in(run.hits, "internal.build.gone") == "" and run.unplaced["internal.build.gone"] == "no module of the projection")
   assert(not gone.whole)
   -- The run says so, a line each, with why, and that no verdict of a test that reached them is kept.
-  local said = TestHits.unplaced_errors(unplaced)
+  local said = TestHits.unplaced_errors(run.unplaced)
   assert(#said == 2 and said[1] == "coverage: the hits of internal.build.gone are not placed at its lines: no module of " ..
       "the projection; no verdict of a test that reached them is kept", table.concat(said, "\n"))
   assert(said[2] == "coverage: the hits of internal.build.lib are not placed at its lines: instruction 4 is past the " ..
       "module's 3; no verdict of a test that reached them is kept", table.concat(said, "\n"))
   assert(#TestHits.unplaced_errors({}) == 0)
   -- A chunk the test numbers itself is no module of the run, and its lines are kept as no module's are.
-  local own: {string:{integer:boolean}} = { ["m"] = { [base + 1] = true } }
-  local own_out = TestHits.place_hits(own, modules, lines_of, placed, unplaced)
-  assert(own_out.hits == own and own_out.whole and unplaced["m"] == nil)
-  -- The largest line a report read alone says whether any is an ordinal: one under the base leaves the table as it
-  -- is, and one past it has the table placed.
-  local fresh: mut {string:mut {test_state.Placed}} = {}
-  local said_plain: {string:{integer:boolean}} = { ["internal.build.lib"] = { [base + 1] = true } }
-  local by_text = TestHits.place_hits(said_plain, modules, lines_of, fresh, unplaced, { ["internal.build.lib"] = 2 })
-  assert(by_text.hits == said_plain and next(fresh) == nil, "lines whose largest is under the base were walked")
-  local said_past: {string:{integer:boolean}} = { ["internal.build.lib"] = { [base + 1] = true, [2] = true } }
-  local by_run = TestHits.place_hits(said_past, modules, lines_of, fresh, unplaced,
-    { ["internal.build.lib"] = base + 1 })
-  assert(assert(by_run.hits["internal.build.lib"])[4] == true and by_run.whole, "ordinals under the largest are not placed")
+  local own = TestHits.take(run, read({ ["m"] = tostring(base + 1) }), lines_of, {})
+  assert(own.whole and own.rows[1] == "m -\t" .. tostring(base + 1) .. "\n" and run.unplaced["m"] == nil)
+  assert(assert(run.hits["m"])[base + 1] == true)
 end
 
 --- A row as the shared verdicts keep it, each module's lines as distances, is read as the row of its lines in
@@ -298,22 +297,14 @@ end
 local function test_a_standing_rows_ordinals_are_placed_at_the_lines_of_this_runs_text()
   local base = lua_tail.ordinal_base
   local text, code = string.rep("d", 16), string.rep("c", 16)
-  local reported: {integer:boolean} = { [base + 1] = true, [base + 3] = true }
-  local placed: {integer:boolean} = { [4] = true, [9] = true }
-  local hits: mut {string:mut {integer:boolean}} = {}
   local codes = { ["internal.build.lib"] = code }
-  local row = TestHits.take_hits(hits, {}, {}, {},
-    { ["internal.build.lib"] = reported, ["internal.build.lib_test"] = { [2] = true } },
-    { ["internal.build.lib"] = text, ["internal.build.lib_test"] = text }, { ["internal.build.lib"] = placed }, codes)
+  local run = run_of({ ["internal.build.lib"] = text, ["internal.build.lib_test"] = text })
+  local row = table.concat(TestHits.take(run,
+    read({ ["internal.build.lib"] = raw_text.runs({ [base + 1] = true, [base + 3] = true }), ["internal.build.lib_test"] = "2" }),
+    function(_: string): {integer}?, string return { 4, 4, 9 }, "" end, codes).rows)
   assert(row == "internal.build.lib " .. code .. "\t" .. tostring(base + 1) .. "," .. tostring(base + 3) .. "\n" ..
       "internal.build.lib_test " .. text .. "\t2\n", row)
-  local folded = assert(hits["internal.build.lib"], "the placed lines are not folded")
-  assert(folded[4] == true and folded[9] == true and folded[base + 1] == nil, "the run's figure holds an ordinal")
-  -- With no bytecode to name, the row keeps the lines placed, under the module's text.
-  local plain = TestHits.take_hits({}, {}, {}, {}, { ["internal.build.lib"] = reported },
-    { ["internal.build.lib"] = text },
-    { ["internal.build.lib"] = placed })
-  assert(plain == "internal.build.lib " .. text .. "\t4,9\n", plain)
+  assert(lines_in(run.hits, "internal.build.lib") == "4,9", "the run's figure holds an ordinal")
   -- Later, a comment above the module's code: its text is another, its instructions one line lower.
   local now = { ["internal.build.lib"] = string.rep("e", 16) }
   local function lines_of(path: string): {integer}?, string
@@ -413,10 +404,8 @@ end
 local function test_a_row_of_hits_holds_its_modules_in_the_order_of_their_paths()
   local text = string.rep("d", 16)
   local texts = { ["internal.build.a"] = text, ["internal.build.b"] = text, ["internal.build.c"] = text, ["internal.build.a.z"] = text }
-  local row = TestHits.take_hits({}, {}, {}, {},
-    { ["internal.build.c"] = { [1] = true }, ["internal.build.a"] = { [2] = true }, ["internal.build.b"] = { [3] = true }, ["internal.build.a.z"] = { [4] = true } },
-    texts) .. TestHits.take_hits({}, {}, {}, {},
-      { ["internal.build.b"] = { [9] = true }, ["internal.build.a"] = { [8] = true } }, texts)
+  local row = row_of({ ["internal.build.c"] = "1", ["internal.build.a"] = "2", ["internal.build.b"] = "3", ["internal.build.a.z"] = "4" },
+    texts) .. row_of({ ["internal.build.b"] = "9", ["internal.build.a"] = "8" }, texts)
   assert(row == "internal.build.a " .. text .. "\t2\n" .. "internal.build.a.z " .. text .. "\t4\n" .. "internal.build.b " .. text .. "\t3\n" ..
       "internal.build.c " .. text .. "\t1\n" .. "internal.build.a " .. text .. "\t8\n" .. "internal.build.b " .. text .. "\t9\n", row)
 end
