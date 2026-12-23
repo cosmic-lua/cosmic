@@ -19,6 +19,17 @@ local function test_a_root_that_could_not_be_built_is_a_defect()
   end
 end
 
+--- So is a filter that cosmic built too long (ENOSPC, core/promises.c) or
+--- wrong: a start gives it with no step named, and a process that holds
+--- itself names the filter.
+local function test_a_filter_that_was_refused_as_built_is_a_defect()
+  for _, said in ipairs({ "child: start: No space left on device", "seccomp filter: No space left on device",
+      "seccomp filter: Invalid argument" }) do
+    local answer = test_sandbox_probe.refused(said, filters)
+    assert(answer.broken and answer.why == said, answer.why)
+  end
+end
+
 --- The same errnos of a namespace the host refuses, and a root it refuses
 --- the mounts of, are its limits.
 local function test_what_the_host_refuses_is_its_limit()
@@ -29,7 +40,7 @@ local function test_what_the_host_refuses_is_its_limit()
       "child: start: this sandbox's own /proc was refused (Invalid argument): a container's runtime masks parts of /proc",
       "child: start: Function not implemented: a policy is held by Landlock and seccomp, which only Linux gives",
       "child: start: an idmapped mount of /tmp/cosmic-sandbox-probe-x was refused (Invalid argument): the file system",
-      "child: start: No space left on device",
+      "child: start: Landlock is not available here (Not supported): the kernel needs CONFIG_SECURITY_LANDLOCK",
   }) do
     local answer = test_sandbox_probe.refused(said, filters)
     assert(not answer.ok and not answer.broken, said)

@@ -318,6 +318,10 @@ run says so and why. It trusts the declaration. An undeclared read
 works, but its change moves no key, so the verdict goes stale. Declare
 every read anyway. A sandboxed run on another host enforces it.
 
+Any other failure of the sandbox's start fails the run, since cosmic may
+be at fault. A host whose root is an initramfs fails so too. Set
+`COSMIC_TEST_SANDBOX=0` there.
+
 A container that masks parts of /proc (Docker without
 `--security-opt systempaths=unconfined`) refuses a confined process a
 procfs of its own. Such a start fails rather than show the host's

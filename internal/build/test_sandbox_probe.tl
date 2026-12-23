@@ -91,16 +91,14 @@ local function least_policy(program: string, scratch: string,
 end
 
 --- The words by which a failure names a part of a sandbox that a host may
---- lack or refuse, the errno of a refused permission, or an ENOSPC of a
---- start that names no step (a namespace limit met as a root caller gives
---- root up, or a full disk). A step that failed is named
---- (core/sandbox_root.c's `staged_message`), and an EINVAL or ENOSPC of a
---- root that could not be built is a defect: it may be one of cosmic's own,
---- and no word tells it from a host whose root is one pivot_root(2)
---- refuses to leave (an initramfs).
+--- lack or refuse, or the errno of a refused permission. A step of the
+--- start is named (core/sandbox_root.c's `staged_message`). Any other
+--- EINVAL or ENOSPC is a defect, that of a filter or a root that could not
+--- be built too: it may be one of cosmic's own, and no word tells it from
+--- a host whose root is one pivot_root(2) refuses to leave (an initramfs).
 local host_limits <const>: {string} = {
-  "Operation not permitted", "Permission denied", "not implemented", "Landlock", "seccomp",
-  "namespace", "own /proc", "an idmapped mount of ", "start: No space left on device",
+  "Operation not permitted", "Permission denied", "not implemented", "Landlock is not available", "Landlock ABI",
+  "cannot hold a process", "namespace", "own /proc", "an idmapped mount of ",
 }
 
 --- Whether `trouble` names a limit of the host rather than a defect.
