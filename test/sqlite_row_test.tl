@@ -1,4 +1,5 @@
 local Sqlite = require("cosmic.sqlite")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 local Test = require("cosmic.test")
 
 --- The first of `rows`, which the statement is known to yield.
@@ -241,8 +242,8 @@ end
 local function test_a_query_and_its_each_give_rows_the_same_accessors()
   local db = assert(Sqlite.memory())
   local q <close> = assert(db:query("SELECT 5, 'x', NULL"))
-  local row = assert(q:read())
+  local row = SqliteFixture.next_row(q)
   assert(row:integer(1) == 5 and row:text(2) == "x" and row:is_null(3) and row:count() == 3)
   local nothing, why = q:read()
-  assert(nothing == nil and why == nil)
+  assert(nothing == false and why == nil)
 end

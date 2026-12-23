@@ -58,7 +58,7 @@ end
 local function test_a_function_with_no_checked_parameter_has_no_statement()
   local source = "local function g(a: any, ...: integer) end\nlocal function h(x: integer) end\n"
   local run = Programs.run(source)
-  local checks = BoundaryChecks.of(run.result.boundaries, "t.tl").functions
+  local checks = BoundaryChecks.of(run.result.boundaries, "t.tl", run.scoped).functions
   local rows = run.result.boundaries
   assert(#rows == 1)
   local row = assert(rows[1])
@@ -73,7 +73,7 @@ end
 local function test_a_semicolon_in_a_file_name_does_not_split_the_spec()
   local source = "local function h(x: integer) end\n"
   local run = Programs.run(source)
-  local checks = BoundaryChecks.of(run.result.boundaries, "a;b.tl").functions
+  local checks = BoundaryChecks.of(run.result.boundaries, "a;b.tl", run.scoped).functions
   local row = assert(run.result.boundaries[1])
   assert(checks[row.id] == 'if __cosmic_tc and __cosmic_mt(x) ~= "integer" then __cosmic_tc(2, "p;a,b.tl:1;h;x=integer", x) end', tostring(checks[row.id]))
 end
@@ -95,7 +95,7 @@ end
 local function test_two_parameters_of_one_name_are_not_passed_on()
   local source = "local function h(_: string, _: integer, x: integer) end\n"
   local run = Programs.run(source)
-  local checks = BoundaryChecks.of(run.result.boundaries, "t.tl").functions
+  local checks = BoundaryChecks.of(run.result.boundaries, "t.tl", run.scoped).functions
   local row = assert(run.result.boundaries[1])
   assert(checks[row.id] == 'if __cosmic_tc and __cosmic_mt(x) ~= "integer" then __cosmic_tc(2, "p;t.tl:1;h;x=integer", x) end', tostring(checks[row.id]))
 end
@@ -104,7 +104,7 @@ end
 local function statement_of(source: string, owner: string, modules?: {string: string}): string
   local run = Programs.run(source, modules)
   assert(Programs.codes(run) == "", Programs.codes(run))
-  local checks = BoundaryChecks.of(run.result.boundaries, "t.tl", "t", run.chunk).functions
+  local checks = BoundaryChecks.of(run.result.boundaries, "t.tl", run.scoped, "t", run.chunk).functions
   for _, row in ipairs(run.result.boundaries) do
     if row.role == "parameter" and row.owner == owner then
       return checks[row.id] or ""
@@ -271,7 +271,7 @@ local function test_a_return_binds_the_values_up_to_the_last_checked_and_checks_
     "",
   }, "\n")
   local run = Programs.run(source)
-  local returns = BoundaryChecks.of(run.result.boundaries, "t.tl").returns
+  local returns = BoundaryChecks.of(run.result.boundaries, "t.tl", run.scoped).returns
   local found: mut {BoundaryChecks.Bound} = {}
   for _, check in pairs(returns) do
     found[#found + 1] = check
@@ -335,7 +335,7 @@ local function test_the_check_of_an_assignment_tests_each_field_it_writes()
     "",
   }, "\n")
   local run = Programs.run(source)
-  local fields = BoundaryChecks.of(run.result.boundaries, "t.tl").fields
+  local fields = BoundaryChecks.of(run.result.boundaries, "t.tl", run.scoped).fields
   local found: mut {string} = {}
   for _, check in pairs(fields) do
     found[#found + 1] = check

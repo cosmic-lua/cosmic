@@ -69,9 +69,6 @@ local record RunAnswer
 end
 local RUN <const> = Shape.record_of("RunAnswer")
 
---- The runs that test all four legs and so publish a prerelease.
-local full_events <const>: {string:boolean} = { schedule = true, workflow_dispatch = true }
-
 --- Holds `c`'s run to a green full run of main's history, and says what
 --- it found, for the log; raises naming what fails.
 function PrereleaseGate.gate(c: PrereleaseGate.Context): string
@@ -86,7 +83,7 @@ function PrereleaseGate.gate(c: PrereleaseGate.Context): string
     named .. ": the run's head is in " .. run.head_repository.full_name .. ", not " .. c.repository)
   assert(run.path == ".github/workflows/ci.yml", named .. ": a run of " .. run.path .. ", not of ci.yml")
   assert(run.head_branch == "main", named .. ": a run of " .. run.head_branch .. ", not of main")
-  assert(full_events[run.event] == true, named .. ": a " .. run.event .. " run, not a full run, publishes nothing")
+  assert(MainBranch.is_full(run.event), named .. ": a " .. run.event .. " run, not a full run, publishes nothing")
   assert(run.status == "completed" and run.conclusion == "success",
     named .. ": the run is " .. run.status .. " " .. (run.conclusion or "") .. ", not a green one")
   local tip = MainBranch.holding(c.client, c.repository, c.head_sha, named)

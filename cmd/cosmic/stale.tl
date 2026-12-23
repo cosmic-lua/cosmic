@@ -10,6 +10,15 @@ local log = logger.log
 local record stale
 end
 
+--- Whether this is a `cosmic lsp` handed the session of the process it replaced ([`handoff.given`]). Nothing is to refuse
+--- it as it starts, a lean tool's own build ([`reboot.lean_exit`]) included, since that would end the editor's session: it
+--- holds itself to its checkout before the first message it was handed ([`internal.build.lsp`]'s `reentry`), and where that
+--- fails it says so and serves on.
+function stale.goes_on(argv: {string}): boolean
+  return argv[1] == "lsp" and require("cosmic.env").read("COSMIC_LSP_HANDOFF") ~= nil and
+    require("internal.build.lsp.handoff").given() ~= nil
+end
+
 --- [`reboot.stale_exit`] for a verb run in the working directory. It loads
 --- internal.build.reboot, and the modules it requires, only where the tool may be
 --- held to a tree: where the working directory cannot be resolved, is
@@ -18,8 +27,10 @@ end
 --- ([`tree.checkout`]). A release, or a copy of a tool run from outside its
 --- checkout's build directory, is held to none in a project. So `help`'s
 --- index, and the `fresh` verbs whose own modules do not require
---- internal.build.reboot, start without it there.
+--- internal.build.reboot, start without it there. A tool that goes on with an
+--- editor's session is not checked here ([`stale.goes_on`]).
 function stale.exit(argv: {string}, reads: boolean): integer?
+  if stale.goes_on(argv) then return nil end
   local Fs = require("cosmic.fs")
   local here, _ = Fs.absolute(".")
   if here ~= nil then

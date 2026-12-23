@@ -174,7 +174,7 @@ assert(Fs.put(1, "linking\n"))]] }, nil, nil, false)
     print(line)
     kept[#kept + 1] = line
   end
-  assert(lines:failure() == "", lines:failure())
+  assert(lines:failure() == nil, lines:failure())
   assert(assert(h:wait()).ok)
   assert(#kept == 2 and kept[1] == "compiling" and kept[2] == "linking")
 end
