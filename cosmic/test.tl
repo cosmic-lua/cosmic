@@ -69,6 +69,7 @@ local errors = require("internal.cosmic.errors")
 local TestPolicy = require("internal.cosmic.test_policy")
 -- What `cosmic` and `environment` take: every worker loads these
 -- already, and internal/build/harness_epoch.tl's `library` names each.
+local Failure = require("cosmic.failure")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local type Child = require("cosmic.child")
@@ -500,12 +501,12 @@ end
 --- declares with [`Test.policy`].
 --- @param given any What `policy` was handed, or the build read of it
 --- @return Needs|nil The `needs` it stands for
---- @return string Why there is none, naming the field
-function Test.needs_of(given: any): Test.Needs?, string
+--- @return Failure Why there is none, naming the field
+function Test.needs_of(given: any): (Test.Needs) | (nil, Failure)
   local policy, why = policy_of(given)
-  if policy == nil then return nil, why end
+  if policy == nil then return nil, Failure.new(why) end
   local found, trouble = TestPolicy.declared(policy)
-  if found == nil then return nil, trouble end
+  if found == nil then return nil, Failure.new(trouble) end
   local function listed(list: mut {string}): mut {string}?
     return if #list > 0 then list else nil end
   end
@@ -519,7 +520,7 @@ function Test.needs_of(given: any): Test.Needs?, string
     nests = flag(found.nests), setid = flag(found.setid), noexec = flag(found.noexec), store = flag(found.store),
     system = flag(found.system), cpu_features = flag(found.cpu_features),
     store_text = flag(found.store_text), timeout = found.timeout,
-  }, ""
+  }
 end
 
 --- Declares what this module's tests are held to and read beyond their
@@ -577,7 +578,7 @@ end
 function Test.policy(policy: Test.Policy)
   local needs, trouble = Test.needs_of(policy)
   if needs == nil then
-    error("test: policy " .. trouble, 2)
+    error("test: policy " .. tostring(trouble), 2)
   end
   declare(needs)
 end

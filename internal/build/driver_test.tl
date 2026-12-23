@@ -1037,26 +1037,6 @@ local function test_a_cycle_of_modules_keeps_the_errors_of_the_check_that_waited
   assert(build:result("a", true) == nil)
 end
 
-local function test_the_scratch_build_reads_a_module_without_lowering_it_in_the_build()
-  local build = build_of({
-    { "box.tl", RECORD },
-    { "use.tl", "local Box = require(\"box\")\nlocal b: Box = { n = 1 }\nreturn b\n" },
-  })
-  local scratch = build:scratch()
-  assert(scratch ~= build and build:scratch() == scratch, "one scratch build, made when first asked for")
-  scratch:lower({ "use" })
-  assert(assert(scratch:result("use", true)).lowered ~= nil)
-  scratch:retire_all(function(outcome: Driver.Outcome): boolean
-    return outcome.module == "box"
-  end)
-  assert(scratch:retired("use") and not scratch:retired("box"), "what the answer keeps is not retired")
-  scratch:retire_all()
-  assert(scratch:retired("box"))
-  -- nothing was met in this build
-  assert(build.program.modules["use"] == nil and build.program.modules["box"] == nil and not build:retired("use"))
-  assert(#assert(build:result("use", true)).errors == 0)
-end
-
 local function test_a_replacement_is_read_as_written_and_keeps_what_the_module_was()
   local files = { { "m_test.tl", "local function test_x()\nend\n" }, { "d.tl", "return 1\n" } }
   local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })

@@ -8,6 +8,7 @@ local Hold = require("cosmic.child.hold")
 local Proc = require("cosmic.proc")
 local Rules = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
+local proc_fixture = require("internal.build.proc_fixture")
 
 --- A `nest` start hands no database descriptor and names none: the start
 --- without it holds no fd 253 and no COSMIC_PORTABLE_DATABASE_FD, keeps
@@ -64,14 +65,20 @@ local function test_root_shared_copies_no_start_dated_for_thirty_days_are_remove
   copy(".lock", 90)
   assert(Fs.mkdirs(dir .. "/core-dir"))
   assert(sys.symlink(dir .. "/core-old", dir .. "/core-link"))
-  -- A /proc whose one process runs core-running.
-  assert(Fs.mkdirs(tmp .. "/proc/42"))
-  assert(sys.symlink(dir .. "/core-running", tmp .. "/proc/42/exe"))
-  local removed = Hold.retire_copies(dir, "core-kept", now, tmp .. "/proc")
+  local removed = Hold.retire_copies(dir, "core-kept", now, proc_fixture.processes(tmp, dir .. "/core-running"))
   assert(table.concat(removed, " ") == ".staged-12345 .staged-12345.writing.12345.1 core-old",
     table.concat(removed, " "))
   local left = table.concat(assert(Fs.list(dir)), " ")
   assert(left == ".lock core-dir core-kept core-link core-recent core-running", left)
+  -- Where no process can be seen, an old copy stays: what runs it cannot be told.
+  assert(Fs.mkdirs(tmp .. "/empty"))
+  assert(#Hold.retire_copies(dir, "core-kept", now, tmp .. "/empty") == 0)
+  -- This process's own program counts as one run.
+  local own = tostring(sys.getpid())
+  assert(Fs.mkdirs(tmp .. "/own/" .. own))
+  assert(sys.symlink(dir .. "/core-running", tmp .. "/own/" .. own .. "/exe"))
+  assert(sys.symlink(own, tmp .. "/own/self"))
+  assert(#Hold.retire_copies(dir, "core-kept", now, tmp .. "/own") == 0)
 end
 
 --- A grant of `x` on this process's own core is what a copy of the core stands for; the core itself is no copy, so

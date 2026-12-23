@@ -110,6 +110,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
   full_fsync = function(_: integer, fd: integer) local _, _ = sys.full_fsync(fd) end,
   ftruncate = function(_: integer, fd: integer) local _, _ = sys.ftruncate(fd, 0) end,
   fchmod = function(_: integer, fd: integer) local _, _ = sys.fchmod(fd, 384) end,
+  remove_held = function(_: integer, fd: integer) local _, _ = sys.remove_held(fd, "/none") end,
   futimens = function(_: integer, fd: integer) local _, _ = sys.futimens(fd, nil, nil, 0) end,
   flock = function(_: integer, fd: integer) local _, _ = sys.flock(fd, "exclusive") end,
   flock_kind = function(_: integer, fd: integer) local _, _ = sys.flock_kind(fd) end,

@@ -185,7 +185,7 @@ short core is repaired, or stops the launch when the cache is read-only.
 Startup dates the entry's stamp at most once a day, so the stamp says when the
 core was last started. `cosmic test` removes a core whose stamp is thirty
 days old and that no process runs
-([`internal.build.retire`](../../../internal/build/retire.tl)).
+([`internal.build.launcher_cores`](../../../internal/build/launcher_cores.tl)).
 
 A compressed core takes a second stage first. The launcher cuts the target's
 decoder stub out of the artifact descriptor it holds, before anything else reads

@@ -1498,7 +1498,10 @@ local class StepParser is wire.Parser
       else
         local want = self.left
         if most ~= nil and most < want then want = most end
-        local piece = if pos == 1 and want >= size then chunk else chunk:sub(pos, pos + want - 1) end
+        -- Held to what is here first: a length of `math.maxinteger`, which
+        -- one of more than 18 digits is read as, wraps where it is added to.
+        want = math.min(want, size - pos + 1)
+        local piece = if pos == 1 and want == size then chunk else chunk:sub(pos, pos + want - 1) end
         pos = pos + #piece
         self.body_size = self.body_size + #piece
         self.used = self.used + #piece

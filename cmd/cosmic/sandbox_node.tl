@@ -40,6 +40,9 @@ local record sandbox_node
     --- Whether what the node does while the program runs is said once it
     --- has ended, as the terminal is the program's meanwhile.
     late: boolean
+    --- The signal a guard of the caller's has caught, 0 for none: one that
+    --- came before this node's own guard opened starts nothing.
+    ended?: function(): integer
     --- Stands in for a test's node.
     make?: Make
   end
@@ -115,6 +118,10 @@ function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
   local held, unheld = Signal.guard()
   if held == nil then return nil, refused .. tostring(unheld) end
   local guard <close> = held
+  local early_signal = if opts.ended ~= nil then opts.ended() else 0 end
+  if early_signal ~= 0 then
+    return { signal = early_signal, ok = false, timed_out = false, captured = {}, truncated = false }, ""
+  end
   local kept: mut {string} = {}
   local dropped = 0
   local _saying <close> = Defer.new(function()

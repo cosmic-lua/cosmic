@@ -184,9 +184,8 @@ local record Policy
     --- More paths, each with its letters of "rwxc".
     grants: {Sandbox.Path}
     --- On macOS, the mark that finds the processes of the run's commands
-    --- at its end ([`Sandbox.mark`]): its grant is added, read only, though
-    --- it lies in the agent's data, which `kept_out` names.
-    mark?: Sandbox.Mark
+    --- at its end ([`Sandbox.mark`]).
+    mark?: string
     --- Directories below the working directory, there or not yet, each
     --- absolute or relative to it: a repository at one or below it is not
     --- held read-only, in mode write, so a command may make and change
@@ -1459,8 +1458,6 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     end
     grants[#grants + 1] = g
   end
-  local mark = config.mark
-  if mark ~= nil then grants[#grants + 1] = mark.grant end
   local executable = config.executable
   if executable ~= nil then
     local real, _ = Fs.absolute(executable)
@@ -1609,7 +1606,8 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   end
   local own: Sandbox.Policy = {
     grants = grants,
-    setup = { tmp = true, set_env = env_of(linux, home, if config.path ~= nil then real_path(config.path) else nil end, cert, seed) },
+    setup = { tmp = true, set_env = env_of(linux, home, if config.path ~= nil then real_path(config.path) else nil end, cert, seed),
+      mark = config.mark },
     -- On Linux a root of its own: what it was not granted is not there,
     -- and it owns what it was, whoever runs the agent. macOS has no
     -- namespaces to give it one.

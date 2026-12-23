@@ -281,7 +281,7 @@ CREATE TABLE requests (session INTEGER, input_tokens INTEGER, output_tokens INTE
   cache_write_5m INTEGER, cache_write_1h INTEGER, cost REAL, ms INTEGER, status INTEGER);
 CREATE TABLE outputs (session INTEGER, tool TEXT, input TEXT, text TEXT);
 INSERT INTO sessions VALUES (1, '/tmp/bench-a-todos-1'), (2, '/tmp/bench-a-todos-2');
-INSERT INTO requests VALUES (2, NULL, NULL, NULL, NULL, NULL, NULL, 0, 529),
+INSERT INTO requests VALUES (2, NULL, NULL, NULL, NULL, NULL, NULL, 0, 529), (2, NULL, NULL, NULL, NULL, NULL, NULL, 0, 200),
   (2, 10, 1, 100, 5, NULL, 0.25, 1500, 200), (2, 20, 2, 200, NULL, 7, 0.5, 500, 200),
   (1, 999, 999, 999, 999, 999, 9.0, 9, 200);
 INSERT INTO outputs VALUES (2, 'run', '{}', 'The checker refused the snippet, so it did not run:
@@ -291,7 +291,7 @@ INSERT INTO outputs VALUES (2, 'run', '{}', 'The checker refused the snippet, so
   (2, 'run', '{"code":"Host.grep(\"a\", Host.find(\".\")) Host.grep(\"b\", {}) local c: {Host.Count} = MyHost.top()\nHost.write(\"x\", \"\")"}', 'ok'), (1, 'read', '', '');
 ]]))
   local s = assert(Agent.spent_in(db, "bench-a-todos-2"))
-  assert(s.requests == 3 and s.input == 30 and s.output == 3 and s.cache_read == 300 and s.cache_write == 12)
+  assert(s.requests == 4 and s.input == 30 and s.output == 3 and s.cache_read == 300 and s.cache_write == 12)
   assert(s.cost == 0.75 and s.seconds == 2 and s.tools == 4 and s.runs == 3)
   assert(s.helpers["bash"] == 1 and s.helpers["grep"] == 1 and s.helpers["find"] == 1 and s.helpers["write"] == 1)
   assert(s.helpers["Count"] == nil and s.helpers["top"] == nil)

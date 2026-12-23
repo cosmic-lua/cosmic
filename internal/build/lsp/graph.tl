@@ -57,6 +57,25 @@ local function listed(src: source.View): {Module}
   return out
 end
 
+--- `modules` with each module `names` names holding its text, which is all that says it is open to every importer (`--- @public`):
+--- the others hold none, since a text is read of the database.
+local function telling(src: source.View, modules: {Module}, names: {string}, open: source.Open): {Module}
+  local named: mut {string:boolean} = {}
+  for _, name in ipairs(names) do
+    named[name] = true
+  end
+  local out: mut {Module} = {}
+  for _, m in ipairs(modules) do
+    if named[m.path] == true then
+      out[#out + 1] = { path = m.path, file = m.file, kind = m.kind, source = source.text_of(src, m.file, open) or "",
+        source_hash = "", requires = m.requires, tests = {}, inputs = nil }
+    else
+      out[#out + 1] = m
+    end
+  end
+  return out
+end
+
 --- Whether the running binary carries a row of the module `name`, as a
 --- build asks it of a `internal.cosmic.*` name ([`positions.check`]).
 local function carried(name: string): boolean
@@ -183,7 +202,8 @@ end
 
 --- What a `require` of `name` in the document `file` that names no module may have meant, as "`b.m` (b/m.tl)" each: the modules
 --- the stage lists that end in `.name` and that `file` may require, by the rules a build holds a `require` to ([`positions.permits`]).
-function graph.meant(src: source.View, file: string, name: string): {string}
+--- `open` gives the open documents.
+function graph.meant(src: source.View, file: string, name: string, open: source.Open): {string}
   local modules = listed(src)
   local mine = src.files[file]
   local kind = "module"
@@ -195,7 +215,8 @@ function graph.meant(src: source.View, file: string, name: string): {string}
   local tail = "." .. name
   local found: mut {Module} = {}
   for _, m in ipairs(modules) do
-    if m.file ~= file and #m.path > #tail and m.path:sub(-#tail) == tail and positions.permits(modules, file, kind, m.path, standing, carried, library) then
+    if m.file ~= file and #m.path > #tail and m.path:sub(-#tail) == tail and
+        positions.permits(telling(src, modules, { m.path }, open), file, kind, m.path, standing, carried, library) then
       found[#found + 1] = m
     end
   end
@@ -210,9 +231,10 @@ end
 --- What a build refuses of the `require`s `requires` of the document
 --- `file`, the module `path` of `kind`: each that reaches where position
 --- closes to it, or else the cycle of imports through it. `opened` is
---- what each other open document required at its last check, by file.
+--- what each other open document required at its last check, by file;
+--- `open` gives the open documents.
 function graph.refusals(src: source.View, file: string, path: string, kind: string,
-                        requires: {Require}, opened: {string:{string}}): {Refusal}
+                        requires: {Require}, opened: {string:{string}}, open: source.Open): {Refusal}
   local out: mut {Refusal} = {}
   local others = listed(src)
   local names: mut {string} = {}
@@ -230,17 +252,29 @@ function graph.refusals(src: source.View, file: string, path: string, kind: stri
   local library = library_of(standing.own)
   -- The build's check names what each breach requires but not where the
   -- require is written: where it refuses any, each is asked alone, to
-  -- place its message at that require.
+  -- place its message at that require. The first asking knows no module
+  -- as public, which refuses the most and reads no text; where it
+  -- refuses any, the modules required are asked again with their texts.
   local all: mut {string} = {}
   for _, at in ipairs(requires) do
     all[#all + 1] = at.name
   end
   checked.requires = all
-  local fine, _ = positions.check(modules, standing, carried, library)
+  local told: {Module} = modules
+  local fine, _ = positions.check(told, standing, carried, library)
+  if not fine then
+    -- `checked` itself stays in the list, for each asking alone sets its requires.
+    local asked: mut {string} = {}
+    for _, name in ipairs(all) do
+      if name ~= path then asked[#asked + 1] = name end
+    end
+    told = telling(src, modules, asked, open)
+    fine, _ = positions.check(told, standing, carried, library)
+  end
   if not fine then
     for _, at in ipairs(requires) do
       checked.requires = { at.name }
-      local ok, why = positions.check(modules, standing, carried, library)
+      local ok, why = positions.check(told, standing, carried, library)
       if not ok then out[#out + 1] = placed(why, at) end
     end
   end

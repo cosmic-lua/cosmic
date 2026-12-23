@@ -394,7 +394,7 @@ end
 -- By hand, so that each function meets one whatever order Lua finalizes in.
 local function test_every_function_refuses_a_collected_signing_key()
   for _, signing in ipairs(signing_keys()) do
-    local gc = assert(getmetatable(signing.key)).__gc
+    local gc = assert(assert(getmetatable(signing.key)).__gc)
     gc(signing.key)
     gc(signing.key)
     all_raise(signing, signing.key, "the key was collected")

@@ -600,7 +600,7 @@ function tree_docs.uncataloged(db: Build, excused?: {string: string}): {string}
   local allowed = excused or uncataloged
   local rows, trouble = db:rows(
     "SELECT m.path, m.file, CAST(inflate(m.source) AS TEXT) FROM modules m WHERE m.kind NOT IN ('test', 'example') " ..
-      "AND m.file NOT GLOB '*_fixture.tl' AND m.path IN (SELECT from_module FROM uses WHERE module = 'cosmic.failure') " ..
+      "AND m.file NOT GLOB '*_fixture.tl' AND m.path IN (SELECT from_module FROM uses WHERE module = 'cosmic.failure' AND symbol <> '') " ..
       "AND m.path NOT IN (SELECT module FROM catalog WHERE kind = 'error') ORDER BY m.path")
   if rows == nil then
     return { "reading the modules with no catalog rows: " .. tostring(trouble) }

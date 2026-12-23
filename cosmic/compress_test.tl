@@ -227,6 +227,44 @@ local function test_a_flush_gives_out_all_that_went_in()
   assert(shared:finish())
 end
 
+--- A deflater of a smaller window makes no match further back than it, and matches what is well within. Random
+--- bytes that repeat only one past the window hardly get shorter; however they are fed and flushed, they inflate to themselves.
+local function keeps_to_its_window(level: integer)
+  for bits = 9, 15 do
+    local window = 1 << bits
+    -- The least reach: the window less what a call codes and looks ahead at.
+    local near = if bits == 15 then 30000 else window - window // 8 - 258 end
+    for _, period in ipairs({ near, window + 1 }) do
+      local plain = random_like(period):rep(200000 // period)
+      for _, step in ipairs({ 100, 250, 5000, #plain }) do
+        local deflater = assert(raw_compress.deflater("raw", level, bits))
+        local parts: mut {string} = {}
+        for at = 1, #plain, step do
+          parts[#parts + 1] = assert(deflater:update(plain:sub(at, at + step - 1)))
+          if step == 250 or step == 5000 then parts[#parts + 1] = assert(deflater:flush()) end
+        end
+        parts[#parts + 1] = assert(deflater:finish())
+        local packed = table.concat(parts)
+        local case = ("%d bits, period %d, step %d: %d of %d"):format(bits, period, step, #packed, #plain)
+        assert(Compress.decode("raw", packed) == plain, case)
+        if period <= window then
+          assert(#packed < #plain // 2, case)
+        else
+          assert(#packed > #plain * 3 // 4, case)
+        end
+      end
+    end
+  end
+end
+
+local function test_a_deflater_keeps_to_its_window()
+  -- Level 1 is a path of its own in some builds of miniz; 6 is the default.
+  keeps_to_its_window(1)
+  keeps_to_its_window(6)
+  Test.raises(function() local _, _ = raw_compress.deflater("raw", nil, 8) end, "window_bits must be 9 to 15")
+  Test.raises(function() local _, _ = raw_compress.deflater("raw", nil, 16) end, "window_bits must be 9 to 15")
+end
+
 local function test_only_a_deflater_is_flushed()
   local gzip = assert(raw_compress.deflater("gzip"))
   local packed = assert(gzip:flush()) .. assert(gzip:update("one")) .. assert(gzip:flush()) .. assert(gzip:finish())

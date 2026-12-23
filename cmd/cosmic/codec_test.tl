@@ -476,7 +476,7 @@ local function test_a_long_stream_takes_bounded_memory()
   end
   local pieces: mut {string} = {}
   for first = 1, #block, 4096 do
-    pieces[#pieces + 1] = string.char(table.unpack(block, first, first + 4095))
+    pieces[#pieces + 1] = string.char(table.unpack(block, first, math.min(first + 4095, #block)))
   end
   local chunk = table.concat(pieces)
   local rounds = 32 -- 2 MiB of input through each encoding, and back

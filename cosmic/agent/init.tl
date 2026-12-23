@@ -476,9 +476,9 @@ local record Agent
     --- How many messages `read` counts: what came after them is new to the next request.
     mut read_to?: integer
     --- How many tokens the model takes, input and output together ([`Provider.context`]); nil where that is not known,
-    --- or the provider does not say.
+    --- or the provider does not say; less than it says once a request was refused as too long.
     mut context?: integer
-    --- The provider and model `context` is of; nil until it was asked.
+    --- The provider and model `context` is of; nil until it was asked, and where `context` is a guess.
     mut context_of?: string
     --- The last of `messages` that a compaction block heads: a summary of what came before. Nil where none is. Where
     --- the agent asked for the summary itself, the message holds nothing else (or, in a session an older cosmic kept,
@@ -1198,10 +1198,15 @@ local function get(s: Agent.Session, path: string): string?, boolean
   return nil, got.status == 404
 end
 
+--- The provider and model of `s`, as [`Agent.Session.context_of`] names them.
+local function model_of(s: Agent.Session): string
+  return s.provider.name .. " " .. s.model
+end
+
 --- Has `s` know how many tokens its model takes, asked once for each model it is given, and again the next turn where
 --- the API did not answer: a turn goes on without.
 local function learn_context(s: Agent.Session)
-  local of = s.provider.name .. " " .. s.model
+  local of = model_of(s)
   if s.context_of == of then return end
   local ask = s.provider.context
   local answered = true
@@ -1537,6 +1542,9 @@ local function nearly_spent(s: Agent.Session, spent: Spent): string?
     "you have."
 end
 
+--- How many times a turn may send a refused request again only because the model is now known to take less.
+local SHORTER_MOST <const> = 3
+
 --- Runs the loop from where `s` is, until the model ends its turn, or
 --- its budget is spent.
 --- The most replies in a row that may hold a broken tool call before the turn ends.
@@ -1546,18 +1554,60 @@ local BROKEN_MOST <const> = 3
 --- the length of a name), which no summary helps.
 local TOO_LONG <const>: {string} = { "context length", "context_length", "context window", "context size",
   "prompt is too long", "input is too long", "input token count", "too many tokens", "prompt length",
-  "input length", "context limit", "reduce the length" }
+  "input length", "context limit", "reduce the length", "tokens + `max_new_tokens` must be" }
+
+--- Whether `r`, a request that failed, says that it does not fit the model's context.
+local function says_too_long(r: Sessions.Request): boolean
+  local said = (r.reply or ""):lower()
+  for _, words in ipairs(TOO_LONG) do
+    if said:find(words, 1, true) ~= nil then return true end
+  end
+  return false
+end
 
 --- Whether `r`, a request of `s` that failed, was refused as one that does not fit: it says so, or by the count here it
 --- is one that a summary may help.
 local function too_long(s: Agent.Session, r: Sessions.Request): boolean
   local compact_at = s.provider.compact_at
   if r.status ~= 400 or compact_at == nil then return false end
+  return says_too_long(r) or to_read(s) >= compact_at(s.context)
+end
+
+--- How a refusal names the model's context, in lower case: `maximum context length is 65536 tokens`, `210000 tokens >
+--- 200000 maximum`, `exceed context limit: 188240 + 21333 > 200000`. A number cut short (`128k`) is none.
+local NAMES_CONTEXT <const>: {string} = { "context %a+ is ([%d,]+)%f[%W]", "context %a+ of ([%d,]+)%f[%W]",
+  "context %a+ %(([%d,]+)%f[%W]", "%d tokens > ([%d,]+)%f[%W]", "context limit: %d+ %+ %d+ > ([%d,]+)%f[%W]",
+  "context length: ([%d,]+)%f[%W]", "maximum prompt length is ([%d,]+)%f[%W]",
+  "tokens %+ `max_new_tokens` must be %S+ ([%d,]+)%f[%W]" }
+--- The least a refusal lowers what is taken for the context to: a number under it is one of something else, and a guess
+--- under it says that the server refuses for another reason.
+local LEAST_CONTEXT <const> = 4000
+
+--- How many tokens the model takes, by the words of `r`, which was refused; nil where they do not say.
+local function context_named(r: Sessions.Request): integer?
   local said = (r.reply or ""):lower()
-  for _, words in ipairs(TOO_LONG) do
-    if said:find(words, 1, true) ~= nil then return true end
+  for _, pattern in ipairs(NAMES_CONTEXT) do
+    local found = said:match(pattern)
+    local tokens = if found ~= nil then math.tointeger(tonumber((found:gsub(",", "")))) else nil end
+    if tokens ~= nil and tokens >= LEAST_CONTEXT then return tokens end
   end
-  return to_read(s) >= compact_at(s.context)
+  return nil
+end
+
+--- Has `s` know that its model takes less than was known, once `r`, which read about `reads` tokens, was refused as one
+--- that does not fit: what the refusal names, or, where it names nothing, `reads` and half of what `r` asked for. That is
+--- a guess, made for a summary, and for a reply only where nothing was known: the count here may be too low, and then a
+--- summary helps more than a context taken for smaller than it is. What a refusal names is kept while the session has
+--- this model and no guess lowers it; a guess, for the turn. Whether it takes less now.
+local function learn_refused(s: Agent.Session, r: Sessions.Request, reads: integer): boolean
+  if not says_too_long(r) then return false end
+  local named = context_named(r)
+  if named == nil and s.context ~= nil and r.summary ~= true then return false end
+  local context = named or math.max(reads + r.max_tokens // 2, LEAST_CONTEXT)
+  if context >= (s.context or math.maxinteger) then return false end
+  -- The next turn asks the API again where none is named.
+  s.context, s.context_of = context, if named ~= nil then model_of(s) else nil end
+  return true
 end
 
 --- Asks the model to sum up `s`'s conversation, by a request of its own, where the provider's server compacts none
@@ -1580,6 +1630,9 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
   s.summary_failures = s.summary_failures + 1
   if reply == nil then
     s.refused = too_long(s, asked)
+    if s.refused then
+      local _ = learn_refused(s, asked, covered(s, sizes_of(s), cut) + ASK_TOKENS)
+    end
     return "refused", ""
   end
   local words: mut {string} = {}
@@ -1656,6 +1709,8 @@ local function loop(s: Agent.Session): boolean, string
   local summary_failed = false
   -- Whether one was cut off this turn.
   local cut_off_before = false
+  -- How many times one was sent again only to ask for fewer tokens.
+  local shorter = 0
   -- Whether the last request was sent once more, as its reply failed before any piece of it came.
   local sent_again = false
   learn_context(s)
@@ -1671,6 +1726,7 @@ local function loop(s: Agent.Session): boolean, string
     local summary_over: string? = nil
     local cut = if summary_failed then nil else crowded(s) end
     while cut ~= nil do
+      local context = s.context
       local outcome, unkept = sum_up(s, spent, cut)
       if outcome == "unkept" then return false, unkept end
       if stopped(s) then return stop(s) end
@@ -1683,12 +1739,16 @@ local function loop(s: Agent.Session): boolean, string
           else "; the summary of the conversation failed" end))
       end
       if outcome ~= "came" then
-        -- A refused one cost nothing: one of fewer messages may fit. One cut off is worth one more only where nothing
-        -- else can be sent.
+        -- A refused one cost nothing: one of fewer messages may fit, or one that asks for fewer tokens. One cut off is
+        -- worth one more only where nothing else can be sent.
         local again = outcome == "refused" or
           (outcome == "cut off" and not cut_off_before and overfull(s, to_read(s), LEAST_TOKENS))
         cut_off_before = cut_off_before or outcome == "cut off"
-        summary_failed = not (again and next_cut ~= nil and next_cut < cut)
+        summary_failed = not (again and next_cut ~= nil)
+        if not summary_failed and next_cut ~= nil and next_cut >= cut then
+          shorter = shorter + 1
+          summary_failed = s.context == context or shorter > SHORTER_MOST
+        end
         if summary_failed then next_cut = nil end
       end
       cut = next_cut
@@ -1697,10 +1757,19 @@ local function loop(s: Agent.Session): boolean, string
     local reply, why = call(s, request)
     if reply == nil then
       s.refused = too_long(s, request)
-      -- One refused, which cost nothing, may fit with more of the conversation summed up.
-      if s.refused and summary_over == nil and not summary_failed and not stopped(s) and crowded(s) ~= nil then
-        local _, _ = keep_request(s, request)
-        continue
+      if s.refused and summary_over == nil and not stopped(s) then
+        local reads = to_read(s)
+        local less = learn_refused(s, request, reads) and reply_tokens(s, MAX_TOKENS, reads) < request.max_tokens
+        -- One refused, which cost nothing, may fit with more of the conversation summed up, or where there is nothing to
+        -- sum up, with a shorter reply.
+        local again = not summary_failed and crowded(s) ~= nil
+        if not again and less and shorter < SHORTER_MOST then
+          again, shorter = true, shorter + 1
+        end
+        if again then
+          local _, _ = keep_request(s, request)
+          continue
+        end
       end
     end
     spend(spent, request)

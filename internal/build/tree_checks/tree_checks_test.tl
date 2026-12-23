@@ -554,6 +554,10 @@ local function test_a_module_whose_failures_the_catalog_lacks_is_refused(dir: st
         '  return nil, made\nend'),
     ["internal/build/renamed.tl"] = source('--- local Other = require("cosmic.failure")', 'local Fail <const> = require("cosmic.failure")', "local record M", "end",
       'function M.f(): nil, Fail return nil, Fail.within(M.why({ 1, 2 }), "the renamed words") end', "return M"),
+    -- It requires the module and uses nothing of it.
+    ["internal/build/unused.tl"] = source('local _ = require("cosmic.failure")', "local record M", "end",
+      "local function refuse(why: string): nil, string return nil, why end",
+      'function M.f(): nil, string return refuse("the hidden words") end', "return M"),
     ["internal/build/hidden_test.tl"] = words('local why = Failure.new("the hidden words")'),
   })
   local found = tree_docs.uncataloged(db, {})
@@ -1052,7 +1056,8 @@ local function test_a_run_names_each_check(dir: string)
     seen[line:match("^([^:]+): ") or line] = true
   end
   for _, name in ipairs({ "doc anchors", "compiler readers", "image_hash readers", "stand-ins",
-      "docs queries", "quieted", "worded failures", "rendered docs", "doc references", "error catalog" }) do
+      "docs queries", "quieted", "worded failures", "rendered docs", "doc references", "docs searches",
+      "error catalog" }) do
     assert(seen[name] == true, name .. " reported nothing on a projection that has none of the tree")
   end
 end

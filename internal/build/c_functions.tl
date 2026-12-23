@@ -126,35 +126,6 @@ local exempt_on: {string: {string: string}} = {
     ["core/promises.c:cosmic_promises_apply"] = "Darwin has no seccomp: spawn_program refuses a start with " ..
       "promises, ENOSYS, before any child could install a filter; a Linux run enters it " ..
       "(core/promises_child_test.tl)",
-    ["core/spawn.c:resolve_root"] = "runs only for an unveiled or offline start, which spawn refuses " ..
-      "off Linux, ENOSYS, before it; a Linux run enters it (cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:compare_names"] = "resolve_root's host_links sorts by it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:compare_placed_names"] = "resolve_root's settle_names sorts by it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:first_from"] = "resolve_root's host_links calls it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:placed_at"] = "resolve_root's settle_names calls it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:shows"] = "resolve_root's settle_names calls it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:shown_by"] = "resolve_root's settle_names calls it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:compare_placed"] = "resolve_root's resolve_unveiled sorts by it, and resolve_root runs only " ..
-      "for an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:add_link"] = "resolve_root's host_links calls it, and resolve_root runs only for an " ..
-      "unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(core/syscalls_tool_test.tl)",
-    ["core/spawn.c:compare_links"] = "resolve_root's host_links sorts by it, and resolve_root runs only for an " ..
-      "unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(core/syscalls_tool_test.tl)",
   },
 }
 

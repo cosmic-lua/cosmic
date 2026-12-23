@@ -1,21 +1,14 @@
 local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
 local Prerelease = require("ci.prerelease")
 local ReleasePromote = require("ci.release_promote")
-
-local base <const> = "https://api.test/repos/owner/repo"
 
 --- Two commits' 40 hex digits, and the commit main names.
 local older_sha <const> = string.rep("a", 40)
 local newer_sha <const> = string.rep("b", 40)
 local tip_sha <const> = string.rep("c", 40)
 
---- What a fake client was asked, and what it answers.
-local record Fake
-  calls: mut {string}
-  bodies: mut {string}
-end
-
---- What a fake client answers beside the list of releases.
+--- What a fake client returns beside the list of releases.
 local record Answers
   --- `releases/latest`; "{}" where nil.
   latest?: string
@@ -29,49 +22,33 @@ local record Answers
   tagged?: string
 end
 
---- A client whose `send` returns `releases` for the list of releases and
---- `answers` for the rest, and records each request as "METHOD path" and
---- each body.
-local function fake(releases: string, answers?: Answers): GithubApi.Client, Fake
+--- A client that returns `releases` for the list of releases and
+--- `answers` for the rest, and the fake that keeps its requests.
+local function fake(releases: string, answers?: Answers): GithubApi.Client, GithubApiFake.Fake
   local given: Answers = answers or {}
-  local latest, status, history, date = given.latest, given.status, given.history, given.date
-  local seen: Fake = { calls = {}, bodies = {} }
-  return {
-    base = "https://api.test",
-    send = function(request: GithubApi.Request): GithubApi.Reply?, string
-      local path = request.url:sub(#base + 1)
-      seen.calls[#seen.calls + 1] = request.method .. " " .. path
-      seen.bodies[#seen.bodies + 1] = request.body or ""
-      if request.method == "PATCH" then
-        return { status = status or 200, headers = {}, body = "{}" }, ""
-      end
-      if path == "/releases/latest" then
-        return { status = 200, headers = {}, body = latest or "{}" }, ""
-      end
-      if path == "/branches/main" then
-        return { status = 200, headers = {}, body = '{"name":"main","commit":{"sha":"' .. tip_sha .. '"}}' }, ""
-      end
-      if path:find("^/compare/") ~= nil then
-        if history == "" then
-          return { status = 404, headers = {}, body = '{"message":"Not Found"}' }, ""
-        end
-        return { status = 200, headers = {}, body = '{"status":"' .. (history or "ahead") .. '"}' }, ""
-      end
-      local tag = path:match("^/git/ref/tags/(.+)$")
-      if tag ~= nil then
-        return { status = 200, headers = {}, body = '{"ref":"refs/tags/' .. tag .. '","object":{"type":"commit","sha":"' ..
-            (given.tagged or tag:sub(-40)) .. '"}}' }, ""
-      end
-      local commit = path:match("^/commits/(%x+)$")
-      if commit ~= nil then
-        local day = (releases:match("(%d+)%-" .. commit) or ""):gsub("^(%d%d%d%d)(%d%d)(%d%d)$", "%1-%2-%3")
-        return { status = 200, headers = {}, body = '{"commit":{"committer":{"date":"' ..
-            (date or day .. "T09:00:00Z") .. '"}}}' }, ""
-      end
-      return { status = 200, headers = {}, body = releases }, ""
-    end,
-    fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
-  }, seen
+  local made = GithubApiFake.new(function(method: string, path: string): GithubApi.Reply?
+    if method == "PATCH" then return GithubApiFake.reply("{}", given.status) end
+    if path == "/releases/latest" then return GithubApiFake.reply(given.latest or "{}") end
+    if path == "/branches/main" then
+      return GithubApiFake.reply('{"name":"main","commit":{"sha":"' .. tip_sha .. '"}}')
+    end
+    if path:find("^/compare/") ~= nil then
+      if given.history == "" then return nil end
+      return GithubApiFake.reply('{"status":"' .. (given.history or "ahead") .. '"}')
+    end
+    local tag = path:match("^/git/ref/tags/(.+)$")
+    if tag ~= nil then
+      return GithubApiFake.reply('{"ref":"refs/tags/' .. tag .. '","object":{"type":"commit","sha":"' ..
+          (given.tagged or tag:sub(-40)) .. '"}}')
+    end
+    local commit = path:match("^/commits/(%x+)$")
+    if commit ~= nil then
+      local day = (releases:match("(%d+)%-" .. commit) or ""):gsub("^(%d%d%d%d)(%d%d)(%d%d)$", "%1-%2-%3")
+      return GithubApiFake.reply('{"commit":{"committer":{"date":"' .. (given.date or day .. "T09:00:00Z") .. '"}}}')
+    end
+    return GithubApiFake.reply(releases)
+  end, "repos/owner/repo")
+  return made.client, made
 end
 
 --- Each asset `publish` uploads, uploaded.

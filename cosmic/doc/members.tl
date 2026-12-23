@@ -16,6 +16,7 @@ local type Use = Types.Use
 local across = Usage.across
 local calling_module = Usage.calling_module
 local columns = Examples.columns
+local linked_module = Usage.linked_module
 local database_of = Usage.database_of
 local entries_of = Examples.entries_of
 local entry_module = Usage.entry_module
@@ -158,7 +159,7 @@ function Members.uses_text(view: View, query: string): {Use}?, string
   local found, trouble = across(view,
     function(db: Sqlite.Handle, public: boolean): {Use}?, string
       return uses_of(db, public, query)
-    end, calling_module)
+    end, calling_module, linked_module)
   if found == nil then
     return nil, trouble
   end
@@ -180,7 +181,7 @@ function Members.uses_text(view: View, query: string): {Use}?, string
     local more, more_trouble = across(view,
       function(db: Sqlite.Handle, public: boolean): {Use}?, string
         return member_uses(db, public, entry.module, entry.symbol, used or entry.symbol)
-      end, calling_module)
+      end, calling_module, linked_module)
     if more == nil then
       return nil, more_trouble
     end
