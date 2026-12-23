@@ -1129,7 +1129,8 @@ end
 function Agent.cost(model: string, usage: {string: Json.Value}): number?
   local listed = PRICES[model]
   if listed == nil then return nil end
-  local function n(v?: Json.Value): number return if v is number then v else 0 end end
+  -- As floats, which no count is too large for.
+  local function n(v?: Json.Value): number return if v is number then v + 0.0 else 0.0 end end
   local input, output, read = n(usage["input_tokens"]), n(usage["output_tokens"]), n(usage["cache_read_input_tokens"])
   local five, hour = n(usage["cache_creation_input_tokens"]), 0.0
   local split, _ = Json.to_object(usage["cache_creation"])
@@ -1231,19 +1232,24 @@ local function learn_context(s: Agent.Session)
   if answered then s.context_of = of end
 end
 
+--- A count of tokens a reply gives, held to 0 to 2^53, so that the counts of a turn add up to an integer.
+local function token_count(v?: Json.Value): integer
+  return math.max(0, math.min(Json.integer_of(v) or 0, 1 << 53))
+end
+
 --- Fills in `r` with what `reply` says it used, and what that cost.
 local function counted(s: Agent.Session, r: Sessions.Request, reply: {string: Json.Value})
   local usage, _ = Json.to_object(reply["usage"])
   if usage == nil then return end
-  r.input_tokens = Json.integer_of(usage["input_tokens"]) or 0
-  r.output_tokens = Json.integer_of(usage["output_tokens"]) or 0
-  r.cache_read = Json.integer_of(usage["cache_read_input_tokens"]) or 0
-  local write = Json.integer_of(usage["cache_creation_input_tokens"]) or 0
+  r.input_tokens = token_count(usage["input_tokens"])
+  r.output_tokens = token_count(usage["output_tokens"])
+  r.cache_read = token_count(usage["cache_read_input_tokens"])
+  local write = token_count(usage["cache_creation_input_tokens"])
   r.cache_write_5m, r.cache_write_1h = write, 0
   local split, _ = Json.to_object(usage["cache_creation"])
   if split ~= nil then
-    r.cache_write_5m = Json.integer_of(split["ephemeral_5m_input_tokens"]) or 0
-    r.cache_write_1h = Json.integer_of(split["ephemeral_1h_input_tokens"]) or 0
+    r.cache_write_5m = token_count(split["ephemeral_5m_input_tokens"])
+    r.cache_write_1h = token_count(split["ephemeral_1h_input_tokens"])
   end
   -- A provider that reports the cost of a request (OpenRouter) has no price table here.
   local reported = usage["cost"]

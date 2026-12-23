@@ -586,6 +586,8 @@ local function test_what_is_no_code_is_refused_with_why()
     { '<svg viewBox="0 0 10 12"></svg>', "qr: the SVG has no square viewBox of a module a unit" },
     { '<svg viewBox="0 0 29 29"><path d="M0,0h3v1h-3zL1,1"/></svg>', "qr: the SVG's path is not the runs of modules Qr.svg draws" },
     { '<svg viewBox="0 0 29 29"><path d="M27,0h3v1h-3z"/></svg>', "qr: the SVG's path holds M27,0h3v1h-3z, which is no run of modules inside it" },
+    { '<svg viewBox="0 0 29 29"><path d="M9223372036854775807,1h5v1h-5z"/></svg>',
+      "qr: the SVG's path holds M9223372036854775807,1h5v1h-5z, which is no run of modules inside it" },
     { "  \n  \n", "qr: the text draws nothing" },
     { "  ##\n####\n", "qr: a code is 21 to 177 modules a side, 4 apart, not 2" },
   }

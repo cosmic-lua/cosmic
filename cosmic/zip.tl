@@ -815,8 +815,7 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
       cd_limit = z64_off
     end
   end
-  if cd_offset < 0 or cd_size < 0 or cd_offset + cd_size > cd_limit or
-      cd_offset + cd_size < cd_offset then
+  if cd_offset < 0 or cd_size < 0 or cd_offset > cd_limit or cd_size > cd_limit - cd_offset then
     return refuse("central directory (offset " .. tostring(cd_offset) .. ", " ..
         String.counted(cd_size, "byte") .. ") lies outside the file")
   end

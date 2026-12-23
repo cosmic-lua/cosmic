@@ -202,7 +202,7 @@ local function date(serial: number, from1904: boolean): string
     end
     if serial < 60 then days = serial + 1 end
   end
-  local ns = epoch + math.floor(days * 86400 + 0.5) * 1000000000
+  local ns = (epoch // 1000000000 + math.floor(days * 86400 + 0.5)) * 1000000000
   if days == math.floor(days) then return Time.format_date(ns) end
   return (Time.format_rfc3339(ns):gsub("Z$", ""))
 end

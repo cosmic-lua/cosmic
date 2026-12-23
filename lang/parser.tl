@@ -2122,7 +2122,8 @@ local function parse_integer_enum(first: integer, at: integer, scope: Ast.Scope?
       if S.kind == "integer" then
         local read = math.tointeger(S.tokens.number[S.pos])
         if read ~= nil then
-          number = if negative then -read else read end
+          -- The least integer is its own negative: `-0x8000000000000000`.
+          number = if negative and read ~= math.mininteger then -read else read end
         end
         advance()
       end

@@ -267,7 +267,7 @@ local function parse_pax(body: string, for_all: boolean): ({string:string}) | (n
     local sp = body:find(" ", at, true)
     if sp == nil then break end
     local len = math.tointeger(tonumber(body:sub(at, sp - 1)))
-    if len == nil or len <= 0 or at + len - 1 > #body then break end
+    if len == nil or len <= 0 or len > #body - at + 1 then break end
     -- A record holds its own length and the space after it. One that says
     -- less would have the same digits read again from the next byte on.
     if at + len <= sp then break end

@@ -326,18 +326,20 @@ local function integer_of(text: string): Plist.Value?
     if body:find("^%d+$") == nil then return nil end
     local digits = body:gsub("^0+", "")
     if #digits > 20 or #digits == 20 and digits > "18446744073709551615" then return nil end
-    -- One of 19 digits or 20 may be past the largest Lua integer, so what follows the first 18 is added.
+    -- One of 19 digits or 20 may be past the largest Lua integer, though half of it is not.
     if #digits < 19 then
       magnitude = math.tointeger(tonumber(digits)) or 0
     else
-      magnitude = (math.tointeger(tonumber(digits:sub(1, 18))) or 0)
-      for digit in digits:sub(19):gmatch("%d") do
-        magnitude = magnitude * 10 + (math.tointeger(tonumber(digit)) or 0)
-      end
+      local head = math.tointeger(tonumber(digits:sub(1, 18))) or 0
+      local tail = math.tointeger(tonumber(digits:sub(19))) or 0
+      local half = head * (if #digits == 19 then 5 else 50 end) + tail // 2
+      magnitude = (half << 1) | (tail & 1)
     end
   end
   if sign == "-" then
-    if magnitude < 0 and magnitude ~= math.mininteger then return nil end
+    -- The 64 bits of 2^63 are those of -2^63.
+    if magnitude == math.mininteger then return { kind = "integer", integer = magnitude } end
+    if magnitude < 0 then return nil end
     return { kind = "integer", integer = -magnitude }
   end
   if magnitude < 0 then return { kind = "integer", integer = magnitude, unsigned = true } end
@@ -347,8 +349,8 @@ end
 --- An integer's decimal digits, those of its 64 bits without a sign when `unsigned`.
 local function integer_text(n: integer, unsigned: boolean): string
   if n >= 0 or not unsigned then return ("%d"):format(n) end
-  local tens = (n >> 1) // 5
-  return ("%d%d"):format(tens, n - tens * 10)
+  local half = n >> 1
+  return ("%d%d"):format(half // 5, half % 5 * 2 + (n & 1))
 end
 
 --- The text of a refusal: the place, then why.
@@ -588,8 +590,8 @@ local function read_container(b: Binary, index: integer, at: integer, high: inte
   if length == nil then return nil, why end
   local pos = b.pos
   local ref_size = b.ref_size
-  local refs = if high == 0xA then length else length * 2 end
-  if length > (b.table_at - pos) // ref_size or refs > (b.table_at - pos) // ref_size then
+  local room = (b.table_at - pos) // ref_size
+  if length > (if high == 0xA then room else room // 2 end) then
     return nil, refuse(index, "holds more than its bytes could")
   end
   if depth >= b.max_depth then

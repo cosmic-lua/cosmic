@@ -1245,6 +1245,13 @@ local function test_index_version_4_round_trips(tmp: string)
   assert(repo:add({ "dir/sub/one.txt", "dir/sub/two.txt", "dir/subx.txt", "a.txt" }))
   local raw = assert(Fs.read(root .. "/.git/index"))
   assert(raw:sub(1, 8) == "DIRC\0\0\0\4", "not index version 4")
+  -- A first entry that drops more bytes of the path before it than any path has, in a count of many bytes.
+  local head, rest = raw:sub(1, 12 + 62), raw:sub(12 + 62 + 2, -21)
+  local hostile = head .. ("\xff"):rep(9) .. "\x7f" .. rest
+  assert(Fs.write(root .. "/.git/index", hostile .. Hash.digest("unsafe-sha1", hostile)))
+  local _, malformed = assert(Git.open(root)):status()
+  assert(tostring(malformed):find("index entry is malformed", 1, true) ~= nil, tostring(malformed))
+  assert(Fs.write(root .. "/.git/index", raw))
   local again = assert(Git.open(root))
   local before = assert(again:status())
   assert(#before.staged == 4 and #before.unstaged == 0, "staged " .. tostring(#before.staged))

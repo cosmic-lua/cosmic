@@ -1127,13 +1127,15 @@ function Input.sweep_uploads(dir: string, older_than_ns: integer): (integer) | (
   local names, why = Fs.list(dir)
   if names == nil then return nil, why end
   local before = Clock.now_ns() - older_than_ns
+  -- Compared in two parts: a file may be dated past the last nanosecond an integer holds.
+  local before_s, before_ns = before // 1000000000, before % 1000000000
   local removed = 0
   for _, name in ipairs(names) do
     local hex = name:match("^([0-9a-f]+)$") or name:match("^([0-9a-f]+)%.writing%.%d+%.%d+$")
     if hex ~= nil and #hex == 32 then
       local path = dir .. "/" .. name
       local st, _ = sys.lstat(path)
-      if st ~= nil and st.kind == "file" and st.mtime * 1000000000 + st.mtime_ns < before then
+      if st ~= nil and st.kind == "file" and (st.mtime < before_s or st.mtime == before_s and st.mtime_ns < before_ns) then
         local gone, _ = Fs.remove(path)
         if gone then removed = removed + 1 end
       end

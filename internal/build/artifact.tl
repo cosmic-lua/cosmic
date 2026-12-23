@@ -564,7 +564,7 @@ function artifact.database_in(size: integer, read: function(offset: integer, len
     return nil, "not a v2 artifact trailer"
   end
   -- An unsigned 64-bit field past math.maxinteger reads as negative.
-  if manifest_size ~= manifest_length or manifest_offset < 0 or
+  if manifest_size ~= manifest_length or manifest_offset < 0 or manifest_offset > size or
       database_offset ~= manifest_offset + manifest_length or
       database_length < #sqlite_header or
       database_length ~= size - trailer_length - database_offset then

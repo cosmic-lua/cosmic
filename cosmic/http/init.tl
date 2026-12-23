@@ -1236,7 +1236,7 @@ local function retry_after(text: string): integer?
   local Time = require("cosmic.time")
   local at, _ = Time.parse_http(value)
   if at == nil then return nil end
-  return math.max(at - Clock.now_ns(), 0)
+  return math.max(math.max(at, 0) - Clock.now_ns(), 0)
 end
 
 --- How long to wait before retry number `retry` (1 for the first) of a

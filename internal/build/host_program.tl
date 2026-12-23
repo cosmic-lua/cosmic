@@ -66,7 +66,7 @@ local function loader_of(head: string, path: string): string?
   end
   local phoff = string.unpack("<i8", head, 33)
   local phentsize, phnum = string.unpack("<I2I2", head, 55)
-  if phoff < 64 or phentsize < 56 then return nil end
+  if phoff < 64 or phoff > #head or phentsize < 56 then return nil end
   for i = 0, phnum - 1 do
     local at = phoff + i * phentsize + 1
     if at + 56 - 1 > #head then return nil end

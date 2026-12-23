@@ -286,6 +286,7 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   -- A fallback's reply is priced by the model that served it.
   assert(Agent.cost("claude-opus-5", { input_tokens = 1000000, cache_read_input_tokens = 1000000 }) == 5.5)
   assert(Agent.cost("another", { output_tokens = 1 }) == nil)
+  assert(assert(Agent.cost("claude-opus-5", { input_tokens = math.maxinteger })) > 1e12)
   -- After a fallback, each attempt at its own model's price.
   local fell: {string: Json.Value} = { input_tokens = 1000000, iterations = {
     { type = "message", model = "claude-opus-5-5", input_tokens = 1000000, output_tokens = 0 },
