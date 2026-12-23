@@ -818,7 +818,10 @@ local class NotifierState is Poll.Notifier
   end
 
   function notify_one(self)
-    if self.loop ~= ongoing.loop or running().closing == true then return end
+    -- First, as most notices find none: a channel's `send` gives one for each item.
+    if #self.waiters == 0 then return end
+    local loop = self.loop
+    if loop ~= ongoing.loop or loop.closing == true then return end
     local first = table.remove(self.waiters, 1)
     if first ~= nil then notice(first, self) end
   end
@@ -857,6 +860,8 @@ local record Loop
   timers: mut {integer: State}
   mut timer_count: integer
   mut seq: integer
+  --- The task resumed last: the one running, while one is.
+  mut resumed?: State
   --- When the task running now first called [`Waits.give_way`] since it was
   --- resumed; nil before it does.
   mut held_since?: integer
@@ -1409,7 +1414,7 @@ end
 --- ended, parked in a wait, or raised.
 local function step(task: State, why: string)
   local loop = task.loop
-  loop.held_since = nil
+  loop.held_since, loop.resumed = nil, task
   local resumed, err: boolean, any
   if task.started then
     resumed, err = coroutine.resume(task.co, why)
@@ -1817,6 +1822,11 @@ Waits.give_way = function()
 end
 
 Waits.cancelled = function(): boolean
+  -- Asked by each channel and socket call, so what a task that is not cancelled pays comes first: a task that may wait
+  -- here is the one the run resumed last.
+  local loop = ongoing.loop
+  local resumed = if loop ~= nil then loop.resumed else nil end
+  if resumed == nil or not resumed.cancelled then return false end
   local task = own_task()
   if task == nil or not task.cancelled or task.shields > 0 then return false end
   if task.killed or not coroutine.isyieldable() then return false end
