@@ -1231,10 +1231,10 @@ end
 --- on each whole record. False once the batch is over.
 local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local handle = assert(batch.lead.handle)
+  local reading, recorded_ns = Clock.monotonic_ns(), run.own.recording_ns
   -- A worker that relays profiles writes them to a stream its handle captures, which nothing else reads while the
   -- worker runs: read it now, or a worker that has written a pipe's worth waits for it ([`worker.keep_relayed`]).
   if batch.lead.profile_fd ~= nil then local _, _ = handle:try_wait() end
-  local reading, recorded_ns = Clock.monotonic_ns(), run.own.recording_ns
   local chunks: mut {string} = { batch.buffer }
   local ended = false
   -- A worker that wrote nothing is not read: a read of 1 MiB sizes its buffer by fstat first, each tick, for each
