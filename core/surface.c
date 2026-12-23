@@ -145,40 +145,43 @@ static int surface_where (lua_State *L) {
   return 1;
 }
 
-/* Whether `chunk` is a module of the standard library or of the tool, whose
- * frames stand around those of a program it runs. */
-static bool cosmics_chunk (const char *chunk) {
-  static const char *const own[] = {
-    "cosmic.", "internal.cosmic.", "internal.build.", "cmd.cosmic.",
-  };
-  for (size_t i = 0; i < sizeof own / sizeof *own; i++) {
-    if (strncmp(chunk, own[i], strlen(own[i])) == 0) return true;
-  }
-  return false;
+static bool starts_with (const char *text, const char *prefix) {
+  return strncmp(text, prefix, strlen(prefix)) == 0;
+}
+
+/* The name of the chunk whose frame `ar` holds the source of: a name given
+ * with '@' or '=' whole, since `short_src` cuts it. */
+static const char *chunk_name (const lua_Debug *ar) {
+  return ar->source[0] == '@' || ar->source[0] == '=' ? ar->source + 1 : ar->short_src;
 }
 
 bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size) {
   lua_Debug ar;
-  bool found = false;
-  for (; lua_getstack(L, level, &ar); level++) {
+  int first = -1, outside = -1;
+  bool programs = false;
+  for (; !programs && lua_getstack(L, level, &ar); level++) {
     lua_getinfo(L, "Sl", &ar);
     if (ar.currentline <= 0) {
       continue;
     }
-    /* A chunk named by '@' or '=' is told by its whole name, which
-     * `short_src` cuts. */
-    const char *chunk = ar.source[0] == '@' || ar.source[0] == '=' ? ar.source + 1 : ar.short_src;
-    bool ours = cosmics_chunk(chunk);
-    if (ours && found) {
+    if (first < 0) first = level;
+    const char *chunk = chunk_name(&ar);
+    if (starts_with(chunk, "cosmic.") || starts_with(chunk, "internal.cosmic.")) {
       continue;
     }
-    found = true;
-    snprintf(out, size, "%s:%d", chunk, ar.currentline);
-    if (!ours) {
-      break;
-    }
+    if (outside < 0) outside = level;
+    /* The tool's modules stand outermost around a program it runs. A program
+     * may have modules of the same names, but a frame of another name is
+     * then outside them. */
+    programs = !starts_with(chunk, "internal.build.") && !starts_with(chunk, "cmd.cosmic.");
   }
-  return found;
+  int at = programs ? outside : first;
+  if (at < 0 || !lua_getstack(L, at, &ar)) {
+    return false;
+  }
+  lua_getinfo(L, "Sl", &ar);
+  snprintf(out, size, "%s:%d", chunk_name(&ar), ar.currentline);
+  return true;
 }
 
 /* [`cosmic_surface_raised`] for a message handler written in Teal, which

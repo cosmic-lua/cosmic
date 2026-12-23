@@ -302,8 +302,7 @@ end
 --- `name`: a module some database holds, or else the file a run without a
 --- tree loaded -- the one `cosmic <file.tl>` was given, whose chunk is named
 --- as its module, or the path that ends in `.tl` which `--standalone`
---- names its chunk by. Nil where
---- the line cannot be read.
+--- names its chunk by. Nil where the line cannot be read.
 local function shown(name: string, line: integer): string?
   local held = Store.module_source(name)
   local file = name
@@ -359,7 +358,7 @@ function Errors.position(message: string, raised?: string): string?
   local own = if chunk ~= nil then line_said(message, chunk) else nil end
   if own ~= nil then
     name, line = chunk, own
-  elseif message:sub(1, 3) == "..." then
+  elseif message:find("^%.%.%.[^\n]-:%d+:") ~= nil then
     -- The cut name of another chunk: its line is in the message, and `raised` would name one beside it.
     return nil
   elseif name ~= nil and (Store.module_source(name) == nil or

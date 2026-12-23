@@ -88,6 +88,18 @@ local function test_a_level_two_error_at_the_top_level_blames_no_file(tmp: strin
   assert(result.code == 1 and (result.stderr or ""):match("^cosmic: boom w\n") ~= nil, result.stderr)
 end
 
+--- A module of the project is where its error was raised, though the tool has modules under the same name.
+local function test_an_error_of_a_module_named_as_the_tools_is_placed_there(tmp: string)
+  local root = tmp .. "/own"
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/internal/build/parse_words.tl", 'local record Parse\nend\nfunction Parse.go()\n' ..
+      '  error("bad input", 0)\nend\nreturn Parse\n'))
+  assert(Fs.write(root .. "/main.tl", 'local Parse = require("internal.build.parse_words")\nParse.go()\n'))
+  local result = run_in(root, "main.tl")
+  assert(result.code == 1 and (result.stderr or ""):find('cosmic: at internal/build/parse_words.tl:4: error("bad input", 0)\n',
+    1, true) ~= nil, result.stderr)
+end
+
 --- A tree of `files`, by name, under `tmp`.
 local function tree_of(tmp: string, name: string, files: {string:string}): string
   local root = tmp .. "/" .. name

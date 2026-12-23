@@ -264,6 +264,33 @@ static int error_text (lua_State *L) {
   return 1;
 }
 
+/* Whether `text` goes on with a line's number and a colon. */
+static bool line_follows (const char *text) {
+  size_t digits = strspn(text, "0123456789");
+  return digits > 0 && text[digits] == ':';
+}
+
+/* Whether `message` opens with a line of the chunk `raised` names, or with
+ * one of a name Lua cut to `...`, which may be that chunk's. */
+static bool names_line (const char *message) {
+  const char *colon = strrchr(raised, ':');
+  if (colon == NULL) {
+    return false;
+  }
+  size_t name = (size_t)(colon - raised) + 1;
+  if (strncmp(message, raised, name) == 0) {
+    return line_follows(message + name);
+  }
+  if (strncmp(message, "...", 3) == 0) {
+    for (const char *at = message; *at != '\0' && *at != '\n'; at++) {
+      if (*at == ':' && line_follows(at + 1)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /* An uncaught error: its message, then where in the Teal source it was
  * raised, then the guidance the catalog holds for it. An error object
  * that is a value with a `__tostring` is reported by the text that
@@ -293,15 +320,9 @@ static int failed (lua_State *L) {
     lua_pushliteral(L, "");
     message = "";
   }
-  if (!print_beneath(L, position)) {
-    /* No source to read the line from: the place as it is, but beneath a
-     * message that opens with a line of the same chunk, whose name Lua may
-     * have cut to `...`. */
-    const char *line = strrchr(raised, ':');
-    if (line != NULL && strncmp(message, "...", 3) != 0 &&
-        strncmp(message, raised, (size_t)(line - raised) + 1) != 0) {
-      fprintf(stderr, "cosmic: at %s\n", raised);
-    }
+  if (!print_beneath(L, position) && raised[0] != '\0' && !names_line(message)) {
+    /* No source to read the line from: the place as it is. */
+    fprintf(stderr, "cosmic: at %s\n", raised);
   }
   if (message[0] != '\0') {
     print_beneath(L, guidance);

@@ -238,4 +238,5 @@ local function test_the_place_of_an_error_is_told_once()
   assert(Errors.position("...long/z:4:q.tl:3: boom", "/a/very/long/z:4:q.tl:9") == "cosmic: at /a/very/long/z:4:q.tl:3\n",
     "the line of the cut name")
   assert(Errors.position("...long.other:8: boom", "main:9") == nil, "the cut name of another chunk")
+  assert(Errors.position("... and 3 more", "main:9") == "cosmic: at main:9\n", "three dots alone are no cut name")
 end
