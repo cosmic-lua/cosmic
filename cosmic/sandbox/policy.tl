@@ -2115,7 +2115,11 @@ local function names_beneath(root: string, mount: Mount?, skip: {string:{string:
   local out: LinkedNames = { names = {}, unread = {} }
   local function unread(dir: string, errno: integer)
     if errno == sys.ENOENT or errno == sys.ENOTDIR then return end
-    local st, _ = sys.lstat(dir)
+    local st, _, st_errno = sys.lstat(dir)
+    -- One that cannot be asked of lies in one that lists its names but is not entered: that one is told.
+    if st == nil and (st_errno == sys.EACCES or st_errno == sys.EPERM) and dir ~= "/" then
+      return unread(Fs.dirname(dir), st_errno)
+    end
     local enters, _ = sys.access(dir, sys.X_OK)
     local on = if mount ~= nil then mount.dev elseif st ~= nil then tostring(st.dev) else "" end
     local open = (errno ~= sys.EACCES and errno ~= sys.EPERM) or enters or (st ~= nil and st.uid == sys.geteuid())
@@ -2263,7 +2267,7 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
     end
   end
   local inside: mut {string:LinkedName} = {}
-  local shut_on: mut {string:Unread} = {}
+  local shut_on: mut {string:string} = {}
   local function read_cap(root: string, mount: Mount?)
     if mount ~= nil and written_on[mount.dev] == nil then return end
     local found = names_beneath(root, mount, points)
@@ -2272,8 +2276,7 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       inside[name.key] = name
     end
     for _, dir in ipairs(found.unread) do
-      local known = shut_on[dir.on]
-      if known == nil or (dir.open and not known.open) then shut_on[dir.on] = dir end
+      shut_on[dir.on] = shut_on[dir.on] or dir.path
     end
   end
   local under_caps = mounts_beneath(held, mounts)
@@ -2327,12 +2330,8 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
             ", which a cap holds with fewer letters: a cap meets a grant by name, not by file; make one of the " ..
             "two a copy, cap " .. name.path .. " too, or give the grant no w"
         end
-        -- A capped directory this process cannot enter meets a file granted by its own name alone: such directories
-        -- are common beneath a cap of /etc or /usr, and files of many names in any directory.
-        -- TODO: a file of such a directory with another name in a directory granted is let through; waits on a way to
-        -- read the names there, such as a start that asks a caller that may.
-        local shut = shut_on[name.on]
-        if shut ~= nil and (shut.open or name.path == real) then
+        -- Whether this process may enter the capped directory or not, a file there may have this name too.
+        if shut_on[name.on] ~= nil then
           loose[#loose + 1] = { name = name, grant = grant.path }
         end
       end
@@ -2358,8 +2357,9 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
     local name = each.name
     if counts[name.key]! < name.nlink then
       return "grant \"" .. each.grant .. "\" reaches " .. name.path .. ", a file with " .. tostring(name.nlink) ..
-        " names, and a cap holds " .. shut_on[name.on]!.path .. ", which cannot be read and may hold another of " ..
-        "them: a cap meets a grant by name, not by file; grant a file with one name, or give the grant no w"
+        " names, and a cap holds " .. shut_on[name.on]! .. ", which cannot be read and may hold another of " ..
+        "them: a cap meets a grant by name, not by file; make the file a copy, make the cap's directory readable " ..
+        "or cap only what can be read, or give the grant no w"
     end
   end
   return nil

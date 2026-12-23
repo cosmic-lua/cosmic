@@ -150,3 +150,18 @@ local function test_a_directory_that_cannot_be_read_may_hold_the_other_name(tmp:
   -- Both names of the file lie in the grant, so none is left to lie in the cap.
   assert(capped == "", capped)
 end
+
+--- A directory that lists its names and is not entered tells nothing of
+--- the directories in it: it stands for them, since its owner may open it.
+local function test_a_directory_beneath_one_that_is_not_entered_may_hold_the_other_name(tmp: string)
+  if sys.geteuid() == 0 then Test.skip("root reads every directory") end
+  local base = tree(tmp)
+  local shut = base .. "/work/shut"
+  assert(Fs.mkdirs(shut .. "/in"))
+  assert(sys.link(base .. "/data/.git/config", shut .. "/in/config"))
+  assert(sys.chmod(shut, 256)) -- 0400
+  local why = unreached({ grants = { { path = base .. "/work", letters = "rwc" },
+    { at_most = base .. "/data/.git", letters = "r" } } })
+  assert(sys.chmod(shut, 448)) -- 0700
+  assert(why:find("holds " .. shut .. ", which cannot be read", 1, true) ~= nil, why)
+end
