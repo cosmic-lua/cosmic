@@ -79,6 +79,7 @@ local near = require("internal.build.fix.near")
 local ignored = require("internal.build.fix.ignored")
 local Ast = require("lang.ast")
 local ErrorRender = require("internal.build.error_render")
+local SourceParse = require("internal.build.source_parse")
 local SyntaxLinks = require("internal.build.syntax_links")
 local SyntaxNode = require("internal.build.syntax_node")
 local reboot = require("internal.build.reboot")
@@ -1919,8 +1920,14 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
       failures[#failures + 1] = read_trouble or file .. ": not read"
     else
       parsed = parsed + 1
-      local chunk, refusal = SyntaxNode.parse(source, file)
-      if chunk == nil then
+      local whole = SyntaxNode.parsed(source, file)
+      local chunk = whole.chunk
+      if #whole.errors > 0 then
+        local told: mut {string} = {}
+        for _, e in ipairs(whole.errors) do
+          told[#told + 1] = SyntaxNode.error_line(file, e)
+        end
+        local refusal = table.concat(told, "\n")
         failures[#failures + 1] = refusal
       else
         local done: fix.Laid = if core_teal(file) then { state = "laid", text = source, chunk = chunk, why = "" }
@@ -2022,13 +2029,25 @@ local function check_alone(ctx: Fix)
   local options, options_trouble = Pipeline.alone()
   for _, file in ipairs(named) do
     -- A file that did not read or parse has failed already, in the same words.
-    local failed = false
-    for _, line in ipairs(failures) do
-      if String.starts_with(line, file .. ":") then failed = true end
+    local failed = 0
+    for i, line in ipairs(failures) do
+      if String.starts_with(line, file .. ":") then failed = i end
     end
     local source, _ = Fs.read(file)
-    if failed or source == nil then
+    if source == nil then
       -- The layout's own check said why already.
+    elseif failed > 0 then
+      -- What the checker says past the syntax errors goes under them.
+      local made: Pipeline.Alone? = nil
+      if options ~= nil then
+        made = Pipeline.checked_alone(file, source, options, nil, nil, true)
+      end
+      local more = if made ~= nil then table.concat(made.lines, "\n") else "" end
+      local at = more:find("\n" .. SourceParse.repaired_heading(file) .. "\n", 1, true)
+      if at ~= nil then
+        local said = assert(failures[failed]) .. more:sub(at)
+        failures[failed] = said
+      end
     elseif options == nil then
       failures[#failures + 1] = file .. ": not an input of the tree at " .. root .. " and not checked: " .. options_trouble
     else
@@ -2595,10 +2614,14 @@ local function report(ctx: Fix): integer
   local broken = linked_out.broken
   local would = linked_out.would
   local redefined = linked_out.redefined
-  -- A file's own failure names it as it was given (`./a.tl` for `fix
-  -- .`), the build's as the tree's: compared without the `./`.
+  -- A file's own failure names it as it was given (`./a.tl`, or by its whole path), the build's as the tree's: compared by
+  -- the tree's.
+  local root = assert(ctx.root)
   local function plain(line: string): string
-    return (line:gsub("^%./([^:]*): %./", "%1: "))
+    local bare = line:gsub("^%./([^:]*): %./", "%1: ")
+    local file = bare:match("^[^:]+")
+    local named = if file ~= nil then under(root, file) else nil end
+    return if file ~= nil and named ~= nil and named ~= "" then named .. bare:sub(#file + 1) else bare end
   end
   local failed: mut {string:boolean} = {}
   -- A person reads the failures: each line that names a place shows the source line under it.
@@ -2607,7 +2630,9 @@ local function report(ctx: Fix): integer
     return text
   end
   for _, line in ipairs(failures) do
-    failed[plain(line)] = true
+    for one in (line .. "\n"):gmatch("(.-)\n") do
+      failed[plain(one)] = true
+    end
     voice.say("FAIL  " .. ErrorRender.annotated(line, read))
   end
   local unlaid_diff = ctx.unlaid_diff or {}
