@@ -1340,9 +1340,9 @@ local class Handle
   --- fails with EEXIST (`why.errno == sys.EEXIST`) unless `opts.replace`
   --- is true, which renames onto it. Without `replace` the move is
   --- [`sys.rename_new`], so a file made at `path` meanwhile is never
-  --- replaced. Returns true, or
-  --- nil and why, naming `path`, with the new file removed; a crash
-  --- part way can leave it beside `path` as `<path>.snapshot.*`.
+  --- replaced. Returns true, or nil and why, naming `path`, with the new
+  --- file removed; a crash part way can leave it beside `path` as
+  --- `<path>.snapshot.*`.
   ---
   --- It takes a read-only handle or a writable one. A handle held to
   --- queries ([`Handle.reads_only`]) refuses it, and so does one inside

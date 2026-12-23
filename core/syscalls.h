@@ -331,7 +331,7 @@ COSMIC_SYSCALL(remove_tree, 1);
 COSMIC_SYSCALL(rename, 2);
 
 /*
- * --- Moves a name to one that is not there yet: EEXIST where `to` is there, a link included, with nothing moved. A file system that has no such move takes a hard link and an unlink instead, so there a crash between the two leaves both names, a directory is refused (EPERM), and so is any name where there are no hard links either.
+ * --- Moves a name to one that is not there yet: EEXIST where `to` is there, a link included, with nothing moved. A file system that has no such move takes a hard link and an unlink instead, so there a crash between the two can leave both names, a directory is refused (EPERM, also for one moved into itself), and so is any name where there are no hard links either.
  * ---@param from string the name to move
  * ---@param to string where to move it
  * ---@return boolean ok false on failure

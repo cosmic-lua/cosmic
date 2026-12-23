@@ -1033,6 +1033,21 @@ static int renamed_new (const char *from, const char *to) {
 #endif
 }
 
+/* Ends a move done by links, `from` and `to` naming one file: 0 with
+ * `to` alone left, or the errno. Where `from` stays, `to` is taken back,
+ * but only once both are seen to name the file: an NFS server can say
+ * ENOENT of an unlink it did, and then `to` is the file's one name. */
+static int unlinked_old (const char *from, const char *to) {
+  if (unlink(from) == 0) return 0;
+  int number = errno;
+  struct stat old;
+  struct stat made;
+  if (lstat(from, &old) != 0) return errno == ENOENT ? 0 : number;
+  if (lstat(to, &made) == 0 && old.st_dev == made.st_dev && old.st_ino == made.st_ino)
+    (void)unlink(to);
+  return number;
+}
+
 COSMIC_SYSCALL(rename_new, 2) {
   const char *from = cosmic_path(L, 1);
   if (from == NULL) return cosmic_fail_effect(L, EINVAL);
@@ -1045,13 +1060,8 @@ COSMIC_SYSCALL(rename_new, 2) {
   if (number != EINVAL && number != ENOTSUP && number != ENOSYS)
     return cosmic_fail_effect(L, number);
   if (linkat(AT_FDCWD, from, AT_FDCWD, to, 0) != 0) return cosmic_fail_effect(L, errno);
-  if (unlink(from) != 0) {
-    /* A directory that keeps `from` may have let `to` be made. */
-    int kept = errno;
-    (void)unlink(to);
-    return cosmic_fail_effect(L, kept);
-  }
-  return cosmic_ok(L);
+  number = unlinked_old(from, to);
+  return number == 0 ? cosmic_ok(L) : cosmic_fail_effect(L, number);
 }
 
 /* Opens the directory `path` names, reached with no link anywhere on it,
