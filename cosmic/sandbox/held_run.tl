@@ -9,8 +9,12 @@
 --- * Under a policy that promises "nest", so does a regular file open for reading or writing alone (`> out.txt`,
 ---   `< in.txt`): with Landlock given up, the program could reopen the file through /proc/self/fd for what it was not
 ---   opened for.
---- * Standard output and standard error that are the same file (`>> log 2>&1`) share one pipe, which keeps their order.
---- * A pipe, a device, any other file and a socket are the program's as they are. A directory is refused,
+--- * A pipe goes through one of the program's own on Linux, under every policy: a program that runs as the pipe's maker
+---   could open its other end through /proc/self/fd, to take what others write to it or to write to its readers. So
+---   the program's input is read ahead of it: what it leaves unread, the pipe's next reader does not get.
+--- * Standard output and standard error that are the same file or pipe (`>> log 2>&1`) share one pipe, which keeps
+---   their order.
+--- * A device, any other file and a socket are the program's as they are. A directory is refused,
 ---   as [`Child.start`] refuses it, and so is, under "nest", a socket that can still reach a new address (any but a
 ---   unix stream or seqpacket one that is connected or listening), a device open one way (but /dev/null and its
 ---   like), and any descriptor opened with O_PATH. Descriptors above 2 are handed only as the start's `fds` names them.
@@ -48,16 +52,23 @@ local process = require("internal.cosmic.process")
 local record HeldRun
 end
 
---- How often a run with no terminal looks for its program's end and a signal to pass on.
+--- The longest a run with no terminal goes without a look for its program's end and a signal to pass on. It looks more
+--- often at first, and once the program has closed an output, as it does when it ends.
 local POLL_MS <const> = 20
+
+local names, _ = sys.uname()
+local LINUX <const> = names ~= nil and names.sysname == "Linux"
 
 --- Whether this process's descriptor `fd` is a regular file that a held child may not be handed ([`Child.start`]
 --- refuses it): one open for appending, which the child could empty or overwrite, or, where it promises nest, one
---- opened for less than reading and writing, which it could open again for more through /proc/self/fd.
+--- opened for less than reading and writing, which it could open again for more through /proc/self/fd. Or whether it
+--- is a pipe, whose other end the child could open there. That is Linux's: elsewhere a name in /dev/fd is the same end.
 --- TODO: relay a socket that [`Child.start`] refuses a nest child too, once a run is started with one as a standard
---- stream (an inetd's, say): the copy takes a stream that never waits, which a socket is not.
+--- stream (an inetd's, say): a socket can be opened no second time, and a wait on it
+--- would hold up the rest of the run.
 local function copied(fd: integer, nests: boolean): boolean
   local st, _ = sys.fstat(fd)
+  if st ~= nil and st.kind == "fifo" then return LINUX end
   if st == nil or st.kind ~= "file" then return false end
   local found, _ = sys.fd_status(fd)
   local flags = found or 0
@@ -78,21 +89,42 @@ end
 local CHUNK <const> = 65536
 local MOST_TURN <const> = 16 * CHUNK
 
---- One standard stream the program may not hold, copied through a pipe: `ours` is this process's end of it,
---- non-blocking, and `stream` the stream (0, 1 or 2), a regular file, which never waits. Standard input is read from
---- the file and written to the pipe (`inward`); an output is read from the pipe and written to the file. `pending` is
---- what was read last, and `sent` how many of its bytes are written. A copy whose pipe or file is done is closed (`open` false).
+--- The most bytes a pipe takes in one piece, and without waiting where it is ready to be written: PIPE_BUF, a page.
+local PIPE_ROOM <const> = 4096
+
+--- One standard stream the program may not hold, copied through a pipe of its own: `ours` is this process's end of it,
+--- non-blocking, and `stream` the stream (0, 1 or 2), or this process's own opening of it (`opened`). Standard input
+--- is read from the stream and written to the pipe (`inward`); an output is read from the pipe and written to the
+--- stream. `pending` is what was read last, and `sent` how many of its bytes are written. A copy whose pipe or stream
+--- is done is closed (`open` false).
 local record Copy
   inward: boolean
   ours: integer
   stream: integer
   --- The size its file is written to at most, or nil for no limit.
   most?: integer
+  --- The number of the standard stream it copies.
+  number: integer
+  --- Whether the stream is a pipe, which may have to be waited for, as a regular file never has.
+  piped: boolean
+  --- Whether `stream` is a non-blocking opening of this process's own.
+  opened: boolean
   mut pending: string
   mut sent: integer
   mut open: boolean
   --- Why the file took no more of an output, or nil.
   mut lost?: string
+end
+
+--- This process's own opening of the pipe that is its standard stream `number`, for the way it is open, non-blocking:
+--- the flag belongs to an opening, and the one this process was given is shared with whoever gave it. Nil where the
+--- pipe is another user's, or has no other end left.
+local function opening(number: integer): integer?
+  local found, _ = sys.fd_status(number)
+  local mode = if number == 0 then sys.O_RDONLY else sys.O_WRONLY end
+  if found == nil or ((found & 3) ~= mode and (found & 3) ~= sys.O_RDWR) then return nil end
+  local fd, _ = sys.open("/proc/self/fd/" .. tostring(number), mode | sys.O_NONBLOCK)
+  return fd
 end
 
 --- Closes `copy`'s end of its pipe: the program reads the end of its input, or a write to an output fails.
@@ -101,6 +133,7 @@ local function close_copy(copy: Copy)
   copy.open = false
   copy.pending = ""
   local _, _ = sys.close(copy.ours)
+  if copy.opened then local _, _ = sys.close(copy.stream) end
 end
 
 --- How many more bytes the regular file `fd` takes before it is `most` long: the kernel's rule for RLIMIT_FSIZE, which
@@ -115,96 +148,116 @@ local function room(fd: integer, most: integer): integer
   return if at ~= nil then most - at else 0 end
 end
 
---- Writes all of `data` to the regular file `fd`, which it makes no longer than `most`: why a write failed, or nil.
-local function put(fd: integer, data: string, most?: integer): string?
-  local at = 1
-  if most ~= nil then
-    local left = room(fd, most)
-    if left < #data then
-      local why = if left > 0 then put(fd, data:sub(1, left)) else nil end
-      return why or ("the file is at the policy's limits.file_bytes, " .. tostring(most))
-    end
-  end
-  while at <= #data do
-    local count, why, errno = sys.write(fd, data, at)
-    if count == nil then
-      if errno ~= sys.EINTR then return why end
-    else
-      at = at + count
-    end
-  end
-  return nil
+--- Whether `copy`'s stream has what `event` asks of it, so that what follows does not wait.
+--- TODO: a pipe that this process could not open again ([`opening`]) still waits where another process takes the room
+--- or the bytes between this and the call, and holds up the run's limit and signals; have a write or read in C that
+--- does not wait on one call (RWF_NOWAIT).
+local function is_ready(copy: Copy, event: integer): boolean
+  if not copy.piped or copy.opened then return true end
+  local found, _ = sys.poll({ copy.stream }, { event }, 0)
+  return found ~= nil and (found[1] or 0) ~= 0
 end
 
---- Moves what `copy` can without waiting, at most [`MOST_TURN`] bytes.
+--- Reads what `copy` copies next: whether there is some. At its end the copy is closed, and the program reads the end
+--- of its input.
+local function fill(copy: Copy): boolean
+  if copy.inward and not is_ready(copy, sys.POLLIN) then return false end
+  while true do
+    local data, _, errno = sys.read(if copy.inward then copy.stream else copy.ours end, CHUNK)
+    if data ~= nil and data ~= "" then
+      copy.pending, copy.sent = data, 0
+      return true
+    elseif data == nil and errno == sys.EAGAIN then
+      return false
+    elseif data ~= nil or errno ~= sys.EINTR then
+      close_copy(copy)
+      return false
+    end
+  end
+end
+
+--- What an output's next write is of `copy.pending`, and where in it that begins: to a pipe a part that it keeps whole
+--- among the writes of other processes, of whole lines where there are any, and to a file no more than its limit
+--- leaves, which may be nothing.
+local function piece(copy: Copy): string, integer
+  local data, at = copy.pending, copy.sent + 1
+  local most = copy.most
+  if copy.piped then
+    local part = data:sub(at, at + PIPE_ROOM - 1)
+    if at + #part > #data then return part, 1 end
+    local tail = part:reverse():find("\n", 1, true)
+    return if tail ~= nil and tail > 1 then part:sub(1, #part - tail + 1) else part end, 1
+  elseif most ~= nil then
+    return data:sub(at, copy.sent + math.max(0, room(copy.stream, most))), 1
+  end
+  return data, at
+end
+
+--- Writes what `copy` holds: whether all of it went. Where the program has closed its input, or a stream takes no
+--- more, the copy is closed: the program's next write fails, as it would on the stream. What a file did not take is
+--- the run's result's to say; a pipe that nobody reads is the end a program expects.
+local function drain(copy: Copy): boolean
+  local to = if copy.inward then copy.ours else copy.stream end
+  while copy.sent < #copy.pending do
+    local data, at = copy.pending, copy.sent + 1
+    if not copy.inward then
+      if not is_ready(copy, sys.POLLOUT) then return false end
+      data, at = piece(copy)
+      if data == "" then
+        copy.lost = "the file is at the policy's limits.file_bytes, " .. tostring(copy.most)
+        close_copy(copy)
+        return false
+      end
+    end
+    local count, why, errno = sys.write(to, data, at)
+    if count ~= nil then
+      copy.sent = copy.sent + count
+    elseif errno == sys.EAGAIN then
+      return false
+    elseif errno ~= sys.EINTR then
+      if not copy.inward and errno ~= sys.EPIPE then copy.lost = why end
+      close_copy(copy)
+      return false
+    end
+  end
+  copy.pending = ""
+  return true
+end
+
+--- Moves what `copy` can without waiting, about [`MOST_TURN`] bytes at most.
 local function step(copy: Copy)
   local moved = 0
   while copy.open and moved < MOST_TURN do
-    if copy.inward then
-      if copy.pending == "" then
-        local data, _, errno = sys.read(copy.stream, CHUNK)
-        if data == nil and errno == sys.EINTR then continue end
-        -- The input's end, or a read that failed: the program reads the end of its input.
-        if data == nil or data == "" then
-          close_copy(copy)
-          break
-        end
-        copy.pending = data
-        copy.sent = 0
-      end
-      local count, _, errno = sys.write(copy.ours, copy.pending, copy.sent + 1)
-      if count == nil then
-        if errno == sys.EAGAIN then break end
-        -- EPIPE: the program has closed its input, or ended.
-        if errno ~= sys.EINTR then
-          close_copy(copy)
-          break
-        end
-      else
-        moved = moved + count
-        copy.sent = copy.sent + count
-        if copy.sent < #copy.pending then break end
-        copy.pending = ""
-      end
-    else
-      local data, _, errno = sys.read(copy.ours, CHUNK)
-      if data == nil then
-        if errno == sys.EAGAIN then break end
-        if errno ~= sys.EINTR then
-          close_copy(copy)
-          break
-        end
-      elseif data == "" then
-        close_copy(copy)
-        break
-      else
-        moved = moved + #data
-        -- A file that takes no more: the program's next write fails, as it would on the file, and the run's result
-        -- says what the writes before it could not.
-        copy.lost = put(copy.stream, data, copy.most)
-        if copy.lost ~= nil then
-          close_copy(copy)
-          break
-        end
-      end
-    end
+    if copy.pending == "" and not fill(copy) then return end
+    local size = #copy.pending - copy.sent
+    if not drain(copy) then return end
+    moved = moved + size
   end
 end
 
---- What `copy` waits for: its descriptor and the poll events, or -1 and 0 once it is done.
+--- What `copy` waits for: its descriptor and the poll events, or -1 and 0 once it is done. A regular file is never
+--- waited for.
 local function wants(copy: Copy): integer, integer
   if not copy.open then return -1, 0 end
-  return copy.ours, if copy.inward then sys.POLLOUT else sys.POLLIN end
+  if copy.pending == "" then
+    if not copy.inward then return copy.ours, sys.POLLIN end
+    if copy.piped then return copy.stream, sys.POLLIN end
+    return copy.ours, sys.POLLOUT
+  end
+  return if copy.inward then copy.ours else copy.stream end, sys.POLLOUT
 end
 
 --- The plumbing of a run: what its program is given for each standard stream, the copies through a pipe of each it
---- may not hold, and the program's ends of those pipes, which this process keeps until the program has ended.
+--- may not hold, and the program's ends of those pipes, which this process keeps until the program has started (on a
+--- terminal, until it has ended).
 local class Plumbing
   streams: mut {integer: integer}
   copies: mut {Copy}
   mut kept: mut {integer}
   --- The pipe of the relay's decision lines, or none ([`notes_pipe`]).
   mut notes: mut {integer}
+  --- Whether the copying was cut off at the run's limit with output that a pipe did not take.
+  mut stuck: boolean
 
   function __close(self)
     for _, list in ipairs({ self.kept, self.notes }) do
@@ -279,41 +332,37 @@ local function unplumb(plumbing: Plumbing, limit?: integer, caller?: Signal.Guar
     end
     for _, copy in ipairs(open) do
       step(copy)
+      if over and copy.open and copy.pending ~= "" then plumbing.stuck = true end
       close_copy(copy)
     end
     return cut
   end
 end
 
---- Whether standard output and standard error are the same file, which one pipe then keeps in order.
+--- Whether standard output and standard error are the same file or pipe, which one pipe then keeps in order.
 local function one_output(): boolean
   local out, _ = sys.fstat(1)
   local err, _ = sys.fstat(2)
   return out ~= nil and err ~= nil and out.dev == err.dev and out.ino == err.ino
 end
 
---- The plumbing of a run under `policy`: each of this process's standard streams that is a file its program may not
---- hold ([`copied`]) goes through a pipe this process copies; the rest, terminals among them, are the program's as
+--- The plumbing of a run under `policy`: each of this process's standard streams that is a file or pipe its program may
+--- not hold ([`copied`]) goes through a pipe this process copies; the rest, terminals among them, are the program's as
 --- they are. Nil and why where a pipe cannot be made.
 local function plumbed(policy?: Sandbox.Policy): Plumbing?, string
-  local plumbing: Plumbing = { streams = {}, copies = {}, kept = {}, notes = {} }
+  local plumbing: Plumbing = { streams = {}, copies = {}, kept = {}, notes = {}, stuck = false }
   local most = if policy ~= nil and policy.limits ~= nil then policy.limits.file_bytes else nil end
-  if policy == nil then return plumbing, "" end
+  if policy == nil or not HeldRun.relays(policy) then return plumbing, "" end
   local nests = Sandbox.nests(policy)
+  -- A write to a pipe that nobody reads any more fails with EPIPE rather than ending this process.
+  local ignored, ignore_why = process.ignore_sigpipe()
+  if not ignored then return nil, ignore_why end
   for number = 0, 2 do
     local out = plumbing.streams[1]
     if number == 2 and out ~= nil and one_output() then
       plumbing.streams[2] = out
     elseif copied(number, nests) then
       local inward = number == 0
-      -- A write to a pipe whose program has gone fails with EPIPE rather than ending this process.
-      if inward then
-        local ignored, ignore_why = process.ignore_sigpipe()
-        if not ignored then
-          plumbing:__close()
-          return nil, ignore_why
-        end
-      end
       local ends, why = sys.pipe()
       if ends == nil then
         plumbing:__close()
@@ -321,7 +370,11 @@ local function plumbed(policy?: Sandbox.Policy): Plumbing?, string
       end
       local ours = if inward then ends.writer else ends.reader end
       local theirs = if inward then ends.reader else ends.writer end
-      local copy: Copy = { inward = inward, ours = ours, stream = number, most = most, pending = "", sent = 0, open = true }
+      local st, _ = sys.fstat(number)
+      local piped = st ~= nil and st.kind == "fifo"
+      local own = if piped then opening(number) else nil end
+      local copy: Copy = { inward = inward, ours = ours, stream = own or number, number = number, piped = piped,
+        opened = own ~= nil, most = most, pending = "", sent = 0, open = true }
       plumbing.copies[#plumbing.copies + 1] = copy
       plumbing.kept[#plumbing.kept + 1] = theirs
       plumbing.streams[number] = theirs
@@ -336,11 +389,13 @@ local function plumbed(policy?: Sandbox.Policy): Plumbing?, string
 end
 
 --- `result`, with which output's file did not take all that the program wrote, and why, where one did not.
+--- A run whose output still waited for its reader at its limit has timed out, though its program had ended.
 local function with_loss(plumbing: Plumbing, result: Child.Result): Child.Result
+  if plumbing.stuck then return { ...result, timed_out = true } end
   for _, copy in ipairs(plumbing.copies) do
     local lost = copy.lost
     if lost ~= nil then
-      local name = if copy.stream == 1 then "standard output" else "standard error" end
+      local name = if copy.number == 1 then "standard output" else "standard error" end
       return { ...result, lost_output = name .. ": " .. lost }
     end
   end
@@ -445,6 +500,9 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
   local started, trouble = Child.start(argv, options)
   if started == nil then return nil, Failure.within(trouble, "held run: start") end
   local handle <close> = started
+  -- The program has its ends: an output closed by its last holder now reads as ended here.
+  release(plumbing)
+  local pause = 1
   local result: Child.Result? = nil
   local why: Failure? = nil
   local signals = 0
@@ -480,10 +538,14 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
       local fd, wanted = wants(copy)
       fds[#fds + 1], events[#events + 1] = if wanted ~= 0 then fd else -1 end, wanted
     end
-    local ready, turn_why = Turn.wait(fds, events, POLL_MS)
+    local ready, turn_why = Turn.wait(fds, events, pause)
+    pause = math.min(2 * pause, POLL_MS)
     if ready ~= nil then
       for number, copy in ipairs(plumbing.copies) do
-        if (ready[number] or 0) ~= 0 then step(copy) end
+        if (ready[number] or 0) ~= 0 then
+          step(copy)
+          if not copy.open then pause = 1 end
+        end
       end
     elseif turn_why.kind == "cancelled" then
       why = turn_why

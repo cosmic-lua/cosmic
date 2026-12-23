@@ -10,6 +10,13 @@ local Hash = require("cosmic.hash")
 local _ = require("internal.build.reads.all")
 
 local record tree_common
+  --- What [`tree_common.signature_split`] reads of a signature.
+  record Split
+    --- What is between the parameters' brackets.
+    params: string
+    --- What follows them: ": " and the returns, or "".
+    returns: string
+  end
 end
 
 --- Element `position` of `list`, a position taken from its bounds or from the rows a producer in this file made.
@@ -28,6 +35,44 @@ function tree_common.sink_of(marking: Ceilings.Marking?): Ceilings.Sink?
     return nil
   end
   return marking.sink
+end
+
+--- The parts of `text` between the bytes `at` that no bracket holds, without the spaces around each.
+function tree_common.parts(text: string, at: string): {string}
+  local out: mut {string} = {}
+  local depth, from = 0, 1
+  for index = 1, #text do
+    local char = text:sub(index, index)
+    if char:find("[(<{]") ~= nil then
+      depth = depth + 1
+    elseif char:find("[)>}]") ~= nil then
+      depth = depth - 1
+    elseif char == at and depth == 0 then
+      out[#out + 1] = String.trim(text:sub(from, index - 1))
+      from = index + 1
+    end
+  end
+  out[#out + 1] = String.trim(text:sub(from))
+  return out
+end
+
+--- The parameters of the function of `signature` (a function's, a function type's, or a field's of one), as it spells
+--- them without their brackets, and what follows them; nil where `signature` is no function.
+function tree_common.signature_split(signature: string): tree_common.Split?
+  local bare = signature:gsub("^mut ", "")
+  -- A field's or an alias's type written in brackets, as an optional one is (`f: (function(): boolean, string)?`),
+  -- is what the brackets hold.
+  local name, held = bare:match("^([%w_]+%??: )(%b())%??$")
+  if name == nil then
+    name, held = bare:match("^(type [^=]*= )(%b())%??$")
+  end
+  if name ~= nil and held ~= nil then bare = name .. held:sub(2, -2) end
+  local after = bare:match("^function[^(]*(%(.*)$") or bare:match("^[%w_]+%??: function[^(]*(%(.*)$") or
+    bare:match("^type [^=]*= function[^(]*(%(.*)$")
+  if after == nil then return nil end
+  local params = after:match("^%b()")
+  if params == nil then return nil end
+  return { params = params:sub(2, -2), returns = after:sub(#params + 1) }
 end
 
 --- The lines that tell what `judged`, the markers of `file` against its findings, found: the findings no marker holds, then

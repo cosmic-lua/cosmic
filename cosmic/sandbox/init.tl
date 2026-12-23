@@ -163,6 +163,12 @@ local record Sandbox
     argv?: {string}
   end
 
+  --- What [`Sandbox.check`] holds a policy to.
+  record CheckOptions
+    --- Hold a grant's letters to the order of "rwxcu", each once.
+    exact?: boolean
+  end
+
   --- What [`Sandbox.restrict`] takes beside the policy.
   record RestrictOptions
     --- The descriptors above 2 the process keeps open. Any other one it
@@ -182,17 +188,17 @@ local refuse <const> = Failure.refuser("sandbox")
 --- (`$.grants[0].letters: ...`, arrays counted from 0). What a
 --- type holds is not looked at again, only what it does not stop: an
 --- unknown profile, a letter outside "rwxcu", a malformed address, a
---- ".." in a path. With `exact`, a grant's `letters` must also be in the
+--- ".." in a path. With `opts.exact`, a grant's `letters` must also be in the
 --- order of "rwxcu", each once, as the text [`PolicyJson.decode`] reads is;
 --- [`Sandbox.union`] takes any order and writes this one.
 ---
 --- A verdict, not a failure: its reason says why a policy is not valid, as
 --- text, so a verdict that is not `ok` is an answer and not an error.
 ---
----     local verdict = Sandbox.check({ grants = { { path = "x", letters = "xr" } } }, true)
+---     local verdict = Sandbox.check({ grants = { { path = "x", letters = "xr" } } }, { exact = true })
 ---     print(verdict.ok, verdict.why) -- false  sandbox: $.grants[0].letters: "xr" is not in the order of "rwxcu", each letter once: "rx"
-function Sandbox.check(p: Sandbox.Policy, exact?: boolean): Sandbox.Verdict
-  return rules.check(p, exact)
+function Sandbox.check(p: Sandbox.Policy, opts?: Sandbox.CheckOptions): Sandbox.Verdict
+  return rules.check(p, opts ~= nil and opts.exact == true)
 end
 
 --- The path and letters of a grant as a command line writes it: `PATH`,

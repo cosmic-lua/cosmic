@@ -111,7 +111,7 @@ end
 --- Whether `host` is this machine: a proxy elsewhere is not given a
 --- request to it. The unspecified addresses reach it too, however spelled.
 local function here(host: string): boolean
-  return Url.loopback(host, true) or Ip.unspecified(host)
+  return Url.loopback(host, { browser = true }) or Ip.unspecified(host)
 end
 
 --- The proxy that a request to `host` with `scheme` goes through, nil for
@@ -240,7 +240,7 @@ end
 
 --- The first address of `host`, looked up here, as "socks5" has it.
 local function looked_up(host: string, deadline: integer?): (string) | (nil, Failure)
-  if Url.loopback(host, true) then return "127.0.0.1" end
+  if Url.loopback(host, { browser = true }) then return "127.0.0.1" end
   local left = Clock.left(deadline)
   local found, why = Net.resolve(host, { timeout_ns = if left ~= nil then math.max(1, left) else nil end })
   if found == nil then return nil, why end

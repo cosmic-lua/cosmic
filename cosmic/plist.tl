@@ -64,6 +64,7 @@
 --- The limits hold what is read, not what is then written. A string that stands in many places is one
 --- object in the binary form and is written at each place in the XML form, so the XML of a value can be far
 --- larger than the binary it was read from: `max_bytes` bounds what [`Plist.encode`] writes.
+--- @computes
 
 local raw = require("internal.cosmic.xml")
 local Codec = require("cosmic.codec")
@@ -1293,12 +1294,15 @@ function Plist.boolean(value: boolean): Plist.Value
   return { kind = "boolean", boolean = value }
 end
 
---- An integer. With `unsigned`, `value` is the 64 bits of an integer of 2^63 or more, so
---- `Plist.integer(-1, true)` is 2^64 - 1.
-function Plist.integer(value: integer, unsigned?: boolean): Plist.Value
-  if unsigned == true and value < 0 then
-    return { kind = "integer", integer = value, unsigned = true }
-  end
+--- An integer.
+function Plist.integer(value: integer): Plist.Value
+  return { kind = "integer", integer = value }
+end
+
+--- The integer that `value`'s 64 bits spell unsigned, so `Plist.unsigned(-1)` is 2^64 - 1. It is how a plist
+--- holds an integer of 2^63 or more.
+function Plist.unsigned(value: integer): Plist.Value
+  if value < 0 then return { kind = "integer", integer = value, unsigned = true } end
   return { kind = "integer", integer = value }
 end
 

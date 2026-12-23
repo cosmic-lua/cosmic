@@ -1243,6 +1243,70 @@ static int text_slices (lua_State *L) {
   return 1;
 }
 
+/* pax_fields(body): the values of the keys of `pax_keys` in the records of
+ * a pax header's body, each `LENGTH KEY=VALUE\n` with its own length in
+ * decimal, in a table by key: the last record of a key stands. A key that
+ * starts with `GNU.sparse.` is "" at that start. A record that says a
+ * length it cannot have ends the records, and one with no `=` is passed
+ * over. One pass, which makes nothing for a record: a body of a megabyte
+ * can hold half a million of them. */
+static const char *const pax_keys[] = {"path", "linkpath", "size", "mtime", "uid", "gid"};
+#define PAX_KEYS (sizeof pax_keys / sizeof *pax_keys)
+static const char pax_sparse[] = "GNU.sparse.";
+
+static int text_pax_fields (lua_State *L) {
+  size_t n;
+  const char *s = luaL_checklstring(L, 1, &n);
+  const char *values[PAX_KEYS] = {NULL};
+  size_t lengths[PAX_KEYS] = {0};
+  bool sparse = false;
+  size_t at = 0;
+  while (at < n) {
+    size_t left = n - at;
+    size_t length = 0;
+    size_t space = at;
+    for (; space < n && s[space] >= '0' && s[space] <= '9'; space++) {
+      /* Past `left` the record is refused, whatever digits follow. */
+      if (length <= left) length = length * 10 + (size_t)(s[space] - '0');
+    }
+    /* A record holds its own digits and the space after them. */
+    if (space == n || s[space] != ' ' || length > left || length <= space - at) break;
+    const char *key = s + space + 1;
+    size_t rest = length - (space - at) - 1;
+    const char *equals = rest > 0 ? memchr(key, '=', rest) : NULL;
+    at += length;
+    if (equals == NULL) continue;
+    size_t key_length = (size_t)(equals - key);
+    size_t value_length = rest - key_length - 1;
+    /* The record's last byte should be a newline, and is no part of the
+     * value whatever it is. */
+    if (value_length > 0) value_length--;
+    if (key_length >= sizeof pax_sparse - 1 &&
+        memcmp(key, pax_sparse, sizeof pax_sparse - 1) == 0) {
+      sparse = true;
+      continue;
+    }
+    for (size_t i = 0; i < PAX_KEYS; i++) {
+      if (strlen(pax_keys[i]) == key_length && memcmp(key, pax_keys[i], key_length) == 0) {
+        values[i] = equals + 1;
+        lengths[i] = value_length;
+        break;
+      }
+    }
+  }
+  lua_newtable(L);
+  for (size_t i = 0; i < PAX_KEYS; i++) {
+    if (values[i] == NULL) continue;
+    lua_pushlstring(L, values[i], lengths[i]);
+    lua_setfield(L, -2, pax_keys[i]);
+  }
+  if (sparse) {
+    lua_pushliteral(L, "");
+    lua_setfield(L, -2, pax_sparse);
+  }
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"add_runs", text_add_runs},
   {"base64", text_base64},
@@ -1255,6 +1319,7 @@ static const luaL_Reg module[] = {
   {"mask", text_mask},
   {"newlines", text_newlines},
   {"packed", text_packed},
+  {"pax_fields", text_pax_fields},
   {"query_pair", text_query_pair},
   {"runs", text_runs},
   {"runs_end", text_runs_end},

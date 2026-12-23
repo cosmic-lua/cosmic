@@ -963,7 +963,7 @@ local function test_the_tool_of_a_checkout_names_its_commit(tmp: string)
   assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
   local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
   assert(Fs.write(root .. "/note.txt", "one\n"))
-  local repo = assert(Git.open(root, true))
+  local repo = assert(Git.open(root, { plain = true }))
   assert(repo:add({ "note.txt" }))
   local oid = assert(repo:commit({ message = "one", author = who, committer = who }))
   assert(FreshTool.commit(own) == "20260101-" .. oid .. "+checkout", tostring(FreshTool.commit(own)))
