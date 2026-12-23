@@ -202,16 +202,12 @@ Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
 caller sets it, so `fixtures` skips the fixed-point regression, its
 slowest fixture. Any other value, such as `run`, runs it.
 
-The `sandbox` phase writes what spawn's sandbox can hold on this machine
-(`internal/build/sandbox_probe.tl`) to its log and the summary, and fails only when
-`COSMIC_CI_REQUIRE_SANDBOX=1` and a part a confined test needs did not hold:
-that probe alone is fatal, and a test skipped for a part the host lacks
-fails no `cosmic test` run, held or not.
+`COSMIC_CI_REQUIRE_SANDBOX=1` fails a leg that can sandbox no test worker.
 ci.yml sets it on the Linux legs, whose container is given what the sandbox
 needs; run-local leaves it unset, since many a development host refuses an
 unprivileged user namespace (Ubuntu 24.04's
 `kernel.apparmor_restrict_unprivileged_userns=1`, most containers), so the
-phases after it still run there. Set it to hold a local run to the same.
+suite runs there unsandboxed. Set it to hold a local run to the same.
 
 Each leg also promises the host requirements ci/capabilities.json
 lists for it (a `requires` name of a test module's policy): the driver

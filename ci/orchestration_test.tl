@@ -36,12 +36,6 @@ Test.policy{
 --- One case of a test that runs the driver over a fixture: a named
 --- scenario and its expected outcome, one record for each test that
 --- tables them.
-local record SandboxCase
-  name: string
-  said: string
-  require: string
-  ok: boolean
-end
 local record StandsCase
   event: string
   stands: boolean
@@ -503,46 +497,6 @@ exit "${ZIG_STATUS-9}"
   assert(not assert(Fs.status(unfinished)).exists, "a tree the compiler refuses was said to have failed the cache")
   assert(assert(Fs.read(kept .. "/o/entry")) == "compiled", "the kept cache was copied over")
   assert(assert(Fs.read(kept .. "/o/first")) == "left", "the first build's cache was not kept")
-end
-
---- Where COSMIC_CI_REQUIRE_SANDBOX=1 (ci.yml's Linux legs), the sandbox
---- phase fails where the probe says a confined test's parts did not all
---- hold, and passes where they did; without it (a local run) it passes
---- either way. It writes the report to the summary in every case. Like
---- every operation on such a leg, the probe runs with each `cosmic test`
---- worker required sandboxed (COSMIC_TEST_SANDBOX=1), and without that
---- where the leg does not require it.
-local function test_the_sandbox_phase_fails_where_confinement_is_unavailable(tmp: string)
-  local base, project = command(tmp)
-  local cases: {SandboxCase} = {
-    { name = "unavailable", said = "Confinement: **unavailable** (unveil).", require = "1", ok = false },
-    { name = "available", said = "Confinement: available.", require = "1", ok = true },
-    { name = "unrequired", said = "Confinement: **unavailable** (unveil).", require = "", ok = true },
-  }
-  for _, case in ipairs(cases) do
-    local fake = tmp .. "/" .. case.name
-    local runner_temp = fake .. "-runner-temp"
-    assert(Fs.mkdirs(fake .. "/o/bin"))
-    assert(Fs.mkdirs(runner_temp))
-    assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
-    Fixture.write(fake .. "/o/bin/cosmic", "#!/bin/sh\nprintf '| Part |\\n\\n" ..
-        case.said .. "\\nswitch=%s.\\n' \"$COSMIC_TEST_SANDBOX\"\n", 493)
-    local summary = runner_temp .. "/summary.md"
-    local outcome = Fixture.call("sandbox-" .. case.name, append(base, { "platform", "sandbox" }),
-      project, tmp .. "/logs", context(fake, runner_temp, {
-        TARGET = "x86_64-linux-musl", GITHUB_STEP_SUMMARY = summary,
-        COSMIC_CI_REQUIRE_SANDBOX = case.require,
-        -- Unset for the driver, whatever this test's own run was given
-        -- (a developer's COSMIC_TEST_SANDBOX=0, or ci.yml's driver
-        -- check's): the leg sets it, or leaves it.
-        COSMIC_TEST_SANDBOX = "",
-      }))
-    assert(outcome.result.ok == case.ok, "the sandbox phase answered " ..
-        tostring(outcome.result.ok) .. " where the probe said " .. case.said)
-    Fixture.contains(summary, case.said)
-    Fixture.contains(summary, if case.require == "1" then "switch=1." else "switch=." end)
-    if not case.ok then Fixture.contains(outcome.err, "cannot confine a test") end
-  end
 end
 
 --- A suite stands on declared-key verdicts in a push's run, a pull
