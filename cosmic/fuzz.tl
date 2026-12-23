@@ -818,8 +818,8 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
         local candidate_verdict = attempt_all(p, candidate, budget, starve)
         return not candidate_verdict.held and candidate_verdict.by_starving, used
       end
-      -- What the seconds to draw in leave, where that is longer: together they stay within the deadline of a run
-      -- given FUZZ_SECONDS.
+      -- What the seconds to draw in leave, where that is longer: together they stay within the deadline that a
+      -- run given FUZZ_SECONDS has where none is named, ten times those.
       local shrink_began = Clock.monotonic_ns()
       local shrink_until = math.max(shrink_began + Clock.seconds(SHRINK_SECONDS), began_ns + Clock.seconds(seconds))
       local shrunk = shrink.shrink(draws, fails, SHRINK_TRIES, function(): boolean

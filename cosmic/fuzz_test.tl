@@ -245,12 +245,12 @@ local function test_seconds_bound_how_long_a_property_draws()
   assert(quick == 70, "ran " .. tostring(quick))
 end
 
--- A failing check that takes a while is shrunk for a few seconds and no
--- longer, and the report holds the smallest input so far.
-local function test_shrinking_a_slow_check_stops_in_time_and_reports()
+--- Runs a property whose every check fails after 100 ms of a held clock: its report, how many checks it made and how
+--- long it took.
+local function fails_slowly(seconds?: integer): string, integer, integer
   local checked: Tally = { value = 0 }
   local time <close> = Testing.hold()
-  local ok, why = pcall(Fuzz.run, { name = "slow failure", iters = 1,
+  local ok, why = pcall(Fuzz.run, { name = "slow failure", iters = 1, seconds = seconds,
     gen = function(src: Fuzz.Source): string
       local out: mut {string} = {}
       for i = 1, 200 do
@@ -263,11 +263,26 @@ local function test_shrinking_a_slow_check_stops_in_time_and_reports()
       local _, _ = Clock.sleep(Clock.ms(100))
       return checked.value < 0, "never holds"
     end })
-  local said = tostring(why)
-  assert(not ok and said:find("never holds", 1, true) ~= nil and said:find("FUZZ_CASE=slow-failure:", 1, true) ~= nil, said)
+  assert(not ok)
+  return tostring(why), checked.value, time:passed()
+end
+
+-- A failing check that takes a while is shrunk for a few seconds and no
+-- longer, and the report holds the smallest input so far.
+local function test_shrinking_a_slow_check_stops_in_time_and_reports()
+  local said, checks, took = fails_slowly(0)
+  assert(said:find("never holds", 1, true) ~= nil and said:find("FUZZ_CASE=slow-failure:", 1, true) ~= nil, said)
   assert(said:find("shrunk in %d+ tries, stopped after 3 s from 200 draws") ~= nil, said)
   -- 3 s of shrinking, after the check that failed and its repeat, and before the check of what is reported.
-  assert(checked.value == 33 and time:passed() == Clock.ms(3300), tostring(checked.value))
+  assert(checks == 33 and took == Clock.ms(3300), tostring(checks))
+end
+
+-- Where the property's seconds to draw in last longer, shrinking stops
+-- when they are over, and is given no such time of its own.
+local function test_shrinking_stops_when_the_seconds_of_the_property_are_over()
+  local said, checks, took = fails_slowly(7)
+  assert(said:find("stopped after 6 s from 200 draws", 1, true) ~= nil, said)
+  assert(checks == 71 and took == Clock.ms(7100), tostring(checks))
 end
 
 -- The labels a bounded run must reach are counted over the inputs it
