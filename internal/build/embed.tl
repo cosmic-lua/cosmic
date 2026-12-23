@@ -4,7 +4,7 @@
 --- catalog, the bill of materials and the name of the main module, and of the
 --- project's modules those its main requires, directly or through another
 --- module, those under its own `cmd/<name>/`, a test or an example aside, and
---- the module it names as its pages ([`pages_named`]): no other program's
+--- the module it names as its pages ([`PagesNamed.of`]): no other program's
 --- ([`embed.database`]). It holds the project's documentation too, for the
 --- program's users to read: the docs, uses, links and examples of the modules
 --- it carries that any module may require, that sit under its own
@@ -40,8 +40,7 @@ local artifact = require("internal.build.artifact")
 local commit_stamp = require("internal.build.commit_stamp")
 local type raw_store = require("internal.cosmic.store")
 local GrammarMode = require("internal.build.grammar_mode")
-local type Ast = require("lang.ast")
-local SyntaxNode = require("internal.build.syntax_node")
+local PagesNamed = require("internal.build.pages_named")
 local importer = require("internal.build.importer")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local shared_compiles = require("internal.build.shared_compiles")
@@ -244,130 +243,6 @@ local record Readable
   own_guide_prefix: string
 end
 
---- A field of another module a `pages` names ([`pages_named`]), whose value [`strings_of_field`] reads.
-local record PagesField
-  --- The module, by the name its file `require`s it by.
-  module: string
-  --- The field's name.
-  field: string
-end
-
---- The modules `source`, the text of the module file `file`, names as the `pages` of a [`Flags.Documented`]: each
---- string written as the `pages` field of a table literal (`{ pages = "commands" }`), or held there by a local the
---- file binds to a string (`local PAGES <const> = "commands"`, then `{ pages = PAGES }`); the fields of a
---- `Documented` are fixed, so no later assignment sets one. Such a name reaches its module by no `require`, so
---- [`embed.database`] carries and documents it beside the closure of main. A field of that name in a table that is
---- no `Documented`, naming a module of the project, has that module carried and documented all the same, as has each
---- string a local of that name is bound to anywhere in the file, whatever its scope. A field of a module the file
---- requires (`local Names = require("names")`, then `{ pages = Names.pages }`) names what that module binds the
---- field to ([`strings_of_field`]): given as references, each module and field, which [`embed.database`] reads.
---- A name made at run time names none: it is not known before the program runs. A file that does not parse names
---- none.
----
---- TODO: follow a name a module reaches less directly: a field of a
---- module bound by more than its `require` (`require("names").pages`), a
---- field the other module takes from a third (`{ docs_module =
---- Other.docs_module }`), a field of a field (`Names.a.b`). The program
---- carries no module for it, and the build does not say. It waits on the
---- checker telling the build the value an expression holds.
-local function pages_named(source: string, file: string): {string}, {PagesField}
-  local chunk, _ = SyntaxNode.parse(source, file, "tl")
-  local out: mut {string} = {}
-  local fields: mut {PagesField} = {}
-  if chunk == nil then return out, fields end
-  -- The strings each local name is bound to where a string literal is its value (`local name = "text"`), every
-  -- such binding of the name in the file; one bound to anything else adds nothing.
-  local bound: mut {string: mut {string}} = {}
-  -- And the module each local name is bound to by a `require` of a literal name (`local Names = require("names")`).
-  local required: mut {string: mut {string}} = {}
-  SyntaxNode.walk(chunk, function(node: Ast.Node)
-    if node.kind == "Local" then
-      for index, binding in ipairs(node.bindings) do
-        local value = node.values[index]
-        if value ~= nil and value.kind == "String" then
-          local strings = bound[binding.name] or {}
-          strings[#strings + 1] = value.value
-          bound[binding.name] = strings
-        elseif value ~= nil and value.kind == "Call" and value.callee.kind == "Name" and
-            value.callee.text == "require" then
-          local first = value.args[1]
-          if first ~= nil and first.kind == "String" then
-            local modules = required[binding.name] or {}
-            modules[#modules + 1] = first.value
-            required[binding.name] = modules
-          end
-        end
-      end
-    end
-  end)
-  --- Adds what `value` names: a string, or the strings a local of its name is bound to.
-  local function add(value: Ast.Exp)
-    if value.kind == "String" then
-      out[#out + 1] = value.value
-    elseif value.kind == "Name" then
-      for _, held in ipairs(bound[value.text] or {}) do
-        out[#out + 1] = held
-      end
-    elseif value.kind == "Field" and value.object.kind == "Name" then
-      for _, module in ipairs(required[value.object.text] or {}) do
-        fields[#fields + 1] = { module = module, field = value.name }
-      end
-    end
-  end
-  SyntaxNode.walk(chunk, function(node: Ast.Node)
-    if node.kind == "Named" and node.name == "pages" then
-      add(node.value)
-    end
-  end)
-  return out, fields
-end
-
---- The strings the module file `file`, of text `source`, binds its field `field` to: each string written as that field
---- of a table literal (`{ pages = "commands" }`), or assigned to it (`names.pages = "commands"`), or held there by a
---- local the file binds to a string, or written as a keyed field (`["pages"] = "commands"`). More than one where the
---- file binds it more than once, all of them; none where it binds it to anything else, or does not parse.
-local function strings_of_field(source: string, file: string, field: string): {string}
-  local chunk, _ = SyntaxNode.parse(source, file, "tl")
-  local out: mut {string} = {}
-  if chunk == nil then return out end
-  local bound: mut {string: mut {string}} = {}
-  SyntaxNode.walk(chunk, function(node: Ast.Node)
-    if node.kind == "Local" then
-      for index, binding in ipairs(node.bindings) do
-        local value = node.values[index]
-        if value ~= nil and value.kind == "String" then
-          local strings = bound[binding.name] or {}
-          strings[#strings + 1] = value.value
-          bound[binding.name] = strings
-        end
-      end
-    end
-  end)
-  --- Adds what `value` holds: a string, or the strings a local of its name is bound to.
-  local function add(value: Ast.Exp)
-    if value.kind == "String" then
-      out[#out + 1] = value.value
-    elseif value.kind == "Name" then
-      for _, held in ipairs(bound[value.text] or {}) do
-        out[#out + 1] = held
-      end
-    end
-  end
-  SyntaxNode.walk(chunk, function(node: Ast.Node)
-    if node.kind == "Named" and node.name == field then
-      add(node.value)
-    elseif node.kind == "Keyed" and node.key.kind == "String" and node.key.value == field then
-      add(node.value)
-    elseif node.kind == "Assign" then
-      for index, target in ipairs(node.targets) do
-        local value = node.values[index]
-        if value ~= nil and target.kind == "Field" and target.name == field then add(value) end
-      end
-    end
-  end)
-  return out
-end
-
 --- The prefix of the import paths under the program `main`'s own
 --- `cmd/<name>/` ("cmd.spam."), or nil when `main` is no `cmd.<name>.main`.
 local function own_prefix(main: string): string?
@@ -382,7 +257,7 @@ end
 --- `cmd/<name>/` but the main itself, a test, an example and one under an
 --- `internal/` directory: only that program can require them, so its users
 --- read them as they read a public one; and each it names as its pages
---- ([`pages_named`]) wherever it sits, which the program names to be read. And each guide, a Markdown file
+--- ([`PagesNamed.of`]) wherever it sits, which the program names to be read. And each guide, a Markdown file
 --- directly under `doc/guides/` or the program's own `cmd/<name>/doc/guides/`,
 --- its own in place of one of the project's of the same name.
 local function documented_modules(out: Sqlite.Handle, main: string, own: string, paged: {string}): Readable?, string
@@ -664,7 +539,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
     -- other program may require it, and a module [`Flags.Documented`]'s
     -- `pages` names by a string alone is often one.
     -- A module a carried one names as the `pages` of a `.dispatch` call
-    -- ([`pages_named`]) is a root too, with what it requires, until none is
+    -- ([`PagesNamed.of`]) is a root too, with what it requires, until none is
     -- named that the program does not carry: the call reaches it by a string,
     -- and without it the commands it documents would have no page.
     local own = own_prefix(main)
@@ -700,24 +575,25 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
         read_list[#read_list + 1] = path
         local source = row:text(3)
         if source:find("pages", 1, true) ~= nil then
-          local names, fields = pages_named(source, row:text(2))
-          for _, name in ipairs(names) do
-            named[name] = true
-          end
-          -- A field of another module of the project's: what that module binds it to.
-          for _, field in ipairs(fields) do
+          -- The first trouble of reading a module a name is reached through.
+          local unread: Failure? = nil
+          local names = PagesNamed.of(source, row:text(2), function(module: string): PagesNamed.Source?
             local held, held_trouble = out:rows(
               "SELECT file, CAST(inflate(source) AS TEXT) FROM project.modules WHERE path = ?1 AND length(source) > 0",
-              { text(field.module) })
+              { text(module) })
             if held == nil then
-              return nil, held_trouble
+              unread = unread or held_trouble
+              return nil
             end
             local row_of = held[1]
-            if row_of ~= nil then
-              for _, name in ipairs(strings_of_field(row_of:text(2), row_of:text(1), field.field)) do
-                named[name] = true
-              end
-            end
+            return if row_of ~= nil then { file = row_of:text(1), text = row_of:text(2) } else nil end
+          end)
+          local unread_trouble = unread
+          if unread_trouble ~= nil then
+            return nil, unread_trouble
+          end
+          for _, name in ipairs(names) do
+            named[name] = true
           end
         end
       end
