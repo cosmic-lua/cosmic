@@ -174,6 +174,8 @@ local record World
   mut certs: boolean
   --- Whether set-dns times out.
   mut no_dns: boolean
+  --- Set-dns requests during which the connection breaks.
+  mut cut_dns: integer
   --- The TXT records set-dns published, by name.
   txt: mut {string: string}
   --- Each c2n answer to `GET /vip-services`, its body, in order.
@@ -283,7 +285,7 @@ local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, attributes = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
-    limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
+    limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, cut_dns = 0, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -663,6 +665,11 @@ local class FakeClient is Control.Client
     end
     if known == nil or kind ~= "TXT" or not own then
       return nil, Failure.new("tailnet.control: POST /machine/set-dns answered 403: not this node's name")
+    end
+    if world.cut_dns > 0 then
+      world.cut_dns = world.cut_dns - 1
+      local _, _ = self:close()
+      return nil, Failure.new("h2: the server closed the connection")
     end
     if world.no_dns then
       return nil, Failure.timeout("tailnet.control: POST /machine/set-dns: timed out")
@@ -1088,35 +1095,80 @@ local function test_a_set_dns_that_fails_is_tried_again(tmp: string)
   end)
 end
 
---- A certificate asked for while the node has no connection to control
---- waits for the node to reconnect, rather than fail and leave the
---- renewal to a backoff that may last an hour.
-local function test_a_certificate_waits_for_control_to_come_back(tmp: string)
-  local _time <close> = HeldClock.hold()
-  local world = new_world()
+--- Drops every node's connection to control: its map poll ends.
+local function drop_control(world: World)
+  for _, p in ipairs(world.pollers) do
+    p.closed = true
+    p.notifier:notify_all()
+  end
+end
+
+--- A node `wiki` and what gets its certificate from a stand-in CA.
+local function certified(world: World, tmp: string): Tailnet.Node, Tls.Certs
   world.certs = true
   local ca = acme_fixture.new_server()
   ca.check = function(_domain: string, _token: string): string return "valid" end
   local wiki = Tailnet.new(options(world, "wiki", 1))
-  local certs = wiki:certs({
+  return wiki, wiki:certs({
     dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory", request = ca.request,
     pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
   })
-  Poll.run(function()
-    assert(wiki:up(WAIT))
-    world.failed_connects = 1
-    for _, p in ipairs(world.pollers) do
-      p.closed = true
-      p.notifier:notify_all()
-    end
-    local function away(): boolean
-      return table.concat(assert(wiki:status()).health, ","):find("not connected to control", 1, true) ~= nil
-    end
-    while not away() do
+end
+
+--- Whether `node` says it has no connection to control.
+local function away(node: Tailnet.Node): boolean
+  return table.concat(assert(node:status()).health, ","):find("not connected to control", 1, true) ~= nil
+end
+
+--- A certificate asked for while the node has no connection to control
+--- waits for the node to reconnect, rather than fail and leave the
+--- renewal to a backoff that may last an hour. The wait ends where
+--- control stays away, and as the node closes.
+local function test_a_certificate_waits_for_control_to_come_back(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  local wiki, certs = certified(world, tmp)
+  local function lose(connects: integer)
+    world.failed_connects = connects
+    drop_control(world)
+    while not away(wiki) do
       assert(Clock.sleep(Clock.ms(1)))
     end
+  end
+  Poll.run(function()
+    assert(wiki:up(WAIT))
+    lose(math.maxinteger)
+    local began = Clock.monotonic_ns()
+    local loaded, why = certs:load()
+    local waited = Clock.monotonic_ns() - began
+    assert(not loaded and why:find("waiting to reconnect to control", 1, true) ~= nil, why)
+    assert(waited >= Clock.minutes(3) and waited < Clock.minutes(4), tostring(waited))
+    world.failed_connects = 1
     assert(certs:load())
-    assert(world.failed_connects == 0 and not away(), "the certificate came before control was back")
+    assert(world.failed_connects == 0 and not away(wiki), "the certificate came before control was back")
+    lose(math.maxinteger)
+    assert(Fs.remove_tree(tmp .. "/certs"))
+    local closer = Poll.spawn(function()
+      assert(Clock.sleep(Clock.seconds(1)))
+      wiki:close()
+    end)
+    loaded, why = certs:load()
+    assert(not loaded and why:find("the node is closed", 1, true) ~= nil, why)
+    assert(closer:join())
+  end)
+end
+
+--- A set-dns whose connection breaks under it is asked again on the
+--- node's next connection.
+local function test_a_set_dns_cut_off_is_asked_again(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  local wiki, certs = certified(world, tmp)
+  Poll.run(function()
+    assert(wiki:up(WAIT))
+    world.cut_dns = 1
+    assert(certs:load())
+    assert(world.cut_dns == 0)
     wiki:close()
   end)
 end

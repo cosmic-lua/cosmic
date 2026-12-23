@@ -157,10 +157,15 @@ local FOLLOWUP_WAIT_NS <const> = Clock.seconds(60)
 --- takes about 30 s. Go gives the whole issuance 10
 --- minutes (issuanceTimeout in tailscale's feature/acme).
 local SET_DNS_NS <const> = Clock.minutes(5)
---- How long a set-dns waits for a node that is reconnecting to control
---- to have a connection: past the longest wait between two tries
---- (RETRY_MOST_NS) and a login (LOGIN_WAIT_NS).
-local RECONNECT_WAIT_NS <const> = Clock.minutes(2)
+--- How long one load of certificates waits, in all, for a node that is
+--- reconnecting to control to have a connection: past a login that
+--- fails, the longest wait after it (RETRY_MOST_NS) and the login that
+--- follows, each of LOGIN_WAIT_NS. The wait a rate-limited answer asks
+--- for may be longer, and is then left to the load's own next try.
+local RECONNECT_WAIT_NS <const> = Clock.minutes(3)
+--- How long a set-dns whose connection failed waits for the map poll,
+--- on the same connection, to end too.
+local DROPPED_WAIT_NS <const> = Clock.seconds(5)
 --- The capability under which control gives a service host each of its
 --- services' addresses (Go's `tailcfg.NodeAttrServiceHost`).
 local SERVICE_HOST <const> = "service-host"
@@ -1210,6 +1215,7 @@ local class Node is WebTailnet.Node
         local ok, why = client:poll(opts)
         local _, _ = client:close()
         self.client = nil
+        self.ready:wake()
         if self.closed then return end
         if ok == nil then
           if why.kind == "cancelled" then return end
@@ -1227,11 +1233,10 @@ local class Node is WebTailnet.Node
     end
   end
 
-  --- Internal: the connection to control, waited for at most
-  --- RECONNECT_WAIT_NS while [`polling`] makes a new one; nil and a
-  --- [`Failure`] where none comes, or the node closes.
-  function connected(self): (Control.Client) | (nil, Failure)
-    local deadline = Clock.monotonic_ns() + RECONNECT_WAIT_NS
+  --- Internal: the connection to control, waited for until `deadline`
+  --- while [`polling`] makes a new one; nil and a [`Failure`] where none
+  --- comes, or the node closes.
+  function connected(self, deadline: integer): (Control.Client) | (nil, Failure)
     while not self.closed do
       local client = self.client
       if client ~= nil then return client end
@@ -1241,6 +1246,19 @@ local class Node is WebTailnet.Node
       end
     end
     return nil, self.failure or Failure.new("tailnet: the node is closed")
+  end
+
+  --- Internal: whether `client`, on which a request failed as `why`
+  --- says, is no longer the node's connection: a request on a connection
+  --- that broke fails a little before the map poll does. A refusal of
+  --- control's, and a request that ran out of time, are not looked into.
+  function dropped(self, client: Control.Client, why: Failure): boolean
+    if why.code ~= nil or why.kind == "timeout" or why.kind == "cancelled" then return false end
+    local deadline = Clock.monotonic_ns() + DROPPED_WAIT_NS
+    while self.client == client and not self.closed do
+      if self.ready:wait(Clock.left(deadline)) == nil then return false end
+    end
+    return not self.closed
   end
 
   --- Internal: owes control a report of the endpoints, home region and
@@ -1929,6 +1947,9 @@ local class Node is WebTailnet.Node
   --- record, the CA did not answer or its check failed
   --- ([`Acme.Auto.again`]), or `opts.domain` is not yet among the map's
   --- names, as a Service's is until control lists the node as its host.
+  --- A load that must issue while the node has lost its connection to
+  --- control waits up to 3 minutes, for all its names together, for the
+  --- node to reconnect.
   --- With `opts.domains`, a load gets each name's in turn (an issue
   --- waits about a minute on control and the CA), and serves the names it
   --- got: one that fails keeps the certificate last served for it until
@@ -1971,6 +1992,9 @@ local class Node is WebTailnet.Node
     -- the map's names, as a Service's is until control lists the node as
     -- its host, which a map after the first may do.
     local passing = false
+    -- When the last load stops waiting for the node to reconnect to
+    -- control, for all its names together: nil until it has waited.
+    local reconnect_by: integer? = nil
     local function again(): boolean return passing end
     -- The pairs of `wanted` (the first of the node's names where nil),
     -- kept in `kept` (the node's state's certs/<domain> where nil).
@@ -2006,15 +2030,24 @@ local class Node is WebTailnet.Node
           domain = domain, dir = dir, settle_ns = o.settle_ns, directory = o.directory, classical = o.ca_classical,
           key = o.key, request = o.request, pause = o.pause,
           set_dns = function(name: string, value: string): (true) | (nil, Failure)
-            local client, unconnected = self:connected()
-            if client == nil then return nil, unconnected end
-            -- Read after the wait: a login may have renewed the key.
-            local node = assert(self.node_key)
-            self.log("certs: publishing " .. name)
-            local set, why = client:set_dns(node.public, name, "TXT", value, SET_DNS_NS)
-            if set == nil then return nil, why end
-            self.log("certs: published " .. name)
-            return true
+            local retried = false
+            while true do
+              if self.client == nil and reconnect_by == nil then
+                reconnect_by = Clock.monotonic_ns() + RECONNECT_WAIT_NS
+              end
+              local client, unconnected = self:connected(reconnect_by or Clock.monotonic_ns())
+              if client == nil then return nil, unconnected end
+              -- Read after the wait: a login may have renewed the key.
+              local node = assert(self.node_key)
+              self.log("certs: publishing " .. name)
+              local set, why = client:set_dns(node.public, name, "TXT", value, SET_DNS_NS)
+              if set ~= nil then
+                self.log("certs: published " .. name)
+                return true
+              end
+              if retried or not self:dropped(client, why) then return nil, why end
+              retried = true
+            end
           end,
         })
         issuers[domain] = auto
@@ -2030,6 +2063,7 @@ local class Node is WebTailnet.Node
     local lacks: string? = nil
     return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
       passing = false
+      reconnect_by = nil
       if many == nil then return pairs_of(o.domain, o.dir, min_validity_ns) end
       -- One name after another, as tailscaled issues them.
       local all: mut {Tls.Pair} = {}
