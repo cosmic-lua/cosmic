@@ -1812,12 +1812,13 @@ end
 --- never: the action builds none beside one made by hand, and by hand it is built again, on the action's.
 local function test_a_train_pushed_while_another_is_built_is_met()
   local w = world()
-  open(w, { 1, 2 })
+  open(w, { 1, 2, 3 })
+  stands(w, 3, "suspect", "2 run-4-1")
   w.get["git/matching-refs/heads/train/run-"] = "[]"
   local said = Train.step(meanwhile(w, "Landed-from: #2 at aa2\n", function()
     by_hand(w, "train/hand-1-900", { 1 }, "in_progress", "")
   end))
-  assert(said:find("train/hand-1-900 goes first: no train of #1, #2", 1, true) ~= nil and #w.pushes == 0, said)
+  assert(said == "train/hand-1-900 goes first: no train of #1, #2" and #w.pushes == 0, said)
 
   w = world()
   open(w, { 1 })

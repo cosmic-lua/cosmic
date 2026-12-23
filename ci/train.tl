@@ -1452,10 +1452,12 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
   local following = next_share(c, MAIN)
   local made = 0
   local tried: mut {integer:boolean} = {}
+  -- One made by hand that was pushed meanwhile, beside which none goes.
+  local by_hand = ""
 
   --- Pushes a train of at most `most` of `group` on `base`; the commit it stands at, nil for none.
   local function train_of(group: {PullItem}, most: integer, share: TrainSuites.Share, base: string, under?: string): string?
-    if counted(going) + made >= AT_ONCE or #group == 0 then return nil end
+    if counted(going) + made >= AT_ONCE or #group == 0 or by_hand ~= "" then return nil end
     git(c, { "checkout", "--quiet", "--detach", "--force", base })
     local on: mut {string} = {}
     local numbers: mut {integer} = {}
@@ -1474,9 +1476,9 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
     end
     if #on == 0 then return nil end
     -- One made by hand may have been pushed while this was built. This would wait for it, and then be built again.
-    local first = by_hand_first(c)
-    if first ~= "" then
-      local line = first .. " goes first: no train of " .. table.concat(on, ", ")
+    by_hand = by_hand_first(c)
+    if by_hand ~= "" then
+      local line = by_hand .. " goes first: no train of " .. table.concat(on, ", ")
       said[#said + 1] = line
       return nil
     end
@@ -1508,7 +1510,7 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
   train_of(suspects, if whole then c.most else (#suspects + 1) // 2 end, again, base, under)
   -- With no other train to test, the other half goes at once.
   if under == nil then train_of(suspects, c.most, again, MAIN) end
-  if made == 0 and #going == 0 then said[#said + 1] = "no pull request can board: no train" end
+  if made == 0 and #going == 0 and by_hand == "" then said[#said + 1] = "no pull request can board: no train" end
   return table.concat(said, "\n")
 end
 
