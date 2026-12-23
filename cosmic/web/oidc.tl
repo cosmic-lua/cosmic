@@ -48,7 +48,8 @@
 ---
 --- Every other request goes on to the app with the identity the session
 --- holds, which [`Web.who`] reads and [`Web.require_login`]
---- requires. [`cosmic.web.session`]'s middleware must run outside this
+--- requires (`Web.require_login("oidc")` beside [`Web.passkeys`], where a
+--- passkey must not do). [`cosmic.web.session`]'s middleware must run outside this
 --- one: the session is where a login is kept.
 ---
 --- The provider is found by OpenID Connect Discovery from `issuer` on
@@ -103,7 +104,6 @@ local Oauth = require("cosmic.oauth")
 local Poll = require("cosmic.poll")
 local Identities = require("cosmic.web.identity")
 local Login = require("cosmic.web.login")
-local Request = require("cosmic.web.request")
 local Response = require("cosmic.web.response")
 local Session = require("cosmic.web.session")
 local Types = require("cosmic.web.types")
@@ -169,7 +169,7 @@ local record Oidc
     --- fit in its cookie, and a login whose claims do not is a 500.
     keep_claims?: {string}
     --- How long a login counts, in seconds; nil for as long as the
-    --- session.
+    --- session. It bounds no login with a passkey: [`Web.passkeys`] has its own.
     max_age?: integer
     --- More parameters of the authorization request (`prompt`,
     --- `login_hint`, `hd`, ...). Those the flow sets itself are refused.
@@ -199,19 +199,11 @@ end
 
 --- The key a request's identity is kept under.
 local IDENTITY: Types.Key<Oidc.Identity> = Identities.OIDC
---- The key the login path is kept under, for [`Oidc.require_login`].
-local LOGIN: Types.Key<string> = Request.key("oidc.login")
 
 --- The session key of who logged in.
 local KEPT <const> = Login.OIDC
---- The session key of the logins under way, by state.
-local PENDING <const> = "_oidc_pending"
---- The most logins under way a session holds, one a tab: the oldest goes.
---- With the longest `next` ([`cosmic.web.login`]), it keeps them within
---- the signed cookie's 3800 bytes.
-local MAX_PENDING <const> = 4
---- How long a login under way may take, in seconds.
-local PENDING_SECONDS <const> = 600
+--- The logins under way, by state: each may take ten minutes.
+local PENDING: Login.Pending = Login.pending("_oidc_pending", 600)
 --- How long a request to the provider may take.
 local REQUEST_TIMEOUT <const> = 5 * 1000000000
 --- The most bytes of the provider's discovery document or keys taken, as [`Oauth.post`] takes of its token reply.
@@ -568,23 +560,6 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return { claims = claims.claims, reason = "", down = false }
   end
 
-  --- The logins under way in `session`, by state, the stale left out.
-  local function pending(session: Session.Handle): mut {string: {string: Json.Value}}
-    local out: mut {string: {string: Json.Value}} = {}
-    local value = session:get(PENDING)
-    if value == nil then return out end
-    local object, _ = Json.to_object(value)
-    local t = now()
-    for state, entry in pairs(object or {}) do
-      local each, _ = Json.to_object(entry)
-      if each ~= nil then
-        local at = each["at"]
-        if at is integer and t - at < PENDING_SECONDS and t >= at then out[state] = each end
-      end
-    end
-    return out
-  end
-
   local function unreachable(req: Types.Request, why: string): Types.Response
     local sink = req.app.spec.sink
     if sink ~= nil then sink:line("oidc: " .. why) end
@@ -598,20 +573,8 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     local next_path = Login.next_of(req)
     local p, why = discovered()
     if p == nil then return unreachable(req, why) end
-    local session = Session.of(req)
-    local under_way = pending(session)
-    local count = 0
-    local oldest: string? = nil
-    local oldest_at = math.maxinteger
-    for state, entry in pairs(under_way) do
-      count = count + 1
-      local at = entry["at"]
-      if at is integer and at < oldest_at then oldest, oldest_at = state, at end
-    end
-    if count >= MAX_PENDING and oldest ~= nil then under_way[oldest] = nil end
     local state, nonce, pkce = random_token(), random_token(), assert(Oauth.pkce())
-    under_way[state] = { nonce = nonce, verifier = pkce.verifier, next = next_path, at = now() }
-    session:set(PENDING, under_way)
+    PENDING:begin(Session.of(req), state, { nonce = nonce, verifier = pkce.verifier, next = next_path }, now())
     local params: mut {Url.Pair} = {
       { name = "response_type", value = "code" },
       { name = "client_id", value = opts.client_id },
@@ -677,15 +640,13 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     local state = Url.query_first(query, "state")
     if state == nil then return Response.problem(400, "the provider's answer has no state") end
     local session = Session.of(req)
-    local under_way = pending(session)
-    local entry = under_way[state]
+    local entry = PENDING:find(session, state, now())
     if entry == nil then
       return Response.problem(400, "no login of this browser is under way with this state")
     end
     -- Each response that refuses the login uses up its state.
     local function spend()
-      under_way[state] = nil
-      session:set(PENDING, if next(under_way) == nil then nil else under_way end)
+      PENDING:spend(session, state, now())
     end
     local failed = Url.query_first(query, "error")
     if failed ~= nil then
@@ -768,7 +729,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
 
   return function(inner: Types.Handler): Types.Handler
     return function(req: Types.Request): Types.Response
-      req:set(LOGIN, login_path)
+      req:set(Login.PATH, login_path)
       local outcome = req.outcome
       local routed = outcome == nil or (outcome.kind ~= "bad_host" and outcome.kind ~= "bad_path" and
         outcome.kind ~= "redirect")
@@ -789,25 +750,6 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
         end
       end
       return inner(req)
-    end
-  end
-end
-
---- Middleware that requires a login: a GET or HEAD that would take HTML
---- is sent to [`Web.oidc`]'s login path, to come back here after; any
---- other request with nobody logged in gets 401. Put it inside
---- [`Web.oidc`], on the app, a mount or a route.
-function Oidc.require_login(): Types.Middleware
-  return function(inner: Types.Handler): Types.Handler
-    return function(req: Types.Request): Types.Response
-      if req:get(IDENTITY) ~= nil then return inner(req) end
-      local login_path = req:get(LOGIN)
-      if login_path ~= nil and (req.method == "GET" or req.method == "HEAD") and
-          req:accepts({ "text/html", "application/json" }) == "text/html" then
-        local here = req.path .. (if req.query_string ~= "" then "?" .. req.query_string else "" end)
-        return Response.redirect(with_query(login_path, { { name = "next", value = here } }))
-      end
-      return Response.problem(401, "this needs a login")
     end
   end
 end

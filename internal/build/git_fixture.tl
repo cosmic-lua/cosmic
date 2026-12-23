@@ -1,6 +1,6 @@
---- Loose objects and commits written straight into a repository's
---- store, for the tests of cosmic.git that need a tree no worktree made.
---- Test support.
+--- Git repositories for tests, made with no git program: a copy of the
+--- one in testdata, an empty one, and loose objects and commits written
+--- straight into a store, for a tree no worktree made. Test support.
 
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")

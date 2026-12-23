@@ -1556,7 +1556,7 @@ end
 --- The whole years, months and days from `from` to `to` on the calendar
 --- of `zone`, UTC's by default, and the rest as `ns`: a [`Duration`]
 --- whose fields are all of one sign, negative when `to` is earlier, and
---- which [`add_calendar`] adds back to `to` exactly, as
+--- which [`add_calendar`] adds to `from` to give `to` exactly, as
 --- `add_calendar(from, between(from, to, zone), zone, { overflow =
 --- "clamp", disambiguation = "compatible" })`. The months are Java's
 --- `ChronoUnit.MONTHS.between` (January 31 to February 29 is 0 months;
@@ -1805,7 +1805,8 @@ end
 --- [`parse_rfc3339`]'s moment, with the zone the text names: its RFC
 --- 9557 suffix's -- for an offset, `[+05:30]`, a zone always that offset,
 --- named "+05:30" -- else its offset's, a zone named for it the same way
---- (`+05:30`), or UTC for `Z` and `-00:00`.
+--- (`+05:30`), or UTC for `Z` and `-00:00`. Nil and a [`Failure`] for
+--- any text [`parse_rfc3339`] refuses.
 function Time.parse_rfc3339_zoned(text: string): (Time.Zoned) | (nil, Failure)
   local zoned, why = parse(text)
   if zoned == nil then return refuse(why) end

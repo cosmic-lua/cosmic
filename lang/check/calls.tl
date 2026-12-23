@@ -1019,6 +1019,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
     if held == nil and to_any and #bounds == 0 and solver.tainted[i] ~= true and solver.invalid_at[i] ~= true then
       held = store.any
     end
+    -- A guess, so it does not choose among overloads: the candidate after it may fit without one.
+    if held == nil and loud then held = Generics.from_lists(solver, i) end
     if held ~= nil then
       given[#given + 1] = held
     else

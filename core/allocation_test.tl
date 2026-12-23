@@ -1131,6 +1131,24 @@ local function test_p256_signing_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "P-256 signing under refusal")
 end
 
+--- So with the ML-DSA bindings, whose signing key, freed by the collector,
+--- holds the key its seed expands to.
+local function test_mldsa_signing_leaves_nothing_whenever_an_allocation_fails()
+  local seed = string.rep("s", 32)
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    local key = Sign.mldsa_key(44, seed)
+    local public, expanded = Sign.mldsa_public(key), Sign.mldsa_expanded(key)
+    local signature = Sign.mldsa(key, hello)
+    assert(#public == 1312 and #expanded == 2560 and #signature == 2420)
+    assert(Sign.mldsa_verify(44, public, hello, signature))
+  end)
+  assert(ended > 0, "a key and a signature are each allocated")
+  collectgarbage("collect")
+  assert_c_heap(bytes, blocks, "ML-DSA signing under refusal")
+end
+
 --- So with the RSA bindings, whose signing key the collector frees, from a
 --- fixed key: drawing one is too slow to repeat once for every allocation
 --- the walk refuses, and it makes no allocation of the core's own before
