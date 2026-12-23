@@ -743,6 +743,11 @@ local function test_a_reply_takes_no_more_than_what_the_provider_counted_leaves(
   assert(s:prompt("first question") and s:prompt("second question"))
   local most = Json.integer_of(sent[3]!["max_tokens"])!
   assert(#sent == 3 and most > 2900 and most < 3000, tostring(most))
+  -- What was added since is counted for more than it is, so the provider says whether a longer reply fits.
+  local long, long_sent = session_on({ streamed_text("first answer", 1000), streamed_text("second answer", 47000) },
+    64000)
+  assert(long:prompt("first question") and long:prompt(string.rep("word ", 37000)))
+  assert(Json.integer_of(long_sent[2]!["max_tokens"]) == 4000)
 end
 
 local function test_a_request_that_fails_after_a_summary_spent_the_budget_ends_the_turn()
