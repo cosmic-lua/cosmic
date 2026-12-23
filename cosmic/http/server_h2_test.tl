@@ -929,6 +929,33 @@ local function test_a_full_server_closes_the_connection_that_goes_idle()
   assert(#said == 0, table.concat(said, "\n"))
 end
 
+--- A full server serves each of many clients that send one request soon
+--- after they connect, and one that sends nothing keeps no place from
+--- them.
+local function test_a_full_server_reads_a_new_connections_request_before_it_closes_it()
+  local said = assert(Server.serving({ limits = { connections = 2 }, idle_ns = Clock.seconds(60),
+    handle = function(req: Server.Request): Server.Reply
+      return { status = 200, body = req.path }
+    end }, function(address: Net.Address)
+      local quiet = raw(address)
+      local clients: mut {Poll.Task} = {}
+      for i = 1, 20 do
+        clients[i] = Poll.spawn(function()
+          local r = raw(address)
+          assert(Clock.sleep(Clock.ms(20)))
+          send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/" .. tostring(i)))
+          assert(until_frame(r, H2.HEADERS, 1), "a client was turned away")
+          local _, _ = r.conn:close()
+        end)
+      end
+      for _, task in ipairs(clients) do
+        assert(task:join(TIMEOUT))
+      end
+      local _, _ = quiet.conn:close()
+    end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
 --- `limits.line_bytes` bounds what HTTP/1.1 would write as one line.
 local function test_a_path_or_a_field_past_line_bytes_gets_431()
   local said = with_client({ limits = { line_bytes = 100 }, handle = function(_: Server.Request): Server.Reply
