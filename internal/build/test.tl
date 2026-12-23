@@ -150,6 +150,7 @@ local plural = require("internal.build.plural")
 local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local retire = require("internal.build.retire")
+local run_stamp = require("internal.build.run_stamp")
 local tree = require("internal.build.tree")
 local raw_text = require("internal.cosmic.text")
 local work = require("internal.build.work")
@@ -2128,27 +2129,56 @@ local function checks_wanted(ctx: Run): importer.Wanted?
 end
 
 --- The tree compiled into the working database and its build said.
+--- Where nothing a build reads has moved since the last whole build
+--- ([`run_stamp.holds`]), the plan and the projection it left stand and
+--- nothing is derived, compiled or written. A checked run always builds:
+--- the stamp is of the unchecked projection.
 --- The exit code to stop with, or nil to go on.
 local function build_tree(ctx: Run): integer?
   local handle, staged, started = assert(ctx.handle), assert(ctx.staged), assert(ctx.started)
-  local outcome = importer.telling()
-  local result, compile_trouble = importer.compile(handle,
-    GrammarMode.tool(assert(ctx.tool)), false, shared_compiles.for_build(), ctx.checks, nil, outcome,
-    checks_wanted(ctx))
-  if result == nil then
-    local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
-    local _, _ = work.close(handle)
-    log:complain("test: " .. compile_trouble)
-    return if outcome.refused then exit_status.uncompiled else 5 end
+  local tool, database = GrammarMode.tool(assert(ctx.tool)), assert(ctx.database)
+  local root, own = assert(ctx.root), ctx.own_tree == true
+  local result: importer.Result? = nil
+  if ctx.checks ~= true then
+    local key = run_stamp.key(handle.db, root, own, tool, run_stamp.whole)
+    if key ~= nil and run_stamp.holds(handle.dir, key, run_stamp.whole, database) then
+      result = importer.last_build(handle.db, tool)
+    end
   end
-  local written, write_trouble =
-    writer.write_result(handle, assert(ctx.database), result)
-  local _, _ = work.record(handle, clock.elapsed_ms(started), staged, result.compiled,
-    result.cached, if written then "PASS" else "FAIL" end)
-  if not written then
-    local _, _ = work.close(handle)
-    log:complain("test: " .. write_trouble)
-    return 5
+  if result ~= nil then
+    local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, result.cached, "PASS")
+    -- The stage's rows are committed here, as a build's write commits them.
+    local committed, commit_trouble = work.commit(handle)
+    if not committed then
+      local _, _ = work.close(handle)
+      log:complain("test: " .. commit_trouble)
+      return 5
+    end
+  else
+    local outcome = importer.telling()
+    local compiled, compile_trouble = importer.compile(handle, tool, false, shared_compiles.for_build(), ctx.checks, nil,
+      outcome, checks_wanted(ctx))
+    if compiled == nil then
+      local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
+      local _, _ = work.close(handle)
+      log:complain("test: " .. compile_trouble)
+      return if outcome.refused then exit_status.uncompiled else 5 end
+    end
+    local written, write_trouble = writer.write_result(handle, database, compiled)
+    local _, _ = work.record(handle, clock.elapsed_ms(started), staged, compiled.compiled,
+      compiled.cached, if written then "PASS" else "FAIL" end)
+    if not written then
+      local _, _ = work.close(handle)
+      log:complain("test: " .. write_trouble)
+      return 5
+    end
+    -- Keyed over the plan this build made, as a lookup's build keys its own ([`internal.build.rebuild`]).
+    local signed = writer.signed()
+    if ctx.checks ~= true and signed.signature ~= "" and #compiled.left_out == 0 and #compiled.refused == 0 then
+      local key = run_stamp.key_of(tool, run_stamp.whole, signed.rows, signed.links)
+      if key ~= nil then run_stamp.mark(handle.dir, key, run_stamp.whole, signed.signature) end
+    end
+    result = compiled
   end
   ctx.result = result
   local parses = result.parses
@@ -2466,6 +2496,7 @@ local function gather_key_inputs(ctx: Run): integer?
   local trouble = test_key.gather(rec, {
     records = assert(ctx.records), records_path = assert(ctx.records_path),
     modules = assert(ctx.result).modules, selected = assert(ctx.selected_modules),
+    whole = ctx.whole == true,
     database = assert(ctx.database), root = assert(ctx.root), own_tree = ctx.own_tree == true,
     identity = assert(ctx.identity), tool = assert(ctx.tool),
     compiled_by = assert(ctx.compiled_by),
@@ -2952,6 +2983,7 @@ local function settle(ctx: Run)
   local failures, errors = assert(ctx.failures), assert(ctx.errors)
   local hits, handle = assert(ctx.hits), assert(ctx.handle)
   local result = assert(ctx.result)
+  test_key.sweep_others(rec)
   if rec.written > 0 then
     log:say(string.format("%s%s written (%s) in %.1f ms", ctx.keying,
       plural.count(rec.written, "closure store"), plural.count(rec.written_bytes, "byte"),
