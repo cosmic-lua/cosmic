@@ -700,7 +700,8 @@ local function test_client_hello_caps_records_and_size()
   -- A record of 16384 bytes is the most, and 16385 is refused on its header.
   assert(client_hello("\22\3\1\64\0").status == "more")
   assert(client_hello("\22\3\1\64\1").status == "malformed")
-  assert(client_hello("\22\3\1\0\0").status == "malformed")
+  assert(client_hello("\22\3\1\0\0").status == "more")
+  assert(client_hello(("\22\3\1\0\0"):rep(2)).status == "malformed")
 end
 
 local function test_client_hello_says_what_is_not_tls()
@@ -746,6 +747,53 @@ local function test_client_hello_sslv2_format_has_no_name()
   assert(reader:feed("\3").status == "no_sni")
 end
 
+--- GnuTLS reads an SSLv2-format hello of any major version from 3.
+local function test_an_sslv2_hello_of_a_later_major_version_has_no_sni()
+  for major = 0, 255 do
+    local r = client_hello("\128\34\1" .. string.char(major) .. "\1\0\9")
+    assert(r.status == (if major >= 3 then "no_sni" else "not_tls" end), ("%d: %s"):format(major, r.status))
+  end
+end
+
+--- A binary message whose length, little end first, has 22 for its low byte
+--- begins as a handshake record does (790 as one of SSL 3), its request's id
+--- being the record's length and message.
+local function test_a_message_whose_length_begins_a_handshake_record_is_not_tls()
+  for _, length in ipairs({ 22, 278, 790, 1046, 5 * 65536 + 790 }) do
+    for _, id in ipairs({ 0, 1, 2, 4, 5, 9, 255, 256, 65536, 0x7fffffff }) do
+      local message = string.pack("<I4I4I4I4", length, id, 0, 2013) .. ("\0"):rep(300)
+      local r = client_hello(message)
+      assert(r.status == "not_tls", ("%d %d: %s %s"):format(length, id, r.status, tostring(r.reason)))
+      hello_splits_agree(message, "not_tls")
+    end
+  end
+end
+
+--- A handshake record that holds no hello is no way past the check: where
+--- one that may hold a hello follows it, or the hello follows HelloRequests
+--- in it, it is refused.
+local function test_a_handshake_message_before_the_hello_is_refused()
+  local message = Fixture.hello({ name = "evil.example" })
+  local hello = Fixture.records(message)
+  local request = "\0\0\0\0"
+  local inputs: {string} = {
+    "\22\3\1\0\0" .. hello,
+    "\22\4\1\0\0" .. hello,
+    Fixture.records("\0") .. hello,
+    Fixture.records(request) .. hello,
+    Fixture.records(request .. message),
+    Fixture.records(request .. request .. message),
+    Fixture.records("\0\0") .. Fixture.records("\0\0" .. message),
+    Fixture.records("\11\0\0\0") .. hello,
+    Fixture.records("\2\0\0\0") .. "\128\34\1\4\1\0\9",
+  }
+  for i, input in ipairs(inputs) do
+    local r = client_hello(input)
+    assert(r.status == "malformed", ("%d: %s"):format(i, r.status))
+    hello_splits_agree(input, "malformed")
+  end
+end
+
 --- A TLS record that is no handshake, first: a server may skip it (an
 --- alert, say) and read a hello after it, so a relay that passed it as
 --- not TLS would never judge that hello's name.
@@ -776,7 +824,7 @@ local function test_client_hello_refuses_broken_lengths()
     says: string
   end
   local cases: mut {Case} = {
-    { input = records_of("\2" .. good:sub(2)), says = "not a ClientHello" },
+    { input = records_of("\2" .. good:sub(2)) .. records_of(good), says = "not a ClientHello" },
     { input = records_of("\1\0\0\0"), says = "shorter than its fixed fields" },
     { input = records_of(Fixture.hello({ name = "a.example", session = 33 })), says = "session id" },
     { input = records_of("\1" .. be(40, 3) .. ("\3\3" .. ("r"):rep(32) .. "\32" .. ("s"):rep(5))), says = "session id past" },

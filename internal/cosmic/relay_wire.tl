@@ -1309,30 +1309,44 @@ local function warning_alert(data: string, at: integer): boolean?
   return true
 end
 
+--- Whether the bytes of `data` from `at` are the start of an SSLv2-format
+--- ClientHello, or nil while too few are there to say: a two-byte header
+--- with the top bit set, message type 1, and a version from SSL 3 up.
+--- OpenSSL 3 takes one of major version 3, and GnuTLS 3 one of any from 3.
+local function sslv2_hello(data: string, at: integer): boolean?
+  local top, kind, major = data:byte(at), data:byte(at + 2), data:byte(at + 3)
+  if top == nil then return nil end
+  if top < 0x80 then return false end
+  if kind == nil then return nil end
+  if kind ~= 1 then return false end
+  if major == nil then return nil end
+  return major >= 3
+end
+
 --- Whether the bytes of `data` from `at`, where a record ended, begin
 --- another a server may read a hello from or skip, or nil while too few
---- are there to say: a handshake record of a ClientHello or a HelloRequest,
---- of any version and any length (Java reads one past 2^14), an empty one
---- or any other TLS record of major version 3, a warning alert, or an
---- SSLv2-format hello.
+--- are there to say: any TLS record of major version 3, a handshake record
+--- of a ClientHello or a HelloRequest of any version and any length (Java
+--- reads one past 2^14), a warning alert, or an SSLv2-format hello.
 local function record_follows(data: string, at: integer): boolean?
   local have = #data - at + 1
   if have < 1 then return nil end
   local kind = String.byte_at(data, at)
-  if kind >= 0x80 then
-    if have < 4 then return nil end
-    return data:byte(at + 2) == 1 and data:byte(at + 3) == 3
-  end
-  if kind == 22 then
-    if have < 5 then return nil end
-    if data:byte(at + 1) == 3 and string.unpack(">I2", data, at + 3) == 0 then return true end
-    if have < 6 then return nil end
-    return String.byte_at(data, at + 5) <= 1
-  end
+  if kind >= 0x80 then return sslv2_hello(data, at) end
   if kind < 20 or kind > 24 then return false end
   if have < 2 then return nil end
   if data:byte(at + 1) == 3 then return true end
+  if kind == 22 then
+    if have < 6 then return nil end
+    return String.byte_at(data, at + 5) <= 1
+  end
   return warning_alert(data, at)
+end
+
+--- `not_tls` for a first record of content type `kind` that no other follows.
+local function lone_record(kind: integer): Header
+  return { refusal = { status = "not_tls", consumed = 0,
+    reason = ("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind) }, length = 0 }
 end
 
 --- Judges first bytes that may be a TLS record other than a handshake
@@ -1345,12 +1359,10 @@ end
 --- 788, 14 03 00 00), which are `not_tls` where what follows the record is
 --- no record. Such a message is still refused where its bytes there read as
 --- one, and, at the hello's deadline, where it is shorter than the record
---- its first bytes announce; and one that begins 22 3 (a length of 790) is
---- a handshake record, which [`record_header`] judges.
+--- its first bytes announce.
 local function other_record(data: string, pos: integer, kind: integer): Header
   local have = #data - pos + 1
-  local not_tls: Header = { refusal = { status = "not_tls", consumed = 0,
-    reason = ("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind) }, length = 0 }
+  local not_tls = lone_record(kind)
   local more: Header = { length = 0, need = have + 1 }
   if have < 2 then return more end
   if data:byte(pos + 1) ~= 3 then
@@ -1368,10 +1380,45 @@ local function other_record(data: string, pos: integer, kind: integer): Header
   return { refusal = malformed(("a TLS record of content type %d before the ClientHello"):format(kind)), length = 0 }
 end
 
+--- Judges first bytes at `pos` that begin as a handshake record: nil
+--- where its message is a ClientHello, or its length no record's, which
+--- [`record_header`] judges. A binary message whose length has 22 for its
+--- low byte begins so too (790, 22 3 0 0). Any other is judged as
+--- [`other_record`] judges one, by what follows it: `malformed` before
+--- another record, or where a hello follows HelloRequests within it, as
+--- some server might skip those, and `not_tls` otherwise. OpenSSL, GnuTLS,
+--- Go and Java read no hello past a handshake message that is not one. A
+--- binary message whose sixth byte is 1 is still refused, as a hello cut short.
+local function other_message(data: string, pos: integer): Header?
+  local have = #data - pos + 1
+  if have < 5 then return { length = 0 } end
+  local length = string.unpack(">I2", data, pos + 3)
+  if length > 16384 then return nil end
+  local why = "a handshake record of length 0"
+  if length > 0 then
+    if have < 6 then return { length = 0, need = 6 } end
+    local message = String.byte_at(data, pos + 5)
+    if message == 1 then return nil end
+    why = ("handshake message type %d is not a ClientHello"):format(message)
+    if have < 5 + length then return { length = 0, need = 5 + length } end
+    local at, past = pos + 5, pos + 5 + length
+    while at + 4 < past and data:sub(at, at + 3) == "\0\0\0\0" do
+      at = at + 4
+      if data:byte(at) == 1 then return { refusal = malformed(why), length = 0 } end
+    end
+  end
+  local follows = record_follows(data, pos + 5 + length)
+  if follows == nil then return { length = 0, need = have + 1 } end
+  if follows then return { refusal = malformed(why), length = 0 } end
+  return { refusal = { status = "not_tls", consumed = 0,
+    reason = "bytes that begin as a TLS handshake record and hold no ClientHello" }, length = 0 }
+end
+
 --- The bytes of a TLS record header a reader has, judged as far as they
 --- go: a refusal, and the record's length once all five are there (0 until
 --- then). A first record that is not a TLS handshake is `not_tls`, unless
---- it is another TLS record before a hello ([`other_record`]). A later
+--- it is another TLS record before a hello ([`other_record`],
+--- [`other_message`]). A later
 --- record that is no handshake is `malformed`.
 local function record_header(data: string, pos: integer, first: boolean): Header
   local have = #data - pos + 1
@@ -1394,24 +1441,16 @@ local function record_header(data: string, pos: integer, first: boolean): Header
     return { length = 0 }
   end
   local kind = String.byte_at(data, pos)
-  -- An SSLv2-format ClientHello (a two-byte header with the top bit set,
-  -- message type 1, a version of SSL 3 or TLS): OpenSSL 3 still takes
-  -- one. It carries no server name, so it is judged as a hello without
-  -- one on its first four bytes (`consumed`), never passed as not TLS.
-  -- Other bytes of 0x80 or more first wait for the third (and fourth)
-  -- byte: a client that sends fewer and waits for the server meets the
-  -- hello's deadline.
+  -- An SSLv2-format ClientHello carries no server name, so it is judged as
+  -- a hello without one on its first four bytes (`consumed`), never passed
+  -- as not TLS. Other bytes of 0x80 or more first wait for the third (and
+  -- fourth) byte: a client that sends fewer and waits for the server
+  -- meets the hello's deadline.
   if first and kind >= 0x80 then
-    if have < 3 then
-      return { length = 0 }
-    end
-    if data:byte(pos + 2) == 1 then
-      if have < 4 then
-        return { length = 0 }
-      end
-      if data:byte(pos + 3) == 3 then
-        return { refusal = { status = "no_sni", consumed = 4, reason = "an SSLv2-format ClientHello" }, length = 0 }
-      end
+    local hello = sslv2_hello(data, pos)
+    if hello == nil then return { length = 0 } end
+    if hello then
+      return { refusal = { status = "no_sni", consumed = 4, reason = "an SSLv2-format ClientHello" }, length = 0 }
     end
   end
   if first and kind ~= 22 and kind >= 20 and kind <= 24 then
@@ -1419,6 +1458,10 @@ local function record_header(data: string, pos: integer, first: boolean): Header
   end
   if kind ~= 22 then
     return { refusal = wrong(("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind)), length = 0 }
+  end
+  if first then
+    local other = other_message(data, pos)
+    if other ~= nil then return other end
   end
   if have < 2 then
     return { length = 0 }
@@ -1489,9 +1532,6 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
       end
       local message = table.concat(st.parts)
       st.parts = { message }
-      if message:byte(1) ~= 1 then
-        return finish(malformed(("handshake message type %d is not a ClientHello"):format(String.byte_at(message, 1))))
-      end
       local announced = string.unpack(">I3", message, 2)
       st.total = announced
       if announced > MAX_HELLO then
