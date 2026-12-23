@@ -3022,6 +3022,30 @@ local function test_a_generic_for_closes_only_a_fourth_value_it_can_see_and_take
   assert(table.concat(said, " | ") == " | arity | iterator_extra |  |  |  |  | iterator_variables", table.concat(said, " | "))
 end
 
+--- Lua calls the iterator with the state and the last first value: each is held to a parameter, nil where the loop names none.
+local function test_a_generic_for_holds_what_it_passes_its_iterator_to_the_parameters()
+  local count = "local function count(n: integer, i: integer): integer?\n  return if i < n then i + 1 else nil end\nend\n"
+  local texts = "local function texts(_state?: string, last?: string): integer?\n  return if last == nil then 1 else nil end\nend\n"
+  local rest = "local function rest(...: integer): integer?\n  local _ = ...\n  return nil\nend\n"
+  local function loop(over: string): string
+    return "for x in " .. over .. " do\n  print(x)\nend\n"
+  end
+  for source in { count .. loop("count, 3, 0"),
+      loop("coroutine.wrap(function() coroutine.yield(1) end)"), loop("(\"a b\"):gmatch(\"%a\")") } do
+    assert(codes_of(source) == "", codes_of(source) .. " in\n" .. source)
+  end
+  for source, msg in pairs({
+      [count .. loop("count")] = "the iterator takes `integer` as its first argument, and this `for` names no state",
+      [count .. loop("count, 3")] = "the iterator takes `integer` as its second argument, and this `for` names no first control value",
+      [rest .. loop("rest")] = "the iterator takes `integer` as its first argument",
+      [texts .. loop("texts")] = "the iterator answers `integer` first, which a `for` passes back to it",
+  }) do
+    local r = Programs.run(source)
+    assert(#r.before == 0 and #r.errors == 1 and Array.at(r.errors, 1).msg:find(msg, 1, true) ~= nil,
+      Programs.codes(r) .. " in\n" .. source)
+  end
+end
+
 --- An iterator that ends after two values, and a function that returns it with `values` after it.
 local COUNTED <const> = "local type Step = function(state: nil, control: integer?): integer?\n" ..
   "local function st(_state: nil, control: integer?): integer?\n  if control == nil then\n    return 1\n  elseif control == 1 then\n" ..
