@@ -47,6 +47,11 @@ Refusals.advice = {
   ["cosmic.fetch Fetch.Options .any_status"] = "it is `fail_status`, true by default: write `fail_status = false` " ..
     "for `any_status = true`",
   ["cosmic.fetch Fetch .MOST_SECONDS"] = "it is `Fetch.MOST_TIMEOUT_NS`, in nanoseconds, not seconds",
+  ["cosmic.csv Csv .read"] = "`cosmic.csv` opens no file: write `local CsvFile = require(\"cosmic.csv.file\")`, then `CsvFile.read(...)`",
+  ["cosmic.csv Csv .load"] = "`cosmic.csv` opens no file: write `local CsvFile = require(\"cosmic.csv.file\")`, then `CsvFile.load(...)`",
+  ["cosmic.json Json .read"] = "`cosmic.json` opens no file: write `local JsonFile = require(\"cosmic.json.file\")`, then `JsonFile.read(...)`",
+  ["cosmic.json Json .read_object"] = "`cosmic.json` opens no file: write `local JsonFile = require(\"cosmic.json.file\")`, then `JsonFile.read_object(...)`",
+  ["cosmic.json Json .read_array"] = "`cosmic.json` opens no file: write `local JsonFile = require(\"cosmic.json.file\")`, then `JsonFile.read_array(...)`",
   -- The names other languages give what these records have under another, which programs guess most.
   ["cosmic.json Json .parse"] = "`Json.decode(text)` reads JSON text: `local value, why = Json.decode(text)`",
   ["cosmic.json Json .stringify"] = "`Json.encode(value)` writes JSON text: `local text, why = Json.encode(value)`",
