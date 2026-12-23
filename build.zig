@@ -393,7 +393,6 @@ pub fn build(b: *std.Build) void {
         .{ "bzip2", vendor_sources.bzip2 },
         .{ "xz", vendor_sources.xz },
         .{ "cares", vendor_sources.cares },
-        .{ "curl", vendor_sources.curl },
         .{ "yyjson", vendor_sources.yyjson },
         .{ "sqlite-ext", vendor_sources.sqlite_ext },
         .{ "zstd", vendor_sources.zstd },
@@ -1285,7 +1284,7 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
 /// up.
-fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [15]std.Build.LazyPath {
+fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [14]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         trees.lua.path(b, "src"),
         trees.sqlite,
@@ -1305,7 +1304,6 @@ fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [15]std.Build.Lazy
         // root holds only directories, so no header of a core/ name.
         trees.aws_lc,
         trees.cares.path(b, "include"),
-        trees.curl.path(b, "include"),
     };
 }
 
@@ -1491,7 +1489,7 @@ fn core(
     // One section per function and per object, so the linker's garbage
     // collection (on by default in a release link) drops each unreachable
     // function rather than keeping a whole file's code for the one
-    // function something calls: the parts of bzip2, curl,
+    // function something calls: the parts of bzip2,
     // AWS-LC and SQLite this core never reaches. Mach-O links get the
     // same effect from subsections-via-symbols already.
     exe.link_function_sections = true;
