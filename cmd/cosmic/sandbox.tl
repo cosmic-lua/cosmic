@@ -700,15 +700,33 @@ local function run_child(argv: {string}, opts: Child.Options, guard?: Signal.Gua
   return result, ""
 end
 
+--- [`HeldRun.run`], its failure in words, as [`verb.Io`]'s `run` gives it, without its own prefix.
+local function held_run(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
+  local result, why = HeldRun.run(argv, opts, guard)
+  if result == nil then return nil, (tostring(why):gsub("^held run: start: ", "", 1)) end
+  return result, ""
+end
+
 --- The program run by [`HeldRun.run`], which relays what of this process's standard streams it may not hold: a
 --- terminal through a pty of its own ([`TermRelay.run`]), and through a pipe a file open for appending and, under a
---- policy that nests, one open for reading or writing alone. With neither, it is [`Child.run`]'s. Its failure is in words, as [`verb.Io`]'s `run` gives it, without HeldRun's own
---- prefix.
+--- policy that nests, one open for reading or writing alone. With neither, it is [`Child.run`]'s.
 local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
   -- With no terminal to relay and no file to copy, Child.run waits on the exit itself, not in turns.
   local policy, _ = Child.policy_of(opts)
   if policy == nil or policy == false or not HeldRun.relays(policy) then
     return run_child(argv, opts, guard)
+  end
+  if not Sandbox.nests(policy) and not (sys.isatty(0) or sys.isatty(1) or sys.isatty(2)) then
+    -- A signal ends the run, and then this process, by the guard given or this one, as it does under Child.run.
+    local own: Signal.Guard? = nil
+    if guard == nil then
+      local opened, _ = Signal.guard()
+      own = opened
+    end
+    local _ <close> = Defer.new(function()
+      if own ~= nil then local _, _ = own:close() end
+    end)
+    return held_run(argv, opts, guard or own)
   end
   if guard ~= nil then
     -- HeldRun passes signals on to the program by a guard of its own, and its waits would read this one's.
@@ -717,9 +735,7 @@ local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guar
     local _, _ = guard:release()
     if guard:cancelled() ~= 0 then return nil, "cancelled by a signal" end
   end
-  local result, why = HeldRun.run(argv, opts)
-  if result == nil then return nil, (tostring(why):gsub("^held run: start: ", "", 1)) end
-  return result, ""
+  return held_run(argv, opts)
 end
 
 --- The words of a list, or "none".

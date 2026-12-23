@@ -152,6 +152,27 @@ end
   assert(result.code == 0 and text == table.concat(want, "\n") .. "\n", tostring(result.code) .. ": " .. text)
 end
 
+--- A signal ends a run whose output is copied to a log, by that signal, though its program would not end by it.
+local function test_a_signal_ends_a_run_that_copies_to_a_log(tmp: string)
+  searchable.open(tmp)
+  local log = assert(sys.open(tmp .. "/log", sys.O_WRONLY | sys.O_CREAT | sys.O_APPEND, 0x1a4))
+  local started = Test.cosmic({ "sandbox", "--system", "--programs", "--", "sh", "-c", "trap '' TERM; echo up; sleep 60" },
+    { cwd = tmp, stdin = "null", stdout = log, stderr = log, timeout_ns = Clock.seconds(60) })
+  local run <close> = assert(Child.start(started.argv, started.options))
+  local _, _ = sys.close(log)
+  while assert(Fs.read(tmp .. "/log")) ~= "up\n" do
+    if assert(run:try_wait()).finished then
+      local said = assert(Fs.read(tmp .. "/log"))
+      if ChildPolicy.unsandboxable(said) then Test.skip(said) end
+      error(said)
+    end
+    assert(Clock.sleep(Clock.ms(5)))
+  end
+  assert(sys.kill(run.pid, sys.SIGTERM))
+  local ended = assert(run:wait())
+  assert(ended.signal == sys.SIGTERM, tostring(ended.code))
+end
+
 --- `--fd` hands no log: nothing here copies to it.
 local function test_fd_refuses_a_file_open_for_appending(tmp: string)
   assert(Fs.write(tmp .. "/log", "history\n"))

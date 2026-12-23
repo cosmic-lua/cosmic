@@ -20,7 +20,8 @@
 --- program's process group, holding its output, keeps the run from returning. Its input is copied no further.
 ---
 --- SIGHUP, SIGINT and SIGTERM sent to this process are passed on to the program, which decides what they mean (a session
---- stops a tool, and goes on); a second one ends it. The run ends with the program, and returns its [`Child.Result`].
+--- stops a tool, and goes on); a second one ends it. Under a guard of the caller's the first ends the program, and is
+--- left to that guard. The run ends with the program, and returns its [`Child.Result`].
 ---
 ---     local HeldRun = require("cosmic.sandbox.held_run")
 ---     local policy: Sandbox.Policy = { isolate = { "file" }, grants = { { profile = "system" }, { calls = "nest" } } }
@@ -200,10 +201,14 @@ local function release(plumbing: Plumbing)
   plumbing.kept = {}
 end
 
+--- How long a run that a signal or its limit ended waits for the rest of its output.
+local STALLED_MS <const> = 1000
+
 --- Ends `plumbing` once the program has ended: its input is copied no further, and each output is copied to its
 --- pipe's end. Once this task is cancelled, each output is copied only as far as what its pipe holds goes in one turn:
---- the Failure of the wait that was, or nil.
-local function unplumb(plumbing: Plumbing): Failure?
+--- the Failure of the wait that was, or nil. A program that a signal or its limit ended (`late`) is waited for no
+--- longer than [`STALLED_MS`] at a time, where nothing more comes or goes.
+local function unplumb(plumbing: Plumbing, late: boolean): Failure?
   release(plumbing)
   for _, copy in ipairs(plumbing.copies) do
     if copy.inward then close_copy(copy) end
@@ -219,7 +224,7 @@ local function unplumb(plumbing: Plumbing): Failure?
       end
     end
     if #open == 0 then return nil end
-    local ready, why = Turn.wait(fds, events)
+    local ready, why = Turn.wait(fds, events, if late then STALLED_MS else nil end)
     if ready == nil then
       for _, copy in ipairs(open) do
         step(copy)
@@ -227,8 +232,18 @@ local function unplumb(plumbing: Plumbing): Failure?
       end
       return if why.kind == "cancelled" then why else nil end
     end
+    local moved = false
     for number, copy in ipairs(open) do
-      if (ready[number] or 0) ~= 0 then step(copy) end
+      if (ready[number] or 0) ~= 0 then
+        moved = true
+        step(copy)
+      end
+    end
+    if late and not moved then
+      for _, copy in ipairs(open) do
+        close_copy(copy)
+      end
+      return nil
     end
   end
 end
@@ -322,7 +337,11 @@ end
 --- Where a stream is a terminal and the network relay's decision lines go to this process's standard error
 --- (`relay_log = "inherit"`), which then is one too, they go through a pipe that [`TermRelay.run`] shows beside the
 --- pty's output, not through the pty.
-function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (nil, Failure)
+---
+--- With `caller`, a guard of the caller's, a signal it has caught, before the start included, ends the child, gives a
+--- Failure of kind "cancelled", and stays the guard's to tell. It is for a run with no terminal, whose relay passes
+--- each signal on.
+function HeldRun.run(argv: {string}, start: Child.Options, caller?: Signal.Guard): (Child.Result) | (nil, Failure)
   if start.stdin ~= nil or start.stdout ~= nil or start.stderr ~= nil or start.input ~= nil then
     return nil, Failure.new("held run: start: the program's standard streams are this process's, so its options name none")
   end
@@ -364,7 +383,7 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
     end
     local result, trouble = TermRelay.run(argv, options, { input = 0, output = 1, error = 2, watches = watches,
       notes = if notes ~= nil then notes[1] else nil end })
-    local cut = unplumb(plumbing)
+    local cut = unplumb(plumbing, result ~= nil and result.timed_out == true)
     if result == nil then
       if trouble.kind == "cancelled" then return nil, trouble end
       return nil, Failure.new("held run: start: " .. tostring(trouble))
@@ -373,7 +392,11 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
     return with_loss(plumbing, result)
   end
   -- A process with no descriptor left for a guard runs without one.
-  local guard, _ = Signal.guard()
+  local guard: Signal.Guard? = nil
+  if caller == nil then
+    local opened, _ = Signal.guard()
+    guard = opened
+  end
   local _guard_held <close> = Defer.new(function()
     if guard ~= nil then local _, _ = guard:close() end
   end)
@@ -392,6 +415,11 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
     end
     if state.finished and state.result ~= nil then
       result = state.result
+      break
+    end
+    if caller ~= nil and caller:cancelled() ~= 0 then
+      why = Failure.cancelled("held run: cancelled by a signal")
+      local _, _ = handle:close()
       break
     end
     local taken = if guard ~= nil then guard:take() else 0 end
@@ -422,7 +450,7 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
     end
   end
   if guard ~= nil then local _, _ = guard:release() end
-  local cut = unplumb(plumbing)
+  local cut = unplumb(plumbing, result == nil or result.timed_out == true)
   if why ~= nil and why.kind == "cancelled" then return nil, why end
   if cut ~= nil then return nil, cut end
   if result == nil then
