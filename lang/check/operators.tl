@@ -580,10 +580,10 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
       if other.tag == "named" and other.decl.kind == "class" and not other.value and #other.args == 0 and
           TableLiterals.out_of_reach(ctx, other.decl) == "" then
         -- A test narrows a place, so a value that is none is named first.
-        local at = peel(value_node)
-        local place = if at.kind == "Name" or at.kind == "Field" then text_of(ctx, at) else "v" end
+        local narrows = Places.place_of(ctx, ctx.flow, value_node) ~= nil
+        local place = if narrows then text_of(ctx, value_node) else "v" end
         fix = if arm then "write an arm for " .. tq(ctx, other) .. " before this one" else
-          (if place == "v" and at.kind ~= "Name" then "hold the value in a local `v`, and " else "" end) .. "test " .. tq(ctx, other) ..
+          (if not narrows then "hold the value in a local `v`, and " else "" end) .. "test " .. tq(ctx, other) ..
             " first (`if " .. place .. " is " .. show(ctx, other) .. " then ... elseif " .. place .. " is " .. show(ctx, tested) ..
             " then ...`)" end
       end

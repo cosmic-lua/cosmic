@@ -114,6 +114,8 @@ local function test_is_of_a_union_that_takes_another_value_for_a_member_is_refus
     "is told as any `function`")
   refused(head .. "local function g(): {integer} | K | string\n  return \"a\"\nend\nprint(g() is A)\n", "is_on_record", "may be a `K`",
     "hold the value in a local `v`, and test `K` first (`if v is K then")
+  refused(head .. "local record R\n  mut x: {integer} | K | string\nend\nlocal function g(r: R): boolean\n  return r.x is A\nend\n",
+    "is_on_record", "may be a `K`", "hold the value in a local `v`, and test `K` first")
   refused("local type U<T> = T | string\nlocal function g<T>(v: any, d: T): T | string\n  if v is U<T> then\n    return v\n" ..
       "  end\n  return d\nend\nprint(g({ 1 }, 2))\n", "is_on_record", "the type parameter `T` among its members")
   refused(test("J", "I | {integer} | string", "local type J = I | string\n"), "is_on_record", "`v` may be a `{integer}`")
