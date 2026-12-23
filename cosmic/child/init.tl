@@ -437,6 +437,9 @@ local record Options
   ---   process's own hard RLIMIT_NPROC fails too. Under `isolate`, with
   ---   none given, it is 4096, where the kernel counts so and this
   ---   process's hard limit allows.
+  --- - On Linux the child's OOM score is raised above this process's where
+  ---   its /proc lets it be, so where memory runs out the kernel prefers to end
+  ---   a process of the sandbox, unless this one holds far more memory.
   --- - `fds` names the only descriptors above 2 the child gets, as it
   ---   always has.
   --- - `connect` may name nodes of the machine's tailnet: `tag:db:5432`

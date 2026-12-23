@@ -609,3 +609,20 @@ local function test_a_refused_namespace_fails_naming_the_remedy(tmp: string)
       ran.said:find("kernel.apparmor_restrict_unprivileged_userns", 1, true), ran.said)
   assert(String.starts_with(ran.said, "child: start: ") or ran.said:find("start: ", 1, true) ~= nil, ran.said)
 end
+
+--- This process's OOM score, or a sandbox's as its `cat` said it.
+local function oom_score(text: string): integer
+  return (assert(math.tointeger(tonumber((text:gsub("%s", "")))), text))
+end
+
+--- Where memory runs out the kernel prefers the sandbox to the process
+--- that started it, whose own score a child started on its memory leaves.
+local function test_a_sandbox_has_a_higher_oom_score_than_its_starter(tmp: string)
+  local at = placed(tmp)
+  local path = "/proc/self/oom_score_adj"
+  local before = oom_score(assert(Fs.read(path)))
+  if before >= 1000 then Test.skip("this process has the highest OOM score there is") end
+  local ran = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = at.grants }, at.work, { "cat", path })
+  assert(oom_score(ran.said) == math.min(before + 200, 1000), tostring(before) .. ": " .. ran.said)
+  assert(oom_score(assert(Fs.read(path))) == before, "this process's own score moved")
+end
