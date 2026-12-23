@@ -260,11 +260,6 @@
         # proves it can be the next pin: the daily run and a manual run, not
         # a pull request or a train (some 2 min of the job).
         COSMIC_CI_SELF_BOOT: "${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main') && 'skip' || 'run' }}",
-        # The small fixtures run beside the self-driven one, within one
-        # worker budget of the leg's processors (phase_fixtures,
-        # `fixture_lanes`): the two Linux legs whose fixture step the
-        # one-test self-driven case idles.
-        COSMIC_CI_FIXTURE_BUDGET: "${{ (matrix.leg == 'linux-aarch64' || matrix.leg == 'alpine-x86_64') && 'run' || 'skip' }}",
         # A Linux leg runs its suites sandboxed, and fails where no worker can
         # be (orchestration.tl's `environment`); macOS cannot.
         COSMIC_CI_REQUIRE_SANDBOX: "${{ matrix.image && '1' || '0' }}",
