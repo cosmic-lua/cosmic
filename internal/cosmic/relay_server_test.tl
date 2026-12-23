@@ -1092,7 +1092,7 @@ local function test_a_tunnel_nothing_moves_in_ends_at_the_idle_timeout(tmp: stri
     -- Then none do.
     local data, _ = conn:read()
     assert(data == nil or data == false, "the relay ended the idle tunnel")
-    assert(Clock.monotonic_ns() - started == Clock.ms(400 + 250), "the tunnel ended at its idle timeout")
+    assert(Clock.monotonic_ns() - started == Clock.ms(400 + 250), "the tunnel did not end at its idle timeout: " .. tostring(Clock.monotonic_ns() - started))
     -- The relay closes the tunnel first and writes its line once both
     -- directions have stopped.
     await("the idle tunnel to be closed", function(): boolean
@@ -2041,7 +2041,7 @@ local function test_authenticating_has_its_own_short_wait_and_the_request_its_ow
     assert(socks_greet(stalled, "\2") == "\5\2")
     local started = Clock.monotonic_ns()
     assert(read_all(stalled) == "", "closed without a reply")
-    assert(Clock.monotonic_ns() - started == Clock.ms(200), "at the auth wait's end")
+    assert(Clock.monotonic_ns() - started == Clock.ms(200), "it was not closed at the auth wait's end: " .. tostring(Clock.monotonic_ns() - started))
     assert(#lines_with(rig, "greeting and credential not received within 200 milliseconds") == 1,
       table.concat(rig.log, "\n"))
     local _, _ = stalled:close()

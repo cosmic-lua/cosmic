@@ -206,7 +206,7 @@ local function test_connect_ns_bounds_the_race()
   local began = Clock.monotonic_ns()
   local conn, why = Net.dial("127.0.0.1", port, { timeout_ns = Clock.seconds(30), connect_ns = Clock.ms(100) })
   assert(conn == nil and why.kind == "timeout", tostring(why))
-  assert(Clock.monotonic_ns() - began == Clock.ms(100), "connect_ns did not bound the race")
+  assert(Clock.monotonic_ns() - began == Clock.ms(100), "connect_ns did not end the race at its time")
   close_all(held)
 end
 
