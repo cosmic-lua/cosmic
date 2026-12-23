@@ -251,7 +251,7 @@ local function test_what_is_granted_is_not_removed_moved_or_replaced(tmp: string
       assert(Fs.mkdirs(secret))
       if kind == "file" then assert(Fs.write(work, "kept\n")) else assert(Fs.mkdirs(work)) end
       local result = run({ SH, "-c", (if what == "tmp" then 'set -- "$TMPDIR" "$2" "$3"; ' else "" end) ..
-        "cd /; " .. uses[kind]! .. " || exit 9; echo ready; " .. script, "sh", work, second, secret },
+          "cd /; " .. uses[kind]! .. " || exit 9; echo ready; " .. script, "sh", work, second, secret },
         { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
           { path = work, letters = "rwc" }, { path = second, letters = "rwc" } }, setup = { tmp = what == "tmp" } })
       expect(result.stdout == "ready\n" and result.signal == nil, result)
