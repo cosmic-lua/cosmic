@@ -3477,7 +3477,7 @@ local function report(ctx: Run): integer
     end
     log:say("test: " .. test_report.time(ctx.spent))
     local counts: test_report.Passed = { total = total, modules = #assert(ctx.selected_modules),
-      ran = tally.ran, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
+      ran = tally.ran - tally.skipped, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
       every = tally.every, shared = tally.shared }
     log:say("test: " .. test_report.passed(counts,
       clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) .. floor_clause(ctx)))
