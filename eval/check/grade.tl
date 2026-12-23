@@ -1159,7 +1159,7 @@ local function kv_put_then_delete(g: Grade, port: integer)
     conns[#conns + 1] = conn
     return conn
   end
-  local missed: mut {string} = {}
+  local missed: string? = nil
   local keys = 20
   local function pass(): boolean
     local waiting: mut {Net.Conn} = {}
@@ -1179,12 +1179,12 @@ local function kv_put_then_delete(g: Grade, port: integer)
       local _, _ = remover:write("DELETE " .. target .. "\r\n")
       local answer, why = receive(conn, false, false)
       if answer == nil then
-        missed[#missed + 1] = why
+        missed = why
       elseif answer.status ~= 200 or answer.body ~= "brief" then
-        missed[#missed + 1] = "status " .. tostring(answer.status) .. ", body '" .. answer.body .. "'"
+        missed = "status " .. tostring(answer.status) .. ", body '" .. answer.body .. "'"
       end
       -- One GET without its answer is enough: each more would be waited for.
-      if #missed > 0 then break end
+      if missed ~= nil then break end
     end
     return true
   end
@@ -1193,8 +1193,8 @@ local function kv_put_then_delete(g: Grade, port: integer)
     local _, _ = conn:close()
   end
   if not asked then return end
-  check(g, #missed == 0, "a GET that waits answers the value of a PUT, though a DELETE follows it at once",
-    shown(missed[1]))
+  check(g, missed == nil, "a GET that waits answers the value of a PUT, though a DELETE follows it at once",
+    missed)
 end
 
 --- The keys `GET /` lists, one line.
