@@ -524,8 +524,9 @@ static int verified (int ok, X509_STORE_CTX *store) {
  * refused, whose error stays in `store` and reports the peer unverified.
  * It takes it here, not there, because the library goes on from an error
  * that [`verified`] takes, and what is left to check of a chain no root
- * signed costs what its sender chose. A failure that is no refusal (no
- * memory, an extension that does not parse) ends the handshake. */
+ * signed costs what its sender chose. A failure the library does not
+ * put to [`verified`] (no memory, a key that spells out its curve) ends
+ * the handshake. */
 static int chain_checked (X509_STORE_CTX *store, void *context) {
   (void)context;
   int ret = X509_verify_cert(store);
