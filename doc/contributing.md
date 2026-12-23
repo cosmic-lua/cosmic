@@ -292,9 +292,11 @@ its name. the second, once they passed, moves main to it: only where `ci`
 passed on that very commit, main did not move to anything else, and each pull request in it
 is open, no draft and still holds the commit that was tested, and never by force. where it refuses, it says why; build the train
 again. never push to main in any other way: GitHub does not stop an
-admin's push of an untested commit. land it within five minutes of its pass. until
-then no new train starts, but one that already runs beside it lands if it passes
-first, and yours is then to be built again. the next train closes its pull requests.
+admin's push of an untested commit. land it as soon as it passed and the train it
+stands on, if any, landed: the others wait for it five minutes more, and one that
+lands first means that yours is to be built again. while its tests run no new train
+starts, but one that already runs beside it lands if it passes. the next train
+closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.

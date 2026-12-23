@@ -1606,6 +1606,19 @@ local function by_hand(w: World, name: string, numbers: {integer}, status: strin
   w.get["git/matching-refs/heads/train/run-"] = "[]"
 end
 
+--- Makes the run of the train by hand `name` at `sha` one that passed at second `ended`,
+--- where main's own run began at second `main`, or is not there yet for -1.
+local function hand_passed(w: World, name: string, sha: string, ended: integer, main: integer)
+  local function time(seconds: integer): string
+    return ("1970-01-01T00:%02d:%02dZ"):format(seconds // 60, seconds % 60)
+  end
+  w.get["actions/workflows/ci.yml/runs?event=push&branch=" .. name .. "&head_sha=" .. sha .. "&per_page=1"] =
+    '{"workflow_runs":[{"id":4,"status":"completed","conclusion":"success","updated_at":"' .. time(ended) .. '","run_attempt":1}]}'
+  w.git["rev-parse " .. MAIN] = "ma1n\n"
+  w.get["actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=ma1n&per_page=1"] = if main < 0 then '{"workflow_runs":[]}'
+    else '{"workflow_runs":[{"id":5,"status":"in_progress","conclusion":null,"created_at":"' .. time(main) .. '","run_attempt":1}]}' end
+end
+
 --- [`Train.by_hand`] of `words`, with git's own credentials. A push of main
 --- moves it, as git then sees it.
 local function hand(w: World, ...: string): string
@@ -1772,13 +1785,14 @@ local function test_a_train_made_by_hand_goes_first()
   assert(first("train/hand-1-900", { 1 }, "in_progress", ""))
   assert(first("train/hand-1-900", { 1 }, "completed", "success"))
   assert(not first("train/hand-1-900", { 1 }, "completed", "failure"))
-  -- One that passed and that nobody lands holds the others for some minutes alone.
-  for _, late in ipairs({ false, true }) do
-    assert(first("train/hand-1-900", { 1 }, "completed", "success", function(w: World)
-      w.get["actions/workflows/ci.yml/runs?event=push&branch=train/hand-1-900&head_sha=" .. TRAIN_SHA .. "&per_page=1"] =
-        '{"workflow_runs":[{"id":3,"status":"completed","conclusion":"success","updated_at":"1970-01-01T00:16:00Z","run_attempt":1}]}'
-      w.now = 960 + (if late then 300 else 299 end)
-    end) ~= late)
+  -- One that passed and that nobody lands holds the others for some minutes alone, from when main came to what it stands on.
+  for _, case in ipairs({ { passed = 960, main = 0, sits = false }, { passed = 959, main = 0, sits = true },
+      { passed = 0, main = 960, sits = false }, { passed = 0, main = 959, sits = true }, { passed = 0, main = -1, sits = false } }) do
+    local held = first("train/hand-1-900", { 1 }, "completed", "success", function(w: World)
+      hand_passed(w, "train/hand-1-900", TRAIN_SHA, case.passed, case.main)
+      w.now = 960 + 299
+    end)
+    assert(held ~= case.sits, tostring(case.passed) .. " " .. tostring(case.main))
   end
   assert(not first("train/hand-1-900", { 4, 1 }, "completed", "success"))
   -- One too old, or from a clock that is wrong, holds nothing up.
@@ -1866,9 +1880,11 @@ local function test_a_train_that_passed_waits_only_for_one_made_by_hand_that_pas
     w.git["merge-base --is-ancestor f00d " .. MAIN] = "!"
     w.git["merge-base --is-ancestor " .. MAIN .. " f00d"] = ""
     w.get["git/matching-refs/heads/train/hand-"] = '[{"ref":"refs/heads/train/hand-2-900","object":{"sha":"f00d"}}]'
-    w.get["actions/workflows/ci.yml/runs?event=push&branch=train/hand-2-900&head_sha=f00d&per_page=1"] =
-      if case == "runs" then '{"workflow_runs":[{"id":4,"status":"in_progress","conclusion":null,"run_attempt":1}]}'
-        else '{"workflow_runs":[{"id":4,"status":"completed","conclusion":"success","updated_at":"1970-01-01T00:16:00Z","run_attempt":1}]}' end
+    hand_passed(w, "train/hand-2-900", "f00d", 960, 0)
+    if case == "runs" then
+      w.get["actions/workflows/ci.yml/runs?event=push&branch=train/hand-2-900&head_sha=f00d&per_page=1"] =
+        '{"workflow_runs":[{"id":4,"status":"in_progress","conclusion":null,"run_attempt":1}]}'
+    end
     w.now = if case == "sits" then 1300 else 1000 end
     local said = Train.step(moving(w))
     assert((said:find("train/run-5-1 passed, and train/hand-2-900 goes first", 1, true) == 1) == waits, case .. ": " .. said)
@@ -1879,8 +1895,8 @@ end
 --- One made by hand on a train that then failed is not overtaken while that may still pass: no other train begins,
 --- until its own run failed too. One made by hand on another holds nothing here.
 local function test_one_made_by_hand_on_a_failed_train_holds_the_others()
-  for _, case in ipairs({ "runs again", "first failure", "hand failed", "failed for good", "beside" }) do
-    local waits = case == "runs again" or case == "first failure"
+  for _, case in ipairs({ "runs again", "first failure", "hand passed", "hand failed", "failed for good", "beside" }) do
+    local waits = case == "runs again" or case == "first failure" or case == "hand passed"
     local w = world()
     open(w, { 1, 2, 3 })
     by_hand(w, "train/hand-2-900", { 1 }, "in_progress", "")
@@ -1899,6 +1915,7 @@ local function test_one_made_by_hand_on_a_failed_train_holds_the_others()
     w.get["actions/workflows/ci.yml/runs?event=push&branch=train/hand-2-900&head_sha=f00d&per_page=1"] =
       if case ~= "hand failed" then '{"workflow_runs":[{"id":4,"status":"in_progress","conclusion":null,"run_attempt":1}]}'
         else '{"workflow_runs":[{"id":4,"status":"completed","conclusion":"failure","run_attempt":1}]}' end
+    if case == "hand passed" then hand_passed(w, "train/hand-2-900", "f00d", 0, 0) end
     local said = step(w)
     assert((said:find("train/run-77-1 holds 2: #2, #3", 1, true) == nil) == waits and #w.pushes == (if waits then 0 else 1 end), case .. ": " .. said)
   end
