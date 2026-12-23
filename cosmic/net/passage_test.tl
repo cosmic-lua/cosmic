@@ -97,6 +97,60 @@ local function test_a_busy_accept_loop_can_be_cancelled()
   end)
 end
 
+--- One whose wait has ended, but that is cancelled before it goes on, leaves it too.
+local function test_an_accept_cancelled_as_one_comes_leaves_it()
+  Poll.run(function()
+    local gate <close> = assert(Passage.open())
+    local listener <close> = child_side(gate)
+    gate:started()
+    local tasks: mut {Poll.Task} = {}
+    -- Waits first on what accept waits on, so it goes on first.
+    local canceller = Poll.spawn(function()
+      assert(Poll.readable(listener.socket:fd()))
+      tasks[1]!:cancel()
+    end)
+    local kind = "took one"
+    local task = Poll.spawn(function()
+      local conn, why = listener:accept()
+      if conn == nil then kind = why.kind end
+    end)
+    tasks[#tasks + 1] = task
+    assert(Clock.sleep(Clock.ms(1)))
+    local near = assert(gate:dial())
+    assert(canceller:join() and task:join())
+    assert(kind == "cancelled", kind)
+    assert(assert(listener:accept(0)):close() and near:close())
+  end)
+end
+
+--- A cancel that comes while a connection taken waits for its opening
+--- line does not lose it.
+local function test_a_cancel_during_the_opening_line_keeps_the_connection()
+  Poll.run(function()
+    local gate <close> = assert(Passage.open())
+    local listener <close> = child_side(gate)
+    gate:started()
+    local pair = assert(raw.pair())
+    local near, far = pair[1]!, pair[2]!
+    assert(raw.sendfds(gate.mine:fd(), { far:fd() }))
+    local task = Poll.spawn(function()
+      local conn = assert(listener:accept())
+      assert(conn:close())
+      local none, why = listener:accept()
+      assert(none == nil and why.kind == "cancelled", "the next accept is cancelled")
+    end)
+    -- The listener's word that it took the end: it waits for the line now.
+    assert(Poll.readable(gate.mine:fd()))
+    assert(Clock.sleep(0))
+    task:cancel()
+    assert(Clock.sleep(Clock.ms(1)))
+    assert(raw.send(near:fd(), "00007- 0 - 0") == 12)
+    assert(task:join())
+    assert(near:close())
+    assert(far:close())
+  end)
+end
+
 --- The starter holds each end it sent until the child says it took it
 --- (macOS shuts a socket in flight that no process holds), and lets go
 --- then; a child that writes anything but that word is gone.

@@ -104,6 +104,26 @@ local function test_a_peer_with_no_grant_is_refused_unread()
   end)
 end
 
+--- An accept whose wait has ended, but that is cancelled before it goes on, leaves what came.
+local function test_an_accept_cancelled_as_one_comes_leaves_it()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local listener <close> = Ingress.listener(443, Clock.seconds(5), 10, function() end)
+  local coming = assert(Net.connect(server.address))
+  Poll.run(function()
+    local kind = "took one"
+    local task = Poll.spawn(function()
+      local conn, why = listener:accept()
+      if conn == nil then kind = why.kind end
+    end)
+    assert(Clock.sleep(0))
+    listener:offer(coming, Net.tcp("203.0.113.7", 4242))
+    task:cancel()
+    assert(task:join())
+    assert(kind == "cancelled", kind)
+  end)
+  assert(assert(listener:accept(0)):close())
+end
+
 --- A cancelled task's accept leaves what is queued to the next call, and a
 --- loop that always has a connection to take can be cancelled.
 local function test_a_busy_accept_loop_can_be_cancelled()

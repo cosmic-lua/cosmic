@@ -211,7 +211,8 @@ local class Listener is Net.Acceptor
   --- closed its end, or what came is no connection of this protocol,
   --- whose end is closed, as one there was no descriptor free for is.
   --- A cancelled task's call fails "cancelled" even where a connection
-  --- is there to take, and leaves it to the next call.
+  --- is there to take, and leaves it to the next call; a cancel that
+  --- comes once one is taken waits for its line, and the call returns it.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "wait_ns", 2)
     local wait = wait_ns or self.limit
@@ -283,10 +284,22 @@ local class Listener is Net.Acceptor
   --- Internal: the connection over `socket`, once its opening line is read.
   function opened(self, socket: raw.Socket): (Net.Conn) | (nil, Failure)
     local reading = Connection.new(socket, LINE_NS)
-    local line, why = opening(reading)
+    local said: string? = nil
+    local failure = Failure.new("passage: the opening line was not read")
+    local function read_line()
+      local got, why = opening(reading)
+      if got == nil then
+        failure = why
+      else
+        said = got
+      end
+    end
+    -- Taken, the connection is no other call's to have: a cancel here would lose it.
+    if Poll.in_task() then Poll.shielded(read_line) else read_line() end
+    local line = said
     if line == nil then
       local _, _ = reading:close()
-      return nil, why
+      return nil, failure
     end
     local peer_host, peer_port, at_host, at_port, whois = line:match("^(%S+) (%d+) (%S+) (%d+) (.+)$")
     if peer_host == nil then
