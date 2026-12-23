@@ -3,7 +3,7 @@
 --- would unpack a core into a cache the profile does not grant. A program
 --- that is a sealed database is in cosmic/child_seatbelt_database_test.tl.
 --- macOS alone has Seatbelt, and no `requires` name stands for it, so every
---- test calls [`Test.skip`] on any other host
+--- test calls [`Test.skip`] on any other host, once its chunk is checked there
 --- (cosmic/child_policy_cosmic_test.tl is Linux's).
 
 local Child = require("cosmic.child")
@@ -24,8 +24,9 @@ Test.policy{
 }
 
 --- This program run to its end under `policy` on `-e chunk` and `args`,
---- its output captured.
+--- its output captured. Off macOS the chunk is checked and the test ends.
 local function ran(chunk: string, policy: Sandbox.Policy, args?: {string}): Child.Result
+  SeatbeltFixture.macos_only_chunk(chunk)
   local argv: mut {string} = { (assert(Proc.executable())), "-e", chunk }
   for _, word in ipairs(args or {}) do
     argv[#argv + 1] = word
@@ -50,13 +51,11 @@ end
 local FS <const> = 'local Fs = require("cosmic.fs") '
 
 local function test_this_program_runs_a_chunk_under_a_policy()
-  SeatbeltFixture.macos_only()
   local result = ran('print(6 * 7)', { grants = { { profile = "system" } } })
   expect(result.ok and result.stdout == "42\n", result)
 end
 
 local function test_it_reads_a_granted_file_and_no_other(tmp: string)
-  SeatbeltFixture.macos_only()
   local granted, other = tmp .. "/granted", tmp .. "/other"
   assert(Fs.write(granted, "granted-bytes"))
   assert(Fs.write(other, "other-bytes"))
@@ -68,7 +67,6 @@ local function test_it_reads_a_granted_file_and_no_other(tmp: string)
 end
 
 local function test_nothing_outside_its_grants_is_readable()
-  SeatbeltFixture.macos_only()
   local home = assert(sys.getenv("HOME"), "HOME is not set")
   local result = ran(FS .. 'local home, hosts = ... ' ..
       'local listed, _ = Fs.list(assert(home)) local read, _ = Fs.read(assert(hosts)) ' ..
@@ -78,7 +76,6 @@ local function test_nothing_outside_its_grants_is_readable()
 end
 
 local function test_tmp_is_a_directory_it_may_write()
-  SeatbeltFixture.macos_only()
   local result = ran(FS .. 'local dir = assert(require("cosmic.sys").getenv("TMPDIR")) local path = dir .. "/made" ' ..
       'local wrote, _ = Fs.write(path, "x") local read, _ = Fs.read(path) print(dir, wrote, read)', { grants = { { profile = "system" } }, setup = { tmp = true } })
   expect(result.ok, result)
@@ -91,7 +88,6 @@ end
 --- `tmp` is the one directory the child may write: not the one it is made in,
 --- and not a file the policy grants to read.
 local function test_tmp_leaves_its_parent_and_a_read_granted_file_unwritable(tmp: string)
-  SeatbeltFixture.macos_only()
   local granted = tmp .. "/granted"
   assert(Fs.write(granted, "granted-bytes"))
   local result = ran(FS .. 'local sys = require("cosmic.sys") local granted = assert((...)) ' ..
@@ -109,7 +105,6 @@ end
 --- (the one FIFO a relaunch's core holds past its stdio), are gone before
 --- any module loads.
 local function test_it_applies_a_profile_of_a_thousand_grants_at_boot(tmp: string)
-  SeatbeltFixture.macos_only()
   local grants: mut {Sandbox.Grant} = { { profile = "system" } }
   local last = ""
   for i = 1, 1000 do
@@ -134,13 +129,14 @@ end
 --- relaunch. A worker that runs on a sealed database has no artifact to
 --- hand on, which its relaunch says, so the test skips there.
 local function test_a_portable_artifacts_relaunch_runs_under_a_policy()
-  SeatbeltFixture.macos_only()
+  local chunk = 'print(assert(require("cosmic.proc").relaunch()).argv[2])'
+  SeatbeltFixture.macos_only_chunk(chunk)
   local launched = Test.relaunch()
   if launched.artifact == nil then
     Test.skip("this worker's program is not a portable artifact (it relaunches as " ..
         tostring(launched.argv[2]) .. "): no descriptors to hand on")
   end
   assert(next(launched.fds) ~= nil, "a portable artifact's relaunch hands on no descriptor")
-  local result = ran('print(assert(require("cosmic.proc").relaunch()).argv[2])', { grants = { { profile = "system" } } })
+  local result = ran(chunk, { grants = { { profile = "system" } } })
   expect(result.ok and result.stdout == "--artifact\n", result)
 end

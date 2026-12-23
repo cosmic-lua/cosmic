@@ -67,6 +67,8 @@
 --- done: its grace ([`Options.grace_ns`], 250 ms by default) and a second or
 --- so for each child that ignores SIGTERM, most of it waiting for its group
 --- to empty; a close in a finalizer holds the thread as long.
+--- [`Child.end_strays`] does not fail in a cancelled task: it goes on, and
+--- returns its count.
 ---
 --- A stream redirected to "stream" is the caller's to read or write
 --- while the child runs, through the handle's `stdout_stream`,
@@ -643,7 +645,8 @@ local record Options
   --- read the file too. A policy that grants the program to write a
   --- directory above, one its user reaches only as this process's user
   --- does, lets it move or open the file's directory, though never write
-  --- the file. No effect where the program runs as this process's
+  --- the file: a caller that removes the directory after the run does so by
+  --- a descriptor of it, as its path may name another by then. No effect where the program runs as this process's
   --- user.
   own_database?: boolean
   --- The IDs and privilege limits for this launch. Excludes `policy`. Child setup errors precede exec;
@@ -680,9 +683,9 @@ local record Options
   --- so does a node that is not running. A `*` is the host's network
   --- alone: it never goes through the node. The node's keys stay in this process. A start that routes a target runs in a
   --- task of [`Poll.run`], whose task serves the relay until the relay
-  --- ends. Why the node made no connection stays in this process, and
-  --- neither the program nor `relay_log` is told more than that it timed
-  --- out, was refused or was unreachable. Giving both `tailscale` and
+  --- ends. Why the node made no connection stays in this process, for
+  --- `route_failed`: neither the program nor `relay_log` is told more than
+  --- that it timed out, was refused or was unreachable. Giving both `tailscale` and
   --- `tailnet` fails the start.
   tailnet?: TsStatus.Dialer
   --- The MagicDNS suffix the node of `tailnet` must have, such as
@@ -710,6 +713,15 @@ local record Options
   --- that routes a target runs in a task of [`Poll.run`], whose task
   --- serves the relay until the relay ends.
   routes?: {string: Dial}
+  --- Told why a connection this process was asked for, by `tailnet` or
+  --- `routes`, was not made: the target's host and port and the dial's own
+  --- failure, or what it raised. It runs in a task of the run once the
+  --- program is answered, what it raises is dropped, and while 64 calls of
+  --- it wait a further failure is not told, nor is one of a dial still
+  --- under way when the program ends. The program chooses when to ask, so
+  --- what is kept of these is for the caller to bound. One with neither
+  --- `tailnet` nor `routes` raises.
+  route_failed?: function(host: string, port: integer, failure: Failure)
 end
 
 --- What [`Handle.try_wait`] returns.
@@ -2190,6 +2202,9 @@ local function validate(argv: {string}, opts: Options)
     if next(routes) ~= nil and opts.policy == nil and opts.layers == nil then
       error("child: routes need a policy whose connect grants each routed target", 3)
     end
+  end
+  if opts.route_failed ~= nil and opts.tailnet == nil and routes == nil then
+    error("child: route_failed is told of the connections of tailnet and routes: give one of them", 3)
   end
   local suffix = opts.tailnet_suffix
   if suffix ~= nil then
@@ -3724,6 +3739,8 @@ local record RelayRoute
   --- The relay's end, handed at [`ROUTE_FD`] and closed here once the
   --- relay holds it.
   theirs: RawSocket.Socket
+  --- Told why a connection was not made ([`Options.route_failed`]).
+  failed?: RelayRouteServe.Failed
   --- What makes each connection, refusing a target not routed.
   dial: RelayRouteServe.Dial
   --- Whether `mine` is served, and so closed by the task serving it.
@@ -3805,7 +3822,7 @@ local function relay_route(connect: {string}, opts: Options, status: TsStatus.St
   local pair, pair_trouble = require("internal.cosmic.socket").pair()
   if pair == nil then return nil, "the relay's route: " .. pair_trouble end
   local mine, theirs = assert(pair[1]), assert(pair[2])
-  local route: RelayRoute = { mine = mine, theirs = theirs, serving = false, dial = plan.dial }
+  local route: RelayRoute = { mine = mine, theirs = theirs, serving = false, dial = plan.dial, failed = opts.route_failed }
   handover.fds[ROUTE_FD] = theirs:fd()
   handover.config.routed, handover.config.route_fd = routed, ROUTE_FD
   local closing = handover.close
@@ -3890,9 +3907,9 @@ local function serve_route(prep: RelayPrep)
   if route == nil then return end
   route.serving = true
   local _, _ = route.theirs:close()
-  local mine, dial = route.mine, route.dial
+  local mine, dial, failed = route.mine, route.dial, route.failed
   Poll.spawn(function()
-    require("internal.cosmic.relay_route").serve(mine:fd(), dial)
+    require("internal.cosmic.relay_route").serve(mine:fd(), dial, nil, failed)
     local _, _ = mine:close()
   end)
 end
@@ -4355,7 +4372,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
     -- The errno stays the cause a caller tests; the words say the step
     -- and why it may have come.
-    local reason, code = trouble!, errno or 0
+    local reason, code = trouble, errno
     local said = "child: start: " .. reason .. spawn_hint(reason, code, held, argv, opts, path, slots)
     if code == 0 then return nil, Failure.new(said) end
     return nil, Failure.system(code, nil, said)

@@ -671,6 +671,47 @@ local function test_uses_of_a_typed_values_member_are_that_modules(dir: string)
   assert(db:close())
 end
 
+--- `cosmic uses` lists a use through a typed value, whatever the value is called: a method called on it, and a field
+--- read from it in the module that declares its type and in another.
+local function test_uses_through_a_typed_value_are_listed(dir: string)
+  local db = fixture.compiled(dir, {
+    ["box.tl"] = source(
+      "--- Boxes.",
+      "local record Box",
+      "  --- One box.",
+      "  record Item",
+      "    --- Its width.",
+      "    width: integer",
+      "    --- Widens it.",
+      "    widen: function(self: Item, by: integer): integer",
+      "  end",
+      "  --- Makes one.",
+      "  make: function(): Item",
+      "end",
+      "",
+      "function Box.make(): Box.Item",
+      "  return { width = 1, widen = function(self: Box.Item, by: integer): integer return self.width + by end }",
+      "end",
+      "",
+      "return Box"),
+    ["user.tl"] = source(
+      "local Box = require(\"box\")",
+      "local made = Box.make()",
+      "local user = { total = made:widen(2) + made.width }",
+      "print(user.total)"),
+  })
+  local function used(query: string): string
+    local out: mut {string} = {}
+    for _, use in ipairs((assert(Doc.uses(view({ db }), query)))) do
+      out[#out + 1] = use.from_file .. ":" .. tostring(use.line)
+    end
+    return table.concat(out, " ")
+  end
+  assert(used("box.Item.widen") == "user.tl:3", used("box.Item.widen"))
+  assert(used("box.Item.width") == "box.tl:15 user.tl:3", used("box.Item.width"))
+  assert(db:close())
+end
+
 --- A bare name that is a module and a verb finds the module, and the
 --- verb is a see-also line after it: `docs test` shows [`cosmic.test`], then
 --- points to [`cmd/cosmic/help/test.tl`].
@@ -2045,7 +2086,8 @@ end
 --- it ends in, and of nothing else with the same last name: a use is
 --- recorded without the module's own record (`write`, [`Writer.write`]).
 --- Written by hand: `Writer.add_file` is a use through a typed
---- value, which only a compile finds (see [`internal.build.docs_fixture`]).
+--- value, which only a compile finds, in a `cosmic.*` module, which
+--- [`internal.build.docs_fixture`] compiles none of.
 local function test_a_qualified_name_lists_only_its_own_uses()
   local db = database({}, {
     { "cosmic.fs", "write", "internal.build.boot", "internal/build/boot.tl", "10" },

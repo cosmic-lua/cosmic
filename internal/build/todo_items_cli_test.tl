@@ -48,8 +48,8 @@ local function test_unpick_lets_a_pick_go_and_says_why()
   assert(Items({ "pick", "--overlay", dir, "--by", "another thread", "json-skip-bom" }) == 0)
   -- A done item keeps its pick; so does a missing title.
   assert(Items({ "done", "--overlay", dir, "--ref", "#1", "json-skip-bom" }) == 0)
-  assert(Items({ "unpick", "--overlay", dir, "--why", "the thread ended", "json-skip-bom" }) == Flags.UNDONE)
-  assert(Items({ "unpick", "--overlay", dir, "--why", "the thread ended", "no-such-item" }) == Flags.UNDONE)
+  assert(Items({ "unpick", "--overlay", dir, "--why", "the thread ended", "json-skip-bom" }) == Flags.FAILED)
+  assert(Items({ "unpick", "--overlay", dir, "--why", "the thread ended", "no-such-item" }) == Flags.FAILED)
 end
 
 local function test_items_refuses_a_near_duplicate_and_an_unknown_command()
@@ -115,7 +115,7 @@ local function test_relink_follows_a_changed_todo_and_triage_unblocks()
   assert(Items({ "items", "--overlay", dir, "--blocked" }) == 0)
   assert(Items({ "triage", "--overlay", dir, "--unblock", "--blocked-by", "#9", "build-split-boot" }) ~= 0)
   assert(Items({ "triage", "--overlay", dir, "--unblock", "build-split-boot" }) == 0)
-  assert(Items({ "triage", "--overlay", dir, "--unblock", "build-split-boot" }) == Flags.UNDONE)
+  assert(Items({ "triage", "--overlay", dir, "--unblock", "build-split-boot" }) == Flags.FAILED)
 end
 
 local function test_relink_follows_a_todo_to_another_file()
@@ -247,7 +247,7 @@ local function test_triage_keeps_what_it_is_not_given()
   assert(Items({ "triage", "--overlay", dir, "--note", "", "json-skip-bom" }) == 0)
   assert(body_of(dir, "json-skip-bom"):find("triage_note", 1, true) == nil)
   -- One title that is no item leaves the others alone.
-  assert(Items({ "triage", "--overlay", dir, "--part-of", "g-three", "json-skip-bom", "json-no-such" }) == Flags.UNDONE)
+  assert(Items({ "triage", "--overlay", dir, "--part-of", "g-three", "json-skip-bom", "json-no-such" }) == Flags.FAILED)
   assert(body_of(dir, "json-skip-bom"):find("g-three", 1, true) == nil)
 end
 
@@ -287,9 +287,9 @@ local function test_stale_check_needs_the_items_tree()
   local dir = two_items()
   local root = assert(Fs.mkdtemp("items-tree-"))
   assert(Fs.mkdirs(root .. "/cosmic"))
-  assert(Items({ "items", "--overlay", dir, "--stale-check" }) == Flags.FAILED)
+  assert(Items({ "items", "--overlay", dir, "--stale-check" }) == Flags.UNDONE)
   -- A folder with none of the files the checks name is not the items' tree.
-  assert(Items({ "items", "--overlay", dir, "--stale-check" }, nil, root) == Flags.FAILED)
+  assert(Items({ "items", "--overlay", dir, "--stale-check" }, nil, root) == Flags.UNDONE)
   assert(Fs.write(root .. "/cosmic/json_test.tl", ""))
   -- The one item asked for names a file that is gone; another shows that the tree is theirs.
   assert(Items({ "items", "--overlay", dir, "--stale-check", "--area", "sandbox" }, nil, root) == 0)

@@ -418,10 +418,21 @@ the executable, and whether it has a hidden API test),
 `eval/check/testdata/<task>_api_test.tl` for that test -- under
 `testdata/`, so this tree neither builds nor runs it -- and
 `eval/check/<task>`, a copy of a sibling naming the task. Before running
-a model on it, grade a reference solution and a few broken ones (a
-mutation for each check that matters, the hidden test's included) and
-see each fail where it should. No reference solution is kept here: a
-solver's arena must never be able to reach one.
+a model on it, add a solution that passes, at
+`eval/check/testdata/project/<task>`, and to
+[`eval/check/fixtures_test.tl`] a test that it does, one that it fails
+the right checks with a fault a solver could make, and one for a
+solution where nothing works. Grade a mutation for each other check that
+matters by hand, the hidden test's included, and see it fail where it
+should. `bin/cosmic test eval/check` grades every solution there, so a
+change of the language that a solution or a hidden test does not follow
+fails in this tree and not in a paid round.
+
+A solver cannot reach the solutions: its arena holds the task and the
+tool, [`eval/solve`] confines it to that directory and the system's, and
+the tool carries nothing of `eval/check/testdata`, which the same test
+holds it to. A solver run by hand without that sandbox could read this
+checkout, so run it on a host, or as a user, that has none.
 
 ## reading a journal
 
@@ -446,6 +457,7 @@ ranking. Then:
 [`bin/cosmic`]: https://github.com/cosmic-lua/cosmic/blob/main/bin/cosmic
 [`internal/build/eval_task_links_test.tl`]: https://github.com/cosmic-lua/cosmic/blob/main/internal/build/eval_task_links_test.tl
 [`eval/arena`]: arena
+[`eval/check/fixtures_test.tl`]: check/fixtures_test.tl
 [`eval/check/grade.tl`]: check/grade.tl
 [`eval/check/testdata_test.tl`]: check/testdata_test.tl
 [`eval/journal.md`]: journal.md
@@ -548,7 +560,7 @@ doc/guides/agent.md quotes real `cosmic agent ask --model haiku` runs on
 `tidy`, a folder of five Markdown files kept at eval/guide/testdata/tidy
 (each under `.fixture`, so the tree's link checks pass over the links the
 guide's steps fix). [`eval/guide.tl`] lays `tidy` in a fresh home and runs
-the guide's steps again, about ten Haiku runs; it needs
+the guide's steps again, seven Haiku runs; it needs
 `ANTHROPIC_API_KEY`:
 
 ```sh
@@ -557,9 +569,9 @@ bin/cosmic eval/guide.tl <cosmic-binary> /tmp/guide-run   # a directory that doe
 
 Each step's answer (`rN.out`) and its stderr (`rN.err`, which holds the
 session numbers the guide quotes) go into the guide by hand, as do
-`policy.out` and the no-key `nokey.err`. Its test holds the steps to the
-guide's commands, and the fixture to no `TODO`, which the guide, a public
-doc, may not quote. Record again when the guide's steps change.
+`policy.out`, the no-key `nokey.err` and the session list,
+`sessions.out`. Its test holds the steps to the guide's commands, and the
+fixture to no `TODO`, which the guide, a public doc, may not quote. Record again when the guide's steps change.
 
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`eval/guide.tl`]: guide.tl

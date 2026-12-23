@@ -176,17 +176,11 @@ function draws.statement(r: Recipe, p: Program, depth: integer, loop_end: string
     if r.jumped[continue_label] == true then
       emit(p, "", "::" .. continue_label .. "::")
     end
-    -- The condition of a `repeat` may read the variable the body declared, unless every path of the body ended: the
-    -- checker reads the dead code after the body from the facts at the jumps that left it, so a read there is refused
-    -- (it is no soundness hole to refuse it), and the oracle, which never gets there, would call the program good.
-    --
-    -- TODO: draw `until condx(y)` after a body that always ends again, once the checker no longer reads the dead code
-    -- after it from the facts at the jumps.
-    local dead = body_ended and r.jumped[continue_label] ~= true
+    -- The condition of a `repeat` may read the variable the body declared.
     local closer = "end"
     if kind == "repeat" then
       closer = "until cond()"
-      if draw(r, 2) == 0 and not dead then
+      if draw(r, 2) == 0 then
         closer = "until condx(" .. r.current .. ")"
       end
     end

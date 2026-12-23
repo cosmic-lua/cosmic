@@ -792,11 +792,12 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
       local field = TableLiterals.plain_field(ctx, n, name)
       if field == nil then
         local close = nearest(name, names_of(ctx, n))
-        local advised = Refusals.advice[n.decl.module .. " " .. n.decl.name .. " ." .. name]
+        local advised = Refusals.advised(n.decl, name)
+        local told = if Naming.fixed(ctx, n.decl.module) then Naming.members_told(ctx, n, name, close) else nil end
+        local written = if close ~= "" then "write " .. quoted(close) .. (if told ~= nil then "; " else ", or " end) else "" end
         report(ctx, "literal_unknown", item, owner .. " has no field " .. quoted(name) ..
             (if close ~= "" then ", nearest " .. quoted(close) else "" end),
-          if advised ~= nil then advised else (if close ~= "" then "write " .. quoted(close) .. ", or declare " else
-            "declare " end) .. quoted(name) .. " in " .. owner end)
+          if advised ~= nil then advised else written .. (told or ("declare " .. quoted(name) .. " in " .. owner)) end)
       elseif value ~= nil then
         given[name] = true
         local want = put_in(ctx, n, field.type)
@@ -832,11 +833,13 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     end
   end
   local missing: mut {string} = {}
+  local typed: mut {string} = {}
   local first_missing: Types.Field? = nil
   local optional_field: Types.Field? = nil
   for _, f in ipairs(TableLiterals.fields_of(ctx, n.decl)) do
     if (is_class or f.omittable ~= true) and given[f.name] ~= true and not copied then
       missing[#missing + 1] = quoted(f.name)
+      typed[#typed + 1] = "`" .. f.name .. ": " .. show(ctx, put_in(ctx, n, f.type)) .. "`"
       if first_missing == nil then first_missing = f end
       if optional_field == nil and nilable(f.type) then
         optional_field = f
@@ -847,16 +850,23 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     -- The fix shows the forms on a field the literal leaves out, by its own name and type.
     local example = optional_field or first_missing
     local plain = show(ctx, ctx.store:non_nil(put_in(ctx, n, example.type)))
-    report(ctx, "literal_missing", e, "this literal of " .. owner .. " leaves out " .. listed(missing, "and"),
-      if is_class then "add " .. listed(missing, "and") .. " to the literal: a class literal names every field, a field " ..
-          "not yet known as its empty value (`fd = -1`)" .. (if optional_field ~= nil then " and a `?` field as `" ..
-              optional_field.name .. " = nil`" else "" end) else
-        "add " .. listed(missing, "and") .. " to the literal" .. (if optional_field ~= nil then " (`" .. optional_field.name ..
-            " = nil` for a value that may be nil)" else "" end) .. ", or declare " ..
-          (if #missing == 1 then "the field" else "them" end) .. " `" .. example.name .. "?: " .. plain .. "`" ..
-          (if optional_field ~= nil then ": `" .. optional_field.name .. ": " .. plain .. "?` is a field that must be " ..
-              "written, though it may hold nil; `" .. optional_field.name .. "?: " .. plain .. "` is a field that may be left out"
-            else "" end) end)
+    local add = "add " .. listed(missing, "and") .. " to the literal"
+    local fix: string
+    if is_class then
+      fix = add .. ": a class literal names every field, a field not yet known as its empty value (`fd = -1`)" ..
+        (if optional_field ~= nil then " and a `?` field as `" .. optional_field.name .. " = nil`" else "" end)
+    elseif Naming.fixed(ctx, n.decl.module) then
+      -- The program cannot make the field one that may be left out: it is told what the field takes.
+      fix = add .. " (" .. table.concat(typed, ", ") .. ")" ..
+        (if optional_field ~= nil then ", with `" .. optional_field.name .. " = nil` for no value" else "" end)
+    else
+      fix = add .. (if optional_field ~= nil then " (`" .. optional_field.name .. " = nil` for a value that may be nil)" else
+        "" end) .. ", or declare " .. (if #missing == 1 then "the field" else "them" end) .. " `" .. example.name .. "?: " ..
+        plain .. "`" .. (if optional_field ~= nil then ": `" .. optional_field.name .. ": " .. plain .. "?` is a field that " ..
+            "must be written, though it may hold nil; `" .. optional_field.name .. "?: " .. plain .. "` is a field that may " ..
+            "be left out" else "" end)
+    end
+    report(ctx, "literal_missing", e, "this literal of " .. owner .. " leaves out " .. listed(missing, "and"), fix)
   end
   return n
 end

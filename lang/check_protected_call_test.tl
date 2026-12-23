@@ -179,6 +179,40 @@ local function test_a_protected_call_ties_its_locals()
   assert(type_of(head .. "local good, v = xpcall(f, handler, 1)\nif not good then\n  local seen = v\nend\n", "seen") == "string")
 end
 
+--- Lists may be told apart past their first value, and each value that some of them could not give tells them apart.
+local function test_a_test_of_any_of_the_locals_narrows_the_others()
+  local late = "local function late(n: integer): (string, true, integer) | (string, false)\n  if n > 0 then\n    return \"a\", true, n\n" ..
+    "  end\n  return \"b\", false\nend\nlocal name, good, v = late(2)\n"
+  stands(late .. "if good then\n  print(name, v + 1)\nend\n", "a\t3")
+  assert(type_of(late .. "if not good then\n  local seen = v\nend\n", "seen") == "nil")
+  refused(late .. "if good then\n  print(v .. \"!\")\nend\n", "concat_type")
+  refused(late .. "name = \"c\"\nif good then\n  print(name, v + 1)\nend\n", "nil_not_allowed")
+  refused(late .. "print(name, good, v + 1)\n", "nil_not_allowed")
+  -- The failure may be tested in place of the value.
+  local parse = "local function parse(s: string): (boolean) | (nil, string)\n  if s == \"\" then\n    return nil, \"empty\"\n  end\n" ..
+    "  return s == \"y\"\nend\n"
+  stands(parse .. "local v, why = parse(\"n\")\nif why ~= nil then\n  print(why)\nelse\n  print(not v)\nend\n", "true")
+  assert(type_of(parse .. "local v, why = parse(\"\")\nif why == nil then\n  local seen = v\nend\n", "seen") == "boolean")
+end
+
+--- Each test rules lists out for the tests after it.
+local function test_tests_of_two_locals_together_select_a_list()
+  local three = "local function three(n: integer): (true, integer) | (false, true, string) | (false, false, number)\n  if n > 0 then\n" ..
+    "    return true, n\n  elseif n == 0 then\n    return false, true, \"s\"\n  end\n  return false, false, 1.5\nend\n" ..
+    "local a, b, c = three(0)\n"
+  stands(three .. "if a then\n  print(b + 1)\nelseif b then\n  print(c .. \"!\")\nelse\n  print(c + 1)\nend\n", "s!")
+  refused(three .. "if a then\n  print(b + 1)\nelseif b then\n  print(c + 1)\nend\n", "operand_type")
+  -- The first list has a true value there too, so `b` alone does not say that `c` is a string.
+  refused(three .. "if b then\n  print(c .. \"!\")\nend\n", "condition_type nil_not_allowed")
+  -- What one branch rules out is not known after it.
+  refused(three .. "if a then\n  print(b)\nend\nif b == true then\n  print(c .. \"!\")\nend\n", "nil_not_allowed")
+  -- A protected call of a function that returns a value or a failure.
+  local inner = "local function get(n: integer): (integer) | (nil, string)\n  if n > 0 then\n    return n\n  end\n  return nil, \"low\"\nend\n" ..
+    "local good, v, why = pcall(get, 0)\n"
+  stands(inner .. "if good then\n  if v == nil then\n    print(#why)\n  else\n    print(v + 1)\n  end\nend\n", "3")
+  refused(inner .. "if v == nil then\n  print(#why)\nend\n", "nil_not_allowed")
+end
+
 local function test_an_assignment_to_any_of_the_locals_ends_the_tie()
   refused(TIED .. "local good, v = either(true)\ngood = coin()\nif good then\n  print(v + 1)\nend\n", "operand_type")
   refused(TIED .. "local good, v = either(true)\nv = w\nif good then\n  print(v + 1)\nend\n", "operand_type")

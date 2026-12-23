@@ -2,7 +2,7 @@
 --- tool is held to: the compiler's identity ([`identity.compiler_modules`]), the writer's
 --- ([`identity.writer_modules`]), the code that reads ([`code_identity.coded`], the walk [`CodeWalk.pipeline`]) and
 --- the code that works out the tool's stamps (internal.build.stamps and all it requires). Each case of the fixture says
---- whether its edit settles, from where its module sits, but runs only on the weekly run: a require that moves its
+--- how its rebuilt tool settles, from where its module sits, but runs only on the weekly run: a require that moves its
 --- module into or out of a walk fails here, on every change, instead.
 local CodeWalk = require("internal.build.code_walk")
 local Store = require("cosmic.store")

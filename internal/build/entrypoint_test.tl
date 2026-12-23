@@ -290,7 +290,7 @@ local function test_a_kept_answer_another_user_owns_is_not_taken(tmp: string)
   local record = record_of(tmp, root)
   for _, path in ipairs({ record, base, base .. "/tree", real .. "/xdg", real .. "/xdg/cosmic" }) do
     if not gave(path, sys.geteuid() + 1) then
-      Test.skip("this user cannot give a file to another")
+      Test.skip("this user cannot give a file to another", "root")
     end
     assert(asked(tmp, root, base) == 1, "the kept answer was taken though another user owns " .. path)
     assert(path == record or gave(path, sys.geteuid()))

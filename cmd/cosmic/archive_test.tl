@@ -7,6 +7,7 @@
 --- its own shows, are in cmd/cosmic/archive_tool_test.tl.
 
 local bare_fixture = require("internal.build.bare_fixture")
+local Archive = require("cosmic.archive")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -20,7 +21,11 @@ local archive = require("cmd.cosmic.archive")
 local support = require("internal.build.test_support_fixture")
 local ShapeFixture = require("internal.build.shape_fixture")
 
---- One member of `list --json`'s array. `mtime` is a `number`, which
+--- The fields of [`cosmic.fs`], for a test that stands in for its functions
+--- a while.
+local fs_fields = Fs as {string:any} -- checked: cast_refused
+
+--- One line of `list --json`. `mtime` is a `number`, which
 --- keeps an integer and a float apart where `integer` would read 5.0 as 5.
 local record Row
   path: string
@@ -32,9 +37,9 @@ local record Row
 end
 local ROW <const> = Shape.record_of("Row")
 
---- `list --json`'s array, checked against [`Row`].
+--- `list --json`'s lines, each checked against [`Row`].
 local function rows_of(text: string): {Row}
-  return ShapeFixture.list(text, ROW.spec)
+  return ShapeFixture.lines(text, ROW.spec)
 end
 
 --- One run: `words` after `cosmic archive`, `stdin` standing in for
@@ -152,7 +157,7 @@ local function test_list_prints_path_size_mode_and_type_for_each_format(tmp: str
   end
 end
 
-local function test_list_json_is_an_array_of_objects_for_each_format(tmp: string)
+local function test_list_json_is_an_object_a_line_for_each_format(tmp: string)
   for format, path in pairs(each_format(tmp)) do
     local ran = run({ "list", "--json", path })
     assert(ran.code == 0 and ran.err == "", format .. ": " .. ran.err)
@@ -164,11 +169,11 @@ local function test_list_json_is_an_array_of_objects_for_each_format(tmp: string
   end
 end
 
-local function test_list_json_of_an_empty_archive_is_an_empty_array(tmp: string)
+local function test_list_json_of_an_empty_archive_prints_nothing(tmp: string)
   local path = make_zip(tmp .. "/empty.zip", {})
   local ran = run({ "list", "--json", path })
   assert(ran.code == 0, ran.err)
-  assert(ran.out == "[]\n", ran.out)
+  assert(ran.out == "", ran.out)
   assert(run({ "list", path }).out == "")
 end
 
@@ -216,7 +221,7 @@ end
 local function test_list_spools_no_temporary_file_for_a_tar_stream_but_does_for_a_zip(tmp: string)
   local made = 0
   local real_mkdtemp = Fs.mkdtemp
-  local patched = Fs as {string:any} -- checked: cast_refused
+  local patched = fs_fields
   patched.mkdtemp = function(prefix: string): (string) | (nil, Failure)
     made = made + 1
     return real_mkdtemp(prefix)
@@ -851,6 +856,48 @@ local function test_a_refusal_partway_leaves_the_entries_before_it(tmp: string)
   assert(not assert(Fs.status(tmp .. "/gone.txt")).exists)
 end
 
+--- A file is read once where its directory is new, and is looked over first
+--- where it is not or a member is named.
+local function test_a_new_directory_takes_a_file_in_one_reading(tmp: string)
+  local path = make_tar(tmp .. "/n.tgz", SAMPLE, true)
+  local real_list = Archive.list
+  local looks = 0
+  local patched = Archive as {string:any} -- checked: cast_refused
+  patched.list = function(source: string | Archive.Reader): ({Archive.Entry}) | (nil, Failure)
+    looks = looks + 1
+    return real_list(source)
+  end
+  local ok, why = pcall(function()
+    local ran = run({ "extract", path, "-C", tmp .. "/deep/new" })
+    assert(ran.code == 0 and looks == 0, ran.err .. tostring(looks))
+    assert(assert(Fs.read(tmp .. "/deep/new/proj/sub/b.txt")) == "bravo!")
+    local again = run({ "extract", path, "-C", tmp .. "/deep/new" })
+    assert(again.code == 1 and looks == 1, again.err .. tostring(looks))
+    local member = run({ "extract", path, "-C", tmp .. "/member", "nope" })
+    assert(member.code == 1 and looks == 2, member.err .. tostring(looks))
+    assert(not assert(Fs.status(tmp .. "/member")).exists)
+    -- A name mkdir does not take, and a file in the way, go the other way.
+    local dot = run({ "extract", path, "-C", tmp .. "/dot/." })
+    assert(dot.code == 0 and assert(Fs.read(tmp .. "/dot/top.txt")) == "top" and looks == 3, dot.err)
+    local blocked = run({ "extract", path, "-C", path })
+    assert(blocked.code == 5 and looks == 4, blocked.err)
+    -- A directory that another process made is looked over.
+    assert(Fs.mkdirs(tmp .. "/theirs"))
+    local theirs = run({ "extract", path, "-C", tmp .. "/theirs" })
+    assert(theirs.code == 0 and looks == 5, theirs.err)
+  end)
+  patched.list = real_list
+  assert(ok, tostring(why))
+end
+
+local function test_what_is_no_archive_or_opens_with_a_refusal_leaves_no_directory(tmp: string)
+  assert(Fs.write(tmp .. "/text", "no archive"))
+  local text = run({ "extract", tmp .. "/text", "-C", tmp .. "/a" })
+  assert(text.code == 5 and not assert(Fs.status(tmp .. "/a")).exists, text.err)
+  local escape = run({ "extract", make_tar(tmp .. "/e.tar", { file_member("../x", "1") }), "-C", tmp .. "/b" })
+  assert(escape.code == 5 and not assert(Fs.status(tmp .. "/b")).exists, escape.err)
+end
+
 local function test_a_hard_link_is_refused(tmp: string)
   local path = tmp .. "/h.tar"
   assert(Fs.write(path, raw_entry("hard", "1", "target")))
@@ -920,7 +967,7 @@ end
 local function counting_mkdtemp(body: function()): integer
   local made = 0
   local real = Fs.mkdtemp
-  local patched = Fs as {string:any} -- checked: cast_refused
+  local patched = fs_fields
   patched.mkdtemp = function(prefix: string): (string) | (nil, Failure)
     made = made + 1
     return real(prefix)
@@ -1110,7 +1157,7 @@ local function test_a_move_that_fails_partway_is_undone(tmp: string)
     assert(Fs.write(dest .. "/" .. name .. ".txt", "old " .. name))
   end
   local real = Fs.rename
-  local patched = Fs as {string:any} -- checked: cast_refused
+  local patched = fs_fields
   local into = 0
   patched.rename = function(from: string, to: string): (true) | (nil, Failure)
     if to:find(dest .. "/", 1, true) == 1 and from:find("/tree/", 1, true) ~= nil then
@@ -1192,9 +1239,9 @@ local function test_extract_refuses_an_empty_directory(tmp: string)
 end
 
 --- JSON is UTF-8, so a listing with another name in it cannot be printed as such.
-local function test_a_name_json_cannot_hold_exits_1(tmp: string)
+local function test_a_name_json_cannot_hold_exits_5(tmp: string)
   local ran = run({ "list", "--json", make_tar(tmp .. "/raw.tar", { file_member("\255", "1") }) })
-  assert(ran.code == 1 and ran.out == "" and ran.err:find("UTF-8", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.out == "" and ran.err:find("UTF-8", 1, true) ~= nil, ran.err)
 end
 
 --- A subcommand's own refusals name it, as the refusals of its options do.

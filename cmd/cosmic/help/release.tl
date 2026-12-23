@@ -43,7 +43,7 @@
 ---   `--json`. It downloads no binary.
 --- - `list` prints the matches instead, latest commit first, up to `-n`
 ---   (default 20, one request each): the time each was published and its
----   commit, or an array with `--json`. It verifies none of them.
+---   commit, or with `--json` an object a line. It verifies none of them.
 --- - `get -o <file>` writes the binary to a file. `get --cache` writes it
 ---   where bin/cosmic-bootstrap caches the pin's binary
 ---   (`$XDG_CACHE_HOME/cosmic/bootstrap/cosmic-<sha256>`), and prints that
@@ -71,10 +71,10 @@
 --- release, and GH_TOKEN, rest on it.
 ---
 --- It prints no summary. It exits 0 when it did what was asked. It exits
---- 1 when the releases could not be listed, none matches, or one fails
---- verification. It exits 2 for a command line that it refused, and 5 when
---- a file of the release could not be fetched, or a file or its output
---- could not be written.
+--- 1 when none matches, or one fails verification. It exits 2 for a
+--- command line that it refused, and 5 when the releases could not be
+--- listed, one could not be fetched, or a file or its output could not be
+--- written.
 --- @public
 
 local Flags = require("cosmic.flags")
@@ -128,7 +128,7 @@ local command: Flags.Command = {
       about = "print the matching releases, newest first, verifying none",
       spec = release_spec({
         ["-n"] = { value = "count", integer = { min = 1 }, default = "20", about = "print at most this many" },
-        ["--json"] = { about = "print them as JSON" },
+        ["--json"] = { about = "print a JSON object per release, one a line" },
       }),
     },
     get = {

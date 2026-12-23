@@ -53,7 +53,7 @@ export ANTHROPIC_API_KEY="$(cat ~/.config/anthropic/key)"
 ```
 
 Add the `export` line to `~/.bashrc` or `~/.zshrc` to keep it. With no
-key, the agent stops before it sends anything, and exits 2:
+key, the agent stops before it sends anything, and exits 5:
 
 ```text
 $ cosmic agent ask 'hi'
@@ -595,9 +595,9 @@ cost a quarter more at `medium` on the same evals and passed no more, and
 Each session is kept in `sessions.db`, in `$XDG_DATA_HOME/cosmic/agent`
 (by default `~/.local/share/cosmic/agent`): each message, each tool's
 whole output, and each request with its tokens and cost. It is
-written before it is shown. The list below is from an earlier
-recording than the transcripts above, with one more session, so its
-ids differ:
+written before it is shown. `cosmic agent sessions` lists the 20 newest
+of the working directory. The list below is from an earlier recording
+than the transcripts above, with one more session, so its ids differ:
 
 ```text
   id  started              model              msgs  context     cost  first prompt

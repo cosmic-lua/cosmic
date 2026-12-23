@@ -7,18 +7,11 @@
 ---
 --- A root caller's paths need a root that holds CAP_SETUID, CAP_SETGID,
 --- CAP_SETFCAP and CAP_SYS_ADMIN and a user namespace mapping the ids a
---- sandbox's user is chosen from (`requires` asks for `nest`), and a worker
---- that is root itself, which no sandboxed worker is, and none of CI's
---- runners: where the worker is not root each test skips (Test.skip). They
---- run in a run that is not sandboxed, as root
---- (`COSMIC_TEST_SANDBOX=0 cosmic test`).
--- .github/scripts/root-tests.sh runs this module as root on CI's linux-x86_64
--- leg, in a container that may make idmapped mounts (leg-shell --admin).
--- TODO: require `root`, and that the worker is, once a CI leg promises
--- `root` (ci/capabilities.json; internal/build/tree_checks/ refuses a
--- name no leg promises) and a requirement names the worker's user: `root`
--- is the runner's, and a root run that sandboxes its workers starts each as
--- a user of its own, so it would pass `root` and still skip every test here.
+--- sandbox's user is chosen from (`nest`), and a worker that is root itself
+--- (`root`), which no sandboxed worker is. They run in a run that is not
+--- sandboxed, as root (`COSMIC_TEST_SANDBOX=0 cosmic test`): on CI in
+--- .github/scripts/root-tests.sh, the leg that promises `root`, in a container that may make
+--- idmapped mounts (leg-shell --admin).
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
@@ -33,7 +26,7 @@ local ChildPolicy = require("internal.build.child_policy_fixture")
 Test.policy{
   grants = { { calls = "nest" } },
   env = { "TMPDIR" },
-  requires = { "nest" },
+  requires = { "nest", "root" },
 }
 
 --- A permission mode written in octal.
@@ -42,14 +35,6 @@ local function octal(text: string): integer
 end
 
 local uids = ChildPolicy.uids
-
---- Skips the test where this worker is not root, as a root caller's tests need:
---- every sandboxed worker's case.
-local function skip_unless_root()
-  if sys.getuid() ~= 0 then
-    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own")
-  end
-end
 
 --- The pool a root caller's users are chosen from: [`Sandbox.user_id`]'s
 --- first id and last for this process's own maps.
@@ -61,7 +46,6 @@ local function pool(): integer, integer
 end
 
 local function test_a_root_caller_runs_its_child_as_a_user_of_a_range_of_its_own(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local first, last = pool()
   for _, isolate in ipairs({ { "proc" }, { "file" } }) do
@@ -82,7 +66,6 @@ end
 --- where a container masks /proc, whose procfs of a sandbox's own is
 --- refused: that refusal fails this test rather than skipping it.
 local function test_a_root_caller_s_policy_with_no_namespace_drops_to_a_pool_user(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   searchable.share(at.work)
   local first, last = pool()
@@ -117,7 +100,6 @@ end
 --- its to read and write without `isolate` "file", and what one start
 --- makes the next one changes.
 local function test_a_root_caller_s_named_user_owns_its_files_from_start_to_start(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local named = 4242
   local dir = tmp .. "/theirs"
@@ -146,7 +128,6 @@ local function test_a_root_caller_s_named_user_owns_its_files_from_start_to_star
 end
 
 local function test_a_root_caller_may_not_name_a_user_of_the_pool(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local first = pool()
   local why = ChildPolicy.refused(at.probe, { setup = { user = first + 7 }, grants = { { path = at.probe, letters = "rx" } } },
@@ -155,7 +136,6 @@ local function test_a_root_caller_may_not_name_a_user_of_the_pool(tmp: string)
 end
 
 local function test_a_root_caller_s_named_user_and_group_hold_under_isolation(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local ran = ChildPolicy.under(at.probe, { isolate = { "proc" }, setup = { user = 4242, group = 4343 }, grants = {
     { path = at.probe, letters = "rx" }, { path = at.work, letters = "r" } } }, at.work,
@@ -167,7 +147,6 @@ local function test_a_root_caller_s_named_user_and_group_hold_under_isolation(tm
 end
 
 local function test_a_root_caller_s_concurrent_sandboxes_run_as_different_users(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local policy: Sandbox.Policy = { isolate = { "proc" }, grants = { { path = at.probe, letters = "rx" },
     { path = at.work, letters = "r" } } }
@@ -191,7 +170,6 @@ local function test_a_root_caller_s_concurrent_sandboxes_run_as_different_users(
 end
 
 local function test_a_root_caller_s_tmp_is_its_child_s_to_write(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local ran = ChildPolicy.under(at.probe, { isolate = { "proc" }, setup = { tmp = true }, grants = {
     { path = at.probe, letters = "rx" }, { path = at.work, letters = "r" } } }, at.work,
@@ -200,7 +178,6 @@ local function test_a_root_caller_s_tmp_is_its_child_s_to_write(tmp: string)
 end
 
 local function test_a_root_caller_s_grant_open_to_everyone_is_used_as_it_is(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   assert(Fs.write(at.work .. "/data", "open\n"))
   assert(sys.chmod(at.work .. "/data", octal("644")))
@@ -225,7 +202,6 @@ end
 --- stay its own on the host; a third user's are read as their mode lets
 --- everyone and never written.
 local function test_a_root_caller_s_named_user_meets_its_own_files_as_the_owner_s_through_an_idmap(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local dir = closed(tmp, "theirs")
   assert(sys.chown(dir, 2000, 2000))
@@ -256,7 +232,6 @@ local function test_a_root_caller_s_named_user_meets_its_own_files_as_the_owner_
 end
 
 local function test_a_root_caller_s_closed_grant_is_idmapped_under_isolate_file(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local dir = closed(tmp, "closed")
   local before = assert(sys.stat(dir))
@@ -273,7 +248,6 @@ local function test_a_root_caller_s_closed_grant_is_idmapped_under_isolate_file(
 end
 
 local function test_a_root_caller_s_closed_read_only_grant_is_idmapped_and_stays_read_only(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local dir = closed(tmp, "closed")
   local ran = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = {
@@ -288,7 +262,6 @@ end
 --- here, as an overlay or a network file system may not -- fails the start,
 --- which names it and what such a mount needs.
 local function test_a_root_caller_s_closed_grant_where_nothing_is_idmapped_fails_naming_it(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local file: string? = nil
   for _, path in ipairs({ "/proc/vmallocinfo", "/proc/kpageflags", "/proc/slabinfo", "/proc/timer_list" }) do
@@ -317,7 +290,6 @@ local function test_a_root_caller_s_closed_grant_where_nothing_is_idmapped_fails
 end
 
 local function test_a_root_caller_s_closed_grant_fails_naming_it_without_isolate_file(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local dir = closed(tmp, "closed")
   for _, letters in ipairs({ "r", "rwc" }) do
@@ -331,7 +303,6 @@ local function test_a_root_caller_s_closed_grant_fails_naming_it_without_isolate
 end
 
 local function test_a_root_caller_s_grant_no_one_may_use_fails_naming_it(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local locked = tmp .. "/locked"
   assert(Fs.write(locked, "x"))
@@ -346,7 +317,6 @@ local function test_a_root_caller_s_grant_no_one_may_use_fails_naming_it(tmp: st
 end
 
 local function test_a_root_caller_s_directory_above_a_grant_it_cannot_search_fails_naming_it(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local shut = tmp .. "/shut"
   assert(Fs.mkdirs(shut .. "/in"))
@@ -365,7 +335,6 @@ local function test_a_root_caller_s_directory_above_a_grant_it_cannot_search_fai
 end
 
 local function test_a_root_caller_s_tmp_beneath_a_directory_it_cannot_search_fails_naming_tmpdir(tmp: string)
-  skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   -- TMPDIR is this test's own directory, which the start makes `tmp`'s in.
   local tmpdir = assert(sys.getenv("TMPDIR"))

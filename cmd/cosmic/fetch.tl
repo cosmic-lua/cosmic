@@ -189,7 +189,7 @@ local function roots_of(value: string): ((string | {string})?, string)
     local bare_hex = digest:gsub(":", "")
     if #bare_hex ~= 64 or bare_hex:find("[^%x]") ~= nil then
       return nil, "--roots takes mozilla, minimal, none or root sha256 digests joined by commas, not " ..
-        digest:sub(1, 80)
+        bare.shown(digest:sub(1, 80))
     end
     digests[#digests + 1] = bare_hex
   end
@@ -267,6 +267,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local before, fragment = word:match("^([^#]*)#(.*)$")
   local url = before or word
   shown, given = bare.redact_url(url), url
+  if url == "" then return refuse("the URL is empty") end
   if not is_url(url) then
     return refuse(url .. " is not an http:// or https:// URL")
   end
@@ -282,7 +283,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local function want_digest(algorithm: Algorithm, digest: string, source: string, sep: string): string?
     local name = algorithm.name
     if #digest ~= algorithm.digits or digest:find("[^%x]") ~= nil then
-      return source .. " wants " .. plural.count(algorithm.digits, "hex digit") .. ", not " .. digest
+      return source .. " wants " .. plural.count(algorithm.digits, "hex digit") .. ", not " .. bare.shown(digest)
     end
     digest = digest:lower()
     local earlier = wants[name]
@@ -333,7 +334,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if cacert ~= nil then
     local text, why = Flags.read(cacert)
     if text == nil then
-      complain("--cacert: " .. why)
+      complain("--cacert: " .. tostring(why))
       return bare.undone
     end
     ca = text
@@ -343,7 +344,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     for _, pin in ipairs(pins) do
       if #pin ~= 52 or pin:match("^sha256//[%w+/]+=$") == nil then
         return refuse("--pin takes sha256// and the base64 of 32 bytes, as Http.public_key_pin makes, not " ..
-            pin:sub(1, 80))
+            bare.shown(pin:sub(1, 80)))
       end
     end
   end

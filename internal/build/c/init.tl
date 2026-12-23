@@ -98,6 +98,12 @@ local record c
   mut variants: {c.Variant}
   mut own_warnings: {string}
   mut analyzed: {string}
+
+  --- Whether the next compile started is a run of the analyzer and not a dump. `dumps` and `analyses` are left to start,
+  --- `analyses_running` runs of the analyzer are under way, and `slots` compilers run at once. This process reads each
+  --- dump by itself, and a dump that waits to be read keeps no processor busy. So the dumps have one slot while any is
+  --- left and the analyzer has the others; whichever is left alone takes every slot.
+  analysis_next: function(dumps: integer, analyses: integer, analyses_running: integer, slots: integer): boolean
 end
 
 --- How many compilers run at once: one for each processor this process may run on, up to 8. A dump is CPU-bound, so
@@ -657,6 +663,26 @@ local function held_in<K is Key, V>(map: {K: V}, key: K): V
   return (must(map[key], "the key was set before it is read"))
 end
 
+--- Sorts `jobs`, whose files `path` names, by the size of the file, largest first: a run of the analyzer takes longer
+--- over a larger file, and one of the longest started last would run on alone.
+local function longest_first(jobs: mut {integer}, path: function(integer): string)
+  local sizes: mut {integer: integer} = {}
+  for _, job in ipairs(jobs) do
+    local status, _ = Fs.stat(path(job))
+    sizes[job] = if status ~= nil then status.size else 0 end
+  end
+  table.sort(jobs, function(a: integer, b: integer): boolean
+    local size_a, size_b = held_in(sizes, a), held_in(sizes, b)
+    if size_a ~= size_b then return size_a > size_b end
+    return a < b
+  end)
+end
+
+function c.analysis_next(dumps: integer, analyses: integer, analyses_running: integer, slots: integer): boolean
+  if analyses == 0 then return false end
+  return dumps == 0 or analyses_running < slots - 1
+end
+
 --- Whether the tree of `file` (a path relative to `cwd`) can differ under
 --- `variant` from the first's: its text, or that of a header of the tree it
 --- includes, names one of the variant's `tells`. A header is found as the compiler finds one of the
@@ -899,26 +925,46 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   end
   local function compile(policy?: Sandbox.Policy)
     local running: mut {Child.Handle} = {}
-    local next_job = 1
-    while next_job <= #jobs or #running > 0 do
-      while next_job <= #jobs and #running < parallel do
-        local job = nth(jobs, next_job)
-        -- A compile the memo settled is not run.
-        if results[next_job] == nil then
-          local handle, trouble = Child.start(
-            command(root, zig, nth(files, job.file), cwd, nth(c.variants, job.variant), job.analyze,
-              deps .. "/analysis-" .. tostring(next_job) .. ".plist", warned), { timeout_ns = Child.FOREVER,
-                cwd = cwd, env = if policy == nil then env else nil end, policy = policy, stdout = "capture", stderr = "capture",
-                capture_limit = limit or dump_limit,
-              })
-          if handle == nil then
-            results[next_job] = { file = nth(files, job.file), trouble = tostring(trouble) }
-          else
-            running[#running + 1] = handle
-            which[handle] = next_job
-          end
+    -- A compile the memo settled is not run.
+    local dumps: mut {integer} = {}
+    local analyses: mut {integer} = {}
+    for j, job in ipairs(jobs) do
+      if results[j] == nil then
+        if job.analyze == true then
+          analyses[#analyses + 1] = j
+        else
+          dumps[#dumps + 1] = j
         end
-        next_job = next_job + 1
+      end
+    end
+    longest_first(analyses, function(j: integer): string
+      return absolute(nth(files, nth(jobs, j).file))
+    end)
+    local next_dump, next_analysis, analyses_running = 1, 1, 0
+    while next_dump <= #dumps or next_analysis <= #analyses or #running > 0 do
+      while #running < parallel and (next_dump <= #dumps or next_analysis <= #analyses) do
+        local started: integer
+        if c.analysis_next(#dumps - next_dump + 1, #analyses - next_analysis + 1, analyses_running, parallel) then
+          started = nth(analyses, next_analysis)
+          next_analysis = next_analysis + 1
+        else
+          started = nth(dumps, next_dump)
+          next_dump = next_dump + 1
+        end
+        local job = nth(jobs, started)
+        local handle, trouble = Child.start(
+          command(root, zig, nth(files, job.file), cwd, nth(c.variants, job.variant), job.analyze,
+            deps .. "/analysis-" .. tostring(started) .. ".plist", warned), { timeout_ns = Child.FOREVER,
+              cwd = cwd, env = if policy == nil then env else nil end, policy = policy, stdout = "capture", stderr = "capture",
+              capture_limit = limit or dump_limit,
+            })
+        if handle == nil then
+          results[started] = { file = nth(files, job.file), trouble = tostring(trouble) }
+        else
+          running[#running + 1] = handle
+          which[handle] = started
+          if job.analyze == true then analyses_running = analyses_running + 1 end
+        end
       end
       if #running > 0 then
         -- The analyzer takes far longer over a large file than a dump does.
@@ -936,6 +982,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
             results[stopped] = { file = nth(files, nth(jobs, stopped).file), trouble = trouble }
           end
           running = {}
+          analyses_running = 0
         else
           local result, wait_failed = done:wait()
           local wait_trouble = if wait_failed ~= nil then wait_failed.message else "" end
@@ -943,6 +990,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
           local job = nth(jobs, finished)
           local made, unit: c.Outcome, rules.Unit?
           if job.analyze == true then
+            analyses_running = analyses_running - 1
             made = analysis(nth(files, job.file), result, wait_trouble)
             local made_key = keys[finished]
             if store ~= nil and made_key ~= nil and made.findings ~= nil and #assert(made.findings) == 0 then

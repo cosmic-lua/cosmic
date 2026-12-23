@@ -143,12 +143,14 @@ local dispatch_sites = require("internal.build.dispatch_sites")
 local importer = require("internal.build.importer")
 local Refusals = require("internal.build.refusals")
 local exit_status = require("internal.build.exit_status")
+local TerminalText = require("internal.build.terminal_text")
 local type Module = importer.Module
 local GrammarMode = require("internal.build.grammar_mode")
 local plural = require("internal.build.plural")
 local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local retire = require("internal.build.retire")
+local run_stamp = require("internal.build.run_stamp")
 local tree = require("internal.build.tree")
 local raw_text = require("internal.cosmic.text")
 local work = require("internal.build.work")
@@ -241,6 +243,8 @@ local record test
     fuzz_case?: string
     --- Whether the run prints the tests it chooses and runs none (`--list`).
     list?: boolean
+    --- Whether a run that passes says one line, and any other, one of no test included, its report on stderr (`--quiet`).
+    quiet?: boolean
   end
 end
 
@@ -985,6 +989,12 @@ local record JobRun
   stop_at?: integer
   --- What this process spends on each worker between the tests: no other worker starts or is collected meanwhile.
   own: test_report.Spent
+  --- When [`serve`]'s last wait ended: the time a worker's deadline is judged at.
+  mut served_ns: integer
+  --- How long the runner was away between the end of the wait before and that one's ([`missed_ns`]).
+  mut away_ns: integer
+  --- How much of the time since that wait went on reading the forking workers, which is not time away.
+  mut reading_ns: integer
   --- The units still to start, in order, from `next_unit`: a module's tests together where there are several.
   pending: mut {Unit}
   mut next_unit: integer
@@ -1203,6 +1213,31 @@ local function over(run: JobRun, batch: Batch, ended: Child.Result?, trouble: st
   requeue(run, unfinished(batch), fork and batch.settled > 0)
 end
 
+--- What a test or worker begun at `started_ns` is given beyond its limit where the runner was away for `away_ns` up to
+--- `now`: starting, keying, recording and ending workers, or not scheduled. Nothing read its worker meanwhile, whose write of a
+--- report or of a test's output waits once the pipe or socket is full. A test that hangs has that time too, since the
+--- runner cannot tell them apart: it is ended that much later. The time it takes to read forking workers is not
+--- away, or tests that print without end would put off each other's end.
+local function missed_ns(away_ns: integer, started_ns: integer, now: integer): integer
+  return math.max(0, math.min(away_ns, now - started_ns))
+end
+
+--- Moves the deadline of each worker of `run` by what [`missed_ns`] gives it.
+local function spare(run: JobRun, away_ns: integer, now: integer)
+  for _, job in ipairs(run.running) do
+    job.deadline_ns = assert(job.deadline_ns) + missed_ns(away_ns, assert(job.started_ns), now)
+  end
+  for _, batch in ipairs(run.batches) do
+    local flying = batch.flying
+    if flying ~= nil then
+      flying.deadline_ns = assert(flying.deadline_ns) + missed_ns(away_ns, assert(flying.started_ns), now)
+    else
+      batch.idle_deadline_ns = batch.idle_deadline_ns +
+        missed_ns(away_ns, batch.idle_deadline_ns - batch.timeout_ns, now)
+    end
+  end
+end
+
 --- When `batch` is ended: its flying test's deadline, or while none flies, its idle deadline.
 local function deadline_of(batch: Batch): integer
   local flying = batch.flying
@@ -1213,6 +1248,7 @@ end
 --- on each whole record. False once the batch is over.
 local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local handle = assert(batch.lead.handle)
+  local reading, recorded_ns = Clock.monotonic_ns(), run.own.recording_ns
   -- A worker that relays profiles writes them to a stream its handle captures, which nothing else reads while the
   -- worker runs: read it now, or a worker that has written a pipe's worth waits for it ([`worker.keep_relayed`]).
   if batch.lead.profile_fd ~= nil then local _, _ = handle:try_wait() end
@@ -1221,7 +1257,7 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   -- A worker that wrote nothing is not read: a read of 1 MiB sizes its buffer by fstat first, each tick, for each
   -- batch, which was most of the time the runner spent following them. One at its deadline is read all the same, so
   -- a record written after the poll is not lost to the timeout.
-  if not ready and Clock.monotonic_ns() >= deadline_of(batch) then ready = true end
+  if not ready and run.served_ns >= deadline_of(batch) then ready = true end
   while ready do
     local data, _ = sys.read(batch.reader, 1 << 20)
     if data == nil then break end
@@ -1260,7 +1296,7 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
       if job == nil or job.name ~= found.name or started == nil then
         broken = "its worker started a test out of turn"
       else
-        job.started_ns, job.deadline_ns = started, started + batch.timeout_ns
+        job.started_ns, job.deadline_ns = started, started + batch.timeout_ns + missed_ns(run.away_ns, started, run.served_ns)
         job.scratch = batch.scratch
         batch.flying = job
       end
@@ -1296,6 +1332,7 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
     end
   end
   batch.buffer = buffer:sub(at)
+  run.reading_ns = run.reading_ns + (Clock.monotonic_ns() - reading) - (run.own.recording_ns - recorded_ns)
   if broken ~= "" then
     local _, _ = handle:close()
     over(run, batch, nil, broken, false)
@@ -1308,8 +1345,7 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
     return false
   end
   local flying = batch.flying
-  local deadline = deadline_of(batch)
-  if Clock.monotonic_ns() >= deadline then
+  if run.served_ns >= deadline_of(batch) then
     -- Past its deadline: `wait(0)` ends it, and its namespace with it, once where it waits is read.
     if flying ~= nil then flying.waited = worker.waited(handle.pid) end
     local result, stop_trouble = handle:wait(0)
@@ -1333,9 +1369,14 @@ end
 
 --- Waits for the first of the running workers to end, a forking worker to write, or the earliest deadline (100 ms at
 --- most, and 1 ms while a worker of one test runs, whose end a forking worker's write does not wake), then
---- collects each worker that ended or is past its deadline and follows each forking worker.
+--- collects each worker that ended or is past its deadline and follows each forking worker. Each deadline
+--- moves by the time the runner was away ([`spare`]).
 local function serve(run: JobRun)
   local rec, guard = run.rec, run.guard
+  local waiting = Clock.monotonic_ns()
+  local away_ns = math.max(0, waiting - run.served_ns - run.reading_ns)
+  run.reading_ns = 0
+  spare(run, away_ns, waiting)
   local earliest = math.maxinteger
   local handles: mut {Child.Handle} = {}
   for i, job in ipairs(run.running) do
@@ -1354,17 +1395,18 @@ local function serve(run: JobRun)
     if deadline < earliest then earliest = deadline end
     if batch.lead.profile_fd ~= nil then most_ns = Clock.ms(5) end
   end
-  local left_ns = math.max(0, math.min(most_ns, earliest - Clock.monotonic_ns()))
+  -- A worker of one test is served by `wait_any` alone, its end and its captured streams, which a wait of no length
+  -- does not serve: so beside forking workers, whose records wake no such wait, it waits a millisecond at most, and
+  -- they are read after each.
+  if #handles > 0 and #readers > 0 then most_ns = Clock.ms(1) end
+  local left_ns = math.max(0, math.min(most_ns, earliest - waiting))
   local done: Child.Handle? = nil
   -- Why the wait failed, other than its time running out; "" for none.
   local trouble = ""
   -- The events of each reader, in the order of `run.batches`; nil where none were polled.
   local polled: {integer}? = nil
   if #handles > 0 then
-    -- A worker of one test is served by `wait_any` alone, its end and its captured streams, which a wait of no
-    -- length does not serve: so beside forking workers, whose records wake no such wait, it waits a millisecond
-    -- at most, and they are read after each.
-    local first, why = Child.wait_any(handles, if #readers > 0 then math.min(left_ns, Clock.ms(1)) else left_ns end)
+    local first, why = Child.wait_any(handles, left_ns)
     done = first
     if why ~= nil and why.kind ~= "timeout" then trouble = why.message end
   else
@@ -1372,6 +1414,15 @@ local function serve(run: JobRun)
     local revents, _ = sys.poll(readers, wanted, (left_ns + 999999) // 1000000)
     polled = revents
   end
+  local served = Clock.monotonic_ns()
+  -- A wait that took far longer than its length: the runner was not scheduled. A little longer is any wait's, and
+  -- moving the deadlines by it would move the one just waited for out of reach, each time.
+  local late_ns = served - waiting - left_ns
+  if late_ns > Clock.ms(100) then
+    spare(run, late_ns, served)
+    away_ns = away_ns + late_ns
+  end
+  run.away_ns, run.served_ns = away_ns, served
   if #readers > 0 and polled == nil then
     -- Which readers to read once the wait is over: a poll that fails leaves every one to be read.
     local revents, _ = sys.poll(readers, wanted, 0)
@@ -1392,7 +1443,7 @@ local function serve(run: JobRun)
       local _, _ = handle:close()
       collect(run, job, nil, trouble)
       let_go(job)
-    elseif Clock.monotonic_ns() >= assert(job.deadline_ns) then
+    elseif run.served_ns >= assert(job.deadline_ns) then
       -- Past its deadline: `wait(0)` ends it, and says why when the
       -- guard's signal came first. `close` makes sure it is gone. Where it waits is read first.
       job.waited = worker.waited(handle.pid)
@@ -1527,6 +1578,7 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
   local ran_before = rec.tally.ran
   local run: JobRun = {
     rec = rec, guard = guard, bail = bail == true, own = spent or test_report.unspent(),
+    served_ns = Clock.monotonic_ns(), away_ns = 0, reading_ns = 0,
     pending = units_of(jobs, limits), next_unit = 1, running = {}, batches = {}, unforkable_modules = {}, copies = 0,
     workers = 0, retirements = 0, refusals = 0, first_refusal = "", first_retirement = "", stop_at = limits.deadline_ns,
   }
@@ -1652,7 +1704,9 @@ local function say_failures(rec: Recording, failures: {string})
   for _, failure in ipairs(failures) do
     local id = rec.failed[failure]
     snapshots[#snapshots + 1] = {
-      message = failure,
+      -- A compile's refusal quotes the source it refused, and a test's failure may quote any text. What a test printed
+      -- is shown as it printed it.
+      message = TerminalText.lines(failure),
       rerun = if id ~= nil then rec.reruns[id] else nil end,
       printed = if id ~= nil then rec.outputs[id] else nil end,
     }
@@ -1734,6 +1788,8 @@ local record Run
   mut fuzz_case?: string
   --- Whether the run prints the tests it chooses and runs none (`--list`).
   mut list?: boolean
+  --- What holds the lines a quiet run says (`--quiet`), nil for any other.
+  mut held_lines?: logger.Held
 
   -- The checkout ([`hold_checkout`]).
   mut started?: integer
@@ -1870,7 +1926,7 @@ local function hold_checkout(ctx: Run): integer?
   local _, lock_trouble = rebuild_lock.hold(root, "test", "test")
   if lock_trouble ~= "" then
     log:complain("test: " .. lock_trouble)
-    return 1
+    return 5
   end
   local began = Clock.monotonic_ns()
   ctx.started = began
@@ -1882,20 +1938,20 @@ local function hold_checkout(ctx: Run): integer?
   local standing, standing_trouble = tree.standing(root)
   if standing == nil then
     log:complain("test: " .. standing_trouble)
-    return 1
+    return 5
   end
   ctx.own_tree = standing.own
   local handle, open_trouble = work.open(root, nil, "test")
   if handle == nil then
     log:complain("test: " .. open_trouble)
-    return 1
+    return 5
   end
   ctx.handle = handle
   local staged, stage_trouble = work.stage(handle, standing)
   if staged == nil then
     local _, _ = work.close(handle)
     log:complain("test: " .. stage_trouble)
-    return 1
+    return 5
   end
   ctx.staged = staged
 
@@ -1924,14 +1980,14 @@ local function read_identities(ctx: Run): integer?
   if runtime == nil then
     local _, _ = work.close(handle)
     log:complain("test: " .. runtime_trouble)
-    return 1
+    return 5
   end
   ctx.identity, ctx.runtime = runtime.identity, runtime.runtime
   local harness, harness_trouble = test_key.binary_harness()
   if harness == nil then
     local _, _ = work.close(handle)
     log:complain("test: the running binary's test harness: " .. harness_trouble)
-    return 1
+    return 5
   end
   ctx.harness = harness
   -- A checked run's modules carry checks, which no tool may be made of
@@ -1957,7 +2013,7 @@ local function choose_sandbox(ctx: Run): integer?
     if read == nil then
       local _, _ = work.close(handle)
       log:complain("test: COSMIC_TEST_PROMISES: " .. promises_trouble)
-      return 1
+      return 5
     end
     if #read.unknown > 0 then
       log:say("test: COSMIC_TEST_PROMISES: left out " .. table.concat(read.unknown, ", ") ..
@@ -1988,7 +2044,7 @@ local function choose_sandbox(ctx: Run): integer?
         "Landlock ruleset holds, under which the kernel refuses every mount, and so every " ..
         "worker's sandbox: declare the grant { calls = \"nest\" } in its Test.policy, or start the run with " ..
         test_sandbox.switch .. "=0")
-    return 1
+    return 5
   end
   if sandbox_mode ~= "off" then
     local answer = sandbox_here()
@@ -2000,7 +2056,7 @@ local function choose_sandbox(ctx: Run): integer?
       -- unsandboxed would pass having confined nothing.
       local _, _ = work.close(handle)
       log:complain("test: the probe of whether workers can be sandboxed failed: " .. why)
-      return 1
+      return 5
     end
     if sandboxed then
       ctx.runtime = test_key.sandboxed_runtime(assert(ctx.runtime), assert(ctx.harness).modules)
@@ -2015,7 +2071,7 @@ local function choose_sandbox(ctx: Run): integer?
       if held ~= nil then
         local _, _ = work.close(handle)
         log:complain("test: " .. held .. ", but no worker can be sandboxed here: " .. why)
-        return 1
+        return 5
       end
       -- The head line below holds `why`; the summary points back to it.
       sandbox_summary = "; unsandboxed, as no worker can be sandboxed here (see the head line)"
@@ -2028,7 +2084,8 @@ local function choose_sandbox(ctx: Run): integer?
     log:say("test: declared: workers run unsandboxed (" .. test_sandbox.switch .. "=0); " ..
         unenforced)
   end
-  local shares = sandboxed or shared_verdicts.chosen()
+  local shares = sandboxed or
+    (shared_verdicts.chosen() and Env.read("COSMIC_TEST_NO_SHARED") ~= "unsandboxed")
   if not sandboxed then
     ctx.runtime = test_key.declared_runtime(assert(ctx.runtime))
     sandbox_summary = sandbox_summary .. ", keyed by declared inputs" ..
@@ -2061,40 +2118,66 @@ local function checks_wanted(ctx: Run): importer.Wanted?
   return function(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
     local testy = testable(ctx, modules)
     local selectors = TestSelection.by_name(asked, modules, testy, {}, assert(ctx.root)) or asked
+    local index = TestSelection.index(selectors)
     local chosen: mut {Module} = {}
     for _, m in ipairs(testy) do
-      local matched = false
-      for _, selector in ipairs(selectors) do
-        if TestSelection.matches(selector, m.path, m.file) then matched = true end
-      end
-      if matched then chosen[#chosen + 1] = m end
+      if #TestSelection.matching(index, m.path, m.file) > 0 then chosen[#chosen + 1] = m end
     end
     return checked_reach.of(db, modules, chosen)
   end
 end
 
 --- The tree compiled into the working database and its build said.
+--- Where nothing a build reads has moved since the last whole build
+--- ([`run_stamp.holds`]), the plan and the projection it left stand and
+--- nothing is derived, compiled or written. A checked run always builds:
+--- the stamp is of the unchecked projection.
 --- The exit code to stop with, or nil to go on.
 local function build_tree(ctx: Run): integer?
   local handle, staged, started = assert(ctx.handle), assert(ctx.staged), assert(ctx.started)
-  local outcome = importer.telling()
-  local result, compile_trouble = importer.compile(handle,
-    GrammarMode.tool(assert(ctx.tool)), false, shared_compiles.for_build(), ctx.checks, nil, outcome,
-    checks_wanted(ctx))
-  if result == nil then
-    local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
-    local _, _ = work.close(handle)
-    log:complain("test: " .. compile_trouble)
-    return if outcome.refused then exit_status.uncompiled else 1 end
+  local tool, database = GrammarMode.tool(assert(ctx.tool)), assert(ctx.database)
+  local root, own = assert(ctx.root), ctx.own_tree == true
+  local result: importer.Result? = nil
+  if ctx.checks ~= true then
+    local key = run_stamp.key(handle.db, root, own, tool, run_stamp.whole)
+    if key ~= nil and run_stamp.holds(handle.dir, key, run_stamp.whole, database) then
+      result = importer.last_build(handle.db, tool)
+    end
   end
-  local written, write_trouble =
-    writer.write_result(handle, assert(ctx.database), result)
-  local _, _ = work.record(handle, clock.elapsed_ms(started), staged, result.compiled,
-    result.cached, if written then "PASS" else "FAIL" end)
-  if not written then
-    local _, _ = work.close(handle)
-    log:complain("test: " .. write_trouble)
-    return 1
+  if result ~= nil then
+    local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, result.cached, "PASS")
+    -- The stage's rows are committed here, as a build's write commits them.
+    local committed, commit_trouble = work.commit(handle)
+    if not committed then
+      local _, _ = work.close(handle)
+      log:complain("test: " .. commit_trouble)
+      return 5
+    end
+  else
+    local outcome = importer.telling()
+    local compiled, compile_trouble = importer.compile(handle, tool, false, shared_compiles.for_build(), ctx.checks, nil,
+      outcome, checks_wanted(ctx))
+    if compiled == nil then
+      local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
+      local _, _ = work.close(handle)
+      log:complain("test: " .. compile_trouble)
+      return if outcome.refused then exit_status.uncompiled else 5 end
+    end
+    local written, write_trouble = writer.write_result(handle, database, compiled)
+    local _, _ = work.record(handle, clock.elapsed_ms(started), staged, compiled.compiled,
+      compiled.cached, if written then "PASS" else "FAIL" end)
+    if not written then
+      local _, _ = work.close(handle)
+      log:complain("test: " .. write_trouble)
+      return 5
+    end
+    -- Keyed over the plan this build made, as a lookup's build keys its own ([`internal.build.rebuild`]).
+    local signed = writer.signed()
+    if ctx.checks ~= true and signed.signature ~= "" and #compiled.left_out == 0 and #compiled.refused == 0 then
+      local key = run_stamp.key_of(tool, run_stamp.whole, signed.rows, signed.links)
+      if key ~= nil then run_stamp.mark(handle.dir, key, run_stamp.whole, signed.signature) end
+    end
+    result = compiled
   end
   ctx.result = result
   local parses = result.parses
@@ -2131,26 +2214,22 @@ local function select_tests(ctx: Run): integer?
   local found: mut {string:boolean} = {}
   -- The module each selector matched, for a named test it lacks.
   local module_of: mut {string:Module} = {}
+  local index = TestSelection.index(selectors)
   for _, m in ipairs(testy) do
-    if #m.tests == 0 then
+    local matching = TestSelection.matching(index, m.path, m.file)
+    for _, one in ipairs(matching) do
+      matched[one.selector] = true
+      module_of[one.selector] = m
       -- A test module with no test, once named, matches and has nothing to run: it is not a missing module.
-      for _, selector in ipairs(selectors) do
-        if TestSelection.matches(selector, m.path, m.file) then
-          matched[selector] = true
-          found[selector] = true
-        end
-      end
-    else
+      if #m.tests == 0 then found[one.selector] = true end
+    end
+    if #m.tests > 0 then
       local chosen: mut {string} = {}
       for _, name in ipairs(m.tests) do
         local wanted = #selectors == 0
-        for _, selector in ipairs(selectors) do
-          if TestSelection.matches(selector, m.path, m.file) then
-            matched[selector] = true
-            module_of[selector] = m
-          end
-          if TestSelection.selects(selector, m.path, m.file, name) then
-            found[selector] = true
+        for _, one in ipairs(matching) do
+          if one.test == nil or one.test == name then
+            found[one.selector] = true
             wanted = true
           end
         end
@@ -2274,7 +2353,7 @@ local function open_records(ctx: Run): integer?
   if not begun then
     local _, _ = work.close(handle)
     log:complain("test: " .. begin_trouble)
-    return 1
+    return 5
   end
   local records_path = handle.dir .. "/build.db"
   local records = handle.db
@@ -2284,7 +2363,7 @@ local function open_records(ctx: Run): integer?
     local _, _ = work.rollback(handle)
     local _, _ = work.close(handle)
     log:complain("test: " .. records_path .. ": " .. previous_trouble)
-    return 1
+    return 5
   end
   ctx.previous = previous
   local verdicts, verdicts_trouble = test_key.known_verdicts(records)
@@ -2292,7 +2371,7 @@ local function open_records(ctx: Run): integer?
     local _, _ = work.rollback(handle)
     local _, _ = work.close(handle)
     log:complain("test: " .. records_path .. ": " .. verdicts_trouble)
-    return 1
+    return 5
   end
   ctx.verdicts = verdicts
   local epoch, epoch_trouble = test_key.epoch_of()
@@ -2300,7 +2379,7 @@ local function open_records(ctx: Run): integer?
     local _, _ = work.rollback(handle)
     local _, _ = work.close(handle)
     log:complain("test: " .. epoch_trouble)
-    return 1
+    return 5
   end
   ctx.epoch = epoch
   ctx.credited = {}
@@ -2412,6 +2491,7 @@ local function gather_key_inputs(ctx: Run): integer?
   local trouble = test_key.gather(rec, {
     records = assert(ctx.records), records_path = assert(ctx.records_path),
     modules = assert(ctx.result).modules, selected = assert(ctx.selected_modules),
+    whole = ctx.whole == true,
     database = assert(ctx.database), root = assert(ctx.root), own_tree = ctx.own_tree == true,
     identity = assert(ctx.identity), tool = assert(ctx.tool),
     compiled_by = assert(ctx.compiled_by),
@@ -2421,7 +2501,7 @@ local function gather_key_inputs(ctx: Run): integer?
     local _, _ = work.rollback(handle)
     local _, _ = work.close(handle)
     log:complain("test: " .. trouble)
-    return 1
+    return 5
   end
   local unchecked = assert(ctx.result).unchecked
   if unchecked ~= nil then
@@ -2743,11 +2823,14 @@ local function execute(ctx: Run): integer?
         cancel_records(ctx)
         -- A test that failed before the signal keeps its directory,
         -- named as a finished run's report names it: the failures on
-        -- stdout, as there, and the errors and the cancellation on stderr.
+        -- stdout, as there (stderr for a quiet run), and the errors and the cancellation on stderr.
         say_failures(rec, assert(ctx.failures))
         for _, line in ipairs(assert(ctx.errors)) do
           log:complain("test: ERROR  " .. line)
         end
+        -- The guard ends the process as it closes, before a hold of the run's would.
+        local held = ctx.held_lines
+        if held ~= nil then held:release() end
         log:complain("test: cancelled; every running test was ended")
         return 130
       end
@@ -2960,6 +3043,7 @@ local function settle(ctx: Run)
   local failures, errors = assert(ctx.failures), assert(ctx.errors)
   local hits, handle = assert(ctx.hits), assert(ctx.handle)
   local result = assert(ctx.result)
+  test_key.sweep_others(rec)
   if rec.written > 0 then
     log:say(string.format("%s%s written (%s) in %.1f ms", ctx.keying,
       plural.count(rec.written, "closure store"), plural.count(rec.written_bytes, "byte"),
@@ -3319,13 +3403,22 @@ local function report(ctx: Run): integer
       log:say(function_line)
     end
     log:say("test: " .. test_report.time(ctx.spent))
-    local _, _ = log:say("test: " .. test_report.passed({ total = total,
-      modules = #assert(ctx.selected_modules),
+    local counts: test_report.Passed = { total = total, modules = #assert(ctx.selected_modules),
       ran = tally.ran, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
-      every = tally.every, shared = tally.shared },
+      every = tally.every, shared = tally.shared }
+    local _, _ = log:say("test: " .. test_report.passed(counts,
       clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) .. floor_clause(ctx)))
     -- A floor not met fails the run as a failing test does: status 1.
-    return if floor_clause(ctx) == "" then 0 else 1 end
+    if floor_clause(ctx) ~= "" then return 1 end
+    -- A quiet run holds the lines above, and says one in their place; a run of no test says why there was none.
+    if ctx.held_lines ~= nil and total > 0 then
+      local wrote, why = logger.settle("test: " .. test_report.quiet(counts))
+      if not wrote then
+        log:complain("test: --quiet: " .. why)
+        return 5
+      end
+    end
+    return 0
   end
   say_skips(rec)
   say_violations(rec)
@@ -3354,8 +3447,9 @@ local function report(ctx: Run): integer
   local _, _ = log:say("test: " .. test_report.failed(#failures + #refused, total + #refused,
     #errors, clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) ..
       (if #errors == 0 then floor_clause(ctx) else "" end), rec.not_run, rec.stopped_by))
-  -- A refused module outranks a failing test: the tests ran on a tree that did not compile.
-  return if #refused > 0 then exit_status.uncompiled else 1 end
+  -- A refused module outranks a failing test: the tests ran on a tree that did not compile. With no test failed, what
+  -- went wrong is the run's own records.
+  return if #refused > 0 then exit_status.uncompiled elseif #failures > 0 then 1 else 5 end
 end
 
 --- The exit code of a run that stopped at `code` after the compile: [`exit_status.uncompiled`] in place of a 1 where a
@@ -3398,11 +3492,11 @@ local function list_tests(ctx: Run): integer
 end
 
 --- Builds the tree at `options.root` and runs every test it
---- discovered that its selectors choose ([`internal.build.test_selection`]'s `selects`), printing its
+--- discovered that its selectors choose ([`internal.build.test_selection`]'s `matching`), printing its
 --- summary and returning the exit code: 0
 --- when every test passed. Each phase above does one part, in order,
 --- and the first to return an exit code ends the run.
-local function run(options: test.Options): integer
+local function run(options: test.Options, held?: logger.Held): integer
   -- Captured once, up front, and threaded through everything below as
   -- this run's own identifier: see internal/build/work.tl for why a nanosecond
   -- timestamp, not an autoincrement id, identifies a run.
@@ -3414,6 +3508,7 @@ local function run(options: test.Options): integer
     accept_foreign = options.accept_foreign, census = options.census, checks = options.checks, bail = options.bail,
     floors = options.floors, show_output = options.show_output, profile = options.profile, bench = options.bench,
     fuzz_deep = options.fuzz_deep, fuzz_case = options.fuzz_case, list = options.list,
+    held_lines = held,
   }
   local code = hold_checkout(ctx)
   if code ~= nil then return code end
@@ -3458,7 +3553,13 @@ local function run(options: test.Options): integer
 end
 
 function test.run(options: test.Options): integer
-  local code = run(options)
+  if options.quiet ~= true then
+    local code = run(options)
+    rebuild_lock.release()
+    return code
+  end
+  local held <close> = logger.hold()
+  local code = run(options, held)
   rebuild_lock.release()
   return code
 end

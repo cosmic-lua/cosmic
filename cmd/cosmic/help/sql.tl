@@ -100,7 +100,7 @@
 ---   which a CSV reader may drop. A blob's bytes are written as they are.
 ---   A field that begins with a byte order mark is quoted, so a reader
 ---   keeps it.
---- - `--to ndjson` writes one JSON object per row, with the columns as
+--- - `--json`, or `--to ndjson`, writes one JSON object per row, with the columns as
 ---   its members, in order. A repeated name gets `_2`. A result of one
 ---   column named `_json`, as each row of a JSON file has, is written as
 ---   that object's text, which holds the row's members with its keys in
@@ -109,7 +109,7 @@
 ---   is not an object's text on one line fails the statement, and the row
 ---   is named.
 ---
---- It exits 0 when the statement ran, with rows or none. It exits 1 when
+--- It exits 0 when the statement ran, with rows or none. It exits 5 when
 --- the database or the statement failed (a write too), or when a file
 --- cannot be read or loaded. It exits 2 for a command line it cannot
 --- read.
@@ -137,6 +137,7 @@ local command: Flags.Command = {
         "no number is read, an empty cell is '' not NULL" },
     ["--at"] = { value = "path", about = "read the file before it from the array at this " ..
         "JSONPath ($.data.rows), not the document" },
+    ["--json"] = { about = "write a JSON object per row, one a line, as `--to ndjson` does" },
     ["--to"] = { value = "format", choices = { "csv", "ndjson" }, about = "write the rows in this format; " ..
         "TSV when not given" },
   },

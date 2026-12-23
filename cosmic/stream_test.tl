@@ -37,7 +37,7 @@ local function drain(reader: Stream.Reader, max_bytes?: integer): string
   while true do
     local chunk, trouble = reader:read(max_bytes)
     assert(trouble == nil, tostring(trouble))
-    if chunk == nil or chunk == false then break end
+    if chunk == false then break end
     parts[#parts + 1] = chunk
   end
   return table.concat(parts)

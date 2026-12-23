@@ -50,6 +50,7 @@ local function test_mistakes_are_refused_with_why()
     { word = "--check=yes", why = "--check takes no value" },
     { word = "--jobs", why = "--jobs needs a value" },
     { word = "--nope=1", why = "no such option: --nope" },
+    { word = "--=1", why = "no such option: --=1; an option's name goes before the \"=\"" },
   }
   for _, next_word in ipairs({ "--check", "--" }) do
     local got, why = Flags.parse({ "x", "--jobs", next_word }, 2, spec)

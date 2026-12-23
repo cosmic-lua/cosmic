@@ -853,7 +853,7 @@ local function reenter(handle: work.Handle, out: string,
   local closed, close_trouble = work.close(handle)
   if not closed then
     log:complain(close_trouble)
-    return 1
+    return 5
   end
   log:complain(enter(out, argv, sys.environ()))
   return 3
@@ -893,12 +893,12 @@ local function serialize(handle: work.Handle, root: string,
   local taken, trouble = rebuild_lock.take(root, 0, "rebuild")
   if taken == nil then
     log:complain(closing(handle, trouble))
-    return 1
+    return 5
   end
   local out, executable_trouble = Proc.executable()
   if out == nil then
     log:complain(closing(handle, tostring(executable_trouble)))
-    return 1
+    return 5
   end
   if taken == "held" then
     if not replaced(root, out) then
@@ -913,7 +913,7 @@ local function serialize(handle: work.Handle, root: string,
   local closed, close_trouble = work.close(handle)
   if not closed then
     log:complain(close_trouble)
-    return 1
+    return 5
   end
   if reads then
     rebuild_lock.tell_not_waiting(argv[1] or "cosmic", root)
@@ -923,7 +923,7 @@ local function serialize(handle: work.Handle, root: string,
     rebuild_lock.holder(root) .. "; waiting for it" .. rebuild_lock.suffix(root))
   if not waited then
     log:complain(wait_trouble)
-    return 1
+    return 5
   end
   -- Released at once: the run entered below takes it again if it must.
   rebuild_lock.release()
@@ -1109,7 +1109,7 @@ function reboot.guard(handle: work.Handle, root: string,
   local state, state_trouble = state_of(handle, seen)
   if state == nil then
     log:complain(closing(handle, state_trouble))
-    return 1
+    return 5
   end
   if state == "fresh" and not unsettled(seen) then
     return nil
@@ -1119,7 +1119,7 @@ function reboot.guard(handle: work.Handle, root: string,
   local own, own_tool_trouble = tree.own_tool(root, tool)
   if own == nil then
     log:complain(closing(handle, own_tool_trouble))
-    return 1
+    return 5
   end
   if own and sanitized(root, tool) then
     log:complain(closing(handle, sanitized_refusal()))
@@ -1180,7 +1180,7 @@ function reboot.guard(handle: work.Handle, root: string,
     local closed, close_trouble = work.close(handle)
     if not closed then
       log:complain(close_trouble)
-      return 1
+      return 5
     end
     log:complain(reboot.boot_into(root, argv))
     return 3
@@ -1268,12 +1268,12 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
   local handle, open_trouble = work.open(home, nil, "building a lean tool again before " .. (argv[1] or "the command"))
   if handle == nil then
     log:complain(open_trouble)
-    return 1
+    return 5
   end
   local staged, stage_trouble = work.stage(handle, standing)
   if staged == nil then
     log:complain(closing(handle, stage_trouble))
-    return 1
+    return 5
   end
   local code = reboot.guard(handle, home, argv, false, seen)
   if code == nil then
@@ -1419,14 +1419,14 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     local found, root_trouble = Fs.absolute(".")
     if found == nil then
       log:complain(tostring(root_trouble))
-      return 1
+      return 5
     end
     at = found
   end
   local standing, own_trouble = reboot.standing(at, seen)
   if standing == nil then
     log:complain(own_trouble)
-    return 1
+    return 5
   end
   local away: string? = nil
   local waits_for_none = reads == true
@@ -1468,7 +1468,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
       -- The checkout's database is not the project's to fail on.
       if away ~= nil then return nil end
       log:complain(try_trouble)
-      return 1
+      return 5
     end
     local held = tried.handle
     if held == nil and away ~= nil then
@@ -1492,7 +1492,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     local opened, open_trouble = work.open(at, nil, "checking the tool against the tree before " .. (argv[1] or "the command"))
     if opened == nil then
       log:complain(open_trouble)
-      return 1
+      return 5
     end
     handle = opened
   end
@@ -1500,14 +1500,14 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
   local moved, moved_trouble = work.tool_moved(handle)
   if moved == nil then
     log:complain(closing(handle, moved_trouble))
-    return 1
+    return 5
   end
   local fresh = false
   if not moved then
     local recorded, recorded_trouble = identity.recorded_boot_hash(handle.db)
     if recorded == nil and recorded_trouble ~= "" then
       log:complain(closing(handle, recorded_trouble))
-      return 1
+      return 5
     end
     fresh = recorded ~= nil and recorded == (meta_of("boot_hash", seen) or "")
     -- A tool that is not the tree's own never settles ([`reboot.guard`]),
@@ -1530,7 +1530,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     local staged, stage_trouble = work.stage(handle, standing)
     if staged == nil then
       log:complain(closing(handle, stage_trouble))
-      return 1
+      return 5
     end
     local code = reboot.guard(handle, at, argv, waits_for_none, seen)
     if code == read_on then
@@ -1550,7 +1550,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
   local closed, close_trouble = work.close(handle)
   if not closed then
     log:complain(close_trouble)
-    return 1
+    return 5
   end
   return nil
 end

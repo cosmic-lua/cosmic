@@ -79,3 +79,56 @@ local function test_standalone_reads_a_file_and_never_runs_it(tmp: string)
   local unused = tool_fixture.cosmic(tmp, { "check", "--standalone", "unused.tl" })
   assert(unused.code == 1 and unused.out:find("unused_variable", 1, true) ~= nil, unused.out .. unused.err)
 end
+
+--- `--trusted` lists what a project's file rests on: the library's C modules and marked findings, and no error of its own.
+--- It takes files, no other option, and a file that the tree holds.
+local function test_trusted_lists_what_a_file_rests_on(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/other.tl", 'local Hash = require("cosmic.hash")\nlocal record other\nend\n' ..
+      'function other.name(): string\n  return Hash.hex_sha256("x")\nend\nreturn other\n'))
+  assert(Fs.write(root .. "/user.tl", 'local n = require("other")\nprint(n.name())\n'))
+  assert(Fs.write(root .. "/typed.tl", 'local Fs = require("cosmic.fs")\nlocal found = Fs.stat("/tmp")\n' ..
+      'if found ~= nil then\n  print(found.ctime)\nend\n'))
+  assert(Fs.write(root .. "/marked.tl", 'local Child = require("cosmic.child")\nprint(Child.run)\n'))
+  local listed = tool_fixture.cosmic(root, { "check", "--trusted", "user.tl" })
+  assert(listed.code == 0 and listed.out:find("internal.cosmic.hash (the module, required by cosmic/hash.tl)\n", 1, true) ~= nil,
+    listed.out .. listed.err)
+  assert(listed.err:find(" modules read: ", 1, true) ~= nil and listed.err:find("Lua's library", 1, true) ~= nil and
+      listed.err:match("C modules %([1-9]%d* in whole%)") ~= nil, listed.err)
+  -- A member of a value that the library made is used by the file that reads it, which requires no declaration.
+  local typed = tool_fixture.cosmic(root, { "check", "--trusted", "typed.tl" })
+  assert(typed.code == 0 and typed.out:find(" cosmic.sys Stat.ctime (1 line, first typed.tl:4)\n", 1, true) ~= nil, typed.out .. typed.err)
+  local marked = tool_fixture.cosmic(root, { "check", "--trusted", "marked.tl" })
+  assert(marked.code == 0 and marked.out:find(": marker checked cast_refused", 1, true) ~= nil and
+      marked.err:match(" marked findings %([1-9]%d* casts?%)") ~= nil, marked.err)
+  local missing = tool_fixture.cosmic(root, { "check", "--trusted", "nowhere.tl" })
+  assert(missing.code == 5 and missing.err:find("nowhere.tl: no module of the tree's build", 1, true) ~= nil, missing.err)
+  local declares = tool_fixture.cosmic(root, { "check", "--trusted", "nowhere.d.tl" })
+  assert(declares.code == 5 and declares.err:find("name a file that requires it", 1, true) ~= nil, declares.err)
+  local broken = tmp .. "/broken"
+  assert(Fs.mkdirs(broken))
+  assert(Fs.write(broken .. "/wrong.tl", 'local n: integer = "text"\nreturn n\n'))
+  local unbuilt = tool_fixture.cosmic(broken, { "check", "--trusted", "wrong.tl" })
+  assert(unbuilt.code == 5 and unbuilt.out == "" and unbuilt.err:find("there is none: ", 1, true) ~= nil and
+      unbuilt.err:find("not_assignable", 1, true) ~= nil, unbuilt.out .. unbuilt.err)
+  for _, words in ipairs({ { "check", "--trusted" }, { "check", "--trusted", "--standalone", "user.tl" },
+      { "check", "--trusted", "--changed", "user.tl" } }) do
+    local refused = tool_fixture.cosmic(root, words)
+    assert(refused.code == 2 and refused.err:find("--trusted takes the files to read", 1, true) ~= nil, refused.err)
+  end
+end
+
+--- A refusal repeats a file's name and its source, and shows neither to the terminal as a control sequence, nor does
+--- the hint that a file run alone belongs to a project.
+local function test_a_refusal_escapes_a_hostile_name_and_source(tmp: string)
+  local hostile = "\27]0;PWNED\7"
+  local root = tmp .. "/hostile"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/b.tl", "return {}\n"))
+  local name = "a" .. hostile .. ".tl"
+  assert(Fs.write(root .. "/" .. name, 'local b = require("b")\nprint(b)\n'))
+  local ran = tool_fixture.cosmic(root, { "--standalone", name })
+  assert(ran.code ~= 0 and ran.err:find("PWNED.* belongs to a project") ~= nil, ran.err)
+  assert((ran.out .. ran.err):find("[\27\7]") == nil, ("%q"):format(ran.err))
+end

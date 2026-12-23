@@ -57,6 +57,8 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
+local Front = require("internal.cosmic.proxy_front")
+local Tunnel = require("internal.cosmic.tunnel")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
 local Ip = require("internal.cosmic.ip")
@@ -65,7 +67,6 @@ local Net = require("cosmic.net")
 local type Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
-local String = require("cosmic.string")
 local type Tailnet = require("cosmic.tailnet")
 local type TsNode = require("cosmic.tailscale.node")
 local Wire = require("internal.cosmic.relay_wire")
@@ -88,7 +89,9 @@ local record Proxy
   --- How long each wait may last, in nanoseconds; a nil field takes its
   --- default.
   record Timeouts
-    --- A request (and its credential) to be read whole (10 seconds).
+    --- A request (and its credential) to be read whole, from the
+    --- connection's start, and a SOCKS5 request once its credential has
+    --- passed (10 seconds).
     head?: integer
     --- A connection to the target to be made (15 seconds): a peer
     --- reached first through DERP takes a handshake or two.
@@ -151,6 +154,10 @@ local CONNECT_NS <const> = Clock.seconds(15)
 local IDLE_NS <const> = Clock.hours(1)
 --- The most bytes read at once, and the most a request may take.
 local CHUNK <const> = 16384
+--- The realm of the password asked for.
+local REALM <const> = "cosmic tailscale proxy"
+local target <const> = Front.target
+local send <const> = Front.send
 --- What a refusal of [`Proxy.tailnet`] says, which [`failed`] looks for.
 local OUTSIDE <const> = "the proxy reaches the tailnet alone"
 --- The ranges of Tailscale's addresses, as [`cosmic.tailnet`] reads them.
@@ -159,12 +166,6 @@ local TAILSCALE_V6 <const> = assert(Ip.prefix("fd7a:115c:a1e0::/48"))
 --- Of those, 4via6: a subnet router's way to the hosts of its routes,
 --- which the node does not take (see the TODO below).
 local VIA6 <const> = assert(Ip.prefix("fd7a:115c:a1e0:b1a::/64"))
-
---- `host:port`, an IPv6 host in brackets.
-local function target(host: string, port: integer): string
-  if host:find(":", 1, true) then host = "[" .. host .. "]" end
-  return host .. ":" .. tostring(port)
-end
 
 --- Whether `address`, a numeric address, is one of the tailnet's.
 local function on_tailnet(address: string): boolean
@@ -408,144 +409,32 @@ end
 --- One connection's settings, each chosen.
 local record Run
   dial: Proxy.Dial
-  digest?: string
+  --- What a request is held to, the password among it.
+  terms: Front.Terms
   pac?: function(): string
   status?: function(): string
   home?: function(): string
   own?: function(host: string): boolean
   stats: Proxy.Stats
   log: function(line: string)
-  head: integer
   connect: integer
   idle: integer
 end
 
---- Whether `given` is the password, compared in constant time: both are
---- hashed to a fixed length, and every byte of the digests is compared.
-local function is_password(run: Run, given: string): boolean
-  local want = assert(run.digest)
-  local have = Hash.sha256(given)
-  local diff = 0
-  for i = 1, #want do
-    diff = diff | (String.byte_at(have, i) ~ String.byte_at(want, i))
-  end
-  return diff == 0
-end
-
---- The password of a Basic `Proxy-Authorization` value, or nil.
-local function basic_password(authorization?: string): string?
-  if authorization == nil then return nil end
-  local scheme, rest = authorization:match("^(%S+)%s+(.-)%s*$")
-  if scheme == nil or rest == nil or Wire.lower(scheme) ~= "basic" then return nil end
-  local decoded, _ = Codec.unbase64(rest)
-  if decoded == nil then return nil end
-  return decoded:match("^[^:]*:(.*)$")
-end
-
---- `conn`'s next bytes before `deadline`: the bytes, or nil and why ("" at
---- the end).
-local function read_before(conn: Net.Conn, deadline: integer): string?, string
-  local left = deadline - Clock.monotonic_ns()
-  if left <= 0 then return nil, Poll.TIMEOUT end
-  conn:set_timeout(left)
-  local data, why = conn:read(CHUNK)
-  if data == nil then return nil, why.message end
-  if data == false then return nil, "" end
-  return data, ""
-end
-
---- Sends `text`, waiting at most `ns`: whether it went.
-local function send(conn: Net.Conn, text: string, ns: integer): boolean
-  conn:set_timeout(ns)
-  local ok, _ = conn:write(text)
-  return ok == true
-end
-
---- Carries bytes both ways between `client` and `far` until both have
---- ended what they send, one fails, or no byte moves either way for
---- `run.idle`. A side that ends is passed on as a half-close. `first`
---- goes to `far` first; `answer`, where given, rewrites what `far` sends.
+--- Carries bytes both ways between `client` and `far` ([`Tunnel.run`]),
+--- counted in `run.stats`. `first` goes to `far` first; `answer`, where
+--- given, rewrites what `far` sends.
 local function carry(run: Run, client: Net.Conn, far: Net.Conn, first: string, answer?: Wire.ResponseCloser)
-  local stamp = Clock.monotonic_ns()
-  local over = false
   local stats = run.stats
-  local function pump(from: Net.Conn, to: Net.Conn, up: boolean, rewrite?: Wire.ResponseCloser)
-    while not over do
-      local left = run.idle - (Clock.monotonic_ns() - stamp)
-      if left <= 0 then
-        over = true
-        return
-      end
-      from:set_timeout(left)
-      local data, why = from:read(CHUNK)
-      if over then return end
-      if data == false then
-        local _, _ = to:shutdown("write")
-        return
-      end
-      if data == nil then
-        if why.kind ~= "timeout" then
-          over = true
-          return
-        end
-      else
-        local out: string = data
-        if rewrite ~= nil then
-          local rewritten, _ = rewrite:feed(data)
-          if rewritten == nil then
-            over = true
-            return
-          end
-          out = rewritten
-        end
-        stamp = Clock.monotonic_ns()
-        if out ~= "" and not send(to, out, run.idle) then
-          over = true
-          return
-        end
-        if up then stats.up = stats.up + #out else stats.down = stats.down + #out end
-      end
-    end
-  end
   stats.open, stats.served = stats.open + 1, stats.served + 1
-  local done = false
-  -- A kill ends this task alone: closing both sides fails what `down` waits for.
-  local _ <close> = Defer.new(function()
-    stats.open = stats.open - 1
-    if done then return end
-    over = true
-    local _, _ = far:close()
-    local _, _ = client:close()
-  end)
-  if first ~= "" and not send(far, first, run.idle) then return end
-  stats.up = stats.up + #first
-  local down = Poll.spawn(function()
-    pump(far, client, false, answer)
-    -- One side failing ends the other's wait, a write to the far side too.
-    if over then
-      local _, _ = client:close()
-      local _, _ = far:close()
-    end
-  end)
-  pump(client, far, true)
-  if over then
-    local _, _ = far:close()
-    local _, _ = client:close()
-  end
-  local _, _ = down:join()
-  done = true
-end
-
---- Ends a refused connection after its reply: the client's side is shut
---- and what it still sends read for a moment, so the reply is not lost to
---- a reset that unread bytes make.
-local function close_refused(conn: Net.Conn)
-  local _, _ = conn:shutdown("write")
-  conn:set_timeout(Clock.ms(200))
-  for _ = 1, 2 do
-    local data, _ = conn:read(CHUNK)
-    if data == nil or data == false then break end
-  end
+  local _ <close> = Defer.new(function() stats.open = stats.open - 1 end)
+  local _ = Tunnel.run({
+    conn = client, name = "from the client", first = first,
+    filter = Tunnel.through(nil, function(count: integer) stats.up = stats.up + count end),
+  }, {
+    conn = far, name = "from the far side",
+    filter = Tunnel.through(answer, function(count: integer) stats.down = stats.down + count end),
+  }, run.idle)
 end
 
 --- Whether `why` is [`Proxy.tailnet`]'s refusal of a host that is not
@@ -554,18 +443,18 @@ function Proxy.is_outside(why: Failure): boolean
   return why.message:find(OUTSIDE, 1, true) ~= nil
 end
 
---- The status of a CONNECT reply, and the SOCKS5 reply, for a dial that
---- failed with `why`.
-local function failed(why: Failure): integer, Wire.SocksReply
-  local words = Wire.lower(tostring(why))
-  -- First: Proxy.tailnet's words name the host the client asked for,
-  -- which may hold any of the words below.
-  if Proxy.is_outside(why) then return 403, "not_allowed" end
-  if why.message == Poll.TIMEOUT or words:find("timed out", 1, true) ~= nil then
-    return 504, "ttl_expired"
-  end
-  if words:find("refused", 1, true) ~= nil then return 502, "refused" end
-  return 502, "host_unreachable"
+--- The refusal that tells of a dial to `host` that failed with `why`.
+local function failed(why: Failure): Front.Refusal
+  local words = tostring(why)
+  if Proxy.is_outside(why) then return Front.refusal(words, 403, "not_allowed") end
+  if why.message == Poll.TIMEOUT then return Front.unreached(words, why.message) end
+  -- The client chose the host's name, whose words must not choose the
+  -- reply: a message that names it (cut short, from a further proxy) gives
+  -- no cause, and the cause of any other is past its last ": ". No host
+  -- holds a space.
+  local named = words:find(" is named ", 1, true) ~= nil
+  local cause = if named then "" else words:match("^.*: (.*)$") or words end
+  return Front.unreached(words, cause)
 end
 
 --- A reply of the proxy's own page, `body` of type `kind`.
@@ -575,14 +464,10 @@ local function page_reply(kind: string, body: string): string
     "Cross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n%s"):format(kind, #body, body)
 end
 
---- The reply refusing a request with no (or a wrong) credential.
-local AUTH_REPLY <const> = "HTTP/1.1 407 Proxy Authentication Required\r\n" ..
-  "Proxy-Authenticate: Basic realm=\"cosmic tailscale proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-
 --- The reply asking a browser for the password before the status page,
 --- which it asks of the proxy as of a server, not through it.
 local STATUS_AUTH_REPLY <const> = "HTTP/1.1 401 Unauthorized\r\n" ..
-  "WWW-Authenticate: Basic realm=\"cosmic tailscale proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+  "WWW-Authenticate: Basic realm=\"" .. REALM .. "\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
 
 --- The whole head of a request whose first bytes, `seen`, are read: read
 --- on until its empty line, at most CHUNK bytes, before `deadline`; nil
@@ -591,7 +476,7 @@ local function read_head(conn: Net.Conn, seen: string, deadline: integer): strin
   local head = seen
   while head:find("\r\n\r\n", 1, true) == nil do
     if #head > CHUNK then return nil end
-    local data, _ = read_before(conn, deadline)
+    local data, _ = Front.read_before(conn, deadline, CHUNK)
     if data == nil then return nil end
     head = head .. data
   end
@@ -617,228 +502,57 @@ local function header_of(head: string, name: string): string?
   return nil
 end
 
---- Serves an HTTP connection whose first bytes are `first`.
-local function serve_http(run: Run, conn: Net.Conn, first: string)
-  local deadline = Clock.monotonic_ns() + run.head
-  local reader = Wire.connect_reader()
-  local all = ""
-  local pending = first
-  local request: Wire.Connect
-  while true do
-    local data: string?
-    local why = ""
-    if pending ~= "" then
-      data, pending = pending, ""
-    else
-      data, why = read_before(conn, deadline)
-    end
-    if data == nil then
-      if why == Poll.TIMEOUT then
-        local _ = send(conn, Wire.connect_refusal(408, "request not received within " .. String.counted(run.head // Clock.seconds(1), "second")),
-          Clock.seconds(1))
-        close_refused(conn)
-      end
-      return
-    end
-    all = all .. data
-    request = reader:feed(data)
-    if request.status ~= "more" then break end
-  end
-  if request.status == "refused" then
-    -- The proxy's own pages: asked of it, not through it.
-    local page = all:match("^GET (/[%w._-]*)[ ?]")
-    local pac, report = run.pac, run.status
-    if (page == "/proxy.pac" and pac ~= nil) or (page == "/status" and report ~= nil) then
-      local head = read_head(conn, all, deadline)
-      if head == nil then
-        run.log("refused a request for a page of the proxy whose head did not end in time or in 16 KB")
-        local _ = send(conn, Wire.connect_refusal(431, "the request's head did not end in time or in 16 KB"),
-          Clock.seconds(1))
-        close_refused(conn)
-        return
-      end
-      -- A page of another site must not read these, by a name rebound to
-      -- this address or by a script tag: the PAC file is a script, and
-      -- names the tailnet.
-      if not local_host(header_of(head, "host")) then
-        run.log("refused a page of the proxy asked for by another host's name")
-        local _ = send(conn, Wire.connect_refusal(421, "ask for this page by an address or localhost"), Clock.seconds(1))
-        close_refused(conn)
-        return
-      end
-      -- A link followed to it is read by the person alone.
-      local site = header_of(head, "sec-fetch-site")
-      local followed = header_of(head, "sec-fetch-mode") == "navigate" and header_of(head, "sec-fetch-dest") == "document"
-      if (site == "cross-site" or site == "same-site") and not followed then
-        run.log("refused a page of the proxy to another site's page")
-        local _ = send(conn, Wire.connect_refusal(403, "this page is not for another site's"), Clock.seconds(1))
-        close_refused(conn)
-        return
-      end
-      if page == "/proxy.pac" then
-        local _ = send(conn, page_reply("application/x-ns-proxy-autoconfig", pac!()), Clock.seconds(5))
-        close_refused(conn)
-        return
-      end
-      if run.digest ~= nil then
-        local given = basic_password(header_of(head, "authorization"))
-        if given == nil or not is_password(run, given) then
-          if given ~= nil then run.log("refused the status page a wrong credential") end
-          local _ = send(conn, STATUS_AUTH_REPLY, Clock.seconds(1))
-          close_refused(conn)
-          return
-        end
-      end
-      local _ = send(conn, page_reply("text/plain; charset=utf-8", report!()), Clock.seconds(5))
-      close_refused(conn)
-      return
-    end
-    local status = assert(request.http_status)
-    run.log("refused a request: " .. assert(request.reason))
-    if status ~= 0 then
-      local _ = send(conn, Wire.connect_refusal(status, assert(request.reason)), Clock.seconds(1))
-    end
-    close_refused(conn)
-    return
-  end
-  if run.digest ~= nil then
-    local password = basic_password(request.authorization)
-    if password == nil or not is_password(run, password) then
-      -- A client sends its credential once asked: no news until it is wrong.
-      if password ~= nil then run.log("refused a request with a wrong credential") end
-      local _ = send(conn, AUTH_REPLY, Clock.seconds(1))
-      close_refused(conn)
-      return
-    end
-  end
-  local host, port = assert(request.host), assert(request.port)
-  local asked = request.forward
-  if asked ~= nil and run.home ~= nil and run.own ~= nil and assert(run.own)(host) then
-    -- `/` alone: a browser asks for an icon too, and each page pings every peer.
-    local reply = if port == 80 and asked:find("^GET / HTTP/") ~= nil then
-      page_reply("text/html; charset=utf-8", assert(run.home)()) else
-      Wire.connect_refusal(404, "the proxy's own name has its home page alone") end
-    local _ = send(conn, reply, Clock.seconds(5))
-    close_refused(conn)
-    return
-  end
-  local far, why = run.dial(host, port, run.connect)
-  if far == nil then
-    local status = failed(why)
-    run.log(("%s: %s"):format(target(host, port), tostring(why)))
-    local _ = send(conn, Wire.connect_refusal(status, tostring(why)), Clock.seconds(1))
-    close_refused(conn)
-    return
-  end
-  local leftover = all:sub(request.consumed + 1)
-  local forward = request.forward
-  if forward ~= nil then
-    carry(run, conn, far, forward .. leftover, Wire.response_closer())
-  else
-    if not send(conn, Wire.connect_ok(), run.idle) then
-      local _, _ = far:close()
-      return
-    end
-    carry(run, conn, far, leftover)
-  end
-  local _, _ = far:close()
+--- Answers `conn` with `reply`, waiting at most `ns`, and ends it.
+local function answer(conn: Net.Conn, reply: string, ns: integer)
+  local _ = send(conn, reply, ns)
+  Front.close_refused(conn)
 end
 
---- The bytes a client sent past the message read so far.
-local record Pending
-  mut rest: string
-end
-
---- Reads from `conn` into a reader fed by `feed` until it decides, before
---- `deadline`: what it decided, `pending.rest` then the bytes after it; or
---- nil where the client closed or the wait ran out. `pending.rest` is fed
---- first.
-local function decide<T>(conn: Net.Conn, deadline: integer, pending: Pending, feed: function(string): T,
-                         status: function(T): Wire.Status, consumed: function(T): integer): T?
-  local held = ""
-  local rest = pending.rest
-  pending.rest = ""
-  while true do
-    local data: string
-    if rest ~= "" then
-      data, rest = rest, ""
-    else
-      local got, _ = read_before(conn, deadline)
-      if got == nil then return nil end
-      data = got
+--- Answers a request for one of the proxy's own pages, asked of it and not
+--- through it, whose first bytes are `seen`: whether it was one.
+local function serve_page(run: Run, conn: Net.Conn, seen: string, deadline: integer): boolean
+  local page = seen:match("^GET (/[%w._-]*)[ ?]")
+  local pac, report = run.pac, run.status
+  if not ((page == "/proxy.pac" and pac ~= nil) or (page == "/status" and report ~= nil)) then
+    return false
+  end
+  local head = read_head(conn, seen, deadline)
+  if head == nil then
+    run.log("refused a request for a page of the proxy whose head did not end in time or in 16 KB")
+    answer(conn, Wire.connect_refusal(431, "the request's head did not end in time or in 16 KB"), Clock.seconds(1))
+    return true
+  end
+  -- A page of another site must not read these, by a name rebound to
+  -- this address or by a script tag: the PAC file is a script, and
+  -- names the tailnet.
+  if not local_host(header_of(head, "host")) then
+    run.log("refused a page of the proxy asked for by another host's name")
+    answer(conn, Wire.connect_refusal(421, "ask for this page by an address or localhost"), Clock.seconds(1))
+    return true
+  end
+  -- A link followed to it is read by the person alone.
+  local site = header_of(head, "sec-fetch-site")
+  local followed = header_of(head, "sec-fetch-mode") == "navigate" and header_of(head, "sec-fetch-dest") == "document"
+  if (site == "cross-site" or site == "same-site") and not followed then
+    run.log("refused a page of the proxy to another site's page")
+    answer(conn, Wire.connect_refusal(403, "this page is not for another site's"), Clock.seconds(1))
+    return true
+  end
+  if page == "/proxy.pac" then
+    answer(conn, page_reply("application/x-ns-proxy-autoconfig", pac!()), Clock.seconds(5))
+    return true
+  end
+  local digest = run.terms.digest
+  if digest ~= nil then
+    local given, _ = Front.basic_password(header_of(head, "authorization"))
+    if given == nil or not Front.matches(digest, given) then
+      if given ~= nil then run.log("refused the status page a wrong credential") end
+      answer(conn, STATUS_AUTH_REPLY, Clock.seconds(1))
+      return true
     end
-    held = held .. data
-    local answer = feed(data)
-    if status(answer) ~= "more" then
-      pending.rest = held:sub(consumed(answer) + 1)
-      return answer
-    end
-    if #held > CHUNK then return nil end
   end
-end
-
---- Serves a SOCKS5 connection whose first bytes are `first`.
-local function serve_socks(run: Run, conn: Net.Conn, first: string)
-  local deadline = Clock.monotonic_ns() + run.head
-  local wants_password = run.digest ~= nil
-  local greeting = Wire.socks_greeting_reader(wants_password)
-  local pending: Pending = { rest = first }
-  local greeted = decide(conn, deadline, pending, function(chunk: string): Wire.SocksGreeting
-    return greeting:feed(chunk)
-  end, function(g: Wire.SocksGreeting): Wire.Status return g.status end,
-    function(g: Wire.SocksGreeting): integer return g.consumed end)
-  if greeted == nil then return end
-  if greeted.status == "refused" then
-    run.log(if greeted.method == 255 and wants_password then
-      "refused a SOCKS5 client that offered no username/password authentication" else
-      "refused a SOCKS5 greeting: " .. assert(greeted.reason) end)
-    if greeted.method == 255 then
-      local _ = send(conn, Wire.socks_method_reply(255), Clock.seconds(1))
-    end
-    close_refused(conn)
-    return
-  end
-  if not send(conn, Wire.socks_method_reply(assert(greeted.method)), run.head) then return end
-  if wants_password then
-    local auth = Wire.socks_auth_reader()
-    local given = decide(conn, deadline, pending, function(chunk: string): Wire.SocksAuth
-      return auth:feed(chunk)
-    end, function(a: Wire.SocksAuth): Wire.Status return a.status end,
-      function(a: Wire.SocksAuth): integer return a.consumed end)
-    if given == nil then return end
-    if given.status == "refused" or not is_password(run, assert(given.password)) then
-      run.log("refused a SOCKS5 client with no or a wrong credential")
-      local _ = send(conn, Wire.socks_auth_reply(false), Clock.seconds(1))
-      close_refused(conn)
-      return
-    end
-    if not send(conn, Wire.socks_auth_reply(true), run.head) then return end
-  end
-  local reader = Wire.socks_request_reader()
-  local request = decide(conn, deadline, pending, function(chunk: string): Wire.SocksRequest
-    return reader:feed(chunk)
-  end, function(r: Wire.SocksRequest): Wire.Status return r.status end,
-    function(r: Wire.SocksRequest): integer return r.consumed end)
-  if request == nil then return end
-  if request.status == "refused" then
-    run.log("refused a SOCKS5 request: " .. assert(request.reason))
-    local _ = send(conn, Wire.socks_reply(assert(request.reply)), Clock.seconds(1))
-    close_refused(conn)
-    return
-  end
-  local host, port = assert(request.host), assert(request.port)
-  local far, why = run.dial(host, port, run.connect)
-  if far == nil then
-    local _, reply = failed(why)
-    run.log(("%s: %s"):format(target(host, port), tostring(why)))
-    local _ = send(conn, Wire.socks_reply(reply), Clock.seconds(1))
-    close_refused(conn)
-    return
-  end
-  if send(conn, Wire.socks_reply("succeeded"), run.idle) then
-    carry(run, conn, far, pending.rest)
-  end
-  local _, _ = far:close()
+  answer(conn, page_reply("text/plain; charset=utf-8", report!()), Clock.seconds(5))
+  return true
 end
 
 --- How long the head of another proxy's answer may be.
@@ -914,6 +628,7 @@ local function chosen(opts: Proxy.Options): Run
   local t = opts.timeouts or {}
   local stats: Proxy.Stats = opts.stats or { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   local log = opts.log
+  local head = t.head or HEAD_NS
   return {
     dial = opts.dial, pac = opts.pac, status = opts.status, home = opts.home, own = opts.own, stats = stats,
     -- Every line the proxy logs is of a refusal or a failure.
@@ -921,8 +636,11 @@ local function chosen(opts: Proxy.Options): Run
       stats.refused = stats.refused + 1
       if log ~= nil then log(line) end
     end,
-    digest = if password ~= nil then Hash.sha256(password) else nil end,
-    head = t.head or HEAD_NS, connect = t.connect or CONNECT_NS, idle = t.idle or IDLE_NS,
+    terms = {
+      digest = if password ~= nil then Hash.sha256(password) else nil end, secret = "the proxy's password",
+      realm = REALM, server = "the proxy", first_ns = head, head_ns = head, cap = CHUNK,
+    },
+    connect = t.connect or CONNECT_NS, idle = t.idle or IDLE_NS,
   }
 end
 
@@ -946,13 +664,45 @@ end
 --- where `opts.password` is empty or longer than 255 bytes.
 function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
   local run = chosen(opts)
-  local first, _ = read_before(conn, Clock.monotonic_ns() + run.head)
+  local deadline = Clock.monotonic_ns() + run.terms.first_ns
+  local first, _ = Front.read_before(conn, deadline, CHUNK)
   if first == nil then return end
-  if first:byte(1) == 5 then
-    serve_socks(run, conn, first)
-  else
-    serve_http(run, conn, first)
+  local protocol = Front.protocol(first)
+  local asked = Front.read(conn, protocol, first, deadline, run.terms)
+  local refused = asked.refused
+  if refused ~= nil then
+    if refused.cause == "closed" then return end
+    if protocol == "connect" and refused.cause == "request" and serve_page(run, conn, asked.rest, deadline) then
+      return
+    end
+    -- A client sends its credential once asked: no news until it is wrong.
+    if refused.cause ~= "unauthenticated" then
+      run.log(("refused %s request: %s"):format(if protocol == "socks5" then "a SOCKS5" else "a" end, refused.reason))
+    end
+    Front.refuse(conn, protocol, refused, run.terms)
+    return
   end
+  local host, port, forward = asked.host, asked.port, asked.forward
+  local home, own = run.home, run.own
+  if forward ~= nil and home ~= nil and own ~= nil and own(host) then
+    -- `/` alone: a browser asks for an icon too, and each page pings every peer.
+    answer(conn, if port == 80 and forward:find("^GET / HTTP/") ~= nil then
+      page_reply("text/html; charset=utf-8", home()) else
+      Wire.connect_refusal(404, "the proxy's own name has its home page alone") end, Clock.seconds(5))
+    return
+  end
+  local far, why = run.dial(host, port, run.connect)
+  if far == nil then
+    run.log(("%s: %s"):format(target(host, port), tostring(why)))
+    Front.refuse(conn, protocol, failed(why), run.terms)
+    return
+  end
+  if forward ~= nil then
+    carry(run, conn, far, forward .. asked.rest, Wire.response_closer())
+  elseif Front.accept(conn, protocol, run.idle) then
+    carry(run, conn, far, asked.rest)
+  end
+  local _, _ = far:close()
 end
 
 return Proxy
