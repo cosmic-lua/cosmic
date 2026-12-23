@@ -190,8 +190,9 @@ local function clock(fraction: number): string
 end
 
 local function date(serial: number, from1904: boolean): string
-  -- Excel's last day is 9999-12-31, whose serial is 2958465.
-  if serial < 0 or serial >= 2958466 then return tostring(serial) end
+  local epoch = assert(Time.parse_date(if from1904 then "1904-01-01" else "1899-12-30" end))
+  -- cosmic.time ends in the year 2262: a later day is shown as its number.
+  if serial < 0 or epoch + (serial + 1) * 86400e9 >= 2 ^ 63 then return tostring(serial) end
   local days = serial
   if not from1904 then
     if serial < 1 then return clock(serial) end
@@ -201,12 +202,12 @@ local function date(serial: number, from1904: boolean): string
     end
     if serial < 60 then days = serial + 1 end
   end
-  local epoch = assert(Time.parse_date(if from1904 then "1904-01-01" else "1899-12-30" end))
   local ns = epoch + math.floor(days * 86400 + 0.5) * 1000000000
   if days == math.floor(days) then return Time.format_date(ns) end
   return (Time.format_rfc3339(ns):gsub("Z$", ""))
 end
 assert(date(0, true) == "1904-01-01" and date(1.5, true) == "1904-01-02T12:00:00")
+assert(date(132000, false) == "2261-05-26" and date(2958465, false) == "2958465")
 ```
 
 ## cells

@@ -573,7 +573,7 @@ local function test_home_from_recent_rounds()
     local zero = idle_socket({ 900, 901 }, { ["900"] = 0 })
     zero:pick_home({ [900] = 30 * ms, [901] = 20 * ms }, now, now)
     assert(zero:home_derp() == 901)
-    for _, s in ipairs({ sock, other, scored, zero }) do
+    for _, s in ipairs({ sock, other, scored, zero, huge }) do
       s:close()
     end
   end)
