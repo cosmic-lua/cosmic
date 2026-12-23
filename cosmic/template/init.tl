@@ -49,7 +49,7 @@
 --- `fmt.date(d.when, "%Y", d.tz)`, the piped value first, and the checker
 --- holds each argument to the function's parameter.
 --- An `{{if}}` or a `{{with}}` holds of a value that is filled
---- ([`html.filled`]): not `nil`, `false` or empty. `""`, a safe value of
+--- ([`Slots.filled`]): not `nil`, `false` or empty. `""`, a safe value of
 --- [`cosmic.html`] that holds `""` (an empty `SafeHtml`) and a table with
 --- no key are empty: an empty list or map, and a record with no field set
 --- too, so `{{with .options}}` over a record of optional fields means "has

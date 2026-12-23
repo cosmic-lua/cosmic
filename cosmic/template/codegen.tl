@@ -363,7 +363,7 @@ local function new_dot(g: Gen): Dot
 end
 
 --- The condition that `expr` holds in a template: it is not nil, not false and not empty (`""`, or a table with no
---- key), as [`html.filled`] says.
+--- key), as [`Slots.filled`] says.
 local function filled(g: Gen, expr: string): string
   return slots_alias(g) .. ".filled(" .. expr .. ")"
 end
@@ -603,7 +603,7 @@ local function helper(g: Gen, ctx: types.Slot): string
 end
 
 --- Adds to `head` what a stage (`_one`) and a tested value (`_sure`) go through, where the template has one: in an
---- `html` template the functions of [`cosmic.template.slots`], and in a `text` one, which does not require it, its own.
+--- `html` template the functions of [`cosmic.template.slots`], and in a `text` one its own.
 local function value_helpers(g: Gen, head: mut {string})
   if g.staged then
     local one = if g.mode == "html" then "local _one = " .. slots_alias(g) .. ".one" else
