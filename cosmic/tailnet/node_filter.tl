@@ -7,12 +7,12 @@
 ---
 ---     local filter = NodeFilter.new(netmap.packet_filter)
 ---     local header = assert(Packet.parse(packet))
----     if filter:allows_in(header) then stack:input(packet) end
+---     if NodeFilter.allows_in(filter, header) then stack:input(packet) end
 ---
 --- As in Go, a TCP segment that is no SYN passes (a connection can only
 --- be opened by one), an ICMP echo reply or error passes, as does any
 --- ICMP to an address a rule opens a port of, a UDP datagram passes
---- where it answers one of the 512 flows this node sent last
+--- where it answers one of the 512 flows of this node last used
 --- ([`NodeFilter.note_out`]) or a rule allows it, and another protocol
 --- passes where a rule names it and opens every port. A rule's `CapGrant`s are
 --- read by [`NodeFilter.caps`]: what the policy grants a peer at an address
@@ -190,6 +190,31 @@ local function rule_of(v: Json.Value): Rule
   }
 end
 
+--- A UDP flow the node sent, in a list of them by when each was last used.
+local record Flow
+  --- Its key ([`flow_key`]).
+  key: string
+  --- The flow used next after it; nil for the newest.
+  mut newer?: Flow
+  --- The flow used last before it; nil for the oldest.
+  mut older?: Flow
+end
+
+--- The UDP flows the node sent, the [`FLOWS_MOST`] last used: the list
+--- and map of Go's flowtrack.Cache. A list, so that using a flow and
+--- dropping the oldest each cost the same however many packets came
+--- before: a peer answers a flow as often as it likes.
+local record Flows
+  --- Each flow by its key.
+  by_key: mut {string: Flow}
+  --- The flow used longest ago.
+  mut oldest?: Flow
+  --- The flow used last.
+  mut newest?: Flow
+  --- How many flows `by_key` holds.
+  mut count: integer
+end
+
 local record NodeFilter
   --- A prefix of addresses: internal.
   type Prefix = Prefix
@@ -203,21 +228,16 @@ local record NodeFilter
   type Grant = Grant
   --- A rule: internal.
   type Rule = Rule
+  --- A UDP flow the node sent: internal.
+  type Flow = Flow
+  --- The UDP flows the node sent, those last used: internal.
+  type Flows = Flows
   --- The filter of a node: see the module's description.
   record Filter
     --- Internal: the rules, in order.
     rules: {Rule}
-    --- Internal: the UDP flows sent, by key: where the key is in `order`.
-    flows: mut {string: integer}
-    --- Internal: the keys of `flows`, by when each was last used, with
-    --- holes where a key moved on.
-    order: mut {integer: string}
-    --- Internal: where `order` starts.
-    mut first: integer
-    --- Internal: where `order` ends.
-    mut last: integer
-    --- Internal: how many flows `flows` holds.
-    mut count: integer
+    --- Internal: the UDP flows sent.
+    flows: Flows
   end
 end
 
@@ -270,13 +290,26 @@ local function matched_ips(f: Filter, header: Packet.Header): boolean
   return false
 end
 
---- Moves `key`, a flow of `f`, to the end of its order, as most lately used.
-local function touch(f: Filter, key: string)
-  local at = f.flows[key]
-  if at ~= nil then f.order[at] = nil end
-  f.last = f.last + 1
-  f.order[f.last] = key
-  f.flows[key] = f.last
+--- Takes `flow` out of the list of `flows`.
+local function unlink(flows: Flows, flow: Flow)
+  local older, newer = flow.older, flow.newer
+  if older ~= nil then older.newer = newer else flows.oldest = newer end
+  if newer ~= nil then newer.older = older else flows.newest = older end
+end
+
+--- Puts `flow`, in no list, into that of `flows` as the newest.
+local function link(flows: Flows, flow: Flow)
+  local last = flows.newest
+  flow.older, flow.newer = last, nil
+  if last ~= nil then last.newer = flow else flows.oldest = flow end
+  flows.newest = flow
+end
+
+--- Makes `flow` of `flows` the most lately used.
+local function touch(flows: Flows, flow: Flow)
+  if flows.newest == flow then return end
+  unlink(flows, flow)
+  link(flows, flow)
 end
 
 --- Whether `header`, a packet that came from a peer, may go on to the
@@ -297,8 +330,9 @@ function NodeFilter.allows_in(f: Filter, header: Packet.Header): boolean
     local sport, dport = ports(header)
     if sport == nil or dport == nil then return false end
     local key = flow_key(header.destination, dport, header.source, sport)
-    if f.flows[key] ~= nil then
-      touch(f, key)
+    local flow = f.flows.by_key[key]
+    if flow ~= nil then
+      touch(f.flows, flow)
       return true
     end
     return matched(f, header, dport)
@@ -331,20 +365,21 @@ function NodeFilter.note_out(f: Filter, packet: string)
   local sport, dport = ports(header)
   if sport == nil or dport == nil then return end
   local key = flow_key(header.source, sport, header.destination, dport)
-  local fresh = f.flows[key] == nil
-  touch(f, key)
-  if fresh then
-    f.count = f.count + 1
-    if f.count > FLOWS_MOST then
-      -- The least lately used goes: the first key `order` still holds.
-      while f.order[f.first] == nil do
-        f.first = f.first + 1
-      end
-      f.flows[f.order[f.first]!] = nil
-      f.order[f.first] = nil
-      f.first = f.first + 1
-      f.count = f.count - 1
-    end
+  local flows = f.flows
+  local known = flows.by_key[key]
+  if known ~= nil then
+    touch(flows, known)
+    return
+  end
+  local flow: Flow = { key = key, newer = nil, older = nil }
+  flows.by_key[key] = flow
+  link(flows, flow)
+  flows.count = flows.count + 1
+  local oldest = flows.oldest
+  if flows.count > FLOWS_MOST and oldest ~= nil then
+    unlink(flows, oldest)
+    flows.by_key[oldest.key] = nil
+    flows.count = flows.count - 1
   end
 end
 
@@ -378,14 +413,13 @@ function NodeFilter.new(rules: {Json.Value}): Filter
   for _, v in ipairs(rules) do
     read[#read + 1] = rule_of(v)
   end
-  return { rules = read, flows = {}, order = {}, first = 1, last = 0, count = 0 }
+  return { rules = read, flows = { by_key = {}, oldest = nil, newest = nil, count = 0 } }
 end
 
 --- The same filter with `rules` in place of its own, keeping the UDP
 --- flows it has seen sent.
 function NodeFilter.renew(f: Filter, rules: {Json.Value}): Filter
-  local made = NodeFilter.new(rules)
-  return { rules = made.rules, flows = f.flows, order = f.order, first = f.first, last = f.last, count = f.count }
+  return { rules = NodeFilter.new(rules).rules, flows = f.flows }
 end
 
 return NodeFilter

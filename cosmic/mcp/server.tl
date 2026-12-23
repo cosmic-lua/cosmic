@@ -68,9 +68,11 @@ local Child = require("cosmic.child")
 local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Errors = require("cosmic.errors")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -85,6 +87,7 @@ local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
+local Sse = require("cosmic.http.sse")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
@@ -393,7 +396,7 @@ local record McpServer
     --- method other than POST, 401 where `spec.authorize` says no (or, with
     --- `spec.oauth`, where no access token `verify` takes comes with it), 415 for a
     --- body that is not `application/json`, 406 for an `Accept` that takes
-    --- no JSON, 400 where the body cannot be read, 413 for a body past
+    --- no JSON (a weight of 0 takes none), 400 where the body cannot be read, 413 for a body past
     --- [`Mcp.MAX_MESSAGE_BYTES`], 400 for a body
     --- that is no JSON-RPC message, and 400 for headers that disagree with the body
     --- (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, and each
@@ -1604,23 +1607,25 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
   local ended = false
   local read_trouble = ""
   -- One line is written at a time, whole: shielded, so a request cancelled mid-write does not tear its line.
+  -- One whose write failed, or whose task was killed within it, may have gone in part: no line follows it.
   local output = Poll.lock("mcp: another line is being written")
   local function send(text: string)
     if not output:acquire() then return end
-    if failure ~= nil then
-      output:release()
-      return
-    end
     local trouble: Failure? = nil
+    local _release <close> = Defer.new(function()
+      if trouble ~= nil then
+        failure = trouble
+        wake:notify_all()
+      end
+      output:release()
+    end)
+    if failure ~= nil then return end
+    -- What a kill, or a raise of the writer, leaves standing.
+    trouble = Failure.new("mcp: a line to the client was cut off as it was written, so no line can follow it")
     Poll.shielded(function()
       local wrote, why = writer:write(text .. "\n")
-      if not wrote then trouble = why end
+      trouble = if wrote then nil else Failure.new("mcp: " .. tostring(why)) end
     end)
-    output:release()
-    if trouble ~= nil then
-      failure = Failure.new("mcp: " .. tostring(trouble))
-      wake:notify_all()
-    end
   end
   local function start(entry: Entry)
     if entry.counted then count = count + 1 end
@@ -1700,6 +1705,16 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
       wake:notify_all()
     end
   end)
+  -- However the serving ends, a kill of this task included. Where the client is gone, so are its subscriptions: what
+  -- runs then is one of them.
+  local _ended <close> = Defer.new(function()
+    reader:cancel()
+    for _, entry in pairs(running) do
+      entry.flight.cancelled = true
+      local task = entry.task
+      if task ~= nil then task:cancel() end
+    end
+  end)
   while failure == nil do
     launch()
     if #inbox > 0 then
@@ -1713,21 +1728,7 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
     end
   end
   local failed = failure
-  if failed ~= nil then
-    reader:cancel()
-    for _, entry in pairs(running) do
-      entry.flight.cancelled = true
-      local task = entry.task
-      if task ~= nil then task:cancel() end
-    end
-    return nil, failed
-  end
-  -- The client is gone, so are its subscriptions: what runs now is one of them.
-  for _, entry in pairs(running) do
-    entry.flight.cancelled = true
-    local task = entry.task
-    if task ~= nil then task:cancel() end
-  end
+  if failed ~= nil then return nil, failed end
   if read_trouble ~= "" and read_trouble ~= Poll.CANCELLED then
     return nil, Failure.new("mcp: " .. read_trouble)
   end
@@ -1764,23 +1765,29 @@ end
 --- Whether the media type `header` names is `want`, its parameters
 --- aside.
 local function media_is(header: string?, want: string): boolean
-  if header == nil then return false end
-  local kind = header:match("^%s*([^;%s]+)")
-  return kind ~= nil and kind:lower() == want
+  return Fields.media_type(header).essence == want
 end
 
---- Whether `accept` takes `want`, as itself or a wildcard.
+--- Whether a range of an Accept header is given a weight of 0: not acceptable (RFC 9110 12.4.2).
+local function refuses(range: Fields.MediaType): boolean
+  return Fields.qvalue(range.params["q"] or "1") == 0
+end
+
+--- Whether `accept` takes `want`, as itself or a wildcard: the most specific range that matches decides,
+--- and of two as specific, one that takes it.
 local function accepts(accept: string?, want: string): boolean
   if accept == nil then return true end
   local major = want:match("^[^/]+") or want
+  local levels: {string:integer} = { [want] = 3, [major .. "/*"] = 2, ["*/*"] = 1 }
+  local best, taken = 0, false
   for item in accept:gmatch("[^,]+") do
-    local kind = item:match("^%s*([^;%s]+)")
-    if kind ~= nil then
-      kind = kind:lower()
-      if kind == want or kind == "*/*" or kind == major .. "/*" then return true end
+    local range = Fields.media_type(item)
+    local level = levels[range.essence] or 0
+    if level > best or (level > 0 and level == best and not taken) then
+      best, taken = level, not refuses(range)
     end
   end
-  return false
+  return taken
 end
 
 --- What the body of a request names that a header must agree with.
@@ -1908,16 +1915,16 @@ local class EventReader is Stream.Reader
       if queued ~= nil then
         self.queue[self.head] = nil
         self.head = self.head + 1
-        return "event: message\ndata: " .. queued .. "\n\n"
+        return Sse.format({ event = "message", data = queued })
       end
       if latest ~= nil then
         self.latest = nil
-        return "event: message\ndata: " .. latest .. "\n\n"
+        return Sse.format({ event = "message", data = latest })
       end
       if final ~= nil then
         self.answer = nil
         self.finished = true
-        return "event: message\ndata: " .. final .. "\n\n"
+        return Sse.format({ event = "message", data = final })
       end
       if self.finished then return false end
       -- A client that leaves has the server close the stream, which wakes this wait.
@@ -1993,8 +2000,8 @@ end
 local function names(accept: string?, want: string): boolean
   if accept == nil then return false end
   for item in accept:gmatch("[^,]+") do
-    local kind = item:match("^%s*([^;%s]+)")
-    if kind ~= nil and kind:lower() == want then return true end
+    local range = Fields.media_type(item)
+    if range.essence == want and not refuses(range) then return true end
   end
   return false
 end
@@ -2138,9 +2145,9 @@ local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServ
     if not accepts(req.headers["accept"], "application/json") then
       return refused(406, Mcp.INVALID_REQUEST, "this server answers application/json")
     end
-    local text, why = Stream.read_up_to(req.body, Mcp.MAX_MESSAGE_BYTES + 1)
-    if text == nil then return refused(400, Mcp.PARSE_ERROR, tostring(why)) end
-    if #text > Mcp.MAX_MESSAGE_BYTES then
+    local text, over = Stream.read_at_most(req.body, Mcp.MAX_MESSAGE_BYTES)
+    if text == nil then return refused(400, Mcp.PARSE_ERROR, tostring(over)) end
+    if over then
       return refused(413, Mcp.INVALID_REQUEST, "the message is too large")
     end
     local message, bad = wire.message(text)
@@ -2267,7 +2274,7 @@ local function main(self: McpServer.Instance, called: string, argv: {string}, fr
   end
   local parsed, trouble = Flags.parse(argv, from or 1, MAIN_OPTIONS)
   if parsed == nil then
-    say("mcp: " .. trouble .. "; --help lists the options")
+    say("mcp: " .. tostring(trouble) .. "; --help lists the options")
     return 2
   end
   if #parsed.words > 0 then

@@ -1,8 +1,7 @@
---- Reads a server-sent event stream (the `text/event-stream` format), as
---- a client gets it: [`Sse.read`] hands each event's data on as it comes,
---- and [`Sse.events`] reads a whole stream. The server's side, which
---- writes streams and fans events out, is [`cosmic.web.sse`]; this module
---- needs none of it.
+--- Server-sent events (the `text/event-stream` format): [`Sse.read`]
+--- hands each event's data on as it comes, [`Sse.events`] reads a whole
+--- stream, and [`Sse.format`] writes one event. Serving streams and
+--- fanning events out is [`cosmic.web.sse`]; this module needs none of it.
 ---
 ---     local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(30) }))
 ---     assert(Sse.read(function(): (string | false) | (nil, Failure) return response:read() end,
@@ -12,6 +11,29 @@
 local Failure = require("cosmic.failure")
 
 local record Sse
+  --- One event. Every field is optional; a field that holds a line ending
+  --- where the wire format could not carry it raises in [`Sse.format`].
+  record Event
+    --- The `id:` field: the client echoes the last one it saw in
+    --- `Last-Event-ID`. Must not hold CR, LF or NUL (raises). An empty id
+    --- resets the client's.
+    id?: string
+    --- The `event:` field (a client sees "message" when none): htmx's
+    --- `sse-swap="name"` listens for it. Must not hold CR, LF or NUL
+    --- (raises; a browser drops an event whose name holds NUL).
+    event?: string
+    --- The `data:` field; any line ending (LF, CR, CRLF) splits it into
+    --- one `data:` line each, so a client rejoins them with LF. For htmx,
+    --- an HTML fragment. A client drops an event that has no data.
+    data?: string
+    --- The `retry:` field, the client's reconnection delay in
+    --- milliseconds; nil or 0 for none. Anything else but a positive
+    --- integer raises.
+    retry?: integer
+    --- A comment (`: text` lines), which a client ignores: a heartbeat.
+    comment?: string
+  end
+
   --- What [`Sse.read`] takes.
   record ReadOptions
     --- The most bytes of an event not yet whole to hold, its line ends
@@ -33,30 +55,45 @@ local DEFAULT_READ_BYTES <const> = 4 * 1024 * 1024
 --- The byte order mark a stream may start with (U+FEFF in UTF-8).
 local BOM <const> = "\239\187\191"
 
---- The data of each whole event in `text_in`, a stream's text from an
---- event's start.
-local function events_of(text_in: string): {string}
+--- `text` with each CRLF and CR, which end a line as LF does, made LF.
+local function unified(text: string): string
+  if text:find("\r", 1, true) == nil then return text end
+  return (text:gsub("\r\n", "\n"):gsub("\r", "\n"))
+end
+
+--- The data of each whole event in `text`, a stream's text from an
+--- event's start, its line ends all LF. An event ends at a blank line,
+--- and one the stream ends inside is dropped, as the event stream
+--- format has it.
+local function events_of(text: string): {string}
   local out: mut {string} = {}
-  local data: mut {string} = {}
-  local function flush()
-    if #data > 0 then
-      local joined = table.concat(data, "\n")
-      out[#out + 1] = joined
-      data = {}
+  -- The data of the event so far, and its lines apart once it has two.
+  local data: string? = nil
+  local lines: (mut {string})? = nil
+  local at = 1
+  while true do
+    local stop = text:find("\n", at, true)
+    if stop == nil then return out end
+    if stop == at then
+      if data ~= nil then
+        out[#out + 1] = if lines ~= nil then table.concat(lines, "\n") else data end
+        data, lines = nil, nil
+      end
+    elseif text:find("^data[:\n]", at) ~= nil then
+      -- Past the colon, where there is one, and one space after it.
+      local from = at + 5
+      if from < stop and text:byte(from) == 32 then from = from + 1 end
+      local value = text:sub(from, stop - 1)
+      if data == nil then
+        data = value
+      elseif lines == nil then
+        lines = { data, value }
+      else
+        lines[#lines + 1] = value
+      end
     end
+    at = stop + 1
   end
-  -- A line ends at CRLF, LF or CR; an event, at a blank line, and one
-  -- the stream ends inside is dropped, as the event stream format has it.
-  local text = text_in:gsub("\r\n", "\n"):gsub("\r", "\n")
-  for line in text:gmatch("([^\n]*)\n") do
-    if line == "" then
-      flush()
-    else
-      local field, value = line:match("^([^:]*):? ?(.*)$")
-      if field == "data" and value ~= nil then data[#data + 1] = value end
-    end
-  end
-  return out
 end
 
 --- The data of each whole event in `body`, a whole stream: an event's
@@ -65,7 +102,72 @@ end
 --- ends inside.
 function Sse.events(body: string): {string}
   -- A byte order mark that starts the stream is not its text.
-  return events_of(if body:sub(1, #BOM) == BOM then body:sub(#BOM + 1) else body end)
+  return events_of(unified(if body:sub(1, #BOM) == BOM then body:sub(#BOM + 1) else body end))
+end
+
+--- The lines of `text`, any of LF, CR and CRLF ending one; a final line
+--- ending gives a last empty line.
+local function lines_of(text: string): {string}
+  local whole = unified(text)
+  if whole:find("\n", 1, true) == nil then return { whole } end
+  local lines: mut {string} = {}
+  for line in (whole .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
+  return lines
+end
+
+--- Raises unless `value` is a string without the bytes in `forbidden`
+--- (a pattern class).
+local function field_text(name: string, value: any, forbidden: string): string
+  if not value is string then error("sse: " .. name .. " must be a string", 3) end
+  if value:find(forbidden) then
+    error("sse: " .. name .. " must not hold a line ending" .. (if forbidden:find("%z", 1, true) then " or NUL" else "" end), 3)
+  end
+  return value
+end
+
+--- Writes `ev` in the wire format: lines `field: value`, ended by a
+--- blank line. Whatever `ev` holds, the result is one event at most: a
+--- line ending in `data` or `comment` starts another line of the same
+--- field, and an `id`, `event` or `retry` that could start a field of
+--- its own raises. An event with no field gives "". The text is not
+--- checked to be UTF-8; a client reads bad bytes as U+FFFD.
+function Sse.format(ev: Sse.Event): string
+  if type(ev) ~= "table" then error("sse: an event must be a table", 2) end
+  local out: mut {string} = {}
+  local comment = ev.comment
+  if comment ~= nil then
+    if type(comment) ~= "string" then error("sse: comment must be a string", 2) end
+    for _, line in ipairs(lines_of(comment)) do
+      out[#out + 1] = ": " .. line .. "\n"
+    end
+  end
+  local event = ev.event
+  if event ~= nil and event ~= "" then
+    out[#out + 1] = "event: " .. field_text("event", event, "[\r\n%z]") .. "\n"
+  end
+  local id = ev.id
+  if id ~= nil then
+    out[#out + 1] = "id: " .. field_text("id", id, "[\r\n%z]") .. "\n"
+  end
+  local retry = ev.retry
+  if retry ~= nil and retry ~= 0 then
+    if retry < 0 then
+      error("sse: retry must be a positive integer of milliseconds", 2)
+    end
+    out[#out + 1] = ("retry: %d\n"):format(retry)
+  end
+  local data = ev.data
+  if data ~= nil then
+    if type(data) ~= "string" then error("sse: data must be a string", 2) end
+    for _, line in ipairs(lines_of(data)) do
+      out[#out + 1] = "data: " .. line .. "\n"
+    end
+  end
+  if #out == 0 then return "" end
+  out[#out + 1] = "\n"
+  return table.concat(out)
 end
 
 --- A splitter of an event stream as it comes, and what it holds of an
@@ -109,17 +211,21 @@ local function splitting(most: integer): Split
     local c = if cr then "\r" .. chunk else chunk end
     cr = c:sub(-1) == "\r"
     if cr then c = c:sub(1, -2) end
-    c = c:gsub("\r\n", "\n"):gsub("\r", "\n")
+    c = unified(c)
     if c == "" then return {} end
-    if (last_byte .. c):find("\n\n", 1, true) == nil then
+    local ends = (last_byte == "\n" and c:byte(1) == 10) or c:find("\n\n", 1, true) ~= nil
+    if not ends then
       parts[#parts + 1] = c
       size = size + #c
       last_byte = c:sub(-1)
       if size > most then return nil end
       return {}
     end
-    parts[#parts + 1] = c
-    local text = table.concat(parts)
+    local text = c
+    if size > 0 then
+      parts[#parts + 1] = c
+      text = table.concat(parts)
+    end
     local last = 0
     local at = 1
     while true do

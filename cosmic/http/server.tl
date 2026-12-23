@@ -748,7 +748,7 @@ end
 ---
 ---     assert(Server.check({ status = 200, body = "hi" }))
 ---     local ok, why = Server.check({ status = 200, body = "hi", length = 5 })
----     assert(not ok and tostring(why):find("Content-Length", 1, true))
+---     assert(not ok and tostring(why):find("Content-Length", 1, true) ~= nil)
 --- @param reply Server.Reply The handler's result
 --- @param method string | nil The request's method
 --- @return true | false True, or nil and a Failure saying why it cannot be sent
@@ -1680,7 +1680,7 @@ end
 ---
 --- A connection serves one request after another (keep-alive), and
 --- handles requests pipelined on it in order; it closes after a reply
---- to HTTP/1.0, to `Connection: close`, with `Reply.close`, and once the server is
+--- to HTTP/1.0, to `Connection: close`, with [`Reply.close`], and once the server is
 --- stopping; a 4xx or 5xx reply keeps it open (a handler wanting it
 --- closed says `close`), unless the request's body was left unread and
 --- could not be dropped (past `limits.body_bytes`, malformed, or slower
@@ -1786,7 +1786,8 @@ end
 ---     local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
 ---       return { status = 200, body = "hi" }
 ---     end }, function(address: Net.Address)
----       local got = assert(Http.get("http://127.0.0.1:" .. tostring(address.port) .. "/"))
+---       local got = assert(Http.get("http://127.0.0.1:" .. tostring(address.port) .. "/",
+---         { timeout_ns = Clock.seconds(5) }))
 ---       assert(got.body == "hi")
 ---     end))
 ---     assert(#said == 0)
@@ -1851,9 +1852,10 @@ end
 --- - "whole": 200 with every byte, as though no Range were sent.
 ---
 ---     local r = Server.range(req.headers["range"], #data)
----     if r.kind == "span" then
----       return { status = 206, body = data:sub(r.first + 1, r.last + 1),
----         headers = { ["Content-Range"] = ("bytes %d-%d/%d"):format(r.first, r.last, #data) } }
+---     local first, last = r.first, r.last
+---     if first ~= nil and last ~= nil then
+---       return { status = 206, body = data:sub(first + 1, last + 1),
+---         headers = { ["Content-Range"] = ("bytes %d-%d/%d"):format(first, last, #data) } }
 ---     end
 ---
 --- One range is served, in each of its forms: `bytes=a-b` (`b` past

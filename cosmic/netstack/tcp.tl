@@ -20,11 +20,13 @@
 --- went silent, and data held unsent while the way out is full
 --- ([`Link.ready`]), not lost to it.
 
+local Failure = require("cosmic.failure")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local rack = require("cosmic.netstack.rack")
 local rate = require("cosmic.netstack.rate")
 local raw = require("internal.cosmic.text")
+local sys = require("cosmic.sys")
 
 local FIN <const> = 0x01
 local SYN <const> = 0x02
@@ -140,6 +142,39 @@ local enum State
   "LAST-ACK"
   "TIME-WAIT"
   "CLOSED"
+end
+
+--- The first place in `rising`, whose items only rise, of one past `at`;
+--- one past its end where none is.
+local function first_past(rising: {integer}, at: integer): integer
+  local lo, hi = 1, #rising + 1
+  while lo < hi do
+    local mid = (lo + hi) // 2
+    if rising[mid]! <= at then lo = mid + 1 else hi = mid end
+  end
+  return lo
+end
+
+--- `list` with `item`, or nothing, in place of the `gone` items from
+--- `from` on: itself, or, where many go, a copy, so that they cost one
+--- walk of it and not one each.
+local function spliced<T>(list: mut {T}, from: integer, gone: integer, item?: T): mut {T}
+  if gone <= 2 then
+    for _ = 1, gone do
+      table.remove(list, from)
+    end
+    if item ~= nil then table.insert(list, from, item) end
+    return list
+  end
+  local kept: mut {T} = {}
+  for i = 1, from - 1 do
+    kept[#kept + 1] = list[i]!
+  end
+  if item ~= nil then kept[#kept + 1] = item end
+  for i = from + gone, #list do
+    kept[#kept + 1] = list[i]!
+  end
+  return kept
 end
 
 --- A TCP segment as the stack parsed it.
@@ -379,8 +414,13 @@ local class Tcb
   mut ooo_data: mut {string}
   mut ooo_bytes: integer
   mut ooo_fin?: integer
-  --- Where the out-of-order segment that came last starts: its SACK
-  --- block goes first (RFC 2018 4).
+  --- The runs the held segments make, those that meet joined: where each
+  --- starts, and the offset past its end. Kept as they change, for each
+  --- ACK sent while any is held names some.
+  mut runs_at: mut {integer}
+  mut runs_end: mut {integer}
+  --- Where the out-of-order segment that came last starts, held already
+  --- or not: the SACK block it is in goes first (RFC 2018 4).
   mut ooo_last: integer
   --- Set once the peer's FIN is in order: a read past the data ends.
   mut fin_received: boolean
@@ -427,6 +467,8 @@ local class Tcb
 
   --- Why the connection failed: "" until it does. Set with CLOSED.
   mut failure: string
+  --- The errno a kernel's stack would give for `failure`, 0 for none.
+  mut errno: integer
   --- Tasks waiting on a change: data, room, a state.
   waiters: Poll.Waiters
   --- Set once a passive open is on its listener's accept queue, or
@@ -500,31 +542,19 @@ local class Tcb
     local most = MAX_SACK_BLOCKS
     if data_bytes > 0 then most = math.min(most, (self.snd_mss - data_bytes - 4) // 8) end
     if most <= 0 then return "" end
-    -- The held segments' runs, each a block.
-    local starts, held = self.ooo_at, self.ooo_data
-    local run_at: mut {integer} = {}
-    local run_end: mut {integer} = {}
-    local first = 0
-    for i = 1, #starts do
-      local at = starts[i]!
-      local n = #run_end
-      if n >= 1 and n <= #run_end and run_end[n]! == at then
-        run_end[n] = at + #held[i]!
-      else
-        run_at[#run_at + 1] = at
-        run_end[#run_end + 1] = at + #held[i]!
-      end
-      if at == self.ooo_last then first = #run_end end
-    end
+    local runs_at, runs_end = self.runs_at, self.runs_end
+    local first = first_past(runs_end, self.ooo_last)
     local order: mut {integer} = {}
-    if first > 0 then order[1] = first end
-    for i = #run_at, 1, -1 do
-      if i ~= first and #order < most then order[#order + 1] = i end
+    if first <= #runs_at and runs_at[first]! <= self.ooo_last then order[1] = first end
+    local run = #runs_at
+    while run >= 1 and #order < most do
+      if run ~= order[1] then order[#order + 1] = run end
+      run = run - 1
     end
     local parts: mut {string} = { string.pack(">BBBB", 1, 1, 5, 2 + 8 * #order) }
     for _, i in ipairs(order) do
-      parts[#parts + 1] = string.pack(">I4I4", add(self.rcv_nxt, run_at[i]! - self.rcv_at),
-        add(self.rcv_nxt, run_end[i]! - self.rcv_at))
+      parts[#parts + 1] = string.pack(">I4I4", add(self.rcv_nxt, runs_at[i]! - self.rcv_at),
+        add(self.rcv_nxt, runs_end[i]! - self.rcv_at))
     end
     return table.concat(parts)
   end
@@ -723,6 +753,12 @@ local class Tcb
       self.delack_at = at
       self:arm(at)
     end
+  end
+
+  --- `failure`, where it is not "", as what a call returns.
+  function failed(self): Failure
+    if self.errno ~= 0 then return Failure.system(self.errno, nil, self.failure) end
+    return Failure.of_words(self.failure)
   end
 
   --- Ends the connection, `why` its failure ("" for none), and tells
@@ -1368,6 +1404,7 @@ local class Tcb
   function hold(self, at: integer, data: string)
     local starts, held = self.ooo_at, self.ooo_data
     local stop = at + #data
+    self.ooo_last = at
     -- The first held segment that ends past `at`.
     local lo, hi = 1, #starts + 1
     while lo < hi do
@@ -1393,15 +1430,26 @@ local class Tcb
       -- One held covers the back: cut it off too.
       data = data:sub(1, starts[i + covered]! - at)
     end
-    for _ = 1, covered do
-      self.ooo_bytes = self.ooo_bytes - #held[i]!
-      table.remove(starts, i)
-      table.remove(held, i)
+    -- What is held met in the middle of it: nothing of it is new.
+    if data == "" then return end
+    for j = i, i + covered - 1 do
+      self.ooo_bytes = self.ooo_bytes - #held[j]!
     end
-    table.insert(starts, i, at)
-    table.insert(held, i, data)
+    self.ooo_at = spliced(starts, i, covered, at)
+    self.ooo_data = spliced(held, i, covered, data)
     self.ooo_bytes = self.ooo_bytes + #data
-    self.ooo_last = at
+    -- The runs it meets, from the first that ends at `at` or past it,
+    -- join in one.
+    local runs_at, runs_end = self.runs_at, self.runs_end
+    local from, to = at, at + #data
+    local run = first_past(runs_end, at - 1)
+    local met = 0
+    while run + met <= #runs_at and runs_at[run + met]! <= to do
+      from, to = math.min(from, runs_at[run + met]!), math.max(to, runs_end[run + met]!)
+      met = met + 1
+    end
+    self.runs_at = spliced(runs_at, run, met, from)
+    self.runs_end = spliced(runs_end, run, met, to)
   end
 
   --- Moves the held segments the in-order data now reaches.
@@ -1416,13 +1464,12 @@ local class Tcb
       if at + #data > self.rcv_at then self:accept_in_order(data, self.rcv_at - at + 1, #data) end
     end
     if reached == 0 then return end
-    local rest_at: mut {integer} = {}
-    local rest_data: mut {string} = {}
-    for j = reached + 1, n do
-      rest_at[#rest_at + 1] = starts[j]!
-      rest_data[#rest_data + 1] = held[j]!
-    end
-    self.ooo_at, self.ooo_data = rest_at, rest_data
+    self.ooo_at = spliced(starts, 1, reached)
+    self.ooo_data = spliced(held, 1, reached)
+    -- Whole runs are reached: a held segment that met one is in it.
+    local runs = first_past(self.runs_end, self.rcv_at) - 1
+    self.runs_at = spliced(self.runs_at, 1, runs)
+    self.runs_end = spliced(self.runs_end, 1, runs)
   end
 
   --- Takes the peer's FIN, in order now.
@@ -1654,7 +1701,10 @@ local class Tcb
       end
     end
     if flags & RST ~= 0 then
-      if flags & ACK ~= 0 then self:finish("connection refused") end
+      if flags & ACK ~= 0 then
+        self.errno = sys.ECONNREFUSED
+        self:finish("connection refused")
+      end
       return
     end
     if flags & SYN == 0 then return end
@@ -1796,7 +1846,7 @@ local class Tcb
       local state = self.state
       local limit = if state == "SYN-SENT" or state == "SYN-RECEIVED" then MAX_SYNS - 1 else MAX_RETRIES end
       if self.retries > limit then
-        self:reset(if state == "SYN-SENT" then Poll.TIMEOUT else "connection timed out" end)
+        self:reset(if state == "SYN-SENT" or state == "SYN-RECEIVED" then Poll.TIMEOUT else "connection timed out" end)
         return
       end
       if self.snd_una ~= self.snd_max then
@@ -2035,11 +2085,11 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     dupacks = 0, recovering = false, recover = iss, srtt = 0, rttvar = 0, rto = INITIAL_RTO,
     retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,
     irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_from = {}, recv_to = {}, recv_first = 1, recv_last = 0,
-    recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil, ooo_last = -1,
+    recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, runs_at = {}, runs_end = {}, ooo_fin = nil, ooo_last = -1,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
     rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, stalled_at = nil, reo_at = nil, tlp_at = nil, heard_at = 0, probes = 0,
     keepalive = opts.keepalive_ns, wait_since = 0, challenged_at = nil, persist_backoff = 0, unheard = 0, fin_probed = false,
-    failure = "", waiters = Poll.waiters(OUTSIDE), queued = false,
+    failure = "", errno = 0, waiters = Poll.waiters(OUTSIDE), queued = false,
   }
   return tcb
 end

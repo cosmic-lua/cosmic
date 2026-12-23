@@ -259,13 +259,6 @@ end
 
 local text = bind.text
 
---- A run's key as `runs` holds it: its key, then, when it has one,
---- its shared key after a space.
-local function run_key(key: string, shared: string?): string
-  if shared == nil then return key end
-  return key .. " " .. shared
-end
-
 local function record_run(handle: Sqlite.Handle, path: string, name: string,
                           passed: boolean, message: string, ran_at_ns: integer,
                           key: string, run_at_ns: integer, elapsed: integer): boolean, string
@@ -281,7 +274,7 @@ end
 --- Keeps a failure of the test `name` of `path` in `failures`, which a
 --- later run of it does not replace as it replaces its `runs` row: so a
 --- test that failed once and then passed is still named, with its message.
---- `key` is as `runs` holds it ([`run_key`]).
+--- `key` is as `runs` holds it.
 function test.record_failure(handle: Sqlite.Handle, path: string, name: string, message: string,
                              ran_at_ns: integer, key: string, run_at_ns: integer): boolean, string
   local kept, why = handle:run(
@@ -321,7 +314,7 @@ local kept_failures = 10
 local kept_passes = 4
 
 --- Drops every verdict no run has relied on lately, each test's `observed_passes` but the newest `kept_passes`, the
---- `hits_by_test` rows that only such verdicts credited (and the old `coverage_by_test` rows alike) and that no test
+--- `hits_by_test` rows that only such verdicts credited and that no test
 --- may stand on by what it read (`observed_passes`), every
 --- `coverage` snapshot older than the newest `kept_snapshots` runs,
 --- any `test_runs` row no table references any more, and every
@@ -343,8 +336,7 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   end
   local pruned_credits, credits_trouble = handle:exec(
     "DELETE FROM hits_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts) " ..
-      "AND (ran_at_ns, test) NOT IN (SELECT run_at_ns, test FROM observed_passes); " ..
-      "DELETE FROM coverage_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts)")
+      "AND (ran_at_ns, test) NOT IN (SELECT run_at_ns, test FROM observed_passes)")
   if not pruned_credits then
     return false, tostring(credits_trouble)
   end
@@ -365,8 +357,7 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   -- Each table's key leads with `ran_at_ns`, so each run is one look in it.
   local pruned_runs, runs_trouble = handle:exec(
     "DELETE FROM test_runs WHERE NOT EXISTS (SELECT 1 FROM coverage c WHERE c.ran_at_ns = test_runs.ran_at_ns) " ..
-      "AND NOT EXISTS (SELECT 1 FROM hits_by_test h WHERE h.ran_at_ns = test_runs.ran_at_ns) " ..
-      "AND NOT EXISTS (SELECT 1 FROM coverage_by_test b WHERE b.ran_at_ns = test_runs.ran_at_ns)")
+      "AND NOT EXISTS (SELECT 1 FROM hits_by_test h WHERE h.ran_at_ns = test_runs.ran_at_ns)")
   if not pruned_runs then return false, tostring(runs_trouble) end
   local pruned_failures, failures_trouble = handle:exec(
     "DELETE FROM failures WHERE (path, test, ran_at_ns) IN (SELECT path, test, ran_at_ns FROM " ..
@@ -401,7 +392,7 @@ local function stand(rec: Recording, credited: TestHits.Credited, m: Module,
   credited[stood.run_at_ns] = owed
   owed[#owed + 1] = id
   local kept, keep_trouble = record_run(rec.records, m.path, name, true, "",
-    Clock.now_ns(), run_key(key, rec.shared_keys[key]), stood.run_at_ns, stood.elapsed_ns)
+    Clock.now_ns(), key, stood.run_at_ns, stood.elapsed_ns)
   if not kept then
     rec.errors[#rec.errors + 1] = id .. ": record: " .. keep_trouble
   end
@@ -465,7 +456,7 @@ local function share(rec: Recording, m: Module, name: string, id: string,
       return instruction_lines_of(rec, path)
     end, codes_of(rec)) }
   local kept, keep_trouble = record_run(rec.records, m.path, name, true, "",
-    Clock.now_ns(), run_key(key, key), rec.run_at_ns, elsewhere.elapsed_ns)
+    Clock.now_ns(), key, rec.run_at_ns, elsewhere.elapsed_ns)
   if not kept then
     rec.errors[#rec.errors + 1] = id .. ": record: " .. keep_trouble
   end
@@ -633,13 +624,14 @@ local function in_sandbox(effective: test_inputs.Effective, path: string): boole
   return false
 end
 
---- What the failure `message` of a sandboxed test gains for a file of the
+--- What the failure `message` of a sandboxed test gains for a refusal its module's
+--- policy may lift ([`test_report.refusal_hint`]), and for a file of the
 --- tree it says was not found: where the file is in the tree and the
 --- sandbox lacks it, because the module did not declare it, the grant to
 --- declare (one line each, led by a newline). A run that is not sandboxed
 --- finds the file, and a path that is not in the tree is the test's own to
 --- report.
-local function tree_note(rec: Recording, job: Job, message: string): string
+local function grant_note(rec: Recording, job: Job, message: string): string
   local effective = rec.effective[job.m.path]
   if not rec.sandbox or effective == nil then return "" end
   local lines: mut {string} = {}
@@ -671,6 +663,8 @@ local function tree_note(rec: Recording, job: Job, message: string): string
       lines[#lines + 1] = "\n  " .. test_report.run_hint(path, in_sandbox(effective, path))
     end
   end
+  local refused = test_report.refusal_hint(message, next(effective.network) ~= nil, effective.setid == true)
+  if refused ~= "" then lines[#lines + 1] = "\n  " .. refused end
   return table.concat(lines)
 end
 
@@ -728,6 +722,16 @@ local function dispatch_failure(rec: Recording, job: Job, reported: worker.Repor
   return dispatch_sites.failure(reaches, test.reached(reaches, reported.load_hits, reported.test_hits))
 end
 
+--- What a fuzz property that ran past its deadline under `FUZZ_ITERS` is told beside that: it asks for inputs and
+--- lengthens no deadline. "" for any other test, and where `FUZZ_SECONDS` is set, whose user knows it.
+local function deadline_hint(name: string): string
+  local view = test_key.worker_view()
+  local iters = view["FUZZ_ITERS"]
+  if iters == nil or not test_names.is_fuzz(name) or view["FUZZ_SECONDS"] ~= nil then return "" end
+  return "\n  FUZZ_ITERS=" .. iters .. " lengthens no deadline: give a longer --timeout SECONDS; with neither that nor " ..
+    "COSMIC_TEST_TIMEOUT named, FUZZ_SECONDS=N draws for N s at most under ten times that"
+end
+
 --- Records one finished job: the verdict its worker reported, or a
 --- failure that says why there is no report to go by
 --- ([`test_key.judge`], which also says whether it checked, and
@@ -748,6 +752,9 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   local reported, passed = judged.report, judged.passed
   -- What is shown and recorded of the message says a position in a pure store's import at its line.
   local message = placed_positions(rec, judged.message)
+  if not passed and result ~= nil and result.timed_out then
+    message = message .. deadline_hint(job.name)
+  end
   -- A guide's example fails at a line of the module made from it: said at the guide's own line.
   if job.m.generated == true and job.m.file:sub(-3) == ".md" then
     message = Doctest.in_doc(job.m.source, job.m.path, job.m.file, message)
@@ -864,7 +871,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   -- ([`test_sandbox.Plan`]'s `held`); unsandboxed, nothing does, and the
   -- key trusts its declaration as it trusts the test's own.
   if key == nil and job.unrun ~= true then rec.tally.every = rec.tally.every + 1 end
-  local ran_at_ns, recorded_key = Clock.now_ns(), run_key(key or "", key)
+  local ran_at_ns, recorded_key = Clock.now_ns(), key or ""
   if job.unrun ~= true then
     rec.ran_ns[id] = elapsed
     -- Only a test its worker reported on ran: one refused or that never started has no time to keep.
@@ -888,7 +895,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   test_key.keep(rec, job, judged, elapsed)
   job.passed = passed
   if not passed then
-    message = message .. tree_note(rec, job, message)
+    message = message .. grant_note(rec, job, message)
     local scratch = job.scratch
     if scratch ~= nil then
       message = message .. "\n  its directory is kept: " .. scratch .. "/real"
@@ -1315,7 +1322,7 @@ end
 --- on each whole record. False once the batch is over.
 local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local handle = assert(batch.lead.handle)
-  local reading, recorded_ns = Clock.monotonic_ns(), run.own.recording_ns
+  local reading, read_cpu_ns, recorded_ns = Clock.monotonic_ns(), Clock.cpu_ns(), run.own.recording_ns
   -- A worker that relays profiles writes them to a stream its handle captures, which nothing else reads while the
   -- worker runs: read it now, or a worker that has written a pipe's worth waits for it ([`worker.keep_relayed`]).
   if batch.lead.profile_fd ~= nil then local _, _ = handle:try_wait() end
@@ -1399,7 +1406,9 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
     end
   end
   batch.buffer = buffer:sub(at)
-  run.reading_ns = run.reading_ns + (Clock.monotonic_ns() - reading) - (run.own.recording_ns - recorded_ns)
+  -- No more than the CPU time spent since this reading began: a runner that is stopped or not scheduled as it reads is away.
+  run.reading_ns = run.reading_ns + math.min(Clock.cpu_ns() - read_cpu_ns,
+    Clock.monotonic_ns() - reading - (run.own.recording_ns - recorded_ns))
   if broken ~= "" then
     local _, _ = handle:close()
     over(run, batch, nil, broken, false)
@@ -2514,7 +2523,7 @@ local function make_recording(ctx: Run)
       unplaced = {} },
     by_test = by_test, packed_by_test = {}, stale = {}, timed = false, own_tree = ctx.own_tree == true, c_texts = ctx.c_texts,
     tally = tally, not_run = 0,
-    owed = { kept = {}, used = {}, failed = {}, stores = {} }, shared_keys = {},
+    owed = { kept = {}, used = {}, failed = {}, stores = {} },
     consult_shared = ctx.consult == true,
     accept_foreign = ctx.accept_foreign == true and ctx.consult == true and ctx.sandboxed == true,
     origin = checkout_id(records, assert(ctx_root), ctx.run_at_ns),
@@ -2525,7 +2534,7 @@ local function make_recording(ctx: Run)
     closures = {}, tree_names = {}, effective = {},
     stores = {}, built = {}, store_digests = {}, store_kept = {}, store_names = {},
     store_bases = {}, store_owns = {}, store_bare = {}, store_mismatched = {}, sealed = {},
-    sealed_written = 0, sealed_bytes = 0, sealed_ns = 0, sealed_reused = 0, sealed_reused_bytes = 0,
+    sealed_written = 0, sealed_bytes = 0, sealed_ns = 0,
     written = 0, written_bytes = 0, writing_ns = 0,
     rerun_prefix = (if sandbox_mode == "on" then (test_sandbox.switch .. "=1 ") elseif
       sandbox_mode == "off" then (test_sandbox.switch .. "=0 ") else "" end),
@@ -2713,7 +2722,6 @@ local function look_up_verdicts(ctx: Run)
         if found.outcome == "run" then
           table.insert(jobs, test_key.job_of(found, m, name, id))
         elseif found.outcome == "stand" then
-          rec.shared_keys[assert(key)] = key
           stand(rec, credited, m, name, id, found)
         else
           share(rec, m, name, id, found)
@@ -2773,9 +2781,8 @@ local function look_up_verdicts(ctx: Run)
   -- Under `--census` (as CI's checked suite is, in a checkout the local
   -- suite already ran in), say it wherever none was found, and say the
   -- parts alone wherever the line would not be said. Then say the key
-  -- parts the cache's rows name, as this run found them, so a report
-  -- tells whether its own were among what CI restored
-  -- (ci/report.tl's `qualify`).
+  -- parts the cache's rows name, as this run found them, so its reader
+  -- tells whether the run's own were among what CI restored.
   local shared = rec.shared
   if census_asked == true or (shared ~= nil and looked_count > 0 and
       looked_count == keyed_count and ran_here == 0 and found_count == 0) then
@@ -3129,10 +3136,6 @@ local function settle(ctx: Run)
       plural.count(rec.sealed_written, "sealed database"), plural.count(rec.sealed_bytes, "byte"),
       rec.sealed_ns / 1e6))
   end
-  if rec.sealed_reused > 0 then
-    log:say(string.format("%s%s copied from those kept (%s)", ctx.keying,
-      plural.count(rec.sealed_reused, "sealed database"), plural.count(rec.sealed_reused_bytes, "byte")))
-  end
   ctx.total = tally.ran + tally.cached + tally.na
 
   local credited, credit_trouble = TestHits.credit_hits(records, assert(ctx.credited), hits, rec.taking.identities, rec.stale,
@@ -3479,9 +3482,9 @@ local function report(ctx: Run): integer
     end
     log:say("test: " .. test_report.time(ctx.spent))
     local counts: test_report.Passed = { total = total, modules = #assert(ctx.selected_modules),
-      ran = tally.ran, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
+      ran = tally.ran - tally.skipped, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
       every = tally.every, shared = tally.shared }
-    local _, _ = log:say("test: " .. test_report.passed(counts,
+    log:say("test: " .. test_report.passed(counts,
       clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) .. floor_clause(ctx)))
     -- A floor not met fails the run as a failing test does: status 1.
     if floor_clause(ctx) ~= "" then return 1 end
@@ -3519,7 +3522,7 @@ local function report(ctx: Run): integer
   end
   if counted ~= nil then log:say("test: " .. counted) end
   log:say("test: " .. test_report.time(ctx.spent))
-  local _, _ = log:say("test: " .. test_report.failed(#failures + #refused, total + #refused,
+  log:say("test: " .. test_report.failed(#failures + #refused, total + #refused,
     #errors, clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) ..
       (if #errors == 0 then floor_clause(ctx) else "" end), rec.not_run, rec.stopped_by))
   -- A refused module outranks a failing test: the tests ran on a tree that did not compile. With no test failed, what

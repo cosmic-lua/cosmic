@@ -93,7 +93,7 @@ end
 --- What `argv` asks for, or nil and why it is refused.
 local function arguments(argv: {string}): verb.Request?, string
   local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then return nil, trouble end
+  if parsed == nil then return nil, tostring(trouble) end
   local modes: mut {string} = {}
   for _, name in ipairs({ "exists", "keys", "type", "flat" }) do
     if parsed.set["--" .. name] == true then modes[#modes + 1] = "--" .. name end
@@ -492,7 +492,6 @@ verb.spec = {
   tests = { "cmd.cosmic.json_test", "cmd.cosmic.json_tool_test", "cmd.cosmic.json_query_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
-  takes = "a path and a file",
   exits = "`json` prints its value and nothing after, for a pipe, and exits 0 when it found the path, 1 when the path is not there, 2 for a command line it refused, 5 for a file or a text it could not read, or a write that failed.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/json_test.tl)",
 }

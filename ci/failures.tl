@@ -81,9 +81,9 @@ function Failures.pick(text: string): {string}
   return picked
 end
 
---- Where the job keeps the lines, beside the operations database.
+--- Where the job keeps the lines, in the driver's own directory.
 function Failures.path(): string
-  return (Context.database():gsub("operations%.db$", "failures.txt"))
+  return Context.directory() .. "/failures.txt"
 end
 
 --- An annotation's text: GitHub ends one at a newline, and reads `%` as
@@ -140,9 +140,9 @@ function Failures.keep(phase: string, text: string, unbuilt?: boolean)
 end
 
 --- Where the job names the commands that are running with their output
---- in files, one file each, beside the operations database.
+--- in files, one file each, in the driver's own directory.
 local function running_directory(): string
-  return (Context.database():gsub("operations%.db$", "running"))
+  return Context.directory() .. "/running"
 end
 
 --- How many commands this process has named as running, which names the
@@ -154,7 +154,7 @@ local named: Named = { count = 0 }
 
 --- Names `phase` as running, its output going to the files `out` and
 --- `err`, until [`Failures.done`] is given what this returns. Several
---- can run at once (the fixtures' lanes). A name that cannot be written
+--- can run at once. A name that cannot be written
 --- fails nothing, and returns a name `done` ignores.
 function Failures.begin(phase: string, out: string, err: string): string
   named.count = named.count + 1

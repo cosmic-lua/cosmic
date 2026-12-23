@@ -150,6 +150,10 @@ return function(args)
     for i = 2, #args do
       through_connect(args[i], args[i])
     end
+  elseif args[1] == "asked" then
+    for i = 2, #args do
+      through_connect((i - 1) .. "_" .. args[i], args[i])
+    end
   elseif args[1] == "passage" then
     -- Takes one connection the starter passes at descriptor 3, replies
     -- "child:" with the four bytes it sends, and says who it came from.
@@ -275,7 +279,7 @@ local function while_waiting(tmp: string, body: function(handle: Child.Handle))
     body(handle)
   end)
   local refusal_value = refusal
-  if refusal_value ~= nil then Test.skip(refusal_value) end
+  if refusal_value ~= nil then Test.skip(refusal_value, ChildPolicy.need(refusal_value)) end
 end
 
 local gone = SyscallsFixture.gone
@@ -299,7 +303,7 @@ local function flows(tmp: string, more?: Sandbox.Policy): {string:string}, integ
     said, other = fixture.fields(assert(result.stdout)), ungranted
   end)
   local refusal_value = refusal
-  if refusal_value ~= nil then Test.skip(refusal_value) end
+  if refusal_value ~= nil then Test.skip(refusal_value, ChildPolicy.need(refusal_value)) end
   return assert(said), assert(other)
 end
 
@@ -443,7 +447,9 @@ local function test_a_relay_that_will_not_serve_fails_the_start_and_ends_the_pro
   local result = assert(Child.run(started.argv, started.options))
   assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))
   local said = assert(result.stdout)
-  if said:find("Landlock", 1, true) or said:find("namespace", 1, true) then Test.skip(said) end
+  if said:find("Landlock", 1, true) or said:find("namespace", 1, true) then
+    Test.skip(said, ChildPolicy.need(said))
+  end
   assert(said:find("^refused: child: start: sandbox: relay: https_proxy has the scheme \"https\""), said)
   assert(said:find("running: \n", 1, true), "a program was left running: " .. said)
   assert(said:find("directories: $"), "the relay's database was left: " .. said)
@@ -462,7 +468,9 @@ local function test_an_upstream_whose_host_does_not_resolve_fails_the_start(tmp:
   local result = assert(Child.run(started.argv, started.options))
   assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))
   local said = assert(result.stdout)
-  if said:find("Landlock", 1, true) or said:find("namespace", 1, true) then Test.skip(said) end
+  if said:find("Landlock", 1, true) or said:find("namespace", 1, true) then
+    Test.skip(said, ChildPolicy.need(said))
+  end
   assert(said:find("^refused: child: start: sandbox: relay: https_proxy's host proxy.invalid "), said)
   assert(said:find("running: \n", 1, true), "a program was left running: " .. said)
   assert(said:find("directories: $"), "the relay's database was left: " .. said)
@@ -514,7 +522,7 @@ local function test_the_relays_log_goes_where_the_start_says(tmp: string)
       "the granted flow is logged: " .. tostring(errors["inherit"]))
   end)
   local refusal_value = refusal
-  if refusal_value ~= nil then Test.skip(refusal_value) end
+  if refusal_value ~= nil then Test.skip(refusal_value, ChildPolicy.need(refusal_value)) end
   assert(not assert(errors["null"]):find("not granted", 1, true), "the log was dropped: " .. tostring(errors["null"]))
 end
 
@@ -547,7 +555,7 @@ local function test_the_relays_log_goes_to_a_descriptor_the_caller_gives(tmp: st
   assert(sys.close(reader))
   assert(sys.close(writer))
   local refusal_value = refusal
-  if refusal_value ~= nil then Test.skip(refusal_value) end
+  if refusal_value ~= nil then Test.skip(refusal_value, ChildPolicy.need(refusal_value)) end
   assert(not tostring(program_stderr):find("not granted", 1, true), "the program's own standard error holds no line")
 end
 
@@ -575,7 +583,9 @@ local function test_a_terminal_or_a_kept_descriptor_is_no_place_for_the_relays_l
     assert(started:stop())
     assert(false, "a start with a terminal as the relay's log went on")
   end
-  if ChildPolicy.unsandboxable(tostring(why)) then Test.skip(tostring(why)) end
+  if ChildPolicy.unsandboxable(tostring(why)) then
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
+  end
   assert(why.message:find("relay_log " .. tostring(pty.slave) .. " is a terminal", 1, true), why)
   assert(#relay_directories() == 0, "the relay's database was left")
 end
@@ -620,7 +630,7 @@ local function test_no_connect_means_no_relay_and_no_extra_descriptors(tmp: stri
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   if plain == nil then
     assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
   end
   assert(plain ~= nil and plain.ok, tostring(plain ~= nil and plain.stderr)) -- checked: or_mix
   for name, value in pairs(fixture.fields(assert(plain.stdout))) do
@@ -652,6 +662,34 @@ local function test_no_connect_means_no_relay_and_no_extra_descriptors(tmp: stri
   assert(sys.close(fd))
 end
 
+--- An upstream proxy at a port of 127.0.0.2, as a task of the run: it
+--- records each request's first line in `asked`, says yes, and echoes.
+local function upstream_proxy(asked: mut {string}): Net.Listener, Poll.Task
+  local listener = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
+  local proxy = Poll.spawn(function()
+    while true do
+      local conn, _ = listener:accept()
+      if conn == nil then return end
+      Poll.spawn(function()
+        local head = ""
+        while not head:find("\r\n\r\n", 1, true) do
+          local data, _ = conn:read(4096)
+          if data == nil or data == false then break end
+          head = head .. data
+        end
+        table.insert(asked, head:match("^[^\r]*") or "")
+        local _, _ = conn:write("HTTP/1.1 200 Connection established\r\n\r\n")
+        local data, _ = conn:read(4)
+        if data is string then
+          local _, _ = conn:write("echo:" .. data)
+        end
+        local _, _ = conn:close()
+      end)
+    end
+  end)
+  return listener, proxy
+end
+
 --- An upstream proxy the caller names by address is reached by the relay:
 --- the program's flow goes to it, and it is asked to CONNECT to the
 --- target.
@@ -663,28 +701,7 @@ local function test_the_upstream_proxy_is_reached_by_the_relay(tmp: string)
   local said: {string:string}? = nil
   local refusal: string? = nil
   serving(function(granted: integer, ungranted: integer)
-    local listener = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
-    local proxy = Poll.spawn(function()
-      while true do
-        local conn, _ = listener:accept()
-        if conn == nil then return end
-        Poll.spawn(function()
-          local head = ""
-          while not head:find("\r\n\r\n", 1, true) do
-            local data, _ = conn:read(4096)
-            if data == nil or data == false then break end
-            head = head .. data
-          end
-          table.insert(asked, head:match("^[^\r]*") or "")
-          local _, _ = conn:write("HTTP/1.1 200 Connection established\r\n\r\n")
-          local data, _ = conn:read(4)
-          if data is string then
-            local _, _ = conn:write("echo:" .. data)
-          end
-          local _, _ = conn:close()
-        end)
-      end
-    end)
+    local listener, proxy = upstream_proxy(asked)
     local env = Test.environment()
     env["https_proxy"] = "http://127.0.0.2:" .. tostring(assert(listener.address.port))
     local started = Test.cosmic({ "--standalone", script, database, tostring(granted),
@@ -701,11 +718,91 @@ local function test_the_upstream_proxy_is_reached_by_the_relay(tmp: string)
     said = fixture.fields(assert(result.stdout))
   end)
   local refusal_value = refusal
-  if refusal_value ~= nil then Test.skip(refusal_value) end
+  if refusal_value ~= nil then Test.skip(refusal_value, ChildPolicy.need(refusal_value)) end
   local fields_said = assert(said)
   assert(fields_said["connect"] == "HTTP/1.1 200 Connection established" and fields_said["connect_echo"] == "echo:ping",
     tostring(fields_said["connect"]) .. " " .. tostring(fields_said["connect_echo"]))
   assert(#asked >= 1 and asked[1]:find("^CONNECT 127%.0%.0%.2:%d+ HTTP/1%.1$") ~= nil, table.concat(asked, " | "))
+end
+
+--- Starts the program, answering for what no grant matches: "once" twice
+--- for a.test, "run" for b.test, no else; says what the program said and
+--- then each question.
+local ASKED <const> = [==[
+local Child = require("cosmic.child")
+local Fs = require("cosmic.fs")
+local Poll = require("cosmic.poll")
+local Proc = require("cosmic.proc")
+return function(argv: {string}): integer
+  Poll.run(function()
+    local asked = ""
+    local result, why = Child.run({ assert(Proc.executable()), "asked", "a.test:443", "a.test:443", "b.test:443",
+        "b.test:443", "c.test:443", "127.0.0.2:80", "granted.test:443" }, {
+      timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture",
+      policy = { setup = { database = { path = argv[1] or "" } }, grants = { { connect = "granted.test:443" } } },
+      ask_connect = function(host: string, port: integer): Child.Approval?
+        asked = asked .. ("%s:%d "):format(host, port)
+        return if host == "a.test" then "once" elseif host == "b.test" then "run" else nil end
+      end,
+    })
+    assert(result, tostring(why))
+    local _, _ = Fs.put(Fs.stdout, assert(result.stdout) .. "asked\t" .. asked .. "\n")
+  end)
+  return 0
+end
+]==]
+
+--- A host no grant names reaches the starter's callback: a yes for once
+--- opens one connection and the next asks again, a yes for the run asks no
+--- more, a no is refused, and an address the relay refuses is not asked
+--- about. An upstream proxy stands in for the public network, which the
+--- worker has none of.
+local function test_an_ungranted_host_is_asked_of_the_starter(tmp: string)
+  local script = tmp .. "/asked.tl"
+  assert(Fs.write(script, ASKED))
+  local database = sealed_client(tmp)
+  local reached: mut {string} = {}
+  local ended: Child.Result? = nil
+  Poll.run(function()
+    local listener, proxy = upstream_proxy(reached)
+    local env = Test.environment()
+    env["https_proxy"] = "http://127.0.0.2:" .. tostring(assert(listener.address.port))
+    local started = Test.cosmic({ "--standalone", script, database },
+      { env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    ended = assert(Child.run(started.argv, started.options))
+    proxy:cancel()
+    assert(listener:close())
+  end)
+  local result = assert(ended)
+  local trouble = result.stderr or ""
+  if not result.ok and ChildPolicy.unsandboxable(trouble) then Test.skip(trouble) end
+  assert(result.ok, "exit " .. tostring(result.code) .. ": " .. trouble)
+  local said = fixture.fields(assert(result.stdout))
+  assert(said["asked"] == "a.test:443 a.test:443 b.test:443 c.test:443 ", tostring(said["asked"]))
+  for i, target in ipairs({ "a.test:443", "a.test:443", "b.test:443", "b.test:443" }) do
+    local key = tostring(i) .. "_" .. target
+    assert(said[key] == "HTTP/1.1 200 Connection established" and said[key .. "_echo"] == "echo:ping", key .. " " .. tostring(said[key]))
+  end
+  local refused, address = assert(said["5_c.test:443"]), assert(said["6_127.0.0.2:80"])
+  assert(refused:find("403 not granted: --connect c.test:443 (asked: refused)", 1, true) ~= nil, refused)
+  assert(address:find("403 not granted: --connect 127.0.0.2:80", 1, true) ~= nil, address)
+  assert(said["7_granted.test:443"] == "HTTP/1.1 200 Connection established")
+  assert(#reached == 5, table.concat(reached, " | "))
+end
+
+--- A start with `ask_connect` outside a run has nothing to answer it, with a
+--- `connect` or without one.
+local function test_a_start_that_cannot_ask_is_refused(tmp: string)
+  local options: Child.Options = { ...granting(sealed_client(tmp), 9), ask_connect = function(_: string, _: integer): Child.Approval?
+    return nil
+  end }
+  local child, why = Child.start({ assert(Proc.executable()), "wait" }, options)
+  assert(child == nil, "a start that asks outside a run started")
+  if ChildPolicy.unsandboxable(tostring(why)) then Test.skip(tostring(why)) end
+  assert(tostring(why):find("in a task of Poll.run", 1, true) ~= nil, tostring(why))
+  local bare: Child.Options = { ...options, policy = { ...assert(options.policy), grants = {} } }
+  local none, no_connect = Child.start({ assert(Proc.executable()), "wait" }, bare)
+  assert(none == nil and tostring(no_connect):find("in a task of Poll.run", 1, true) ~= nil, tostring(no_connect))
 end
 
 --- The reply of a name server that knows `svc.test` at 127.0.0.2 alone.
@@ -779,7 +876,7 @@ local function test_the_relay_resolves_through_the_name_servers_its_starter_read
     said = fixture.fields(assert(ended.stdout))
   end)
   local refusal_value = refusal
-  if refusal_value ~= nil then Test.skip(refusal_value) end
+  if refusal_value ~= nil then Test.skip(refusal_value, ChildPolicy.need(refusal_value)) end
   local fields = assert(said)
   assert(fields[granted_target] == "HTTP/1.1 200 Connection established", tostring(fields[granted_target]))
   assert(fields[granted_target .. "_echo"] == "echo:ping", tostring(fields[granted_target .. "_echo"]))
@@ -843,7 +940,7 @@ local function test_a_routed_localhost_is_reached_behind_an_upstream_proxy(tmp: 
   end)
   local result = assert(ended)
   if not result.ok and ChildPolicy.unsandboxable(result.stderr or "") then
-    Test.skip(result.stderr or "")
+    Test.skip(result.stderr or "", ChildPolicy.need(result.stderr or ""))
   end
   assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))
   local said = fixture.fields(assert(result.stdout))
@@ -864,7 +961,9 @@ local function test_a_failed_route_is_told_to_its_starter(tmp: string)
     { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local result = assert(Child.run(started.argv, started.options))
   local told = result.stderr or ""
-  if not result.ok and ChildPolicy.unsandboxable(told) then Test.skip(told) end
+  if not result.ok and ChildPolicy.unsandboxable(told) then
+    Test.skip(told, ChildPolicy.need(told))
+  end
   assert(result.ok, "exit " .. tostring(result.code) .. ": " .. told)
   assert(told:find("localhost:5432 ", 1, true) ~= nil and told:find("127.0.0.2:" .. tostring(port), 1, true) ~= nil, told)
   local said = assert(result.stdout)
@@ -950,7 +1049,7 @@ local function test_a_tailnet_target_goes_through_the_node(tmp: string)
     said, dialled = fixture.fields(assert(result.stdout)), node.dialled
   end)
   local refusal_value = refusal
-  if refusal_value ~= nil then Test.skip(refusal_value) end
+  if refusal_value ~= nil then Test.skip(refusal_value, ChildPolicy.need(refusal_value)) end
   local fields = assert(said)
   assert(fields["100.64.0.9:5432"] == "HTTP/1.1 200 Connection established", tostring(fields["100.64.0.9:5432"]))
   assert(fields["100.64.0.9:5432_echo"] == "echo:ping", tostring(fields["100.64.0.9:5432_echo"]))
@@ -987,7 +1086,7 @@ local function test_a_node_that_changes_its_pinned_suffix_is_dialled_no_more(tmp
     assert(node.asked == 2, "the node was asked " .. tostring(node.asked) .. " times")
   end)
   local refused = refusal
-  if refused ~= nil then Test.skip(refused) end
+  if refused ~= nil then Test.skip(refused, ChildPolicy.need(refused)) end
 end
 
 --- A start whose tailnet target the node routes runs in a task of
@@ -1002,7 +1101,7 @@ local function test_a_routed_start_outside_a_run_is_refused(tmp: string)
   assert(child == nil, "a routed start outside a run started")
   local message = tostring(why)
   if ChildPolicy.unsandboxable(message) and not message:find("Poll.run", 1, true) then
-    Test.skip(message)
+    Test.skip(message, ChildPolicy.need(message))
   end
   assert(message:find('connect "100.64.0.9:5432" goes through the tailnet node', 1, true) ~= nil, message)
   assert(#node.dialled == 0)
@@ -1070,7 +1169,7 @@ local function test_a_passage_hands_the_child_what_the_starter_admits(tmp: strin
     said = fixture.fields(assert(result.stdout))
   end)
   local refusal_value = refusal
-  if refusal_value ~= nil then Test.skip(refusal_value) end
+  if refusal_value ~= nil then Test.skip(refusal_value, ChildPolicy.need(refusal_value)) end
   local fields = assert(said)
   assert(refused_read == "(end)", "a refused connection reached the child: " .. refused_read)
   assert(reply == "child:ping", reply)
@@ -1137,7 +1236,7 @@ local function test_one_child_reaches_another_through_a_route(tmp: string)
     said_a, said_b = fixture.fields(assert(ran_a.stdout)), fixture.fields(assert(result_b.stdout))
   end)
   local refusal_value = refusal
-  if refusal_value ~= nil then Test.skip(refusal_value) end
+  if refusal_value ~= nil then Test.skip(refusal_value, ChildPolicy.need(refusal_value)) end
   local fields_a, fields_b = assert(said_a), assert(said_b)
   assert(fields_a["B.:8080"] == "HTTP/1.1 200 Connection established", tostring(fields_a["B.:8080"]))
   assert(fields_a["B.:8080_echo"] == "child:pin", tostring(fields_a["B.:8080_echo"]))
@@ -1157,7 +1256,9 @@ local function fetched(tmp: string, target: string, url: string, loopback?: {str
     policy = { setup = { database = { path = (sealed_client(tmp)) } }, grants = grants },
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   if result == nil then
-    if ChildPolicy.unsandboxable(tostring(why)) then Test.skip(tostring(why)) end
+    if ChildPolicy.unsandboxable(tostring(why)) then
+      Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
+    end
     error("the start was refused: " .. tostring(why))
   end
   assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))

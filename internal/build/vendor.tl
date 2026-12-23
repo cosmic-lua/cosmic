@@ -861,7 +861,7 @@ local spec: {string:boolean | Flags.Option} = {
 function Vendor.run(argv: {string}, program: string): integer
   local parsed, parse_trouble = Flags.parse(argv, 1, spec)
   if parsed == nil then
-    log:complain(parse_trouble .. "; usage: " .. usage)
+    log:complain(tostring(parse_trouble) .. "; usage: " .. usage)
     return 2
   end
   if parsed.set["--help"] == true or parsed.set["-h"] == true then

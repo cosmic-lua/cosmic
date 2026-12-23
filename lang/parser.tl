@@ -59,6 +59,17 @@ local record Parser
     --- an `unclosed` names, the `continue` a local is declared after, the
     --- `return` a statement follows.
     other?: Place
+    --- The fix as a respelling of the text itself, where the fix is one that moves no token around it.
+    repair?: Repair
+  end
+
+  --- `text` in place of as many bytes from the byte `offset` (from 1): the fix of an error, padded with spaces, so
+  --- every token outside it stays where it was. In it, only the name of a type declared the old way (`type X = record`)
+  --- moves, along its line. Written for each error of a source, the text parses only if no
+  --- error is left; a reader that wants a whole tree parses it again.
+  record Repair
+    offset: integer
+    text: string
   end
 
   --- A place of a token, as an error gives it.
@@ -150,6 +161,10 @@ local record State
   --- The text of each `<const>` local given constant text, by name, of the block at each depth that the parse is
   --- in, as far as it has come: what a `local schema Name = <exp>` of that block reads ([`constant_text`]).
   mut consts: mut {integer: mut {string: string}}
+  --- The name of the class whose members are parsed, where it is no member of another declaration; "" elsewhere.
+  mut class: string
+  --- The offset of the `=` of each `!=` read as a `~=`, by that of its `!`.
+  mut unequal: mut {integer: integer}
 end
 
 local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
@@ -158,7 +173,7 @@ local S: State = {
   tokens = NO_TOKENS, kinds = NO_TOKENS.kind, texts = NO_TOKENS.text, ys = NO_TOKENS.y,
   yends = NO_TOKENS.yend, last = 1, pos = 1, text = "", kind = "$EOF$", errors = {}, name = "",
   decl = false, half = 0, reported = {}, beside = nil, beside_work = 0, lent_if = 0, lent_end = 0, muted = false, nesting = 0, arms = 0, tables = 0, arm_from = 1, scan_at = 1, scan_depth = 0, depth = 0, loops = {}, loop_base = 0, requires = {}, -- checked: nil_not_allowed
-  require_nodes = {}, require_names = {}, consts = {},
+  require_nodes = {}, require_names = {}, consts = {}, unequal = {}, class = "",
 }
 
 local ADDED <const>: mut {string: boolean} = {}
@@ -275,7 +290,8 @@ end
 --- error there, and a statement after a `return` gives way to it. With no
 --- `fix`, the error takes the fix of its code's row ([`SyntaxCodes.fix`]),
 --- which raises where that fix has a placeholder: such a site passes its fix.
-local function report(code: Parser.Code, index: integer, msg: string, fix?: string, other?: integer)
+--- `repair` is the fix as a respelling ([`Parser.Repair`]).
+local function report(code: Parser.Code, index: integer, msg: string, fix?: string, other?: integer, repair?: Parser.Repair)
   local lent, lent_end = S.lent_if, S.lent_end
   if lent > 0 and index == lent_end + 1 and (code == "unclosed" or code == "statement_after_return") then
     -- The block around an `if` expression is cut short at the token after an `end` that lines up with it: the `end` was the
@@ -298,8 +314,22 @@ local function report(code: Parser.Code, index: integer, msg: string, fix?: stri
   table.insert(S.errors, {
     filename = S.name, code = code, msg = msg, fix = fix or SyntaxCodes.fix(code),
     y = place.y, x = place.x, offset = place.offset, length = place.length,
-    other = if other ~= nil then Lexer.place(S.tokens, other) else nil end,
+    other = if other ~= nil then Lexer.place(S.tokens, other) else nil end, repair = repair,
   })
+end
+
+--- The repair that writes `text`, one byte, for the token `index`, which is one byte.
+local function respelled(index: integer, text: string): Parser.Repair
+  return { offset = Lexer.offset(S.tokens, index), text = text }
+end
+
+--- The repair that writes `text` and spaces for the tokens `first` to `last`. Nil where they are not on one line, or `text`
+--- is longer than they are.
+local function rewritten(first: integer, last: integer, text: string): Parser.Repair?
+  local from, ends = Lexer.place(S.tokens, first), Lexer.place(S.tokens, last)
+  local room = ends.offset + ends.length - from.offset - #text
+  if from.y ~= ends.y or room < 0 then return nil end
+  return { offset = from.offset, text = text .. (" "):rep(room) }
 end
 
 --- Whether the current token is a `|` that begins the next `match` arm: it
@@ -455,7 +485,7 @@ end
 local function after_comma(closer: string, what: string)
   if S.text == closer then
     report("trailing_comma", S.pos - 1, "a comma ends the list of " .. what .. " with nothing after it",
-      "delete the `,` before the `" .. closer .. "`")
+      "delete the `,` before the `" .. closer .. "`", nil, respelled(S.pos - 1, " "))
   end
 end
 
@@ -647,6 +677,18 @@ local function starts_parameter(): boolean
   return b == ":" or (b == "?" and peek_text(3) == ":")
 end
 
+--- The repair of `T | nil`, whose `T` is spelled `one` and whose `nil` is the token `at`, the last of the union: the `?`
+--- after `T`, and spaces to the end of the `nil`. Nil where `nil` comes first or `T` is a function type, whose `?` needs
+--- parentheses, since each moves `T`; and where the two are not on one line.
+local function nil_repair(one: string, at: integer, last: integer): Parser.Repair?
+  if at ~= last or one:find("^function%f[^%w_]") ~= nil then return nil end
+  local before, ends = Lexer.place(S.tokens, at - 2), Lexer.place(S.tokens, at)
+  if (S.yends[at - 2] or before.y) ~= ends.y then return nil end
+  local from = before.offset + before.length
+  local mark = if one:sub(-1) == "?" then " " else "?" end
+  return { offset = from, text = mark .. (" "):rep(ends.offset + ends.length - from - 1) }
+end
+
 --- The union of the tokens `first` to `last` written `T | nil` or `nil | T`,
 --- reported with the form to write instead: the members that are not `nil`, as
 --- they are written, with `?` after them.
@@ -683,8 +725,8 @@ local function refuse_nil_union(members: {Ast.Type}, first: integer, last: integ
   if #kept == 1 then
     local one = kept[1]
     if one:sub(-1) == "?" then
-      rest = one
-    elseif one:sub(1, 8) == "function" then
+      rest = (one:gsub("%?+$", "?"))
+    elseif one:find("^function%f[^%w_]") ~= nil then
       rest = "(" .. one .. ")?"
     else
       rest = one .. "?"
@@ -693,7 +735,7 @@ local function refuse_nil_union(members: {Ast.Type}, first: integer, last: integ
     rest = "(" .. table.concat(kept, " | ") .. ")?"
   end
   report("nil_union", at, "`" .. quoted_text(first, last) .. "` is not in the grammar: a type that may be nil is written with `?`",
-    "write `" .. rest .. "`")
+    "write `" .. rest .. "`", nil, if #kept == 1 then nil_repair(kept[1], at, last) else nil end)
 end
 
 local function finish_optional(first: integer, base: Ast.Type): Ast.Type
@@ -703,7 +745,8 @@ local function finish_optional(first: integer, base: Ast.Type): Ast.Type
   advance()
   local node: Ast.TypeOptional = { kind = "TypeOptional", id = 0, first = first, last = S.pos - 1, inner = base }
   if S.text == "?" then
-    report("chained_optional", S.pos, "`??` is not in the grammar", "write a single `?`: `T?` already admits nil")
+    report("chained_optional", S.pos, "`??` is not in the grammar", "write a single `?`: `T?` already admits nil",
+      nil, respelled(S.pos, " "))
     advance()
     node.last = S.pos - 1
   end
@@ -1140,6 +1183,11 @@ local record Operator
   op: Ast.BinaryOp
 end
 
+--- Whether the current token is the `!` of a `!=`, which the lexer has reported.
+local function at_unequal(): boolean
+  return S.kind == "$ERR$" and S.text == "!" and peek_text(1) == "="
+end
+
 --- The binary operators with their priorities, as Lua's: `..` and `^` bind
 --- to the right, the others to the left.
 local BINARY <const>: {string: Operator} = {
@@ -1235,7 +1283,7 @@ local function parse_table(): Ast.Exp
     if S.text == "," then
       advance()
     elseif S.kind == ";" then
-      report("semicolon", S.pos, "`;` separates the items of a table here")
+      report("semicolon", S.pos, "`;` separates the items of a table here", nil, nil, respelled(S.pos, ","))
       advance()
     elseif S.text ~= "}" and begins_line(S.pos) and starts_item() then
       report("expected_token", S.pos, "expected `,` or `}` after the item on line " .. (S.yends[S.pos - 1] or S.ys[S.pos - 1]) .. ", found " .. shown(S.pos), -- checked: nil_not_allowed
@@ -1457,14 +1505,9 @@ end
 
 local SUFFIX <const>: {string: boolean} = { ["."] = true, ["["] = true, [":"] = true, ["("] = true, ["{"] = true }
 
---- A name, a parenthesized expression, or one of those with its suffixes:
---- `.name`, `[key]`, `:name(args)` and calls. A `(` that begins a line
---- begins a statement, not a call. Any other expression takes no suffix, as in
---- Lua; one that is followed by one is refused, and the suffix parsed on.
-parse_prefix = function(): Ast.Exp
-  local first = S.pos
-  local e = parse_primary()
-  local prefix = e.kind == "Name" or e.kind == "Paren" or e.kind == "Error"
+--- The expression `e`, which began at the token `first`, with the suffixes after it. `prefix` says whether it is one that
+--- takes a suffix.
+local function parse_suffixes(first: integer, e: Ast.Exp, prefix: boolean): Ast.Exp
   while true do
     local t = S.text
     if S.tables > 0 and (t == "{" or S.kind == "string") and begins_line(S.pos) then
@@ -1549,6 +1592,16 @@ parse_prefix = function(): Ast.Exp
   return e
 end
 
+--- A name, a parenthesized expression, or one of those with its suffixes:
+--- `.name`, `[key]`, `:name(args)` and calls. A `(` that begins a line
+--- begins a statement, not a call. Any other expression takes no suffix, as in
+--- Lua; one that is followed by one is refused, and the suffix parsed on.
+parse_prefix = function(): Ast.Exp
+  local first = S.pos
+  local e = parse_primary()
+  return parse_suffixes(first, e, e.kind == "Name" or e.kind == "Paren" or e.kind == "Error")
+end
+
 --- `e`, a prefix expression that began at `first`, with a trailing `is T`, or
 --- any number of `as T`: the tree writes `e as any as T` as often as `e as T`.
 local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
@@ -1579,6 +1632,15 @@ local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
   return e
 end
 
+--- The names of the types every program has.
+local BUILTIN_TYPE <const>: {string: boolean} = { any = true, boolean = true, integer = true, number = true, string = true }
+
+--- Whether `e`, read as an operand between `<` and `>`, can only be a type: a builtin one, or one in braces. Any other name may
+--- be a value that is compared (`n < LIMIT > (2)`), which a repair would delete.
+local function names_a_type(e: Ast.Exp): boolean
+  return e.kind == "Table" or (e.kind == "Name" and BUILTIN_TYPE[e.text] == true)
+end
+
 --- The expression at the token, with operators of priority above `limit`. `seed` is a prefix expression already
 --- read from the token `first`, which the expression goes on from.
 local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
@@ -1606,14 +1668,25 @@ local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
     end
   end
   while true do
-    local entry = BINARY[S.text]
+    -- `!=` is read as the `~=` its error says to write, so that it is one error and not a second at the `=`.
+    local unequal = at_unequal()
+    local entry = BINARY[if unequal then "~=" else S.text end]
     if entry == nil or entry.left <= limit or arm_bar() then
       S.nesting = depth
       return left
     end
+    if unequal then
+      S.unequal[Lexer.offset(S.tokens, S.pos)] = Lexer.offset(S.tokens, S.pos + 1)
+      advance()
+    end
     if entry.op == ">" and left.kind == "Binary" and left.op == "<" and peek_text(1) == "(" and same_line(S.pos + 1) then
       report("type_argument", S.pos, "a call takes no type arguments: `" .. quoted_text(first, S.pos) ..
-          " (...)` reads as two comparisons")
+          " (...)` reads as two comparisons", nil, nil,
+        if names_a_type(left.right) then rewritten(base_of(left.left).last + 1, S.pos, "") else nil end)
+      -- Read on as the call it is meant to be, so that its arguments are not one operand.
+      advance()
+      left = parse_suffixes(first, left.left, true)
+      continue
     end
     advance()
     local right = subexpression(entry.right, nil)
@@ -1838,8 +1911,18 @@ local function parse_method(first: integer, seen: mut {string: boolean}): Ast.Me
     local p = params[1]
     local p_name = p and p.name
     if not pathed and (p == nil or p_name == nil or p_name.name ~= "self" or p.type ~= nil) then
-      report("method_needs_self", open, "the first parameter of a method is `self`, written without a type",
-        "write `function " .. name.name .. "(self" .. (if #params > 0 then ", ..." else "" end) .. ")`")
+      local written = "write `function " .. name.name .. "(self" .. (if #params > 0 then ", ..." else "" end) .. ")`"
+      local repair: Parser.Repair? = nil
+      local typed = p and p.type
+      if p ~= nil and p_name ~= nil and p_name.name == "self" then
+        if typed ~= nil and not p.optional then
+          repair = rewritten(p_name.last + 1, base_of(typed).last, "")
+        end
+      elseif S.class ~= "" then
+        written = written .. "; a function with no receiver, such as one that makes a `" .. S.class ..
+          "`, is declared after the class: `function " .. S.class .. "." .. name.name .. "(...)`"
+      end
+      report("method_needs_self", open, "the first parameter of a method is `self`, written without a type", written, nil, repair)
     end
     if S.text == ":" then
       advance()
@@ -2091,7 +2174,10 @@ local function parse_declaration_body(word: string, first: integer, at: integer,
     typeparams = parse_typeparams()
   end
   local supers, array = parse_supers(word)
+  local class = S.class
+  S.class = if word == "class" and scope ~= nil then name.name else "" end
   local members = parse_members(word, at, desc)
+  S.class = class
   if word == "record" then
     return { kind = "Record", id = 0, first = first, last = S.pos - 1, scope = scope, name = name, typeparams = typeparams, supers = supers, array = array, members = members }
   elseif word == "interface" then
@@ -2113,12 +2199,14 @@ parse_typedecl = function(first: integer, scope: Ast.Scope?): Decl
   if S.text == "<" then
     typeparams = parse_typeparams()
   end
+  local declared_to = S.pos - 1
   expect("=", "after the name of the type `" .. name.name .. "`", "write `type " .. name.name .. " = T`")
   if S.kind == "identifier" and OLD_BODY[S.text] == true and CONTINUES_TYPE[peek_text(1)] ~= true then
     local body_word = S.text
     report("old_type_declaration", S.pos, "`type " .. name.name .. " = " .. body_word .. "` is not in the grammar: " ..
         (if body_word == "enum" then "an " else "a " end) .. body_word .. " is declared with its own word",
-      "write `" .. (scope or "local") .. " " .. body_word .. " " .. name.name .. " ... end`")
+      "write `" .. (if scope ~= nil then scope .. " " else "" end) .. body_word .. " " .. name.name .. " ... end`", nil,
+      rewritten(at, S.pos, body_word .. " " .. source_text(at + 1, declared_to, 0)))
     local body_at = S.pos
     advance()
     return parse_declaration_body(body_word, first, body_at, scope, name)
@@ -2257,14 +2345,55 @@ local function parse_schema(first: integer): Ast.Class
   return node
 end
 
+--- The names after the first type of a `local` that types each name where it stands (`local a: A, b: B`), as a parameter
+--- list does: read into `bindings`, whose types begin at the token `from` and are `types` so far, and reported once. The fix
+--- is the form to write, or the general one where a name has no type or a type has an error: more than `errors` are
+--- reported by then. Gives the types of them all.
+local function parse_typed_names(first: integer, from: integer, bindings: mut {Ast.Binding}, types: {Ast.Type},
+                                 errors: integer): {Ast.Type}
+  local comma = S.pos
+  local all: mut {Ast.Type} = {}
+  local names: mut {string} = {}
+  for _, t in ipairs(types) do
+    all[#all + 1] = t
+  end
+  for _, b in ipairs(bindings) do
+    names[#names + 1] = source_text(b.first, b.last, 0)
+  end
+  local written: mut {string} = { source_text(from, comma - 1, 0) }
+  while S.text == "," do
+    advance()
+    local each = parse_local_binding("a local")
+    bindings[#bindings + 1] = each
+    names[#names + 1] = source_text(each.first, each.last, 0)
+    if S.text == ":" then
+      advance()
+      local at = S.pos
+      all[#all + 1] = parse_annotation()
+      written[#written + 1] = source_text(at, S.pos - 1, 0)
+    end
+  end
+  -- A type after a function's would read as one more result of it.
+  local joined = table.concat(written, ", ")
+  local ambiguous = table.concat(written, ", ", 1, #written - 1):find("function", 1, true) ~= nil
+  local word = S.texts[first] or "local"
+  report("unexpected_token", comma, "unexpected `,` after the type of `" .. (names[1] or "a local") ..
+      "`: the types of the names of one `" .. word .. "` follow all the names",
+    if #S.errors == errors and #all == #names and not ambiguous then "write `" .. word .. " " .. table.concat(names, ", ") .. ": " ..
+        joined .. "`" else "write a type for each name, after the last name: `" .. word .. " a, b: A, B`" end)
+  return all
+end
+
 local function parse_local(): Ast.Stat
   local first = S.pos
   local scope: Ast.Scope = if S.text == "global" then "global" else "local" end
   advance()
   if scope == "global" and not S.decl then
-    report("global_in_program", first, "`global` declares a global, which a program may not")
+    report("global_in_program", first, "`global` declares a global, which a program may not", nil, nil,
+      { offset = Lexer.offset(S.tokens, first), text = "local " })
   end
-  if S.text == "function" and scope == "local" then
+  -- A program's `global function` is read as the `local function` its error says to write.
+  if S.text == "function" and (scope == "local" or not S.decl) then
     local ffirst = S.pos
     advance()
     local name = binding("a function")
@@ -2311,8 +2440,12 @@ local function parse_local(): Ast.Stat
   local types: {Ast.Type} = {}
   if S.text == ":" then
     advance()
+    local from, errors = S.pos, #S.errors
     types = parse_type_list()
     settle()
+    if S.text == "," and #types == #bindings and starts_parameter() and peek_text(1) ~= "..." then
+      types = parse_typed_names(first, from, bindings, types, errors)
+    end
   end
   local values: {Ast.Exp} = {}
   if S.text == "=" then
@@ -2716,6 +2849,11 @@ local function parse_goto(): Ast.Stat
   return skip_junk(first, false)
 end
 
+--- Whether an operator goes on from the expression just read.
+local function goes_on(): boolean
+  return BINARY[S.text] ~= nil or at_unequal() or S.text == "is" or S.text == "as"
+end
+
 --- The `return` that the last expression of the chunk is, if `e`, read from the token `first`, goes on to the end of
 --- the chunk: its value is the chunk's, as `return e` would give. Only the main chunk's last statement is one;
 --- `nil` for any other expression, which is no statement.
@@ -2723,7 +2861,7 @@ local function final_value(first: integer, e: Ast.Exp): Ast.Stat?
   if S.depth ~= 1 or S.decl then
     return nil
   end
-  local whole = if BINARY[S.text] ~= nil or S.text == "is" or S.text == "as" then subexpression(0, e) else e end
+  local whole = if goes_on() then subexpression(0, e) else e end
   while S.kind == ";" do
     advance()
   end
@@ -2782,8 +2920,7 @@ local function parse_expression_statement(): Ast.Stat
     local values = parse_explist()
     return { kind = "Assign", id = 0, first = first, last = S.pos - 1, targets = targets, values = values }
   end
-  if (e.kind == "Call" or e.kind == "MethodCall") and S.depth == 1 and not S.decl and
-      (BINARY[S.text] ~= nil or S.text == "is" or S.text == "as") then
+  if (e.kind == "Call" or e.kind == "MethodCall") and S.depth == 1 and not S.decl and goes_on() then
     -- A call that an operator goes on from is an expression, so it may be the chunk's last.
     local final = final_value(first, e)
     if final ~= nil then
@@ -2910,6 +3047,8 @@ parse_statement = function(): Ast.Stat
     stat = parse_typedecl(first, nil)
   elseif S.kind == "identifier" or S.text == "(" or (S.kind == "keyword" and RESERVED_NAME[S.text] == true) then
     stat = parse_expression_statement()
+  elseif at_unequal() then
+    return skip_junk(first, false)
   elseif S.kind == "$ERR$" then
     advance()
     return error_node(first)
@@ -3023,6 +3162,8 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
   S.require_nodes = {}
   S.require_names = {}
   S.consts = {}
+  S.unequal = {}
+  S.class = ""
   local body = parse_block(2)
   for index, taken in pairs(S.require_names) do
     if not taken then
@@ -3049,6 +3190,7 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
     errors[#errors + 1] = {
       filename = e.filename, code = e.code, msg = e.msg, fix = e.fix, y = e.y, x = e.x,
       offset = e.offset, length = e.length,
+      repair = if S.unequal[e.offset] == e.offset + 1 then { offset = e.offset, text = "~" } else nil end,
     }
   end
   -- A statement after a `return` that begins a line the open construct ended at is that
@@ -3078,6 +3220,7 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
   S.requires = {}
   S.require_nodes = {}
   S.require_names = {}
+  S.unequal = {}
   return { chunk = chunk, errors = errors }
 end
 

@@ -104,9 +104,7 @@ local function test_this_program_runs_under_nest(tmp: string)
       grants = { { path = work, letters = "rwc" }, { calls = "nest" } } }, cwd = work })
   if result == nil then
     assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    -- TODO: name the skip's need (ChildPolicy.need) here and in cmd/cosmic/sandbox_nest_tool_test.tl, once a root
-    -- caller's start under `nest` builds its root in CI's root run, which promises `nest` and refuses this one (EACCES).
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     return
   end
   assert(result.code == 0 and result.stdout == "ran\n", tostring(result.code) .. ": " .. tostring(result.stdout))

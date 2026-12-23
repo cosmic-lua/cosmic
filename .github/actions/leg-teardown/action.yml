@@ -2,8 +2,7 @@
 # JSON5 read alike; a longer script lives under .github/scripts/.
 #
 # What each of ci.yml's leg jobs does after its suites, before its
-# saves: summarize the driver's work, keep its database and a failed
-# run's diagnostics, remove a Linux leg's container, say again what
+# saves: keep a failed run's diagnostics, remove a Linux leg's container, say again what
 # failed and move the tree back. A job uses it as one step with
 # `if: always()`, passing `job.status` as `status` and
 # `steps.setup.outcome` (leg-setup's) as `setup`: a composite action's
@@ -15,7 +14,7 @@
 # its shell as `shell`, and the driver's steps say `ci`.
 {
   name: "leg-teardown",
-  description: "Keep a CI leg's records, remove its container and move its tree back",
+  description: "Keep a failed CI leg's diagnostics, remove its container and move its tree back",
 
   inputs: {
     status: {description: "The job's status so far (job.status)", required: true},
@@ -37,28 +36,6 @@
   runs: {
     using: "composite",
     steps: [
-      {
-        name: "summarize worker operations",
-        if: "always() && inputs.setup == 'success'",
-        "working-directory": "ci",
-        shell: "${{ inputs.shell }}",
-        run: "cosmic-ci summarize",
-      },
-      # The run's operations and suite rows, for `driver.tl report`. A
-      # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
-      # job whose tests passed.
-      {
-        name: "preserve CI driver database",
-        if: "always()",
-        "continue-on-error": true,
-        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
-        with: {
-          name: "ci-driver-${{ inputs.name }}",
-          path: "${{ runner.temp }}/cosmic-ci/operations.db",
-          "if-no-files-found": "ignore",
-          "retention-days": 7,
-        },
-      },
       {
         name: "preserve failure diagnostics",
         if: "always() && inputs.status == 'failure'",

@@ -507,6 +507,12 @@ eval/agent --tool base=/opt/evaltools/cosmic --fixture /tmp/evfix --out /tmp/ev/
   --tasks json-legs,write-dirs --reps 6 --no-agents-md
 ```
 
+The report also gives the dollars for each solved task: the cost of every graded run, the failed ones too, over the
+runs that passed, with each task weighed alike ([`eval/solved.tl`]). It sets each tool against the first one named, with a 95% interval, and calls it
+cheaper or dearer only where the interval leaves out 1. It takes three runs of each task in each arm at the least. "What
+the tools printed" says about how many tokens of a run came from each `cosmic` verb, from reading files and from
+refusals ([`eval/printed.tl`]). It also says at how many tokens a run starts, what its first request sent.
+
 Every run is also a row of `<out>/runs.db` (SQLite; `--db PATH` puts it elsewhere): its round, arm, task, rep,
 model, grade, requests, tokens, cost, refusal codes, causes and layers, and the sha256 of the binary that ran it. The
 database is the source of truth: report.md and results.json are built from it. A round has an id (`--round ID`;
@@ -553,6 +559,57 @@ this repository, where the agent's way of working shows in what it spends.
 [`cosmic.agent.host`]: ../cosmic/agent/host.tl
 [`eval/agent.tl`]: agent.tl
 [`eval/agent`]: agent
+[`eval/printed.tl`]: printed.tl
+[`eval/solved.tl`]: solved.tl
+
+## work on cosmic's own tree
+
+[`eval/tree`] measures what an agent pays to change cosmic: it says which of two commits of cosmic, or which of two
+agents or models on one commit, costs less for each solved task.
+
+```sh
+eval/tree --arm old=origin/main~40 --arm new=HEAD --out /tmp/tree --prepare       # asks no model
+ANTHROPIC_API_KEY=... eval/tree --arm old=origin/main~40 --arm new=HEAD --out /tmp/tree --model haiku \
+  --reps 6 --run-usd 0.2 --round-usd 10
+```
+
+A task ([`eval/tree_tasks.tl`]) is a small fix that has landed. Its change is kept in
+`eval/testdata/files/<task>/change.diff`. It is undone in each arm's own commit, not taken from the commit before it: a
+checkout builds its own tool, so two arms on one old commit would measure one tool. A run gets the tree without the
+fix and without its tests, as a repository of one commit with no remote, and is graded by those tests.
+
+`--prepare` proves the graders and costs nothing: on each commit, the tests must fail without the change and pass with
+it. A task that fails that, or whose change no longer undoes, is said to be UNFIT, leaves every arm, and makes the exit
+status 1. Take such a task out, or put a later fix in its place. The first tree in each of the `--jobs` slots
+takes some minutes to build, and each further one about a minute. A prepared task takes about 0.7 GB in `--out`, and
+each slot about 4 GB.
+
+The pinned release that a checkout builds with is newer than some of the fixes. A run that asks it for
+documentation, which may tell the fix, fails, and the report's "pinned release" source shows it.
+
+Both sandboxes refuse a server on the loopback address or a Unix socket, so `cosmic test` skips the tests that need one
+in a run, and the grade runs them. In a Claude Code cloud session, `git` is a wrapper that can fail in a run: run a
+paid round elsewhere.
+
+A round spends money, so it needs `--round-usd`: no run starts unless `--run-usd` more still fits, and `--run-usd` ends
+each run. Both agents look at it between requests, so a run can pass it by its last request. It goes on where it stopped, as [`eval/agent`] does, and its report is the same.
+
+`--runner claude` has the host's Claude Code do the tasks in place of the arm's `cosmic agent` ([`eval/claude.tl`]), as
+`--runner new=claude` for one arm. It has what the checkout gives it (AGENTS.md, `.claude/`), its usual tools and its
+subagents, in a sandbox that reaches the API's host alone. It has no web tools, as the fixes are public, and nothing
+that a user adds: no connectors, plugins, memory or instructions of their own. So it starts at fewer tokens than a
+session in use does. Two arms on one commit compare the two agents. The report says at how many tokens a run starts and
+what of its cost its subagents spent. Its "refused" are tool calls that failed, and a run past `--timeout` counts as
+having spent `--run-usd` with either agent, as nobody says what the request that was cut off cost. `--provider openrouter` sends either agent to OpenRouter.
+
+On GitHub, agent-eval.yml runs such a round for `cosmic agent` with Haiku on two commits of main (`old`, `new`), in 4 jobs of
+two tasks. Both must hold #6287: an older agent counted a long prompt at a fifth of its price, and passed its limit. A run lasts longer than the access token of a job, so [`eval/signer.tl`] stands between the agents and the API, and signs
+each request in with the token of that moment. The log of each job holds its runs.db.
+
+[`eval/claude.tl`]: claude.tl
+[`eval/signer.tl`]: signer.tl
+[`eval/tree`]: tree
+[`eval/tree_tasks.tl`]: tree_tasks.tl
 
 ## recording the agent guide
 

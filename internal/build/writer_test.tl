@@ -749,6 +749,29 @@ local function test_a_declarations_docs_and_links_are_attributed_to_its_file(tmp
   assert(db:close())
 end
 
+--- The uses in a guide are at the guide's own lines, and those of the helpers written around its examples are none.
+local function test_a_guide_s_uses_are_at_its_own_lines(tmp: string)
+  local db = fixture.compiled(tmp, {
+    ["dep.tl"] = "local record Dep\n  record Box\n    size: integer\n  end\n  make: function(): Dep.Box\nend\n" ..
+      "function Dep.make(): Dep.Box\n  return { size = 1 }\nend\nreturn Dep\n",
+    ["doc/guides/tour.md"] = table.concat({
+      "# A tour", "", "<!-- policy: timeout = 5 -->", "",
+      "```teal file=a.txt", "hi", "```", "",
+      "```teal", 'local Dep = require("dep")', "local box = Dep.make()", "```", "",
+      "Then:", "", "```teal continue", "", "print(box.size)", "```", "",
+      "```output", "1", "```", "",
+    }, "\n"),
+  })
+  local rows = assert(db:rows("SELECT module || ' ' || symbol || ' ' || line FROM uses " ..
+      "WHERE from_module = 'doc.guides.tour' ORDER BY line, module, symbol"))
+  local found: mut {string} = {}
+  for _, row in ipairs(rows) do
+    found[#found + 1] = row:text(1)
+  end
+  assert(table.concat(found, ", ") == "cosmic.test policy 3, dep  10, dep make 11, dep Box.size 18", table.concat(found, ", "))
+  assert(db:close())
+end
+
 --- A module's edge to a name the plan does not ship, a declaration with
 --- no implementation, is kept for the checker in `decl_imports` and
 --- left out of `imports`, which the program's closures are made of.

@@ -737,27 +737,11 @@ function TableLiterals.reach_fix(ctx: Ctx, decl: Decl, function_name: string): s
   return function_name
 end
 
---- The fields of a value of `decl`: those it declares, then those it has from the interfaces it lists
---- ([`Declarations.inherited`]).
-function TableLiterals.fields_of(ctx: Ctx, decl: Types.Decl): {Types.Field}
-  local body = decl.body
-  local out: mut {Types.Field} = {}
-  if body == nil then
-    return out
-  end
-  for _, f in ipairs(body.fields) do
-    out[#out + 1] = f
-  end
-  for _, f in ipairs(Declarations.inherited(ctx.store, ctx.judge, decl)) do
-    out[#out + 1] = f
-  end
-  return out
-end
-
 --- A literal checked against a record or a class: each field given once and none the declaration lacks, every field
 --- that is not omittable given (a class names every field), each value checked against its field. A literal of a
 --- class of this module is noted for the code generator, which writes the class literal; the table of a class of
---- another module is out of reach, so it is refused.
+--- another module is out of reach, so it is refused. A literal the caller refused as an interface's comes here too,
+--- for what its items are wrong about: no field of it is missing, and no item is refused for its shape again.
 function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
   local body = n.decl.body
   local index = members_index(ctx, n.decl, false)
@@ -766,6 +750,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     return n
   end
   local is_class = n.decl.kind == "class"
+  local refused = n.decl.kind == "interface"
   if is_class then
     local why = TableLiterals.out_of_reach(ctx, n.decl)
     if why == "" then
@@ -825,7 +810,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     elseif (item.kind == "Positional") and array_part ~= nil then
       -- Checked together below, so that the last item may expand.
     else
-      if shaped then
+      if shaped and not refused then
         shaped = false
         TableLiterals.wrong_shape(ctx, item, if (item.kind == "Positional") then "positional" else "keyed" end, n,
           "write the fields of " .. owner .. " by name: `field = value`")
@@ -844,7 +829,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
   local typed: mut {string} = {}
   local first_missing: Types.Field? = nil
   local optional_field: Types.Field? = nil
-  for _, f in ipairs(TableLiterals.fields_of(ctx, n.decl)) do
+  for _, f in ipairs(Declarations.fields_of(ctx.store, ctx.judge, n.decl)) do
     if (is_class or f.omittable ~= true) and given[f.name] ~= true and not copied then
       missing[#missing + 1] = quoted(f.name)
       typed[#typed + 1] = "`" .. f.name .. ": " .. show(ctx, put_in(ctx, n, f.type)) .. "`"
@@ -854,7 +839,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
       end
     end
   end
-  if #missing > 0 and shaped and first_missing ~= nil then
+  if #missing > 0 and shaped and not refused and first_missing ~= nil then
     -- The fix shows the forms on a field the literal leaves out, by its own name and type.
     local example = optional_field or first_missing
     local plain = show(ctx, ctx.store:non_nil(put_in(ctx, n, example.type)))
@@ -1171,7 +1156,7 @@ function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): T
       return made
     end
     local fields: mut {string} = {}
-    for _, f in ipairs(TableLiterals.fields_of(ctx, made.decl)) do
+    for _, f in ipairs(Declarations.fields_of(ctx.store, ctx.judge, made.decl)) do
       fields[#fields + 1] = f.name
     end
     ctx.spreads[e.id] = fields
@@ -1252,7 +1237,14 @@ function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): T
       if kind == "interface" then (if advised ~= nil then advised else "make the value with a class that lists " ..
           quoted(Types.decl_name(want.decl)) .. " (`class C is " .. want.decl.name .. "`)" end) else "write a value of " ..
           quoted(Types.decl_name(want.decl)) end, { show(ctx, want) })
-    TableLiterals.items_unshaped(ctx, e.items)
+    if kind == "interface" then
+      -- A marker may hold the finding above: what the items are wrong about is found all the same.
+      -- TODO: hold the items to an interface that is the only member of a union a table could be meant for
+      -- (`I | string`), which [`TableLiterals.literal_member`] refuses without them.
+      local _ = TableLiterals.literal_record(ctx, e, want)
+    else
+      TableLiterals.items_unshaped(ctx, e.items)
+    end
     return ctx.invalid
   elseif (want.tag == "array") then
     return TableLiterals.literal_array(ctx, e, want)

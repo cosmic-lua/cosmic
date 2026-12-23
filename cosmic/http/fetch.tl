@@ -141,52 +141,12 @@ local IDLE_NS <const> = Clock.seconds(118)
 --- again seldom meets a connection dropped as it goes.
 local FRESH_NS <const> = Clock.seconds(2)
 local MOST_IDLE <const> = 32
+--- [`H2.REFUSED_STREAM`], whose module only a version 2 request loads.
+local REFUSED_STREAM <const> = 0x7
 
 --- The most of a redirect's own body that is read to keep its
 --- connection.
 local MOST_SKIPPED <const> = 64 * 1024
-
---- The body of an HTTP/2 response: reads the stream, and closes the
---- response, the client and its connection together.
-local class Body is Stream.Reader
-  response: H2.Response
-  client: H2.Client
-  mut timer?: Poll.Task
-  mut timed_out: boolean
-  mut closed: boolean
-  skip?: function(Body, n: integer): (true) | (nil, Failure)
-
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    if self.closed then return nil, Failure.new("http: the response is closed") end
-    local chunk, why = self.response:read(max_bytes)
-    if chunk == nil then
-      if self.timed_out then
-        return nil, Failure.timeout("http: the request took longer than opts.timeout_ns")
-      end
-      return nil, why
-    end
-    -- At the end the connection and the timer go, so a caller that does
-    -- not close holds no task of the run open.
-    if chunk == false then self:release() end
-    return chunk
-  end
-
-  --- Ends the timer and the connection; the body read so far stays.
-  function release(self)
-    local timer = self.timer
-    self.timer = nil
-    if timer ~= nil then timer:cancel() end
-    self.client:close()
-  end
-
-  function close(self): (true) | (nil, Failure)
-    if self.closed then return true end
-    self.closed = true
-    local _, _ = self.response:close()
-    self:release()
-    return true
-  end
-end
 
 --- The Host of `parts` as HTTP/2's :authority sends it: the port only
 --- where it is not the scheme's own.
@@ -311,6 +271,8 @@ end
 --- What a kept connection is for: a request takes one only where all of
 --- it is its own.
 local record Use
+  --- Whether it is an HTTP/2 one.
+  h2: boolean
   --- Who opened it: the caller's `dial`, or the path of a unix socket.
   dial?: Dial
   socket?: string
@@ -329,8 +291,10 @@ end
 --- A connection with no request on it, since `since`.
 local record Idle
   conn: Net.Conn
-  --- The parser of its last response, for the next.
-  parser: wire.Parser
+  --- The parser of its last response, for the next: of HTTP/1.1 alone.
+  parser?: wire.Parser
+  --- The paused client of an HTTP/2 one.
+  client?: H2.Client
   use: Use
   since: integer
   --- The run that dialed it ([`Waits.run`]); nil for a socket of the
@@ -378,7 +342,7 @@ end
 --- The use of the connections of `hop`, through `proxy`. Whom it trusts
 --- is of the origin's TLS and of the proxy's; a pin and an identity are
 --- the origin's alone.
-local function use_of(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?): Use
+local function use_of(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, h2: boolean): Use
   local origin = hop.origin
   local dial, via = opts.dial, opts.via
   local socket = via and via.path
@@ -386,11 +350,11 @@ local function use_of(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?): Use
   local public = public_alone(hop, opts)
   local secure = hop.parts.scheme == "https"
   if not secure and (proxy == nil or proxy.scheme ~= "https") then
-    return { dial = dial, socket = socket, proxy = through, public = public, origin = origin, roots = "", ca = "", pin = "", classical = false, identity = nil }
+    return { h2 = h2, dial = dial, socket = socket, proxy = through, public = public, origin = origin, roots = "", ca = "", pin = "", classical = false, identity = nil }
   end
   local shown_pair = if secure and hop.first then opts.identity else nil end
   return {
-    dial = dial, socket = socket, proxy = through, public = public, origin = origin, roots = roots_of(opts), ca = opts.ca or "",
+    h2 = h2, dial = dial, socket = socket, proxy = through, public = public, origin = origin, roots = roots_of(opts), ca = opts.ca or "",
     pin = if secure and hop.first then flat(opts.pin) else "" end, classical = opts.classical == true,
     -- A copy, which the caller's writes to its table do not reach.
     identity = if shown_pair ~= nil then { cert = shown_pair.cert, key = shown_pair.key } else nil end,
@@ -405,7 +369,7 @@ local function same_use(a: Use, b: Use): boolean
   elseif x.cert ~= y.cert or x.key ~= y.key then
     return false
   end
-  return a.dial == b.dial and a.socket == b.socket and a.proxy == b.proxy and a.public == b.public and a.origin == b.origin and a.roots == b.roots and a.ca == b.ca and a.pin == b.pin and
+  return a.h2 == b.h2 and a.dial == b.dial and a.socket == b.socket and a.proxy == b.proxy and a.public == b.public and a.origin == b.origin and a.roots == b.roots and a.ca == b.ca and a.pin == b.pin and
     a.classical == b.classical
 end
 
@@ -420,6 +384,8 @@ end
 --- the server closed, would be read as the next request's response. One
 --- of an earlier run is not good: what carried it, a stack or a relay,
 --- may have ended with that run, and looks quiet.
+--- TODO: read the frames that came to a paused HTTP/2 client, and keep
+--- its connection where they are a PING or a WINDOW_UPDATE.
 local function quiet(entry: Idle): boolean
   local run = entry.run
   if run ~= nil and run ~= this_run() then return false end
@@ -447,14 +413,48 @@ end
 --- Keeps `conn`, idle from now, for a request of the same `use` in the
 --- run of `run`, the one that dialed it (nil for any): another run may
 --- read the end of its response.
-local function keep(conn: Net.Conn, parser: wire.Parser, use: Use, run: integer?)
-  local entry: Idle = { conn = conn, parser = parser, use = use, since = Clock.monotonic_ns(), run = run }
+local function keep(conn: Net.Conn, use: Use, run: integer?, parser?: wire.Parser, client?: H2.Client)
+  local entry: Idle = { conn = conn, parser = parser, client = client, use = use, since = Clock.monotonic_ns(), run = run }
   idle[#idle + 1] = entry
   if #idle > MOST_IDLE then discard(table.remove(idle, 1)!.conn) end
 end
 
+--- An HTTP/2 connection with requests on it, which others of the same
+--- use join.
+local record Shared
+  client: H2.Client
+  conn: Net.Conn
+  use: Use
+  --- The run its requests are of.
+  run: integer
+  --- How many requests hold it.
+  mut users: integer
+  --- Whether each stream so far ended as it should: a connection of
+  --- which one did not, dead perhaps, is given to no more requests.
+  mut sound: boolean
+end
+
+--- An HTTP/2 connection being made, which others of the same use wait
+--- for.
+local record Opening
+  use: Use
+  run: integer
+  --- Woken once it is made, or failed.
+  over: Poll.Notifier
+  mut made: boolean
+end
+
+local shared: mut {Shared} = {}
+local openings: mut {Opening} = {}
+
 -- The connections dialed in a run that ended serve no other.
 Waits.run_ended = function(run: integer)
+  for i = #shared, 1, -1 do
+    if shared[i]!.run == run then discard(table.remove(shared, i)!.conn) end
+  end
+  for i = #openings, 1, -1 do
+    if openings[i]!.run == run then table.remove(openings, i) end
+  end
   for i = #idle, 1, -1 do
     if idle[i]!.run == run then discard(table.remove(idle, i)!.conn) end
   end
@@ -608,8 +608,8 @@ end
 
 --- A connection to `hop` over `opts.dial`, `opts.via`, `opts.script` or
 --- the network, through `proxy` there, and TLS for https, its handshake
---- done and `protocol` offered by ALPN.
-local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, protocol: string): (Net.Conn) | (nil, Failure)
+--- done and `protocol` offered by ALPN, by `deadline`.
+local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, protocol: string, deadline: integer?): (Net.Conn) | (nil, Failure)
   local parts = hop.parts
   local host = parts.host
   local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
@@ -619,7 +619,6 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
     if made == nil then return nil, unmade end
     client = made
   end
-  local deadline = connect_deadline(opts, hop.deadline)
   local call <close>: Dialing = { task = nil, conn = nil, why = nil, over = false }
   local dial, via, script = opts.dial, opts.via, opts.script
   local where: string
@@ -657,18 +656,136 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
   return conn
 end
 
---- Sends `hop` over HTTP/2, on a connection of its own.
-local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failure)
-  local parts, deadline = hop.parts, hop.deadline
-  local body, length = hop.sent.body, hop.sent.length
-  local upload = if body ~= nil and not (body is string) then Upload.body(body, length) else nil end
-  if length ~= nil then hop.fields["content-length"] = tostring(length) end
-  local proxy, unread = proxy_of(hop, opts)
-  if unread ~= "" then return nil, Failure.new(unread) end
-  local conn, why = reached(hop, opts, proxy, "h2")
+--- Takes `one` out of `list`.
+local function strike<T>(list: mut {T}, one: T)
+  for i, held in ipairs(list) do
+    if held == one then
+      table.remove(list, i)
+      return
+    end
+  end
+end
+
+--- Ends the connection of `held` at once: it waits for nothing.
+local function cut(held: Shared)
+  held.client:abort_connection()
+  local _, _ = held.conn:abort()
+end
+
+--- Cuts the connection of a task killed as it pauses or closes it.
+local class Ending
+  mut held?: Shared
+
+  function __close(self)
+    local held = self.held
+    if held ~= nil then cut(held) end
+  end
+end
+
+-- Set as cosmic.poll loads.
+local parks <const> = assert(Waits.parks)
+
+--- One request's hold on a connection others may share.
+local class Lease
+  held: Shared
+  mut over: boolean
+
+  --- Lets go of it: `complete` says whether the request's stream ended as
+  --- it should. The last request to go keeps a connection still good for
+  --- a later one, and closes any other.
+  function done(self, complete: boolean)
+    if self.over then return end
+    self.over = true
+    local held = self.held
+    held.users = held.users - 1
+    if not complete then held.sound = false end
+    if held.users > 0 and held.sound then return end
+    strike(shared, held)
+    if held.users > 0 then return end
+    local client = held.client
+    -- In a killed task's handler, or a coroutine that is no task, no wait
+    -- for the client's own tasks can go on.
+    if not parks() then
+      cut(held)
+      return
+    end
+    local ending <close>: Ending = { held = held }
+    if held.sound and client:pause() then
+      keep(held.conn, held.use, if held.use.dial ~= nil then held.run else nil end, nil, client)
+    else
+      client:close()
+    end
+    ending.held = nil
+  end
+
+  --- Lets go of it as the request's task is killed, waiting for nothing.
+  function drop(self)
+    if self.over then return end
+    self.over = true
+    local held = self.held
+    held.users, held.sound = held.users - 1, false
+    strike(shared, held)
+    if held.users == 0 then cut(held) end
+  end
+end
+
+--- Lets go of the lease of a request whose task is killed.
+local class Dropping
+  mut lease?: Lease
+
+  function __close(self)
+    local lease = self.lease
+    if lease ~= nil then lease:drop() end
+  end
+end
+
+--- Holds the connection of `held` for one request.
+local function lease_of(held: Shared): Lease
+  held.users = held.users + 1
+  return { held = held, over = false }
+end
+
+--- The mark of an [`Opening`], taken away however its request ends.
+local class Mark
+  opening: Opening
+
+  function __close(self)
+    strike(openings, self.opening)
+    self.opening.over:notify_all()
+  end
+end
+
+--- A connection of `use` that takes one more request at once: one with
+--- requests on it, unless `alone`, else one kept idle; nil where there
+--- is none whose server was heard from within `within`.
+local function joined(use: Use, within: integer, alone: boolean): Lease?
+  local run, now = this_run(), Clock.monotonic_ns()
+  for _, held in ipairs(shared) do
+    if not alone and held.run == run and now - held.client:heard_ns() <= within and held.client:free() and same_use(held.use, use) then
+      return lease_of(held)
+    end
+  end
+  local kept = take(use, within)
+  local client = kept and kept.client
+  if kept == nil or client == nil then return nil end
+  kept.conn:set_timeout(nil)
+  client:resume()
+  local held: Shared = { client = client, conn = kept.conn, use = use, run = run, users = 0, sound = true }
+  shared[#shared + 1] = held
+  return lease_of(held)
+end
+
+--- A new HTTP/2 connection to `hop`, which later requests of `use` may
+--- join.
+local function begun(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, use: Use, by: integer?): (Lease) | (nil, Failure)
+  local run = this_run()
+  local opening: Opening = { use = use, run = run, over = Poll.notifier(), made = false }
+  openings[#openings + 1] = opening
+  local _mark <close>: Mark = { opening = opening }
+  local conn, why = reached(hop, opts, proxy, "h2", by)
   if conn == nil then return nil, why end
   local info = conn:tls()
-  if parts.scheme == "https" and (info == nil or info.alpn ~= "h2") then
+  if hop.parts.scheme == "https" and (info == nil or info.alpn ~= "h2") then
     local _, _ = conn:close()
     return nil, Failure.new(("http: %s did not choose h2 by ALPN (chose %s); opts.version \"2\" needs it")
         :format(hop.authority, if info ~= nil and info.alpn ~= nil then info.alpn else "none" end))
@@ -678,27 +795,162 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failu
   conn:set_timeout(nil)
   -- Loaded here, so that a request with `dial` does not load HTTP/2.
   local client = require("cosmic.http.h2").client(conn, conn)
-  local response, refused = client:request({
-    method = hop.method, path = path_of(parts), authority = hop.authority, scheme = parts.scheme,
-    headers = hop.fields, body = upload or body, timeout_ns = Clock.left(deadline),
-    low_speed_bytes = opts.low_speed_bytes or LOW_SPEED_BYTES, low_speed_ns = opts.low_speed_ns or LOW_SPEED_NS,
-  })
-  if response == nil then
-    client:close()
-    return nil, refused
+  local held: Shared = { client = client, conn = conn, use = use, run = run, users = 0, sound = true }
+  shared[#shared + 1] = held
+  opening.made = true
+  return lease_of(held)
+end
+
+--- Waits until `by` for a connection of `use` that another request makes
+--- now. True once it is made; false where that failed or there is none,
+--- and why the wait failed, if it did.
+local function awaited(use: Use, by: integer?): boolean, Failure?
+  local run = this_run()
+  for _, opening in ipairs(openings) do
+    if opening.run == run and same_use(opening.use, use) then
+      local over, why = opening.over:wait(Clock.left(by))
+      if over then return opening.made, nil end
+      return false, Failure.within(why, "http: cannot connect to " .. use.origin)
+    end
   end
-  local reader: Body = { response = response, client = client, timer = nil, timed_out = false, closed = false, skip = nil }
+  return false, nil
+end
+
+--- The body of an HTTP/2 response: reads the stream, and lets go of its
+--- connection as it ends or closes.
+local class Body is Stream.Reader
+  response: H2.Response
+  lease: Lease
+  mut timer?: Poll.Task
+  mut timed_out: boolean
+  mut ended: boolean
+  mut closed: boolean
+  skip?: function(Body, n: integer): (true) | (nil, Failure)
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if self.closed then return nil, Failure.new("http: the response is closed") end
+    if self.ended then return false end
+    local chunk, why = self.response:read(max_bytes)
+    if chunk == nil then
+      if self.timed_out then
+        return nil, Failure.timeout("http: the request took longer than opts.timeout_ns")
+      end
+      return nil, why
+    end
+    -- At the end the connection and the timer go, so a caller that does
+    -- not close holds no task of the run open.
+    if chunk == false then
+      self.ended = true
+      self:release()
+    end
+    return chunk
+  end
+
+  --- Ends the timer, and the stream where it has not ended.
+  function release(self)
+    local timer = self.timer
+    self.timer = nil
+    if timer ~= nil then timer:cancel() end
+    local complete = self.response:complete()
+    local _, _ = self.response:close()
+    self.lease:done(complete)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    self:release()
+    return true
+  end
+end
+
+--- Sends `request` on the connection of `lease`, which it lets go of
+--- where that fails, as where its task is killed. With a failure, whether
+--- the request may go again on another connection: the server says that it
+--- did not act on it, or the connection ended and `again` holds.
+local function asked_on(lease: Lease, request: H2.Request, again: boolean): H2.Response?, Failure?, boolean
+  local failed <close>: Dropping = { lease = lease }
+  local client = lease.held.client
+  local before = client.next_id
+  local response, why = client:request(request)
+  failed.lease = nil
+  if response == nil then
+    -- One refused before it was sent leaves the connection as it was.
+    if client.next_id == before then
+      lease:done(true)
+      return nil, why, why.kind == "library" and why.code == REFUSED_STREAM
+    end
+    local resend = (why.kind == "library" and why.code == REFUSED_STREAM) or (again and client:failure() ~= nil)
+    lease:done(false)
+    return nil, why, resend
+  end
+  return response, nil, false
+end
+
+--- Sends `hop` over HTTP/2, on a connection that others of its use
+--- share, or a new one.
+local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failure)
+  local parts, deadline = hop.parts, hop.deadline
+  local body, length = hop.sent.body, hop.sent.length
+  local upload = if body ~= nil and not (body is string) then Upload.body(body, length) else nil end
+  if length ~= nil then hop.fields["content-length"] = tostring(length) end
+  local proxy, unread = proxy_of(hop, opts)
+  if unread ~= "" then return nil, Failure.new(unread) end
+  local use = use_of(hop, opts, proxy, true)
+  local again = IDEMPOTENT[hop.method] == true
+  local lease: Lease? = nil
+  local by = connect_deadline(opts, deadline)
+  -- A streamed body, read once, could not go again where a kept
+  -- connection fails. And one with a body joins no connection in use: two
+  -- bodies there share one window, so a server slow to read the one
+  -- would hold up the other. A request with none needs no window.
+  if upload == nil then
+    local within = if again then IDLE_NS else FRESH_NS end
+    local alone = body ~= nil and body ~= ""
+    lease = joined(use, within, alone)
+    while lease == nil and not alone do
+      local made, late = awaited(use, by)
+      if late ~= nil then return nil, late end
+      if not made then break end
+      lease = joined(use, within, alone)
+    end
+  end
+  local function request(): H2.Request
+    return {
+      method = hop.method, path = path_of(parts), authority = hop.authority, scheme = parts.scheme,
+      headers = hop.fields, body = upload or body, timeout_ns = Clock.left(deadline),
+      low_speed_bytes = opts.low_speed_bytes or LOW_SPEED_BYTES, low_speed_ns = opts.low_speed_ns or LOW_SPEED_NS,
+    }
+  end
+  local response: H2.Response? = nil
+  if lease ~= nil then
+    local got, refused, resend = asked_on(lease, request(), again)
+    if got == nil and not resend then return nil, refused! end
+    response = got
+  end
+  if lease == nil or response == nil then
+    local made, why = begun(hop, opts, proxy, use, if lease == nil then by else connect_deadline(opts, deadline) end)
+    if made == nil then return nil, why end
+    lease = made
+    local got, refused, _ = asked_on(made, request(), false)
+    if got == nil then return nil, refused! end
+    response = got
+  end
+  local reader: Body = { response = response, lease = lease, timer = nil, timed_out = false, ended = false, closed = false, skip = nil }
   if deadline ~= nil then
     local left = Clock.left(deadline) or 0
     reader.timer = Poll.spawn(function()
       local slept, _ = Clock.sleep(left)
       if slept and not reader.closed then
         reader.timed_out = true
-        client:close()
+        reader.response:stop(Failure.timeout("http: the request took longer than opts.timeout_ns"))
+        reader.lease:done(false)
       end
     end)
   end
-  return { status = response.status, headers = response.headers, location = response.headers["location"], body = reader,
+  -- A redirect's body ends with its stream, whatever its length.
+  local left = Fields.length(response.headers["content-length"] or "") or math.maxinteger
+  return { status = response.status, headers = response.headers, location = response.headers["location"], body = reader, left = left,
     unsent = if upload ~= nil then function(): Failure? return response:unsent() end else nil end }
 end
 
@@ -746,7 +998,7 @@ end
 local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (H1.Answer) | (nil, Failure)
   local proxy, unread = proxy_of(hop, opts)
   if unread ~= "" then return nil, Failure.new(unread) end
-  local use = use_of(hop, opts, proxy)
+  local use = use_of(hop, opts, proxy, false)
   local connection = hop.fields["connection"]
   local scripted = opts.script ~= nil
   local parts, sent = hop.parts, hop.sent
@@ -774,7 +1026,7 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
       if scripted then
         local _, _ = conn:close()
       else
-        keep(conn, parser, use, run)
+        keep(conn, use, run, parser)
       end
     end,
   }
@@ -787,7 +1039,7 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
     if kept ~= nil then
       conn, run = kept.conn, kept.run
     else
-      local made, why = reached(hop, opts, proxy, "http/1.1")
+      local made, why = reached(hop, opts, proxy, "http/1.1", connect_deadline(opts, hop.deadline))
       if made == nil then return nil, why end
       conn, run = made, if dials then this_run() else nil end
     end

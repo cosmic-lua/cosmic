@@ -96,6 +96,7 @@
 
 local Agent = require("cosmic.agent")
 local AgentGithub = require("cosmic.agent.github")
+local Ask = require("cmd.cosmic.agent_ask")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
@@ -224,6 +225,8 @@ local function read_line(prompt: string): string?
   while true do
     local line = take_line()
     if line ~= nil then return line end
+    -- The other tasks of a chat that asks go on meanwhile.
+    if Poll.in_task() then local _, _ = Poll.readable(Fs.stdin) end
     if not take_chunk() then
       join_pending()
       if pending == "" then return nil end
@@ -334,6 +337,8 @@ local record Run
   complain: function(line: string)
   --- The variables Fs.data_dir and Fs.cache_dir read.
   environment: {string: string}
+  --- Whether it is the `chat` subcommand.
+  chats: boolean
   --- On macOS: what finds the processes the run's commands and sandboxed
   --- MCP servers started, named in each policy ([`Sandbox.mark`]), so the
   --- run's end ends them, before it lets a .git it holds go.
@@ -343,6 +348,14 @@ local record Run
   --- run tells a live run's mark from one left behind.
   mut mark_file?: string
   mut mark_lock?: integer
+  --- The questions a chat asks itself, where its session runs unheld ([`Ask`]).
+  mut asker?: Ask.Asker
+end
+
+--- Whether the run is a chat that asks about each host its commands are refused ([`Ask`]): one on a terminal, whose
+--- tools are held and not given the network whole.
+local function asks(r: Run, got: Flags.Parsed): boolean
+  return r.chats and r.io.tty() and got.values["--sandbox"] ~= "off" and got.set["--network"] ~= true
 end
 
 --- The working directory.
@@ -443,21 +456,29 @@ local function kept_out(r: Run, named?: string): {string}
   return out
 end
 
+--- The grant `text` of a --grant names, `~` as the home and its path absolute,
+--- its links not followed: [`Policy.of`] does, and refuses a planted one.
+local function grant_of(r: Run, text: string, here: string): Sandbox.Path
+  local given = Sandbox.split_grant(text)
+  local named = given.path
+  if named == "~" or named:sub(1, 2) == "~/" then
+    named = (r.io.env("HOME") or "") .. named:sub(2)
+  end
+  return { path = if named:sub(1, 1) == "/" then named else here .. "/" .. named end, letters = given.letters }
+end
+
 --- The policy the options of `got` ask for in `here`: nil and "" for
 --- --sandbox off, or nil and why.
 local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Policy?, string
   local grants: mut {Sandbox.Path} = {}
   for _, given_grant in ipairs(got.all["--grant"] or {}) do
-    local given = Sandbox.split_grant(given_grant)
-    local named, letters = given.path, given.letters
-    if letters:match("^[rwxc]+$") == nil then
+    local given = grant_of(r, given_grant, here)
+    if given.letters:match("^[rwxc]+$") == nil then
       return nil, "--grant " .. given_grant .. ": the letters are of rwxc"
     end
-    local home = r.io.env("HOME") or ""
-    if named == "~" or named:sub(1, 2) == "~/" then named = home .. named:sub(2) end
-    local real, real_why = Fs.absolute(if named:sub(1, 1) == "/" then named else here .. "/" .. named end)
-    if real == nil then return nil, "--grant " .. given_grant .. ": " .. tostring(real_why) end
-    grants[#grants + 1] = { path = real, letters = letters }
+    local there, there_why = Fs.absolute(given.path)
+    if there == nil then return nil, "--grant " .. given_grant .. ": " .. tostring(there_why) end
+    grants[#grants + 1] = given
   end
   local connect: mut {string} = {}
   for _, target in ipairs(got.all["--connect"] or {}) do
@@ -472,7 +493,7 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Polic
   return Policy.of(here, { mode = got.values["--sandbox"] or "write", home = sandbox_home(r), seed = cosmic_cache(r),
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
-    uncapped = got.all["--uncap"],
+    asks = asks(r, got), uncapped = got.all["--uncap"],
     cert_file = r.io.env("SSL_CERT_FILE"), executable = executable, mark = r.mark })
 end
 
@@ -635,6 +656,16 @@ local function tools_of(got: Flags.Parsed): {Tools.Tool}?, string
   return Tools.with_run_text(text), ""
 end
 
+--- What a chat's worker asks about a target that no grant names ([`Child.Options.ask_connect`]), nil where nothing is
+--- asked: the starter of a held session, else the person.
+local function ask_connect_of(r: Run, got: Flags.Parsed): (function(host: string, port: integer): Child.Approval?)?
+  if not asks(r, got) then return nil end
+  if r.io.env("COSMIC_AGENT_HELD") == "1" then return Ask.through end
+  local asker = Ask.new(r.io.err)
+  r.asker = asker
+  return function(host: string, port: integer): Child.Approval? return asker:decide(host, port) end
+end
+
 --- The session the options of `got` name, kept in `db`, or nil and why.
 --- With no --session, it is the newest in the directory under --continue or --fork, or where `newest`, and else a
 --- fresh one. `items` are what the prompt carries beside its words: sound on a provider that takes none, or more than
@@ -781,7 +812,8 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     send = r.io.send, system = Prompt.build(here, Prompt.contexts(here, skipped),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
-    worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
+    worker = if r.io.worker ~= nil then r.io.worker() else Worker.new(nil, { timeout_ns = Child.FOREVER,
+      ask_connect = ask_connect_of(r, got) }) end,
     mcp = AgentMcp.new(servers, here, r.mark), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
@@ -1078,7 +1110,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
   end, false, attachments)
 end
 
-local function chat(r: Run, got: Flags.Parsed): integer
+local function chatting(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("chat: takes no words; type the prompts; " .. Flags.usage(Verb, "cosmic agent", { "chat" }))
     return bare.refused
@@ -1098,13 +1130,16 @@ local function chat(r: Run, got: Flags.Parsed): integer
       while true do
         local line = r.io.typed()
         if line == nil then return false end
-        if line == "/exit" then
-          later[#later + 1] = line
-        elseif line:sub(1, 7) == "/later " then
-          local rest = line:sub(8)
-          later[#later + 1] = rest
-        elseif not line:match("^%s*$") then
-          steers[#steers + 1] = line
+        local asker = r.asker
+        if asker == nil or not asker:answer(line) then
+          if line == "/exit" then
+            later[#later + 1] = line
+          elseif line:sub(1, 7) == "/later " then
+            local rest = line:sub(8)
+            later[#later + 1] = rest
+          elseif not line:match("^%s*$") then
+            steers[#steers + 1] = line
+          end
         end
       end
     end
@@ -1113,7 +1148,13 @@ local function chat(r: Run, got: Flags.Parsed): integer
       if not ok then r.complain("chat: the unfinished turn: " .. trouble) end
     end
     while true do
-      local line = table.remove(steers, 1) or table.remove(later, 1) or next_line(r, s, "chat", "> ", keep)
+      local line: string? = table.remove(steers, 1) or table.remove(later, 1)
+      if line == nil then
+        line = next_line(r, s, "chat", "> ", keep)
+        local asker = r.asker
+        -- What a snippet left running may be asked about between turns; a line typed before is no answer to it.
+        if asker ~= nil and line ~= nil and asker:answer(line) then continue end
+      end
       if line == nil or line == "/exit" then return bare.ok end
       if not line:match("^%s*$") then
         local ok, trouble = turn(r, s, events, prompting(line), poll, steers)
@@ -1121,6 +1162,14 @@ local function chat(r: Run, got: Flags.Parsed): integer
       end
     end
   end)
+end
+
+--- The chat, in a run of its own where it asks: the relay of its commands is served there until their worker ends.
+local function chat(r: Run, got: Flags.Parsed): integer
+  if not asks(r, got) then return chatting(r, got) end
+  local code: integer = bare.undone
+  Poll.run(function() code = chatting(r, got) end)
+  return code
 end
 
 local function resume(r: Run, got: Flags.Parsed): integer
@@ -1449,10 +1498,10 @@ local record Holding
   unheld: boolean
 end
 
---- `argv` with each image and clip it names, for the session to read, by its real name, and those names: the session's
---- root need then hold no link that leads to one. `-` is standard input, and a file that is not there is told of by the
+--- `argv` with each image and clip it names, for the session to read, and each --grant by its real name, and the names of
+--- the images and clips: the session's root need then hold no link that leads to one. `-` is standard input, and a file that is not there is told of by the
 --- session, which reads it: both stay as given.
-local function with_real_media(argv: {string}, here: string): {string}, {string}
+local function with_real_names(r: Run, argv: {string}, here: string, tools: Sandbox.Policy): {string}, {string}
   local words: mut {string} = {}
   local files: mut {string} = {}
   local function real(file: string): string
@@ -1462,19 +1511,31 @@ local function with_real_media(argv: {string}, here: string): {string}, {string}
     files[#files + 1] = found
     return found
   end
-  local valued, options = false, true
+  local function real_of(flag: string, value: string): string
+    if flag ~= "--grant" then return real(value) end
+    local grant = grant_of(r, value, here)
+    local found, _ = Fs.absolute(grant.path)
+    -- Only as `tools` grants it: a link swapped since keeps its name, which the session walks and refuses itself.
+    for _, given in ipairs(Sandbox.paths(tools)) do
+      if given.path == found then return given.path .. ":" .. grant.letters end
+    end
+    return grant.path .. ":" .. grant.letters
+  end
+  local names_file: {string: boolean} = { ["--image"] = true, ["--audio"] = true, ["--grant"] = true }
+  -- The option the next word is the value of, or "".
+  local valued, options = "", true
   for _, word in ipairs(argv) do
     local flag, file = word:match("^(%-%-%l+)=(.*)$")
-    if valued then
-      words[#words + 1] = real(word)
-    elseif options and file ~= nil and (flag == "--image" or flag == "--audio") then
-      words[#words + 1] = flag .. "=" .. real(file)
+    if valued ~= "" then
+      words[#words + 1] = real_of(valued, word)
+    elseif options and flag ~= nil and file ~= nil and names_file[flag] == true then
+      words[#words + 1] = flag .. "=" .. real_of(flag, file)
     else
       words[#words + 1] = word
     end
     -- What follows `--` is the prompt's.
-    if not valued and word == "--" then options = false end
-    valued = options and not valued and (word == "--image" or word == "--audio")
+    if valued == "" and word == "--" then options = false end
+    valued = if options and valued == "" and names_file[word] == true then word else "" end
   end
   return words, files
 end
@@ -1599,7 +1660,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain(name .. ": " .. servers_why)
     return bare.undone
   end
-  local words, media = with_real_media(argv, here)
+  local words, media = with_real_names(r, argv, here, tools)
   local holding = session_policy(r, got, here, tools, servers, media)
   local held_to = holding.policy
   if held_to == nil then
@@ -1620,9 +1681,26 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: " .. tostring(hand_why))
     return bare.undone
   end
-  local result, trouble = HeldRun.run({ program, table.unpack(words) }, { policy = held_to, cwd = here,
-    fds = handed.fds, timeout_ns = Child.FOREVER })
+  local start: Child.Options = { policy = held_to, cwd = here, fds = handed.fds, timeout_ns = Child.FOREVER }
+  local ended: Child.Result? = nil
+  local trouble: Failure? = nil
+  local command = { program, table.unpack(words) }
+  if asks(r, got) then
+    -- Asked here and not in the session, which is held so that it cannot reach a host by itself.
+    local asker = Ask.new()
+    Poll.run(function()
+      ended, trouble = HeldRun.run(command, { ...start,
+        ask_connect = function(host: string, port: integer): Child.Approval?
+          return asker:decide(host, port)
+        end },
+        { open = function(): string? return asker:open() end,
+          answer = function(line: string): boolean return asker:answer(line) end })
+    end)
+  else
+    ended, trouble = HeldRun.run(command, start)
+  end
   handed.release()
+  local result = ended
   if result == nil then
     local said = tostring(trouble)
     -- A wait that failed is of a session that started: not a refusal of its sandbox.
@@ -1858,9 +1936,9 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
   end
   local opened: mut {string} = {}
   for _, given in ipairs(got.all["--grant"] or {}) do
-    local grant = Sandbox.split_grant(given)
+    local grant = grant_of(r, given, cwd(r))
     -- One that is not there is refused where the policy is made.
-    local real, _ = Fs.absolute(if grant.path:sub(1, 1) == "/" then grant.path else cwd(r) .. "/" .. grant.path end)
+    local real, _ = Fs.absolute(grant.path)
     if real ~= nil and grant.letters:find("[wc]") ~= nil then opened[#opened + 1] = real end
   end
   -- `policy` runs no command, so it opens nothing to the runs live here.
@@ -1914,7 +1992,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   local got, trouble = Flags.parse(argv, 3, described.spec or {})
   if got == nil then
-    complain(sub .. ": " .. trouble .. "; " .. Flags.usage(Verb, "cosmic agent", { sub }))
+    complain(sub .. ": " .. tostring(trouble) .. "; " .. Flags.usage(Verb, "cosmic agent", { sub }))
     return bare.refused
   end
   -- An unset shell variable gives these an empty value, which names nothing or, for --grant, the working directory.
@@ -1932,7 +2010,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     local value = to.env(name)
     if value ~= nil then environment[name] = value end
   end
-  local r: Run = { io = to, complain = complain, environment = environment }
+  local r: Run = { io = to, complain = complain, environment = environment, chats = sub == "chat" }
   if sub == "serve" then return serve(r, parsed, argv) end
   local git, git_why = hold_git(r, sub, parsed)
   if git == nil and git_why ~= "" then
@@ -2003,10 +2081,9 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
+  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_ask_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
-  takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or what it prints could not be written.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }

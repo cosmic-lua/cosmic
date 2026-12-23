@@ -20,6 +20,7 @@ local Scopes = require("lang.scopes")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Truthy = require("lang.truthy")
+local type Types = require("lang.types")
 local plans = require("internal.build.plans")
 local importer = require("internal.build.importer")
 local schema = require("internal.build.schema")
@@ -228,12 +229,13 @@ local CORPUS <const>: {string} = {
 }
 
 --- The Lua the generator writes of `source` alone, as the check of the tree has it: no module served, no globals, and
---- what an `if` expression holds that is never false: by `truthy`, the rule the pipeline gave the module (a parse of the
---- same text numbers its nodes alike, so the type report of the pipeline's parse holds for this one).
-local function alone(file: string, source: string, truthy: function(e: Ast.Exp): boolean): string
+--- what an `if` expression holds that is never false: by `truthy`, the rule the pipeline gave the module, and the `types`
+--- its tests are for (a parse of the same text numbers its nodes alike, so what the pipeline found of its parse holds for
+--- this one).
+local function alone(file: string, source: string, truthy: function(e: Ast.Exp): boolean, types?: {integer: Types.Type}): string
   local parsed = Parser.parse(Lexer.lex(source, file), file, "tl")
   assert(#parsed.errors == 0, file)
-  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, file, {}), truthy).text
+  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, file, {}), { truthy = truthy, types = types }).text
 end
 
 local function test_the_lua_over_the_files_of_the_tree_is_the_generators()
@@ -249,7 +251,7 @@ local function test_the_lua_over_the_files_of_the_tree_is_the_generators()
     local ours = assert(emitted.code, file .. ": " .. emitted.trouble)
     -- A module with no error takes the type report as well as the syntax ([`Truthy.typed`]).
     local truthy = if #result.errors == 0 then Truthy.typed(assert(result.checked).types) else Truthy.never_false end
-    local oracle = alone(file, source, truthy)
+    local oracle = alone(file, source, truthy, assert(result.lowered).types)
     assert(Codegen.compared(ours) == Codegen.compared(oracle), file .. " differs from the generator alone")
     compared = compared + 1
     for _ in ours:gmatch("\n") do
@@ -1138,6 +1140,45 @@ local function boxed(): Pipeline.Options
     "Box.make = function(n: integer): Box\n  return { n = n, make = Box.make }\nend\nreturn Box\n"
   local made = options()
   return { globals = made.globals, types = made.types, standard = Driver.stubs(texts), project = made.project }
+end
+
+--- A text alone whose every syntax error has a fix that moves no token is told what the checker says once they are fixed, by
+--- a check made once and by a kept one; one with any other syntax error is told its syntax errors.
+local function test_a_text_alone_is_checked_past_the_syntax_errors_whose_fix_is_a_respelling()
+  local text = "local t = { 1; 2 }\nif #t != 2 then print(nosuch) end\n"
+  local kept = Pipeline.kept_alone("snippet.tl", boxed())
+  for _, made in ipairs({ Pipeline.checked_alone("snippet.tl", text, boxed()), kept:check(text), kept:check(text, true) }) do
+    local said = table.concat(made.lines, "\n")
+    assert(made.code == nil and #made.lines >= 4, said)
+    assert(said:find("snippet.tl:1:14: ", 1, true) == 1 and said:find("\nsnippet.tl:2:7: ", 1, true) ~= nil and
+        said:find("\nsnippet.tl: with each fix above written in, the checker refuses this too\nsnippet.tl:2:23: `nosuch`", 1, true) ~= nil,
+      said)
+  end
+  -- told once where one check is made of another: of a name bound without its require, and of a call to splice
+  local lax = boxed()
+  lax.lax = true
+  local wrapped = "local Shape = require(\"cosmic.shape\")\nlocal record Wrap\n  n: integer\nend\n" ..
+    "local spec = Shape.record_of(\"Wrap\")\nprint(spec)\n" .. text
+  for _, given in ipairs({ text .. "print(Box.make(1))\n", wrapped }) do
+    for _, how in ipairs({ boxed(), lax }) do
+      local again = Pipeline.kept_alone("snippet.tl", how)
+      for _, made in ipairs({ Pipeline.checked_alone("snippet.tl", given, how), again:check(given), again:check(given, true) }) do
+        local said = table.concat(made.lines, "\n")
+        local _, headings = said:gsub("with each fix above", "")
+        local _, findings = said:gsub("`nosuch` is not declared", "")
+        assert(headings == 1 and findings == 1, said)
+      end
+    end
+  end
+  local implied = Pipeline.checked_alone("snippet.tl", "local t = { 1; 2 }\nprint(#t, Box.make(1))\n", boxed())
+  assert(#assert(implied.implicit) == 1, "the module a repaired text names is not listed")
+  -- a declaration file is read as one: what only it refuses has no repair
+  local declared = Pipeline.checked_alone("m.d.tl", "local x = 1\nlocal record M\n  f: function(a: integer,)\nend\nreturn M\n", boxed())
+  assert(not table.concat(declared.lines, "\n"):find("with each fix above", 1, true), table.concat(declared.lines, "\n"))
+  local whole = Pipeline.checked_alone("snippet.tl", "local t = { 1; 2 }\nprint(#t)\n", boxed())
+  assert(#whole.lines == 1, table.concat(whole.lines, "\n"))
+  local broken = Pipeline.checked_alone("snippet.tl", text .. "local x = = 1\n", boxed())
+  assert(#broken.lines == 3 and not table.concat(broken.lines, "\n"):find("nosuch", 1, true), table.concat(broken.lines, "\n"))
 end
 
 --- A kept checker ([`Pipeline.kept_alone`]) judges each text as [`Pipeline.checked_alone`] judges it alone, whatever it

@@ -243,11 +243,6 @@ local record Check
   check: function(program: Declarations.Program, input: Declarations.Input, lowered: Declarations.Lowered,
                   typed?: boolean): Checked
 
-  --- The values of the enum each type node of `lowered` stands for, by the id of the node: what the code generator
-  --- ([`lang.codegen`]'s `enums`) tests membership of for `v is Enum`, since a string that passed `type(v) == "string"` is
-  --- no member of the enum for that.
-  enums: function(lowered: Declarations.Lowered): {integer: {string}}
-
   --- Every [`Codes.Code`] an error may have, each with its row in [`Check.catalog`].
   codes: {Codes.Code}
 
@@ -1499,7 +1494,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
             (Writes.is_append(target) and not (runs_code and Writes.may_shorten(ctx, target.object, s))) then
           report(ctx, "view_written", target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, target) ..
               " cannot be assigned",
-            "declare " .. owner .. " `mut " .. show(ctx, base) .. "` where it is made or received" .. read_out(ctx, target, base),
+            Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)) .. read_out(ctx, target, base),
             { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
         else
           -- The values say whether the write may leave a hole, which is an `array_hole` beside this error: see below.
@@ -1519,7 +1514,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       if not base.mut then
         report(ctx, "view_written", target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, target) ..
             " cannot be assigned",
-          "declare " .. owner .. " `mut " .. show(ctx, base) .. "` where it is made or received" .. read_out(ctx, target, base),
+          Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)) .. read_out(ctx, target, base),
           { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
       end
       return base.value, true
@@ -1731,14 +1726,14 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
   for _, p in ipairs(pending) do
     if p.view then
       local owner, base = p.owner, p.base
-      local destination = "`mut " .. show(ctx, base) .. "`"
+      local destination = "mut " .. show(ctx, base)
       local plain = destination
       local element = if base.tag == "array" then base.element else nil end
       if element ~= nil and not leaves_no_hole(p) then
-        destination = "`mut {integer: " .. show(ctx, element) .. "}` (a map: this write may leave a hole in an array)"
+        destination = "mut {integer: " .. show(ctx, element) .. "}"
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
-          " cannot be assigned", "declare " .. owner .. " " .. destination .. " where it is made or received" .. read_out(ctx, p.target, base),
+          " cannot be assigned", Naming.declare_mut(ctx, p.target.object, destination, destination ~= plain) .. read_out(ctx, p.target, base),
         { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end)
     end
     if not leaves_no_hole(p) then
@@ -2887,20 +2882,6 @@ local function block(ctx: Ctx, b: Ast.Block)
   local closers = ctx.closers
   stats(ctx, b)
   Tests.leaves(ctx, closers)
-end
-
-function Check.enums(lowered: Declarations.Lowered): {integer: {string}}
-  local out: mut {integer: {string}} = {}
-  for id, t in pairs(lowered.types) do
-    local body: Types.Body? = nil
-    if (t.tag == "named") and not t.value and t.decl.kind == "enum" then
-      body = t.decl.body
-    end
-    if body ~= nil then
-      out[id] = body.values
-    end
-  end
-  return out
 end
 
 --- The local that the module's last statement, `return M`, returns where `M` is a record the module declares: the module's

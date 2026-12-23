@@ -340,7 +340,7 @@ local commands: {string:Flags.Command} = {
 return function(argv: {string}): integer
   local ran, why = Flags.dispatch(argv, 1, commands, "tally")
   if ran == nil then
-    log:complain(why)
+    log:complain(tostring(why))
     return 2
   end
   if ran.help ~= "" then

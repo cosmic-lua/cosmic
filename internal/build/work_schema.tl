@@ -132,20 +132,6 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                                   symbol TEXT NOT NULL,
                                                   path TEXT NOT NULL,
                                                   anchor TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS compiled_interface (ikey TEXT PRIMARY KEY,
-                                                   key TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS stub_holds (key TEXT NOT NULL,
-                                              stub TEXT NOT NULL,
-                                              held INTEGER NOT NULL,
-                                              PRIMARY KEY (key, stub)) WITHOUT ROWID]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS key_memo (path TEXT PRIMARY KEY,
-                                         tool TEXT NOT NULL,
-                                         file TEXT NOT NULL,
-                                         key TEXT NOT NULL,
-                                         graph TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS key_frags (slot TEXT PRIMARY KEY,
-                                          tool TEXT NOT NULL,
-                                          digest TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS typed_refs (key TEXT NOT NULL,
                                            ordinal INTEGER NOT NULL,
                                            module TEXT NOT NULL,
@@ -161,10 +147,8 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                             PRIMARY KEY (key, ordinal)) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS plan (path TEXT PRIMARY KEY,
                                      key TEXT NOT NULL,
+                                     graph TEXT NOT NULL,
                                      ordinal INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS keys_memo (id INTEGER PRIMARY KEY,
-                                          fp TEXT NOT NULL UNIQUE,
-                                          body TEXT NOT NULL)]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS builds (run INTEGER PRIMARY KEY,
                                        ms INTEGER NOT NULL,
                                        files INTEGER NOT NULL,
@@ -196,9 +180,7 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
   -- What each passing test that runs the program read of its modules, under its key with the program's
   -- modules left out ([`internal.build.test_key`]'s `observed_lookup`), when it passed and how long it took: a
   -- later run stands it where those modules are as they were. `test` and `run_at_ns` name its row of `hits_by_test`,
-  -- kept as long as this one ([`internal.build.test`]'s `prune_history`). The tables dropped are an older binary's.
-  "DROP TABLE IF EXISTS observed_reads;\n" ..
-  "DROP TABLE IF EXISTS observed_verdicts;\n" ..
+  -- kept as long as this one ([`internal.build.test`]'s `prune_history`).
   [[CREATE TABLE IF NOT EXISTS observed_passes (rest_key TEXT PRIMARY KEY,
                                                 test TEXT NOT NULL,
                                                 names TEXT NOT NULL,
@@ -220,10 +202,6 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                              test TEXT NOT NULL,
                                              hits TEXT NOT NULL,
                                              PRIMARY KEY (ran_at_ns, test))]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS coverage_by_test (ran_at_ns INTEGER NOT NULL,
-                                                 test TEXT NOT NULL,
-                                                 hits TEXT NOT NULL,
-                                                 PRIMARY KEY (ran_at_ns, test))]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS type_violations (ran_at_ns INTEGER NOT NULL,
                                                 kind TEXT NOT NULL,
                                                 site TEXT NOT NULL,
@@ -302,8 +280,8 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- inputs is pruned, and every row goes when the analyzer changes.
 --- `test_inputs` is the same parse's reading of a test module's
 --- `policy` declaration ([`cosmic.test`]), as the `needs` it stands for:
---- one row per value a field lists (`true` for a flag, and the line the
---- declaration starts on under `line`).
+--- one row per value a field lists (`true` for a flag, and the place of the call that
+--- declares it (its line, column, offset and length) under `place`).
 --- `links` is each link its comments hold ([`internal.cosmic.link_text`]), as
 --- written: what it names is resolved only once every module is
 --- known, as a projection is written ([`internal.build.link_index`]).
@@ -395,7 +373,7 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- `compiled` is one compile of one module, keyed by the module's key
 --- -- the hash of its kind, its source, its import closure's keys and
 --- the tool -- so a module whose key stands is never compiled again,
---- and `plan` is this run's key for every module it built, in build
+--- and `plan` is this run's key and graph key for every module it built, in build
 --- order. `tool` is the hash of the tool that made a compile, and
 --- `seen` the last run that used it: a compile another tool made is
 --- dropped the moment this one runs, and one no run has used in the
@@ -433,21 +411,6 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- and not its line, with a fingerprint of what else the answers follow,
 --- so a projection whose symbols did not move resolves only new links.
 ---
---- `compiled_interface` names, by a module's interface key
---- ([`internal.build.plans`]'s `interface_keys`), the compile that stood
---- for it last: what a module's key that moved without its source or the
---- interface of anything it reaches moving takes its compile from.
----
---- `keys_memo` is the keys [`internal.build.plans`]'s `dependency_keys` made
---- of the last few sets of inputs, by a digest of everything they are a
---- function of, so a run where no source moved does not make them again.
----
---- `key_memo` and `key_frags` are the keys of the last build's modules and
---- the digest of each node of their import graphs, written together
---- under the compiler they were made for, so that a build keys again only
---- the modules that reach a node that changed ([`internal.build.plans`]'s
---- `dependency_keys`).
----
 --- `typed_refs` is what one compile's checker found a record's field
 --- used through (build.receivers): keyed by the compile's own key,
 --- since a value's type depends on everything its module imports, and
@@ -472,8 +435,7 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- `runs` is one row per test, keyed by the module and the test's own
 --- name inside it, so a later run of the same test replaces its row.
 --- `key` is what the verdict is a function of, the digest of the
---- test's declared inputs ([`internal.build.declared_key`]), and, after a space,
---- the key it is shared under; `run_at_ns` the `cosmic test`
+--- test's declared inputs ([`internal.build.declared_key`]); `run_at_ns` the `cosmic test`
 --- invocation whose coverage rows credit the verdict.
 --- `elapsed_ns` is how long the test function itself took to run, by
 --- [`cosmic.time`]'s monotonic clock: wall time, not CPU time. For a test
@@ -538,12 +500,6 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- says so ([`internal.build.test_hits`]'s `decode_kept`): one row per line hit would be millions a
 --- run, and writing them, then deleting the last run's, cost a full run
 --- most of its time.
----
---- `coverage_by_test` is the table of rows before `hits_by_test`: the same, but each line a number of its own, where
---- `hits_by_test` writes a run of adjacent lines as one ([`internal.cosmic.text`]'s `runs`). A binary before that reads
---- `coverage_by_test` alone, so it never reads a run as two lines. This one writes and reads none there, and prunes
---- them as before. Every key holds the code of [`internal.build.shared_verdicts`] ([`internal.build.test_key`]), which changed with the
---- runs, so no verdict a binary from before reached stands for this one, nor one of this for that.
 ---
 --- `type_violations` holds what the last `cosmic test --check-types` run
 --- reported ([`internal.build.test`]'s `keep_violations`): a row for each distinct

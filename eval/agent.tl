@@ -58,9 +58,11 @@ local sys = require("cosmic.sys")
 local Time = require("cosmic.time")
 local ArtifactRow = require("eval.artifact_row")
 local Causes = require("eval.causes")
+local Printed = require("eval.printed")
 local Report = require("eval.report")
 local ReportData = require("eval.report_data")
 local Runs = require("eval.runs")
+local Solved = require("eval.solved")
 local Sqlite = require("cosmic.sqlite")
 
 local record Agent
@@ -1154,7 +1156,7 @@ end
 --- Reads the command line: the options of `SPEC`, and nothing else.
 function Agent.parse(argv: {string}): Agent.Options?, string
   local got, trouble = Flags.parse(argv, 1, SPEC)
-  if got == nil then return nil, trouble .. "; " .. USAGE end
+  if got == nil then return nil, tostring(trouble) .. "; " .. USAGE end
   if #got.words > 0 then
     return nil, "it takes options alone, not " .. got.words[1]! .. "; " .. USAGE
   end
@@ -1747,19 +1749,23 @@ function Agent.spent_in(db: Sqlite.Handle, marker: string): Agent.Spent?
       "coalesce(sum(cost), 0.0), coalesce(sum(ms), 0) FROM requests WHERE session = ?1", { { integer = id } })
   local o, _ = db:rows("SELECT count(*), coalesce(sum(tool = 'run'), 0) FROM outputs WHERE session = ?1",
     { { integer = id } })
-  local snippets, _ = db:rows("SELECT input FROM outputs WHERE session = ?1 AND tool = 'run' ORDER BY rowid",
+  -- What the model read of each call, where that is less than the whole.
+  local calls, _ = db:rows("SELECT tool, input, coalesce(shown, text) FROM outputs WHERE session = ?1 ORDER BY rowid",
     { { integer = id } })
   -- A helper's name starts with a small letter, after no other word (MyHost.x).
   local helpers: mut {string: integer} = {}
   local resends, sorts = 0, 0
+  local printed: mut {string: integer} = {}
   local before: string? = nil
-  for _, snippet in ipairs(snippets or {}) do
+  for _, call in ipairs(calls or {}) do
     local seen: mut {string: boolean} = {}
     -- The code as the snippet has it, not its JSON, where `\nHost.x` would hide a helper that starts a line.
-    local input = snippet:text(1)
+    local input = call:text(2)
     local fields, _ = Json.decode_object(input)
     local code = fields and fields["code"]
     local text = if code is string then code else input end
+    Printed.add(printed, call:text(1), text, call:text(3))
+    if call:text(1) ~= "run" then continue end
     for name in text:gmatch("%f[%w_]Host%.([%l_][%w_]*)") do
       if seen[name] == nil then
         seen[name] = true
@@ -1774,7 +1780,8 @@ function Agent.spent_in(db: Sqlite.Handle, marker: string): Agent.Spent?
     end
   end
   -- A request whose stream failed at once is kept with status 200, mostly with no usage, and sent again.
-  local first, _ = db:rows("SELECT cache_read FROM requests WHERE session = ?1 AND status = 200 AND cache_read IS NOT NULL " ..
+  local first, _ = db:rows("SELECT cache_read, coalesce(input_tokens, 0) + cache_read + " ..
+      "coalesce(cache_write_5m, 0) + coalesce(cache_write_1h, 0) FROM requests WHERE session = ?1 AND status = 200 AND cache_read IS NOT NULL " ..
       "ORDER BY rowid LIMIT 1", { { integer = id } })
   local refusals, _ = db:rows("SELECT text FROM outputs WHERE session = ?1 AND tool = 'run' AND " ..
       "instr(text, 'The checker refused the snippet') = 1", { { integer = id } })
@@ -1810,8 +1817,10 @@ function Agent.spent_in(db: Sqlite.Handle, marker: string): Agent.Spent?
   return { requests = req:integer(1), input = req:integer(2), output = req:integer(3), cache_read = req:integer(4),
     cache_write = req:integer(5), cost = req:number(6), seconds = req:integer(7) / 1000, tools = out:integer(1),
     runs = out:integer(2), refused = #(refusals or {}), codes = codes, causes = causes, layers = layers, guesses = guesses,
-    resends = resends, sorts = sorts, helpers = helpers,
-    first_read = if opened ~= nil then opened:integer(1) else 0 end }
+    resends = resends, sorts = sorts, helpers = helpers, printed = printed,
+    first_read = if opened ~= nil then opened:integer(1) else 0 end, start = if opened ~= nil then opened:integer(2) else 0 end,
+    -- cosmic agent has none.
+    subagents = 0 }
 end
 
 --- `counts` as "key n, key n", most first, ties by key, each count written by `show`; nil when empty.
@@ -1875,6 +1884,53 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
     totals[#totals + 1] = { refused = refused / d, tool = tool.name, passed = passed, n = n, unfit = if unfit > 0 then unfit else nil end,
       broken = if broken > 0 then broken else nil end,
       cost = cost / d, cache_read = read / d, cache_write = write / d, output = output / d, total = cost }
+  end
+  -- What a solved task cost each tool, against the first; and where the text its model read came from.
+  local solved: mut {ReportData.Solved} = {}
+  local printed: mut {ReportData.Printed} = {}
+  local base: {Solved.Run} = {}
+  -- A task that is unfit for one tool compares none.
+  local unfit_for: mut {string: boolean} = {}
+  for _, r in ipairs(results) do
+    if r.grade == "unfit" then unfit_for[r.task] = true end
+  end
+  for i, tool in ipairs(options.tools) do
+    local graded: mut {Solved.Run} = {}
+    local bytes: mut {string: integer} = {}
+    local start, subagents = 0, 0.0
+    for _, r in ipairs(results) do
+      local spent = r.spent
+      if r.tool == tool.name and spent ~= nil and unfit_for[r.task] ~= true and r.grade ~= "broken" then
+        graded[#graded + 1] = { task = r.task, cost = spent.cost, passed = r.grade == "pass" }
+        start = start + spent.start
+        subagents = subagents + spent.subagents
+        for source, n in pairs(spent.printed) do
+          bytes[source] = (bytes[source] or 0) + n
+        end
+      end
+    end
+    local cost = Solved.cost(graded)
+    if cost ~= nil then
+      local line: string? = nil
+      local ratio = if i > 1 then Solved.against(base, graded) else nil end
+      if ratio ~= nil then
+        local interval = ratio.interval
+        line = string.format("%.2f times %s's", ratio.ratio, options.tools[1]!.name) .. (if interval == nil then
+          ", from too few runs to say more"
+          else
+          string.format(" (95%%: %.2f to %.2f): ", interval.low, interval.high) ..
+            (if interval.high < 1 then "cheaper" elseif interval.low > 1 then "dearer" else "no difference shown" end)
+          end)
+      end
+      solved[#solved + 1] = { tool = tool.name, cost = cost, against = line, start = if start > 0 then start / #graded else nil end,
+        subagents = if subagents > 0 then subagents / #graded else nil end }
+    end
+    if i == 1 then base = graded end
+    local sources = ranked(bytes, function(n: integer): string
+      -- About four bytes a token.
+      return string.format("%.0f", n / 4 / math.max(#graded, 1))
+    end)
+    if sources ~= nil then printed[#printed + 1] = { tool = tool.name, sources = sources } end
   end
   -- Each tool over the tuned tasks and over the held-out ones, where there are both.
   local held_of: mut {string: boolean} = {}
@@ -2100,7 +2156,7 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
     end
   end
   return Report.render({ model = options.model, reps = options.reps, fixture = options.fixture, seed = options.seed or 0,
-    effort = if #set > 0 then table.concat(set, ", ") else nil end, totals = totals, sets = sets, bands = bands,
+    effort = if #set > 0 then table.concat(set, ", ") else nil end, totals = totals, solved = solved, printed = printed, sets = sets, bands = bands,
     tasks = tasks, drop = if #dropped > 0 then table.concat(dropped, "; ") else nil end,
     against_note = if earlier ~= nil then Agent.unmatched(options, earlier) else nil end,
     agents_md = if options.without_agents_md == true then "AGENTS.md and CLAUDE.md left out of the fixture" else nil end,
@@ -2268,8 +2324,10 @@ local function rows_of(results: {Agent.Result}): {Json.Value}
       row["cache_read"], row["cache_write"] = s.cache_read, s.cache_write
       row["seconds"], row["tools"], row["runs"] = s.seconds, s.tools, s.runs
       row["refused"], row["first_read"] = s.refused, s.first_read
+      row["start"], row["subagents"] = s.start, s.subagents
       row["codes"], row["causes"], row["layers"] = counts_of(s.codes), counts_of(s.causes), counts_of(s.layers)
       row["guesses"], row["helpers"] = counts_of(s.guesses), counts_of(s.helpers)
+      row["printed"] = counts_of(s.printed)
     end
     local broke = r.why
     if broke ~= nil then row["why"] = broke end

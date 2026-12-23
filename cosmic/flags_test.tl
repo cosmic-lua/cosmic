@@ -54,12 +54,12 @@ local function test_mistakes_are_refused_with_why()
   }
   for _, next_word in ipairs({ "--check", "--" }) do
     local got, why = Flags.parse({ "x", "--jobs", next_word }, 2, spec)
-    assert(got == nil and why == "--jobs needs a value, not " .. next_word ..
+    assert(got == nil and tostring(why) == "--jobs needs a value, not " .. next_word ..
         "; give one that begins with \"-\" as --jobs=" .. next_word, why)
   end
   for _, case in ipairs(cases) do
     local got, why = Flags.parse({ "x", case.word }, 2, spec)
-    assert(got == nil and why == case.why, why)
+    assert(got == nil and tostring(why) == case.why, why)
   end
 end
 
@@ -116,7 +116,7 @@ local function test_a_spec_may_name_a_one_dash_option_whole()
   whole["-é"] = false
   assert(assert(Flags.parse({ "-é" }, 1, whole)).set["-é"] == true)
   local _, why = Flags.parse({ "-vé" }, 1, whole)
-  assert(why == "no such option: -vé", why)
+  assert(tostring(why) == "no such option: -vé", why)
 end
 
 local function test_a_cluster_is_refused_with_the_letter_at_fault()
@@ -129,7 +129,7 @@ local function test_a_cluster_is_refused_with_the_letter_at_fault()
   }
   for _, case in ipairs(cases) do
     local got, why = Flags.parse({ case.word }, 1, short)
-    assert(got == nil and why == case.why, why)
+    assert(got == nil and tostring(why) == case.why, why)
   end
 end
 
@@ -137,11 +137,11 @@ local function test_a_value_is_never_a_word_that_looks_like_an_option()
   -- Whether or not the spec names it: a mistyped option is not a value.
   for _, next_word in ipairs({ "-v", "-vq", "--", "-n4", "-x", "--chek", "--check=1" }) do
     local got, why = Flags.parse({ "-n", next_word }, 1, short)
-    assert(got == nil and why == "-n needs a value, not " .. next_word ..
+    assert(got == nil and tostring(why) == "-n needs a value, not " .. next_word ..
         "; give one that begins with \"-\" as -n" .. next_word, why)
   end
   local got, why = Flags.parse({ "x", "--jobs", "--chek" }, 2, spec)
-  assert(got == nil and why == "--jobs needs a value, not --chek; " ..
+  assert(got == nil and tostring(why) == "--jobs needs a value, not --chek; " ..
       "give one that begins with \"-\" as --jobs=--chek", why)
   for _, number in ipairs({ "-1", "-0.5", "-1e3", "-0x10" }) do
     assert(assert(Flags.parse({ "-n", number }, 1, short)).values["-n"] == number)
@@ -150,7 +150,7 @@ local function test_a_value_is_never_a_word_that_looks_like_an_option()
   assert(assert(Flags.parse({ "-n--chek" }, 1, short)).values["-n"] == "--chek")
   assert(assert(Flags.parse({ "x", "--jobs=--chek" }, 2, spec)).values["--jobs"] == "--chek")
   local _, missing = Flags.parse({ "-n" }, 1, short)
-  assert(missing == "-n needs a value", missing)
+  assert(tostring(missing) == "-n needs a value", missing)
 end
 
 local function test_a_spec_may_describe_its_options()
@@ -162,7 +162,7 @@ local function test_a_spec_may_describe_its_options()
   local got = assert(Flags.parse({ "-q", "--out", "o.txt", "--plain", "p" }, 1, described))
   assert(got.set["-q"] == true and got.values["--out"] == "o.txt" and got.values["--plain"] == "p")
   local _, why = Flags.parse({ "-q=1" }, 1, described)
-  assert(why == "-q takes no value", why)
+  assert(tostring(why) == "-q takes no value", why)
 end
 
 local function test_an_alias_is_read_as_its_option()
@@ -177,15 +177,15 @@ local function test_an_alias_is_read_as_its_option()
   got = assert(Flags.parse({ "-rkn4" }, 1, described))
   assert(got.set["--raw"] == true and got.set["-k"] == true and got.values["--count"] == "4")
   local _, why = Flags.parse({ "-n" }, 1, described)
-  assert(why == "-n needs a value", why)
+  assert(tostring(why) == "-n needs a value", why)
   _, why = Flags.parse({ "--rwa" }, 1, described)
-  assert(why == "no such option: --rwa; did you mean --raw?", why)
+  assert(tostring(why) == "no such option: --rwa; did you mean --raw?", why)
   Test.raises(function()
-    Flags.parse({}, 1, { ["--a"] = { aliases = { "--b" } }, ["--b"] = false })
+    local _, _ = Flags.parse({}, 1, { ["--a"] = { aliases = { "--b" } }, ["--b"] = false })
   end)
-  Test.raises(function() Flags.parse({}, 1, { ["--a"] = { aliases = { "b" } } }) end)
+  Test.raises(function() local _, _ = Flags.parse({}, 1, { ["--a"] = { aliases = { "b" } } }) end)
   Test.raises(function()
-    Flags.parse({}, 1, { ["--host"] = { value = "h", aliases = { "-h" } } })
+    local _, _ = Flags.parse({}, 1, { ["--host"] = { value = "h", aliases = { "-h" } } })
   end)
   local one = assert(Flags.parse({ "-1" }, 1, { ["--one"] = { aliases = { "-1" } } }))
   assert(one.set["--one"] == true and #one.words == 0)
@@ -213,18 +213,20 @@ local function test_choices_and_whole_numbers_are_checked()
       { line = { "--at-least", "-1" }, why = "--at-least takes a whole number, at least 0, not -1" },
   }) do
     local _, why = Flags.parse(case.line, 1, described)
-    assert(why == case.why, why)
+    assert(tostring(why) == case.why, why)
   end
-  Test.raises(function() Flags.parse({}, 1, { ["--a"] = { choices = { "x" } } }) end)
-  Test.raises(function() Flags.parse({}, 1, { ["--a"] = { value = "v", choices = {} } }) end)
+  Test.raises(function() local _, _ = Flags.parse({}, 1, { ["--a"] = { choices = { "x" } } }) end)
   Test.raises(function()
-    Flags.parse({}, 1, { ["--a"] = { value = "v", choices = { "1" }, integer = {} } })
+    local _, _ = Flags.parse({}, 1, { ["--a"] = { value = "v", choices = {} } })
   end)
   Test.raises(function()
-    Flags.parse({}, 1, { ["--a"] = { value = "v", integer = { min = 9, max = 1 } } })
+    local _, _ = Flags.parse({}, 1, { ["--a"] = { value = "v", choices = { "1" }, integer = {} } })
+  end)
+  Test.raises(function()
+    local _, _ = Flags.parse({}, 1, { ["--a"] = { value = "v", integer = { min = 9, max = 1 } } })
   end)
   local _, empty = Flags.parse({ "-n", "" }, 1, described)
-  assert(empty == "-n takes a whole number from 1 to 100, not \"\"", empty)
+  assert(tostring(empty) == "-n takes a whole number from 1 to 100, not \"\"", empty)
 end
 
 local function test_a_default_stands_where_the_line_gives_none()
@@ -238,13 +240,13 @@ local function test_a_default_stands_where_the_line_gives_none()
   got = assert(Flags.parse({ "-n", "5" }, 1, described))
   assert(got.integers["-n"] == 5 and #got.given == 1)
   Test.raises(function()
-    Flags.parse({}, 1, { ["-n"] = { value = "n", integer = { min = 1 }, default = "0" } })
+    local _, _ = Flags.parse({}, 1, { ["-n"] = { value = "n", integer = { min = 1 }, default = "0" } })
   end)
   Test.raises(function()
-    Flags.parse({}, 1, { ["--a"] = { value = "v", choices = { "x" }, default = "y" } })
+    local _, _ = Flags.parse({}, 1, { ["--a"] = { value = "v", choices = { "x" }, default = "y" } })
   end)
   Test.raises(function()
-    Flags.parse({}, 1, { ["--a"] = { value = "v", required = true, default = "y" } })
+    local _, _ = Flags.parse({}, 1, { ["--a"] = { value = "v", required = true, default = "y" } })
   end)
 end
 
@@ -345,7 +347,7 @@ local function test_dispatch_runs_the_command_with_its_own_options()
     },
   }
   local done, why = Flags.dispatch({ "build", "--jobs=2", "a" }, 1, commands, "prog")
-  assert(done ~= nil and done.code == 3 and done.help == "" and why == "", why)
+  assert(done ~= nil and done.code == 3 and done.help == "" and why == nil, why)
   local cleaned = assert(Flags.dispatch({ "prog", "clean" }, 2, commands, "prog"))
   assert(cleaned.code == 0 and cleaned.help == "")
   assert(ran[1] == "build 2 a" and ran[2] == "clean 0", table.concat(ran, "|"))
@@ -356,12 +358,12 @@ local function test_dispatch_runs_the_command_with_its_own_options()
   }
   for _, case in ipairs(refusals) do
     local refused, trouble = Flags.dispatch(case.line, 1, commands, "prog")
-    assert(refused == nil and trouble == case.why, trouble)
+    assert(refused == nil and tostring(trouble) == case.why, trouble)
   end
   local refused, trouble = Flags.dispatch({ "clean", "--jobs=2" }, 1, commands, "prog")
-  assert(refused == nil and trouble == "clean: no such option: --jobs; usage: prog clean", trouble)
+  assert(refused == nil and tostring(trouble) == "clean: no such option: --jobs; usage: prog clean", trouble)
   assert(#ran == 2)
-  Test.raises(function() Flags.dispatch({ "x" }, 1, {}, "prog") end)
+  Test.raises(function() local _, _ = Flags.dispatch({ "x" }, 1, {}, "prog") end)
 end
 
 --- A refusal of an option that no other is near names the `--help` that lists them, where its usage line does not.
@@ -379,20 +381,20 @@ local function test_an_unknown_option_is_refused_with_where_the_options_are_list
       { line = { "size", "--zz" }, why = "size: no such option: --zz; usage: prog size [--quiet] <file>" },
   }) do
     local ran, why = Flags.dispatch(case.line, 1, { count = count, size = size }, "prog")
-    assert(ran == nil and why == case.why, why)
+    assert(ran == nil and tostring(why) == case.why, why)
   end
   -- `prog --help` lists the commands, so one typed by no word is asked about by its name.
   local alone: Flags.Command = { spec = quiet, usage = "[options] <file>", typed = "", run = count.run }
   local ran, why = Flags.dispatch({ "--zz" }, 1, { count = alone }, "prog")
-  assert(ran == nil and why == "no such option: --zz; `prog help count` lists the options; usage: prog [options] <file>", why)
+  assert(ran == nil and tostring(why) == "no such option: --zz; `prog help count` lists the options; usage: prog [options] <file>", why)
   local own_help: Flags.Command = { run = count.run }
   local answers, unsaid = Flags.dispatch({ "--zz" }, 1, { count = alone, help = own_help }, "prog")
-  assert(answers == nil and unsaid == "no such option: --zz; usage: prog [options] <file>", unsaid)
+  assert(answers == nil and tostring(unsaid) == "no such option: --zz; usage: prog [options] <file>", unsaid)
   -- A usage line that names some of the options does not show the rest.
   local two: Flags.Command = { usage = "[--quiet] <file>", run = count.run,
     spec = { ["--quiet"] = { about = "say less" }, ["--slowly"] = { about = "take care" } } }
   local part, partly = Flags.dispatch({ "count", "--zz" }, 1, { count = two }, "prog")
-  assert(part == nil and partly == "count: no such option: --zz" .. listing .. "; usage: prog count [--quiet] <file>", partly)
+  assert(part == nil and tostring(partly) == "count: no such option: --zz" .. listing .. "; usage: prog count [--quiet] <file>", partly)
   local listed = assert(Flags.dispatch({ "help", "count" }, 1, { count = alone }, "prog"))
   assert(listed.help:find("--quiet", 1, true) ~= nil, listed.help)
   -- None is named where the help would list no option, or `--help` is the command's own.
@@ -401,7 +403,7 @@ local function test_an_unknown_option_is_refused_with_where_the_options_are_list
   for _, options in ipairs({ none, aided }) do
     local own: Flags.Command = { spec = options, usage = "[options] <file>", run = count.run }
     local _, plain = Flags.dispatch({ "own", "--zz" }, 1, { own = own }, "prog")
-    assert(plain == "own: no such option: --zz; usage: prog own [options] <file>", plain)
+    assert(tostring(plain) == "own: no such option: --zz; usage: prog own [options] <file>", plain)
   end
 end
 
@@ -427,14 +429,14 @@ local function test_a_hidden_command_runs_and_is_listed_nowhere()
   local none: {string} = {}
   for _, line in ipairs({ { "wroker" }, { "group", "wroker" }, { "help", "wroker" }, none }) do
     local refused, why = Flags.dispatch(line, 1, commands, "prog")
-    assert(refused == nil and why:gsub("wroker", ""):find("worker", 1, true) == nil, why)
+    assert(refused == nil and tostring(why):gsub("wroker", ""):find("worker", 1, true) == nil, why)
   end
 end
 
 local function test_dispatch_refuses_a_command_with_no_run()
   local commands: {string:Flags.Command} = { told = { about = "described, not run" } }
   local refused, trouble = Flags.dispatch({ "told" }, 1, commands, "prog")
-  assert(refused == nil and trouble == "told: the command has no run", trouble)
+  assert(refused == nil and tostring(trouble) == "told: the command has no run", trouble)
   local helped = assert(Flags.dispatch({ "help", "told" }, 1, commands, "prog"))
   assert(helped.help:find("described, not run", 1, true) ~= nil, helped.help)
 end
@@ -468,12 +470,12 @@ local function test_dispatch_runs_a_subcommand_with_its_own_options()
   local added = assert(Flags.dispatch({ "time", "add", "--days", "2", "t" }, 1, commands, "prog"))
   assert(added.code == 5 and ran[1] == "add 2 t", ran[1])
   local refused, why = Flags.dispatch({ "time", "add", "--utc" }, 1, commands, "prog")
-  assert(refused == nil and why:find("^time: add: ") ~= nil and why:find("usage: prog time add [options] <time>",
-    1, true) ~= nil and why:find("now", 1, true) == nil, why)
+  assert(refused == nil and tostring(why):find("^time: add: ") ~= nil and tostring(why):find("usage: prog time add [options] <time>",
+    1, true) ~= nil and tostring(why):find("now", 1, true) == nil, why)
   local none, none_why = Flags.dispatch({ "time" }, 1, commands, "prog")
-  assert(none == nil and none_why == "time: needs a command: add, now; usage: prog time <add|now> ...", none_why)
+  assert(none == nil and tostring(none_why) == "time: needs a command: add, now; usage: prog time <add|now> ...", none_why)
   local wrong, wrong_why = Flags.dispatch({ "time", "ad" }, 1, commands, "prog")
-  assert(wrong == nil and wrong_why == "time: no such command: ad; did you mean add?; usage: prog time <add|now> ...", wrong_why)
+  assert(wrong == nil and tostring(wrong_why) == "time: no such command: ad; did you mean add?; usage: prog time <add|now> ...", wrong_why)
   for _, line in ipairs({ { "help", "time", "add" }, { "time", "add", "--help" }, { "time", "help", "add" } }) do
     local helped = assert(Flags.dispatch(line, 1, commands, "prog"))
     assert(helped.code == 0 and helped.help:find("^usage: prog time add %[options%] <time>") ~= nil and
@@ -484,13 +486,15 @@ local function test_dispatch_runs_a_subcommand_with_its_own_options()
   assert(listed.help:find("commands:\n  add [options] <time>  Adds a duration.\n  now [options]", 1, true) ~= nil,
     listed.help)
   local unknown, unknown_why = Flags.dispatch({ "help", "time", "later" }, 1, commands, "prog")
-  assert(unknown == nil and unknown_why:find("^time: no such command: later") ~= nil, unknown_why)
+  assert(unknown == nil and tostring(unknown_why):find("^time: no such command: later") ~= nil, unknown_why)
   Test.raises(function()
-    Flags.dispatch({ "x" }, 1, { x = { spec = {}, subcommands = assert(commands["time"]).subcommands } }, "prog")
+    local _, _ = Flags.dispatch({ "x" }, 1, { x = { spec = {}, subcommands = assert(commands["time"]).subcommands } }, "prog")
   end)
-  Test.raises(function() Flags.dispatch({ "x" }, 1, { x = { subcommands = {} } }, "prog") end)
+  Test.raises(function()
+    local _, _ = Flags.dispatch({ "x" }, 1, { x = { subcommands = {} } }, "prog")
+  end)
   local extra, extra_why = Flags.dispatch({ "help", "time", "add", "more" }, 1, commands, "prog")
-  assert(extra == nil and extra_why == "time: help: one command at a time", extra_why)
+  assert(extra == nil and tostring(extra_why) == "time: help: one command at a time", extra_why)
   -- A subcommand typed as another word is listed, and run, by that word.
   local typed: {string:Flags.Command} = {
     cmd = { subcommands = { other = { typed = "oth", run = function(_: Flags.Parsed): integer
@@ -553,9 +557,9 @@ local function test_dispatch_answers_help_rather_than_running()
   local clean = assert(Flags.dispatch({ "clean", "-h" }, 1, help_commands, "prog"))
   assert(clean.help == "usage: prog clean", clean.help)
   local unknown, why = Flags.dispatch({ "help", "bulid" }, 1, help_commands, "prog")
-  assert(unknown == nil and why == "no such command: bulid; did you mean build?", why)
+  assert(unknown == nil and tostring(why) == "no such command: bulid; did you mean build?", why)
   local missing, why_missing = Flags.dispatch({}, 1, help_commands, "prog")
-  assert(missing == nil and why_missing == "needs a command: build, clean", why_missing)
+  assert(missing == nil and tostring(why_missing) == "needs a command: build, clean", why_missing)
 end
 
 local function test_help_after_a_double_dash_or_named_by_the_spec_is_not_help()
@@ -588,13 +592,13 @@ local function test_a_one_dash_option_named_whole_takes_a_value_after_equals()
   local std = got.all["-std"]
   assert(std ~= nil and std[1] == "-x" and std[2] == "c11" and got.values["-é"] == "c99")
   local _, why = Flags.parse({ "-std", "-x" }, 1, whole)
-  assert(why == "-std needs a value, not -x; give one that begins with \"-\" as -std=-x", why)
+  assert(tostring(why) == "-std needs a value, not -x; give one that begins with \"-\" as -std=-x", why)
   -- One letter is a cluster, as getopt reads it: the "=" is the value's.
   assert(assert(Flags.parse({ "-n=3" }, 1, whole)).values["-n"] == "=3")
 end
 
 local function test_a_described_value_needs_a_name()
-  Test.raises(function() Flags.parse({}, 1, { ["-o"] = { value = "" } }) end)
+  Test.raises(function() local _, _ = Flags.parse({}, 1, { ["-o"] = { value = "" } }) end)
 end
 
 local function test_help_aligns_by_characters_not_bytes()
@@ -619,7 +623,7 @@ local function test_help_of_help_and_help_of_too_much()
   local done = assert(Flags.dispatch({ "help", "--help" }, 1, help_commands, "prog"))
   assert(done.help:sub(1, 30) == "usage: prog <command> [options", done.help)
   local refused, why = Flags.dispatch({ "help", "build", "extra" }, 1, help_commands, "prog")
-  assert(refused == nil and why == "help: one command at a time", why)
+  assert(refused == nil and tostring(why) == "help: one command at a time", why)
   -- "-h" where a value would go is still help: parse would refuse it.
   local asked = assert(Flags.dispatch({ "build", "-j", "-h" }, 1, help_commands, "prog"))
   assert(asked.help == build_help, asked.help)
@@ -655,14 +659,14 @@ local required_spec: {string:boolean | Flags.Option} = {
 
 local function test_parse_refuses_a_missing_required_option_by_name()
   local got, why = Flags.parse({ "x", "--force" }, 2, required_spec)
-  assert(got == nil and why == "--out is required", why)
+  assert(got == nil and tostring(why) == "--out is required", why)
   got, why = Flags.parse({ "x", "--out", "a" }, 2, required_spec)
-  assert(got == nil and why == "--force is required", why)
+  assert(got == nil and tostring(why) == "--force is required", why)
   got, why = Flags.parse({ "x", "--out=a", "--force", "w" }, 2, required_spec)
   assert(got ~= nil and got.values["--out"] == "a" and got.set["--force"] == true, why)
   -- Another refusal comes first: a bad line is not reported as a missing option.
   got, why = Flags.parse({ "x", "--nope" }, 2, required_spec)
-  assert(got == nil and why == "no such option: --nope", why)
+  assert(got == nil and tostring(why) == "no such option: --nope", why)
 end
 
 local function test_an_empty_value_counts_as_given()
@@ -694,7 +698,7 @@ local function test_dispatch_refuses_a_missing_required_option_with_usage()
     },
   }
   local refused, why = Flags.dispatch({ "put", "--force", "a" }, 1, commands, "prog")
-  assert(refused == nil and why == "put: --out is required; usage: prog put [options] <file>", why)
+  assert(refused == nil and tostring(why) == "put: --out is required; usage: prog put [options] <file>", why)
   assert(not ran)
   -- Help is returned before the line is parsed, so it needs no required option.
   local helped = assert(Flags.dispatch({ "put", "--help" }, 1, commands, "prog"))
@@ -789,11 +793,11 @@ local function test_a_refusal_names_what_was_probably_meant()
   }
   for _, case in ipairs(cases) do
     local got, why = Flags.parse({ "fix", case.word }, 2, described)
-    assert(got == nil and why == case.why, why)
+    assert(got == nil and tostring(why) == case.why, why)
   end
   -- A spec that names no "--help" has none to mean.
   local _, unhelped = Flags.parse({ "--hlep" }, 1, described)
-  assert(unhelped == "no such option: --hlep", unhelped)
+  assert(tostring(unhelped) == "no such option: --hlep", unhelped)
   local commands: {string:Flags.Command} = {
     build = { spec = { ["--jobs"] = true }, usage = "[options] <target>" },
     clean = {},
@@ -811,7 +815,7 @@ local function test_a_refusal_names_what_was_probably_meant()
   }
   for _, case in ipairs(lines) do
     local ran, why = Flags.dispatch(case.line, 1, commands, "prog")
-    assert(ran == nil and why == case.why, why)
+    assert(ran == nil and tostring(why) == case.why, why)
   end
 end
 
@@ -904,14 +908,14 @@ local function test_dispatch_raises_for_a_see_that_names_no_other_command()
   -- Whatever the line asks: the mistake is the program's, not the line's.
   local lines: {{string}} = { { "clean" }, { "--help" }, { "nope" }, {} }
   for _, line in ipairs(lines) do
-    Test.raises(function() Flags.dispatch(line, 1, missing, "prog") end, "build's see names no other command: bulid")
-    Test.raises(function() Flags.dispatch(line, 1, itself, "prog") end, "build's see names no other command: build")
+    Test.raises(function() local _, _ = Flags.dispatch(line, 1, missing, "prog") end, "build's see names no other command: bulid")
+    Test.raises(function() local _, _ = Flags.dispatch(line, 1, itself, "prog") end, "build's see names no other command: build")
   end
   assert(ran == 0)
   -- Of two mistaken commands the first by name is named, and "help",
   -- which dispatch handles itself, is a command to see.
   local both: {string:Flags.Command} = { b = { see = { "x" } }, a = { see = { "y" } }, c = {} }
-  Test.raises(function() Flags.dispatch({ "c" }, 1, both, "prog") end, "a's see names no other command: y")
+  Test.raises(function() local _, _ = Flags.dispatch({ "c" }, 1, both, "prog") end, "a's see names no other command: y")
   local helped: {string:Flags.Command} = { build = { run = run, see = { "help" } } }
   assert(assert(Flags.dispatch({ "build" }, 1, helped, "prog")).code == 0 and ran == 1)
   assert(assert(Flags.dispatch({ "build", "-h" }, 1, helped, "prog")).help == "usage: prog build\n\nsee also: help")
@@ -940,7 +944,7 @@ local function test_the_programs_help_orders_its_sections_as_told()
   assert(assert(plain.help:find("\nAftermath:\n", 1, true)) < assert(plain.help:find("\nWriting:\n", 1, true)))
   assert(not plain.help:find("docs", 1, true), plain.help)
   local ran_docs, why = Flags.dispatch({ "docs" }, 1, commands, "prog")
-  assert(ran_docs == nil and why == "no such command: docs", why)
+  assert(ran_docs == nil and tostring(why) == "no such command: docs", why)
 end
 
 --- A program with a command of its own named `docs` runs it, whatever it says of its documentation.
@@ -962,10 +966,10 @@ local function test_a_negative_number_is_a_word_unless_the_spec_names_a_digit_op
   local numbered = assert(Flags.parse({ "-1", "x" }, 1, { ["-1"] = false }))
   assert(numbered.set["-1"] == true and table.concat(numbered.words, " ") == "x")
   local refused, why = Flags.parse({ "-5" }, 1, { ["-1"] = false })
-  assert(refused == nil and why:find("no such option: -5", 1, true) == 1, why)
+  assert(refused == nil and tostring(why):find("no such option: -5", 1, true) == 1, why)
   -- A letter after the dash is an option still.
   local lettered, lettered_why = Flags.parse({ "-x5" }, 1, {})
-  assert(lettered == nil and lettered_why:find("no such option: -x5", 1, true) == 1, lettered_why)
+  assert(lettered == nil and tostring(lettered_why):find("no such option: -x5", 1, true) == 1, lettered_why)
 end
 
 --- A program whose commands are not all typed by a name: one by an option's spelling, one by no word at all,
@@ -1020,7 +1024,7 @@ local function test_a_command_runs_by_its_spelling_or_by_no_word()
   assert(asked.help:find("usage: prog <command>", 1, true) == 1, asked.help)
   local refused, why = Flags.dispatch({ "--loud", "f.tl" }, 1, commands, "prog")
   -- The line never named `run`, so its refusal does not either.
-  assert(refused == nil and why == "no such option: --loud; `prog help run` lists the options; usage: prog <file> [args...]", why)
+  assert(refused == nil and tostring(why) == "no such option: --loud; `prog help run` lists the options; usage: prog <file> [args...]", why)
   assert(assert(Flags.dispatch({ "help", "version" }, 1, commands, "prog")).help:find("usage: prog --version", 1, true) == 1)
 end
 
@@ -1030,9 +1034,9 @@ local function test_a_moved_option_says_where_it_went()
     ["--read"] = { moved = "`prog read` reads one back" }, ["-v"] = { about = "say more" },
   }
   local refused, why = Flags.parse({ "prog", "--read" }, 2, moved_spec)
-  assert(refused == nil and why == "no such option: --read; `prog read` reads one back", why)
+  assert(refused == nil and tostring(why) == "no such option: --read; `prog read` reads one back", why)
   local _, near = Flags.parse({ "prog", "--rea" }, 2, moved_spec)
-  assert(near:find("--read", 1, true) == nil, near)
+  assert(tostring(near):find("--read", 1, true) == nil, near)
   local command: Flags.Command = { spec = moved_spec, run = function(_: Flags.Parsed): integer
     return 0
   end }
@@ -1101,9 +1105,9 @@ local function test_an_empty_word_names_no_command()
     time = { subcommands = { add = { run = function(_: Flags.Parsed): integer return 0 end } } },
   }
   local ran, why = Flags.dispatch({ "time", "" }, 1, commands, "prog")
-  assert(ran == nil and why == "time: no such command: an empty word names none; usage: prog time <add> ...", why)
+  assert(ran == nil and tostring(why) == "time: no such command: an empty word names none; usage: prog time <add> ...", why)
   local top, top_why = Flags.dispatch({ "" }, 1, commands, "prog")
-  assert(top == nil and top_why == "no such command: an empty word names none", top_why)
+  assert(top == nil and tostring(top_why) == "no such command: an empty word names none", top_why)
 end
 
 --- A refusal by a subcommand typed by no word ends with its usage line alone, not the command's after it.
@@ -1116,7 +1120,7 @@ local function test_a_refusal_by_the_subcommand_typed_by_no_word_ends_with_one_u
     },
   }
   local ran, why = Flags.dispatch({ "fetch", "--bogus" }, 1, { fetch = command }, "prog")
-  assert(ran == nil and why == "fetch: no such option: --bogus; usage: prog fetch <url>", why)
+  assert(ran == nil and tostring(why) == "fetch: no such option: --bogus; usage: prog fetch <url>", why)
   -- A subcommand held under "" but typed by its name is no fallback: a word that names nothing gets the usage.
   local keyed: Flags.Command = {
     usage = "<add> ...",
@@ -1126,7 +1130,7 @@ local function test_a_refusal_by_the_subcommand_typed_by_no_word_ends_with_one_u
     },
   }
   local bogus, bogus_why = Flags.dispatch({ "tool", "bogus" }, 1, { tool = keyed }, "prog")
-  assert(bogus == nil and bogus_why:find("^tool: no such command: bogus.*; usage: prog tool ") ~= nil, bogus_why)
+  assert(bogus == nil and tostring(bogus_why):find("^tool: no such command: bogus.*; usage: prog tool ") ~= nil, bogus_why)
 end
 
 --- Without a command typed by no word, a first word that names none is refused, and a mistyped spelling is
@@ -1135,7 +1139,7 @@ local function test_a_spelling_is_among_the_names_a_mistyped_command_meant()
   local commands = odd_commands({})
   commands["run"] = nil
   local refused, why = Flags.dispatch({ "--versoin" }, 1, commands, "prog")
-  assert(refused == nil and why == "no such command: --versoin; did you mean --version?", why)
+  assert(refused == nil and tostring(why) == "no such command: --versoin; did you mean --version?", why)
 end
 
 --- Two commands typed alike are the caller's mistake, met by its first run.
@@ -1175,9 +1179,9 @@ local function test_help_and_refusals_name_commands_as_they_are_typed()
       by_word.help:find("usage: prog --version", 1, true) == 1, by_word.help)
   commands["run"] = nil
   local none, why = Flags.dispatch({}, 1, commands, "prog")
-  assert(none == nil and why == "needs a command: --version, check", why)
+  assert(none == nil and tostring(why) == "needs a command: --version, check", why)
   local missed, missed_why = Flags.dispatch({ "help", "--versoin" }, 1, commands, "prog")
-  assert(missed == nil and missed_why == "no such command: --versoin; did you mean --version?", missed_why)
+  assert(missed == nil and tostring(missed_why) == "no such command: --versoin; did you mean --version?", missed_why)
   local listed = assert(Flags.dispatch({ "help" }, 1, commands, "prog")).help
   assert(listed:find("\n  --version  says which", 1, true) ~= nil, listed)
   local valued = assert(Flags.parse({ "--zone", "-90m", "x" }, 1, { ["--zone"] = true }))
@@ -1372,13 +1376,13 @@ local function test_dispatch_answers_a_topic_and_lets_see_name_one()
   Test.raises(function() Flags.topic_help({}, "") end, "a topic's name is empty")
   assert(assert(Flags.dispatch({ "pair" }, 1, commands, "prog", program)).code == 0 and ran == 1)
   local _, why = Flags.dispatch({ "help", "pairnig" }, 1, commands, "prog", program)
-  assert(why == "no such command or topic: pairnig; did you mean pairing?", why)
+  assert(tostring(why) == "no such command or topic: pairnig; did you mean pairing?", why)
   -- A topic is no command to run, and a program without topics names no topic.
   _, why = Flags.dispatch({ "pairing" }, 1, commands, "prog", program)
-  assert(why == "no such command: pairing", why)
+  assert(tostring(why) == "no such command: pairing", why)
   local plain: {string:Flags.Command} = { pair = { run = run } }
   _, why = Flags.dispatch({ "help", "pairnig" }, 1, plain, "prog")
-  assert(why == "no such command: pairnig", why)
+  assert(tostring(why) == "no such command: pairnig", why)
 end
 
 local function test_dispatch_raises_for_a_topic_that_clashes_or_sees_nothing()
@@ -1386,26 +1390,26 @@ local function test_dispatch_raises_for_a_topic_that_clashes_or_sees_nothing()
   local function topics(named: {string:Flags.Topic}): Flags.Documented
     return { topics = named }
   end
-  Test.raises(function() Flags.dispatch({ "pair" }, 1, commands, "prog") end,
+  Test.raises(function() local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog") end,
     "scan's see names no other command: pairing")
   Test.raises(function()
-    Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = {}, pair = {} }))
+    local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = {}, pair = {} }))
   end,
     "the topic pair is named as a command is")
   Test.raises(function()
-    Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = {}, help = {} }))
+    local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = {}, help = {} }))
   end,
     "the topic help is named as a command is")
   Test.raises(function()
-    Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = {}, docs = {} }))
+    local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = {}, docs = {} }))
   end,
     "the topic docs is named as a command is")
   Test.raises(function()
-    Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = { see = { "nope" } } }))
+    local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = { see = { "nope" } } }))
   end,
     "the topic pairing's see names no other command or topic: nope")
   Test.raises(function()
-    Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = { see = { "pairing" } } }))
+    local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = { see = { "pairing" } } }))
   end,
     "the topic pairing's see names no other command or topic: pairing")
 end
@@ -1462,7 +1466,7 @@ local function test_dispatch_raises_for_a_topic_named_nothing_whatever_the_line(
   end
   local commands: {string:Flags.Command} = { build = { run = run } }
   Test.raises(function()
-    Flags.dispatch({ "build" }, 1, commands, "prog", { topics = { [""] = {} } })
+    local _, _ = Flags.dispatch({ "build" }, 1, commands, "prog", { topics = { [""] = {} } })
   end,
     "a topic's name is empty")
   assert(ran == 0)
@@ -1471,7 +1475,7 @@ local function test_dispatch_raises_for_a_topic_named_nothing_whatever_the_line(
   assert(assert(Flags.dispatch({ "help", "usage" }, 1, commands, "prog", program)).help ==
       "usage\n\nHow to ask.\n\nsee also: help")
   local _, why = Flags.dispatch({ "help", "usage", "more" }, 1, commands, "prog", program)
-  assert(why == "help: one command or topic at a time", why)
+  assert(tostring(why) == "help: one command or topic at a time", why)
 end
 
 local function test_a_program_s_own_help_command_answers_help_with_topics()
@@ -1510,7 +1514,7 @@ local function test_a_width_below_one_and_a_topic_named_as_an_option_raise()
     "help's width is not a positive number of columns")
   local commands: {string:Flags.Command} = { pair = {} }
   Test.raises(function()
-    Flags.dispatch({ "pair" }, 1, commands, "prog", { topics = { ["-h"] = {} } })
+    local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", { topics = { ["-h"] = {} } })
   end,
     "the topic -h is named as an option is")
 end
@@ -1570,11 +1574,11 @@ local function test_dispatch_answers_help_of_help_and_names_it_to_a_mistyped_wor
   local with_topics = assert(Flags.dispatch({ "help", "help" }, 1, commands, "prog", program)).help
   assert(with_topics:find("usage: prog help [command or topic]\n", 1, true) == 1, with_topics)
   local _, why = Flags.dispatch({ "help", "hlep" }, 1, commands, "prog")
-  assert(why == "no such command: hlep; did you mean help?", why)
+  assert(tostring(why) == "no such command: hlep; did you mean help?", why)
   _, why = Flags.dispatch({ "help", "hlep" }, 1, commands, "prog", program)
-  assert(why == "no such command or topic: hlep; did you mean help?", why)
+  assert(tostring(why) == "no such command or topic: hlep; did you mean help?", why)
   _, why = Flags.dispatch({ "hlep" }, 1, commands, "prog")
-  assert(why == "no such command: hlep; did you mean help?", why)
+  assert(tostring(why) == "no such command: hlep; did you mean help?", why)
   -- `docs` has its page beside `help`'s where the program handles it.
   local docs = assert(Flags.dispatch({ "help", "docs" }, 1, commands, "prog", program)).help
   assert(docs:find("usage: prog docs [words...]", 1, true) == 1, docs)
@@ -1595,12 +1599,12 @@ end
 local function test_dispatch_raises_for_a_topic_whose_guide_is_no_guide()
   local commands: {string:Flags.Command} = { pair = {} }
   Test.raises(function()
-    Flags.dispatch({ "pair" }, 1, commands, "prog", { topics = { pairing = { text = "Once.", guide = "pairing" } } })
+    local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", { topics = { pairing = { text = "Once.", guide = "pairing" } } })
   end,
     "the topic pairing gives both a text and a guide")
   for _, name in ipairs({ "", "internal.pairing", "internal/pairing" }) do
     Test.raises(function()
-      Flags.dispatch({ "pair" }, 1, commands, "prog", { topics = { pairing = { guide = name } } })
+      local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", { topics = { pairing = { guide = name } } })
     end,
       "the topic pairing's guide is no guide's name: " .. name)
   end
@@ -1682,7 +1686,7 @@ local function test_a_moved_command_says_where_it_went()
   local commands: {string: Flags.Command} = { rand = draw, old = { moved = "`prog rand` replaced it" } }
   local function refused(line: {string}, says: string)
     local got, why = Flags.dispatch(line, 1, commands, "prog")
-    assert(got == nil and why == says, why)
+    assert(got == nil and tostring(why) == says, why)
   end
   refused({ "old" }, "no such command: old; `prog rand` replaced it")
   refused({ "help", "old" }, "no such command: old; `prog rand` replaced it")
@@ -1706,5 +1710,5 @@ local function test_a_moved_command_is_not_the_first_word_of_the_one_typed_by_no
   }
   assert(assert(Flags.dispatch({ "notes.txt" }, 1, commands, "prog")).code == 0)
   local got, why = Flags.dispatch({ "old" }, 1, commands, "prog")
-  assert(got == nil and why == "no such command: old; use a file", why)
+  assert(got == nil and tostring(why) == "no such command: old; use a file", why)
 end

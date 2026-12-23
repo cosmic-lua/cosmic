@@ -72,7 +72,8 @@ local function check_alone(files: {string}, layout: boolean): integer
         voice.say("FAIL  " .. laid.why)
       elseif text ~= nil and text ~= source then
         unlaid = unlaid + 1
-        voice.say("FAIL  not laid out  " .. file .. "\n" .. fix.layout_diff(file, source, text))
+        voice.say("FAIL  " .. (if why ~= "" then fix.unlaid_and_refused(file) else
+          "not laid out  " .. file .. "\n" .. fix.layout_diff(file, source, text) end))
       end
     end
   end
@@ -157,7 +158,7 @@ local function run(argv: {string}): integer
   voice.verb = "check"
   local parsed, trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
-    voice.complain(trouble)
+    voice.complain(tostring(trouble))
     return 2
   end
   local files = parsed.words
@@ -193,7 +194,6 @@ verb.spec = {
   tests = { "cmd.cosmic.check_tool_test", "internal.build.fix.fix_test" },
   run = run,
   bare = false,
-  takes = "the files or directories to check",
 }
 
 return verb

@@ -95,7 +95,7 @@ local function test_the_feature_check_costs_no_more_for_the_modules_a_worker_loa
     local _ = test.reached(reaches, few, few)
   end, function()
     local _ = test.reached(reaches, many, many)
-  end, 2)
+  end, 1.5)
   assert(ok, "four times the modules loaded " .. why)
 end
 
@@ -115,9 +115,7 @@ local function test_the_slowest_tests_come_first_and_as_many_as_asked()
   assert(test.slowest({}, 5) == "")
 end
 
---- The census says a key's harness parts as one word, which a report
---- compares whole (ci/report.tl) and reads as the rest of a
---- part, up to a space: a bump of the epoch says a moved harness, as
+--- The census says a key's harness parts as one word: a bump of the epoch says a moved harness, as
 --- another timeout does.
 local function test_the_census_says_each_bump_of_the_epoch_apart()
   local word = test_key.harness_word("2026-12-23-072f7458", Clock.seconds(30))
@@ -435,7 +433,7 @@ end
 --- no policy at all, requires only what it writes.
 local function test_declared_loopback_addresses_require_loopback()
   local function requirements(network: mut {string}, requires: mut {string}, declares: boolean): string
-    local declared: PolicyRules.Declared = { line = 1, reads = {}, host = {}, env = {},
+    local declared: PolicyRules.Declared = { reads = {}, host = {}, env = {},
       network = network, tool = false, lua = false, nests = false, noexec = false,
       store = false, system = false, caches = {}, requires = requires }
     local m: plans.Module = { path = "net_test", file = "net_test.tl", kind = "test", source = "",

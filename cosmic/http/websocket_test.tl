@@ -3,6 +3,7 @@
 --- end against frames written by hand, as a peer that breaks RFC 6455
 --- would send them.
 
+local Bench = require("cosmic.bench")
 local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -366,7 +367,7 @@ end
 
 local function test_a_peer_that_never_answers_going_away_holds_the_stop_no_longer()
   local _time <close> = HeldClock.hold()
-  local started = Clock.monotonic_ns()
+  local waited = 0
   local status = 0
   assert(Server.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
@@ -379,12 +380,14 @@ local function test_a_peer_that_never_answers_going_away_holds_the_stop_no_longe
         local opcode, payload = p:frame()
         assert(opcode == 0x8 and string.unpack(">I2", payload) == 1001)
         -- Never answers; the server closes it once timeout_ns passes.
+        local told = Clock.monotonic_ns()
         assert(not p:fill(#p.buf + 1))
+        waited = Clock.monotonic_ns() - told
       end)
     end,
   })
   assert(status == 101)
-  assert(Clock.monotonic_ns() - started < Clock.seconds(5))
+  assert(waited > 0 and waited < Clock.seconds(1), tostring(waited))
 end
 
 local function test_any_origin_is_taken_where_listed_as_a_star()
@@ -943,3 +946,22 @@ local function test_sockets_past_the_most_upgrades_get_503()
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
 end
+
+--- Messages of `size` bytes sent and echoed one after another, both ends in this process.
+local function echoes(b: Bench.B, size: integer)
+  local data = ("x"):rep(size)
+  local troubles = assert(Server.serving({ handle = echo() }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/")))
+    b.reset()
+    for _ = 1, b.n do
+      assert(ws:send(data, "binary"))
+      assert(#assert(ws:receive()).data == size)
+    end
+    assert(ws:close())
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+local function bench_echo_100_bytes(b: Bench.B) echoes(b, 100) end
+local function bench_echo_8_kib(b: Bench.B) echoes(b, 8 * 1024) end
+local function bench_echo_64_kib(b: Bench.B) echoes(b, 64 * 1024) end

@@ -1,0 +1,45 @@
+diff --git a/cmd/cosmic/tailscale.tl b/cmd/cosmic/tailscale.tl
+index 48e40169..bd5af656 100644
+--- a/cmd/cosmic/tailscale.tl
++++ b/cmd/cosmic/tailscale.tl
+@@ -543,9 +543,10 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
+   -- Each file is written beside itself first and renamed over its name
+   -- only once both are written, so a write that fails leaves a key and a
+   -- certificate that were a pair as they were, never one new and one old.
++  local chain_file = cert_file or (name .. ".crt")
+   local files: {Output} = {
+     { path = key_file or (name .. ".key"), data = pair.key, mode = OWNER_ONLY },
+-    { path = cert_file or (name .. ".crt"), data = pair.cert, mode = READABLE },
++    { path = chain_file, data = pair.cert, mode = Fs.output_mode(chain_file) or READABLE },
+   }
+   local staged: mut {string} = {}
+   for _, file in ipairs(files) do
+diff --git a/cmd/cosmic/tailscale_test.tl b/cmd/cosmic/tailscale_test.tl
+index 5df7014f..0ec21b98 100644
+--- a/cmd/cosmic/tailscale_test.tl
++++ b/cmd/cosmic/tailscale_test.tl
+@@ -8,6 +8,7 @@
+ local bare_fixture = require("internal.build.bare_fixture")
+ local Array = require("cosmic.array")
+ local type Failure = require("cosmic.failure")
++local Fs = require("cosmic.fs")
+ local Net = require("cosmic.net")
+ local Server = require("cosmic.http.server")
+ local Stream = require("cosmic.stream")
+@@ -441,6 +442,16 @@ local function test_cert_writes_the_key_and_the_chain_of_the_nodes_name(tmp: str
+   assert(both.out == PAIR, both.out)
+ end
+ 
++--- A chain keeps the mode of the file it replaces, as every output does; a key is its owner's alone whatever was there.
++local function test_cert_keeps_the_mode_of_the_chain_it_replaces(tmp: string)
++  local chain, key = tmp .. "/c.pem", tmp .. "/k.pem"
++  assert(Fs.write(chain, "old", 0x180))
++  assert(Fs.write(key, "old", 0x1a4))
++  local ran = run(tmp, { "cert", "--cert-file", chain, "--key-file", key })
++  assert(ran.code == 0, ran.err)
++  assert(ran.modes[chain] == 0x180 and ran.modes[key] == 0x180, ("%o %o"):format(ran.modes[chain]!, ran.modes[key]!))
++end
++
+ --- A refused certificate, a node with no name, a write that fails and a
+ --- bad duration each say why, and a write that fails writes no chain.
+ local function test_cert_says_why_it_wrote_nothing(tmp: string)

@@ -46,6 +46,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local DevTag = require("cosmic.web.dev_tag")
 local Env = require("cosmic.env")
+local Fields = require("cosmic.http.fields")
 local Fs = require("cosmic.fs")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
@@ -129,8 +130,8 @@ local DEFAULT_INTERVAL_NS <const> = Clock.ms(250)
 local SUPERVISE_INTERVAL_NS <const> = Clock.ms(300)
 local DEFAULT_GRACE_NS <const> = Clock.seconds(3)
 -- How long a program that outlasted its grace has to be gone once SIGKILL
--- is sent: more than cosmic.child's own second, for a host slow to tear a
--- process down (macOS under load).
+-- is sent, for a host slow to tear a process down (macOS under load),
+-- before it is closed, which waits as long again.
 local KILLED_NS <const> = Clock.seconds(10)
 -- How often a grace looks for a second signal, which cuts it short.
 local GRACE_SLICE_NS <const> = Clock.ms(50)
@@ -435,7 +436,7 @@ local function injected(res: Types.Response, nonce: string?): Types.Response
   local body = res.body
   if not body is string then return res end
   local kind = Response.header(res, "Content-Type")
-  if kind == nil or not kind:lower():find("^text/html") then return res end
+  if Fields.media_type(kind).essence ~= "text/html" then return res end
   if Response.header(res, "Content-Encoding") ~= nil then return res end
   local lowered = body:lower()
   local at: integer? = nil

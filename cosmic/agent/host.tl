@@ -4,8 +4,8 @@
 --- worker's response line, and the snippet waits for the reply; the agent checks each call as it checks a tool's input, and
 --- serves only what it offers.
 ---
---- [`Host.call`] returns a failure. [`Host.describe`], [`Host.declaration`], [`Host.modules`] and [`Host.docs`]
---- return a plain string to print, which says why where they fail. Every other call raises where it fails:
+--- [`Host.call`] returns a failure. [`Host.describe`], [`Host.declaration`], [`Host.modules`], [`Host.docs`]
+--- and [`Host.source`] return a plain string to print, which says why where they fail. Every other call raises where it fails:
 --- its message begins "host:", or "mcp: <server>.<tool>:" for an MCP tool that failed or gave no
 --- `structuredContent`. So a snippet reads its value with no assert:
 ---
@@ -42,7 +42,7 @@
 --- Calls made from tasks of one run ([`Poll.run`]) are out at once, and the agent serves each as it can, so calls that
 --- wait on a server overlap:
 ---
----     local got: {integer: string} = {}
+---     local got: mut {integer: string} = {}
 ---     Poll.run(function()
 ---       for i = 1, 3 do local _ = Poll.spawn(function() got[i] = notes.get({ id = i }).text end) end
 ---     end)
@@ -66,7 +66,8 @@
 --- A snippet reads files with the standard library, in its own process: [`Fs.read`], and [`Shell.find`], [`Shell.lines`]
 --- and [`Shell.grep`], each taken with `!` (`local text = Fs.read(path)!`), which raises where it fails. For the rest of
 --- what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), it requires the module of the same work:
---- [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. A file is changed with [`Host.edit`] (exact text) or
+--- [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. [`Host.source`] gives one declaration of a Teal file by its
+--- name, in place of a range of lines. A file is changed with [`Host.edit`] (exact text) or
 --- [`Host.write`] (the whole of it), which tell the agent what changed.
 ---
 --- Outside a worker no agent replies, and each call raises so.
@@ -517,6 +518,54 @@ function Host.docs(query: string): string
   local text, text_why = Docs.text(view, query)
   if text == nil then return "host: docs: " .. tostring(text_why) end
   return text
+end
+
+--- The source of each declaration `names` holds, one name or more (`"Money.format"`, `"Money.format parse_cents"`), in
+--- the files `paths` and the `.tl` files under a directory of `paths` (the working directory where none), as the files hold them now
+--- ([`Doc.source`]): each with the comment above it, after a line `path:first-last` of its lines. Where a name has
+--- several declarations too long to print together, a line for each instead. A plain string, to print: where a name is
+--- declared nowhere, or a file cannot be read, it says so in that name's place.
+--- @entry an agent's snippet calls it by name
+function Host.source(names: string, paths?: {string}): string
+  if names:find("%S") == nil then return "host: source: name a declaration" end
+  local files: mut {string} = {}
+  for _, path in ipairs(paths or { "." }) do
+    local status, _ = Fs.status(path)
+    if status ~= nil and status.is_dir then
+      local under, why = Shell.find(path, ".tl")
+      if under == nil then return "host: source: " .. tostring(why) end
+      for _, file in ipairs(under) do
+        files[#files + 1] = file
+      end
+    else
+      files[#files + 1] = path
+    end
+  end
+  local Docs = require("cosmic.doc")
+  local parts: mut {string} = {}
+  for name in names:gmatch("%S+") do
+    local found, why = Docs.source(name, files)
+    if found == nil then
+      parts[#parts + 1] = "host: source: " .. tostring(why)
+    else
+      if #found == 0 then
+        parts[#parts + 1] = "host: source: nothing declares " .. name .. " in " .. String.counted(#files, ".tl file")
+      end
+      local bytes = 0
+      for _, at in ipairs(found) do
+        bytes = bytes + #at.text
+      end
+      local listed = #found > 1 and bytes > MODULE_BYTES
+      if listed then
+        parts[#parts + 1] = String.counted(#found, "declaration") .. " of " .. name .. ": give a whole name or the path"
+      end
+      for _, at in ipairs(found) do
+        local place = at.path .. ":" .. tostring(at.first) .. "-" .. tostring(at.last)
+        parts[#parts + 1] = place .. (if listed then " " .. at.name else "\n" .. at.text end)
+      end
+    end
+  end
+  return table.concat(parts, "\n")
 end
 
 --- Raises where `path` (or the file `file` a link at it names) is inside a `.git` directory: the agent changes a

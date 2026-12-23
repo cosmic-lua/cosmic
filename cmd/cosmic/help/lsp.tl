@@ -14,13 +14,11 @@
 --- each editor that connects until SIGHUP, SIGINT or SIGTERM. Whoever reaches
 --- a listener reads the files below the root it names, unasked who it
 --- is: it warns on standard error when it listens beyond the loopback.
---- `--stdio` takes neither of the others. Over standard input and
---- output it exits 0 after the editor's `shutdown`, at `exit` or the
---- stream's end, and 1 at an `exit` or an end with no `shutdown`
---- before it or a stream that breaks; a listener exits 0 when a signal
---- stops it and 5 when it cannot listen, as at a socket file already
---- there, which it leaves for a person to remove; 2 for a command line
---- it refuses.
+--- One that runs from cosmic's checkout ends its connections and starts
+--- again, at the same address, once the checkout has a newer tool: an
+--- editor connects again.
+--- `--stdio` takes neither of the others.
+--- A socket file already there is left for a person to remove.
 --- @public
 
 local Flags = require("cosmic.flags")

@@ -45,8 +45,8 @@ local function test_the_graph_key_is_pinned(tmp: string)
     keys[m.path] = assert(m.graph_key)
   end
   local pinned: {string:string} = {
-    greet = "07e6235d49ab95351828b93955d97da256b61f9c1880c34f99fa2cd8a6bd3280",
-    greet_test = "096d191c13354deebadb0b68a6c4e888ef9bbbe1fd47651d3a439827db7726e9",
+    greet = "fdfe876de01d5525722379790a3ce67c5a9f0395b5f1a24b67ea1c4cdb59f9ff",
+    greet_test = "de63f358969daf6f715410b42113c5b3ae00f76dc2ebad29e82ad45610d515dd",
   }
   local moved: mut {string} = {}
   for name, want in pairs(pinned) do

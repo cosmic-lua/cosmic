@@ -109,7 +109,7 @@ local SPEC <const>: {string: Flags.Option} = {
 --- Reads the command line: the arena, and the options of `SPEC`.
 function Solve.parse(argv: {string}): Solve.Options?, string
   local got, why = Flags.parse(argv, 1, SPEC)
-  if got == nil then return nil, why end
+  if got == nil then return nil, tostring(why) end
   local arena = got.words[1]
   if arena == nil then return nil, "an arena is required" end
   if #got.words > 1 then return nil, "one arena only: " .. got.words[2]! end
@@ -245,9 +245,9 @@ function Solve.command(arena: string, claude: string, arguments: {string}): {str
 end
 
 --- The host paths to give beside the program: `system`, the files
---- `files_named` names in `env` where each is absolute, and the
---- credential files.
-function Solve.host_reads(env: {string:string}): {Sandbox.Path}
+--- `files_named` names in `env` where each is absolute, and where
+--- `signed_in` the credential files.
+function Solve.host_reads(env: {string:string}, signed_in: boolean): {Sandbox.Path}
   local reads: mut {Sandbox.Path} = {}
   for _, given in ipairs(system) do
     reads[#reads + 1] = given
@@ -258,8 +258,10 @@ function Solve.host_reads(env: {string:string}): {Sandbox.Path}
       reads[#reads + 1] = { path = path, letters = "r" }
     end
   end
-  for _, path in ipairs(credentials) do
-    reads[#reads + 1] = { path = path, letters = "r" }
+  if signed_in then
+    for _, path in ipairs(credentials) do
+      reads[#reads + 1] = { path = path, letters = "r" }
+    end
   end
   return reads
 end
@@ -302,6 +304,36 @@ local function exists(path: string): boolean
   return there ~= nil and there.exists
 end
 
+--- The path of the claude program, links resolved, and what the sandbox
+--- gives for it.
+function Solve.installed(): (string, Solve.Program) | (nil, string)
+  local claude, ctrouble = Proc.find("claude")
+  if claude == nil then return nil, "claude: " .. tostring(ctrouble) end
+  local resolved, rtrouble = Fs.absolute(claude)
+  if resolved == nil then return nil, tostring(rtrouble) end
+  -- TODO: open through Fs.open_read and Fs.open_write once
+  -- ci/cosmic-driver.pin names a release whose Fs.open_read returns an
+  -- Fs.File: this file runs on the pinned release, whose Fs.open_read
+  -- returns an integer.
+  local fd, otrouble = sys.open(resolved, sys.O_RDONLY)
+  if fd == nil then return nil, resolved .. ": " .. otrouble end
+  local head, htrouble = Fs.take(fd, 256)
+  local _, _ = Fs.close(fd)
+  if head == nil then return nil, tostring(htrouble) end
+  local program, gtrouble = Solve.program(resolved, head, function(name: string): string?
+    local found: string = name
+    if name:sub(1, 1) ~= "/" then
+      local on_path, _ = Proc.find(name)
+      if on_path == nil then return nil end
+      found = on_path
+    end
+    local real, _ = Fs.absolute(found)
+    return real
+  end)
+  if program == nil then return nil, gtrouble end
+  return resolved, program
+end
+
 function Solve.main(argv: {string}): integer
   local options, usage_trouble = Solve.parse(argv)
   if options == nil then
@@ -324,43 +356,9 @@ function Solve.main(argv: {string}): integer
     complain(tostring(ptrouble))
     return 2
   end
-  local claude, ctrouble = Proc.find("claude")
-  if claude == nil then
-    complain("claude: " .. tostring(ctrouble))
-    return 2
-  end
-  local resolved, rtrouble = Fs.absolute(claude)
+  local resolved, program = Solve.installed()
   if resolved == nil then
-    complain(tostring(rtrouble))
-    return 2
-  end
-  -- TODO: open through Fs.open_read and Fs.open_write once
-  -- ci/cosmic-driver.pin names a release whose Fs.open_read returns an
-  -- Fs.File: this file runs on the pinned release, whose Fs.open_read
-  -- returns an integer.
-  local fd, otrouble = sys.open(resolved, sys.O_RDONLY)
-  if fd == nil then
-    complain(resolved .. ": " .. otrouble)
-    return 2
-  end
-  local head, htrouble = Fs.take(fd, 256)
-  local _, _ = Fs.close(fd)
-  if head == nil then
-    complain(tostring(htrouble))
-    return 2
-  end
-  local program, gtrouble = Solve.program(resolved, head, function(name: string): string?
-    local found: string = name
-    if name:sub(1, 1) ~= "/" then
-      local on_path, _ = Proc.find(name)
-      if on_path == nil then return nil end
-      found = on_path
-    end
-    local real, _ = Fs.absolute(found)
-    return real
-  end)
-  if program == nil then
-    complain(gtrouble)
+    complain(program)
     return 2
   end
   for _, sub in ipairs({ "config", "home" }) do
@@ -377,7 +375,7 @@ function Solve.main(argv: {string}): integer
     complain(api_trouble)
     return 2
   end
-  local policy = Solve.policy(arena, program, Solve.host_reads(env), env, api, exists)
+  local policy = Solve.policy(arena, program, Solve.host_reads(env, true), env, api, exists)
   local outputs: mut {integer} = {}
   for _, name in ipairs({ "transcript.jsonl", "stderr" }) do
     local out, wtrouble = sys.open(arena .. "/" .. name, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)

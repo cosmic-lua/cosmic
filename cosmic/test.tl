@@ -275,7 +275,7 @@ local record Test
   type Policy = TestPolicy.Policy
 
   --- The variables [`Test.environment`] passes on (besides
-  --- COSMIC_TEST_LAUNCHER and COSMIC_TEST_SEALING, which no key holds): those a process of
+  --- COSMIC_TEST_LAUNCHER, which no key holds): those a process of
   --- this very program reads to run at all (caches, temporary directory,
   --- PATH, whether it may boot) and those that decide whether a `cosmic
   --- test` it runs sandboxes its workers. Every test's key pins them,
@@ -791,9 +791,6 @@ function Test.environment(): mut {string:string}
   -- with this takes rather than read the whole program again: no key holds it, so it is not pinned.
   local launcher = sys.getenv("COSMIC_TEST_LAUNCHER")
   if launcher ~= nil then out["COSMIC_TEST_LAUNCHER"] = launcher end
-  -- And how it digested the program's database, which a nested run's sealed databases are kept by.
-  local sealing = sys.getenv("COSMIC_TEST_SEALING")
-  if sealing ~= nil then out["COSMIC_TEST_SEALING"] = sealing end
   return out
 end
 

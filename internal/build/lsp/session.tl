@@ -61,9 +61,9 @@ local record session
     --- Holds the tool to the tree and replaces the process by the rebuilt one where it is older,
     --- given the root and, to be called only where the process is to be replaced, the session to
     --- hand it ([`internal.build.lsp.handoff`]); it returns only where it did not, nil unless the check or
-    --- the rebuild failed, which it then returns as an exit code, having said why. None when the
-    --- process cannot be replaced: a listener serves many editors, and one stdin or connection of
-    --- them has no process of its own.
+    --- the rebuild failed, which it then returns as an exit code, having said why. A listener's,
+    --- which serves many editors, hands none of them on: it stops the server, which ends each
+    --- session, and returns nil.
     reenter?: function(root: string, state: function(): handoff.Session): integer?
   end
 

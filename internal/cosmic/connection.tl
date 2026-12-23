@@ -122,6 +122,18 @@ local class SocketConn is Duplex
   --- for one in the clear. Over a carrier, a session over memory. No
   --- caller reads or writes it.
   mut session?: raw_tls.Session
+  --- Internal: what the handshake settled, decoded once and kept once
+  --- the handshake is done (`shaken`): the peer's certificate cannot
+  --- change after it, and a server reads it once per request, so its
+  --- Subject Alternative Names are decoded and its key hashed one time,
+  --- not per request. Nil until `tls` is first asked after the
+  --- handshake. No caller reads it.
+  mut secured_info?: Tls.Info
+  --- Internal: whether this connection's TLS handshake has completed, so
+  --- `tls` may keep what it settled. A call before then is not kept, so
+  --- a deferred handshake (a server that reads first) leaves no stale
+  --- info. No caller reads it.
+  mut shaken: boolean
   --- Internal: over a carrier, the session's records not yet handed to
   --- the carrier's `write`, in order. No caller reads or writes it.
   mut outgoing: mut {string}
@@ -566,7 +578,10 @@ local class SocketConn is Duplex
     while true do
       local done, why, stop, dropped = session:handshake()
       -- A client's last flight is written as its handshake ends.
-      if done then return self:flush(deadline, true) end
+      if done then
+        self.shaken = true
+        return self:flush(deadline, true)
+      end
       if stop == tls.FAILED or stop == tls.ENDED then
         if stop == tls.FAILED then self:alert() end
         local trouble = if stop == tls.ENDED then "tls: the peer left during the handshake" else why end
@@ -591,7 +606,18 @@ local class SocketConn is Duplex
   function tls(self): Tls.Info?
     local session = self.session
     if session == nil or not self.open then return nil end
-    return Tls.info(session)
+    -- Decoded once the handshake is done: a server reads this once per
+    -- request, and the peer's certificate (its SANs decoded, its key
+    -- hashed) cannot change after the handshake. A call before then (a
+    -- server whose handshake a read drives has none yet) is not kept, so
+    -- the info it settles later is never masked by a stale read.
+    if not self.shaken then return Tls.info(session) end
+    local info = self.secured_info
+    if info == nil then
+      info = Tls.info(session)
+      self.secured_info = info
+    end
+    return info
   end
 
   --- Secures a connection in the clear as the client of a TLS session
@@ -952,7 +978,7 @@ end
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): SocketConn
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), unanswered = false, dialed = dialed, open = true, limit = timeout_ns,
-    read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
+    read_failure = "", write_failure = "", skip = nil, session = nil, secured_info = nil, shaken = false, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = nil, named_at = nil, whois = nil }
   return conn
 end
@@ -961,7 +987,7 @@ function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?,
                            timeout_ns: integer?, whois?: string): SocketConn
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), unanswered = false, dialed = nil, open = true, limit = timeout_ns,
-    read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
+    read_failure = "", write_failure = "", skip = nil, session = nil, secured_info = nil, shaken = false, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = peer, named_at = at,
     whois = whois }
   return conn
@@ -970,7 +996,7 @@ end
 function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer,
                          peer?: raw_socket.Address): SocketConn
   local conn: SocketConn = {
-    socket = nil, fd = -1, unanswered = false, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
+    socket = nil, fd = -1, unanswered = false, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil, secured_info = nil, shaken = false,
     listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE),
     named_peer = peer, named_at = nil, whois = nil }
   return conn

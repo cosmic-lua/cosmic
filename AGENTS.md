@@ -17,7 +17,7 @@ request, the checks a change needs, the pin), [`doc/testing.md`] (tests),
   [`bin/vendor`] refetches a tree from its PIN.
 - Workflows and `.github/actions/` are flow-style YAML ([`internal/build/flow.tl`]).
   After a change under `.github/`, run `bin/cosmic fix` and
-  `bin/cosmic test internal/build/workflows_test.tl`. A script longer than a line or
+  `bin/cosmic test internal/build/workflows_test.tl internal/build/workflow_expressions_test.tl`. A script longer than a line or
   two lives under `.github/scripts/`; a job gets the pinned CI driver with
   `uses: ./.github/actions/cosmic-driver`.
 - `ci/` is part of the tree (modules `ci.*`, which require only `ci.*` and
@@ -80,7 +80,7 @@ words>`, `uses <symbol>`, `sql '<statement>'`, `todos list <paths>`.
 Each checker finding not yet removed is held where it occurs by a trailing
 marker such as `-- checked: map_field` ([`doc/contributing.md`], "markers
 only fall"). A finding with no marker fails, and a new marker is refused.
-`bin/cosmic fix .` removes a stale marker: commit what it wrote. A guide's
+`bin/cosmic fix` removes the stale markers of the files it is given: commit what it wrote. A guide's
 code block and `ci/testdata` hold no markers, so a finding there fails.
 
 ## tests

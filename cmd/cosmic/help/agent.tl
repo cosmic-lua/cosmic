@@ -34,9 +34,9 @@
 --- - While `chat` or `rpc` waits for a line, it sends the last request
 ---   again every 4.5 minutes, asking for no reply, for up to an hour
 ---   (`--keep-warm`). The API then keeps the conversation in its cache:
----   each such request costs 0.05x of the conversation's input price, and
----   the cache miss it saves costs 1.25x. rpc tells each as a request
----   event, with `"warm": true`.
+---   each such request costs 0.05x of the conversation's input price
+---   (0.1x with haiku), and the cache miss it saves costs 1.25x. rpc tells
+---   each as a request event, with `"warm": true`.
 --- - `serve` runs one session, as `rpc` does, and shows it as a web page on
 ---   this machine (`--port`, default 8765). It prints a URL with a secret
 ---   token: open it once, and the browser keeps a cookie. The page sends
@@ -126,8 +126,14 @@
 --- - `--sandbox read` lets them change nothing.
 --- - `--sandbox off` runs them with your user's rights and environment,
 ---   your API key included.
+--- - Without `--network` or `--connect`, they reach no host. On Linux they may use a loopback of their own
+---   (127.0.0.1), so a program can start a server and call it.
 --- - `--network` lets snippets and their programs reach the network. Your SSL_CERT_FILE goes with it (and with
 ---   `--connect`), so a proxy that signs with its own root is trusted.
+--- - `chat` on a terminal asks you about each host and port they are
+---   refused: `y` opens that one until the chat ends, and `n` refuses it
+---   until then. A name that leads to a private address stays refused,
+---   but for one that an `https_proxy` of yours resolves.
 --- - `--connect host:port` lets them reach one more target. An address
 ---   written out, loopback or private too (`--connect 127.0.0.1:8123`),
 ---   is reached directly; a name reaches only public addresses, as

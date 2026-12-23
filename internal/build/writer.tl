@@ -18,6 +18,7 @@ local AnalysisSchema = require("internal.build.analysis_schema")
 local build_paths = require("internal.build.paths")
 local CheckerDeclarations = require("internal.build.checker_declarations")
 local clock = require("internal.build.clock")
+local Doctest = require("internal.build.doctest")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Mime = require("cosmic.mime")
@@ -54,7 +55,7 @@ local record writer
 
   --- The row of `meta` a lean write ([`writer.write_result`]'s `lean`) adds to its projection, and the tool carries:
   --- a tool that holds it holds none of what a reader asks for, and builds itself again before it answers one
-  --- ([`internal.build.reboot`]).
+  --- ([`internal.build.reboot`]), or prints help alone where it cannot.
   lean_key: string
 end
 
@@ -213,6 +214,23 @@ local insert_docs =
   "JOIN inputs i ON i.path = m.path " ..
   "JOIN docs d ON d.source_hash = i.source_hash ORDER BY m.path, d.ordinal"
 
+--- The guide's own line of each line of the module made of a guide ([`internal.build.doctest`]) that has one, by the module: a
+--- use is listed under the guide's file, so at a line of it. [`fill_doc_lines`] fills it for a write.
+local make_doc_lines <const> = {
+  "DROP TABLE IF EXISTS temp.doc_lines",
+  "CREATE TEMP TABLE doc_lines (path TEXT NOT NULL, line INTEGER NOT NULL, doc INTEGER NOT NULL, " ..
+    "PRIMARY KEY (path, line)) WITHOUT ROWID",
+}
+
+--- The line of the use `r` of the module `p` in its file `i`, given [`to_doc_line`].
+local used_line <const> = "coalesce(l.doc, r.line)"
+
+--- The join that finds the guide's line of the use `r`.
+local to_doc_line <const> = "LEFT JOIN temp.doc_lines l ON l.path = p.path AND l.line = r.line"
+
+--- Whether the use is in the file at all: one that the helpers of a guide's module make is in no line of the guide.
+local in_the_file <const> = "(i.origin <> 'doctest' OR l.doc IS NOT NULL)"
+
 --- The uses ([`internal.build.syntax_analyzer`]'s `Reference`) found: each
 --- `alias.member` resolved against the module the alias names, as the
 --- canonical member path. Targets need not be in this build plan: bundled and
@@ -220,10 +238,10 @@ local insert_docs =
 local insert_uses =
   "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, " ..
   "from_file, line) " ..
-  "SELECT r.module, r.member, p.path, i.file, r.line " ..
+  "SELECT r.module, r.member, p.path, i.file, " .. used_line .. " " ..
   "FROM plan p JOIN inputs i ON i.path = p.path AND " .. AnalysisSchema.not_declaration("i.kind") .. " " ..
-  "JOIN refs r ON r.source_hash = i.source_hash " ..
-  "ORDER BY r.module, r.member, p.path, r.line"
+  "JOIN refs r ON r.source_hash = i.source_hash " .. to_doc_line .. " " ..
+  "WHERE " .. in_the_file .. " ORDER BY r.module, r.member, p.path, r.line"
 
 --- The places a declaration requires a module: uses with no symbol. A declaration's other uses are of types, which
 --- [`insert_uses`] leaves out.
@@ -239,10 +257,10 @@ local insert_declared_requires <const> =
 local insert_typed_uses =
   "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, " ..
   "from_file, line) " ..
-  "SELECT r.module, r.member, p.path, i.file, r.line " ..
+  "SELECT r.module, r.member, p.path, i.file, " .. used_line .. " " ..
   "FROM plan p JOIN inputs i ON i.path = p.path AND " .. AnalysisSchema.not_declaration("i.kind") .. " " ..
-  "JOIN typed_refs r ON r.key = p.key " ..
-  "ORDER BY r.module, r.member, p.path, r.line"
+  "JOIN typed_refs r ON r.key = p.key " .. to_doc_line .. " " ..
+  "WHERE " .. in_the_file .. " ORDER BY r.module, r.member, p.path, r.line"
 
 --- The worked examples ([`internal.build.syntax_analyzer`]'s `ExampleEntry`) found: a
 --- `<module>_example.tl`'s own `function Example.<name>()`, shipped
@@ -422,19 +440,19 @@ local insert_docs_reusing <const> =
 local insert_uses_reusing <const> =
   "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, " ..
   "from_file, line) " ..
-  "SELECT r.module, r.member, p.path, i.file, r.line " ..
+  "SELECT r.module, r.member, p.path, i.file, " .. used_line .. " " ..
   "FROM plan p JOIN inputs i ON i.path = p.path AND " .. AnalysisSchema.not_declaration("i.kind") .. " " ..
-  "JOIN refs r ON r.source_hash = i.source_hash " ..
-  "WHERE p.path NOT IN " .. reused_modules .. " " ..
+  "JOIN refs r ON r.source_hash = i.source_hash " .. to_doc_line .. " " ..
+  "WHERE p.path NOT IN " .. reused_modules .. " AND " .. in_the_file .. " " ..
   "ORDER BY r.module, r.member, p.path, r.line"
 
 local insert_typed_uses_reusing <const> =
   "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, " ..
   "from_file, line) " ..
-  "SELECT r.module, r.member, p.path, i.file, r.line " ..
+  "SELECT r.module, r.member, p.path, i.file, " .. used_line .. " " ..
   "FROM plan p JOIN inputs i ON i.path = p.path AND " .. AnalysisSchema.not_declaration("i.kind") .. " " ..
-  "JOIN typed_refs r ON r.key = p.key " ..
-  "WHERE p.path NOT IN " .. reused_modules .. " " ..
+  "JOIN typed_refs r ON r.key = p.key " .. to_doc_line .. " " ..
+  "WHERE p.path NOT IN " .. reused_modules .. " AND " .. in_the_file .. " " ..
   "ORDER BY r.module, r.member, p.path, r.line"
 
 --- The uses of the modules that stand, which both statements above
@@ -855,6 +873,27 @@ local function find_reused(db: Sqlite.Handle): boolean
   return true
 end
 
+--- Fills `temp.doc_lines` ([`make_doc_lines`]) for each planned guide, or, `reusing` a base, for each whose rows do not
+--- stand in it.
+local function fill_doc_lines(db: Sqlite.Handle, reusing: boolean): boolean, string
+  for _, statement in ipairs(make_doc_lines) do
+    local ok, trouble = db:exec(statement)
+    if not ok then return false, tostring(trouble) end
+  end
+  local guides, trouble = db:rows("SELECT p.path, i.source FROM plan p JOIN inputs i ON i.path = p.path " ..
+      "WHERE i.origin = 'doctest'" .. (if reusing then " AND p.path NOT IN " .. reused_modules else "" end) ..
+      " ORDER BY p.path")
+  if guides == nil then return false, tostring(trouble) end
+  for _, guide in ipairs(guides) do
+    for line, doc in pairs(Doctest.doc_lines(guide:text(2))) do
+      local ok, put_trouble = db:run("INSERT INTO temp.doc_lines (path, line, doc) VALUES (?1, ?2, ?3)",
+        { text(guide:text(1)), { integer = line }, { integer = doc } })
+      if not ok then return false, tostring(put_trouble) end
+    end
+  end
+  return true, ""
+end
+
 --- Drops from a project's `out.imports` each edge to a name it does not
 --- plan that the binary holds no module of: a binding the core preloads,
 --- such as [`cosmic.sys`], which `require` finds in no database. An edge
@@ -1052,6 +1091,10 @@ local function project(handle: work.Handle,
   end
   -- A lean write ([`writer.write_result`]) leaves out what only a reader of the tool asks for: the docs, uses and
   -- examples, the catalog, the links, and cosmic's own bill of materials, roots and places.
+  if not lean then
+    local placed, place_trouble = fill_doc_lines(db, reusing)
+    if not placed then return false, place_trouble end
+  end
   local none: {string} = {}
   for _, statement in ipairs(if lean then none else extraction(reusing) end) do
     local ok, failure = db:exec(statement)

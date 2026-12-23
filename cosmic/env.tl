@@ -14,6 +14,9 @@ local record Env
     "COSMIC_BOOT_WHOLE"
     --- The path of the session file a replaced `cosmic lsp` hands its successor.
     "COSMIC_LSP_HANDOFF"
+    --- The process id of a `cosmic lsp` that listened and was replaced, whose place its successor takes, and the files it
+    --- was replaced for.
+    "COSMIC_LSP_LISTENER"
     --- "0" turns the build's caches off.
     "COSMIC_BUILD_CACHE"
     --- Moves the build directory.
@@ -90,8 +93,6 @@ local record Env
     "COSMIC_TEST_PROMISES"
     --- "0" runs workers unsandboxed, "1" requires a sandbox.
     "COSMIC_TEST_SANDBOX"
-    --- How the run that started this one digested its program's database, so this run need not hash it again.
-    "COSMIC_TEST_SEALING"
     --- For a test of the runner alone: "1" fails each copy that writes closure stores.
     "COSMIC_TEST_STORE_COPIES_FAIL"
     --- For a test of the runner alone: the core the store is keyed to.

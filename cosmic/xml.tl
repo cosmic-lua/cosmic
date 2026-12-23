@@ -32,8 +32,14 @@
 --- What is refused, naming `line N, column M` (both from 1; a column
 --- counts characters): text that is not well-formed XML, a run of text
 --- past `max_text`, an encoding
---- other than the four above, and an entity whose expansion grows past
---- expat's amplification limits. No external entity or DTD is ever read:
+--- other than the four above, an entity whose expansion grows past
+--- expat's amplification limits, and a small text that repeats itself into
+--- large events: a long namespace name is in the name of every element
+--- under it, a DTD's default attributes in every element of their type, and
+--- an entity's elements at every reference. Names and attributes may come
+--- to 8 MiB in all events, or 100 times the text read so far, and there may
+--- be 65,536 events, or one for each byte read. An attribute counts for 32
+--- bytes beside its name and value. No external entity or DTD is ever read:
 --- a reference to an external entity in content is skipped, and so is
 --- one to an entity a document with an external DTD leaves undeclared,
 --- as XML allows a parser that reads no DTD; one in an attribute value
@@ -330,14 +336,25 @@ local XML_NAMESPACE <const> = "http://www.w3.org/XML/1998/namespace"
 --- The namespace of the `xmlns` attributes themselves, which no name may be in.
 local XMLNS_NAMESPACE <const> = "http://www.w3.org/2000/xmlns/"
 
---- The prefixes a writer has bound: one map from namespace to prefix for each open
---- element, outermost first; the prefixes the events declare for themselves; and every
---- prefix the writer has bound, which no event may name inside the element that binds it.
+--- The prefixes a writer has bound in the elements still open, by namespace, with the
+--- same prefixes as a set, since no event may name one inside the element that binds it;
+--- the namespaces each open element bound, outermost first, which its end takes out; and
+--- the prefixes the events declare for themselves. A namespace is bound only where no
+--- open element binds it, so one map serves them all, however deep they nest.
 local record Scopes
-  bound: mut {mut {string: string}}
-  declared: mut {string: boolean}
+  prefixes: mut {string: string}
   generated: mut {string: boolean}
+  bound: mut {mut {string}}
+  declared: mut {string: boolean}
   mut next: integer
+end
+
+--- Closes the innermost scope: what it bound is bound no longer.
+local function close_scope(scopes: Scopes)
+  for _, uri in ipairs(assert(table.remove(scopes.bound))) do
+    scopes.generated[assert(scopes.prefixes[uri])] = nil
+    scopes.prefixes[uri] = nil
+  end
 end
 
 --- The prefix `uri` is bound to where `scopes` stand, binding a new one in the
@@ -348,16 +365,16 @@ local function prefix_for(scopes: Scopes, uri: string, attributes: mut {string: 
   if uri == "" or uri == XMLNS_NAMESPACE or not raw.carried(uri) then
     return nil, "no namespace a name may be in: " .. string.format("%q", uri)
   end
-  for i = #scopes.bound, 1, -1 do
-    local found = assert(scopes.bound[i])[uri]
-    if found ~= nil then return found, "" end
-  end
+  local found = scopes.prefixes[uri]
+  if found ~= nil then return found, "" end
   local prefix: string
   repeat
     scopes.next = scopes.next + 1
     prefix = "ns" .. tostring(scopes.next)
   until scopes.declared[prefix] == nil
-  assert(scopes.bound[#scopes.bound])[uri] = prefix
+  local innermost = assert(scopes.bound[#scopes.bound])
+  innermost[#innermost + 1] = uri
+  scopes.prefixes[uri] = prefix
   attributes["xmlns:" .. prefix] = uri
   scopes.generated[prefix] = true
   return prefix, ""
@@ -435,7 +452,7 @@ local class EventWriter is Xml.DocumentWriter
       local declared = name:match("^xmlns:(.+)$")
       for _, prefix in ipairs({ used or "", declared or "" }) do
         if prefix ~= "" then
-          if self:in_scope(prefix) then
+          if scopes.generated[prefix] == true then
             return refuse("the prefix " .. prefix .. " is bound by the writer already")
           end
           scopes.declared[prefix] = true
@@ -493,7 +510,7 @@ local class EventWriter is Xml.DocumentWriter
         local element = assert(self.written[#self.written])
         self.open[#self.open] = nil
         self.written[#self.written] = nil
-        scopes.bound[#scopes.bound] = nil
+        close_scope(scopes)
         -- An element closed at once was written whole, `<name/>`, above.
         if pending == nil then self.out[#self.out + 1] = "</" .. element .. ">" end
       elseif e.kind == "text" then
@@ -564,17 +581,6 @@ local class EventWriter is Xml.DocumentWriter
     return table.concat(piece), ""
   end
 
-  --- Whether this writer bound `prefix` in a scope still open.
-  function in_scope(self, prefix: string): boolean
-    if self.scopes.generated[prefix] ~= true then return false end
-    for _, bound in ipairs(self.scopes.bound) do
-      for _, p in pairs(bound) do
-        if p == prefix then return true end
-      end
-    end
-    return false
-  end
-
   function close(self): (true) | (nil, Failure)
     if self.closed then return true end
     local failed = self.failed
@@ -609,7 +615,7 @@ end
 function Xml.writer(target: Stream.Writer): Xml.DocumentWriter
   local made: EventWriter = {
     target = target, out = {}, open = {}, written = {},
-    scopes = { bound = {}, declared = {}, generated = {}, next = 0 }, roots = 0, count = 0,
+    scopes = { prefixes = {}, generated = {}, bound = {}, declared = {}, next = 0 }, roots = 0, count = 0,
     pending = nil, pending_name = nil, failed = nil, closed = false,
   }
   return made

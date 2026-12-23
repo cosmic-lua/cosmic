@@ -224,8 +224,6 @@ local spelled: {string: string} = {
     "on the pinned release from a copy of ci/ alone",
   ["ci/run_local_proof.tl"] = "plants a fake cosmic at o/bin of a fixture checkout, where " ..
     "bin/cosmic looks for it there; ci/ runs from a copy of ci/ alone and cannot ask internal.build.paths",
-  ["ci/zig_prune.tl"] = "reads the o/ of zig's own cache directories, which is zig's layout, " ..
-    "not a cosmic build directory",
   ["internal/build/identity.tl"] = "skips a checkout-local o/ from the input walk (a stale ci/o, " ..
     "from when ci/ was a tree of its own), by its name in the tree, which a stale one " ..
     "keeps wherever the build directory goes",

@@ -23,7 +23,7 @@ local raw <const> = Log.new("todos")
 local log: Log.Logger = {
   name = raw.name,
   say = raw.say,
-  complain = function(self: Log.Logger, line: string): boolean, string
+  complain = function(self: Log.Logger, line: string): Failure?
     return raw.complain(self, TerminalText.lines(line))
   end,
 }
@@ -1550,7 +1550,7 @@ local commands: {string:Flags.Command} = {
 again["line"] = function(argv: {string}): integer
   local ran, why = Flags.dispatch(argv, 1, commands, "cosmic todos", { topics = TOPICS })
   if ran == nil then
-    log:complain(why)
+    log:complain(tostring(why))
     return Flags.REFUSED
   end
   if ran.help ~= "" then say(ran.help) end

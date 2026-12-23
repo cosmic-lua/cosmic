@@ -1018,7 +1018,8 @@ check at the entry of a function for each typed parameter
 It hands the hook the values and the kinds the declared types admit. A
 value of another kind is a row of kind `parameter` at the line of the
 caller. So is a table that is no instance of the class a parameter
-declares, where the module declares the class above the function.
+declares. Each module names the classes of its top level to the run as it
+loads, so a check knows a class of any module by its name.
 
 A parameter declared under `cosmic/` or `internal/cosmic/` raises there,
 "parameter violated at <caller>: ...". So the first violation fails the
@@ -1047,10 +1048,13 @@ those not checked are:
 - an assignment to a `local` after its declaration
 - a value typed `any`, a type variable or `Coroutine`
 
-A check compares the kind of the value, and that an integer of an enum is
-one of its members. So it does not see a wrong element of an array, a
-string that its enum does not have, or a table of another class, but for a
-parameter of a class its own module declares above it.
+A check compares the kind of the value, that an integer of an enum is one
+of its members, and that a table is an instance of the class declared. So
+it does not see a wrong element of an array, a string that its enum does
+not have, or a table of another shape than its record's. A table of a
+metatable the run has no name for (one that a test made, or of a class
+whose module loaded before the hooks) passes for an instance of any
+class.
 
 The compile is keyed apart from an unchecked one
 ([`importer.checked_tool`]). cosmic's callers are typed Teal, so a module
@@ -1150,17 +1154,17 @@ one).
 
 CI runs the whole suite so in the `checked` job's `narrowing` phase
 (`cosmic-ci platform checked-narrowing`): whole
-on the scheduled run and a manual run of main, in three shares at once
-(`--check-types --shard I/3`, jobs `linux-x86_64-checked-narrowing-1` to
-`-3`) on a manual run of a branch, and one share of four on a train
+on the scheduled run and a manual run of main, in four shares at once
+(`--check-types --shard I/4`, jobs `linux-x86_64-checked-narrowing-1` to
+`-4`) on a manual run of a branch, and one share of four on a train
 (`linux-x86_64-checked-narrowing-2of4`), the next train the next. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
 (ci/README.md's "what runs where"). A pull request runs so the test modules it
 changed ([`ci/changed_tests.tl`]). `bin/cosmic test --check-types` runs
 it anywhere.
 
-The wraps slow some code more than other code, so a speed test that
-holds one piece of work to a multiple of another ([`lang.speed`]) reads
+The wraps add more work to some code than to other code, so a speed test
+that holds one piece of work to a multiple of another ([`lang.speed`]) reads
 [`Test.mode`]'s `types_checked` and gives that run a limit of its own
 ([`internal/build/fix/format_speed_test.tl`]'s `budget`).
 
@@ -1188,7 +1192,8 @@ the full contract.
   a test's deadline is ten times it (10 s at least) unless `--timeout` or
   `COSMIC_TEST_TIMEOUT` names one, and a deadline named no longer than
   it is refused: a property must have time to shrink and report what
-  failed.
+  failed. Shrinking stops after 3 s, or when these seconds are over if
+  that is later.
 - A failure is shrunk and kept in the test's directory.
 - `FUZZ_CASE=<property>:<case>` checks the one input a report names;
   a run that passes with no property of that name fails, and says
@@ -1548,9 +1553,7 @@ cosmic sql --build "SELECT path, count(*) AS lines, sum(hit > 0) AS hit
 `hits_by_test` holds the lines each test reached. Each module's lines
 are beside the text they are numbered in. A run of adjacent lines is
 written as its first line, a `+`, and the count of lines after it: `5+3`
-is lines 5 to 8. The older table `coverage_by_test` writes each line as a
-number of its own. A binary from before `hits_by_test` reads only that
-table, so it never reads `5+3` as the two lines 5 and 3. A module a pure store imported
+is lines 5 to 8. A module a pure store imported
 is the exception. For it the row holds the numbers of the instructions it
 ran, each past 2^24 ([`internal.build.lua_tail`]'s `ordinal_base`). They are beside
 a prefix of the digest of its bytecode stripped. A row taken from another
