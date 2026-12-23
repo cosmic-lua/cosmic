@@ -406,7 +406,8 @@ Web.with_client = function(app: Types.App, fn: function(client: Testing.Client))
   require("cosmic.web.testing").with_client(app, fn)
 end
 Web.with_server = function(app: Types.App, fn: function(client: Testing.Loopback), opts?: Testing.ServerOptions)
-  require("cosmic.web.testing").with_server(app, fn, opts)
+  -- A tail call, so that what [`with_server`] raises names the test that called it.
+  return require("cosmic.web.testing").with_server(app, fn, opts)
 end
 
 --- Compiles `routes` into a router without an app, for tests and for
