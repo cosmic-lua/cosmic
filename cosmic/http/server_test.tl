@@ -688,15 +688,39 @@ local function test_a_slow_head_and_an_idle_connection_are_closed()
   end, { head_ns = Clock.ms(200), idle_ns = Clock.ms(200), timeout_ns = Clock.ms(200) })
 end
 
---- Serving in a task of another run is refused, saying how to send the server requests from one program.
+--- Serving in a task of another run is refused, saying how to send the server requests from one program,
+--- at the caller of [`Server.serve`] and of [`Server.serving`] alike.
 local function test_serving_in_a_task_says_how_to_reach_the_server_from_one_program()
   Poll.run(function()
-    Test.raises(function()
+    local of_serve = Test.raises(function()
       local _, _ = Server.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, handle = function(_: Server.Request): Server.Reply
         return { status = 200, body = "ok" }
       end }
     end, "make them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with `server:stop()`")
+    local of_serving = Test.raises(function()
+      local _, _ = Server.serving({ handle = echo }, function(_: Net.Address) end)
+    end, "make them in the function it is given")
+    for _, why in ipairs({ of_serve, of_serving }) do
+      assert(why:find("^cosmic%.http%.server_test:") ~= nil, why)
+    end
   end)
+end
+
+--- [`Server.serving`] refuses the fields it sets itself, and serves by every other: a bad `listen` reaches
+--- [`Net.serve`], which refuses it.
+local function test_serving_refuses_the_fields_it_sets_and_takes_the_rest()
+  local function run(spec: Server.ServeSpec)
+    local _, _ = Server.serving(spec, function(_: Net.Address) end)
+  end
+  Test.raises(function() run({ handle = echo, listeners = { Net.tcp("127.0.0.1", 0) } }) end,
+    "serving sets spec.listeners itself")
+  Test.raises(function()
+    run({ handle = echo, on_ready = function(_: {Net.Address}, _: Net.Server) end })
+  end,
+    "serving sets spec.on_ready itself")
+  Test.raises(function() run({ handle = echo, on_error = function(_: string) end }) end,
+    "serving sets spec.on_error itself")
+  Test.raises(function() run({ handle = echo, listen = { backlog = -1 } }) end, "backlog")
 end
 
 --- Stopping closes a kept-alive connection idle at once, rather than
