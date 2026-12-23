@@ -1229,6 +1229,9 @@ local function test_json_leaves_nothing_whenever_an_allocation_fails()
   -- An object too large for a set of its keys on the C stack, whose
   -- keys go through a Lua table, holding a key twice.
   local wide_text = assert(Json.encode_any(wide)):gsub("}$", ',"key1":0}')
+  -- A text large enough to be read in pieces, though it holds few values, two of them too long for a piece.
+  local long = '"' .. ("x"):rep(40 * 1024) .. '"'
+  local large_text = '{"a": [1, ' .. long .. ', null], "b": ' .. long .. ', "c": null' .. (" "):rep(256 * 1024) .. "}"
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
@@ -1237,6 +1240,8 @@ local function test_json_leaves_nothing_whenever_an_allocation_fails()
     assert(assert(Json.encode(value)) == '{"a":{"c":{},"d":[]},"b":[1,2.5,"x\xc3\xa9",true,null]}')
     assert(assert(Json.encode_any(wide, { layout = "expanded" })):sub(1, 1) == "{")
     assert(assert(Json.encode_any(wide, { layout = "fractured", width = 60 })):sub(1, 1) == "{")
+    local large, large_trouble = Json.decode_object(large_text)
+    assert(large ~= nil and large["c"] == nil, large_trouble)
     local picked, pick_trouble = Json.decode(text, { only = { { "a", "c" }, { "b", 3 } } })
     assert(picked ~= nil, pick_trouble)
     local rows, rows_trouble = Json.decode_lines(text .. "\n\n" .. text .. '\n["\\ud83d"]\n' .. text,
@@ -1276,6 +1281,17 @@ local function test_xml_leaves_nothing_whenever_an_allocation_fails()
   end)
   assert(ended > 0, "parsing allocates")
   assert_c_heap(bytes, blocks, "XML under refusal")
+end
+
+--- A large text's document is never whole beside the values: each piece of the text is read in memory lent to it, and
+--- the C heap gives none, where a text read whole takes its document from there.
+local function test_json_reads_a_large_text_without_a_document_of_it()
+  local text = "[" .. ("[1,null,\"two\"],"):rep(20000) .. "0]"
+  testing.fail_at("json_malloc")
+  local value, why = Json.decode_array(text)
+  local unasked = testing.fail_at()
+  assert(value ~= nil and #value == 20001, why)
+  assert(unasked, "decode took a document from the C heap")
 end
 
 --- yyjson refusing its document alone -- which an allocation walk,
