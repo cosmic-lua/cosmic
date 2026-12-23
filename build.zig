@@ -340,7 +340,7 @@ const Own = struct {
         const source = own.text(path).?;
         const out = b.allocator.alloc(u8, source.len) catch @panic("OOM");
         if (!under(b.fmt("#line 1 \"{s}\"\n", .{path}), source, out))
-            fail(path, 1, "begin this file with a comment that says what it is, at least 12 characters longer than its path (build.zig's Own.under)");
+            fail(path, 1, "begin this file with a comment that says what it is, at least 20 characters longer than its path (build.zig's Own.under)");
         return out;
     }
 
@@ -353,6 +353,7 @@ const Own = struct {
     /// is shown with another line's text. False where no comment starts a
     /// line, or the first that does is too short.
     fn under(directive: []const u8, source: []const u8, out: []u8) bool {
+        if (out.len < directive.len) return false;
         var open: usize = 0;
         while (true) {
             open = std.mem.indexOfNonePos(u8, source, open, " ") orelse return false;
@@ -388,7 +389,7 @@ const Own = struct {
         std.debug.assert(under(directive, source, &out));
         std.debug.assert(std.mem.eql(u8, &out, directive ++ "#include <b.h>\n/*\n at length */\nint c;\n"));
         // No code is taken for a comment, and none is cut.
-        for ([_][]const u8{ "// core/*.c, and so on\nint c; /* d */\n", "int c; /* a comment that is long */\n", "int c; /* a\n/* comment that is long */\n", "/* short */\nint c;\n", "" }) |refused| {
+        for ([_][]const u8{ "// core/*.c, and so on\nint c; /* d */\n", "int c; /* a comment that is long */\n", "int c; /* a\n/* comment that is long */\n", "/* short */\nint c;\n", "/* x */\n", "" }) |refused| {
             var unused: [64]u8 = undefined;
             std.debug.assert(!under(directive, refused, unused[0..refused.len]));
         }
