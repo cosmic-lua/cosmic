@@ -79,6 +79,7 @@ local near = require("internal.build.fix.near")
 local ignored = require("internal.build.fix.ignored")
 local Ast = require("lang.ast")
 local ErrorRender = require("internal.build.error_render")
+local SourceParse = require("internal.build.source_parse")
 local SyntaxLinks = require("internal.build.syntax_links")
 local SyntaxNode = require("internal.build.syntax_node")
 local reboot = require("internal.build.reboot")
@@ -158,6 +159,12 @@ local record fix
     --- How many files it parsed: none of a tree whose files the read memo and the layout memo hold.
     parsed: integer
   end
+
+  --- What the tree checks of a run over some paths of cosmic's own tree at `root` find ([`tree_checks.named`]) of the files
+  --- `named`, each to its path under `root`. Where the run `mends`, their stale markers are removed and not told: each
+  --- file written is listed in `edited`, and each that could not be in `failures`.
+  named_checks: function(root: string, standing: tree.Standing, named: {string: string}, mends: boolean,
+    fresh: boolean, edited: mut {string}, failures: mut {string}): {string}
 
   --- Reads and lays out the Teal files of a run, writing each not laid out unless it only checks. A run over the whole
   --- tree keeps what it read off each file laid out as it stands in the read memo, so the next parses only the files
@@ -1913,8 +1920,14 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
       failures[#failures + 1] = read_trouble or file .. ": not read"
     else
       parsed = parsed + 1
-      local chunk, refusal = SyntaxNode.parse(source, file)
-      if chunk == nil then
+      local whole = SyntaxNode.parsed(source, file)
+      local chunk = whole.chunk
+      if #whole.errors > 0 then
+        local told: mut {string} = {}
+        for _, e in ipairs(whole.errors) do
+          told[#told + 1] = SyntaxNode.error_line(file, e)
+        end
+        local refusal = table.concat(told, "\n")
         failures[#failures + 1] = refusal
       else
         local done: fix.Laid = if core_teal(file) then { state = "laid", text = source, chunk = chunk, why = "" }
@@ -2016,13 +2029,25 @@ local function check_alone(ctx: Fix)
   local options, options_trouble = Pipeline.alone()
   for _, file in ipairs(named) do
     -- A file that did not read or parse has failed already, in the same words.
-    local failed = false
-    for _, line in ipairs(failures) do
-      if String.starts_with(line, file .. ":") then failed = true end
+    local failed = 0
+    for i, line in ipairs(failures) do
+      if String.starts_with(line, file .. ":") then failed = i end
     end
     local source, _ = Fs.read(file)
-    if failed or source == nil then
+    if source == nil then
       -- The layout's own check said why already.
+    elseif failed > 0 then
+      -- What the checker says past the syntax errors goes under them.
+      local made: Pipeline.Alone? = nil
+      if options ~= nil then
+        made = Pipeline.checked_alone(file, source, options, nil, nil, true)
+      end
+      local more = if made ~= nil then table.concat(made.lines, "\n") else "" end
+      local at = more:find("\n" .. SourceParse.repaired_heading(file) .. "\n", 1, true)
+      if at ~= nil then
+        local said = assert(failures[failed]) .. more:sub(at)
+        failures[failed] = said
+      end
     elseif options == nil then
       failures[#failures + 1] = file .. ": not an input of the tree at " .. root .. " and not checked: " .. options_trouble
     else
@@ -2184,27 +2209,23 @@ local function spots_by_file(spots: {Markers.Spot}): {string: {Markers.Spot}}, {
   return by, files
 end
 
---- Removes the stale markers the tree checks found ([`Ceilings.Sink`]).
----
---- A run narrowed to some paths does not reach this: it names the stale markers of its files, and `cosmic fix .` removes
---- them.
---
--- TODO: mend the stale markers of the paths a narrowed `cosmic fix <paths>` is given, once [`tree_checks.named`] takes a
--- sink as [`tree_checks.whole`] does.
---
-local function mend_markers(ctx: Fix, sink: Ceilings.Sink)
-  local root = assert(ctx.root)
-  local changed = copied(assert(ctx.changed))
-  local failures = copied(assert(ctx.failures))
+--- Removes the stale markers the tree checks of the tree at `root` found in `sink`, listing each file it wrote in `edited`.
+local function mend_markers(root: string, sink: Ceilings.Sink, edited: mut {string}, failures: mut {string})
   local by, files = spots_by_file(sink.stale)
   for _, file in ipairs(files) do
     local spots = assert(by[file])
     edit_marked(root, file, function(text: string): string
       return Markers.without(text, file, spots)
-    end, changed, failures)
+    end, edited, failures)
   end
-  ctx.changed = changed
-  ctx.failures = failures
+end
+
+function fix.named_checks(root: string, standing: tree.Standing, named: {string: string}, mends: boolean,
+                          fresh: boolean, edited: mut {string}, failures: mut {string}): {string}
+  local sink: Ceilings.Sink = { unmarked = {}, stale = {}, mend = mends }
+  local lines = tree_checks.named(root, standing, named, fresh, sink)
+  if mends then mend_markers(root, sink, edited, failures) end
+  return lines
 end
 
 --- A run of some paths in cosmic's own tree holds the markers of the Teal files it names to the merge base with main, as a
@@ -2269,30 +2290,46 @@ end
 
 --- Over the whole of cosmic's own tree, what only the whole tree can settle ([`tree_checks.whole`]), and the stale
 --- markers it found removed where the run mends; over some paths of it, the checks that cost a few seconds
---- ([`tree_checks.named`]). A finding is the tree's, not a file's, so it
+--- ([`tree_checks.named`]), and the stale markers of those files removed alike. A finding is the tree's, not a file's, so it
 --- is counted apart. In any other project, the errors of its declaration files.
 local function run_tree_checks(ctx: Fix)
   local picked = assert(ctx.picked)
   local root = assert(ctx.root)
   local findings: mut {string} = {}
   ctx.findings = findings
+  local mends = ctx.checking ~= true
+  local edited: mut {string} = {}
+  local failures = copied(assert(ctx.failures))
   if picked.whole then
-    local mends = ctx.checking ~= true
     local found = tree_checks.whole({ root = root, standing = assert(ctx.standing),
       mends = mends, started = ctx.started })
     for _, line in ipairs(found.lines) do
       findings[#findings + 1] = line
     end
     ctx.tree_unbuilt = found.unbuilt
-    if mends then mend_markers(ctx, found.sink) end
+    if mends then mend_markers(root, found.sink, edited, failures) end
   elseif assert(ctx.standing).own then
-    hold_named_markers(root, picked.files, findings)
     if ctx.unbuilt == nil and #picked.files > 0 then
-      for _, line in ipairs(tree_checks.named(root, assert(ctx.standing), named_files_of(root, picked.files),
-          ctx.fresh == true)) do
+      for _, line in ipairs(fix.named_checks(root, assert(ctx.standing), named_files_of(root, picked.files), mends,
+          ctx.fresh == true, edited, failures)) do
         findings[#findings + 1] = line
       end
     end
+    -- Counted once the stale ones are gone.
+    hold_named_markers(root, picked.files, findings)
+  end
+  ctx.failures = failures
+  if #edited > 0 then
+    -- A file the run has changed already is listed once.
+    local changed = copied(assert(ctx.changed))
+    local listed: mut {string: boolean} = {}
+    for _, file in ipairs(changed) do
+      listed[under(root, file) or file] = true
+    end
+    for _, file in ipairs(edited) do
+      if listed[file] ~= true then changed[#changed + 1] = file end
+    end
+    ctx.changed = changed
   end
   if not assert(ctx.standing).own and ctx.unbuilt == nil then
     hold_project_declarations(ctx, root)
@@ -2577,10 +2614,14 @@ local function report(ctx: Fix): integer
   local broken = linked_out.broken
   local would = linked_out.would
   local redefined = linked_out.redefined
-  -- A file's own failure names it as it was given (`./a.tl` for `fix
-  -- .`), the build's as the tree's: compared without the `./`.
+  -- A file's own failure names it as it was given (`./a.tl`, or by its whole path), the build's as the tree's: compared by
+  -- the tree's.
+  local root = assert(ctx.root)
   local function plain(line: string): string
-    return (line:gsub("^%./([^:]*): %./", "%1: "))
+    local bare = line:gsub("^%./([^:]*): %./", "%1: ")
+    local file = bare:match("^[^:]+")
+    local named = if file ~= nil then under(root, file) else nil end
+    return if file ~= nil and named ~= nil and named ~= "" then named .. bare:sub(#file + 1) else bare end
   end
   local failed: mut {string:boolean} = {}
   -- A person reads the failures: each line that names a place shows the source line under it.
@@ -2589,7 +2630,9 @@ local function report(ctx: Fix): integer
     return text
   end
   for _, line in ipairs(failures) do
-    failed[plain(line)] = true
+    for one in (line .. "\n"):gmatch("(.-)\n") do
+      failed[plain(one)] = true
+    end
     voice.say("FAIL  " .. ErrorRender.annotated(line, read))
   end
   local unlaid_diff = ctx.unlaid_diff or {}
