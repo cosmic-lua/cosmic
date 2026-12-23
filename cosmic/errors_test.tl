@@ -235,8 +235,10 @@ local function test_the_place_of_an_error_is_told_once()
   assert(Errors.position("boom") == nil)
   assert(Errors.position("cosmic.errors_test:99999: boom", "cosmic.errors_test:99999") == nil, "no such line")
   -- Lua cuts the front of a long name in a message.
-  assert(Errors.position("...long/z:4:q.tl:3: boom", "/a/very/long/z:4:q.tl:9") == "cosmic: at /a/very/long/z:4:q.tl:3\n",
+  local long = "/a/very/long/" .. ("d"):rep(50) .. "/z:4:q.tl"
+  assert(Errors.position("..." .. long:sub(-56) .. ":3: boom", long .. ":9") == "cosmic: at " .. long .. ":3\n",
     "the line of the cut name")
-  assert(Errors.position("...long.other:8: boom", "main:9") == nil, "the cut name of another chunk")
+  assert(Errors.position("..." .. ("x"):rep(56) .. ":8: boom", "main:9") == nil, "the cut name of another chunk")
   assert(Errors.position("... and 3 more", "main:9") == "cosmic: at main:9\n", "three dots alone are no cut name")
+  assert(Errors.position("... at 10:30: late", "main:9") == "cosmic: at main:9\n", "a time is no line of a cut name")
 end

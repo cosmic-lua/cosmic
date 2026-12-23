@@ -281,14 +281,10 @@ static bool names_line (const char *message) {
   if (strncmp(message, raised, name) == 0) {
     return line_follows(message + name);
   }
-  if (strncmp(message, "...", 3) == 0) {
-    for (const char *at = message; *at != '\0' && *at != '\n'; at++) {
-      if (*at == ':' && line_follows(at + 1)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  /* A cut name fills Lua's buffer for one, but for the NUL. */
+  size_t cut = LUA_IDSIZE - 1;
+  return strncmp(message, "...", 3) == 0 && strnlen(message, cut + 1) > cut && message[cut] == ':' &&
+         line_follows(message + cut + 1);
 }
 
 /* An uncaught error: its message, then where in the Teal source it was

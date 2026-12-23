@@ -325,22 +325,25 @@ local function shown(name: string, line: integer): string?
   return "cosmic: at " .. file .. ":" .. tostring(line) .. ": " .. said .. "\n"
 end
 
+--- How long a chunk's name is that Lua cut to fit a message, `...` before
+--- its end: `LUA_IDSIZE`, less the NUL.
+local CUT_NAME <const> = 59
+
+--- The line `message` opens with where the name before it is one Lua cut,
+--- or nil: a text of its own may start with three dots too.
+local function cut_line(message: string): string?
+  return if message:sub(1, 3) == "..." then message:match("^:(%d+):", CUT_NAME + 1) else nil end
+end
+
 --- The line `message` opens with as one of the chunk `chunk`, `chunk:line: `,
---- or nil. Lua cuts a long name's front in a message: `...e/file.tl:2: `.
+--- or nil.
 local function line_said(message: string, chunk: string): string?
   if message:sub(1, #chunk + 1) == chunk .. ":" then
     return message:match("^(%d+):", #chunk + 2)
   end
-  local cut = message:match("^%.%.%.([^\n]+)")
-  if cut ~= nil then
-    for at, line in cut:gmatch("():(%d+):") do
-      local tail = cut:sub(1, at - 1)
-      if tail ~= "" and chunk:sub(-#tail) == tail then
-        return line
-      end
-    end
-  end
-  return nil
+  local line = cut_line(message)
+  local tail = message:sub(4, CUT_NAME)
+  return if line ~= nil and chunk:sub(-#tail) == tail then line else nil end
 end
 
 --- Where the uncaught error whose text is `message` was raised, as the line
@@ -358,7 +361,7 @@ function Errors.position(message: string, raised?: string): string?
   local own = if chunk ~= nil then line_said(message, chunk) else nil end
   if own ~= nil then
     name, line = chunk, own
-  elseif message:find("^%.%.%.[^\n]-:%d+:") ~= nil then
+  elseif cut_line(message) ~= nil then
     -- The cut name of another chunk: its line is in the message, and `raised` would name one beside it.
     return nil
   elseif name ~= nil and (Store.module_source(name) == nil or

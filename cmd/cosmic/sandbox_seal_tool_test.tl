@@ -109,6 +109,7 @@ local function test_a_sealed_script_names_where_it_raised(tmp: string)
     return ran.err
   end
   assert(said("plain.tl", 'print("on")\nerror("plain", 0)\n') == "cosmic: plain\ncosmic: at plain.tl:2\n")
+  assert(said("late.tl", 'error("... at 10:30: late", 0)\n') == "cosmic: ... at 10:30: late\ncosmic: at late.tl:1\n")
   assert(said("named.tl", 'error("named.tl: no words", 0)\n') == "cosmic: named.tl: no words\ncosmic: at named.tl:1\n")
   assert(said("blame.tl", 'local function f() error("two", 2) end\nf()\n') == "cosmic: blame.tl:2: two\n")
 end

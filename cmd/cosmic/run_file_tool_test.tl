@@ -100,6 +100,18 @@ local function test_an_error_of_a_module_named_as_the_tools_is_placed_there(tmp:
     1, true) ~= nil, result.stderr)
 end
 
+--- A recursion without an end, all in one module named as the tool's are, is told at once and placed in it.
+local function test_a_deep_stack_under_the_tools_names_is_placed(tmp: string)
+  local root = tmp .. "/deep"
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/internal/build/deep.tl", "local function f(n: integer): integer\n  return 1 + f(n + 1)\nend\n" ..
+      "print(f(1))\n"))
+  local result = run_in(root, "internal/build/deep.tl")
+  local said = result.stderr or ""
+  assert(result.code == 1 and said:find("stack overflow", 1, true) ~= nil and
+      said:find("internal/build/deep.tl:2: return 1 + f(n + 1)\n", 1, true) ~= nil, said:sub(1, 2000))
+end
+
 --- A tree of `files`, by name, under `tmp`.
 local function tree_of(tmp: string, name: string, files: {string:string}): string
   local root = tmp .. "/" .. name

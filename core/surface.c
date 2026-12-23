@@ -159,7 +159,14 @@ bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size) {
   lua_Debug ar;
   int first = -1, outside = -1;
   bool programs = false;
+  /* Each lookup counts from the top, so the search is bounded. A stack this
+   * deep of the tool's names alone is a program's recursion. */
+  int last = level + 1000;
   for (; !programs && lua_getstack(L, level, &ar); level++) {
+    if (level == last) {
+      programs = outside >= 0;
+      break;
+    }
     lua_getinfo(L, "Sl", &ar);
     if (ar.currentline <= 0) {
       continue;
