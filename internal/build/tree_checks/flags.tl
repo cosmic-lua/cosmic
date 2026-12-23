@@ -21,7 +21,8 @@ function tree_flags.positional(signature: string): {string}
   local split = tree_common.signature_split(signature)
   if split == nil then return out end
   for _, param in ipairs(tree_common.parts(split.params, ",")) do
-    local name = param:match("^([%w_]+)%?: boolean$")
+    local bare = (param:gsub("^mut ", ""))
+    local name = bare:match("^([%w_]+)%?: boolean$")
     if name ~= nil then out[#out + 1] = name end
   end
   return out

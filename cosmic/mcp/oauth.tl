@@ -134,7 +134,7 @@ local record McpOAuth
     --- After a response of `status` (401 or 403) with the challenge
     --- `header`: refreshes (unless `how.may_refresh` is false), signs in or steps up,
     --- for the request to be sent again; how, or why it cannot be.
-    challenged: function(status: integer, header?: string, how?: ChallengeOptions): (Remedy) | (nil, Failure)
+    challenged: function(status: integer, header?: string, opts?: ChallengeOptions): (Remedy) | (nil, Failure)
   end
 
   --- How a refusal was met: the token refreshed, or a sign-in (this
