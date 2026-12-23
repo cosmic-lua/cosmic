@@ -550,6 +550,13 @@ local function profiled(argv: {string}, main: function({string}): integer): inte
   return 128 + (result.signal or 0)
 end
 
+--- Whether `argv` asks for help alone: `help`, `--help` or `-h`, or a verb and one of the two.
+local function asks_help(argv: {string}): boolean
+  local word, second = argv[1], argv[2]
+  if word == "help" or word == "--help" or word == "-h" then return true end
+  return word ~= nil and (second == "--help" or second == "-h") and spec_of(word) ~= nil
+end
+
 --- Runs the command line and returns its exit code.
 --- @param argv the command line, the verb at slot 1
 function Dispatch.main(argv: {string}): integer
@@ -557,18 +564,19 @@ function Dispatch.main(argv: {string}): integer
   if word == "--profile" then
     return profiled(argv, Dispatch.main)
   end
-  -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version`, or an editor's
-  -- session it was handed, runs on it.
-  if require("cosmic.store").meta("lean") ~= nil and not require("cmd.cosmic.stale").goes_on(argv) then
-    local lean = require("internal.build.reboot").lean_exit(argv)
-    if lean ~= nil then return lean end
-  end
-  -- `run`, `eval` and `version` name the pages `cosmic help run`, `help eval` and `help version`, so each word is
-  -- taken as its page's short form: `eval` as `-e`, `version` as `--version` and `run <file>` as `<file>`.
+  -- Read as `help run` and `help eval` before a lean tool is built again below, which this call does itself.
   local second_word = argv[2]
   if (word == "run" or word == "eval" or word == "-e") and (second_word == "--help" or second_word == "-h") then
     return Dispatch.main({ "help", if word == "run" then "run" else "eval" end })
   end
+  -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version`, or an editor's
+  -- session it was handed, runs on it. Where it cannot be built, it still says what its commands are.
+  if require("cosmic.store").meta("lean") ~= nil and not require("cmd.cosmic.stale").goes_on(argv) then
+    local lean = require("internal.build.reboot").lean_exit(argv)
+    if lean ~= nil and not asks_help(argv) then return lean end
+  end
+  -- `run`, `eval` and `version` name the pages `cosmic help run`, `help eval` and `help version`, so each word is
+  -- taken as its page's short form: `eval` as `-e`, `version` as `--version` and `run <file>` as `<file>`.
   if word == "eval" or word == "version" then
     local spelled: mut {string} = { if word == "eval" then "-e" else "--version" end }
     for slot = 2, #argv do
@@ -743,7 +751,7 @@ function Dispatch.main(argv: {string}): integer
       return 2
     end
     if note ~= "" then
-      local _, _ = log:complain(verb .. ": " .. note)
+      log:complain(verb .. ": " .. note)
     end
     if moved ~= nil then
       local entered, enter_trouble = sys.chdir(moved.root)
@@ -751,7 +759,7 @@ function Dispatch.main(argv: {string}): integer
         log:complain(verb .. ": " .. moved.root .. ": " .. enter_trouble)
         return 5
       end
-      local _, _ = log:complain(verb .. " runs in " .. moved.root ..
+      log:complain(verb .. " runs in " .. moved.root ..
           ", the tree this directory is in;\n  paths below are relative to " .. moved.root)
       argv = moved.argv
     end

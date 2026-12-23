@@ -80,7 +80,7 @@ local step8: Markers.Edit = {
 }
 local docs_marker: Markers.Edit = {
   path = docs_run.path,
-  inserts = { { marker = docs_run, lines = { "  local _, _ = log:say(\"step8-docs-marker\")" } } },
+  inserts = { { marker = docs_run, lines = { "  log:say(\"step8-docs-marker\")" } } },
 }
 local fix_marker: Markers.Edit = {
   path = fix_run.path,

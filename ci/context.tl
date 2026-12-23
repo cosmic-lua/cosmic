@@ -31,8 +31,6 @@ local record Context
     "COSMIC_CI_FORMAT_CHANGED"
     --- The test modules `platform named-suite` runs, with spaces between.
     "COSMIC_CI_NAMED_TESTS"
-    --- "skip" leaves out the suite on the portable artifact.
-    "COSMIC_CI_PORTABLE_SUITE"
     --- "1" keys a leg's unsandboxed workers by what their tests declare.
     "COSMIC_CI_DECLARED_KEYS"
     --- The run's event, as its suites take it (ci.orchestration's `stands`).

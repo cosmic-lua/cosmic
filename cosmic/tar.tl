@@ -42,7 +42,7 @@ local record Tar
     --- lumps together as "other".
     typeflag: string
     --- This entry's body, as a Stream.Reader bounded to its size. Valid only
-    --- until the next `Reader.next` call; reading it afterwards
+    --- until the next [`Reader.next`] call; reading it afterwards
     --- fails, and so does opening it twice.
     open: function(Entry): (Stream.Reader) | (nil, Failure)
   end

@@ -76,7 +76,7 @@ end
 
 local function test_the_policy_grants_the_arena_the_hosts_runtime_and_the_api_alone()
   local program: Solve.Program = { reads = { "/opt/c/bin/claude" }, path = {} }
-  local reads = Solve.host_reads({ SSL_CERT_FILE = "/ca/bundle.crt", NODE_EXTRA_CA_CERTS = "relative" })
+  local reads = Solve.host_reads({ SSL_CERT_FILE = "/ca/bundle.crt", NODE_EXTRA_CA_CERTS = "relative" }, true)
   local missing: {string:boolean} = { ["/lib64"] = true }
   local env: {string:string} = { HOME = "/r/home" }
   local policy = Solve.policy("/r", program, reads, env, "api.example:443", function(path: string): boolean
