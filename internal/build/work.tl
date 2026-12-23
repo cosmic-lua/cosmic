@@ -1510,22 +1510,34 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       local write_tool = tool and moved(known.tool, file) -- checked: map_field
       local write_scanned = scan and moved(known.scanned, file) -- checked: map_field
       local write_linked = link_kind ~= nil and moved(known.linked, file) -- checked: map_field
-      if dry and (write_files or write_tool or write_scanned or write_linked) then
-        local same, why = same_bytes(db, root, file, st.size, { files = write_files, tool = write_tool,
-          scanned = write_scanned, linked = write_linked }, link_kind)
-        if not same then
-          finish(put)
-          return nil, why
-        end
-        write_files, write_tool, write_scanned, write_linked = false, false, false, false
-      end
       if write_files or write_tool or write_scanned or write_linked then
         -- Asked again: the first look at it may be thousands of files ago, and a row keeps the stat its bytes were read
-        -- under.
+        -- under. What was judged by its size then is judged again.
         local stat, stat_trouble = Fs.stat(root .. "/" .. file)
         if stat == nil then
           finish(put)
           return nil, tostring(stat_trouble)
+        end
+        local refusal = if input and identity.is_static(file) then identity.static_refusal(file, stat.size) else nil end
+        if refusal ~= nil then
+          finish(put)
+          return nil, refusal
+        end
+        local too_long = write_scanned and stat.size > scanned_limit
+        if dry and too_long then
+          finish(put)
+          return nil, file .. " moved since the last stage"
+        end
+        -- A log that grew past the limit since is left out, as the next stage's first look leaves it out.
+        if too_long and not write_linked then continue end
+        if dry then
+          local same, why = same_bytes(db, root, file, stat.size, { files = write_files, tool = write_tool,
+            scanned = write_scanned, linked = write_linked }, link_kind)
+          if not same then
+            finish(put)
+            return nil, why
+          end
+          continue
         end
         local mtime_ns = Clock.seconds(stat.mtime) + stat.mtime_ns
         local settled = stat.ctime_ns ~= nil and -- checked: compare_disjoint
@@ -1565,7 +1577,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
           ok, why = write(write_tool, put_tool)
         end
         if ok then
-          ok, why = write(write_scanned, put_scanned)
+          ok, why = write(write_scanned and not too_long, put_scanned)
         end
         if ok and write_linked and link_kind ~= nil then
           texts[file] = data
@@ -1646,7 +1658,7 @@ end
 --- Reads the tree into `files` and, in cosmic's own tree, fingerprints
 --- what the tool is made of into `tool`, everything else the walk
 --- finds into `scanned`, and each file whose links are checked into
---- `linked`, in one pass: a file is stat'd once and read at most once,
+--- `linked`, in one pass: a file is stat'd once, and again just before it is read, and read at most once,
 --- and scanned for TODOs and read for links in the same moment. A file
 --- whose stat matches its row is not read; one that differs, or is
 --- new, is read, hashed and written; one the walk no longer finds is

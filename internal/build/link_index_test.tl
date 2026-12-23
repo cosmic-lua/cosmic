@@ -558,7 +558,7 @@ local function test_a_file_that_comes_where_nothing_was_is_seen(tmp: string)
   -- While it stands, the names are not compared with it: one that is there, put among them, is not asked for.
   assert(handle.db:exec("UPDATE link_answers SET value = value || char(10) || 'greet.tl' WHERE kind = 'absent' AND path = '" ..
       root .. "'"))
-  assert(link_index.digest(handle.db, root, link_index.none) == first.digest)
+  assert(assert(link_index.pending(handle.db, root, link_index.none, "one")).remembered, "a standing listing was not taken")
   assert(handle.db:exec("UPDATE link_answers SET value = substr(value, 1, length(value) - 9) WHERE kind = 'absent' " ..
       "AND path = '" .. root .. "'"))
   recalls("an unmoved tree")
