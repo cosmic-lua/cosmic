@@ -541,11 +541,11 @@ local function test_a_row_an_earlier_version_wrote_after_the_migration_gets_an_i
   assert(#assert(live_info(store, token, 501).id) == 16)
 end
 
-local function test_a_seen_interval_or_a_limit_below_one_is_refused()
+local function test_a_seen_interval_below_a_second_or_a_limit_below_one_is_refused()
   local ok, why = pcall(function()
     local _, _ = SessionSqlite.store(assert(Sqlite.memory()), { seen_interval_ns = Clock.seconds(0) })
   end)
-  assert(not ok and tostring(why):find("at least 1", 1, true) ~= nil)
+  assert(not ok and tostring(why):find("at least a second", 1, true) ~= nil)
   local store = open()
   local listed, list_why = pcall(function()
     local _, _ = SessionSqlite.list(store, 100, { limit = 0 })
