@@ -2242,6 +2242,8 @@ end
 
 --- Every task that waits on a flight goes on as it ends, though the task whose work it was is killed; a cancelled one goes on first.
 local function test_a_flight_wakes_those_that_wait_however_it_ends()
+  -- The work's 5 ms pass only once every task waits.
+  local _time <close> = ClockTesting.hold()
   for _, how in ipairs({ "ends", "killed" }) do
     local flight = Poll.flight("someone is at it")
     local woken, cut = 0, 0

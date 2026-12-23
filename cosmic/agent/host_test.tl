@@ -42,6 +42,24 @@ local function test_docs_say_why_there_are_none()
   assert(Host.docs("  ") == "host: docs: name a module, a function or words to search for")
 end
 
+--- Host.source prints each declaration it is asked for after its place; many long ones of a name are listed, and what
+--- is not found is said in its place, with the rest still given.
+local function test_source_prints_declarations_by_name(tmp: string)
+  local a, b = tmp .. "/a.tl", tmp .. "/b.tl"
+  Host.write(a, "local x = 1\n\n--- Adds.\nlocal function add(n: integer): integer\n  return n + x\nend\n")
+  Host.write(b, "local function long()\n" .. ("  print(1)\n"):rep(200) .. "end\n\nlocal record R\n  record long\n" ..
+      ("    a: string\n"):rep(200) .. "  end\nend\n")
+  local said = Host.source("add none x", { a })
+  assert(said == a .. ":3-6\n--- Adds.\nlocal function add(n: integer): integer\n  return n + x\nend\n" ..
+      "host: source: nothing declares none in 1 .tl file\n" .. a .. ":1-1\nlocal x = 1", said)
+  said = Host.source("long", { a, b })
+  assert(said == "2 declarations of long: give a whole name or the path\n" .. b .. ":1-202 long\n" .. b ..
+      ":205-406 R.long", said)
+  assert(#Host.source("R.long", { tmp }) > 2000)
+  assert(Host.source(" ") == "host: source: name a declaration")
+  assert(Host.source("add", { tmp .. "/gone.tl" }):find("host: source: ", 1, true) == 1)
+end
+
 --- Host.check reads a data file by its type, as its module reads it, and raises naming where it does not read; a
 --- type it has no check for is refused by name. These need no checker, so they run outside a worker.
 local function test_check_reads_a_data_file_by_its_type(tmp: string)

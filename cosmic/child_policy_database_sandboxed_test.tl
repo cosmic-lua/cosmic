@@ -42,7 +42,7 @@ Test.policy{
 local function refuse_or_skip(what: string, errno: string)
   if errno == "ok" then return end
   if errno == tostring(sys.EPERM) or errno == tostring(sys.EACCES) then
-    Test.skip(what .. " was refused here (errno " .. errno .. ")")
+    Test.skip(what .. " was refused here (errno " .. errno .. ")", "nest")
   end
   assert(false, what .. " failed: " .. errno)
 end

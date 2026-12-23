@@ -49,7 +49,9 @@ local function verb(dir: string, words: {string}, input: string, env?: {string:s
   })
   local result = assert(Child.run(started.argv, started.options))
   local err = result.stderr or ""
-  if result.code == 125 and ChildPolicy.unsandboxable(err) then Test.skip(err) end
+  if result.code == 125 and ChildPolicy.unsandboxable(err) then
+    Test.skip(err, ChildPolicy.need(err))
+  end
   return { code = result.code or -1, out = result.stdout or "", err = err }
 end
 

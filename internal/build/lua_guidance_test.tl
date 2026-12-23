@@ -8,16 +8,17 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 
-Test.policy{ profiles = { "cosmic" } }
+-- The guidance is read from the catalog, which a store without its texts leaves out.
+Test.policy{ profiles = { "cosmic" }, store_text = true }
 
---- An uncaught error in a child is followed by the core's `cosmic: hint:` line ([`Errors.guidance`]).
+--- An uncaught error in a child is followed by the core's lines of guidance ([`Errors.guidance`]).
 local function test_an_uncaught_error_in_a_child_is_guided()
-  local started = Test.cosmic({ "-e", "error(\"attempt to call a nil value (method 'spin')\")" },
+  local started = Test.cosmic({ "-e", "error(\"spin: No such file or directory\", 0)" },
     { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local ran = assert(Child.run(started.argv, started.options))
   local said = ran.stderr or ""
   assert(not ran.ok, said)
-  assert(said:find("\ncosmic: hint: 'spin' is nil on that value", 1, true) ~= nil, said)
+  assert(said:find("Errno.ENOENT", 1, true) ~= nil, said)
 end
 
 --- What `!` and `assert` raise says no place, so the core names the line of the program, not the library's, that raised
