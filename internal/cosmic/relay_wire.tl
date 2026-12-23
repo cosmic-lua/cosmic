@@ -1574,8 +1574,11 @@ end
 --- server is a hello only where its lengths fill it, as other bytes read as
 --- the rest more often.
 ---
---- After a first hello (`later`) the records are known to be TLS, so there
---- one that names no server is a hello whatever follows its extensions.
+--- After a first hello (`later`) one that names no server is a hello
+--- whatever follows its extensions: only the few handshake records of a TLS
+--- client are read there, not another protocol's bytes. A client certificate
+--- of TLS 1.2 that goes on in a second record may still be taken for a hello,
+--- by a chance of about one in 250.
 local function judge_part(shape: HelloShape, later: boolean): boolean?
   local part, bytes = shape.part, shape.bytes
   shape.bytes = ""
@@ -1627,9 +1630,9 @@ end
 --- the walk lands on ones that have a hello's lengths throughout.
 ---
 --- The walk ends at a first byte of 0x80 or more that begins no hello: no
---- server reads on past one (after a first hello it is refused). NSS and wolfSSL can be built or set to read an
---- SSLv2-format hello whose first byte is lower; it names no server, and
---- passes.
+--- server reads on past one. After a first hello it is refused. NSS and
+--- wolfSSL can be built or set to read an SSLv2-format hello whose first
+--- byte is lower; it names no server, and passes.
 ---
 --- With `first`, the hello that [`relay_wire.hello_reader`] read, it watches
 --- the bytes after that one instead: a server that answered with a
@@ -1768,6 +1771,11 @@ function relay_wire.hello_watch(first?: relay_wire.Hello): relay_wire.HelloWatch
             at = at + zeros - zeros % 5
           else
             local length = string.unpack(">I2", data, at + 3)
+            -- At a change_cipher_spec s2n drops what it has of a hello, and
+            -- other servers go on with it: one begun may not go on past it.
+            if kind == 20 and length == 1 and (st.hello.part > 1 or st.hello.bytes:byte(1) == 1) then
+              return found("a change_cipher_spec record inside a ClientHello")
+            end
             at = at + 5
             if kind == 22 then st.left = length else st.skip = length end
           end

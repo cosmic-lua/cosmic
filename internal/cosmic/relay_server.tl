@@ -656,7 +656,8 @@ end
 --- hello refused is logged and counted, and the program sent an alert.
 local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff: Sniff): Tunnel.Filter
   local settled = false
-  --- Reads what follows a hello, is none, or is a broken one, for one a server would find; nil once none can come.
+  --- Reads what follows a hello, is none, or is a broken one, for a hello
+  --- that a server would find; nil once none can come.
   local watch: Wire.HelloWatch? = nil
   local requested = target(req.host, req.port)
   local function refused(why: string, ending: string): string

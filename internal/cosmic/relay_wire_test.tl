@@ -1441,6 +1441,21 @@ local function test_a_second_hello_that_is_not_well_formed_is_refused()
   assert(after_the_first(Fixture.records(Fixture.hello({ name = "svc.test", size = 16384 }), { 9000 })) == nil)
 end
 
+--- At a change_cipher_spec one server drops the part of a hello it has and
+--- others go on with it, so none may go on past it, first or second.
+local function test_a_hello_may_not_go_on_past_a_change_cipher_spec()
+  local ccs = "\20\3\3\0\1\1"
+  local whole = Fixture.hello({ name = "svc.test" })
+  for _, size in ipairs({ 1, 3, 4, 20, 39, 45, #whole - 1 }) do
+    local begun = Fixture.records(whole:sub(1, size))
+    for _, rest in ipairs({ Fixture.records(whole:sub(size + 1)), Fixture.records(Fixture.hello({ name = "evil.test" })) }) do
+      assert(after_the_first(begun .. ccs .. rest) == "a change_cipher_spec record inside a ClientHello", tostring(size))
+      assert(Wire.hello_watch():feed(begun .. ccs .. rest) ~= nil, tostring(size))
+    end
+  end
+  assert(after_the_first(ccs .. Fixture.records(whole) .. ccs) == nil)
+end
+
 --- Where the first hello named no server, a second may name none.
 local function test_a_second_hello_after_a_nameless_one_names_none()
   local nameless = Fixture.records(Fixture.hello({ extra = { Fixture.extension(43, "\2\3\4") } }))
