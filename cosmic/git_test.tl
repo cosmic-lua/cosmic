@@ -1665,6 +1665,18 @@ local function test_ignore_lines_that_end_in_spaces(tmp: string)
   assert(table.concat(listed, ",") == ".gitignore,kept", table.concat(listed, ","))
 end
 
+--- What git takes a bracket for where a range or a class in it is odd, as `git check-ignore` of git 2.43 told it.
+local function test_odd_brackets_as_git_reads_them(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, ".gitignore", "x[b-a]\ny[a-\\c]\nz[[:a]\nw[[-:]\n")
+  for _, name in ipairs({ "xa", "xb", "yb", "y\x5D", "z[", "za", "zb", "w[", "w:" }) do
+    put(root, name, "")
+  end
+  local listed = assert(assert(Git.open(root)):status()).untracked
+  assert(table.concat(listed, ",") == ".gitignore,w:,xa,y],zb", table.concat(listed, ","))
+end
+
 --- An ignore file past the most this module reads of one is refused by name, not read in part.
 local function test_a_large_ignore_file_is_refused(tmp: string)
   local root = tmp .. "/repo"
@@ -1683,6 +1695,14 @@ local function test_a_large_ignore_file_is_refused(tmp: string)
     end
     assert(Fs.remove(root .. "/" .. name))
   end
+  -- The files that hold for one directory count together, and those beside it do not.
+  for _, dir in ipairs({ "sub", "sub/in", "beside" }) do
+    put(root, dir .. "/.gitignore", ("*.x\n"):rep(150000))
+  end
+  local status, why = repo:status()
+  assert(status == nil and tostring(why):find("sub/in/.gitignore", 1, true) ~= nil, tostring(why))
+  assert(Fs.remove(root .. "/sub/in/.gitignore"))
+  assert(repo:status())
 end
 
 --- A tree deeper than git goes (core.maxTreeDepth, 2048) is refused, and one as deep is read.
