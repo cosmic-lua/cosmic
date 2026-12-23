@@ -781,6 +781,15 @@ static bool descriptor_path (int fd, char out[PATH_MAX]) {
 #endif
 }
 
+COSMIC_SYSCALL(descriptor_path, 1) {
+  int fd = cosmic_checkfd(L, 1);
+  if (fcntl(fd, F_GETFD) < 0) return cosmic_fail(L, errno);
+  char path[PATH_MAX];
+  if (!descriptor_path(fd, path)) return cosmic_fail(L, ENOENT);
+  lua_pushstring(L, path);
+  return 1;
+}
+
 COSMIC_SYSCALL(hold_tree_times, 1) {
   const char *root = cosmic_path(L, 1);
   if (root == NULL || root[0] != '/') return cosmic_fail_effect(L, EINVAL);

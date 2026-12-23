@@ -1080,6 +1080,15 @@ COSMIC_SYSCALL(lchown, 3);
 COSMIC_SYSCALL(readlink, 1);
 
 /*
+ * --- The path an open descriptor's file has now, wherever it was moved since it was opened: its name in /proc/self/fd on Linux, F_GETPATH on macOS. A file with no name left gives an error or a path that is not there (Linux adds " (deleted)" to it), and another file may take the path at any time, so compare `fstat` with a stat of the path before relying on it.
+ * ---@param fd integer the descriptor
+ * ---@return string|nil path an absolute path, or nil on failure
+ * ---@return string error what went wrong, when path is nil
+ * ---@return integer errno the error number, when path is nil: ENOENT where the descriptor's file has no path (a pipe, a socket)
+ */
+COSMIC_SYSCALL(descriptor_path, 1);
+
+/*
  * --- Sets a path's access time, modification time, or both, each as
  * --- whole seconds since the epoch and the nanoseconds after them, the
  * --- shape a Stat reports (`mtime`, `mtime_ns`). Nil seconds leave that

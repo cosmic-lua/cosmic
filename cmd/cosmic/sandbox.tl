@@ -465,9 +465,7 @@ end
 --- a program or another process puts on the way, or in its place, is not removed. One moved where this run finds no
 --- name of it (out of the mount TMPDIR is on, beneath a directory this run may not search) stays.
 local function remove_held(fd: integer, path: string)
-  -- TODO: find it where the program moved it on macOS too, which has no /proc to name what a descriptor holds; waits on
-  -- a binding of fcntl's F_GETPATH.
-  local at, _ = sys.readlink("/proc/self/fd/" .. tostring(fd))
+  local at, _ = sys.descriptor_path(fd)
   if at == nil then
     local real, _ = sys.realpath(path)
     at = real

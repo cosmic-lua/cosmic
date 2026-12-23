@@ -493,6 +493,27 @@ local function test_futimens_sets_the_file_the_descriptor_holds(tmp: string)
   assert(not set and errno == sys.EBADF, tostring(errno))
 end
 
+--- A descriptor's path is where its file is now, a directory's too, not
+--- where it was opened; a pipe has none, and a closed descriptor is EBADF.
+local function test_descriptor_path_follows_a_move(tmp: string)
+  local real = assert(sys.realpath(tmp))
+  assert(sys.mkdir(real .. "/made", 448))
+  local file = assert(sys.open(real .. "/made/file", sys.O_WRONLY | sys.O_CREAT, 384))
+  local dir = assert(sys.open_dir(real .. "/made"))
+  assert(sys.descriptor_path(file) == real .. "/made/file" and sys.descriptor_path(dir) == real .. "/made")
+  assert(sys.rename(real .. "/made", real .. "/moved"))
+  assert(sys.rename(real .. "/moved/file", real .. "/away"))
+  assert(sys.descriptor_path(file) == real .. "/away" and sys.descriptor_path(dir) == real .. "/moved")
+  local pipe = assert(sys.pipe())
+  local none, _, errno = sys.descriptor_path(pipe.reader)
+  assert(none == nil and errno == sys.ENOENT, tostring(none))
+  for _, fd in ipairs({ file, dir, pipe.reader, pipe.writer }) do
+    assert(sys.close(fd))
+  end
+  local closed, _, closed_errno = sys.descriptor_path(file)
+  assert(closed == nil and closed_errno == sys.EBADF, tostring(closed))
+end
+
 --- lchown acts on a link itself, to what its owner is, or leaves either at
 --- -1; an id past a 32-bit one's range raises.
 local function test_lchown_changes_the_link_not_its_target(tmp: string)
