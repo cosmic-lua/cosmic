@@ -27,6 +27,16 @@ local function test_trailing_spaces_of_an_ignore_line(tmp: string)
   assert(ok, why)
 end
 
+--- An ignore line with one bracket of `n` starts of a class, none ended.
+local function test_a_bracket_of_many_classes(tmp: string)
+  local function reads(n: integer): function()
+    local repo = repository(tmp .. "/" .. tostring(n), "f", ".gitignore", "[" .. ("[:"):rep(n) .. "x]\n")
+    return function() assert(repo:status()) end
+  end
+  local ok, why = Speed.within(reads(50000), reads(200000), 10)
+  assert(ok, why)
+end
+
 --- Attributes lines whose pattern has `n` stars, which almost matches a name of a few letters more.
 local function test_a_pattern_of_many_stars(tmp: string)
   local function adds(n: integer): function()

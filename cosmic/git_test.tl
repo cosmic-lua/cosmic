@@ -1626,7 +1626,7 @@ end
 local function test_attribute_macros_as_git_expands_them(tmp: string)
   local root = scratch(tmp)
   local lines: mut {string} = { "[attr]m0 ident", "*.txt m40", "*.off m40 -ident", "*.late later", "[attr]later ident",
-    "*.un m40", "*.un -m40", "*.bin binary" }
+    "*.un m40", "*.un -m40", "*.bin binary", "[attr] -text ident" }
   for i = 1, 40 do
     lines[#lines + 1] = ("[attr]m%d m%d m%d"):format(i, i - 1, i - 1)
   end
@@ -1643,6 +1643,10 @@ local function test_attribute_macros_as_git_expands_them(tmp: string)
     local made, why = repo:add({ path })
     assert(made == nil and tostring(why):find("ident", 1, true) ~= nil, path .. ": " .. tostring(why))
   end
+  -- A `[attr]` with no name joined to it is a pattern: a file of one of its letters.
+  put(root, "r", "$Id$\n")
+  local one, one_why = repo:add({ "r" })
+  assert(one == nil and tostring(one_why):find("ident", 1, true) ~= nil, tostring(one_why))
   assert(repo:add({ "x.off", "x.un", "x.bin", "sub/x.low" }))
   -- info/attributes ranks above the worktree's files, its macros too.
   put(root, ".git/info/attributes", "[attr]later text\n")
@@ -1659,6 +1663,26 @@ local function test_ignore_lines_that_end_in_spaces(tmp: string)
   end
   local listed = assert(assert(Git.open(root)):status()).untracked
   assert(table.concat(listed, ",") == ".gitignore,kept", table.concat(listed, ","))
+end
+
+--- An ignore file past the most this module reads of one is refused by name, not read in part.
+local function test_a_large_ignore_file_is_refused(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local repo = assert(Git.open(root))
+  for _, name in ipairs({ "sub/.gitignore", ".git/info/exclude" }) do
+    put(root, name, ("*.x\n"):rep(1 << 18))
+    assert(repo:status())
+    put(root, name, ("*.x\n"):rep(1 << 18) .. "\n")
+    local status, why = repo:status()
+    assert(status == nil and tostring(why):find("1 MiB", 1, true) ~= nil and
+        tostring(why):find(name, 1, true) ~= nil, tostring(why))
+    if name == "sub/.gitignore" then
+      local ignored, ignored_why = repo:ignored()
+      assert(ignored == nil and tostring(ignored_why):find(name, 1, true) ~= nil, tostring(ignored_why))
+    end
+    assert(Fs.remove(root .. "/" .. name))
+  end
 end
 
 --- A tree deeper than git goes (core.maxTreeDepth, 2048) is refused, and one as deep is read.

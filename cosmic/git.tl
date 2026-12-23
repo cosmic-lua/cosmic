@@ -128,11 +128,11 @@ local record Git
     --- excludes, sorted, each file named as `git status -uall` names
     --- it. A nested repository is named once, as `dir/`.
     untracked: {string}
-    --- Tracked files whose changes it cannot tell: they are larger than
-    --- 256 MiB, with the size the index records or none, or their attributes ask
-    --- for a conversion git would run on the way in (a clean filter such
-    --- as LFS, ident, a working-tree encoding, a line-ending conversion
-    --- of a file with a carriage return), which this module does not.
+    --- Tracked files whose changes it cannot tell. A file's attributes may
+    --- ask for a conversion git would run on the way in, which this module
+    --- does not: a clean filter such as LFS, ident, a working-tree encoding,
+    --- a line-ending conversion of a file with a carriage return. Or it is
+    --- larger than 256 MiB, and the index does not record another size.
     --- They are left out of `unstaged`, and `add` refuses them.
     filtered: {string}
   end
@@ -650,19 +650,27 @@ local function bracket_takes(p: string, open: integer, ch: string, fold: boolean
   if negate then i = i + 1 end
   local matched = false
   local first = true
+  -- The next `]` from where a class was last looked for: each part of the pattern is searched for one once.
+  local close = 0
   while i <= #p do
     local a = p:sub(i, i)
     if a == "]" and not first then return ch ~= "/" and matched ~= negate, i + 1 end
     first = false
-    local stop: integer? = if a == "[" and p:sub(i + 1, i + 1) == ":" then p:find(":]", i + 2, true) else nil end
-    if stop ~= nil then
-      local class = POSIX_CLASSES[p:sub(i + 2, stop - 1)]
+    local named = a == "[" and p:sub(i + 1, i + 1) == ":"
+    if named and close < i + 2 then
+      local found = p:find("]", i + 2, true)
+      if found == nil then return false, 0 end
+      close = found
+    end
+    -- As git: a class ends at the first `]`, which a `:` must stand before; else the `[` stands for itself.
+    if named and close > i + 2 and p:sub(close - 1, close - 1) == ":" then
+      local class = POSIX_CLASSES[p:sub(i + 2, close - 2)]
       if class == nil then return false, 0 end
       -- Under ignorecase git lets [:upper:] and [:lower:] match a letter of either case.
       if ch:find(class) ~= nil or (fold and (class == "%u" or class == "%l") and ch:find("%a") ~= nil) then
         matched = true
       end
-      i = stop + 2
+      i = close + 1
     else
       if a == "\\" and i < #p then
         i = i + 1
@@ -1102,6 +1110,23 @@ local KNOWN_EXTENSIONS: {string:boolean} = {
 -- ignore rules
 ------------------------------------------------------------------
 
+--- The text of the small file at `path` that a repository keeps one line in, with no space at its end: nil for one
+--- that cannot be read, that is empty, or that is longer than a path or a ref with its words can be.
+local function small_line(path: string): string?
+  local text, _ = Fs.read(path, 8193)
+  if text == nil or #text > 8192 then return nil end
+  return text:match("^.*%S")
+end
+
+--- The git directory the file `.git` in `dir` names, or nil where it names none.
+local function gitfile_names(dir: string): string?
+  local line = small_line(dir .. "/.git")
+  if line == nil or line:find("\n", 1, true) ~= nil then return nil end
+  local named = line:match("^gitdir: *([^ ].*)$")
+  if named == nil then return nil end
+  return if named:sub(1, 1) == "/" then named else dir .. "/" .. named end
+end
+
 --- Whether the directory `dir` is the worktree of a repository of its
 --- own, as git's is_nonbare_repository_dir tells: `dir/.git` is a
 --- directory, or a file naming one (`gitdir: path`), that holds HEAD,
@@ -1111,10 +1136,9 @@ local function holds_repository(dir: string): boolean
   local st, _ = sys.lstat(dotgit)
   if st == nil then return false end
   if st.kind == "file" then
-    local text, _ = Fs.read(dotgit)
-    local named = if text ~= nil then text:match("^gitdir: *([^\n]-)%s*$") else nil end
-    if named == nil or named == "" then return false end
-    dotgit = if named:sub(1, 1) == "/" then named else dir .. "/" .. named end
+    local named = gitfile_names(dir)
+    if named == nil then return false end
+    dotgit = named
   elseif st.kind ~= "dir" then
     return false
   end
@@ -1133,33 +1157,35 @@ local function submodule_head(dir: string): string?
   local gitdir = dir .. "/.git"
   local st, _ = sys.lstat(gitdir)
   if st ~= nil and st.kind == "file" then
-    local text, _ = Fs.read(gitdir)
-    local named = if text ~= nil then text:match("^gitdir: *([^\n]-)%s*$") else nil end
-    if named == nil or named == "" then return nil end
-    gitdir = if named:sub(1, 1) == "/" then named else dir .. "/" .. named end
+    local named = gitfile_names(dir)
+    if named == nil then return nil end
+    gitdir = named
   end
-  local head, _ = Fs.read(gitdir .. "/HEAD")
+  local head = small_line(gitdir .. "/HEAD")
   if head == nil then return nil end
-  head = (head:gsub("%s+$", ""))
   local ref = head:match("^ref: *(.+)$")
   if ref == nil then return head:match("^%x+$") end
   if not valid_ref(ref) then return nil end
-  local loose, _ = Fs.read(gitdir .. "/" .. ref)
-  if loose ~= nil then return (loose:gsub("%s+$", ""):match("^%x+$")) end
+  local loose = small_line(gitdir .. "/" .. ref)
+  if loose ~= nil then return loose:match("^%x+$") end
   local common = gitdir
-  local pointer, _ = Fs.read(gitdir .. "/commondir")
-  if pointer ~= nil then
-    local named = (pointer:gsub("%s+$", ""))
+  local named = small_line(gitdir .. "/commondir")
+  if named ~= nil then
     common = if named:sub(1, 1) == "/" then named else gitdir .. "/" .. named end
   end
-  local packed, _ = Fs.read(common .. "/packed-refs")
-  if packed == nil then return nil end
+  local packed, _ = Fs.read(common .. "/packed-refs", MAX_OBJECT + 1)
+  if packed == nil or #packed > MAX_OBJECT then return nil end
   for line in packed:gmatch("[^\n]+") do
     local oid, name = line:match("^(%x+) (.+)$")
     if name == ref then return oid end
   end
   return nil
 end
+
+--- The most bytes of an attributes file or an ignore file this module reads. git passes over an attributes file of
+--- 100 MiB, whose rules take gigabytes, and has no limit for the other. What a larger file than this may say something
+--- of is refused instead.
+local MAX_RULES <const> = 1 << 20
 
 --- One line of an ignore file.
 local record IgnoreRule
@@ -1251,13 +1277,9 @@ local record AttrFile
   rules: {AttrRule}
   --- The settings each macro it defines (`[attr]name settings`) stands for.
   macros: {string:{AttrSetting}}
-  --- Whether it is past [`MAX_ATTRIBUTES`]: then nothing of it is here.
+  --- Whether it is past [`MAX_RULES`]: then nothing of it is here.
   large: boolean
 end
-
---- The most bytes of an attributes file this module reads. git passes over one of 100 MiB, whose rules take
---- gigabytes; a path whose attributes a larger file than this may set is refused instead.
-local MAX_ATTRIBUTES <const> = 1 << 20
 
 --- The macro git defines itself.
 local BINARY <const>: {AttrSetting} = {
@@ -1291,11 +1313,12 @@ local function parse_attributes(text: string?, base: string): AttrFile
   local rules: mut {AttrRule} = {}
   local macros: mut {string:{AttrSetting}} = {}
   if text == nil then return { rules = rules, macros = macros, large = false } end
-  if #text > MAX_ATTRIBUTES then return { rules = rules, macros = macros, large = true } end
+  if #text > MAX_RULES then return { rules = rules, macros = macros, large = true } end
   if text:sub(1, 3) == "\xEF\xBB\xBF" then text = text:sub(4) end
   for raw in (text .. "\n"):gmatch("([^\n]*)\n") do
-    if #raw >= 2048 then continue end
-    local line = raw:gsub("\r$", ""):gsub("^%s+", "")
+    local line = raw:gsub("\r$", "")
+    if #line >= 2048 then continue end
+    line = line:gsub("^%s+", "")
     if line ~= "" and line:sub(1, 1) ~= "#" then
       local pattern, rest = line:match("^(%S+)%s*(.*)$")
       if pattern == nil then
@@ -1310,7 +1333,7 @@ local function parse_attributes(text: string?, base: string): AttrFile
       for word in (rest or ""):gmatch("%S+") do
         words[#words + 1] = word
       end
-      if pattern ~= nil and pattern:sub(1, 6) == "[attr]" then
+      if pattern ~= nil and #pattern > 6 and pattern:sub(1, 6) == "[attr]" then
         if base == "" then macros[pattern:sub(7)] = attr_settings(words) end
       elseif pattern ~= nil and pattern:sub(-1) ~= "/" and pattern:sub(1, 1) ~= "!" and #words > 0 then
         local anchored = pattern:find("/", 1, true) ~= nil
@@ -2236,6 +2259,25 @@ local function read_beneath(top: string, path: string, limit?: integer): (string
   at:close()
   if data == nil then return nil, read_trouble end
   return data
+end
+
+--- The failure of an ignore file past [`MAX_RULES`].
+local function rules_too_large(path: string): Failure
+  return Failure.new("git: an ignore file larger than 1 MiB, the most this module reads of one", path)
+end
+
+--- `inherited` and then the rules of the .gitignore of the directory `dir` (`""`, `src/`) of the worktree `top`.
+local function ignore_rules(top: string, dir: string, inherited: {IgnoreRule}): ({IgnoreRule}) | (nil, Failure)
+  local name = dir .. ".gitignore"
+  -- git reads no .gitignore that is a symbolic link (O_NOFOLLOW): its text would come from outside the tree.
+  local st, _ = sys.lstat(top .. "/" .. name)
+  if st == nil or st.kind ~= "file" then return inherited end
+  local text, _ = read_beneath(top, name, MAX_RULES + 1)
+  if text == nil then return inherited end
+  if #text > MAX_RULES then return nil, rules_too_large(name) end
+  local rules: mut {IgnoreRule} = table.move(inherited, 1, #inherited, 1, {})
+  parse_ignore(text, dir, rules)
+  return rules
 end
 
 --- The failure of a file larger than an object this module reads.
@@ -3670,11 +3712,11 @@ local class Repository is Git.Repo
       end
       local text: string? = nil
       if file ~= nil then
-        local got, _ = Fs.read(expand_home(file), MAX_ATTRIBUTES + 1)
+        local got, _ = Fs.read(expand_home(file), MAX_RULES + 1)
         text = got
       end
       users = parse_attributes(text, "")
-      local info_text, _ = Fs.read(self.commondir .. "/info/attributes", MAX_ATTRIBUTES + 1)
+      local info_text, _ = Fs.read(self.commondir .. "/info/attributes", MAX_RULES + 1)
       info = parse_attributes(info_text, "")
       cache.global = users
       cache.info = info
@@ -3704,7 +3746,7 @@ local class Repository is Git.Repo
       local found = cache.dirs[dir]
       if found == nil then
         -- git reads no .gitattributes that is a symbolic link: its text would come from outside the tree.
-        local text, _ = read_beneath(self.worktree, dir .. ".gitattributes", MAX_ATTRIBUTES + 1)
+        local text, _ = read_beneath(self.worktree, dir .. ".gitattributes", MAX_RULES + 1)
         found = parse_attributes(text, dir)
         cache.dirs[dir] = found
       end
@@ -3972,29 +4014,18 @@ local class Repository is Git.Repo
     local user_file = if excludes ~= nil then expand_home(excludes) else "" end
     for _, file in ipairs({ user_file, self.commondir .. "/info/exclude" }) do
       if file ~= "" then
-        local text, _ = Fs.read(file)
-        if text ~= nil then parse_ignore(text, "", base_rules) end
+        local text, _ = Fs.read(file, MAX_RULES + 1)
+        if text ~= nil then
+          if #text > MAX_RULES then return nil, rules_too_large(file) end
+          parse_ignore(text, "", base_rules)
+        end
       end
     end
     local found: mut {string} = {}
     local function walk(dir: string, inherited: {IgnoreRule}): (true) | (nil, Failure)
       local full = if dir == "" then self.worktree else self.worktree .. "/" .. dir:sub(1, -2) end
-      local rules = inherited
-      -- git reads no .gitignore that is a symbolic link (O_NOFOLLOW): its text would come from outside the tree.
-      local ignore_st, _ = sys.lstat(full .. "/.gitignore")
-      local own: string? = nil
-      if ignore_st ~= nil and ignore_st.kind == "file" then
-        local text, _ = Fs.read(full .. "/.gitignore")
-        own = text
-      end
-      if own ~= nil then
-        local more: mut {IgnoreRule} = {}
-        for _, r in ipairs(inherited) do
-          more[#more + 1] = r
-        end
-        parse_ignore(own, dir, more)
-        rules = more
-      end
+      local rules, rtrouble = ignore_rules(self.worktree, dir, inherited)
+      if rules == nil then return nil, rtrouble end
       -- readdir names each entry's kind as lstat would (it asks lstat where the file system does not say), so
       -- the walk needs no lstat of its own.
       local kinds, _, lerrno = sys.readdir(full)
@@ -4015,6 +4046,10 @@ local class Repository is Git.Repo
           if kind == "dir" then
             if gitlinks[key(path)] == nil and not is_ignored(rules, path, true, fold) then
               if tracked_dirs[key(path)] == nil and holds_repository(full .. "/" .. name) then
+                -- In a tracked file's place it is that file's change of type.
+                if tracked[key(path)] ~= nil and submodule_head(full .. "/" .. name) ~= nil then
+                  continue
+                end
                 found[#found + 1] = path .. "/"
               else
                 local ok, wtrouble = walk(path .. "/", rules)
@@ -4060,21 +4095,8 @@ local class Repository is Git.Repo
     local found: mut {string} = {}
     local function walk(dir: string, inherited: {IgnoreRule}): (true) | (nil, Failure)
       local full = if dir == "" then self.worktree else self.worktree .. "/" .. dir:sub(1, -2) end
-      local rules = inherited
-      local ignore_st, _ = sys.lstat(full .. "/.gitignore")
-      local own: string? = nil
-      if ignore_st ~= nil and ignore_st.kind == "file" then
-        local text, _ = Fs.read(full .. "/.gitignore")
-        own = text
-      end
-      if own ~= nil then
-        local more: mut {IgnoreRule} = {}
-        for _, r in ipairs(inherited) do
-          more[#more + 1] = r
-        end
-        parse_ignore(own, dir, more)
-        rules = more
-      end
+      local rules, rtrouble = ignore_rules(self.worktree, dir, inherited)
+      if rules == nil then return nil, rtrouble end
       local kinds, _, lerrno = sys.readdir(full)
       if kinds == nil then
         if dir == "" then return nil, Failure.system(lerrno, full) end
