@@ -99,7 +99,7 @@ local function test_errors_and_not_modified_replies_get_the_headers_too()
 end
 
 local function test_a_response_a_handler_shares_is_not_changed()
-  local client = Web.test_client(make_app{ csp = Csp.htmx_default(), hsts = { max_age = 1 } })
+  local client = Web.test_client(make_app{ csp = Csp.htmx_default(), hsts = { max_age_seconds = 1 } })
   assert(client:get("/shared").headers["content-security-policy"] ~= nil)
   assert(client:get("/shared").headers["x-frame-options"] == "DENY")
   local count = 0
@@ -181,17 +181,17 @@ local function test_without_nonce_the_key_is_empty_and_the_policy_may_not_ask_fo
 end
 
 local function test_hsts_is_sent_only_over_https()
-  local app = make_app({ hsts = { max_age = 31536000, include_subdomains = true, preload = true } },
+  local app = make_app({ hsts = { max_age_seconds = 31536000, include_subdomains = true, preload = true } },
     nil, { trusted_proxy = { "loopback" } })
   local client = Web.test_client(app)
   assert(client:get("/").headers["strict-transport-security"] == nil, "never on plain http")
   client.scheme = "https"
   assert(client:get("/").headers["strict-transport-security"] == "max-age=31536000; includeSubDomains; preload")
-  local forged = Web.test_client(make_app({ hsts = { max_age = 5 } }))
+  local forged = Web.test_client(make_app({ hsts = { max_age_seconds = 5 } }))
   forged.scheme = "https"
   assert(forged:get("/", { headers = { ["X-Forwarded-Proto"] = "https" } }).headers["strict-transport-security"] == nil,
     "a header is believed only with trusted_proxy")
-  local plain = Web.test_client(make_app({ hsts = { max_age = 0 } }, nil, { trusted_proxy = { "loopback" } }))
+  local plain = Web.test_client(make_app({ hsts = { max_age_seconds = 0 } }, nil, { trusted_proxy = { "loopback" } }))
   plain.scheme = "https"
   assert(plain:get("/").headers["strict-transport-security"] == "max-age=0")
 end
@@ -224,8 +224,8 @@ local function test_options_that_cannot_work_raise()
   bad({ corp = "everyone" })
   bad({ referrer_policy = "no-referrer\n" })
   bad({ permissions_policy = "camera=()\r\nX: y" })
-  bad({ hsts = { max_age = -1 } })
-  bad({ hsts = { max_age = 100, preload = true, include_subdomains = true } })
-  bad({ hsts = { max_age = 31536000, preload = true } })
+  bad({ hsts = { max_age_seconds = -1 } })
+  bad({ hsts = { max_age_seconds = 100, preload = true, include_subdomains = true } })
+  bad({ hsts = { max_age_seconds = 31536000, preload = true } })
   bad({ csp = { directives = { ["script-src"] = { "'self';" } } } })
 end

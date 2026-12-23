@@ -43,7 +43,7 @@ local function with_server(four: Answer, six: Answer, body: function(resolve: Ne
             if not slept then return end
             local answers: mut {Dns.Record} = {}
             if answer.address ~= nil then
-              answers[1] = { name = question.name, type = question.type, class = Dns.IN, cache_flush = false, ttl = 60,
+              answers[1] = { name = question.name, type = question.type, class = Dns.IN, cache_flush = false, ttl_seconds = 60,
                 address = answer.address }
             end
             local reply: Dns.Message = { ...Dns.reply(query), authoritative = true, recursion_available = true,

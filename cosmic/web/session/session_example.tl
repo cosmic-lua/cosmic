@@ -119,7 +119,7 @@ end
 --- never a token; [`SessionSqlite.info`] finds the request's own, and
 --- [`SessionSqlite.destroy_id`] forgets one by its public id.
 function Example.devices()
-  local store = assert(SessionSqlite.store(assert(Sqlite.memory()), { seen_interval = 60 }))
+  local store = assert(SessionSqlite.store(assert(Sqlite.memory()), { seen_interval_ns = Clock.seconds(60) }))
   local app = Web.app{
     routes = {
       Web.post("/pair/:name", function(req: Web.Request): Web.Response

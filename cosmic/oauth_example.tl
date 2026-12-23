@@ -86,7 +86,7 @@ function Example.tokens()
   assert(sent:find("code=the-code", 1, true) ~= nil and sent:find("client_id=my-app", 1, true) ~= nil)
   assert(sent:find("code_verifier=" .. pkce.verifier, 1, true) ~= nil)
   local scopes = tokens.scopes or {}
-  print(tokens.expires_in, table.concat(scopes, ", ")) -- 3600  read, write
+  print(tokens.expires_in_seconds, table.concat(scopes, ", ")) -- 3600  read, write
   assert(tokens.access_token == "at-1" and tokens.refresh_token == "rt-1" and #scopes == 2)
 end
 

@@ -207,7 +207,7 @@ server = McpServer.new{
   complete = function(_: Mcp.Completing, _: Call): (Mcp.Completion) | (nil, Failure)
     return { values = {} }
   end,
-  ttl_ms = 300000,
+  ttl_ns = Clock.seconds(300),
   cache_scope = "public",
 }
 

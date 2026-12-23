@@ -1811,7 +1811,7 @@ local record Sqlite
     reads_only?: boolean
     --- How long a call waits at another connection's lock, in
     --- nanoseconds: see [`Handle.busy_timeout`]. A minute when nil.
-    wait?: integer
+    busy_timeout_ns?: integer
     --- Switches the database to write-ahead mode as it opens: see
     --- [`Handle.wal`]. Giving it without `writable` raises.
     wal?: boolean
@@ -1978,7 +1978,7 @@ end
 --- Giving `immutable` with `writable` raises.
 ---
 --- A call waits up to a minute at another connection's lock, and a signal
---- the innermost guard catches stops the wait: `opts.wait` sets another
+--- the innermost guard catches stops the wait: `opts.busy_timeout_ns` sets another
 --- wait, in nanoseconds ([`Handle.busy_timeout`]). `opts.wal` switches a
 --- writable database to write-ahead mode ([`Handle.wal`]), and
 --- `opts.synchronous` sets how hard a commit is kept through a power
@@ -2037,12 +2037,12 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
   if held and writable == true then
     error("sqlite: a database cannot be both writable and reads_only", 2)
   end
-  local wait, wal, synchronous = opts and opts.wait, opts ~= nil and opts.wal == true, opts and opts.synchronous
+  local wait, wal, synchronous = opts and opts.busy_timeout_ns, opts ~= nil and opts.wal == true, opts and opts.synchronous
   if wal and writable ~= true then
     error("sqlite: only a writable database is switched to wal", 2)
   end
   if wait ~= nil and (math.type(wait) ~= "integer" or wait < 0) then
-    error("sqlite: wait is a nonnegative number of nanoseconds", 2)
+    error("sqlite: busy_timeout_ns is a nonnegative number of nanoseconds", 2)
   end
   local syncs: string? = if synchronous ~= nil then SYNCHRONOUS[synchronous] else nil end
   if synchronous ~= nil and syncs == nil then
