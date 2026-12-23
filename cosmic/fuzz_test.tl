@@ -4,6 +4,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
 local Test = require("cosmic.test")
+local Testing = require("cosmic.clock.testing")
 local shrink = require("internal.cosmic.fuzz_shrink")
 local FuzzFixture = require("internal.build.fuzz_fixture")
 
@@ -242,6 +243,31 @@ local function test_seconds_bound_how_long_a_property_draws()
   local quick = Fuzz.run({ name = "quick", iters = 70, seconds = 600, gen = any_bytes,
     check = function(_input: string): boolean, string return true, "" end })
   assert(quick == 70, "ran " .. tostring(quick))
+end
+
+-- A failing check that takes a while is shrunk for a few seconds and no
+-- longer, and the report holds the smallest input so far.
+local function test_shrinking_a_slow_check_stops_in_time_and_reports()
+  local checked: Tally = { value = 0 }
+  local time <close> = Testing.hold()
+  local ok, why = pcall(Fuzz.run, { name = "slow failure", iters = 1,
+    gen = function(src: Fuzz.Source): string
+      local out: mut {string} = {}
+      for i = 1, 200 do
+        out[i] = string.char(src:int(0, 255))
+      end
+      return table.concat(out)
+    end,
+    check = function(_input: string): boolean, string
+      checked.value = checked.value + 1
+      local _, _ = Clock.sleep(Clock.ms(100))
+      return checked.value < 0, "never holds"
+    end })
+  local said = tostring(why)
+  assert(not ok and said:find("never holds", 1, true) ~= nil and said:find("FUZZ_CASE=slow-failure:", 1, true) ~= nil, said)
+  assert(said:find("shrunk in %d+ tries, stopped after 3 s from 200 draws") ~= nil, said)
+  -- 3 s of shrinking, after the check that failed and its repeat, and before the check of what is reported.
+  assert(checked.value == 33 and time:passed() == Clock.ms(3300), tostring(checked.value))
 end
 
 -- The labels a bounded run must reach are counted over the inputs it
