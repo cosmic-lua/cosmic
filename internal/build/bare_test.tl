@@ -46,6 +46,33 @@ local function test_written_is_zero_or_five()
   assert(lines[1] == "cosmic: rand: standard output: No space left on device", lines[1])
 end
 
+local function test_print_json_writes_a_line_in_the_layout_asked_for()
+  local out: mut {string} = {}
+  local function write(text: string): boolean, string
+    out[#out + 1] = text
+    return true, ""
+  end
+  local function complain(line: string) error(line) end
+  assert(bare.print_json(write, complain, { a = 1 }) == 0)
+  assert(bare.print_json(write, complain, { a = 1 }, "expanded") == 0)
+  assert(out[1] == '{"a":1}\n', out[1])
+  assert(out[2] == '{\n  "a": 1\n}\n', out[2])
+end
+
+local function test_print_json_is_five_on_what_json_cannot_hold_and_on_a_lost_write()
+  local out: mut {string} = {}
+  local lines: mut {string} = {}
+  local function write(text: string): boolean, string
+    out[#out + 1] = text
+    return false, "Broken pipe"
+  end
+  local function complain(line: string) lines[#lines + 1] = line end
+  assert(bare.print_json(write, complain, "bad\255") == 5)
+  assert(#out == 0 and #lines == 1 and lines[1]!:find("UTF-8", 1, true) ~= nil, lines[1])
+  assert(bare.print_json(write, complain, 1) == 5)
+  assert(lines[2] == "standard output: Broken pipe", lines[2])
+end
+
 local function test_standard_input_is_read_unless_it_is_a_terminal()
   if Proc.is_tty(Fs.stdin) then
     local reader, why = bare.stdin()

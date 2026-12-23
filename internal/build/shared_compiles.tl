@@ -694,7 +694,7 @@ local unbounded <const> = 1 << 40
 --- Says that `late` copies of the process were ended while `doing` their share, which the build then does itself.
 local function said_late(late: integer, doing: string)
   if late == 0 then return end
-  local _, _ = log:complain("build: " .. plural.count(late, "copy", "copies") .. " of the process still " .. doing ..
+  log:complain("build: " .. plural.count(late, "copy", "copies") .. " of the process still " .. doing ..
       " after " .. plural.count(fanout.patience_ns // (60 * 1000000000), "minute") .. " " ..
       (if late == 1 then "was" else "were" end) .. " ended; the build does that work itself")
 end
@@ -850,7 +850,7 @@ local function statics_at(path?: string): importer.Shared.Statics?
     end
     if why:find(path, 1, true) == nil then why = path .. ": " .. why end
     why = why .. shared_sqlite.mend(path, why)
-    local _, _ = log:complain("build: shared compressions: " .. why ..
+    log:complain("build: shared compressions: " .. why ..
         "; writing without them (" .. variable .. "=0 turns them off)")
   end
   if opened == nil then
@@ -907,7 +907,7 @@ function shared_compiles.for_build(environment?: {string:string}): importer.Shar
       if why:find(path, 1, true) == nil then why = path .. ": " .. why end
       why = why .. shared_sqlite.mend(path, why)
     end
-    local _, _ = log:complain("build: shared compiles: " .. why ..
+    log:complain("build: shared compiles: " .. why ..
         "; building without them (" .. variable .. "=0 turns them off)")
   end
   if open.cache == nil then

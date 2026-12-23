@@ -12,7 +12,7 @@
 ---   `gammas` draw many values at once, in the C core, to the same
 ---   sequence: use them where a run needs thousands of draws.
 --- - [`Rand.uniform`], [`Rand.normal`] and [`Rand.gamma`] are the
----   samplers behind `Source:int`, `normal` and `gamma`, each taking any
+---   samplers behind [`Source:int`], `normal` and `gamma`, each taking any
 ---   function that draws 64 random bits: use them to draw from another
 ---   bit source, such as [`Rand.entropy`].
 --- - [`Rand.entropy`] draws unguessable bytes from the operating system:
@@ -143,7 +143,7 @@ end
 --- range and kept only when within it, so no value is likelier than
 --- another, as modulo would make it. `draw` is called once per attempt,
 --- at least once even when `min` equals `max`. Raises when `min` is
---- greater than `max`. It is the sampler of `Source:int`, exported so a
+--- greater than `max`. It is the sampler of [`Source:int`], exported so a
 --- caller with another bit source (the operating system's entropy) shares it.
 --- @param draw function The source of 64 random bits
 --- @param min integer The least value

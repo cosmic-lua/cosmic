@@ -273,7 +273,16 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   assert(body["model"] == "claude-opus-5-5" and body["tools"] ~= nil and body["messages"] == nil and
       body["system"] == nil, shaped:text(4))
   assert(Agent.cost("claude-sonnet-5-5", { output_tokens = 1000000 }) == 10)
-  assert(Agent.cost("claude-haiku-5-5", { input_tokens = 1000000, output_tokens = 1000000 }) == 0.6)
+  -- Haiku's prices are five times as high for a request whose prompt, its cached tokens included, is over 100,000.
+  local function haiku(want: string, usage: {string: Json.Value})
+    local usd = string.format("%.7f", assert(Agent.cost("claude-haiku-5-5", usage)))
+    assert(usd == want, usd .. ", not " .. want)
+  end
+  haiku("0.5100000", { input_tokens = 100000, output_tokens = 1000000 })
+  haiku("2.5500005", { input_tokens = 100001, output_tokens = 1000000 })
+  haiku("0.0056000", { cache_read_input_tokens = 60000, cache_creation_input_tokens = 40000 })
+  haiku("0.0280005", { input_tokens = 1, cache_read_input_tokens = 60000, cache_creation_input_tokens = 40000 })
+  haiku("0.0430010", { cache_read_input_tokens = 60000, cache_creation = { ephemeral_1h_input_tokens = 40001 } })
   -- A fallback's reply is priced by the model that served it.
   assert(Agent.cost("claude-opus-5", { input_tokens = 1000000, cache_read_input_tokens = 1000000 }) == 5.5)
   assert(Agent.cost("another", { output_tokens = 1 }) == nil)
