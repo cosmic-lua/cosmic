@@ -1190,8 +1190,7 @@ goes:
   narrows none of it.
 
 the processor is keyed, for good, by the features a core chooses code
-by, alone (`dispatched` in [`internal/build/declared_key.tl`], which
-[`ci/host_id.tl`] mirrors). they are AWS-LC's AES, SHA and
+by, alone (`dispatched` in [`internal/build/declared_key.tl`]). they are AWS-LC's AES, SHA and
 carry-less multiply instructions, xz's CRC instructions, and the VNNI instructions of the core's own int8
 vector search. no Linux core links a libm that dispatches. every one,
 the checked core too, is static musl. the rest of /proc/cpuinfo's
@@ -2075,7 +2074,6 @@ with the status `proposed`.
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`internal/build/zig_fetch.tl`]: ../internal/build/zig_fetch.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/host_id.tl`]: ../ci/host_id.tl
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
 [`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`ci/place_tree.tl`]: ../ci/place_tree.tl

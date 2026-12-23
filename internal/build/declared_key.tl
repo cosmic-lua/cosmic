@@ -1441,9 +1441,8 @@ end
 --- code, are not keyed either. The whole list would split GitHub's
 --- hosted runners of one leg on flags nothing reads (the other
 --- avx512* bits, a hypervisor's bits, md_clear). A vendored library that
---- comes to dispatch on another feature adds it here, to what
---- [`sys.cpu_features`] returns (core/syscalls.c) and to
---- ci/host_id.tl alike. A machine not named here, whose cores
+--- comes to dispatch on another feature adds it here and to what
+--- [`sys.cpu_features`] returns (core/syscalls.c) alike. A machine not named here, whose cores
 --- no audit has read, keys its whole list.
 local dispatched: {string:{string:boolean}} = {
   x86_64 = { adx = true, aes = true, avx = true, avx2 = true, avx512_vbmi2 = true,
