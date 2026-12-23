@@ -112,6 +112,10 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     local words = read.line.words
     local known = if command == "list" then { "clean" } else cache_places.names() end
     for _, word in ipairs(words) do
+      if word == "" then
+        if command == "list" then return refuser("no such command: an empty word names none") end
+        return refuse("no such cache: an empty word names none; it takes " .. table.concat(known, ", "))
+      end
       if command == "list" then
         return refuser("no such command: " .. word .. Flags.meant(word, known))
       end

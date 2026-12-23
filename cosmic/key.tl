@@ -301,7 +301,7 @@ local class Secret
   --- through [`pem`].
   secret: string
   --- Internal: `secret` as the core signs with it, read once, for an
-  --- Ed25519 or RSA key; nil for the others.
+  --- Ed25519, RSA or ML-DSA key; nil for the others.
   signer: raw_sign.SigningKey?
 
   --- The signature of `message`, of any length: 64 bytes for Ed25519;
@@ -324,8 +324,7 @@ local class Secret
     end
     if self.alg == "rsa" then return raw_sign.rsa(assert(self.signer), message) end
     if self.alg == "p256" then return raw_sign.p256(self.secret, message) end
-    local mldsa = MLDSA[self.alg]
-    if mldsa ~= nil then return raw_sign.mldsa(mldsa.level, self.secret, message) end
+    if MLDSA[self.alg] ~= nil then return raw_sign.mldsa(assert(self.signer), message) end
     if self.alg == "ml-kem-768" then
       error("key: an ML-KEM key signs nothing: it decapsulates the secret a ciphertext carries", 2)
     end
@@ -472,7 +471,10 @@ local function make(alg: Alg, secret: string): Secret?, string
     if alg == "x25519" then return made(raw_cipher.x25519_public(secret)) end
     if alg == "p256" then return made(raw_sign.p256_public(secret)) end
     local mldsa = MLDSA[alg]
-    if mldsa ~= nil then return made(raw_sign.mldsa_public(mldsa.level, secret)) end
+    if mldsa ~= nil then
+      local signer = raw_sign.mldsa_key(mldsa.level, secret)
+      return made(raw_sign.mldsa_public(signer), signer)
+    end
     return made(raw_cipher.mlkem_public(secret))
   end)
   if not ok then return nil, refusal(value) end
@@ -669,7 +671,7 @@ local function seed_of_private_key(alg: Alg, bytes: string): string?, string
         expanded.tag == 0x04 then
       local ok, value = pcall(function(): string
         if alg == "ml-kem-768" then return raw_cipher.mlkem_expanded(seed.content) end
-        return raw_sign.mldsa_expanded(assert(MLDSA[alg]).level, seed.content)
+        return raw_sign.mldsa_expanded(raw_sign.mldsa_key(assert(MLDSA[alg]).level, seed.content))
       end)
       if not ok then return nil, refusal(value) end
       if value ~= expanded.content then

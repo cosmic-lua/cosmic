@@ -88,7 +88,7 @@ local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?,
   local function positive(value: string, what: string): integer?, string
     local number = math.tointeger(tonumber(value))
     if number == nil or number < 1 then
-      return nil, what .. " must be a positive whole number, not " .. value
+      return nil, what .. " must be a positive whole number, not " .. (if value == "" then "\"\"" else value end)
     end
     return number, ""
   end
@@ -226,6 +226,12 @@ local function options_of(argv: {string}): Read
   if parsed == nil then
     log:complain("test: " .. parse_trouble)
     return { code = 2 }
+  end
+  for _, word in ipairs(parsed.words) do
+    if word == "" then
+      log:complain("test: an empty word names no test; name a file, a directory, a module or a test (test_x)")
+      return { code = 2 }
+    end
   end
   local mutated = parsed.values["--mutate"]
   -- A quiet run's one line is of a run of tests that says no more: these ask it to print something.

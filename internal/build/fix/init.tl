@@ -1483,6 +1483,12 @@ local function read_command(ctx: Fix): integer?
     return 2
   end
   ctx.paths = parsed.words
+  for _, path in ipairs(parsed.words) do
+    if path == "" then
+      voice.complain("an empty file name")
+      return 2
+    end
+  end
   ctx.changes_only = parsed.set["--changed"] == true
   ctx.rename = parsed.values["--rename"]
 

@@ -1,5 +1,4 @@
---- A comparison of lists of strings for the tests of cosmic.string and
---- cosmic.url (cosmic/string_test.tl and cosmic/url_test.tl). Test support.
+--- Comparisons of lists of strings. Test support.
 
 local record string_list_fixture
 end
