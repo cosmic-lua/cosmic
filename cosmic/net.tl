@@ -1299,10 +1299,6 @@ function Net.interfaces(): ({Net.Interface}) | (nil, Failure)
   return value
 end
 
--- TODO: take a unix listener too, once a use needs one: its Net.Address
--- would come from raw.bound, but the adopted Socket would not own the
--- socket file, which removing is the binder's.
---
 -- Net.listener_from, its failure in words.
 local function listener_from_text(fd: integer, opts?: Net.ListenOptions): Net.Listener?, string
   if math.type(fd) ~= "integer" or fd < 0 then
