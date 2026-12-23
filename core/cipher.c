@@ -189,17 +189,6 @@ static bool secretbox_open (uint8_t *plaintext, const uint8_t *sealed,
  * runs between the first byte written here and the string's copy of
  * them, so one buffer serves. */
 static unsigned char scratch[SCRATCH];
-/* How many bytes of `scratch` may hold plaintext: an opened message's,
- * until it is wiped. Where the push of its string raised they are left,
- * and the next call wipes them. */
-static size_t scratch_plaintext;
-
-/* Wipes the plaintext in `scratch`. */
-static void wipe_scratch (void) {
-  OPENSSL_cleanse(scratch, scratch_plaintext);
-  scratch_plaintext = 0;
-}
-
 _Noreturn static void no_such_algorithm (lua_State *L) {
   luaL_error(L, "cipher: no such algorithm");
   abort(); /* luaL_error never returns */
@@ -258,17 +247,35 @@ static void end_aead (EVP_AEAD_CTX *ctx) {
  * `scratch`, or past SCRATCH bytes in a userdata made before the key is
  * loaded, for the same reason.
  *
- * What is wiped: a buffer that held plaintext or a shared secret, once
- * its bytes are a Lua string or the computation failed; a seal's buffer
- * that held a message joined from its parts, where the seal failed. What is not: the
- * Lua string, which is the caller's, and that buffer when the push of
- * the string raises for want of memory: `scratch`, until the next seal
- * or open wipes it, or a userdata the collector frees as it is. */
+ * What is wiped: a buffer that held an opened message, once its bytes
+ * are a Lua string, that string was refused its memory, or the message
+ * did not authenticate; one that held a shared secret, once its bytes are
+ * a Lua string or the computation failed; a seal's buffer that held a
+ * message joined from its parts, where the seal failed. What is not: the
+ * Lua string, which is the caller's, and a shared secret's buffer when the
+ * push of its string raises for want of memory, a userdata the collector
+ * frees as it is. */
 
-/* Wipes `size` bytes of `plaintext`, `scratch` or a userdata. */
-static void wipe_plaintext (unsigned char *plaintext, size_t size) {
-  if (plaintext == scratch) wipe_scratch();
-  else OPENSSL_cleanse(plaintext, size);
+/* Pushes the string of the bytes argument 1 points at, argument 2 long. */
+static int push_bytes (lua_State *L) {
+  lua_pushlstring(L, lua_touserdata(L, 1), (size_t)lua_tointeger(L, 2));
+  return 1;
+}
+
+/* Returns the `size` bytes of `plaintext` as a string and wipes them. The
+ * push is protected, so that a refusal of its memory wipes them too and is
+ * raised after. No finalizer runs at a C function's own lua_pcall
+ * (patch/lua/30-finalizers-at-c-calls-run-predicate.txt), so none opens
+ * another message into `scratch` first. */
+static int return_plaintext (lua_State *L, unsigned char *plaintext,
+                             size_t size) {
+  lua_pushcfunction(L, push_bytes);
+  lua_pushlightuserdata(L, plaintext);
+  lua_pushinteger(L, (lua_Integer)size);
+  int status = lua_pcall(L, 2, 1, 0);
+  OPENSSL_cleanse(plaintext, size);
+  if (status != LUA_OK) return lua_error(L);
+  return 1;
 }
 
 static int cipher_seal (lua_State *L) {
@@ -308,7 +315,6 @@ static int cipher_seal (lua_State *L) {
    * so the one allocation is the string's; a longer one in a userdata,
    * made before the key is loaded. */
   unsigned char *out = scratch;
-  wipe_scratch();
   if (prefix_length + size > sizeof scratch) out = lua_newuserdatauv(L, prefix_length + size, 0);
   memcpy(out, prefix, prefix_length);
   unsigned char *sealed = out + prefix_length;
@@ -372,16 +378,12 @@ static int cipher_open (lua_State *L) {
    * longer one in a userdata; either is wiped as the comment above
    * says. */
   unsigned char *plaintext = scratch;
-  wipe_scratch();
   if (size > sizeof scratch) plaintext = lua_newuserdatauv(L, size, 0);
-  else scratch_plaintext = size;
   if (aead->algorithm == NULL) {
     if (!secretbox_open(plaintext, sealed, length, key, nonce)) {
       return cosmic_failure(L, "cipher: the sealed message does not authenticate");
     }
-    lua_pushlstring(L, (const char *)plaintext, size);
-    wipe_plaintext(plaintext, size);
-    return 1;
+    return return_plaintext(L, plaintext, size);
   }
   size_t plaintext_length = 0;
   EVP_AEAD_CTX ctx;
@@ -397,12 +399,10 @@ static int cipher_open (lua_State *L) {
     /* The library clears what it wrote of a message it refuses; this
      * does not rest on that. Every refusal of arguments already checked
      * is an authentication failure. */
-    wipe_plaintext(plaintext, size);
+    OPENSSL_cleanse(plaintext, size);
     return cosmic_failure(L, "cipher: the sealed message does not authenticate");
   }
-  lua_pushlstring(L, (const char *)plaintext, plaintext_length);
-  wipe_plaintext(plaintext, size);
-  return 1;
+  return return_plaintext(L, plaintext, plaintext_length);
 }
 
 /* The X25519 private key at argument 1, raising on one that is not 32

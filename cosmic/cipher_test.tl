@@ -385,7 +385,7 @@ end
 --- A seal or open of up to 65,792 bytes is made in the core's one buffer
 --- (`SCRATCH` in core/cipher.c), a longer one's in the heap: guards that a
 --- result at either side of that line, or one a prefix pushes past it, is
---- neither cut short nor written past.
+--- whole.
 local function test_seal_and_open_on_both_sides_of_the_scratch_buffer()
   local key = string.rep("k", 32)
   for _, algorithm in ipairs({ "chacha20-poly1305", "xchacha20-poly1305", "xsalsa20-poly1305" }) do
