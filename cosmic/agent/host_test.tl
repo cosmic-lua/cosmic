@@ -55,7 +55,7 @@ local function test_source_prints_declarations_by_name(tmp: string)
   said = Host.source("long", { a, b })
   assert(said == "2 declarations of long: give a whole name or the path\n" .. b .. ":1-202 long\n" .. b ..
       ":205-406 R.long", said)
-  assert(#Host.source("R.long", { b }) > 2000)
+  assert(#Host.source("R.long", { tmp }) > 2000)
   assert(Host.source(" ") == "host: source: name a declaration")
   assert(Host.source("add", { tmp .. "/gone.tl" }):find("host: source: ", 1, true) == 1)
 end

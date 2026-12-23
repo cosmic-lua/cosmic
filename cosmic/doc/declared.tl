@@ -24,16 +24,50 @@ local function declared(line: string): string?, boolean
   local name = code:match("^function%s+([%w_.:]+)")
   if name ~= nil then return name, true end
   local kind, named = code:match("^(%l+)%s+([%a_][%w_]*)")
-  if kind == "record" or kind == "class" or kind == "interface" or kind == "enum" or kind == "userdata" then
+  if kind == "record" or kind == "class" or kind == "interface" or kind == "enum" or kind == "userdata" or
+      kind == "schema" then
     return named, true
   end
   if kind == "type" and code:match("^type%s+[%w_]+[^=]*=") ~= nil then return named, false end
   return line:match("^local%s+([%a_][%w_]*)%s*[,:=<]"), false
 end
 
+--- Which lines of `text` begin inside a long string or a long comment: what looks like code there is none.
+local function within(text: string): {integer: boolean}
+  local out: mut {integer: boolean} = {}
+  local line, at = 1, 1
+  while true do
+    local from = text:find("[\n\"'%[%-]", at)
+    if from == nil then return out end
+    local mark = text:sub(from, from)
+    local comment = text:sub(from, from + 1) == "--"
+    local level = text:match("^%[(=*)%[", if comment then from + 2 else from end)
+    at = from + 1
+    if mark == "\n" then
+      line = line + 1
+    elseif level ~= nil and (comment or mark == "[") then
+      local _, close = text:find("]" .. level .. "]", from, true)
+      local last = close or #text
+      for _ in text:sub(from, last):gmatch("\n") do
+        line = line + 1
+        out[line] = true
+      end
+      at = last + 1
+    elseif comment then
+      at = text:find("\n", from, true) or #text + 1
+    elseif mark == "\"" or mark == "'" then
+      while at <= #text and text:sub(at, at) ~= mark and text:sub(at, at) ~= "\n" do
+        -- An escaped line end stays, for the count of lines.
+        at = at + (if text:find("^\\[^\n]", at) ~= nil then 2 else 1 end)
+      end
+      if text:sub(at, at) == mark then at = at + 1 end
+    end
+  end
+end
+
 --- The name line `at` of `lines` declares, after the names of what holds it ([`Shell.Hit`]), and whether it ends with an
 --- `end`; nil where it declares none.
-local function full_name(lines: {string}, at: integer): string?, boolean
+local function full_name(lines: {string}, inside: {integer: boolean}, at: integer): string?, boolean
   local line = lines[at] or ""
   local name, ended = declared(line)
   if name == nil then return nil, false end
@@ -41,7 +75,7 @@ local function full_name(lines: {string}, at: integer): string?, boolean
   for i = at - 1, 1, -1 do
     if indent == 0 then break end
     local above = lines[i]!
-    if above ~= "" and indent_of(above) < indent then
+    if above ~= "" and inside[i] ~= true and indent_of(above) < indent then
       indent = indent_of(above)
       local holder, _ = declared(above)
       if holder ~= nil then name = holder .. "." .. name end
@@ -59,22 +93,26 @@ local function doc_start(lines: {string}, at: integer): integer
 end
 
 --- The last line of the declaration that begins at line `at` of `lines`: its `end` where it is `ended`, else the last
---- of the lines that go deeper or close a bracket.
-local function last_line(lines: {string}, at: integer, ended: boolean): integer
+--- of the lines that go deeper, close a bracket or are of a long string (`inside`, as [`within`] gives them).
+local function last_line(lines: {string}, inside: {integer: boolean}, at: integer, ended: boolean): integer
   local head = lines[at] or ""
   local indent = indent_of(head)
   if ended then
-    if head:find("%f[%w_]end$") ~= nil then return at end
+    if head:find("%f[%w_]end$") ~= nil or head:find("%f[%w_]end%s+%-%-") ~= nil then return at end
     local close = (" "):rep(indent) .. "end"
     for i = at + 1, #lines do
-      if lines[i] == close then return i end
+      if inside[i] ~= true and (lines[i] == close or lines[i]!:sub(1, #close + 1) == close .. " ") then
+        return i
+      end
     end
     return at
   end
   local last = at
   for i = at + 1, #lines do
     local line = lines[i]!
-    if line ~= "" then
+    if inside[i] == true then
+      last = i
+    elseif line ~= "" then
       local deeper = indent_of(line) > indent
       local closes = indent_of(line) == indent and line:find("^ *[%]%)}]") ~= nil
       if not deeper and not closes then
@@ -98,12 +136,14 @@ function Declared.source(name: string, paths: {string}): (mut {Source}) | (nil, 
     local text, why = Fs.read(path)
     if text == nil then return nil, why end
     if text:find(word, 1, true) ~= nil then
-      local lines = Shell.split(text)
+      local lines, inside = Shell.split(text), within(text)
       for at, line in ipairs(lines) do
         local called, ended: string?, boolean = nil, false
-        if line:find(word, 1, true) ~= nil then called, ended = full_name(lines, at) end
+        if inside[at] ~= true and line:find(word, 1, true) ~= nil then
+          called, ended = full_name(lines, inside, at)
+        end
         if called ~= nil and (called == wanted or called:sub(-#wanted - 1) == "." .. wanted) then
-          local first, last = doc_start(lines, at), last_line(lines, at, ended)
+          local first, last = doc_start(lines, at), last_line(lines, inside, at, ended)
           found[#found + 1] = { path = path, name = called, first = first, last = last,
             text = table.concat(lines, "\n", first, last) }
         elseif called ~= nil and called:match("[%w_]+$") == word then
@@ -114,7 +154,8 @@ function Declared.source(name: string, paths: {string}): (mut {Source}) | (nil, 
   end
   if #found == 0 and #near > 0 then
     return nil, Failure.new("nothing declares " .. name .. "; of its last name there is\n" ..
-        table.concat(near, "\n", 1, math.min(#near, 10)))
+        table.concat(near, "\n", 1, math.min(#near, 10)) .. (if #near > 10 then "\nand " .. tostring(#near - 10) ..
+            " more" else "" end))
   end
   return found
 end

@@ -521,18 +521,25 @@ function Host.docs(query: string): string
 end
 
 --- The source of each declaration `names` holds, one name or more (`"Money.format"`, `"Money.format parse_cents"`), in
---- the `.tl` files `paths` (all under the working directory where none), as the files hold them now
+--- the files `paths` and the `.tl` files under a directory of `paths` (the working directory where none), as the files hold them now
 --- ([`Doc.source`]): each with the comment above it, after a line `path:first-last` of its lines. Where a name has
 --- several declarations too long to print together, a line for each instead. A plain string, to print: where a name is
 --- declared nowhere, or a file cannot be read, it says so in that name's place.
 --- @entry an agent's snippet calls it by name
 function Host.source(names: string, paths?: {string}): string
   if names:find("%S") == nil then return "host: source: name a declaration" end
-  local files = paths
-  if files == nil then
-    local all, why = Shell.find(".", ".tl")
-    if all == nil then return "host: source: " .. tostring(why) end
-    files = all
+  local files: mut {string} = {}
+  for _, path in ipairs(paths or { "." }) do
+    local status, _ = Fs.status(path)
+    if status ~= nil and status.is_dir then
+      local under, why = Shell.find(path, ".tl")
+      if under == nil then return "host: source: " .. tostring(why) end
+      for _, file in ipairs(under) do
+        files[#files + 1] = file
+      end
+    else
+      files[#files + 1] = path
+    end
   end
   local Docs = require("cosmic.doc")
   local parts: mut {string} = {}

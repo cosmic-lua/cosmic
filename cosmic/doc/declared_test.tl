@@ -71,6 +71,22 @@ local function test_a_declaration_is_given_whole(tmp: string)
   assert(at.text:sub(1, 19) == "--- Cents as text.\n" and at.text:sub(-4) == "\nend", at.text)
 end
 
+--- A long string is part of what holds it, and what looks like a declaration in it is none; a one-line function may
+--- have a comment after its `end`.
+local function test_a_long_string_neither_ends_nor_declares(tmp: string)
+  local path = tmp .. "/text.tl"
+  assert(Fs.write(path, "local TEXT <const> = [==[\nlocal function in_text()\nend\n]] \n]==]\n\n" ..
+      "--[[ a\nlocal gone = 1\n]]\nlocal quote = \"[[ \\\" -- \" -- it's [[\nlocal function made(): string\n" ..
+      "  local s = [[\nend\n]]\n  return s\n  local function last() end\nend\n\nlocal function one() end -- one\n" ..
+      "local function dash(): string return \" -- \" end\nlocal schema Notes\n  a: integer\nend\n"))
+  local lines: {string: string} = { TEXT = "1-5", in_text = "", gone = "", quote = "10-10", made = "11-17", ["made.last"] = "16-16",
+    one = "19-19", dash = "20-20", Notes = "21-23" }
+  for name, wanted in pairs(lines) do
+    local got = places(name, path)
+    assert(got == wanted, name .. ": " .. got .. ", not " .. wanted)
+  end
+end
+
 --- A name with another owner names those of its last part; a file that is not there and a name that is none say so.
 local function test_what_is_not_found_is_told(tmp: string)
   local path = tmp .. "/money.tl"
