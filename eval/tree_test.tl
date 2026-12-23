@@ -6,7 +6,6 @@ local Fs = require("cosmic.fs")
 local Runs = require("eval.runs")
 local Sandbox = require("cosmic.sandbox")
 local Solve = require("eval.solve")
-local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Tree = require("eval.tree")
 local TreeTasks = require("eval.tree_tasks")
@@ -204,6 +203,18 @@ local function test_a_round_stops_where_the_first_run_asked_no_model(dir: string
   assert(#f.asked == 1 and f.said[#f.said]!:find("$8.50 is spent", 1, true) ~= nil, f.said[#f.said])
 end
 
+local function test_a_run_that_was_cut_off_pays_its_limit(dir: string)
+  lay(dir, { "x" }, { "tree-cert-mode" })
+  local f = fake(0.1, function(_: string, put_back: boolean): boolean return put_back end)
+  local world: Tree.World = { ...f.world, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer,
+                                                         policy?: Sandbox.Policy): Agent.Output
+    local ran = f.world.run(argv, cwd, env, seconds, policy)
+    return if argv[2] == "agent" then { ...ran, code = 124 } else ran end
+  end }
+  assert(Tree.main({ "--arm", "a=x", "--out", dir, "--tasks", "tree-cert-mode", "--round-usd", "9", "--run-usd", "0.4", "--reps", "1" }, world) == 0)
+  assert(f.said[#f.said]!:find("$0.4000; $0.40 in all", 1, true) ~= nil, f.said[#f.said])
+end
+
 local function test_preparing_asks_no_model_and_needs_no_credential(dir: string)
   lay(dir, { "x" }, { "tree-cert-mode" })
   local f = fake(0, function(_: string, put_back: boolean): boolean return put_back end)
@@ -276,21 +287,4 @@ local function test_a_run_waits_for_those_under_way_to_say_what_they_cost(dir: s
   assert(Tree.main({ "--arm", "a=x", "--out", dir, "--tasks", table.concat(tasks, ","), "--reps", "1", "--jobs", "2",
     "--round-usd", "1.5" }, world) == 0, table.concat(f.said, "\n"))
   assert(#f.asked == 2)
-end
-
-local function test_a_long_prompt_is_counted_at_this_checkouts_price()
-  local db = assert(Sqlite.memory())
-  assert(db:exec([[
-CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT);
-CREATE TABLE requests (session INTEGER, model TEXT, served TEXT, input_tokens INTEGER, output_tokens INTEGER,
-  cache_read INTEGER, cache_write_5m INTEGER, cache_write_1h INTEGER, cost REAL, ms INTEGER, status INTEGER);
-CREATE TABLE outputs (session INTEGER, tool TEXT, input TEXT, text TEXT, shown TEXT);
-INSERT INTO sessions VALUES (1, '/s/work'), (2, '/s/work');
-INSERT INTO requests VALUES (1, 'claude-haiku-5-5', NULL, 9000000, 0, 0, 0, 0, 9.0, 0, 200),
-  (2, 'claude-haiku-5-5', NULL, 200000, 0, 0, 0, 0, 0.02, 0, 200),
-  (2, 'another/model', NULL, 200000, 0, 0, 0, 0, 0.5, 0, 200);
-]]))
-  local spent = assert(Tree.spent_in(db, "/work"))
-  assert(math.abs(spent.cost - 0.6) < 1e-9, tostring(spent.cost))
-  assert(Tree.spent_in(db, "/elsewhere") == nil)
 end

@@ -370,7 +370,7 @@ end
 --- The version of the REST API each request asks for.
 local VERSION <const> = "2022-11-28"
 
---- The most bytes of an API reply read where `Options.max_bytes` is nil.
+--- The most bytes of an API reply read where [`Options.max_bytes`] is nil.
 local API_MOST <const> = 8 * 1024 * 1024
 
 -- TODO: take strict post-quantum TLS with GitHub by default once api.github.com and its asset hosts offer a hybrid

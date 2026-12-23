@@ -125,6 +125,90 @@ local function test_a_link_beneath_a_writable_grant_is_not_followed(tmp: string)
   end
 end
 
+--- A program replaces a directory in its grant of `c`, one granted itself
+--- or one on the way to it, by a link out of the grant: the next start of
+--- the same policy is refused, whatever the first one isolated. Under
+--- `isolate` file the granted directory is a mount point, which it cannot
+--- replace, but what lies between the two grants it can.
+local function test_a_swapped_directory_fails_the_next_start_of_the_same_policy(tmp: string)
+  local at = ChildPolicy.nest_placed(tmp)
+  local secret = Fs.dirname(at.work) .. "/secret"
+  assert(Fs.mkdirs(secret .. "/build"))
+  assert(Fs.write(secret .. "/build/key", "TOPSECRET\n"))
+  for _, dir in ipairs({ secret, secret .. "/build" }) do
+    assert(sys.chmod(dir, 0x1ff))
+  end
+  local isolates: {{Sandbox.Isolate}} = { {}, { "file" } }
+  for i, isolate in ipairs(isolates) do
+    for _, swapped in ipairs({ "x", "x/build" }) do
+      local open = at.work .. "/rw/" .. tostring(i) .. Fs.basename(swapped)
+      assert(Fs.mkdirs(open .. "/x/build"))
+      for _, dir in ipairs({ open, open .. "/x", open .. "/x/build" }) do
+        assert(sys.chmod(dir, 0x1ff))
+      end
+      local grants: mut {Sandbox.Grant} = { { path = at.probe, letters = "rx" }, { path = open, letters = "rwc" },
+        { path = open .. "/x/build", letters = "rwc" } }
+      if #isolate > 0 then grants[#grants + 1] = { calls = "nest" } end
+      local policy: Sandbox.Policy = { isolate = isolate, grants = grants }
+      local target = if swapped == "x" then secret else secret .. "/build" end
+      local swap = ChildPolicy.under(at.probe, policy, open, { "swap-link", swapped, "aside", target })
+      if #isolate > 0 and swapped == "x/build" then
+        assert(swap.code ~= 0 and swap.said:find("busy", 1, true) ~= nil, tostring(swap.code) .. ": " .. swap.said)
+        continue
+      end
+      assert(swap.code == 0 and Fs.absolute(open .. "/x/build") == secret .. "/build",
+        tostring(swap.code) .. ": " .. swap.said)
+      local why = ChildPolicy.refused(at.probe, policy, open)
+      local said = if #isolate > 0 then "out of a grant that gives w or c" else
+        "reached through link " .. open .. "/" .. swapped .. ", beneath grant " .. open end
+      assert(why:find(said, 1, true) ~= nil, why)
+    end
+  end
+end
+
+--- Links at the names of two grants, both to a directory above the grant
+--- they are in: each names a file the other's walk meets first, so neither
+--- may vouch for the other, whatever letters the three give. A link of the
+--- inner grant that stays in it is followed.
+local function test_swapped_grants_do_not_vouch_for_each_other(tmp: string)
+  local at = ChildPolicy.nest_placed(tmp)
+  local above = at.work .. "/rw"
+  local open = above .. "/open"
+  assert(Fs.mkdirs(open .. "/x/real/in"))
+  assert(Fs.write(open .. "/x/real/in/f", "real\n"))
+  for _, name in ipairs({ "a", "b" }) do
+    assert(sys.symlink(above, open .. "/x/" .. name))
+  end
+  assert(sys.symlink(open .. "/x/real/in", open .. "/x/real/stays"))
+  for _, dir in ipairs({ open, open .. "/x", open .. "/x/real", open .. "/x/real/in" }) do
+    assert(sys.chmod(dir, 0x1ff))
+  end
+  -- As an earlier sandbox's program leaves them: not root's.
+  if sys.geteuid() == 0 then
+    for _, name in ipairs({ "a", "b" }) do
+      local done, why = sys.lchown(open .. "/x/" .. name, 1000, 1000)
+      if not done then Test.skip("this worker cannot give a link to another user: " .. why) end
+    end
+  end
+  local isolates: {{Sandbox.Isolate}} = { {}, { "file" } }
+  for _, isolate in ipairs(isolates) do
+    local function policy(outer: string, inner: string, first: string, second: string): Sandbox.Policy
+      local grants: mut {Sandbox.Grant} = { { path = at.probe, letters = "rx" }, { path = open, letters = outer },
+        { path = open .. "/x/" .. first, letters = inner }, { path = open .. "/x/" .. second, letters = inner } }
+      if #isolate > 0 then grants[#grants + 1] = { calls = "nest" } end
+      return { isolate = isolate, grants = grants }
+    end
+    for _, letters in ipairs({ { "rwc", "rwc" }, { "rwc", "r" }, { "r", "rwc" }, { "r", "r" } }) do
+      local outer, inner = letters[1]!, letters[2]!
+      local why = ChildPolicy.refused(at.probe, policy(outer, inner, "a", "b"), open)
+      local said = if #isolate > 0 then "grant the real path" else "reached through link " .. open .. "/x/a" end
+      assert(why:find(said, 1, true) ~= nil, outer .. " " .. inner .. ": " .. why)
+    end
+    local read = ChildPolicy.under(at.probe, policy("rwc", "rwc", "real", "real/stays"), open, { "cat", "x/real/in/f" })
+    assert(read.code == 0 and read.said == "real\n", tostring(read.code) .. ": " .. read.said)
+  end
+end
+
 --- A later policy, with no writable grant above a grant, does not know
 --- what an earlier sandbox wrote beneath another of its grants: a link
 --- there that root does not own and that leads out of that grant is

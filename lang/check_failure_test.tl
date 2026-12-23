@@ -130,7 +130,7 @@ local function test_a_first_value_that_may_be_false_is_told_by_nil_and_not_by_tr
 end
 
 --- A call of one plain function has the function's own lists whatever it is given: an argument of a refused type, an
---- error of its own, still leaves the locals tied (cosmic/json.tl's [`Check.changed`] reads a `{any: any}`).
+--- error of its own, still leaves the locals tied (cosmic/json.tl's [`cosmic.json.Check.changed`] reads a `{any: any}`).
 local function test_an_argument_of_a_refused_type_keeps_a_plain_call_tied()
   local body = "local function g(n: integer): (integer) | (nil, string)\n  local bad: Nope = n\n  local v, why = f(bad)\n" ..
     "  if v == nil then\n    return nil, why\n  end\n  return v\nend\nlocal a, b = g(1)\nprint(a, b)\n"

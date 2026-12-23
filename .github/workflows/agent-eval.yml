@@ -63,7 +63,7 @@
 
   jobs: {
     eval: {
-      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.old == ''",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.old == '' && inputs.new == ''",
       "runs-on": "ubuntu-24.04",
       # id-token: the GitHub OIDC token that the agent trades for a Claude token.
       permissions: {contents: "read", "id-token": "write"},
@@ -130,7 +130,7 @@
     # Two commits of cosmic, by what `cosmic agent` pays to solve small tasks in each (eval/tree). Two tasks a job, one
     # in each of its slots, so a job's cap holds back no more than its own two.
     tree: {
-      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.old != ''",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected && (inputs.old != '' || inputs.new != '')",
       "runs-on": "ubuntu-24.04",
       permissions: {contents: "read", "id-token": "write"},
       "timeout-minutes": 355,

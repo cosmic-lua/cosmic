@@ -40,6 +40,9 @@ drop_tokens() {
   done
 }
 
+# The most one run may spend, in dollars.
+RUN_USD=0.25
+
 tree() {
   eval/tree --arm "old=$EVAL_OLD" --arm "new=$EVAL_NEW" --out "$EVAL_DIR/tree" --tasks "$EVAL_TASKS" "$@"
 }
@@ -124,18 +127,27 @@ gather)
   ;;
 tree-prepare)
   allow_namespaces
-  # A model is asked in what these commits hold, so they are main's.
+  # Refused here, and not after an hour of building.
+  awk "BEGIN { exit !($(printf %s "$EVAL_USD" | grep -xE '[0-9]+(\.[0-9]+)?') >= $RUN_USD) }"
+  printf %s "$EVAL_REPS" | grep -qxE '[1-9][0-9]*'
   for commit in "$EVAL_OLD" "$EVAL_NEW"; do
+    # A model is asked in what these commits hold, so they are main's.
     git merge-base --is-ancestor "$commit" HEAD
+    # Before #6287 an agent counted a long prompt at a fifth of its price, and passed its limit.
+    git merge-base --is-ancestor d4ae3077 "$commit"
   done
-  # 1 is a task that is unfit, which no arm runs.
+  # 1 is a task that is unfit, which no arm runs, and a crash's too: the round prepares what is missing.
   tree --prepare || [ $? -eq 1 ]
   ;;
 tree-round)
   export PATH=/usr/local/bin:/usr/bin:/bin
   status=0
-  tree --model haiku --reps "$EVAL_REPS" --run-usd 0.25 --round-usd "$EVAL_USD" --timeout 1200 || status=$?
-  [ "$status" -le 1 ] || exit "$status"
+  tree --model haiku --reps "$EVAL_REPS" --run-usd "$RUN_USD" --round-usd "$EVAL_USD" --timeout 1200 || status=$?
+  # 1 is a crash's too, which leaves no report.
+  if [ "$status" -gt 1 ] || ! [ -s "$EVAL_DIR/tree/report.md" ]; then
+    echo "agent-eval.sh: the round is not whole (exit $status)" >&2
+    exit 3
+  fi
   ;;
 tree-gather)
   pkill -KILL -f "$EVAL_DIR/" || true
@@ -144,6 +156,13 @@ tree-gather)
   mkdir -p "$results"
   for name in runs.db runs.db-wal report.md paid.txt runs; do
     [ ! -e "$EVAL_DIR/tree/$name" ] || cp -R "$EVAL_DIR/tree/$name" "$results/"
+  done
+  # Of a round that was ended, the runs under way.
+  for db in "$EVAL_DIR"/tree/slots/*/home/.local/share/cosmic/agent/sessions.db*; do
+    [ -e "$db" ] || continue
+    slot=${db#"$EVAL_DIR/tree/slots/"}
+    mkdir -p "$results/unfinished/${slot%%/*}"
+    cp "$db" "$results/unfinished/${slot%%/*}/"
   done
   drop_tokens "$results"
   stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')

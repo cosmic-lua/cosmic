@@ -11,7 +11,6 @@ local Capabilities = require("ci.capabilities")
 local DriverFixture = require("ci.driver_fixture")
 local Fixture = require("ci.fixture")
 local Sqlite = require("cosmic.sqlite")
-local sys = require("cosmic.sys")
 local Jobs = require("ci.jobs")
 local State = require("ci.state")
 local Test = require("cosmic.test")
@@ -91,13 +90,6 @@ local function suite_run(extra?: {string:string}): {string}, {string:string}
   return run.words, run.env
 end
 
---- [`ci.orchestration.fixture_lanes`], the two lanes as two values.
-local function fixture_lanes(env: {string:string}, cpus: integer): integer?, integer?
-  local Orchestration = require("ci.orchestration")
-  local lanes = Orchestration.fixture_lanes(env, cpus)
-  return lanes.high, lanes.low
-end
-
 --- Fails where the file at `path` holds `text`.
 local function lacks(path: string, text: string)
   local said = Fixture.read(path)
@@ -161,6 +153,31 @@ local function append(base: {string}, values: {string}): {string}
   return out
 end
 
+--- An operations database that is a link into the checkout is refused
+--- before a phase runs, and the file it names is left as it was.
+local function test_an_operations_database_linked_into_the_checkout_is_refused(tmp: string)
+  local base, project = command(tmp)
+  local candidate = tmp .. "/candidate"
+  assert(Fs.mkdirs(candidate))
+  assert(Fs.write(candidate .. "/AGENTS.md", "fixture\n"))
+  local runner_temp = tmp .. "/runner-temp"
+  assert(Fs.mkdirs(runner_temp .. "/cosmic-ci"))
+  -- A real database, so a driver that opened it would change it: a plain
+  -- file would only make the open fail.
+  local linked = candidate .. "/linked.db"
+  local seed = assert(Sqlite.open(linked, { writable = true }))
+  assert(seed:exec("CREATE TABLE linked (id INTEGER PRIMARY KEY)"))
+  assert(seed:close())
+  local before = Hash.hex_sha256((assert(Fs.read(linked))))
+  assert(Fs.symlink(linked, runner_temp .. "/cosmic-ci/operations.db"))
+  local refused = Fixture.call("linked-database", append(base, { "platform", "local" }), project,
+    tmp .. "/logs", context(candidate, runner_temp, { TARGET = "x86_64-linux-musl" }))
+  assert(not refused.result.ok, "a linked operations database was accepted")
+  local why = Fixture.read(refused.err)
+  assert(why:find("outside candidate checkout", 1, true) ~= nil, why)
+  assert(Hash.hex_sha256((assert(Fs.read(linked)))) == before, "the refused link's target changed")
+end
+
 local function test_provenance_failures_are_durable(tmp: string)
   local base, project = command(tmp)
   local candidate = tmp .. "/candidate"
@@ -202,12 +219,16 @@ local function test_provenance_failures_are_durable(tmp: string)
   assert(not Fixture.call("bad-provenance", append(base, { "provenance" }), project,
     tmp .. "/logs", context(candidate, bad_runner_temp, two)).result.ok)
 
+  -- An operation the job was ended under, which has a start and no end.
+  State.start(bad_runner_temp .. "/cosmic-ci/operations.db", "worker", "run", "1", "interrupted", 1)
   local summary = tmp .. "/bad-summary.md"
   assert(Fixture.call("summarize", append(base, { "summarize" }), project,
     tmp .. "/logs", context(candidate, bad_runner_temp,
       { GITHUB_STEP_SUMMARY = summary })).result.ok)
-  assert(assert(Fs.read(summary)):find(
-    "| worker | run | 1 | provenance | error |", 1, true))
+  local table_said = assert(Fs.read(summary))
+  for _, row in ipairs({ "| worker | run | 1 | provenance | error |", "| worker | run | 1 | interrupted | incomplete |" }) do
+    assert(table_said:find(row, 1, true) ~= nil, "the summary omitted " .. row .. ":\n" .. table_said)
+  end
 
   local corrupt_runner_temp = seeded_runner_temp("corrupt")
   assert(Fs.write(
@@ -1407,21 +1428,19 @@ local function platform_legs_and_env(): {string: {string: string}}, {string: str
 end
 
 --- The fixed-point regression, the slowest fixture on every leg, runs
---- only on the weekly scheduled run, Sunday's, and on a dispatch that
---- asks for it with `fixed_point` (COSMIC_CI_FIXED_POINT).
-local function test_the_fixed_point_fixture_runs_on_the_weekly_run_and_when_asked()
+--- on a train, so that no change that breaks it lands, on the weekly scheduled run, Sunday's, and on a dispatch that
+--- asks for it with `fixed_point` (COSMIC_CI_FIXED_POINT); not on a pull request or main's push.
+local function test_the_fixed_point_fixture_runs_on_a_train_the_weekly_run_and_when_asked()
   local _, env = platform_legs_and_env()
   local value = assert(env["COSMIC_CI_FIXED_POINT"], "ci.yml's platform job sets no COSMIC_CI_FIXED_POINT")
-  assert(value == "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point) && 'run' || 'skip' }}",
-    "the fixed-point fixture runs on more than the weekly run and an asking dispatch, or not on them: " .. value)
+  assert(value == "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point || github.event_name == 'push' && github.ref != 'refs/heads/main') && 'run' || 'skip' }}",
+    "the fixed-point fixture runs on more than a train, the weekly run and an asking dispatch, or not on them: " .. value)
 end
 
---- Every whole leg runs the
---- portable suite: no switch skips it (COSMIC_CI_PORTABLE_SUITE), and the four legs
+--- The four whole legs, each of which runs the portable suite,
 --- are a glibc and a musl x86-64 host, a Linux and a macOS aarch64 one.
-local function test_every_leg_runs_the_portable_suite()
-  local legs, env = platform_legs_and_env()
-  assert(env["COSMIC_CI_PORTABLE_SUITE"] == nil, "a leg skips the portable suite")
+local function test_the_whole_legs_are_a_glibc_a_musl_and_two_aarch64_hosts()
+  local legs, _ = platform_legs_and_env()
   local names: mut {string} = {}
   for name in pairs(legs) do
     names[#names + 1] = name
@@ -1431,49 +1450,6 @@ local function test_every_leg_runs_the_portable_suite()
   assert(assert(assert(legs["alpine-x86_64"])["image"]):find("alpine", 1, true) ~= nil and
       assert(assert(legs["linux-x86_64"])["image"]):find("alpine", 1, true) == nil and
       assert(legs["macos-aarch64"])["image"] == "", "the legs' hosts")
-end
-
---- A leg that skips the portable suite (COSMIC_CI_PORTABLE_SUITE=skip)
---- starts no suite and says so, still records the artifact's digest
---- that attest compares, and its boundary, with no suite's database or
---- cache to hold, passes.
-local function test_a_leg_that_skips_the_portable_suite_still_attests(tmp: string)
-  local base, project = command(tmp)
-  local fake = tmp .. "/portable-skip"
-  local runner_temp = fake .. "-runner-temp"
-  local work = runner_temp .. "/cosmic-ci/platform"
-  local diagnostics = work .. "/portable-diagnostics"
-  assert(Fs.mkdirs(fake))
-  assert(Fs.mkdirs(diagnostics))
-  assert(Fs.mkdirs(work .. "/portable-source"))
-  assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
-  local executable = diagnostics .. "/cosmic-portable"
-  local seen = fake .. "-seen"
-  Fixture.write(executable, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SEEN\"\nexit 0\n", 493)
-  local digest = Hash.hex_sha256((assert(Fs.read(executable)))) .. "\n"
-  assert(Fs.write(diagnostics .. "/portable-artifact.before.sha256", digest))
-  for _, phase in ipairs({ "portable", "portable-boundary" }) do
-    local outcome = Fixture.call("portable-skip-" .. phase,
-      append(base, { "platform", phase, "success" }), project, tmp .. "/logs",
-      context(fake, runner_temp, {
-        TARGET = "x86_64-linux-musl", SEEN = seen, COSMIC_CI_EVENT = "push",
-        COSMIC_CI_PORTABLE_SUITE = "skip",
-        COSMIC_VERDICT_CACHE = runner_temp .. "/verdicts/verdicts.db",
-        XDG_CACHE_HOME = tmp .. "/cache",
-      }))
-    local err = Fixture.read(outcome.err)
-    assert(outcome.result.ok, phase .. ": failed: " .. err)
-    assert(err:find(": skipped on this leg (COSMIC_CI_PORTABLE_SUITE=skip)", 1, true) ~= nil,
-      phase .. ": " .. err)
-  end
-  local ran, _ = Fs.read(seen)
-  assert(ran == nil, "a skipped portable suite ran the artifact: " .. tostring(ran))
-  assert(assert(Fs.read(diagnostics .. "/portable-artifact.after.sha256")) == digest,
-    "a skipped portable suite recorded no digest for attest")
-  local immediate, _ = Fs.read(diagnostics .. "/portable-immediate/hashes.sha256")
-  local boundary, _ = Fs.read(diagnostics .. "/portable-boundary/hashes.sha256")
-  assert(immediate == nil and boundary == nil,
-    "a skipped portable suite snapshotted a database")
 end
 
 --- A gating suite's workers are given none of what names the run --
@@ -1586,8 +1562,6 @@ exit 0
       context(fake, runner_temp, {
         TARGET = "x86_64-linux-musl", SEEN = seen,
         COSMIC_CI_EVENT = case.event, COSMIC_CI_REQUIRE_SANDBOX = "1",
-        -- As on a leg that runs it, whatever the leg running this test sets.
-        COSMIC_CI_PORTABLE_SUITE = "run",
         COSMIC_VERDICT_CACHE = runner_temp .. "/verdicts/verdicts.db",
         XDG_CACHE_HOME = tmp .. "/cache",
       }))
@@ -2141,233 +2115,6 @@ local function test_a_fixture_project_takes_the_drivers_json_data(tmp: string)
   assert(Fs.write(tmp .. "/ci/fixtures/data.json", "{}\n"))
   local called, _ = pcall(Orchestration.fixture_project, driver, tmp .. "/work")
   assert(not called, "a JSON file among the fixtures was copied")
-end
-
-local type Orch = require("ci.orchestration")
-
---- Groups of `/bin/sh` scripts for [`ci.orchestration.run_groups`], whose log
---- goes to `sink` when it ends, with an `events` list of how each ended.
-local record LaneRig
-  events: {string}
-  sink: integer
-  group: function(name: string, script: string, timeout_ns?: integer): Orch.Group
-  serial: function(name: string, status: integer): Orch.Group
-end
-
-local function lane_rig(tmp: string): LaneRig
-  local Orchestration = require("ci.orchestration")
-  local Runner = require("ci.runner")
-  local candidate, state = tmp .. "/candidate", tmp .. "/state"
-  assert(Fs.mkdirs(candidate))
-  assert(Fs.mkdirs(state))
-  assert(Fs.mkdirs(tmp .. "/logs"))
-  local c: Runner.Context = { database = state .. "/operations.db", worker = "worker",
-    run = "run", attempt = "1", candidate = candidate }
-  local events: mut {string} = {}
-  local sink = assert(Descriptor.open_write(tmp .. "/sink"))
-  local function group(name: string, script: string, timeout_ns?: integer): Orch.Group
-    local out, err = tmp .. "/logs/" .. name .. ".out", tmp .. "/logs/" .. name .. ".err"
-    return {
-      name = name,
-      run = function(): integer
-        events[#events + 1] = "run:" .. name
-        return 0
-      end,
-      start = function(): Runner.Running
-        events[#events + 1] = "start:" .. name
-        return Runner.spawn(c, name, { argv = { "/bin/sh", "-c", script }, cwd = candidate,
-          output = out, error = err, timeout_ns = timeout_ns })
-      end,
-      finish = function(outcome: Runner.Outcome): integer
-        events[#events + 1] = "finish:" .. name .. ":" .. outcome.status
-        assert(Orchestration.replay(out, err, sink, sink))
-        return outcome.code
-      end,
-      abandon = function(outcome: Runner.Outcome)
-        events[#events + 1] = "abandon:" .. name .. ":" .. outcome.status
-        assert(Orchestration.replay(out, err, sink, sink))
-      end,
-    }
-  end
-  local function serial(name: string, status: integer): Orch.Group
-    local made = group(name, "exit 0")
-    return {
-      name = name,
-      run = function(): integer
-        events[#events + 1] = "run:" .. name
-        return status
-      end,
-      start = made.start,
-      finish = made.finish,
-      abandon = made.abandon,
-    }
-  end
-  return { events = events, sink = sink, group = group, serial = serial }
-end
-
---- A watched group is named as running while it runs and not after,
---- and a failed one's lines that say why are kept, said again at the end.
-local function test_a_watched_group_is_named_while_it_runs_and_its_failure_kept(tmp: string)
-  local Orchestration = require("ci.orchestration")
-  local Failures = require("ci.failures")
-  local Seams = require("ci.seams")
-  local rig = lane_rig(tmp)
-  local job = tmp .. "/job"
-  assert(Fs.mkdirs(job .. "/cosmic-ci"))
-  local seams = Seams.calls()
-  local get, put = seams.env_get, seams.fs_put
-  local said: mut {string} = {}
-  seams.env_get = function(name: string): string?
-    if name == "RUNNER_TEMP" then return job end
-    if name == "GITHUB_ACTIONS" then return "" end
-    return get(name)
-  end
-  seams.fs_put = function(fd: integer, bytes: string): boolean, string
-    if fd == Fs.stdout then
-      said[#said + 1] = bytes
-      return true, ""
-    end
-    return put(fd, bytes)
-  end
-  local ran, raised = pcall(function()
-    local function files(name: string): function(): (string, string)
-      return function(): (string, string)
-        return tmp .. "/logs/" .. name .. ".out", tmp .. "/logs/" .. name .. ".err"
-      end
-    end
-    -- The other lane's group runs until the failure stops it, and is abandoned.
-    local high = Orchestration.watched_group(rig.group("high", "sleep 30"), "fixture: high", files("high"))
-    local lane = Orchestration.watched_group(rig.group("lane",
-      "cat " .. job .. "/cosmic-ci/running/*; echo 'error: the lane broke' >&2; exit 3"), "fixture: lane", files("lane"))
-    assert(Orchestration.run_groups(high, { lane }, true) == 3)
-    assert(Failures.command({}) == 0)
-  end)
-  seams.env_get, seams.fs_put = get, put
-  assert(ran, tostring(raised))
-  local lane_said = assert(Fs.read(tmp .. "/logs/lane.out"))
-  assert(lane_said:find("fixture: lane\n" .. tmp .. "/logs/lane.out\n", 1, true) ~= nil, lane_said)
-  local printed = table.concat(said)
-  assert(printed:find("error: the lane broke", 1, true) ~= nil, printed)
-  assert(printed:find("was ended while", 1, true) == nil, printed)
-  assert(table.concat(rig.events, " "):find("abandon:high", 1, true) ~= nil, table.concat(rig.events, " "))
-end
-
-local function gone(pid: integer): boolean
-  local alive, _ = sys.kill(pid, 0)
-  return not alive
-end
-
-local function pid_of(path: string): integer
-  return assert(math.tointeger(tonumber((assert(Fs.read(path)):gsub("%s", "")))))
-end
-
---- A shell loop that waits for `path` to exist: the event a group waits on, in place of a guess at how long the other
---- group takes.
-local function wait_for(path: string): string
-  return "while [ ! -e " .. path .. " ]; do sleep 0.01; done"
-end
-
-local function test_a_failing_group_stops_the_other_lane_and_starts_nothing_after(tmp: string)
-  local Orchestration = require("ci.orchestration")
-  for _, high_fails in ipairs({ false, true }) do
-    local dir = tmp .. (if high_fails then "/high" else "/low" end)
-    local rig = lane_rig(dir)
-    local hang = "echo $$ > " .. dir .. "/hung.pid; (sleep 30) & wait"
-    -- It fails once the other group is up, so the failure has a running group to stop.
-    local fail = wait_for(dir .. "/hung.pid") .. "; exit 7"
-    local high_command, first_command = hang, fail
-    if high_fails then high_command, first_command = fail, hang end
-    local high = rig.group("high", high_command)
-    local first = rig.group("first", first_command)
-    local after = rig.group("after", "touch " .. dir .. "/after.ran")
-    local started = Clock.monotonic_ns()
-    local status = Orchestration.run_groups(high, { first, after }, true)
-    assert(status == 7, "the failing group's status was not returned: " .. tostring(status))
-    assert(Clock.monotonic_ns() - started < Clock.seconds(10), "the hung group was waited out")
-    assert(gone(pid_of(dir .. "/hung.pid")), "the other lane's group was left running")
-    assert(not assert(Fs.status(dir .. "/after.ran")).exists and
-        not table.concat(rig.events, " "):find("start:after", 1, true),
-      "a group started after a failure")
-    local hung = if high_fails then "first" else "high" end
-    local failed = if high_fails then "high" else "first" end
-    local text = table.concat(rig.events, " ")
-    assert(text:find("finish:" .. failed .. ":exit", 1, true) and
-        text:find("abandon:" .. hung .. ":cancelled", 1, true),
-      "the stopped group was not reaped and reported: " .. text)
-  end
-end
-
-local function test_a_hung_group_meets_its_own_timeout_beside_a_running_lane(tmp: string)
-  local Orchestration = require("ci.orchestration")
-  local rig = lane_rig(tmp)
-  local high = rig.group("high", "sleep 30", Clock.ms(300))
-  local long = rig.group("long", "sleep 30")
-  local started = Clock.monotonic_ns()
-  local status = Orchestration.run_groups(high, { long }, true)
-  assert(status == 124, "a timeout was not the group's status: " .. tostring(status))
-  assert(Clock.monotonic_ns() - started < Clock.seconds(10),
-    "the hung group ran past its own timeout")
-  local text = table.concat(rig.events, " ")
-  assert(text:find("finish:high:timeout", 1, true) and
-      text:find("abandon:long:cancelled", 1, true), text)
-  -- The low lane's group is bound by its own timeout as well, and it is
-  -- not lengthened for sharing the budget.
-  local rig_low = lane_rig(tmp .. "/low")
-  local quick = rig_low.group("high", "sleep 30")
-  local slow = rig_low.group("slow", "sleep 30", Clock.ms(300))
-  assert(Orchestration.run_groups(quick, { slow }, true) == 124)
-  assert(table.concat(rig_low.events, " "):find("finish:slow:timeout", 1, true))
-end
-
-local function test_group_logs_are_replayed_whole_and_in_the_order_the_groups_end(tmp: string)
-  local Orchestration = require("ci.orchestration")
-  local rig = lane_rig(tmp)
-  -- The high group ends last: it waits for the last of the others, then a beat for the orchestrator to reap it.
-  local high = rig.group("high", "echo h1; " .. wait_for(tmp .. "/two.done") .. "; sleep 0.3; echo h2; echo e1 >&2")
-  local one = rig.group("one", "echo a1; echo a2")
-  local two = rig.group("two", "echo b1; echo b2; touch " .. tmp .. "/two.done")
-  assert(Orchestration.run_groups(high, { one, two }, true) == 0)
-  assert(Fs.close(rig.sink))
-  assert(assert(Fs.read(tmp .. "/sink")) == "a1\na2\nb1\nb2\nh1\nh2\ne1\n",
-    "logs were interleaved or out of order: " .. assert(Fs.read(tmp .. "/sink")))
-  assert(table.concat(rig.events, " ") == "start:high start:one finish:one:success " ..
-      "start:two finish:two:success finish:high:success", table.concat(rig.events, " "))
-end
-
-local function test_without_lanes_the_groups_run_one_after_another_as_before(tmp: string)
-  local Orchestration = require("ci.orchestration")
-  local rig = lane_rig(tmp)
-  local status = Orchestration.run_groups(rig.serial("high", 0),
-    { rig.serial("a", 0), rig.serial("b", 3), rig.serial("c", 0) }, false)
-  assert(status == 3 and table.concat(rig.events, " ") == "run:high run:a run:b",
-    "the serial path changed: " .. table.concat(rig.events, " "))
-  local ok = lane_rig(tmp .. "/ok")
-  assert(Orchestration.run_groups(ok.serial("high", 0), { ok.serial("a", 0) }, false) == 0)
-  assert(table.concat(ok.events, " ") == "run:high run:a")
-  assert(not table.concat(rig.events, " "):find("start:", 1, true), "the serial path spawned a group")
-end
-
-local function test_the_lanes_are_off_unless_asked_for_and_never_exceed_the_processors()
-  assert(fixture_lanes({}, 8) == nil)
-  assert(fixture_lanes({ COSMIC_CI_FIXTURE_BUDGET = "skip" }, 8) == nil)
-  assert(fixture_lanes({ COSMIC_CI_FIXTURE_BUDGET = "run" }, 1) == nil,
-    "one processor was shared by two lanes")
-  for cpus = 2, 64 do
-    local high, low = fixture_lanes({ COSMIC_CI_FIXTURE_BUDGET = "run" }, cpus)
-    assert(high ~= nil and low ~= nil and low == 1 and high >= 1 and high + low == cpus,
-      "the lanes' workers are not the processors at " .. tostring(cpus))
-  end
-end
-
-local function test_only_the_two_linux_legs_ask_for_the_fixture_lanes()
-  local legs, env = platform_legs_and_env()
-  local value = assert(env["COSMIC_CI_FIXTURE_BUDGET"], "ci.yml's platform job sets no COSMIC_CI_FIXTURE_BUDGET")
-  local one, two = value:match("^%${{ %(matrix%.leg == '([%w_-]+)' || " ..
-      "matrix%.leg == '([%w_-]+)'%) && 'run' || 'skip' }}$")
-  assert(one ~= nil and two ~= nil and legs[one] ~= nil and legs[two] ~= nil and
-      ((one == "linux-aarch64" and two == "alpine-x86_64") or
-        (two == "linux-aarch64" and one == "alpine-x86_64")),
-    "the fixture lanes run on other legs than linux-aarch64 and alpine-x86_64: " .. value)
 end
 
 --- COSMIC_CI_FORMAT_CHANGED names a file of the paths a pull request

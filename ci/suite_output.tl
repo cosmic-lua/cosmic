@@ -48,7 +48,7 @@ local record SuiteOutput
     --- "runtime", ...), its digest's prefix as said ("" for none).
     mut parts?: {string:string}
     --- What the verdict cache held when the run began: its census
-    --- line's list as said ("" for "no rows"), which `held` reads;
+    --- line's list as said ("" for "no rows");
     --- nil where the run said none.
     mut held?: string
   end
@@ -56,12 +56,6 @@ local record SuiteOutput
   record Read
     figures: Figures
     status: string
-  end
-  --- One set of key parts a verdict cache's rows name (`parts`, {} for
-  --- rows that name none), and how many rows it keys.
-  record Held
-    parts: {string:string}
-    rows: integer
   end
 end
 
@@ -107,22 +101,6 @@ local function fail_figures(detail: string, into: SuiteOutput.Figures): boolean
   end
   into.sandbox = assert(rest):match("^; (.*)$") or ""
   return true
-end
-
---- The sets of key parts a census line's list ([`Figures.held`]) names,
---- as said, the most rows first; none for "" (a cache with no rows).
-function SuiteOutput.held(list: string): {SuiteOutput.Held}
-  local out: mut {SuiteOutput.Held} = {}
-  for group in (list .. "; "):gmatch("(.-); ") do
-    local rows, named = group:match("^(%d+) rows? under (.*)$")
-    local count = number(rows)
-    if count ~= nil and named ~= nil then
-      local parts: {string:string} = {}
-      if named ~= "no parts named" then parts = parts_of(named) end
-      out[#out + 1] = { rows = count, parts = parts }
-    end
-  end
-  return out
 end
 
 --- The figures `text`, a suite's stdout, holds: its last summary line's,

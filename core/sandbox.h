@@ -373,8 +373,8 @@ struct grant_set {
 void cosmic_grant_set_free (struct grant_set *set);
 
 /* Where a walk of a grant is ([`cosmic_grant_open`]): beneath a grant
- * (`granted`), and beneath one that writes (`held`): its index, and the
- * directory it is. */
+ * (`granted`), one of those on the way writing (`held`), and of the
+ * grant a link is bound to, the index and the directory it is. */
 struct grant_way {
   bool held;
   bool granted;
