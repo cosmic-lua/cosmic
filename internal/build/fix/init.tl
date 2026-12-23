@@ -1505,6 +1505,9 @@ local record Fix
   mut findings?: {string}
   --- Why their build of the whole tree failed, where it did.
   mut tree_unbuilt?: tree_checks.Unbuilt
+  -- Whether a narrowed run's build failed: `unbuilt` is set too where it passed and left out a file apart that the run
+  -- names, whose projection is the tree's as it stands.
+  mut build_failed?: boolean
   --- The check of `ci/` on the pinned release, running beside the tree's ([`internal.build.fix.pinned_ci`]).
   mut ci?: PinnedCi.Started
 
@@ -2113,6 +2116,7 @@ local function find_unbuilt(ctx: Fix)
   if not picked.whole then
     local built, why = rebuild.here(voice.verb, true)
     if not built then unbuilt = why end
+    ctx.build_failed = not built
     fresh = built and rebuild.held() == ""
     -- A build that refused only files apart from the tool (a scratch script at the root, another app) wrote the
     -- projection without them: the run fails for them only where it names one, and says why they were left out.
@@ -2495,7 +2499,7 @@ local function check_links(ctx: Fix)
     end
     local source = context()
     -- Known already where the run's own build failed: the links then hold back every write, whichever file is read first.
-    local why = if tree_unbuilt ~= nil then tree_unbuilt.why else ctx.unbuilt end
+    local why = if tree_unbuilt ~= nil then tree_unbuilt.why elseif ctx.build_failed == true then ctx.unbuilt else nil end
     if why ~= nil then leave_why(source, why) end
     local memo: Sqlite.Handle? = nil
     local kept: fix.LinkMemo? = nil
