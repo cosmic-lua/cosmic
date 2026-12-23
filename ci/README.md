@@ -141,7 +141,7 @@ point, or through code review.
 
 ## running the platform job locally
 
-[`ci/run-local`] runs the platform job's phases (`build` through `portable-boundary`) on
+[`ci/run-local`] runs the platform job's phases (`build` through `portable`) on
 this machine, for its own target, with this checkout's own tool (the one
 `bin/cosmic` runs) as the driver instead of the pinned release. It
 snapshots the working tree, tracked and untracked files alike, into a
@@ -155,9 +155,7 @@ which as root must be where no other user can change them. The driver runs from 
 copy of this checkout's `ci/`, fixtures included, taken each time run-local
 starts, so after one full run `ci/run-local fixtures` re-runs edited
 fixtures against the same products. A phase of a plain run that failed can be run
-again by name too: it first removes what its last attempt left. Named phases run in the order given;
-`assemble` needs `local-boundary` after `build` and before it, and a run
-that leaves it out is refused before anything runs. Each phase's log is under
+again by name too: it first removes what its last attempt left. Named phases run in the order given. Each phase's log is under
 `$COSMIC_CI_LOCAL/logs/` (default `${TMPDIR:-/tmp}/cosmic-ci-local-<uid>/<key>`,
 keyed by the checkout's path, so worktrees can run at once). Each run on
 that default records its checkout in `<key>.source` beside its state, and

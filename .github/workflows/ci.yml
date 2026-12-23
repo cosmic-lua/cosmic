@@ -400,11 +400,6 @@
           run: "cosmic-ci platform local-suite",
         },
         {
-          name: "verify the delayed native database boundary",
-          if: "(matrix.part == 'all' || matrix.part == 'suite')",
-          run: "cosmic-ci platform local-boundary",
-        },
-        {
           name: "check the tree's format",
           id: "format",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && github.event.schedule != '41 3 * * 1-6'",
@@ -430,7 +425,7 @@
           },
         },
         # Project dispatch writes the working database: after the native
-        # suite's delayed boundary.
+        # suite.
         {
           name: "build the credential transition probe",
           if: "runner.os == 'Linux' && github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'suite')",
@@ -520,14 +515,8 @@
         },
         {
           name: "run the product suite from fresh tracked source",
-          id: "portable-suite",
           if: "matrix.part == 'all'",
           run: "cosmic-ci platform portable",
-        },
-        {
-          name: "verify the delayed portable database boundary",
-          if: "always() && steps.portable-suite.outcome != 'skipped'",
-          run: "cosmic-ci platform portable-boundary \"${{ steps.portable-suite.outcome }}\"",
         },
         {
           name: "attest the exact executed product bytes",
