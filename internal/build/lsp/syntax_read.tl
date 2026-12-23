@@ -1,6 +1,5 @@
 --- What `cosmic lsp` ([`internal.build.lsp.check`]) reads of a document: what a build refuses of a text before it checks it and the plan
---- it compiles it by, the stub a `require` of it reads, the key of what it serves its dependents, the rewrite a build makes of
---- it ([`internal.build.syntax_shape_specs`]) and the pipeline's compile of it ([`internal.build.pipeline`]). All of it is read off the new
+--- it compiles it by, the stub a `require` of it reads, the key of what it serves its dependents and the pipeline's compile of it ([`internal.build.pipeline`]). All of it is read off the new
 --- checker's syntax tree.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ast = require("lang.ast")
@@ -9,9 +8,6 @@ local Globals = require("internal.build.syntax_globals")
 local Lexer = require("lang.lexer")
 local Node = require("internal.build.syntax_node")
 local Pipeline = require("internal.build.pipeline")
-local RecordCalls = require("internal.build.syntax_record_calls")
-local RecordSplices = require("internal.build.syntax_record_splices")
-local ShapeSpecs = require("internal.build.syntax_shape_specs")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxAnalyzer = require("internal.build.syntax_analyzer")
 local SyntaxStub = require("internal.build.syntax_stub")
@@ -63,30 +59,6 @@ function syntax_read.token_parts(text: string, file: string): {string}
   return parts
 end
 
---- What [`RecordSplices.splices`] finds of `text`, the file `name`, the module `path`, which `build` holds as that text: the calls
---- the build completes are found in the whole text, which the new checker reads fast enough that a stub of it is not worth the
---- reading. `count` is called when the text has a call of [`Shape.record_of`], to tell the session how many it found whole. With
---- `recovered`, the calls of a text that does not parse are found too.
-function syntax_read.splices(build: Driver.Build, name: string, text: string, path: string,
-                             count: function(), recovered?: boolean): RecordCalls.Found
-  if text:find("record_of(", 1, true) ~= nil then count() end
-  return RecordSplices.splices(build, path, name, text, recovered)
-end
-
---- The byte of the document's own text at byte `offset` of it as spliced (`splices`, the last first, as
---- [`ShapeSpecs.splices`] returns them). A byte a splice put in is the byte the splice follows.
-function syntax_read.unspliced(splices: {ShapeSpecs.Splice}, offset: integer): integer
-  local shift = 0
-  for i = #splices, 1, -1 do
-    local one = assert(splices[i])
-    local first = one.at + shift + 1
-    if offset < first then break end
-    if offset < first + #one.text then return one.at end
-    shift = shift + #one.text
-  end
-  return offset - shift
-end
-
 --- What the modules `sites` (the `require`s of a document) name that the stage lists are refused for when the program lowers
 --- them, the errors of reading their declarations (a type they name that is none): each at the `require` that reaches it, since
 --- the module is not checked and its own errors show only where it is open. The fork checked the document against the
@@ -119,11 +91,6 @@ local function broken(pipeline: Pipeline.Built, sites: {Site}, listed: function(
     end
   end
   return out
-end
-
---- `text` with each of `splices` put in, as [`ShapeSpecs.spliced`] does.
-function syntax_read.applied(text: string, splices: {ShapeSpecs.Splice}): string
-  return ShapeSpecs.spliced(text, splices)
 end
 
 --- What a build refuses of `text` before it checks it, and the plan it compiles it by: a `global`, an analysis it refuses (a
@@ -238,7 +205,7 @@ function syntax_read.refusals_of(told: {Driver.Told}): {Refusal}
 end
 
 --- What the new checker refuses of the module `compiled` in the program of `pipeline` that a session holds ([`internal.build.lsp.held`]),
---- whose text is the document's as spliced ([`internal.build.lsp.syntax_read`]): every error and warning the checker finds and what else the pipeline
+--- whose text is the document's, the calls a build completes completed ([`TreeProgram.splice`]): every error and warning the checker finds and what else the pipeline
 --- refuses ([`Pipeline.review`]: in a module of the discipline its contracts and the calls it judged no rule of, in a
 --- standard-library module its stub, the generator's own refusals), each worded as a build words it. The checker's errors are
 --- refusals here: the new checker words them itself ([`internal.build.error_render`]). A declaration file is checked and

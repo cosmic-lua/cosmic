@@ -2034,7 +2034,8 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
    *   bound shows that file alone; its procfs is its pid namespace's, so
    *   /proc/N/root is the sandbox's own root, and /proc/self/fd/N its own
    *   descriptors. Its mounts are private (core/sandbox_root.c's `build_root`), and the host's
-   *   is detached from it by pivot_root, which no process the sandbox has
+   *   is detached from it, or beneath it (core/sandbox_root.c's
+   *   `enter_root`), which no process the sandbox has
    *   keeps open: a descriptor handed is checked (above), the rest are
    *   closed.
    *

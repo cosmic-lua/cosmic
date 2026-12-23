@@ -253,6 +253,11 @@ end
 --- refused or was unreachable: a dial that is to say more logs it.
 local type Dial = RelayRouteServe.Dial
 
+--- What a yes of a start's [`Options.ask_connect`] opens: "once" the one
+--- connection asked about, "run" every connection to that host and port
+--- while the program runs.
+local type Approval = RelayRouteServe.Approval
+
 local record Options
   --- The child's whole environment, by name: it replaces this process's
   --- rather than adding to it. Nil inherits this process's.
@@ -396,7 +401,9 @@ local record Options
   ---     remount nothing wider: the mounts it copies into a user namespace
   ---     of its own are locked (read-only, noexec, nosuid and nodev stay),
   ---     and in the sandbox's own user namespace it has no capability to
-  ---     mount at all.
+  ---     mount at all. It may not call umount2 or pivot_root, which
+  ---     bubblewrap and a cosmic released before 2026-12-23 build a
+  ---     root with: a sandbox of theirs fails to start there.
   ---   - What Landlock told apart and a bind cannot is refused at the
   ---     start, naming the letters to add: `w` without `c` on a directory
   ---     (a writable bind lets it make and remove files, too), `c` without
@@ -742,6 +749,26 @@ local record Options
   --- what is kept of these is for the caller to bound. One with neither
   --- `tailnet` nor `routes` raises.
   route_failed?: function(host: string, port: integer, failure: Failure)
+  --- Asked whether the program may connect to `host` at `port`, a target no
+  --- `connect` grant of the policy matches, which is refused without this:
+  --- so that a person can be asked, shown the exact host and port. `host`
+  --- is a name in lower case, or a numeric address with no brackets. The
+  --- answer is "once" or "run" ([`Approval`]), or nil for no. It opens that
+  --- host and port alone, and is no literal grant: a name the relay resolves
+  --- to a loopback, private or metadata address is still refused, and such
+  --- an address, or a name such as `localhost`, is refused with no question.
+  --- Behind an `https_proxy` the proxy resolves the name, as it does a
+  --- granted one, and the relay cannot check its address.
+  ---
+  --- It runs in a task of the run while the program waits, one for each
+  --- connection, so several may be asked at once, of one target too: a "run"
+  --- settles them all. A question is cancelled after five minutes, when the
+  --- program closes or half-closes its connection, and when it ends; that,
+  --- and what it raises, is a no. The relay keeps a "run" and no other answer: the next
+  --- connection asks again. A start with it runs in a task of [`Poll.run`],
+  --- whose task serves the relay until the relay ends, and needs a policy
+  --- with a `connect`, or fails.
+  ask_connect?: function(host: string, port: integer): Approval?
 end
 
 --- What [`Handle.try_wait`] returns.
@@ -851,6 +878,8 @@ end
 --- Why a start with routes and no relay fails: nothing would ask for them.
 local UNRELAYED_ROUTES <const> = "routes are given, but the policy grants no connect, so no relay asks for them: " ..
   "grant each routed target"
+--- The same of a start with [`ask_connect`].
+local UNRELAYED_ASK <const> = "ask_connect is given, but the policy grants no connect, so no relay asks: grant a target"
 
 local function unfit(why: string): nil, Failure
   return nil, Failure.new("sandbox: policy: " .. why)
@@ -2156,6 +2185,7 @@ local record Child
   type Result = Result
   type Options = Options
   type Dial = Dial
+  type Approval = Approval
   type Credentials = Credentials
   type RelayLog = RelayLog
   type TryWait = TryWait
@@ -2237,6 +2267,9 @@ local function validate(argv: {string}, opts: Options)
   end
   if opts.route_failed ~= nil and opts.tailnet == nil and routes == nil then
     error("child: route_failed is told of the connections of tailnet and routes: give one of them", 3)
+  end
+  if opts.ask_connect ~= nil and opts.policy == nil and opts.layers == nil then
+    error("child: ask_connect needs a policy, whose connect it adds to", 3)
   end
   local suffix = opts.tailnet_suffix
   if suffix ~= nil then
@@ -3315,6 +3348,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
+  if not relayed and opts.ask_connect ~= nil then return unfit(UNRELAYED_ASK) end
   local file = isolates(merged, "file")
   local proc = isolates(merged, "proc")
   local nest = require("cosmic.sandbox").nests(merged)
@@ -3578,6 +3612,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
+  if not relayed and opts.ask_connect ~= nil then return unfit(UNRELAYED_ASK) end
   -- The child leads a session of its own, so that it has no controlling
   -- terminal (the caller's would let it push input into the caller's
   -- session): a session is a group of its own too, so a start that wants
@@ -3754,7 +3789,7 @@ local record RelayPrep
   port?: integer
   --- The channel the relay asks this process for routed connections
   --- over, where the start routes a target ([`Options.routes`], or a
-  --- tailnet node's).
+  --- tailnet node's) or is asked about others ([`Options.ask_connect`]).
   route?: RelayRoute
 end
 
@@ -3775,6 +3810,8 @@ local record RelayRoute
   failed?: RelayRouteServe.Failed
   --- What makes each connection, refusing a target not routed.
   dial: RelayRouteServe.Dial
+  --- What is asked about a target no grant matches ([`Options.ask_connect`]).
+  decide?: RelayRouteServe.Decide
   --- Whether `mine` is served, and so closed by the task serving it.
   mut serving: boolean
 end
@@ -3836,17 +3873,22 @@ end
 --- The route the merged policy's `connect` needs, as
 --- [`internal.cosmic.route_plan`] plans it from the start's options and
 --- `status`, its node's as the start read it, bound into `handover` (its
---- descriptor at [`ROUTE_FD`], its config's `routed` and `route_fd`, and
---- its `close`, which closes both ends where the route is not yet
---- served): nil and "" where nothing is routed, or nil and why.
+--- descriptor at [`ROUTE_FD`], its config's `routed`, `asks` and
+--- `route_fd`, and its `close`, which closes both ends where the route is
+--- not yet served): nil and "" where nothing is routed or asked, or nil and
+--- why.
 local function relay_route(connect: {string}, opts: Options, status: TsStatus.Status?,
                            handover: RelayConfig.Handover): RelayRoute?, string
   local plan, plan_trouble = require("internal.cosmic.route_plan").of(connect, { routes = opts.routes, node = opts.tailnet,
     status = status, suffix = opts.tailnet_suffix })
   if plan == nil then return nil, plan_trouble end
   local routed = plan.routed
-  if #routed == 0 then return nil, "" end
+  local decide = opts.ask_connect
+  if #routed == 0 and decide == nil then return nil, "" end
   if not Poll.in_task() then
+    if decide ~= nil then
+      return nil, "ask_connect is answered by this process, which serves the relay in a task of Poll.run: start the child in one"
+    end
     local how = if plan.own == 0 then "goes through the tailnet node, which this process serves" else
       "is routed by this process, which serves" end
     return nil, "connect \"" .. routed[1]! .. "\" " .. how .. " the relay in a task of Poll.run: start the child in one"
@@ -3854,9 +3896,12 @@ local function relay_route(connect: {string}, opts: Options, status: TsStatus.St
   local pair, pair_trouble = require("internal.cosmic.socket").pair()
   if pair == nil then return nil, "the relay's route: " .. pair_trouble end
   local mine, theirs = assert(pair[1]), assert(pair[2])
-  local route: RelayRoute = { mine = mine, theirs = theirs, serving = false, dial = plan.dial, failed = opts.route_failed }
+  local route: RelayRoute = { mine = mine, theirs = theirs, serving = false, dial = plan.dial, failed = opts.route_failed,
+    decide = decide }
   handover.fds[ROUTE_FD] = theirs:fd()
-  handover.config.routed, handover.config.route_fd = routed, ROUTE_FD
+  handover.config.route_fd = ROUTE_FD
+  if #routed > 0 then handover.config.routed = routed end
+  if decide ~= nil then handover.config.asks = true end
   local closing = handover.close
   handover.close = function()
     closing()
@@ -3939,9 +3984,9 @@ local function serve_route(prep: RelayPrep)
   if route == nil then return end
   route.serving = true
   local _, _ = route.theirs:close()
-  local mine, dial, failed = route.mine, route.dial, route.failed
+  local mine, dial, failed, decide = route.mine, route.dial, route.failed, route.decide
   Poll.spawn(function()
-    require("internal.cosmic.relay_route").serve(mine:fd(), dial, nil, failed)
+    require("internal.cosmic.relay_route").serve(mine:fd(), dial, nil, failed, decide)
     local _, _ = mine:close()
   end)
 end

@@ -261,7 +261,7 @@ end
 -- the code a compile is keyed by.
 -- internal/build/fixed_point_walks_test.tl holds it outside all four, on every
 -- change, so a require that brings it into one fails there and not only
--- in this case, on Sunday's scheduled run.
+-- in this case, on a train.
 local function test_a_self_rebuild_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "outside", "internal/build/todos.tl", commented, "nothing", "none")
 end

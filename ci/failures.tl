@@ -154,7 +154,7 @@ local named: Named = { count = 0 }
 
 --- Names `phase` as running, its output going to the files `out` and
 --- `err`, until [`Failures.done`] is given what this returns. Several
---- can run at once (the fixtures' lanes). A name that cannot be written
+--- can run at once. A name that cannot be written
 --- fails nothing, and returns a name `done` ignores.
 function Failures.begin(phase: string, out: string, err: string): string
   named.count = named.count + 1

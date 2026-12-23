@@ -12,7 +12,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local MainBranch = require("ci.main_branch")
-local PrereleaseSweep = require("ci.prerelease_sweep")
+local FailedJobs = require("ci.failed_jobs")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
@@ -85,7 +85,7 @@ local function test_of(line: string): string?
   return line:match("^test: FAIL  ([%w_%.]+_test [%w_]+)%f[^%w_]")
 end
 
-local function said_by(failed: PrereleaseSweep.Failed): Said
+local function said_by(failed: FailedJobs.Run): Said
   local said: Said = { faults = {}, order = {}, silent = {}, full = {} }
   for _, job in ipairs(failed.jobs) do
     local told = false
@@ -140,7 +140,7 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
   local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" .. tostring(id)))
   local run = assert(RUN:decode_into(text))
   local out: mut {string} = { "run " .. described(run) }
-  local failed = PrereleaseSweep.failed_messages(client, repository, id)
+  local failed = FailedJobs.of(client, repository, id)
   local ended = run.status == "completed"
   if #failed.jobs == 0 then
     out[#out + 1] = if not ended then "no job of it has failed yet"
@@ -159,7 +159,7 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
   end
   local there: Said = { faults = {}, order = {}, silent = {}, full = {} }
   if main ~= nil and main.conclusion == "failure" then
-    there = said_by(PrereleaseSweep.failed_messages(client, repository, main.id))
+    there = said_by(FailedJobs.of(client, repository, main.id))
   end
   local tests, too = 0, 0
   for _, name in ipairs(here.order) do

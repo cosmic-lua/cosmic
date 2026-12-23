@@ -1,12 +1,10 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 local Descriptor = require("ci.descriptor")
 local Runner = require("ci.runner")
 local Seams = require("ci.seams")
 local Sqlite = require("cosmic.sqlite")
-local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 --- The tests start /bin/sh and the programs it runs.
@@ -264,141 +262,8 @@ local function test_phase_rejects_a_candidate_database_before_its_action(tmp: st
   assert(not ran.value and not assert(Fs.status(context.database)).exists, "a refused phase did work")
 end
 
-local function spawn_context(tmp: string): Runner.Context
-  local candidate, state = tmp .. "/candidate", tmp .. "/state"
-  assert(Fs.mkdirs(candidate))
-  assert(Fs.mkdirs(state))
-  return { database = state .. "/operations.db", worker = "worker",
-    run = "run", attempt = "1", candidate = candidate }
-end
-
-local function completes(database: string): Sqlite.Rows
-  local db = assert(Sqlite.open(database))
-  local rows = assert(db:rows([[
-    SELECT s.phase, c.status, coalesce(c.exit_code, -1), c.timed_out
-      FROM operation_events s JOIN operation_events c ON c.start_id = s.id
-     WHERE c.event = 'complete' ORDER BY c.id
-  ]]))
-  assert(db:close())
-  return rows
-end
-
---- A shell command that ends only once the test releases it: it opens the named pipe `path` to read and write,
---- reads one line from it, then runs `after`. An order of ends then needs no sleep. The command holds the pipe open
---- itself, so the line [`release`] writes waits in it: a reader whose open blocked until a writer came can miss a
---- writer that opened and closed at once (macOS), and then wait for good.
-local function held(path: string, after: string): {string}
-  assert(sys.mkfifo(path, 384))
-  return { "/bin/sh", "-c", "exec 3<>\"$0\"; read -r _ <&3; exec 3<&-; " .. after, path }
-end
-
---- Lets the command `held` made for `path` go on, by a line written to its pipe: the open fails until the command
---- has opened the pipe, so it is tried again until then.
-local function release(path: string)
-  local writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
-  while writer == nil do
-    assert(Clock.sleep(Clock.ms(2)))
-    writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
-  end
-  assert(sys.write(writer, "go\n") == 3, "the line that releases the held command was not written whole")
-  local _, _ = sys.close(writer)
-end
-
-local function test_spawned_commands_run_at_once_and_are_reaped_in_the_order_they_end(tmp: string)
-  local c = spawn_context(tmp)
-  local slow = Runner.spawn(c, "slow", { argv = held(tmp .. "/slow.go", "exit 5"),
-    cwd = c.candidate, output = tmp .. "/slow.out" })
-  local quick = Runner.spawn(c, "quick", { argv = { "/bin/sh", "-c", "printf quick" },
-    cwd = c.candidate, output = tmp .. "/quick.out" })
-  local pending = { slow, quick }
-  local first = Runner.wait_any(pending)
-  assert(first == quick, "the command that ended first was not returned first")
-  local outcome = Runner.reap(first)
-  assert(outcome.code == 0 and outcome.status == "success")
-  assert(assert(Fs.read(tmp .. "/quick.out")) == "quick")
-  -- A command is reaped once: a second reap returns the same outcome.
-  assert(Runner.reap(first) == outcome)
-  release(tmp .. "/slow.go")
-  local second = Runner.wait_any({ slow })
-  assert(second == slow)
-  local late = Runner.reap(slow)
-  assert(late.code == 5 and late.status == "exit")
-  local rows = completes(c.database)
-  assert(#rows == 2 and assert(rows[1]):text(1) == "quick" and assert(rows[1]):text(2) == "success" and
-      assert(rows[2]):text(1) == "slow" and assert(rows[2]):text(2) == "exit" and assert(rows[2]):integer(3) == 5,
-    "spawned commands were not recorded once each, as they ended")
-  local reopened = assert(Descriptor.open_write(tmp .. "/quick.out"))
-  local closed, _ = Fs.close(reopened)
-  assert(closed, "a spawned command's descriptor stayed open")
-end
-
-local function test_a_spawned_command_keeps_its_own_timeout(tmp: string)
-  local c = spawn_context(tmp)
-  local hung = Runner.spawn(c, "hung", { argv = { "/bin/sh", "-c", "sleep 30" },
-    cwd = c.candidate, timeout_ns = Clock.ms(50) })
-  local fine = Runner.spawn(c, "fine", { argv = held(tmp .. "/fine.go", "exit 0"),
-    cwd = c.candidate })
-  local started = Clock.monotonic_ns()
-  local done = Runner.wait_any({ hung, fine })
-  assert(done == hung, "the command past its timeout was not the first to end")
-  local outcome = Runner.reap(hung)
-  assert(outcome.status == "timeout" and outcome.code == 124 and
-      Clock.monotonic_ns() - started < Clock.seconds(5), "a hang did not meet its own timeout")
-  -- The other keeps running, to its own end rather than the hang's.
-  assert(fine.handle ~= nil and not fine.reaped)
-  release(tmp .. "/fine.go")
-  assert(Runner.reap(fine).code == 0)
-end
-
-local function test_stopping_a_command_ends_its_process_group_and_records_it(tmp: string)
-  local c = spawn_context(tmp)
-  local running = Runner.spawn(c, "stuck", { argv = { "/bin/sh", "-c",
-    "echo $$ > " .. tmp .. "/pid; (sleep 30; echo late > " .. tmp .. "/late) & wait" },
-    cwd = c.candidate })
-  assert(Fixture.appears(tmp .. "/pid", assert(running.handle)), "the command never started")
-  local started = Clock.monotonic_ns()
-  local outcome = Runner.stop(running)
-  assert(outcome.status == "cancelled" and outcome.code == 130 and
-      Clock.monotonic_ns() - started < Clock.seconds(5), "a stop did not end the command")
-  assert(running.handle == nil and running.reaped, "a stopped command was left unreaped")
-  assert(Runner.stop(running) == outcome, "a command was stopped twice")
-  local rows = completes(c.database)
-  assert(#rows == 1 and assert(rows[1]):text(1) == "stuck" and assert(rows[1]):text(2) == "cancelled",
-    "a stopped command was not recorded")
-  -- The group's end has no descriptor to wait on here (a pipe poll hung on macOS), so this waits out the time
-  -- the late write would take; it only has to outlast the kill.
-  assert(Clock.sleep(Clock.ms(200)))
-  assert(not assert(Fs.status(tmp .. "/late")).exists, "a stop left the command's group running")
-end
-
-local function test_stopping_a_command_that_has_ended_keeps_its_outcome(tmp: string)
-  local c = spawn_context(tmp)
-  local running = Runner.spawn(c, "done", { argv = { "/bin/sh", "-c", "exit 9" },
-    cwd = c.candidate })
-  assert(Runner.wait_any({ running }) == running)
-  local outcome = Runner.stop(running)
-  assert(outcome.status == "exit" and outcome.code == 9,
-    "a stop made a command that had ended look cancelled")
-end
-
-local function test_a_command_that_cannot_start_is_returned_ended_and_recorded(tmp: string)
-  local c = spawn_context(tmp)
-  local missing = Runner.spawn(c, "missing", { argv = { "/missing/command" }, cwd = c.candidate })
-  local unwritable = Runner.spawn(c, "unwritable", { argv = { "/bin/sh", "-c", "exit 0" },
-    cwd = c.candidate, output = tmp .. "/absent/out" })
-  assert(missing.outcome and unwritable.outcome)
-  assert(Runner.wait_any({ missing, unwritable }) == missing)
-  assert(Runner.reap(missing).status == "start-error")
-  assert(Runner.reap(unwritable).status == "error")
-  local rows = completes(c.database)
-  assert(#rows == 2 and assert(rows[1]):text(2) == "start-error" and assert(rows[2]):text(2) == "error",
-    "commands that could not start were not recorded")
-end
-
 local function test_a_start_failure_keeps_the_reason_it_was_given(tmp: string)
-  local c = spawn_context(tmp)
-  local missing = Runner.spawn(c, "missing", { argv = { "/missing/command" }, cwd = c.candidate })
-  local outcome = Runner.reap(missing)
+  local outcome = Runner.execute({ argv = { "/missing/command" }, cwd = tmp })
   assert(outcome.status == "start-error" and outcome.trouble ~= nil and outcome.trouble ~= "child operation failed" and
       outcome.trouble ~= "child start failed", tostring(outcome.trouble))
 end

@@ -3,7 +3,8 @@
  * setns, chroot -- as members of [`internal.cosmic.testing`], so a test
  * can ask whether a program inside a sandbox is refused them; and a
  * listen and a connect at an abstract unix name, so a test can play a
- * host service there and ask whether such a program reaches it. Every core
+ * host service there and ask whether such a program reaches it;
+ * and the making of a System V object. Every core
  * carries them, unlike the rest of that table (core/testing.h).
  */
 
