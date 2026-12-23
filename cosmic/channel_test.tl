@@ -351,7 +351,8 @@ local function test_a_receiver_that_loses_its_item_still_times_out_on_time()
     -- A wait begun again here would end at 450 ms.
     assert(Clock.sleep(Clock.ms(150)))
     -- The send notices the receiver; the item is gone before it runs.
-    assert(queue:send(1))
+    -- `try_send` never gives way, so the receive after it is the first call to ask, and keeps the turn.
+    assert(queue:try_send(1))
     assert(took(queue) == "1")
     assert(receiver:join())
     assert(why == Poll.TIMEOUT)

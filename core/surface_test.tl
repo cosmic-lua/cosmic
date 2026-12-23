@@ -166,6 +166,30 @@ local function test_big_strings_keep_their_bytes_through_reused_blocks()
   end
 end
 
+--- `math.floor` and `math.ceil` return an integer, as they are declared to, or raise.
+local function test_floor_and_ceil_return_an_integer_or_raise()
+  for name, round in pairs({ floor = math.floor, ceil = math.ceil }) do
+    for _, x in ipairs({ 1e300, -1e300, 2.0 ^ 63, 1 / 0, -1 / 0, 0 / 0 }) do
+      local why = Test.raises(function() round(x) end)
+      assert(why:find("number has no integer representation", 1, true) ~= nil, name .. ": " .. why)
+    end
+    for _, whole in ipairs({ 0, 7, -7, math.maxinteger, math.mininteger }) do
+      assert(round(whole) == whole and math.type(round(whole)) == "integer", name .. " " .. tostring(whole))
+    end
+    assert(round(-2.0 ^ 63) == math.mininteger and math.type(round(-2.0 ^ 63)) == "integer")
+  end
+  assert(math.floor(1.5) == 1 and math.floor(-1.5) == -2 and math.ceil(1.5) == 2 and math.ceil(-1.5) == -1)
+  assert(math.type(math.floor(1.5)) == "integer" and math.type(math.ceil(1.5)) == "integer")
+  local function read(text: string): any
+    return assert(load("return math.floor(" .. text .. ")"))()
+  end
+  assert(read("'2.5'") == 2)
+  for _, wrong in ipairs({ "nil", "'x'", "1e300", "{}" }) do
+    local why = Test.raises(function() read(wrong) end)
+    assert(why:find("bad argument #1 to 'floor'", 1, true) ~= nil, why)
+  end
+end
+
 --- `table.sort` sorts a short list on the stack and a longer one in a copy: a comparator sees neither, so one that
 --- shortens the list is never given nil, and one that raises leaves the list as it was.
 local function test_sort_gives_a_comparator_the_elements_alone()

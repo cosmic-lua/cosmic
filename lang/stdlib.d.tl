@@ -222,10 +222,14 @@ do
     acos: function(x: number): number
     asin: function(x: number): number
     atan: function(y: number, x?: number): number
+    --- The least integer not below `x`. Unlike Lua's, it raises where no integer equals the result: for `1e300`, an
+    --- infinity or NaN.
     ceil: function(x: number): integer
     cos: function(x: number): number
     deg: function(x: number): number
     exp: function(x: number): number
+    --- The greatest integer not above `x`. Unlike Lua's, it raises where no integer equals the result: for `1e300`, an
+    --- infinity or NaN.
     floor: function(x: number): integer
 
     fmod: function(x: integer, y: integer): integer

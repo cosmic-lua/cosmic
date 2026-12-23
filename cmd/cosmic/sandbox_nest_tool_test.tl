@@ -107,7 +107,8 @@ end
   while Fs.read(tmp .. "/moved") == nil do
     runs = runs + 1
     assert(runs < 100, "no start's directory was moved")
-    local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--grant", tmp .. ":r", "--", program, "--version" }, top)
+    local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--grant", tmp .. ":r",
+      "--grant", program .. ":rx", "--", program, "--version" }, top)
     if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then Test.skip(ran.err) end
     if ran.code ~= 0 then
       -- The mover writes `moved` just after it moves the directory, so a start can fail before it is there.

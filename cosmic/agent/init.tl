@@ -1702,7 +1702,8 @@ local function loop(s: Agent.Session): boolean, string
   local spent: Spent = { tokens = 0, cost = 0.0, turns = 0, started = Clock.monotonic_ns() }
   local budget = s.budget
   local most_seconds = if budget ~= nil then budget.seconds else nil end
-  local deadline = if most_seconds ~= nil then spent.started + math.floor(most_seconds * 1e9) else nil end
+  -- A budget of centuries, which no integer of nanoseconds holds, is none.
+  local deadline = if most_seconds ~= nil and most_seconds < 2 ^ 32 then spent.started + math.floor(math.max(most_seconds, 0) * 1e9) else nil end
   -- How many replies in a row held a broken call: past a few, the model is not getting it right.
   local broken_replies = 0
   -- Whether a summary is no more asked for this turn, since one failed: each would cost about what a request does.
