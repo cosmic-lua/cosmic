@@ -53,7 +53,7 @@
 local Verb = require("cmd.cosmic.help.time")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
-local Json = require("cosmic.json")
+local type Json = require("cosmic.json")
 local Clock = require("cosmic.clock")
 local Time = require("cosmic.time")
 local bare = require("internal.build.bare")
@@ -460,7 +460,7 @@ end
 
 --- `cosmic time [subcommand] ...`: prints what it is asked and returns the
 --- exit code: 0 done, 1 an `add` with no result, 2 a command line or an input it
---- cannot read.
+--- cannot read, 5 when the answer cannot be written.
 --- @param argv the command line, `time` at slot 1
 --- @param io where the text is written and the clock read; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
