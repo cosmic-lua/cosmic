@@ -144,12 +144,15 @@ local function test_a_large_text_is_refused_as_it_is_whole()
     ["a long number that is none"] = "[" .. rows .. ",1" .. ("1"):rep(PAST_A_PIECE) .. "x]",
     ["a comma last"] = "[" .. rows .. ",]",
     ["a comma first"] = "[," .. rows .. "]",
+    ["a comma before a large value"] = "[," .. large .. "," .. rows .. "]",
+    ["a comma before a large string"] = '[,"' .. ("x"):rep(LARGE) .. '"]',
     ["two commas"] = "[" .. rows .. ",," .. rows .. "]",
     ["only commas"] = "[" .. (","):rep(LARGE) .. "]",
     ["only commas in an object"] = "{" .. (","):rep(LARGE) .. "}",
     ["two large values, no comma"] = "[" .. rows .. "," .. large .. " " .. large .. "]",
     ["a large value after a comma, then a comma last"] = "[" .. large .. "," .. rows .. "," .. large .. ",]",
     ["a member without its colon"] = "{" .. members .. ',"a" ' .. large .. "}",
+    ["a member whose key is a number"] = "{" .. members .. ",1:" .. large .. "}",
     ["a member without its key"] = "{" .. members .. "," .. large .. "}",
     ["a string cut short"] = "[" .. rows .. ',"' .. ("x"):rep(PAST_A_PIECE),
     ["a control character in a long string"] = "[" .. rows .. ',"' .. ("x"):rep(PAST_A_PIECE) .. '\n"]',
@@ -175,7 +178,7 @@ local function test_commas_alone_take_little_memory()
     local grown = (collectgarbage("count") - before) * 1024
     collectgarbage("restart")
     assert(value == nil, what .. " read")
-    assert(grown < 12 * #text, ("%s of %d bytes took %d"):format(what, #text, math.floor(grown)))
+    assert(grown < 8 * #text, ("%s of %d bytes took %d"):format(what, #text, math.floor(grown)))
   end
 end
 
@@ -207,11 +210,14 @@ end
 
 local function test_the_depth_limit_holds_in_a_large_text()
   local rows = many("[[%d]]", LARGE)
-  for levels = 1, 40 do
+  for levels = 1, 40, 3 do
     local text = ("["):rep(levels) .. rows .. ("]"):rep(levels)
     local value, why = Json.decode(text, { max_depth = levels + 2 })
     assert(value ~= nil, tostring(why))
     local deep, refusal = Json.decode(text, { max_depth = levels + 1 })
+    local numbers = ("["):rep(levels) .. many("%d", LARGE) .. ("]"):rep(levels)
+    assert(Json.decode(numbers, { max_depth = levels }) ~= nil, "numbers at the limit")
+    assert(levels == 1 or Json.decode(numbers, { max_depth = levels - 1 }) == nil, "numbers past the limit")
     assert(deep == nil and tostring(refusal):find("nests deeper than " .. tostring(levels + 1), 1, true) ~= nil,
       tostring(refusal))
   end

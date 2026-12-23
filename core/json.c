@@ -692,7 +692,8 @@ static size_t repeated_key_index (lua_State *L, yyjson_val *obj) {
 }
 
 /* The first problem in `val` that [`push_value`] would find, in the same
- * order, without building anything: for `check` and `format`. */
+ * order, without building anything: for `check`, for `format`, and for a
+ * decode that selects or was refused in pieces. */
 static enum problem first_problem (lua_State *L, yyjson_val *val, int depth,
                                    int max_depth, bool duplicate_keys,
                                    struct path *path, yyjson_val **key) {
@@ -974,8 +975,8 @@ static void read_options (lua_State *L, int at, struct reading *r) {
 /* Reads `r->text` into a document, which it sets as `guard`'s resource,
  * and returns it; or NULL, having pushed why it is refused: it is not
  * one JSON value as `r` reads one, or, when `walk` is true, the walk
- * below finds a problem in it -- which a decode, building the value,
- * finds itself. A repaired copy of the text stays on the stack above
+ * below finds a problem in it -- which a decode that builds the value from
+ * the document finds itself. A repaired copy of the text stays on the stack above
  * the guard. */
 static yyjson_doc *read_text (lua_State *L, struct reading *r,
                               struct cosmic_guard *guard, bool walk) {
@@ -1106,18 +1107,17 @@ static inline uint64_t where_equal (bytes64 block, unsigned char c) {
 
 /* The bytes of a block that a backslash escapes, given where its
  * backslashes are. `*carried` is whether the block before ended in one
- * that escapes this one's first byte, and is set for the block after. */
+ * that escapes this one's first byte, and is set for the block after.
+ * It takes the same time whatever the backslashes, as simdjson does it: in
+ * a run of them each odd one escapes the next byte, and a subtraction that
+ * borrows through the run finds where its parity ends. */
 static inline uint64_t escaped_bytes (uint64_t slashes, bool *carried) {
-  uint64_t escaped = *carried ? 1 : 0;
-  slashes &= ~escaped;
-  *carried = false;
-  while (slashes != 0) {
-    uint64_t slash = slashes & (~slashes + 1);
-    if (slash >> 63 != 0) *carried = true;
-    escaped |= slash << 1;
-    slashes &= ~(slash | slash << 1);
-  }
-  return escaped;
+  const uint64_t odd = 0xaaaaaaaaaaaaaaaau;
+  uint64_t first = *carried ? 1 : 0;
+  uint64_t run = slashes & ~first;
+  uint64_t parity = (((run << 1) | odd) - run) ^ odd;
+  *carried = (parity & slashes) >> 63 != 0;
+  return parity ^ (slashes | first);
 }
 
 static const char *skip_space (const char *at, const char *end) {
@@ -1340,7 +1340,7 @@ static bool push_alone (struct pieces *p, const char **from, int depth) {
   const char *cut = find_cut(at, p->end, 0);
   if (cut == NULL) return false;
   yyjson_val *piece = read_piece(p, false, at, (size_t)(cut - at));
-  if (piece == NULL || yyjson_get_len(piece) != 1) return false;
+  if (piece == NULL) return false;
   if (push_value(p->d, unsafe_yyjson_get_first(piece), depth) != NO_PROBLEM) return false;
   cosmic_guard_release(p->guard);
   *from = cut;
@@ -1382,7 +1382,8 @@ static bool push_in_pieces (struct pieces *p, const char **from, int depth) {
     if (count == 0) {
       /* Room for every element, but not for more than such a text has when
        * it is JSON: an element and its comma take 2 bytes, and a member 8
-       * where there are many, its key like no other. */
+       * where there are many, its key like no other. Where keys repeat,
+       * the table may start smaller and grow. */
       size_t most = (size_t)(c->close - c->open) / (object ? 8 : 2);
       if (most > INT32_MAX - 1) most = INT32_MAX - 1;
       int room = (int)(c->commas < most ? c->commas : most) + 1;

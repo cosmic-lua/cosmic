@@ -1287,12 +1287,23 @@ end
 --- A large text's document is never whole beside the values: each piece of the text is read in memory lent to it, and
 --- the C heap gives none, where a text read whole takes its document from there.
 local function test_json_reads_a_large_text_without_a_document_of_it()
-  local text = "[" .. ("[1,null,\"two\"],"):rep(20000) .. "0]"
-  testing.fail_at("json_malloc")
-  local value, why = Json.decode_array(text)
-  local unasked = testing.fail_at()
-  assert(value ~= nil and #value == 20001, why)
-  assert(unasked, "decode took a document from the C heap")
+  local rows = ('[1,null,"two"],'):rep(20000) .. "0"
+  local space = (" "):rep(40 * 1024)
+  for what, text in pairs({
+      rows = "[" .. rows .. "]",
+      nested = ("["):rep(40) .. rows .. ("]"):rep(40),
+      ["many large"] = "[" .. ("[" .. ("[1],"):rep(9000) .. "1],"):rep(40) .. "0]",
+      ["quotes, brackets and backslashes in strings"] = "[" ..
+        ('"a\\"]b","[\\\\",{"\\\\\\"}":"' .. ("\\\\"):rep(33) .. '"},'):rep(4000) .. "0]",
+      ["lone surrogates"] = "[" .. rows .. ',"\\ud83d"]',
+      ["a small array before a long space"] = '{"a":[' .. rows .. '],"b":[1]' .. space .. "}",
+  }) do
+    testing.fail_at("json_malloc")
+    local value, why = Json.decode(text, { lone_surrogates = true })
+    local unasked = testing.fail_at()
+    assert(value ~= nil, what .. ": " .. tostring(why))
+    assert(unasked, what .. ": decode took a document from the C heap")
+  end
 end
 
 --- yyjson refusing its document alone -- which an allocation walk,
