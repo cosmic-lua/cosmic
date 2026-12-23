@@ -2,6 +2,7 @@
 --- libraries, and no path to `require`, `package` or the globals. A program that needs more passes an environment.
 local Env = require("cosmic.env")
 local Globals = require("internal.cosmic.globals")
+local ProjectRefusals = require("internal.build.project_refusals")
 local Svg = require("cosmic.svg")
 local Test = require("cosmic.test")
 
@@ -174,11 +175,26 @@ local function test_a_loaded_chunk_may_not_require_cosmic_internal()
       end
     end
     local ok, value = required_by_loaded("require(name)", "cosmic.fs", chunkname)
+    -- A module has one spelling: the searchers read no slash as a dot.
+    local _, slashed = required_by_loaded("require(name)", "internal/cosmic/process", chunkname)
+    assert(tostring(slashed):find("not found", 1, true), chunkname .. ": " .. tostring(slashed))
     assert(ok and value == require("cosmic.fs"), chunkname .. ": the public module: " .. tostring(value))
   end
   -- A name that only begins with the prefix's letters is any other module's.
   local ok, value = required_by_loaded("require(name)", "internal.cosmicx", "=loaded")
   assert(not ok and not tostring(value):find("the tool's own", 1, true), tostring(value))
+end
+
+--- Nor may it require the tool's modules that run what they are handed as chunks of the tree's, which are served the raw
+--- tables: the same list as the checker refuses a project.
+local function test_a_loaded_chunk_may_not_require_the_tools_loaders()
+  assert(#ProjectRefusals.loaders > 0)
+  for _, name in ipairs(ProjectRefusals.loaders) do
+    for _, call in ipairs({ "require(name)", "select(2, pcall(require, name))" }) do
+      local _, value = required_by_loaded(call, name, "@cosmic.proc")
+      assert(tostring(value):find("are the tool's own", 1, true), call .. " " .. name .. ": " .. tostring(value))
+    end
+  end
 end
 
 --- Nor may it borrow the trust of a tree function that calls what it is handed: one that calls it with a value it is

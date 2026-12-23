@@ -124,6 +124,7 @@ local Log = require("cosmic.log")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Front = require("internal.cosmic.proxy_front")
+local Tunnel = require("internal.cosmic.tunnel")
 local Config = require("internal.cosmic.relay_config")
 local Wire = require("internal.cosmic.relay_wire")
 local Address = require("cosmic.relay.address")
@@ -613,128 +614,67 @@ local function judged(sniff: Sniff, seen: Wire.Hello, requested: string): boolea
   return true, ""
 end
 
---- Carries bytes between `client` and `far` until the connection ends;
---- `first` is what `far` sent already, and `sniff` the check on what
---- the client sends first. Returns why it ended.
-local function tunnel(run: Running, req: Request, client: Net.Conn, far: Net.Conn, first: string,
-                      sniff: Sniff?, closer?: Wire.ResponseCloser): string
-  local idle = run.timeouts.idle
-  local flow_ended: string = ""
-  local flow_stamp: integer = Clock.monotonic_ns()
-  local function end_with(why: string)
-    if flow_ended == "" then
-      flow_ended = why
-      local _, _ = client:close()
-      local _, _ = far:close()
-    end
+--- What the program sends, held until `sniff` lets its hello through. A
+--- hello refused is logged and counted, and the program sent an alert.
+local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff: Sniff): Tunnel.Filter
+  local settled = false
+  local requested = target(req.host, req.port)
+  local function refused(why: string, ending: string): string
+    run.log(("#%d %s %s: %s"):format(req.id, req.protocol, requested, why))
+    run.refused = run.refused + 1
+    local _ = send(client, TLS_ALERT, Clock.seconds(1))
+    return ending
   end
-  --- Pumps `from` to `to`; `check` is the sniff, for the client's side.
-  local function pump(from: Net.Conn, to: Net.Conn, pending: string, check: Sniff?, name: string,
-                      rewrite?: Wire.ResponseCloser)
-    -- The check stands until the hello is judged.
-    local sniff_pending: Sniff? = check
-    local function pass(given: string): boolean
-      flow_stamp = Clock.monotonic_ns()
-      local data = given
-      if rewrite ~= nil then
-        local out, why = rewrite:feed(given)
-        if out == nil then
-          end_with(tostring(why))
-          return false
-        end
-        if out == "" then return true end
-        data = out
-      end
-      if not send(to, data, idle) then
-        end_with(name .. ": the other side stopped taking bytes")
-        return false
-      end
-      return true
-    end
-    --- Acts on what the reader says of the held bytes: passes them on, or
-    --- ends the flow.
-    local function settle(sniffing: Sniff, seen: Wire.Hello): boolean
-      local ok, why = judged(sniffing, seen, target(req.host, req.port))
-      if not ok then
-        run.log(("#%d %s %s: %s"):format(req.id, req.protocol, target(req.host, req.port), why))
-        run.refused = run.refused + 1
-        local _ = send(client, TLS_ALERT, Clock.seconds(1))
-        end_with("refused by the hello check")
-        return false
-      end
-      local held = sniffing.held
-      sniff_pending = nil
-      return pass(held)
-    end
-    local function take(data: string): boolean
-      local sniffing = sniff_pending
-      if sniffing == nil then return pass(data) end
+  --- What to pass on, once the reader has decided on the held bytes.
+  local function settle(seen: Wire.Hello): string?, string
+    local ok, why = judged(sniff, seen, requested)
+    if not ok then return nil, refused(why, "refused by the hello check") end
+    settled = true
+    return sniff.held, ""
+  end
+  return {
+    feed = function(data: string): string?, string
+      if settled then return data, "" end
       -- The hello's time starts at the program's first byte: a client that
       -- waits for a server that speaks first is not on the clock.
-      if sniffing.deadline == 0 then
-        sniffing.deadline = Clock.monotonic_ns() + run.timeouts.head
+      if sniff.deadline == 0 then
+        sniff.deadline = Clock.monotonic_ns() + run.timeouts.head
       end
-      sniffing.held = sniffing.held .. data
-      local seen = sniffing.reader:feed(data)
-      if seen.status == "more" then return true end
-      return settle(sniffing, seen)
-    end
-    if pending ~= "" and not take(pending) then return end
-    while flow_ended == "" do
-      local left = idle - (Clock.monotonic_ns() - flow_stamp)
-      local hello_late = false
-      local sniffed_check = sniff_pending
-      if sniffed_check ~= nil and sniffed_check.deadline ~= 0 then
-        local remaining = sniffed_check.deadline - Clock.monotonic_ns()
-        if remaining < left then left, hello_late = remaining, true end
-      end
-      if left <= 0 then
-        if hello_late then
-          run.log(("#%d %s %s: refused a ClientHello not complete within %s"):format(req.id, req.protocol,
-            target(req.host, req.port), span(run.timeouts.head)))
-          run.refused = run.refused + 1
-          local _ = send(client, TLS_ALERT, Clock.seconds(1))
-          end_with("hello timed out")
-        else
-          end_with(("idle for %s"):format(span(idle)))
-        end
-        return
-      end
-      from:set_timeout(left)
-      local data, why = from:read(CHUNK)
-      if flow_ended ~= "" then return end
-      if data == false then
-        -- Bytes still held for the hello check go first: none follow that could complete a hello.
-        local ending = sniff_pending
-        if ending ~= nil and ending.held ~= "" and not settle(ending, ending.reader:ended()) then
-          return
-        end
-        -- The side has ended what it sends: the other hears it as a half-close.
-        local _, _ = to:shutdown("write")
-        return
-      end
-      if data == nil then
-        if why.kind ~= "timeout" then
-          end_with(name .. ": " .. tostring(why))
-          return
-        end
-      elseif not take(data) then
-        return
-      end
-    end
+      sniff.held = sniff.held .. data
+      local seen = sniff.reader:feed(data)
+      if seen.status == "more" then return "", "" end
+      return settle(seen)
+    end,
+    ended = function(): string?, string
+      if settled or sniff.held == "" then return "", "" end
+      -- No bytes follow that could complete a hello.
+      return settle(sniff.reader:ended())
+    end,
+    deadline = function(): integer
+      return if settled then 0 else sniff.deadline end
+    end,
+    late = function(): string
+      return refused("refused a ClientHello not complete within " .. span(run.timeouts.head), "hello timed out")
+    end,
+  }
+end
+
+--- Carries bytes between `client` and `far` until the connection ends;
+--- `first` is what `far` sent already, and `sniff` the check on what
+--- the client sends first.
+local function tunnel(run: Running, req: Request, client: Net.Conn, far: Net.Conn, first: string,
+                      sniff: Sniff?, closer?: Wire.ResponseCloser)
+  local why = Tunnel.run({
+    conn = client, name = "from the program", first = req.leftover,
+    filter = if sniff ~= nil then hello_filter(run, req, client, sniff) else nil end,
+  }, {
+    conn = far, name = "from the far side", first = first,
+    filter = Tunnel.through(closer),
+  }, run.timeouts.idle)
+  -- A refused hello has its own line; any other early end gets this one.
+  if why ~= Tunnel.ENDED and not why:find("hello", 1, true) then
+    run.log(("#%d %s %s: closed: %s"):format(req.id, req.protocol, target(req.host, req.port), why))
   end
-  local down = Poll.spawn(function() pump(far, client, first, nil, "from the far side", closer) end)
-  pump(client, far, req.leftover, sniff, "from the program")
-  local _, _ = down:join()
-  if flow_ended == "" then
-    flow_ended = "both sides ended"
-  elseif not flow_ended:find("hello", 1, true) then
-    -- A refused hello has its own line; any other early end gets this one.
-    run.log(("#%d %s %s: closed: %s"):format(req.id, req.protocol, target(req.host, req.port), flow_ended))
-  end
-  local _, _ = client:close()
-  local _, _ = far:close()
-  return flow_ended
 end
 
 --- Why a connection that arrives now is refused outright, or "".

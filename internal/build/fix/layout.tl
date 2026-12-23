@@ -64,6 +64,7 @@ local Continuation = require("internal.build.fix.continuation")
 local Equiv = require("internal.build.fix.equiv")
 local Lexer = require("lang.lexer")
 local Markers = require("internal.build.markers")
+local Nodes = require("internal.build.fix.nodes")
 local Parser = require("lang.parser")
 local Roles = require("internal.build.fix.roles")
 local Trivia = require("internal.build.fix.trivia")
@@ -104,17 +105,72 @@ local function joins(left: string, right: string): boolean
   return JOINS[a .. b] == true
 end
 
---- One comment or token to be written, with the breaks before it as this layer places them.
+--- The comments and tokens to be written, in that order, as columns by place ([`Trivia.Stream`]) with the breaks before
+--- each as this layer places them. A pass with nothing to change returns what it was given, down to the columns of the
+--- stream, so a pass writes only to columns it made ([`no_items`]).
 local record Placed
-  item: Trivia.Item
-  mut newlines: integer
-  mut blank: boolean
-  --- The column of the source its line is measured from: its own, or for the operand that takes the line of an
-  --- operator that moved, that operator's, where the operand takes its place; for the token or comment that takes the
-  --- line of a deleted `;` ([`without_semicolons`]), that `;`'s.
-  mut from: integer
-  --- Whether it is the comma this layer adds to a table, which is no token of the source.
-  comma: boolean
+  token: mut {integer}
+  comment: mut {integer: Lexer.Comment}
+  newlines: mut {integer}
+  blank: mut {integer: boolean}
+  --- The column of the source an item's line is measured from, where that is not its own ([`from_of`]): for the operand
+  --- that takes the line of an operator that moved, that operator's; for the token or comment that takes the line of a
+  --- deleted `;` ([`without_semicolons`]), that `;`'s.
+  from: mut {integer: integer}
+  --- Whether an item is the comma this layer adds to a table, which is no token of the source: `token` is then the one it
+  --- follows.
+  comma: mut {integer: boolean}
+end
+
+--- No items, for a pass that writes them in another order, or not all of them.
+local function no_items(): Placed
+  return { token = {}, comment = {}, newlines = {}, blank = {}, from = {}, comma = {} }
+end
+
+--- Adds item `i` of `placed` to `out`, with `newlines` before it, `blank` for whether a blank line is, and its line
+--- measured from the column `from` of the source, nil for its own. Returns its place in `out`.
+local function add(out: Placed, placed: Placed, i: integer, newlines: integer, blank: boolean, from: integer?): integer
+  local at = #out.token + 1
+  out.token[#out.token + 1] = placed.token[i]!
+  out.newlines[#out.newlines + 1] = newlines
+  local comment = placed.comment[i]
+  if comment ~= nil then out.comment[at] = comment end
+  if blank then out.blank[at] = true end
+  if from ~= nil then out.from[at] = from end
+  if placed.comma[i] == true then out.comma[at] = true end
+  return at
+end
+
+--- Adds item `i` of `placed` to `out` as it is, and returns its place there.
+local function append(out: Placed, placed: Placed, i: integer): integer
+  return add(out, placed, i, placed.newlines[i]!, placed.blank[i] == true, placed.from[i])
+end
+
+--- The bytes that item `i` of `placed` writes.
+local function text_of(placed: Placed, tokens: Lexer.Tokens, i: integer): string
+  local comment = placed.comment[i]
+  if comment ~= nil then return comment.text end
+  return if placed.comma[i] == true then "," else Lexer.text(tokens, placed.token[i]!) end
+end
+
+--- The offset in the source of the first byte of item `i` of `placed`, which is not a comma this layer adds.
+local function offset_of(placed: Placed, tokens: Lexer.Tokens, i: integer): integer
+  local comment = placed.comment[i]
+  return if comment ~= nil then comment.offset else Lexer.offset(tokens, placed.token[i]!) end
+end
+
+--- The column of the source that the line of item `i` of `placed` is measured from.
+local function from_of(placed: Placed, tokens: Lexer.Tokens, i: integer): integer
+  local from = placed.from[i]
+  if from ~= nil then return from end
+  local comment = placed.comment[i]
+  return if comment ~= nil then comment.x else Lexer.x(tokens, placed.token[i]!) end
+end
+
+--- Whether item `i` of `placed` is a token of the source that is `text`.
+local function spells(placed: Placed, tokens: Lexer.Tokens, i: integer, text: string): boolean
+  local t = placed.token[i]
+  return t ~= nil and placed.comment[i] == nil and placed.comma[i] ~= true and Lexer.text(tokens, t) == text
 end
 
 --- Where the line being written has reached.
@@ -123,79 +179,86 @@ local record Writer
   mut col: integer
 end
 
---- The role of what `placed` writes.
-local function role_of(placed: Placed, roled: Roles.Roled): Roles.Role
-  return if placed.comma then "comma" else Roles.role(roled, placed.item.token) end
+--- The role of what item `i` of `placed` writes.
+local function role_of(placed: Placed, i: integer, roled: Roles.Roled): Roles.Role
+  return if placed.comma[i] == true then "comma" else Roles.role(roled, placed.token[i]!) end
 end
 
---- The gap between `before` and `placed`, which follow each other on a line.
-local function gap(source: string, before: Placed, placed: Placed, roled: Roles.Roled,
+--- The gap between items `i - 1` and `i` of `placed`, which follow each other on a line.
+local function gap(source: string, placed: Placed, tokens: Lexer.Tokens, i: integer, roled: Roles.Roled,
                    plan: Continuation.Plan): string
-  local a, b = before.item, placed.item
-  if not before.comma and not placed.comma then
-    local region = Roles.region(roled, b.token)
-    if region ~= 0 and region == Roles.region(roled, a.token) then
-      return source:sub(a.offset + #a.text, b.offset - 1)
+  if placed.comma[i - 1] ~= true and placed.comma[i] ~= true then
+    local a, b = placed.token[i - 1]!, placed.token[i]!
+    local region = Roles.region(roled, b)
+    -- The author's spacing inside a type and inside the type parameters of a declaration; a table given to a call
+    -- without parentheses is closed up to the callee.
+    if (region ~= 0 and region == Roles.region(roled, a)) or (plan.bare[a] == true and plan.bare[b] == true) then
+      return source:sub(offset_of(placed, tokens, i - 1) + #text_of(placed, tokens, i - 1), offset_of(placed, tokens, i) - 1)
     end
-  end
-  if not before.comma and not placed.comma then
-    -- The author's spacing inside the type parameters of a declaration; a table given to a call without
-    -- parentheses is closed up to the callee.
-    if plan.bare[a.token] == true and plan.bare[b.token] == true then
-      return source:sub(a.offset + #a.text, b.offset - 1)
-    end
-    if plan.sugar[b.token] == true then
+    if plan.sugar[b] == true then
       return ""
     end
   end
-  local tight = TIGHT_AFTER[role_of(before, roled)] == true or TIGHT_BEFORE[role_of(placed, roled)] == true
-  if tight and not joins(a.text, b.text) then
+  local tight = TIGHT_AFTER[role_of(placed, i - 1, roled)] == true or TIGHT_BEFORE[role_of(placed, i, roled)] == true
+  if tight and not joins(text_of(placed, tokens, i - 1), text_of(placed, tokens, i)) then
     return ""
   end
   return " "
 end
 
+--- Whether item `i` of `placed` is a binary operator that begins a line with no blank line before it.
+local function leads(placed: Placed, i: integer, plan: Continuation.Plan): boolean
+  return placed.newlines[i]! > 0 and placed.comment[i] == nil and plan.operators[placed.token[i]!] == true and
+    placed.blank[i] ~= true
+end
+
 --- The items of `stream` in the order they are written: a binary operator that begins a line follows the code
 --- before it, ahead of the comments between, and the operand after it begins its line. The operator is left where
 --- it is when a blank line is before it, or when a comment ends its line and another lies between it and the code.
-local function with_operators(stream: Trivia.Stream, plan: Continuation.Plan): {Placed}
-  local items = stream.items
-  local out: mut {Placed} = {}
-  -- Whether the operand of an operator that moved is yet to be written, and where the operator stood.
-  local owed = false
-  local owed_x = 0
-  for i, item in ipairs(items) do
-    local placed: Placed = { item = item, newlines = item.newlines, blank = item.blank, from = item.x, comma = false }
-    local moved = false
-    if item.kind == "token" and plan.operators[item.token] == true and item.newlines > 0 and not item.blank then
-      -- The code the operator follows, and whether a comment lies between it and the operator and one ends the
-      -- operator's line: the operator's comment would then follow a comment of a line of its own.
-      local at = #out
-      while at >= 1 and (out[at] or placed).item.kind == "comment" do
-        at = at - 1
-      end
-      local code = out[at]
-      local after = items[i + 1]
-      if code ~= nil and code.item.kind == "token" then
-        local ends_operator = after ~= nil and after.kind == "comment" and after.trailing
-        if not (ends_operator and #out > at) then
-          placed.newlines = 0
-          table.insert(out, at + 1, placed)
-          moved = true
-          owed = true
-          owed_x = item.x
-        end
-      end
-    elseif owed and item.kind == "token" then
-      owed = false
-      if placed.newlines == 0 then
-        placed.newlines = 1
-        placed.blank = false
-        placed.from = owed_x
-      end
+local function with_operators(stream: Trivia.Stream, tokens: Lexer.Tokens, plan: Continuation.Plan): Placed
+  local placed: Placed = {
+    token = stream.token, comment = stream.comment, newlines = stream.newlines, blank = stream.blank, from = {}, comma = {},
+  }
+  local any = false
+  for i = 1, #placed.token do
+    if leads(placed, i, plan) then
+      any = true
+      break
     end
-    if not moved then
-      out[#out + 1] = placed
+  end
+  if not any then return placed end
+  local out = no_items()
+  local count = #placed.token
+  -- Where the operator stood that the next token is the operand of, 0 where none moved.
+  local owed_x = 0
+  local i = 1
+  while i <= count do
+    if placed.comment[i] ~= nil then
+      local _ = append(out, placed, i)
+      i = i + 1
+      continue
+    end
+    if owed_x > 0 and placed.newlines[i] == 0 then
+      local _ = add(out, placed, i, 1, false, owed_x)
+    else
+      local _ = append(out, placed, i)
+    end
+    owed_x = 0
+    -- The next token. One that is an operator to move follows this one, ahead of the comments between, unless a comment
+    -- lies there and another ends the operator's line: that one would then follow a comment of a line of its own.
+    local after = i + 1
+    while placed.comment[after] ~= nil do
+      after = after + 1
+    end
+    if after <= count and leads(placed, after, plan) and not (stream.trailing[after + 1] == true and after > i + 1) then
+      local _ = add(out, placed, after, 0, false, nil)
+      for between = i + 1, after - 1 do
+        local _ = append(out, placed, between)
+      end
+      owed_x = Lexer.x(tokens, placed.token[after]!)
+      i = after + 1
+    else
+      i = i + 1
     end
   end
   return out
@@ -203,51 +266,47 @@ end
 
 --- `placed` with the comma of each table settled: one whose `}` begins a line ends with a comma, and one that
 --- does not has none.
-local function with_commas(placed: {Placed}, plan: Continuation.Plan): {Placed}
-  local at: mut {integer: integer} = {}
-  for i, one in ipairs(placed) do
-    if one.item.kind == "token" then
-      at[one.item.token] = i
+local function with_commas(placed: Placed, tokens: Lexer.Tokens, plan: Continuation.Plan): Placed
+  if #plan.tables == 0 then return placed end
+  -- The place of each token: the tokens are in their order, each in one place.
+  local at: mut {integer} = {}
+  for i = 1, #placed.token do
+    if placed.comment[i] == nil then
+      at[#at + 1] = i
     end
   end
-  local add: mut {integer: boolean} = {}
+  local wanted: mut {integer: boolean} = {}
   local drop: mut {integer: boolean} = {}
   for _, list in ipairs(plan.tables) do
     local close = at[list.close]
-    local closing = if close == nil then nil else placed[close] end
-    if close ~= nil and closing ~= nil then
+    if close ~= nil then
       local p = close - 1
-      while p >= 1 and (placed[p] or closing).item.kind == "comment" do
+      while p >= 1 and placed.comment[p] ~= nil do
         p = p - 1
       end
-      local prev = placed[p]
-      if prev ~= nil and prev.item.kind == "token" then
-        local own_line = closing.newlines > 0
-        if prev.item.text == "," then
+      if p >= 1 then
+        local own_line = placed.newlines[close]! > 0
+        if spells(placed, tokens, p, ",") then
           -- A comma that begins its own line is left, as is one a comment parts from the brace.
-          if not own_line and prev.newlines == 0 then
+          if not own_line and placed.newlines[p] == 0 then
             drop[p] = true
           end
-        elseif prev.item.token == list.last and own_line and plan.swallows[list.last] ~= true then
-          add[p] = true
+        elseif placed.token[p] == list.last and own_line and plan.swallows[list.last] ~= true then
+          wanted[p] = true
         end
       end
     end
   end
-  local out: mut {Placed} = {}
-  for i, one in ipairs(placed) do
+  if next(wanted) == nil and next(drop) == nil then return placed end
+  local out = no_items()
+  for i = 1, #placed.token do
     if drop[i] ~= true then
-      out[#out + 1] = one
+      local _ = append(out, placed, i)
     end
-    if add[i] == true then
-      local item = one.item
-      out[#out + 1] = {
-        item = {
-          kind = "token", token = item.token, text = ",", offset = item.offset + #item.text, y = item.yend,
-          x = item.x + #item.text, yend = item.yend, newlines = 0, blank = false, trailing = false,
-        },
-        newlines = 0, blank = false, from = item.x + #item.text, comma = true,
-      }
+    if wanted[i] == true then
+      out.token[#out.token + 1] = placed.token[i]!
+      out.newlines[#out.newlines + 1] = 0
+      out.comma[#out.token] = true
     end
   end
   return out
@@ -255,43 +314,42 @@ end
 
 --- `placed` without the `;` that end statements but those `kept` names (by place), and the places in the result where a
 --- `;` that began its line was deleted: the item after the run, or after the comment that took its line.
-local function semicolons_dropped(placed: {Placed}, kept: {integer: boolean}): {Placed}, {integer: integer}
-  local out: mut {Placed} = {}
-  local owed: Placed? = nil
-  local owed_at = 0
-  -- Whether any `;` of the run has a blank line before it.
+local function semicolons_dropped(placed: Placed, tokens: Lexer.Tokens,
+                                  kept: {integer: boolean}): Placed, {integer: integer}
+  local out = no_items()
+  -- The place of the `;` that began the run, 0 for none, and whether any `;` of the run has a blank line before it.
+  local owed = 0
   local owed_blank = false
   -- Each seam, by its place in `out`, to the place in `placed` of the `;` that began the run.
   local seams: mut {integer: integer} = {}
   -- Where a comment took the line of such a `;`, that `;`'s place: the next item on a line of its own is the seam.
   local parting = 0
-  for i, one in ipairs(placed) do
-    if one.item.kind == "token" and one.item.text == ";" and kept[i] ~= true then
+  for i = 1, #placed.token do
+    local newlines = placed.newlines[i]!
+    if kept[i] ~= true and spells(placed, tokens, i, ";") then
       -- A `;` that is the file's first item begins its line too.
-      if (one.newlines > 0 or #out == 0) and owed == nil then
-        owed, owed_at, owed_blank = one, i, one.blank
-      elseif owed ~= nil and one.blank then
+      if (newlines > 0 or #out.token == 0) and owed == 0 then
+        owed, owed_blank = i, placed.blank[i] == true
+      elseif owed ~= 0 and placed.blank[i] == true then
         -- A blank line before a later `;` of the run is the author's too: the run keeps one if any of it has one.
         owed_blank = true
       end
     else
-      if parting > 0 and one.newlines > 0 then
-        seams[#out + 1] = parting
+      if parting > 0 and newlines > 0 then
+        seams[#out.token + 1] = parting
         parting = 0
       end
-      -- The item is copied where it changes: `placed` is laid out again if a run is kept.
-      if owed ~= nil and one.newlines == 0 then
-        one = { item = one.item, newlines = owed.newlines, blank = owed_blank, from = owed.from, comma = one.comma }
-        if one.item.kind == "comment" then parting = owed_at else seams[#out + 1] = owed_at end
-      elseif owed ~= nil then
-        if owed_blank then
-          -- The run ends its line: the item after it has a break of its own, and keeps the run's blank line.
-          one = { item = one.item, newlines = one.newlines, blank = true, from = one.from, comma = one.comma }
-        end
-        seams[#out + 1] = owed_at
+      if owed == 0 then
+        local _ = append(out, placed, i)
+      elseif newlines == 0 then
+        local at = add(out, placed, i, placed.newlines[owed]!, owed_blank, from_of(placed, tokens, owed))
+        if placed.comment[i] ~= nil then parting = owed else seams[at] = owed end
+      else
+        -- The run ends its line: the item after it has a break of its own, and keeps the run's blank line.
+        local at = add(out, placed, i, newlines, owed_blank or placed.blank[i] == true, placed.from[i])
+        seams[at] = owed
       end
-      owed = nil
-      out[#out + 1] = one
+      owed = 0
     end
   end
   return out, seams
@@ -305,29 +363,35 @@ end
 --- the run of comments on the lines just after the code before it ([`internal.build.fix.equiv`]), and the `;` is code.
 --- Where such comments would join the doc comment of the declaration once it is gone, the `;` and the rest of its run
 --- stay. `documented` gives the tokens that begin a declaration, asked only where a `;` parts comments.
-local function without_semicolons(placed: {Placed}, documented: function(): {integer: boolean}): {Placed}
+local function without_semicolons(placed: Placed, tokens: Lexer.Tokens, documented: function(): {integer: boolean}): Placed
+  local any = false
+  for _, kind in ipairs(tokens.kind) do
+    if kind == ";" then
+      any = true
+      break
+    end
+  end
+  if not any then return placed end
   local none: {integer: boolean} = {}
-  local out, seams = semicolons_dropped(placed, none)
+  local out, seams = semicolons_dropped(placed, tokens, none)
   local kept: mut {integer: boolean} = {}
   local keeps = false
   local starts: {integer: boolean}? = nil
   for at, semicolon in pairs(seams) do
-    local before, seam = out[at - 1], out[at]
     -- Only a comment on a line of its own can be part of a doc comment: one at the end of a line of code is none.
-    if before ~= nil and seam ~= nil and before.item.kind == "comment" and (before.newlines > 0 or at == 2) and
-        not seam.blank then
+    if at > 1 and out.comment[at - 1] ~= nil and (out.newlines[at - 1]! > 0 or at == 2) and out.blank[at] ~= true then
       -- The comments after the seam join the run before it, up to the token they lead to, unless a blank line comes first.
       local later = at
       while true do
-        local item = out[later]
-        if item == nil or (later > at and item.blank) then break end
-        if item.item.kind ~= "comment" then
+        local t = out.token[later]
+        if t == nil or (later > at and out.blank[later] == true) then break end
+        if out.comment[later] == nil then
           starts = starts or documented()
-          if assert(starts)[item.item.token] == true then
+          if assert(starts)[t] == true then
             -- The run is kept from its last `;` that begins a line, the one that parts the comments.
             local from, i = semicolon, semicolon + 1
-            while placed[i] ~= nil and assert(placed[i]).item.kind == "token" and assert(placed[i]).item.text == ";" do
-              if assert(placed[i]).newlines > 0 then from = i end
+            while spells(placed, tokens, i, ";") do
+              if placed.newlines[i]! > 0 then from = i end
               i = i + 1
             end
             for k = from, i - 1 do
@@ -342,13 +406,13 @@ local function without_semicolons(placed: {Placed}, documented: function(): {int
     end
   end
   if not keeps then return out end
-  local again, _ = semicolons_dropped(placed, kept)
+  local again, _ = semicolons_dropped(placed, tokens, kept)
   return again
 end
 
 --- The text of `placed`, the items of `source` in the order they are written, laid out by `roled` and `cursor`,
 --- whose `plan` and levels are those of the tree that `source` parses to, whose tokens are `tokens`.
-local function laid_out(source: string, placed: {Placed}, shebang: string?, tokens: Lexer.Tokens, roled: Roles.Roled,
+local function laid_out(source: string, placed: Placed, shebang: string?, tokens: Lexer.Tokens, roled: Roles.Roled,
                         cursor: Continuation.Cursor, breaks: Breaks.Plan, held: {integer: boolean}): string
   local out: mut {string} = {}
   local line: Writer = { col = 0 }
@@ -361,11 +425,12 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
     put(shebang .. "\n")
   end
 
-  --- Whether the comment `item`, measured from the column `from` of the source, begins where the token after it does.
-  local function lines_up(item: Trivia.Item, from: integer): boolean
-    local x = Lexer.x(tokens, item.token)
+  --- Whether `comment`, kept on the token `on` and measured from the column `from` of the source, begins where that
+  --- token does.
+  local function lines_up(comment: Lexer.Comment, on: integer, from: integer): boolean
+    local x = Lexer.x(tokens, on)
     -- The end of the file has no code to line up with: its column is where the last line ended.
-    return (from == x or item.x == x) and Lexer.kind(tokens, item.token) ~= "$EOF$"
+    return (from == x or comment.x == x) and Lexer.kind(tokens, on) ~= "$EOF$"
   end
 
   --- The leftmost column that a line of each region has in the source, by the region's first token: the lines that
@@ -373,20 +438,25 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
   --- token after them.
   local leftmost: mut {integer: integer} = {}
   local previous = 0
-  for _, one in ipairs(placed) do
-    if one.newlines > 0 and not one.comma and one.item.kind ~= "eof" then
-      local t = one.item.token
+  -- The last item is the end of the file, which is not written.
+  local count = #placed.token - 1
+  for i = 1, count do
+    local on = placed.token[i]!
+    local comment = placed.comment[i]
+    if placed.newlines[i]! > 0 then
+      local t = on
       local col = Lexer.x(tokens, t) - 1
-      if one.item.kind == "comment" and not lines_up(one.item, one.from) then
+      local from = from_of(placed, tokens, i)
+      if comment ~= nil and not lines_up(comment, on, from) then
         t = cursor.levels.anchors[t] or t
-        col = one.from - 1
+        col = from - 1
       end
       local region = if t > 0 then Roles.region(roled, t) else 0 end
       if region ~= 0 and Roles.continues(roled, t, previous) then
         leftmost[region] = math.min(leftmost[region] or col, col)
       end
     end
-    if one.item.kind == "token" and not one.comma then previous = one.item.token end
+    if comment == nil then previous = on end
   end
   --- How far the lines of the region of token `t` move: as the statement that holds them, or less far left where that
   --- would put one of them left of column 0, so that they all keep their offsets from one another.
@@ -413,12 +483,11 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
     return Continuation.column(cursor, t)
   end
 
-  --- The column a comment on a line of its own begins at, measured from the column `from` of the source: its own, or
-  --- for a comment that took the line of a deleted `;` ([`without_semicolons`]), that `;`'s.
-  local function comment_column(item: Trivia.Item, from: integer, prev_token: integer): integer
-    local at = item.token
+  --- The column of `comment` where it begins a line. It is kept on the token `at`, and is measured from the column `from`
+  --- of the source ([`from_of`]).
+  local function comment_column(comment: Lexer.Comment, at: integer, from: integer, prev_token: integer): integer
     local x = Lexer.x(tokens, at)
-    if lines_up(item, from) then
+    if lines_up(comment, at, from) then
       -- A `;` is deleted ([`without_semicolons`]), so the comment lines up with the token after it.
       local lined = at
       while Lexer.text(tokens, lined) == ";" do
@@ -463,89 +532,81 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
     end
     return false
   end
-  local at_index: mut {integer: integer} = {}
-  for i, one in ipairs(placed) do
-    if one.item.kind == "token" and not one.comma then
-      at_index[one.item.token] = i
-    end
-  end
 
-  --- The column the code from `placed[from]` to `placed[to]` ends at, written on one line after what is written.
-  local function flat_end(from: integer, to: integer): integer
+  --- The column the code from item `from` to the token `last` ends at, written on one line after what is written.
+  local function flat_end(from: integer, last: integer): integer
     local col = line.col
-    for k = from, to do
-      local one = placed[k]
-      local before = placed[k - 1]
-      if one ~= nil and before ~= nil then
-        col = col + #gap(source, before, one, roled, cursor.plan) + #one.item.text
-      end
+    for k = math.max(from, 2), count do
+      local t = placed.token[k]!
+      -- A comma that is added comes after its token.
+      if t > last or (t == last and placed.comma[k] == true) then break end
+      col = col + #gap(source, placed, tokens, k, roled, cursor.plan) + #text_of(placed, tokens, k)
     end
     return col
   end
 
-  local before: Placed? = nil
   local prev_token = 0
-  for index, one in ipairs(placed) do
-    local item = one.item
-    if item.kind == "eof" then
-      break
-    end
-    local one_break = one.newlines > 0
-    if item.kind == "token" and not one.comma then
-      local block = breaks.constructs[item.token]
+  for index = 1, count do
+    local t = placed.token[index]!
+    local comment = placed.comment[index]
+    local is_token = comment == nil and placed.comma[index] ~= true
+    local newlines = placed.newlines[index]!
+    local one_break = newlines > 0
+    if is_token then
+      local block = breaks.constructs[t]
       if block ~= nil and block.shares and not breaks_held(block) then
-        local last = at_index[block.last]
-        local end_col = if block.bounded and block.inline and block.flat and last ~= nil then
-          flat_end(index, last) else 0 end
+        local end_col = if block.bounded and block.inline and block.flat then flat_end(index, block.last) else 0 end
         if Breaks.opens(block, end_col) then
           for _, piece in ipairs(block.pieces) do
             forced[piece] = true
           end
         end
       end
-      one_break = one_break or forced[item.token] == true
+      one_break = one_break or forced[t] == true
     end
-    local starts_line = before == nil or one_break
-    if before == nil then
-      if shebang ~= nil and one.blank then
+    local starts_line = index == 1 or one_break
+    local blank = placed.blank[index] == true
+    if index == 1 then
+      if shebang ~= nil and blank then
         put("\n")
       end
     elseif one_break then
-      put(if one.blank then "\n\n" else "\n" end)
-    elseif before.item.kind == "comment" then
+      put(if blank then "\n\n" else "\n" end)
+    elseif placed.comment[index - 1] ~= nil then
       -- Not reached for a source that lexed: a comment runs to its line's end.
       put("\n")
-    elseif item.kind == "comment" then
+    elseif comment ~= nil then
       -- Authors align the comments that end the lines of a body they have aligned.
-      if before.comma or before.item.kind ~= "token" or not Roles.in_body(roled, before.item.token) then
+      local on = placed.token[index - 1]!
+      if placed.comma[index - 1] == true or not Roles.in_body(roled, on) then
         put(" ")
       else
-        put(source:sub(before.item.offset + #before.item.text, item.offset - 1))
+        put(source:sub(Lexer.stop(tokens, on), comment.offset - 1))
       end
     else
-      put(gap(source, before, one, roled, cursor.plan))
+      put(gap(source, placed, tokens, index, roled, cursor.plan))
     end
     if starts_line then
-      local column = if item.kind == "comment" then comment_column(item, one.from, prev_token) else
-        token_column(item.token, prev_token) end
+      local column = if comment ~= nil then comment_column(comment, t, from_of(placed, tokens, index), prev_token) else
+        token_column(t, prev_token) end
       put((" "):rep(column))
     end
     local at = line.col
-    put(item.text)
-    if item.kind == "token" and not one.comma then
+    local text = text_of(placed, tokens, index)
+    put(text)
+    if is_token then
       -- A token that took a line the source did not give it moves as the line it left moved: it began no line there,
       -- so the column it was at says nothing of how what is measured from it is laid out.
-      local from = if one_break and one.newlines == 0 then at - cursor.row + 1 else one.from end
+      local from = if one_break and newlines == 0 then at - cursor.row + 1 else from_of(placed, tokens, index) end
       -- The members of a kept body begin no statement that moves the lines after them.
-      if Roles.in_body(roled, item.token) then
-        from = at - region_shift(item.token) + 1
+      if Roles.in_body(roled, t) then
+        from = at - region_shift(t) + 1
       end
-      Continuation.wrote(cursor, item.token, at, from, item.text, starts_line)
-      prev_token = item.token
+      Continuation.wrote(cursor, t, at, from, text, starts_line)
+      prev_token = t
     end
-    before = one
   end
-  if before ~= nil then
+  if count > 0 then
     put("\n")
   end
   return table.concat(out)
@@ -559,18 +620,18 @@ function Layout.of(source: string, name: string, dialect?: Ast.Dialect): string?
     return nil, string.format("%s:%d:%d: %s", name, first.y, first.x, first.msg)
   end
   local stream = Trivia.of(source, lexed.tokens)
-  local roled = Roles.of(parsed.chunk)
-  local levels = Blocks.of(parsed.chunk)
-  local plan = Continuation.of(parsed.chunk)
-  local placed = without_semicolons(with_commas(with_operators(stream, plan), plan), function(): {integer: boolean}
-    return Equiv.documented(parsed.chunk)
+  local listed = Nodes.of(parsed.chunk)
+  local roled = Roles.of(listed)
+  local levels = Blocks.of(listed)
+  local plan = Continuation.of(listed)
+  local with_code = with_commas(with_operators(stream, lexed.tokens, plan), lexed.tokens, plan)
+  local placed = without_semicolons(with_code, lexed.tokens, function(): {integer: boolean}
+    return Equiv.documented(listed)
   end)
-  local breaks = Breaks.of(parsed.chunk)
+  local breaks = Breaks.of(listed)
   local held: mut {integer: boolean} = {}
-  if Markers.mentions(source) then
-    for _, mark in ipairs(Markers.read(source, name).marks) do
-      held[mark.line] = true
-    end
+  for _, mark in ipairs(Markers.read(source, name, lexed.tokens).marks) do
+    held[mark.line] = true
   end
   return laid_out(source, placed, stream.shebang, lexed.tokens, roled, Continuation.start(plan, levels), breaks, held), ""
 end

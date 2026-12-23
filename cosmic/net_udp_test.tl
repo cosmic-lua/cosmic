@@ -198,3 +198,80 @@ local function test_lookups_one_after_another_in_a_run_each_answer_at_once()
     assert(ns < Clock.ms(1500), "lookup " .. tostring(i) .. " took " .. tostring(ns // 1000000) .. " ms")
   end
 end
+
+--- A cancelled task's receive fails though a datagram is queued, which it
+--- leaves for the next call.
+local function test_a_cancelled_tasks_receive_leaves_a_queued_datagram()
+  local receiver <close> = bound()
+  local sender <close> = bound()
+  assert(sender:send("queued", receiver.address))
+  assert(Poll.readable(receiver.fd, Clock.seconds(5)))
+  local kind = ""
+  Poll.run(function()
+    local task = Poll.spawn(function()
+      local slept, _ = Clock.sleep(Clock.seconds(5))
+      assert(not slept)
+      local packet, why = receiver:receive()
+      assert(packet == nil, "a cancelled task took a datagram")
+      kind = why.kind
+    end)
+    assert(Clock.sleep(0))
+    task:cancel()
+    assert(task:join())
+  end)
+  assert(kind == "cancelled", kind)
+  assert(assert(receiver:receive(0)).data == "queued")
+end
+
+--- So does one whose wait has ended, but that is cancelled before it goes on.
+local function test_a_receive_cancelled_as_its_datagram_comes_leaves_it()
+  local receiver <close> = bound()
+  local sender <close> = bound()
+  local kind = ""
+  Poll.run(function()
+    -- Waits first, so the datagram wakes it first, in the same turn.
+    local reading: Poll.Task?
+    local cancelling = Poll.spawn(function()
+      assert(Poll.readable(receiver.fd, Clock.seconds(5)))
+      assert(reading):cancel()
+    end)
+    assert(Clock.sleep(0))
+    local waiting = Poll.spawn(function()
+      local packet, why = receiver:receive()
+      assert(packet == nil, "a cancelled task took a datagram")
+      kind = why.kind
+    end)
+    reading = waiting
+    assert(Clock.sleep(0))
+    assert(sender:send("queued", receiver.address))
+    assert(cancelling:join())
+    assert(waiting:join())
+  end)
+  assert(kind == "cancelled", kind)
+  assert(assert(receiver:receive(0)).data == "queued")
+end
+
+--- A task that always has a datagram queued gives the others a turn, so
+--- one of them can cancel it.
+local function test_a_receive_that_never_waits_can_be_cancelled()
+  local socket <close> = bound()
+  assert(socket:send("again", socket.address))
+  local kind = ""
+  Poll.run(function()
+    local busy = Poll.spawn(function()
+      local began = Clock.monotonic_ns()
+      while Clock.monotonic_ns() - began < Clock.seconds(5) do
+        local packet, why = socket:receive()
+        if packet == nil then
+          kind = why.kind
+          return
+        end
+        assert(socket:send(packet.data, socket.address))
+      end
+    end)
+    assert(Clock.sleep(Clock.ms(1)))
+    busy:cancel()
+    assert(busy:join())
+  end)
+  assert(kind == "cancelled", kind)
+end

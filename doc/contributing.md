@@ -258,18 +258,19 @@ it is closed. train.yml builds and lands the trains, from the pull requests
 that are ready and whose checks passed ([`ci/train.tl`]). a push to any other branch runs no CI: the checks above, run
 locally, are the branch's.
 
-a pull request runs two jobs. `check` runs `cosmic check` of what it
-changed, with the checks spanning files over the whole tree, and the root
-caller's tests; where the change moves the driver's pin, a fixture or what
-runs them ([`ci/changed_paths.tl`]), it also runs linux-x86_64's assemble
-and regressions, and asks GitHub's API for an answer through the driver.
+a pull request runs three jobs. `check` runs `cosmic check` of what it
+changed, with the checks spanning files over the whole tree, the root
+caller's tests, and what of the change's tests the native suite does not say
+([`ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
+with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
+regressions, and those tests of the checked core that load what the change changed.
 `linux-x86_64` runs the native suite, which stands on main's verdicts and
 so runs only the tests the change reaches. its last check is named `gate`,
 not `ci`, since these jobs are not enough to move main. once it is green
 and reviewed, mark the pull request ready (`gh pr ready`): that hands it to
 the next train, so keep it a draft until then. a comment on it says which
 train it is on, and where one puts it off, and why; push a fix, and it boards
-again. make it a draft again to keep a change from landing. do not merge it by the button, and do not turn auto-merge
+again. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects or the change at fault in it is looked for, and the others board the next. do not merge it by the button, and do not turn auto-merge
 on. start a next PR that depends on this one only once it has landed.
 
 a change under .github/workflows/ is put off with a comment, since the App that
@@ -404,7 +405,7 @@ the guide examples in `doc/guides/` are checked while the tool boots, with
 the seed's checker, so an example cannot show a checker rule or a language
 change until the pin moves to a release that has it.
 a change to what the generator in [`lang/codegen.tl`] writes also differs from
-the seed, which the bridge refuses unless the change adds `lang/SEED_DIFFERS`
+the seed, which the bridge refuses unless the change adds [`lang/SEED_DIFFERS`]
 naming, one a line, each seed source whose Lua differs ([`lang/codegen.tl`], ...):
 source paths, no comments. a difference in a file not listed still fails the
 boot, as does a listed file that does not differ; the pin move that takes a
@@ -427,7 +428,7 @@ the tool named can be older than the tree's generator.
 [`bin/verify-codesign`]: ../bin/verify-codesign
 [`bin/zig`]: ../bin/zig
 [`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
-[`ci/changed_paths.tl`]: ../ci/changed_paths.tl
+[`ci/changed_tests.tl`]: ../ci/changed_tests.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/README.md`]: ../ci/README.md
 [`ci/run-local`]: ../ci/run-local
@@ -452,4 +453,5 @@ the tool named can be older than the tree's generator.
 [`internal/build/vendor_libs.tl`]: ../internal/build/vendor_libs.tl
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`lang/codegen.tl`]: ../lang/codegen.tl
+[`lang/SEED_DIFFERS`]: ../lang/SEED_DIFFERS
 [`Proc.find`]: ../cosmic/proc.tl

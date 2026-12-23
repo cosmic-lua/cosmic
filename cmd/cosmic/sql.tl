@@ -704,7 +704,7 @@ local function read_inputs(files: {string}, parsed: Flags.Parsed, lead: integer)
         input.raw = true
       elseif name == "--as" then
         if dataset.about(value) == nil then
-          return nil, "dataset: no format " .. value .. " (known: " .. table.concat(dataset.names(), ", ") .. ")"
+          return nil, "dataset: no format " .. bare.shown(value) .. " (known: " .. table.concat(dataset.names(), ", ") .. ")"
         end
         input.format = value
       else
@@ -713,7 +713,7 @@ local function read_inputs(files: {string}, parsed: Flags.Parsed, lead: integer)
           local query, _ = Json.query(value)
           local why = if query ~= nil then "--at names one value, and `*` and `..` can match many"
             else tostring(refused) end
-          return nil, "--at " .. value .. ": " .. (why:gsub("^json: ", ""))
+          return nil, "--at " .. bare.shown(value) .. ": " .. (why:gsub("^json: ", ""))
         end
         input.at = steps
       end
@@ -1125,13 +1125,15 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
     return refuse(words_trouble)
   end
   local make: (function(whole: boolean): Writer)? = nil
-  local format = parsed.values["--to"]
+  local as_json = parsed.set["--json"] == true
+  local format = if as_json then "ndjson" else parsed.values["--to"] end
   if format ~= nil then
-    if #(parsed.all["--to"] or {}) > 1 then
-      return refuse("give --to once")
+    local given = #(parsed.all["--to"] or {})
+    if given > 1 or as_json and given > 0 then
+      return refuse(if as_json then "give --json or --to, not both" else "give --to once" end)
     end
     if statement == "" then
-      return refuse("--to writes a statement's rows: give one")
+      return refuse((if as_json then "--json" else "--to" end) .. " writes a statement's rows: give one")
     end
     -- Flags.parse held --to to its choices, the writers' names.
     make = assert(writers[format])

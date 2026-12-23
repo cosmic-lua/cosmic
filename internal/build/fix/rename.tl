@@ -1,17 +1,21 @@
---- `cosmic fix --rename Old=new`: renames a module's member, or a field of a record a module declares, at its declaration
---- and at each place `cosmic uses` finds ([`cosmic.doc`]'s [`Doc.uses`]): a read or a call through the module, an alias of
---- it, or a value the checker typed, and each link to it in a comment or a Markdown file. The rest of the run is the fix it
---- is part of. Where it names no paths, that covers the files written and each Teal file that binds the module by
+--- `cosmic fix --rename Old=new`: renames a module's member, a field of a record a module declares, or a method of a
+--- class, at its declaration and at each place `cosmic uses` finds ([`cosmic.doc`]'s [`Doc.uses`]): a read or a call
+--- through the module, an alias of it, or a value the checker typed, and each link to it in a comment or a Markdown file.
+--- The rest of the run is the fix it is part of. Where it names no paths, that covers the files written and each Teal file that binds the module by
 --- `require`, which it lays out and builds, so a place left there fails that build at its line.
 ---
 --- An edit is made only where it names one place. On a line of code that is a `.old` or `:old` after a name: the only one
---- of the line, or each one after a name that the file binds to the module by `require`, or after the member's own
---- record. A line with more than one and none of those is left as it was and told. Once those are written, a key of a
---- table literal or a write that the checker refuses because the record has no field of the old name is renamed too.
+--- of the line, or each one after a name that the file binds to the module by `require`, or, in the file
+--- that declares it, after the member's own record. A line with more than one and none of those is left as it was. Once those are written, each place the checker
+--- refuses because the record or class has nothing of the old name is renamed too: a key of a table literal, a read, a
+--- write, or a call of a class's method. A line left before is told where none of its places was renamed so. A place on a
+--- union is not renamed, because the name is that of its other members too: the build after names it.
+local Ast = require("lang.ast")
 local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
 local Fs = require("cosmic.fs")
 local Lexer = require("lang.lexer")
+local Parser = require("lang.parser")
 local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
 local Sqlite = require("cosmic.sqlite")
@@ -103,19 +107,19 @@ local function code_splices(tokens: Lexer.Tokens, y: integer, old: string, new: 
   return nil
 end
 
---- The splice of the declaration on line `y`: the first `old` there after a `.` or `:` (`function Money.format`), else
---- the first before a `:` (a field, `name: string`) or `=`.
+--- The splice of the declaration on line `y`: the first `old` there after a `.` or `:` (`function Money.format`) or a
+--- `function` (a method in the body of a class), else the first before a `:` (a field, `name: string`) or `=`.
 local function declaration_splice(tokens: Lexer.Tokens, y: integer, old: string, new: string, out: mut {Splice}): string?
   local fallback: integer? = nil
   for i = 2, Lexer.count(tokens) do
     if Lexer.y(tokens, i) == y and Lexer.kind(tokens, i) == "identifier" and Lexer.text(tokens, i) == old then
-      local before: string = Lexer.kind(tokens, i - 1)
-      if before == "." or before == ":" then
+      local before = Lexer.text(tokens, i - 1)
+      if before == "." or before == ":" or before == "function" then
         local splice: Splice = { offset = Lexer.offset(tokens, i), length = #old, text = new }
         out[#out + 1] = splice
         return nil
       end
-      local after: string = if i < Lexer.count(tokens) then Lexer.kind(tokens, i + 1) else "" end
+      local after = if i < Lexer.count(tokens) then Lexer.text(tokens, i + 1) else "" end
       if fallback == nil and (after == ":" or after == "=") then fallback = i end
     end
   end
@@ -139,6 +143,11 @@ local function line_span(source: string, y: integer): (integer, integer) | (nil,
   return start, stop
 end
 
+--- `name` with the `:` of a method (`Pot:open`) as a `.`: the form [`link_splices`] looks a link up by.
+local function dotted(name: string): string
+  return (name:gsub(":", "."))
+end
+
 --- The splices of each link on line `y` of `source`: a `` `...old` `` span whose text, with `:` read as `.`, is one of
 --- `names`, the ways to write the member.
 local function link_splices(source: string, y: integer, old: string, new: string, names: {string: boolean},
@@ -155,7 +164,7 @@ local function link_splices(source: string, y: integer, old: string, new: string
     local span = source:sub(open + 1, close - 1)
     local mark = span:sub(-#old - 1, -#old - 1)
     if #span > #old and span:sub(-#old) == old and (mark == "." or mark == ":") and
-        names[span:sub(1, -#old - 2) .. "." .. old] == true then
+        names[dotted(span)] == true then
       out[#out + 1] = { offset = close - #old, length = #old, text = new }
     end
     at = close + 1
@@ -185,12 +194,48 @@ local record Places
   mut declared: integer
 end
 
---- The splices of the places `uses` does not see, after the first edits are written: each key of a table literal and
---- each write the checker now refuses because `record` (`Invoice.Line`) has no field `old`, in each Teal file of the
---- tree at `root` (its standing `own`) whose text names `old`. Checked over the build the run staged, with the texts as
---- they now stand.
-local function refused_splices(root: string, own: boolean, record: string, old: string, new: string):
-    ({string: {Splice}}) | (nil, string)
+--- The offset of the name of each read or call of `old` in `text` (`p.old`, `p:old()`), by the span of the whole of it:
+--- its offset and its length, as `offset:length`. That span is where the checker reports what it refuses of one.
+local function named_at(text: string, filename: string, old: string): {string: integer}
+  local lexed = Lexer.lex(text, filename)
+  local tokens = lexed.tokens
+  local out: mut {string: integer} = {}
+  Ast.walk(Parser.parse(lexed, filename, "tl").chunk, function(node: Ast.Node): boolean
+    if (node.kind == "Field" or node.kind == "MethodCall") and node.name == old then
+      local span = Lexer.span(tokens, node.first, node.last)
+      -- The name follows the object and its `.` or `:`.
+      out[tostring(span.offset) .. ":" .. tostring(span.length)] = Lexer.offset(tokens, node.object.last + 2)
+    end
+    return true
+  end)
+  return out
+end
+
+--- A line of a file the rename left as it was, and why.
+local record Left
+  file: string
+  line: integer
+  why: string
+end
+
+--- What [`refused_edits`] makes of the tree.
+local record Edited
+  --- The new text of each file it changes, by path from the root, and how many places it renames.
+  texts: {string: string}
+  places: integer
+  --- The lines it renames a place on, as `file:line`.
+  lines: {string: boolean}
+end
+
+--- Renames `old` to `new` at each key of a table literal, each read, each write and each call of a method that the
+--- checker refuses, once the first edits are written, because `record` (`Invoice.Line`) has no field `old`: in each Teal
+--- file of the tree at `root` (its standing `own`) whose text names `old`. No row of `uses` gives these places as
+--- [`Rename.run`] reads them. A place on a union is passed over, for the build after to name.
+---
+--- The files are checked over the build the run staged, with the texts as they now stand, and a file that is changed is
+--- checked again: of `p:old():old()` the checker refuses the first call alone until it is renamed.
+local function refused_edits(root: string, own: boolean, record: string, old: string, new: string):
+    (Edited) | (nil, string)
   local options, options_trouble = Pipeline.options(root, own)
   if options == nil then return nil, options_trouble end
   local db, open_trouble = Sqlite.open(build_paths.resolve(root).working)
@@ -200,51 +245,79 @@ local function refused_splices(root: string, own: boolean, record: string, old: 
   if built == nil then return nil, built_trouble end
   local build = built.build
   local word = "%f[%w_]" .. old .. "%f[^%w_]"
-  local named: mut {string} = {}
+  local due: mut {string} = {}
   local texts: mut {string: string} = {}
   local files: mut {string: string} = {}
   for _, source in ipairs(built.index.sources) do
-    if source.dialect == "tl" then
+    -- A template or a guide holds a module made from its text, which is not what the file holds.
+    if source.dialect == "tl" and source.filename:find("%.tl$") ~= nil then
       local text, _ = Fs.read(root .. "/" .. source.filename)
-      if text ~= nil and text:find(word) ~= nil then
-        named[#named + 1] = source.module
-        texts[source.module] = text
-        files[source.module] = source.filename
+      if text ~= nil then
+        -- The declaring file is replaced though it may not name `old` any more: the others are checked against it.
         if text ~= source.text then local _ = build:replace(source.module, text) end
-      end
-    end
-  end
-  build:lower(named)
-  local out: mut {string: {Splice}} = {}
-  local owner = "`" .. record .. "`"
-  local field = "`" .. old .. "`"
-  for _, module in ipairs(named) do
-    local result = build:result(module, true)
-    local text = texts[module]!
-    if result ~= nil then
-      local splices: mut {Splice} = {}
-      for _, problem in ipairs(result.errors) do
-        if problem.msg:find(owner, 1, true) ~= nil and problem.msg:find(field, 1, true) ~= nil then
-          -- A key names the field where the error is; a write's error is at its target (`l` of `l.name = x`), whose
-          -- `.name` follows on the line.
-          local at: integer? = nil
-          if text:sub(problem.offset, problem.offset + #old - 1) == old then
-            at = problem.offset
-          else
-            local dot = text:find("[.:]" .. old .. "%f[^%w_]", problem.offset)
-            local newline = text:find("\n", problem.offset, true)
-            if dot ~= nil and (newline == nil or dot < newline) then at = dot + 1 end
-          end
-          if at ~= nil then
-            local splice: Splice = { offset = at, length = #old, text = new }
-            splices[#splices + 1] = splice
-          end
+        if text:find(word) ~= nil then
+          due[#due + 1] = source.module
+          texts[source.module] = text
+          files[source.module] = source.filename
         end
       end
-      if #splices > 0 then out[files[module]!] = splices end
     end
   end
-  return out
+  local owner = "`" .. record .. "`"
+  local field = "`" .. old .. "`"
+  local edited: mut {string: string} = {}
+  local lines: mut {string: boolean} = {}
+  local count = 0
+  while #due > 0 do
+    build:lower(due)
+    local again: mut {string} = {}
+    for _, module in ipairs(due) do
+      local result = build:result(module, true)
+      local text, file = texts[module]!, files[module]!
+      local splices: mut {Splice} = {}
+      local names: {string: integer}? = nil
+      if result == nil then continue end
+      -- The places of this file found so far, by offset: a place may be refused twice.
+      local met: mut {integer: boolean} = {}
+      for _, problem in ipairs(result.errors) do
+        local code, msg = tostring(problem.code), problem.msg
+        local at: integer? = nil
+        -- The checker words the refusal of a union so: `open` is not a field of `Pot`, a member of `Jar | Pot`.
+        local union = msg:find(", a member of `", 1, true) ~= nil
+        if not union and msg:find(owner, 1, true) ~= nil and msg:find(field, 1, true) ~= nil then
+          if code == "literal_unknown" then
+            -- A key of a table literal is where the error is.
+            if text:find("^" .. old .. "%f[^%w_]", problem.offset) ~= nil then
+              at = problem.offset
+            end
+          elseif code == "field_unknown" then
+            local spans = names or named_at(text, file, old)
+            names = spans
+            at = spans[tostring(problem.offset) .. ":" .. tostring(problem.length)]
+          end
+        end
+        if at ~= nil and met[at] ~= true then
+          met[at] = true
+          local splice: Splice = { offset = at, length = #old, text = new }
+          splices[#splices + 1] = splice
+          -- The line of the name, as `uses` gives it: the expression may start on one before.
+          local _, above = text:sub(1, at - 1):gsub("\n", "")
+          lines[file .. ":" .. tostring(above + 1)] = true
+        end
+      end
+      if #splices > 0 then
+        count = count + #splices
+        texts[module] = spliced(text, splices)
+        edited[file] = texts[module]!
+        again[#again + 1] = module
+      end
+    end
+    for _, module in ipairs(again) do
+      local _ = build:replace(module, texts[module]!)
+    end
+    due = again
+  end
+  return { texts = edited, places = count, lines = lines }
 end
 
 --- Renames `old` (as `cosmic uses` takes it) to `new` in the tree at `root` (its standing `own`), from the last build's
@@ -309,12 +382,13 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     end
   end
   table.sort(order)
-  -- A use through the member's own record, in its file or another: `Money` of `Money.format`.
-  local owner = entry.source_symbol:match("^([%a_][%w_]*)%.") or ""
+  -- A use through the member's own record in its file: `Money` of `Money.format`. In another file that name may be of
+  -- another record.
+  local owner = entry.source_symbol:match("^([%a_][%w_]*)[.:]") or ""
   -- What a link to the member may write, before its last part: the module, the record, or an alias of the module.
   local rest = entry.symbol:sub(1, #entry.symbol - #last)
   local written: mut {string} = {}
-  local left: mut {string} = {}
+  local left: mut {Left} = {}
   local count = 0
   for _, file in ipairs(order) do
     local p = files[file]!
@@ -324,12 +398,11 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     local teal = file:match("%.tl$") ~= nil
     local tokens: Lexer.Tokens? = if teal then Lexer.lex(source, file).tokens else nil end
     local owners = aliases(source, entry.module)
-    if owner ~= "" then owners[owner] = true end
+    if owner ~= "" and file == entry.file then owners[owner] = true end
     local splices: mut {Splice} = {}
     local function tell(y: integer, why: string?)
       if why ~= nil then
-        local told = file .. ":" .. tostring(y) .. ": " .. why
-        left[#left + 1] = told
+        left[#left + 1] = { file = file, line = y, why = why }
       end
     end
     if p.declared > 0 and tokens ~= nil then
@@ -355,9 +428,10 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     end
     table.sort(linked)
     local names: mut {string: boolean} = {
-      [entry.module .. "." .. entry.symbol] = true, [entry.symbol] = true, [entry.source_symbol] = true }
+      [dotted(entry.module .. "." .. entry.symbol)] = true, [dotted(entry.symbol)] = true,
+      [dotted(entry.source_symbol)] = true, [dotted(entry.module .. "." .. entry.source_symbol)] = true }
     for alias in pairs(owners) do
-      names[alias .. "." .. rest .. last] = true
+      names[dotted(alias .. "." .. rest .. last)] = true
     end
     for _, y in ipairs(linked) do
       tell(y, link_splices(source, y, last, new, names, splices))
@@ -369,26 +443,33 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       written[#written + 1] = file
     end
   end
-  -- A key of a table literal or a write is no use, but once the declaration is renamed the checker refuses each one
-  -- by the old name: those are renamed too.
-  local record_name = entry.source_symbol:match("^(.+)%.[%a_][%w_]*$")
+  -- A key of a table literal or a write is no use, and `uses` gives a call of a class's method by another symbol than the
+  -- method's own (`Pot.open`, not `Pot:open`), so none is in `files`. Once the declaration is renamed the checker refuses
+  -- each of them by the old name, at its place; one on a union stays for the build after.
+  local record_name = entry.source_symbol:match("^(.+)[.:][%a_][%w_]*$")
   if record_name ~= nil and #written > 0 then
-    local more, more_trouble = refused_splices(root, own, record_name, last, new)
+    local more, more_trouble = refused_edits(root, own, record_name, last, new)
     if more == nil then
-      voice.say("--rename: no keys nor writes looked for: " .. more_trouble)
+      voice.say("--rename: no keys, writes nor calls of a method looked for: " .. more_trouble)
     else
+      count = count + more.places
+      -- The checker told apart the places of a line it renamed one of. Where another of them needs an edit too, the build
+      -- after names it, and it does not run while a line is left.
+      local still: mut {Left} = {}
+      for _, one in ipairs(left) do
+        if more.lines[one.file .. ":" .. tostring(one.line)] ~= true then
+          still[#still + 1] = one
+        end
+      end
+      left = still
       local more_files: mut {string} = {}
-      for file in pairs(more) do
+      for file in pairs(more.texts) do
         more_files[#more_files + 1] = file
       end
       table.sort(more_files)
       for _, file in ipairs(more_files) do
-        local path = root .. "/" .. file
-        local source, read_trouble = Fs.read(path)
-        if source == nil then return nil, tostring(read_trouble) end
-        local ok, write_trouble = Fs.write(path, spliced(source, more[file]!))
+        local ok, write_trouble = Fs.write(root .. "/" .. file, more.texts[file]!)
         if not ok then return nil, tostring(write_trouble) end
-        count = count + #more[file]!
         local seen = false
         for _, w in ipairs(written) do
           if w == file then seen = true end
@@ -397,14 +478,16 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       end
     end
   end
-  for _, why in ipairs(left) do
-    voice.say("--rename left " .. why)
+  local told: mut {string} = {}
+  for _, one in ipairs(left) do
+    told[#told + 1] = one.file .. ":" .. tostring(one.line) .. ": " .. one.why
+    voice.say("--rename left " .. told[#told]!)
   end
   voice.say("--rename " .. entry.module .. " " .. entry.symbol .. " to " .. new .. ": " ..
       String.counted(count, "place") .. " in " .. String.counted(#written, "file") ..
-      (if #left > 0 then ", " .. String.counted(#left, "line") .. " left" else "" end) ..
-      "; the build below names any place left, " .. clock.took(started))
-  return { module = entry.module, written = written, left = left, places = count }
+      (if #left > 0 then ", " .. String.counted(#left, "line") .. " left"
+        else "; the build below names any place left" end) .. ", " .. clock.took(started))
+  return { module = entry.module, written = written, left = told, places = count }
 end
 
 return Rename

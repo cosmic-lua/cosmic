@@ -123,6 +123,7 @@ local function test_a_failed_dial_is_told_in_fixed_words()
     late = "timed out", late_errno = "timed out", refused = "connection refused", refused_by_node = "connection refused",
     unreachable = "the target is unreachable", unreachable_name = "the starter made no connection", other = "the starter made no connection", raises = "route: the dial failed",
   }
+  local kept: mut {string: string} = {}
   Poll.run(function()
     local pair = assert(raw.pair())
     local starter, relay = assert(pair[1]), assert(pair[2])
@@ -137,12 +138,51 @@ local function test_a_failed_dial_is_told_in_fixed_words()
         local failure = failures[host]
         if failure == nil then error(named) end
         return nil, failure
+      end, nil, function(host: string, port: integer, failure: Failure)
+        kept[host .. ":" .. tostring(port)] = tostring(failure)
+        error("what it raises is dropped")
       end)
     end)
     for host, wanted in pairs(told) do
       local none, why = Route.ask(relay:fd(), host, 1, Clock.seconds(5))
       assert(none == nil and why == wanted, host .. ": " .. why)
+      -- The starter alone has the failure's own words.
+      local own = kept[host .. ":1"] or ""
+      assert(own:find(if host == "refused_by_net" or host == "refused_by_node" then "refused" else named end, 1, true) ~= nil,
+        host .. ": " .. own)
     end
+    assert(relay:close())
+    assert(serving:join(Clock.seconds(30)))
+    assert(starter:close())
+  end)
+end
+
+--- Calls that wait to be told of failures hold no request back, and what
+--- waits of them is bounded.
+local function test_a_failure_being_told_holds_no_request()
+  Poll.run(function()
+    local pair = assert(raw.pair())
+    local starter, relay = assert(pair[1]), assert(pair[2])
+    local calls = 0
+    local free = Poll.notifier()
+    local freed = false
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+        return nil, Failure.new("connection refused")
+      end, nil, function(_: string, _: integer, _: Failure)
+        calls = calls + 1
+        while not freed do
+          local _, _ = free:wait(Clock.seconds(30))
+        end
+      end)
+    end)
+    for i = 1, 70 do
+      local none, why = Route.ask(relay:fd(), "db", 1, Clock.seconds(30))
+      assert(none == nil and why == "connection refused", tostring(i) .. ": " .. why)
+    end
+    assert(calls == 64, tostring(calls))
+    freed = true
+    free:notify_all()
     assert(relay:close())
     assert(serving:join(Clock.seconds(30)))
     assert(starter:close())

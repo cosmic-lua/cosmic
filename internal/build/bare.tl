@@ -93,6 +93,12 @@ function bare.lost(why: string): string
   return "standard output: " .. why
 end
 
+--- `word`, a word or an option's value a refusal repeats: `""` where it is empty, which would else end the refusal
+--- after its "not".
+function bare.shown(word: string): string
+  return if word == "" then "\"\"" else word end
+end
+
 --- Whether a write to standard output went: true, or false after a
 --- complaint of `standard output: <why>`. Takes what `out` returns.
 --- @param complain the run's complaint function
@@ -117,7 +123,7 @@ end
 --- verb's "-" reaches it.
 function bare.stdin(): Stream.Reader?, string
   local reader, why = Flags.reader("-")
-  if reader == nil then return nil, why end
+  if reader == nil then return nil, tostring(why) end
   return reader, ""
 end
 

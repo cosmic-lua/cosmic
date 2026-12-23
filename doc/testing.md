@@ -65,11 +65,12 @@ to the bytes one operation reads for a rate in GB/s.
   `assert`: its check is that its body runs.
 - `cosmic test --bench [selector...]` runs only the benches of what the
   selectors name, whatever verdict stands, one worker at a time. Each
-  runs once as a test. Then, with coverage off, `b.n` doubles until one
-  call takes `--target-ms` (50), and `--rounds` (6) calls of that size
-  are timed. It prints the fastest and the median ns per operation of
-  each bench, or one JSON object per bench with `--json`. Then stdout
-  holds only the objects, and the run's other lines go to stderr:
+  runs once as a test. Then, with coverage off, `b.n` grows until one
+  call takes `--target-ms` (50). That call is the first of the
+  `--rounds` (6) of its size that are timed. It prints the fastest and
+  the median ns per operation of each bench, or one JSON object per
+  bench with `--json`. Then stdout holds only the objects, and the
+  run's other lines go to stderr:
   `cosmic test --bench --json | cosmic json --lines '$.name'`.
 - `--rounds`, `--target-ms` and `--json` without `--bench` are refused,
   and so is a `--bench` whose selectors name no bench.
@@ -172,6 +173,8 @@ stands on another checkout's pass.
   it, in this checkout or another. It is the way to run a test again that
   passed.
 - `--no-shared` (`COSMIC_TEST_NO_SHARED=1`) stands on no shared verdict.
+  `COSMIC_TEST_NO_SHARED=unsandboxed` does so, and shares none, only where
+  no worker is sandboxed.
 - `COSMIC_TEST_FOREIGN_KERNEL=1` is set only by CI's checked gathering
   run. It also looks a test up in the shared cache under the key of
   another host. That key differs from this host's in its kernel alone
@@ -808,7 +811,8 @@ Each CI leg promises a list of requirements in
 [`ci/capabilities.json`]. Add a name to a leg's list in the same
 change where a module first requires it. `bin/cosmic check .`
 fails a requirement no leg promises, because a module that is n/a or
-skipped on every leg runs nowhere.
+skipped on every leg runs nowhere. A module that requires `root` runs only
+where [`.github/scripts/root-tests.sh`] names it, and the same check holds it to that.
 
 A leg's run (`COSMIC_TEST_LEG` names the leg) fails a module for an n/a or
 a skip of a requirement the leg promises. This is so on macOS too, where
@@ -1000,21 +1004,35 @@ It hands the hook the values and the kinds the declared types admit. A
 value of another kind is a row of kind `parameter` at the line of the
 caller.
 
-A parameter declared under `cosmic/` raises there, "parameter violated at
-<caller>: ...". So the first violation fails the test that met it. The
-caller or the declaration is wrong. The fix is the declaration (`T?` where
+A parameter declared under `cosmic/` or `internal/cosmic/` raises there,
+"parameter violated at <caller>: ...". So the first violation fails the
+test that met it. The caller or the declaration is wrong. The fix is the declaration (`T?` where
 nil really flows) or the caller. So a test cannot pass a wrong kind to a
 typed `cosmic/` parameter on purpose. The run fails too, in its summary,
 for a violation a `pcall` swallowed, naming the first. A parameter
 declared elsewhere is reported, and the function runs on. A variadic
 parameter, `self` and a parameter typed `any` are not checked.
 
-It writes no check of a returned value or a field write yet, so the run
-reports rows of kind `fact` and `parameter`. The compile is keyed apart
-from an unchecked one ([`importer.checked_tool`]). cosmic's callers are
-typed Teal, so a module need not re-check a declared type at run time. It
-checks the values a type cannot express and data from outside the
-program.
+The values of a `return` and of a write of a record's field are checked
+too ([`lang.boundary_checks`]). A wrong one raises in `cosmic/` and
+`internal/cosmic/` outside their tests, and is reported elsewhere. Among
+those not checked are:
+
+- a last value of a `return` that is a call or `...`
+- a `return` of a function that declares no results, or of a file
+- a literal, with a table or a function written in place
+- a field given in a table literal
+- a write of a field on more than one line
+- a value typed `any`, a type variable, `Coroutine` or `Yielder`
+
+A check compares the kind of the value, and that an integer of an enum is
+one of its members. So it does not see a wrong element of an array, a
+string that its enum does not have, or a table of another class.
+
+The compile is keyed apart from an unchecked one
+([`importer.checked_tool`]). cosmic's callers are typed Teal, so a module
+need not re-check a declared type at run time. It checks the values a type
+cannot express and data from outside the program.
 
 Three tests compare the bytecode of a module with the binary's
 ([`internal/build/harness_epoch_test.tl`], [`cosmic/store_seal_test.tl`],
@@ -1114,7 +1132,8 @@ on the scheduled run and a manual run of main, in three shares at once
 `-3`) on a manual run of a branch, and one share of four on a train
 (`linux-x86_64-checked-narrowing-2of4`), the next train the next. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
-(ci/README.md's "what runs where"). `bin/cosmic test --check-types` runs
+(ci/README.md's "what runs where"). A pull request runs so the test modules it
+changed ([`ci/changed_tests.tl`]). `bin/cosmic test --check-types` runs
 it anywhere.
 
 The wraps slow some code more than other code, so a speed test that
@@ -1629,7 +1648,9 @@ Other rules:
   `COSMIC_TEST_SANDBOX=1` or `COSMIC_CI_REQUIRE_SANDBOX=1`. CI's Linux legs hold theirs.
 - Never set `COSMIC_TEST_HARNESS_EPOCH`, `COSMIC_TEST_HARNESS_SALT` or
   `COSMIC_TEST_PLATFORM=other` to run a suite. They are for the runner's own tests
-  ([`internal.build.sandboxed_verdicts_test`]).
+  ([`internal.build.sandboxed_verdicts_test`]). The one exception is a pull
+  request's run of its changed tests as macOS runs them, which sets the last
+  so that a module that requires what only Linux has is n/a there.
 - A tool's database carries, as stamps, the identities a run keys by that
   are functions of the tool's own rows ([`internal.build.stamps`]).
   `COSMIC_STAMPS=0` has a run work them out instead, and reach the same
@@ -1651,11 +1672,13 @@ Other rules:
   worker as a user of its own. Where the kernel refuses a sandbox that
   deep, those tests call [`Test.skip`].
 
+[`.github/scripts/root-tests.sh`]: ../.github/scripts/root-tests.sh
 [`bin/cosmic`]: ../bin/cosmic
 [`bin/zig`]: ../bin/zig
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
 [`Child.Options`]: ../cosmic/child/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
+[`ci/changed_tests.tl`]: ../ci/changed_tests.tl
 [`Clock.sleep`]: ../cosmic/clock.tl
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl
