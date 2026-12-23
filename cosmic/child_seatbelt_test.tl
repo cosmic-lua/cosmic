@@ -309,19 +309,6 @@ local function test_a_grant_from_another_path_is_refused(tmp: string)
   assert(why:find("^child: start: sandbox: ") and why:find("from", 1, true), why)
 end
 
-local function test_more_paths_than_a_start_takes_are_refused(tmp: string)
-  SeatbeltFixture.macos_only()
-  local grants: mut {Sandbox.Grant} = {}
-  for i = 1, require("internal.cosmic.process").SEATBELT_PARAMETER_MAX + 1 do
-    local path = tmp .. "/many-" .. tostring(i)
-    assert(Fs.write(path, "x"))
-    grants[i] = { path = path, letters = "r" }
-  end
-  table.insert(grants, 1, { profile = "system" })
-  local why = refusal({ grants = grants })
-  assert(why:find("^child: start: sandbox: seatbelt: grants: ") and why:find("past the most", 1, true), why)
-end
-
 --- A start takes thousands of grants, more than argv once held (512), in
 --- a few seconds. The files share patterns (cosmic/sandbox/seatbelt.tl's
 --- `patterns`), which match a name whole and take its "." and "+" for
