@@ -359,6 +359,7 @@ local function test_every_parameter_of_a_gsub_function_takes_what_the_captures_g
     local body = "(" .. given.params .. "): string return \"x\" end"
     says("print(((\"abcd\"):gsub(p, function" .. body .. ")))\n", given.codes)
     says("local function f" .. body .. "\nprint((string.gsub(\"abcd\", p, f)))\n", given.codes)
+    says("local function f" .. body .. "\nprint((string.gsub(\"abcd\", p, if #p > 0 then f else f end)))\n", given.codes)
     says("function M.f" .. body .. "\nprint(((\"abcd\"):gsub(p, M.f, 1)))\n", given.codes)
   end
   says("print(((\"abcd\"):gsub(p, \"x\")))\nlocal t: {string: string} = {}\nprint(((\"abcd\"):gsub(p, t)))\n", "")
@@ -373,7 +374,7 @@ local function test_next_in_a_for_walks_a_map_and_says_what_walks_the_rest()
     assert(#r.errors == 1 and e.msg:find("`next` walks a map", 1, true) ~= nil and e.fix:find(fix, 1, true) ~= nil, e.msg .. e.fix)
   end
   told("{string}", "walk an array with `for i, v in ipairs(xs) do`")
-  told("{string}?", "walk an array with `for i, v in ipairs(xs) do`")
+  told("{string}?", "test it for nil first, and walk an array with `for i, v in ipairs(xs) do`")
   told("Row", "and read the named fields by name")
   told("Plain", "read its fields by name")
   told("E", "give `next` a map")
