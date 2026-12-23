@@ -779,6 +779,41 @@ local function test_a_region_fails_over_past_a_changed_key()
   end)
 end
 
+--- A region the map gives another server is connected to anew, there; one
+--- whose servers are the same keeps its connection, whatever else of it
+--- changed.
+local function test_a_region_given_another_server_is_connected_to_there()
+  Poll.run(function()
+    local old, new = derp_fixture.start_derp(spawn), derp_fixture.start_derp(spawn)
+    local stun_port = derp_fixture.start_stun(spawn)
+    local k = keys()
+    local public = k.node.public.bytes
+    local sock = assert(Magicsock.new{
+      node = k.node, disco = k.disco, host = "127.0.0.1", derp_http = true, clock = clock,
+      receive = function(_: string, _: string, _?: string) end,
+    })
+    local function set(port: integer, code?: string)
+      sock:set_derp_map(assert(DerpMap.decode(Json.encode({
+        Regions = { ["900"] = derp_fixture.region(900, port, stun_port, code) },
+      })!)))
+    end
+    set(old.port)
+    spawn(function() sock:run() end)
+    eventually(function(): boolean return sock:home_up() and old.clients[public] ~= nil end, "home up")
+    local before = sock.derps[900]!
+    set(old.port, "renamed")
+    assert(sock.derps[900] == before and not before.closed, "the same servers keep the connection")
+    set(new.port, "renamed")
+    assert(before.closed and sock:home_derp() == 900, "the old server is left")
+    eventually(function(): boolean
+      return new.clients[public] ~= nil and new.heard[public] ~= nil and new.heard[public]![1] == "preferred 1"
+    end, "home at the new server")
+    eventually(function(): boolean return old.clients[public] == nil end, "gone from the old server")
+    sock:close()
+    stop_background()
+  end)
+end
+
 --- A call-me-maybe gives at most 64 paths, none of them unspecified,
 --- multicast or broadcast, and the same message again within the ping
 --- interval pings none of them again; past it, it pings them all.
@@ -1076,7 +1111,7 @@ local function test_a_rebind_keeps_a_live_derp_connection()
       local c = server.clients[public]
       return c ~= nil and c ~= before and sock:home_up()
     end, "home connected anew")
-    assert(server.heard[public]![1] == "preferred 1", "told it is home")
+    eventually(function(): boolean return server.heard[public]![1] == "preferred 1" end, "told it is home")
 
     -- A connection that breaks while its ping is out is dialed again: the
     -- ping's deadline ends neither that nor what waits to go.
