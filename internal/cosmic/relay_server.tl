@@ -40,7 +40,8 @@
 --- 5. The program is told it has succeeded, and the first bytes it sends
 ---    are read as a TLS ClientHello when they are one: a hello that
 ---    carries Encrypted Client Hello or encrypted SNI, one whose server
----    name differs from the requested host, one that is malformed, and one
+---    name differs from the requested host, one that is malformed (off a TLS
+---    port, only where a server may still read it), and one
 ---    with no server name on a TLS port (443 and 853, or `tls_ports`)
 ---    close the connection, with a TLS alert, and log why. So does a TLS
 ---    record that holds no hello, where one that may hold it follows: a server
@@ -640,12 +641,21 @@ local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff:
   end
   --- What to pass on, once the reader has decided on the held bytes.
   local function settle(seen: Wire.Hello): string?, string
+    local data = sniff.held
+    local begun = Wire.hello_watch()
+    -- Another protocol's first bytes may look like a hello's record and then
+    -- break its lengths (a MongoDB message does). Off a TLS port the watch,
+    -- which knows what servers take for a hello, has the last word on them.
+    if seen.status == "malformed" and not sniff.strict and begun:feed(data) == nil then
+      settled, watch = true, begun
+      sniff.held = ""
+      return data, ""
+    end
     local ok, why = judged(sniff, seen, requested)
     if not ok then return nil, refused(why, "refused by the hello check") end
     settled = true
-    local data = sniff.held
     sniff.held = ""
-    if seen.status == "not_tls" then watch = Wire.hello_watch() end
+    if seen.status == "not_tls" then watch = begun end
     return watched(data)
   end
   return {
