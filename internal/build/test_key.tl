@@ -398,11 +398,14 @@ local harness_alone <const>: {string} = { "cosmic.child", "cosmic.child.hold", "
 --- every checkout shares, which would stand after a fix. So every key
 --- holds the harness's digest ([`Harness`]'s `digest`), and a fix to any
 --- of it moves them all. The epoch (internal/build/harness_epoch.tl) stays for
---- what no module's code says.
+--- what no module's code says, and for a fix to code the digest does not hold (below).
 ---
 --- internal.build.test_key and internal.build.stamp are held alone, not walked as `key_roots`
---- are: their requires reach the compiler and the checker, through internal.build.importer
---- among others, so an edit to either would run every test again.
+--- are: what internal.build.test_key requires reaches the compiler and the checker, through
+--- internal.build.importer, and an edit to one of those would run every test again. So a fix to
+--- what they call and the harness does not hold ([`Store.meta`], which names the runtime a key
+--- holds) moves only the keys of tests whose closure holds it: bump the epoch where the fault could
+--- have kept a wrong verdict.
 local key_roots <const>: {string} = { "internal.build.declared_key", "internal.build.shared_verdicts",
   "internal.build.host_requires", "internal.build.lua_tail" }
 local key_own <const>: {string} = { "internal.build.test_key", "internal.build.stamp" }
