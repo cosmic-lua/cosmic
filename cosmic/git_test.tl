@@ -675,6 +675,44 @@ local function test_diff_is_what_git_writes(tmp: string)
   assert(assert(repo:diff({ "./" })) == got)
 end
 
+--- Names git writes in quotes, as `git diff HEAD` of git 2.43 wrote them: no name forges a line of the diff.
+local function test_diff_quotes_names_as_git_does(tmp: string)
+  local root = scratch(tmp)
+  local names = { "a\n+++ b/x", "a b", "q\"", "\xC3\xA9", "\x01\x7F\t" }
+  for _, name in ipairs(names) do
+    put(root, name, "x\n")
+  end
+  local repo = assert(Git.open(root))
+  assert(repo:add(names))
+  local function headers(): string
+    local found: mut {string} = {}
+    for line in assert(assert(Git.open(root)):diff()):gmatch("([^\n]*)\n") do
+      if line:find("^diff") ~= nil or line:find("^%+%+%+") ~= nil then
+        found[#found + 1] = line .. "\n"
+      end
+    end
+    return table.concat(found)
+  end
+  local quoted = headers()
+  assert(quoted == [[
+diff --git "a/\001\177\t" "b/\001\177\t"
++++ "b/\001\177\t"
+diff --git "a/a\n+++ b/x" "b/a\n+++ b/x"
++++ "b/a\n+++ b/x"	
+diff --git a/a b b/a b
++++ b/a b	
+diff --git "a/q\"" "b/q\""
++++ "b/q\""
+diff --git "a/\303\251" "b/\303\251"
++++ "b/\303\251"
+]], quoted)
+  local config = assert(Fs.read(root .. "/.git/config"))
+  put(root, ".git/config", config .. "[core]\n\tquotePath = false\n")
+  local plain = headers()
+  assert(plain:find("diff --git a/\xC3\xA9 b/\xC3\xA9\n+++ b/\xC3\xA9\n", 1, true) ~= nil, plain)
+  assert(plain:find('+++ "b/a\\n+++ b/x"\t\n', 1, true) ~= nil, plain)
+end
+
 --- `branch` makes a branch at HEAD and moves HEAD to it, as `git switch -c` does: the next commit lands there and the
 --- branch left behind stays. A branch that exists, a name git refuses and an unborn HEAD are refused.
 local function test_branch_moves_head_to_a_new_branch(tmp: string)

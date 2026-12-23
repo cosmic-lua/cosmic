@@ -22,11 +22,17 @@ Certificates for the tests of [`cosmic.tls`] and the TLS listeners of
 - `client.pem`, `client.key`: a P-256 client leaf it signed, "cosmic
   test client", for the URI `spiffe://cosmic.test/client` and the email
   `client@cosmic.test`, for client authentication alone.
+- `explicit-ca.pem`: a P-256 CA, "cosmic test explicit CA".
+- `explicit.pem`, `explicit.key`: a P-256 client leaf and the
+  intermediate that signed it, which `explicit-ca.pem` signed. The
+  intermediate's key spells out its curve instead of naming it, which a
+  verification refuses once it has the whole chain.
 
 Each leaf is signed by its CA (`d.pem` by itself) and valid from
-2026-01-01 to 2126-01-01 but `c.pem` and `e.pem`; each CA is valid from when it
-was made, for a hundred years. They were made with OpenSSL 3.0 (the
-client's as the second block shows, with `ca.cnf` copying no
+2026-01-01 to 2126-01-01 but `c.pem`, `e.pem` and `explicit.pem`; each
+CA, and what `explicit.pem` holds, is valid from when it was made, for a
+hundred years. They were made with OpenSSL 3.0 (the
+clients' as the second and third blocks show, with `ca.cnf` copying no
 extensions):
 
 ```sh
@@ -62,6 +68,21 @@ openssl req -new -key client.key -subj "/CN=cosmic test client" -out client.csr
 printf 'subjectAltName=URI:spiffe://cosmic.test/client,email:client@cosmic.test\nbasicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n' > client.ext
 openssl ca -batch -config ca.cnf -cert client-ca.pem -keyfile client-ca.key -in client.csr -extfile client.ext -notext \
   -startdate 20260101000000Z -enddate 21260101000000Z -out client.pem
+```
+
+```sh
+openssl ecparam -name prime256v1 -genkey -noout -out explicit-ca.key
+openssl req -x509 -new -key explicit-ca.key -sha256 -days 36500 -subj "/CN=cosmic test explicit CA" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" -out explicit-ca.pem
+openssl ecparam -name prime256v1 -genkey -noout -param_enc explicit -out explicit-mid.key
+openssl req -new -key explicit-mid.key -subj "/CN=cosmic test explicit intermediate" -out mid.csr
+printf 'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n' > mid.ext
+openssl x509 -req -in mid.csr -CA explicit-ca.pem -CAkey explicit-ca.key -set_serial 2 -days 36500 -sha256 -extfile mid.ext -out mid.pem
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out explicit.key
+openssl req -new -key explicit.key -subj "/CN=cosmic test explicit client" -out explicit.csr
+printf 'basicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n' > explicit.ext
+openssl x509 -req -in explicit.csr -CA mid.pem -CAkey explicit-mid.key -set_serial 3 -days 36500 -sha256 -extfile explicit.ext -out leaf.pem
+cat leaf.pem mid.pem > explicit.pem
 ```
 
 [`Acme.auto`]: ../../cosmic/acme.tl

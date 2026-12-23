@@ -40,18 +40,31 @@ function RelativeName.foreign(path: string): boolean
   return path:find("[%z\\]") ~= nil or path:find("^%a:") ~= nil
 end
 
+--- Why `path` is no name under a root: empty, absolute,
+--- [`RelativeName.foreign`], or with a `..` part. Nil when it is one. It
+--- splits nothing, so a long name costs little more than reading it.
+--- @param path string The name
+--- @return RelativeName.Trouble Why it is refused; nil when it is not
+function RelativeName.trouble(path: string): RelativeName.Trouble?
+  if path == "" then return "empty" end
+  if path:byte(1) == 47 then return "absolute" end -- '/'
+  if RelativeName.foreign(path) then return "foreign" end
+  if path:find("..", 1, true) ~= nil and ("/" .. path .. "/"):find("/../", 1, true) ~= nil then
+    return "leaves"
+  end
+  return nil
+end
+
 --- The parts of `path`, without empty or `.` ones, or nil and why it is
---- no name under a root: empty, absolute, [`RelativeName.foreign`], or
---- with a `..` part. A name of only `.` parts gives no parts.
+--- no name under a root, as [`RelativeName.trouble`] says. A name of only
+--- `.` parts gives no parts.
 --- @param path string The name
 --- @return {string} The parts, in order; nil and a [`RelativeName.Trouble`] for a refused name
 function RelativeName.parts(path: string): ({string}) | (nil, RelativeName.Trouble)
-  if path == "" then return nil, "empty" end
-  if path:byte(1) == 47 then return nil, "absolute" end -- '/'
-  if RelativeName.foreign(path) then return nil, "foreign" end
+  local trouble = RelativeName.trouble(path)
+  if trouble ~= nil then return nil, trouble end
   local out: mut {string} = {}
   for part in path:gmatch("[^/]+") do
-    if part == ".." then return nil, "leaves" end
     if part ~= "." then out[#out + 1] = part end
   end
   return out

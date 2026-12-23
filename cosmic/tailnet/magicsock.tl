@@ -122,15 +122,19 @@ local DERP_QUEUE <const> = 256
 --- its data unsent, and what is left of the queue takes ACKs, disco and
 --- what else goes regardless.
 local DERP_ROOM <const> = 192
---- The most paths a peer keeps from pings and the netmap: past it, a
---- ping from a new address takes the place of the oldest path learned
---- from a ping that no pong has answered, or is dropped unanswered where
---- there is none. Go prunes at 100 too (addCandidateEndpoint). A
---- call-me-maybe's paths (at most [`MAX_CALL_ENDPOINTS`]) come on top.
+--- The paths of a peer past which a ping from a new address takes the
+--- place of the oldest path learned from a ping that no pong has answered,
+--- or adds none where there is none. Go prunes at 100 too
+--- (addCandidateEndpoint). The netmap's paths and a call-me-maybe's, at
+--- most [`MAX_ENDPOINTS`] each, are added whatever the count.
 local MAX_PATHS <const> = 100
---- The most endpoints taken from one call-me-maybe: Go's own clients
---- send fewer than 20.
-local MAX_CALL_ENDPOINTS <const> = 64
+--- The most endpoints taken from one call-me-maybe, and from a peer's
+--- entry in the netmap, which repeats what the peer told control. Go's
+--- own clients usually send fewer than 20, their local addresses last; a
+--- path past the 64 is left to the peer's own ping to show. Each is a path every
+--- full ping sends to. Under [`MAX_PATHS`], so that a netmap alone leaves
+--- a peer's pings room for paths of their own.
+local MAX_ENDPOINTS <const> = 64
 --- The most pings a second to paths a peer's own pings name, one ping
 --- each. Any one who captured a ping can replay it from addresses of its
 --- choice, each of which draws one.
@@ -155,7 +159,10 @@ local record Peer
   --- Its 32-byte disco public key; "" where control gave none, which
   --- leaves it on DERP.
   disco: string
-  --- Its endpoints, `ip:port`, an IPv6 address in brackets.
+  --- Its endpoints, `ip:port`, an IPv6 address in brackets; those past
+  --- the first 64 are not read, and those that can be no path
+  --- (unspecified, multicast, broadcast, IPv6 link-local, or loopback
+  --- unless the socket is bound on loopback) are passed over.
   endpoints: {string}
   --- Its home DERP region; 0 for none.
   home_derp: integer
@@ -229,6 +236,13 @@ local record Path
   mut call_me_maybe_at?: integer
   --- The latency of its last pong.
   mut latency?: integer
+end
+
+--- What [`Socket.candidate`] made of a ping's source.
+local enum Candidate
+  "taken"
+  "duplicate"
+  "full"
 end
 
 --- A ping sent and not yet answered.
@@ -377,8 +391,9 @@ end
 local record Report
   --- When the round finished.
   at: integer
-  --- The latency of each region that answered.
-  latency: {integer: integer}
+  --- The latency of each region that answered and is still served by the
+  --- servers that did.
+  latency: mut {integer: integer}
 end
 
 --- The UDP socket of a family, and its port.
@@ -498,6 +513,16 @@ local function unroutable(host: string, loopback: boolean): boolean
     return true
   end
   return not loopback and Ip.loopback(host)
+end
+
+--- Whether an endpoint at `host` that a peer named may be pinged: else a
+--- peer could aim this socket's pings at a whole network, or at what
+--- listens on this machine's loopback. Not one
+--- that is [`unroutable`], nor an IPv6 link-local one, which names no
+--- interface.
+local function pingable(host: string, loopback: boolean): boolean
+  if host:find(":", 1, true) ~= nil and link_local(host) then return false end
+  return not unroutable(host, loopback)
 end
 
 --- Whether `host` is private: 10/8, 172.16/12, 192.168/16 or fc00::/7.
@@ -951,27 +976,28 @@ local class Socket
     return true
   end
 
-  --- Internal: notes a ping `tx` from `key` as a path of `peer`: whether
-  --- to drop the ping unanswered: a repeat of the last ping from there,
-  --- or a new path past [`MAX_PATHS`] with none to evict. Go's
-  --- addCandidateEndpoint, which counts and prunes stale paths here;
-  --- [`Socket.tick`] prunes them, so a flood of pings from new ports
-  --- costs each one at most a walk of [`MAX_PATHS`] paths.
-  function candidate(self, peer: PeerState, key: string, tx: string, now: integer): boolean
+  --- Internal: notes a ping `tx` from `key` as a path of `peer`:
+  --- "duplicate" for a repeat of the last ping from there, "full" where
+  --- `key` is no address or a new path past [`MAX_PATHS`] with none to
+  --- evict, else "taken". Go's addCandidateEndpoint, which has no "full"
+  --- and counts and prunes stale paths here; [`Socket.tick`] prunes them,
+  --- so a flood of pings from new ports costs each one at most a walk of
+  --- the paths `peer` has.
+  function candidate(self, peer: PeerState, key: string, tx: string, now: integer): Candidate
     local path = peer.paths[key]
     if path ~= nil then
-      if path.last_got_tx == tx then return true end
+      if path.last_got_tx == tx then return "duplicate" end
       path.last_got_tx = tx
       -- Only a path a pong answered is kept alive by pings: else captured
       -- pings, replayed in turn, would hold their paths past their time.
       if path.last_got_ping ~= nil and path.latency ~= nil then path.last_got_ping = now end
-      return false
+      return "taken"
     end
     local host, port = split(key)
-    if host == nil then return true end
-    if peer.count >= MAX_PATHS and not self:evict(peer) then return true end
+    if host == nil then return "full" end
+    if peer.count >= MAX_PATHS and not self:evict(peer) then return "full" end
     self:add_path(peer, { key = key, host = host, port = port, listed = false, last_got_ping = now, last_got_tx = tx })
-    return false
+    return "taken"
   end
 
   --- Internal: pings `key`, a path of `peer` a ping came from, where
@@ -1015,12 +1041,16 @@ local class Socket
         local listed = tied.paths[source]
         if listed ~= nil and listed.listed then self.by_addr[source] = tied end
       end
-      local count = 0
+      -- Answered where any peer of the key takes the path: control gives
+      -- each peer the disco key it claims, so one may claim another's,
+      -- and a full one must not cost the other its pongs.
+      local taken = false
       for _, peer in ipairs(of_disco) do
-        if self:candidate(peer, source, tx, now) then return end
-        count = count + 1
+        local found = self:candidate(peer, source, tx, now)
+        if found == "duplicate" then return end
+        if found == "taken" then taken = true end
       end
-      if count == 0 then return end
+      if not taken then return end
       local _ = self:send_disco(sender, { kind = "pong", tx_id = tx, source = source }, source)
       for _, peer in ipairs(of_disco) do
         self:ping_candidate(peer, source, now)
@@ -1036,7 +1066,7 @@ local class Socket
   --- Internal: a call-me-maybe from `peer`: ping the endpoints it names
   --- now. Go's handleCallMeMaybe, which takes every endpoint and pings
   --- them all on each message. This takes the first
-  --- [`MAX_CALL_ENDPOINTS`] that can be a path (not unspecified,
+  --- [`MAX_ENDPOINTS`] that can be a path (not unspecified,
   --- multicast, broadcast, IPv6 link-local, or loopback unless the socket
   --- is bound on loopback), and pings at most once per
   --- `DISCO_PING_INTERVAL_NS` for them: else a peer could aim this
@@ -1051,10 +1081,9 @@ local class Socket
     local loopback = self.opts.host ~= nil and Ip.loopback(self.opts.host!)
     local taken = 0
     for _, text in ipairs(m.endpoints or {}) do
-      if taken >= MAX_CALL_ENDPOINTS then break end
+      if taken >= MAX_ENDPOINTS then break end
       local host, port = split(text)
-      if host ~= nil and not (host:find(":", 1, true) ~= nil and link_local(host)) and
-          not unroutable(host, loopback) then
+      if host ~= nil and pingable(host, loopback) then
         local key = key_of(host, port)!
         if peer.called[key] ~= true then taken = taken + 1 end
         peer.called[key] = true
@@ -1292,7 +1321,7 @@ local class Socket
   --- one is a third faster and 10 ms faster than the old one's latency in
   --- this round; one that did not answer stays where a DERP frame came
   --- from it since the round started or in the last 8 seconds.
-  function pick_home(self, latency: {integer: integer}, started: integer, now: integer)
+  function pick_home(self, latency: mut {integer: integer}, started: integer, now: integer)
     local map = self.derp_map
     if map == nil then return end
     local regions = map.regions or {}
@@ -1707,21 +1736,33 @@ local class Socket
 
   --- Takes the DERP map of the last netmap, whole. Connections to
   --- regions the map no longer has, or gives other servers, are closed,
-  --- the home region's made anew (Go's derp-region-redefined), and a STUN
-  --- round starts, to pick a home.
+  --- the home region's made anew (Go's derp-region-redefined), what was
+  --- measured of them is forgotten, and a STUN round starts, to pick a
+  --- home.
   function set_derp_map(self, map: DerpMap.Map)
     local last = self.derp_map
     local before: {integer: DerpMap.Region} = if last ~= nil then last.regions or {} else {} end
     self.derp_map = map
     local regions = map.regions or {}
+    local function gone(id: integer): boolean
+      local old, new = before[id], regions[id]
+      return new == nil or (old ~= nil and old.nodes_text ~= new.nodes_text)
+    end
     -- Closed over a snapshot, and quietly, as [`rebind`] does.
     local queued = false
     for _, id in ipairs(sorted_keys(self.derps)) do
-      local old, new = before[id], regions[id]
-      if new == nil or (old ~= nil and old.nodes_text ~= new.nodes_text) then
+      if gone(id) then
         local c = self.derps[id]!
         if #c.queue > 0 then queued = true end
         self:close_conn(c, true)
+      end
+    end
+    for id in pairs(before) do
+      if gone(id) then
+        self.derp_heard[id] = nil
+        for _, report in ipairs(self.history) do
+          report.latency[id] = nil
+        end
       end
     end
     if self.home ~= 0 then
@@ -1744,6 +1785,7 @@ local class Socket
   --- starts over on DERP.
   function set_peers(self, peers: {Peer})
     local now = self.clock()
+    local loopback = self.opts.host ~= nil and Ip.loopback(self.opts.host!)
     local next_peers: mut {string: PeerState} = {}
     for _, p in ipairs(peers) do
       local state = self.peers[p.public]
@@ -1757,9 +1799,9 @@ local class Socket
       for _, path in pairs(state.paths) do
         path.listed = false
       end
-      for _, text in ipairs(p.endpoints) do
-        local host, port = split(text)
-        if host ~= nil then
+      for i = 1, math.min(#p.endpoints, MAX_ENDPOINTS) do
+        local host, port = split(p.endpoints[i]!)
+        if host ~= nil and pingable(host, loopback) then
           local key = key_of(host, port)!
           local path = state.paths[key]
           if path ~= nil then
@@ -2179,6 +2221,8 @@ local record Magicsock
   type Socket = Socket
   --- Internal: a peer's direct path, as a socket keeps it.
   type Path = Path
+  --- Internal: what a socket made of a ping's source.
+  type Candidate = Candidate
   --- Internal: a disco ping not yet answered.
   type SentPing = SentPing
   --- Internal: what a socket keeps of a peer.

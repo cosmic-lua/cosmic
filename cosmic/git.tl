@@ -349,7 +349,9 @@ local record Git
     --- deleted file with no lines has no hunks, a link is the text of its target,
     --- a submodule is a `Subproject commit` line, and a binary file is
     --- `Binary files a/p and b/p differ`. A type change is a deletion and then an
-    --- addition. Untracked files are not in it.
+    --- addition. A name with a control byte, a quote, a backslash or
+    --- (`core.quotePath`, true by default) a byte past ASCII is in double
+    --- quotes, escaped as in C. Untracked files are not in it.
     diff: function(Repo, paths?: {string}): (string) | (nil, Failure)
     --- Stages files as `git add` does: each path, from the top of the
     --- worktree, is a file or a symbolic link to record, or a path no
@@ -1423,6 +1425,28 @@ local function attr_values(files: {AttrFile}, path: string, fold: boolean,
     end
   end
   return found
+end
+
+------------------------------------------------------------------
+-- quoted paths
+------------------------------------------------------------------
+
+--- The letter git writes after a backslash for a byte, where it has one.
+local QUOTED_BYTES <const>: {integer:string} = {
+  [0x07] = "a", [0x08] = "b", [0x09] = "t", [0x0A] = "n", [0x0B] = "v", [0x0C] = "f", [0x0D] = "r", [0x22] = '"',
+  [0x5C] = "\\",
+}
+
+--- `name` as git writes one in a diff: as it is, or in double quotes, its
+--- unusual bytes escaped as in C, where it holds a control byte, a quote,
+--- a backslash or, with `high` (core.quotePath), a byte past ASCII.
+local function quoted_name(name: string, high: boolean): string
+  local unusual = if high then '[%c"\\\x80-\xFF]' else '[%c"\\]' end
+  if name:find(unusual) == nil then return name end
+  return '"' .. name:gsub(unusual, function(c: string): string
+    local byte = c:byte()!
+    return "\\" .. (QUOTED_BYTES[byte] or string.format("%03o", byte))
+  end) .. '"'
 end
 
 ------------------------------------------------------------------
@@ -4279,10 +4303,12 @@ local class Repository is Git.Repo
       if seen == nil then return nil, trouble end
       return seen
     end
+    local high = config_bool(self.config, "core.quotepath", true)
     local out: mut {string} = {}
     -- One diff of `path` from `old` to `new` (either may be nil: absent).
     local function one(path: string, old: Recorded?, old_text: string?, new: Recorded?, new_text: string?)
-      local head_lines: mut {string} = { "diff --git a/" .. path .. " b/" .. path }
+      local a_name, b_name = quoted_name("a/" .. path, high), quoted_name("b/" .. path, high)
+      local head_lines: mut {string} = { "diff --git " .. a_name .. " " .. b_name }
       if old == nil and new ~= nil then
         head_lines[#head_lines + 1] = string.format("new file mode %o", new.mode)
       elseif new == nil and old ~= nil then
@@ -4302,17 +4328,19 @@ local class Repository is Git.Repo
       local before = old_text or ""
       local after = new_text or ""
       if not same_oid and (before:find("\0", 1, true) ~= nil or after:find("\0", 1, true) ~= nil) then
-        head_lines[#head_lines + 1] = "Binary files " .. (if old == nil then "/dev/null" else "a/" .. path end) ..
-          " and " .. (if new == nil then "/dev/null" else "b/" .. path end) .. " differ"
+        head_lines[#head_lines + 1] = "Binary files " .. (if old == nil then "/dev/null" else a_name end) ..
+          " and " .. (if new == nil then "/dev/null" else b_name end) .. " differ"
         local text = table.concat(head_lines, "\n") .. "\n"
         out[#out + 1] = text
         return
       end
       local hunks: {Diff.Hunk} = {}
       if not same_oid then hunks = Diff.lines(before, after) end
+      -- git ends a name that holds a space with a tab, so that a reader sees where it stops.
+      local tab = if path:find(" ", 1, true) ~= nil then "\t" else "" end
       local names: Diff.Names = {
-        old_name = if old == nil then "/dev/null" else "a/" .. path end,
-        new_name = if new == nil then "/dev/null" else "b/" .. path end,
+        old_name = if old == nil then "/dev/null" else a_name .. tab end,
+        new_name = if new == nil then "/dev/null" else b_name .. tab end,
       }
       local text = table.concat(head_lines, "\n") .. "\n" .. Diff.unified(hunks, names)
       out[#out + 1] = text
@@ -4809,12 +4837,63 @@ local class Repository is Git.Repo
     return rewrite_url(self.config, url, "insteadof")
   end
 
+  --- The commits the refs are at, a tag's its object's.
+  function ref_commits(self): ({string}) | (nil, Failure)
+    local refs, trouble = self:ref_oids()
+    if refs == nil then return nil, trouble end
+    local out: mut {string} = {}
+    for oid in pairs(refs) do
+      local peeled, _ = self:peel(oid)
+      if peeled ~= nil then out[#out + 1] = peeled end
+    end
+    return out
+  end
+
+  --- Which of `oids`, commits the store holds, have a history that ends
+  --- short of a root and of `cuts`: the store lacks a commit of it. What a
+  --- ref reaches is taken for whole. One walk serves them all.
+  function ends_short(self, oids: {string}, cuts: {string:boolean}): ({string:boolean}) | (nil, Failure)
+    local short: mut {string:boolean} = {}
+    if #oids == 0 then return short end
+    local haves, rtrouble = self:ref_commits()
+    if haves == nil then return nil, rtrouble end
+    local fresh, trouble = self:new_commits(oids, haves, cuts, short)
+    if fresh == nil then return nil, trouble end
+    -- From each commit lost, to all that descend from it.
+    local children: mut {string: mut {string}} = {}
+    for _, c in ipairs(fresh) do
+      if cuts[c.oid] == nil then
+        for _, parent in ipairs(c.parents) do
+          local list = children[parent] or {}
+          list[#list + 1] = c.oid
+          children[parent] = list
+        end
+      end
+    end
+    local pending: mut {string} = {}
+    for oid in pairs(short) do
+      pending[#pending + 1] = oid
+    end
+    while #pending > 0 do
+      for _, child in ipairs(children[table.remove(pending)!] or {}) do
+        if short[child] == nil then
+          short[child] = true
+          pending[#pending + 1] = child
+        end
+      end
+    end
+    return short
+  end
+
   --- The commits `tips` reach and `haves` do not, each a commit oid. It
   --- walks newest first by committer time, as merge_base does, and
   --- stops once every commit left to visit is reached from a have: a
   --- clock skew, or commits of one second, can then leave in a commit a
-  --- have reaches, never leave out one it does not.
-  function new_commits(self, tips: {string}, haves: {string}, cuts?: {string:boolean}): ({Git.Commit}) | (nil, Failure)
+  --- have reaches, never leave out one it does not. With `lost`, a commit
+  --- of the tips' history that cannot be read is put there, and its own
+  --- history left out; without it, that is a Failure.
+  function new_commits(self, tips: {string}, haves: {string}, cuts?: {string:boolean},
+                       lost?: mut {string:boolean}): ({Git.Commit}) | (nil, Failure)
     local shallow = cuts or self:shallow_set()
     -- 1: reached from a tip; 2: reached from a have.
     local flags: mut {string:integer} = {}
@@ -4870,16 +4949,20 @@ local class Repository is Git.Repo
             if queued[parent] == nil then
               local ok, trouble = enqueue(parent)
               -- History the haves reach that cannot be read ends there, as in git.
-              if ok == nil and f & 2 == 0 then return nil, trouble end
+              if ok == nil and f & 2 == 0 then
+                if lost == nil then return nil, trouble end
+                lost[parent] = true
+              end
             end
-            if had | f == 1 then interesting = interesting + 1 end
+            if had | f == 1 and known[parent] ~= nil then interesting = interesting + 1 end
           end
         end
       end
     end
     local out: mut {Git.Commit} = {}
     for oid, f in pairs(flags) do
-      if f == 1 then out[#out + 1] = known[oid]! end
+      local c = known[oid]
+      if f == 1 and c ~= nil then out[#out + 1] = c end
     end
     table.sort(out, function(a: Git.Commit, b: Git.Commit): boolean return a.oid < b.oid end)
     return out
@@ -5765,11 +5848,8 @@ local class Repository is Git.Repo
       end
     end
     if #commits > 0 then
-      local haves: mut {string} = {}
-      for oid in pairs(refs) do
-        local peeled, _ = self:peel(oid)
-        if peeled ~= nil then haves[#haves + 1] = peeled end
-      end
+      local haves, htrouble = self:ref_commits()
+      if haves == nil then return nil, htrouble end
       local fresh, ftrouble = self:new_commits(commits, haves, cuts)
       if fresh == nil then return nil, ftrouble end
       local is_fresh: mut {string:boolean} = {}
@@ -5999,14 +6079,12 @@ local class Repository is Git.Repo
     self.packs = nil
     self.pack_trouble = nil
     -- A shallow remote's own cuts stay cuts here, for the commits this
-    -- fetch brings alone: a commit the store holds with its parents keeps
-    -- its history, which another process may have cut there since.
+    -- fetch brings and for those whose history the store holds in part
+    -- alone: a commit the store holds with its whole history keeps it,
+    -- which another process may have cut there since.
     self.shallow = nil
     local cut_since = self:shallow_set()
-    -- TODO: a commit the store holds with its parents, whose history ends
-    -- further on though no ref reaches it, is refused each time a shallow
-    -- remote cuts there. The cure waits on a walk that says, for each of
-    -- several commits at once, whether the store holds its history.
+    local held_there: mut {string} = {}
     for _, oid in ipairs(ad.shallow) do
       local c = if cut_since[oid] == nil and self:has(oid) then (self:commit_info(oid)) else nil end
       local parented = c ~= nil
@@ -6015,7 +6093,12 @@ local class Repository is Git.Repo
           if not self:has(parent) then parented = false end
         end
       end
-      if not parented then cut_now[oid] = true end
+      if parented then held_there[#held_there + 1] = oid else cut_now[oid] = true end
+    end
+    local short, shtrouble = self:ends_short(held_there, cut_since)
+    if short == nil then return nil, shtrouble end
+    for _, oid in ipairs(held_there) do
+      if short[oid] == true then cut_now[oid] = true end
     end
     -- The pack is checked against the cut it makes, as a cut commit's
     -- parents may be missing, and every refusal comes before the pack is
