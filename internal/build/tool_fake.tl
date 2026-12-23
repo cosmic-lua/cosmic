@@ -15,11 +15,16 @@
 ---   a shell's `kill $PPID` and `kill -- -$$` would, or else to itself,
 ---   and then waits, two seconds at most, for it to end it (past
 ---   which it says so and ends with status 4);
---- - `sleep_ms`: sleeps that long.
+--- - `started`: writes that file, empty: whatever `trap` holds is held;
+--- - `starts`: starts the program at that path, in its own process group,
+---   and leaves it running;
+--- - `sleep_ms`: sleeps that long, and where `trap` ends the sleep, writes
+---   `trapped`, where given, as an empty file.
 ---
 --- Then it ends with `code`, 0 when not given. A key it does not know
 --- is refused, with status 1.
 
+local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fake = require("cosmic.fake")
@@ -39,7 +44,10 @@ local record Given
   signal?: string
   pid?: integer
   to?: string
+  started?: string
+  starts?: string
   sleep_ms?: integer
+  trapped?: string
   code?: integer
 end
 
@@ -112,7 +120,12 @@ local function main(argv: {string}): integer
       return 4
     end
   end
+  if given.started ~= nil then assert(Fs.write(given.started, "")) end
+  if given.starts ~= nil then
+    assert(Child.start({ given.starts }, { process_group = false, timeout_ns = Child.FOREVER }))
+  end
   if given.sleep_ms ~= nil and slept_into_a_signal(Clock.ms(given.sleep_ms), guard) then
+    if given.trapped ~= nil then assert(Fs.write(given.trapped, "")) end
     return given.trap or 0
   end
   if guard ~= nil and guard:cancelled() ~= 0 then return given.trap or 0 end

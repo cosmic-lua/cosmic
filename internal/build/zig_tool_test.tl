@@ -115,6 +115,16 @@ local function build_with_fake(tmp: string, script: string): Child.Result
   return (assert(h:wait(Clock.seconds(30))))
 end
 
+--- Whether a file is at `path` within twenty seconds.
+local function appears(path: string): boolean
+  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
+  while Clock.monotonic_ns() < deadline do
+    if assert(Fs.status(path)).exists then return true end
+    assert(Clock.sleep(Clock.ms(20)))
+  end
+  return false
+end
+
 --- A Ctrl-C that reached zig and [`bin/zig`] both, which zig caught and
 --- exited cleanly from before [`bin/zig`] passed it on, is settled by
 --- zig's status, as bash settles it: [`bin/zig`] exits 0 rather than
@@ -143,6 +153,28 @@ local function test_run_reraises_a_signal_its_child_never_got(tmp: string)
   local result = build_with_fake(tmp, script)
   assert(result.signal == sys.SIGTERM,
     tostring(result.code) .. " " .. tostring(result.signal) .. ": " .. tostring(result.stderr))
+end
+
+--- A SIGINT sent to [`bin/zig`] alone ends what its child started too: the
+--- fake zig dies of it, as zig's maker does, and the compile it left running hears of it. The test itself, of the same
+--- process group, is sent nothing.
+local function test_a_signal_passed_on_reaches_what_the_child_started(tmp: string)
+  local script = bare_root(tmp)
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.tool_fake"))
+  assert(Fake.place(probe, tmp .. "/compile", assert(Json.encode_any({ trap = 0, sleep_ms = 20000,
+    started = tmp .. "/compiling", trapped = tmp .. "/ended" }))))
+  assert(Fake.place(probe, tmp .. "/zig-for-test", assert(Json.encode_any({
+    starts = tmp .. "/compile", sleep_ms = 20000 }))))
+  local started = Test.cosmic({ "--standalone", script, "build" }, { timeout_ns = Child.FOREVER,
+    env = { COSMIC_ZIG = "zig-for-test", PATH = tmp, XDG_CACHE_HOME = tmp .. "/cache" },
+    stdout = "capture", stderr = "capture", process_group = false,
+  })
+  local h <close> = assert(Child.start(started.argv, started.options))
+  assert(appears(tmp .. "/compiling"), "the compile never started")
+  assert(sys.kill(h.pid, sys.SIGINT))
+  local result = assert(h:wait(Clock.seconds(20)))
+  assert(result.signal == sys.SIGINT, tostring(result.code) .. " " .. tostring(result.stderr))
+  assert(appears(tmp .. "/ended"), "the compile outlived the build")
 end
 
 --- A build of the boot step holds the checkout's rebuild lock while zig
