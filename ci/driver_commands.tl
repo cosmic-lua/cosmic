@@ -35,7 +35,6 @@ local SuiteOutput = require("ci.suite_output")
 local RefCaches = require("ci.ref_caches")
 local Verdicts = require("ci.verdicts")
 local ZigMirrors = require("ci.zig_mirrors")
-local ZigPrune = require("ci.zig_prune")
 local ZigRestat = require("ci.zig_restat")
 
 local function clean(value: string): string
@@ -125,8 +124,6 @@ local commands: {string:Command} = {
     usage = "LEG SHA FILE", handler = Carry.keys_command },
   ["github-reach"] = { about = "fail where the pinned driver gets no answer from GitHub's API",
     usage = "", handler = GithubReach.command },
-  ["zig-prune"] = { about = "remove the zig build outputs no manifest of a current step vouches for",
-    usage = "", handler = ZigPrune.prune_command },
   ["zig-restat"] = { about = "take restored zig caches' new inodes into their manifests",
     usage = "", handler = ZigRestat.restat_command },
   ["ceilings-base"] = { about = "name the merge base of this commit with main, which the format check holds the markers to",

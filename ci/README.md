@@ -335,8 +335,7 @@ ci.yml, with its leg actions, runs:
 - `carry-find`, `carry-keys`: [`ci/carry.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github_reach.tl`]
-- `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
-  [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
+- `zig-restat` (fuzz.yml and tailnet-interop.yml run it too): [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
 - `leg-host-id`: [`ci/host_id.tl`]
 - `changed-paths`: [`ci/changed_paths.tl`]
@@ -647,8 +646,7 @@ by its host, below) and its compiles and parses, each trimmed to the rows
 the run used since its start and named by their digest
 ([`ci/cache_trim.tl`]), so a run that reached only what it restored
 saves nothing new; the zig build outputs, once per vendor and core part
-and leg, pruned to what a current build reads first
-([`ci/zig_prune.tl`]), and apart (`<vendor>part-`) where assemble failed
+and leg, and apart (`<vendor>part-`) where assemble failed
 after the boot, so a red run still warms the next one; and the pinned zig and the driver's
 bootstrap, by their pins. A restore decides only how many tests stand,
 never whether a verdict or a compile is right: every row is keyed by its
@@ -745,7 +743,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/unentered.tl`]: unentered.tl
 [`ci/verdicts.tl`]: verdicts.tl
 [`ci/zig_mirrors.tl`]: zig_mirrors.tl
-[`ci/zig_prune.tl`]: zig_prune.tl
 [`ci/zig_restat.tl`]: zig_restat.tl
 [`Fixture.figure`]: fixture.tl
 [`fixtures/self_rebuild_test.tl`]: fixtures/self_rebuild_test.tl
