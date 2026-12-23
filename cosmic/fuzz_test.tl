@@ -245,8 +245,8 @@ local function test_seconds_bound_how_long_a_property_draws()
   assert(quick == 70, "ran " .. tostring(quick))
 end
 
---- Runs a property whose every check fails after 100 ms of a held clock: its report, how many checks it made and how
---- long it took.
+--- Runs a property whose check takes 100 ms of a held clock and fails an input that holds no 0, which takes far more
+--- tries to shrink than its seconds allow: its report, how many checks it made and how long it took.
 local function fails_slowly(seconds?: integer): string, integer, integer
   local checked: Tally = { value = 0 }
   local time <close> = Testing.hold()
@@ -254,14 +254,14 @@ local function fails_slowly(seconds?: integer): string, integer, integer
     gen = function(src: Fuzz.Source): string
       local out: mut {string} = {}
       for i = 1, 200 do
-        out[i] = string.char(src:int(0, 255))
+        out[i] = tostring(src:int(0, 1 << 30)) .. ";"
       end
       return table.concat(out)
     end,
-    check = function(_input: string): boolean, string
+    check = function(input: string): boolean, string
       checked.value = checked.value + 1
       local _, _ = Clock.sleep(Clock.ms(100))
-      return checked.value < 0, "never holds"
+      return (";" .. input):find(";0;", 1, true) ~= nil, "no 0 in it"
     end })
   assert(not ok)
   return tostring(why), checked.value, time:passed()
@@ -271,7 +271,7 @@ end
 -- longer, and the report holds the smallest input so far.
 local function test_shrinking_a_slow_check_stops_in_time_and_reports()
   local said, checks, took = fails_slowly(0)
-  assert(said:find("never holds", 1, true) ~= nil and said:find("FUZZ_CASE=slow-failure:", 1, true) ~= nil, said)
+  assert(said:find("no 0 in it", 1, true) ~= nil and said:find("FUZZ_CASE=slow-failure:", 1, true) ~= nil, said)
   assert(said:find("shrunk in %d+ tries, stopped after 3 s from 200 draws") ~= nil, said)
   -- 3 s of shrinking, after the check that failed and its repeat, and before the check of what is reported.
   assert(checks == 33 and took == Clock.ms(3300), tostring(checks))
