@@ -3125,7 +3125,8 @@ function Declarations.presence_field(store: Store, judge: Relation.Judge, record
   end
   for _, f in ipairs(fields) do
     local t = f.type
-    if f.mut ~= true and f.omittable ~= true and not nilable(t) and t.tag ~= "any" and t.tag ~= "var" and
+    -- A field of the empty name tells no record: the `tags` of [`Check.Checked`] name the one table a value may be by it.
+    if f.name ~= "" and f.mut ~= true and f.omittable ~= true and not nilable(t) and t.tag ~= "any" and t.tag ~= "var" and
         t.tag ~= "invalid" then
       local alone = true
       for _, held in ipairs(others) do
