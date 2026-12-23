@@ -161,7 +161,10 @@ local record Oidc
     --- its own login, registered there as a post-logout redirect URI.
     --- Given, and where the provider has an `end_session_endpoint`,
     --- logout goes through the provider; else it ends the app's session
-    --- alone.
+    --- alone. Some providers want the login's ID token there too
+    --- (`id_token_hint`): it is sent where the session's store is on the
+    --- server ([`cosmic.web.session.sqlite`]), which then keeps the token
+    --- for it, all of its claims included, unless it is over 2 KiB.
     provider_logout?: string
     --- Claims of the ID token to keep in [`cosmic.web.identity.Oidc.claims`]
     --- beside the standard ones (`groups`, say). Each is kept in the
@@ -202,6 +205,10 @@ local IDENTITY: Types.Key<Oidc.Identity> = Identities.OIDC
 
 --- The session key of who logged in.
 local KEPT <const> = Login.OIDC
+--- The longest ID token a session keeps, in bytes, for the logout at the
+--- provider that names it: it goes in a header, for which some proxies take
+--- 4 KiB in all.
+local MAX_HINT <const> = 2048
 --- The logins under way, by state: each may take ten minutes.
 local PENDING: Login.Pending = Login.pending("_oidc_pending", 600)
 --- How long a request to the provider may take.
@@ -372,6 +379,22 @@ local function kept_identity(value: Json.Value?): Oidc.Identity?
   }
 end
 
+--- The ID token kept with the login `value`, where `issuer` gave it to `client_id`: a store may hold the logins of
+--- more than one, and each token is for its own provider's eyes.
+local function hint_of(value: Json.Value?, issuer: string, client_id: string): string?
+  local identity = kept_identity(value)
+  if value == nil or identity == nil or identity.issuer ~= issuer then return nil end
+  local held, _ = Json.to_object(value)
+  if held == nil or held["client"] ~= client_id then return nil end
+  return Json.string_of(held["id_token"])
+end
+
+--- What a login's trade with the provider came to.
+local record Granted
+  claims: {string: Json.Value}
+  id_token: string
+end
+
 --- The middleware of a login with an OpenID Connect provider: see the
 --- module's description. Raises, naming it, for an option that cannot
 --- work, before the app serves.
@@ -430,6 +453,17 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   local given = opts.provider
   if given ~= nil and given.issuer ~= opts.issuer then
     error("web: oidc: provider.issuer must be the issuer", 2)
+  end
+  if given ~= nil then
+    -- As a discovered one's are.
+    if not (secure_url(given.authorization_endpoint) and secure_url(given.token_endpoint) and
+        secure_url(given.jwks_uri)) then
+      error("web: oidc: provider's authorization_endpoint, token_endpoint and jwks_uri must be https URLs", 2)
+    end
+    local ending = given.end_session_endpoint
+    if ending ~= nil and not secure_url(ending, true) then
+      error("web: oidc: provider's end_session_endpoint must be an https URL", 2)
+    end
   end
   local provider: Oidc.Provider? = given
   local keys: {Jose.Jwk}? = nil
@@ -597,10 +631,10 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   end
 
   --- Trades `code`, of the login under way `entry`, for tokens at `p`:
-  --- the claims to keep of who logged in, or nil and the response that
-  --- refuses the login.
+  --- the claims to keep of who logged in and the ID token they are from, or
+  --- nil and the response that refuses the login.
   local function exchange(req: Types.Request, p: Oidc.Provider, entry: {string: Json.Value},
-                          code: string): {string: Json.Value}?, Types.Response?
+                          code: string): Granted?, Types.Response?
     local body, trouble = Oauth.post(p.token_endpoint, {
       { name = "grant_type", value = "authorization_code" },
       { name = "code", value = code },
@@ -631,7 +665,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       local value = claims[name]
       if value ~= nil then kept[name] = value end
     end
-    return kept, nil
+    return { claims = kept, id_token = id_token }, nil
   end
 
   local function callback(req: Types.Request): Types.Response
@@ -681,19 +715,25 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     by_address:failed(address)
     trading[address] = (trading[address] or 0) + 1
     -- The count under way falls whatever the trade does, a raise included.
-    local called, kept, refusal = pcall(exchange, req, p, entry, assert(code))
+    local called, granted, refusal = pcall(exchange, req, p, entry, assert(code))
     local left = (trading[address] or 1) - 1
     if left > 0 then trading[address] = left else trading[address] = nil end
-    if not called then error(kept, 0) end
-    if kept == nil then
+    if not called then error(granted, 0) end
+    if granted == nil then
       failed_by_address:failed(address)
       everyone:failed("")
       return assert(refusal)
     end
     session:regenerate()
     Login.forget(session)
-    session:set(KEPT, { claims = kept, at = now() })
-    session:bind_subject(assert(Json.string_of(kept["sub"])))
+    -- Kept for a logout at the provider alone, and never in a cookie.
+    local held: mut {string: Json.Value} = { claims = granted.claims, at = now() }
+    if provider_logout ~= nil and p.end_session_endpoint ~= nil and session:on_server() and
+        #granted.id_token <= MAX_HINT then
+      held["id_token"], held["client"] = granted.id_token, opts.client_id
+    end
+    session:set(KEPT, held)
+    session:bind_subject(assert(Json.string_of(granted.claims["sub"])))
     return Response.redirect(Response.safe_next(Json.string_of(entry["next"]), "/"))
   end
 
@@ -703,7 +743,9 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       Response.add_header(res, "Allow", "POST")
       return res
     end
-    Session.of(req):invalidate()
+    local session = Session.of(req)
+    local hint = if session:on_server() then hint_of(session:get(KEPT), opts.issuer, opts.client_id) else nil end
+    session:invalidate()
     if provider_logout == nil then return Response.redirect(after_logout) end
     local p, why = discovered()
     if p == nil then
@@ -713,14 +755,13 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       return Response.redirect(after_logout)
     end
     local ending = p.end_session_endpoint
-    -- TODO: send id_token_hint, which some providers require beside
-    -- post_logout_redirect_uri, once a session store keeps what a signed
-    -- cookie has no room for.
     if ending ~= nil then
-      return Response.redirect_external(with_query(ending, {
+      local params: mut {Url.Pair} = {
         { name = "client_id", value = opts.client_id },
         { name = "post_logout_redirect_uri", value = provider_logout },
-      }))
+      }
+      if hint ~= nil then params[#params + 1] = { name = "id_token_hint", value = hint } end
+      return Response.redirect_external(with_query(ending, params))
     end
     return Response.redirect(after_logout)
   end
