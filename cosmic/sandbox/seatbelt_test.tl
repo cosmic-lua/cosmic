@@ -36,7 +36,7 @@ end
 local function test_letters_grant_only_their_operations()
   local operations: {string:string} = {
     r = "file-read* file-map-executable", w = "file-write-data", x = "process-exec file-map-executable",
-    c = "file-write-create file-write-unlink", u = "network-outbound",
+    u = "network-outbound",
   }
   for letter, operation in pairs(operations) do
     local out = compile({ grants = { { path = "one", letters = letter } } },
@@ -44,6 +44,34 @@ local function test_letters_grant_only_their_operations()
     assert(out.text == BASE .. '(allow ' .. operation .. ' (literal (param "PATH_1")))\n', out.text)
     assert(out.parameters["PATH_1"] == "/one" and out.parameters["PATH_2"] == nil)
   end
+  -- `c` is of the names in a directory: on a file it gives nothing.
+  local file = compile({ grants = { { path = "one", letters = "c" }, { path = "two", letters = "rwc" } } },
+    { one = { path = "/one", directory = false }, two = { path = "/two", directory = false } })
+  assert(file.text == BASE .. [[(allow file-read* file-map-executable (literal (param "PATH_1")))
+(allow file-write-data (literal (param "PATH_1")))
+]], file.text)
+  assert(file.parameters["PATH_1"] == "/two" and file.parameters["PATH_2"] == nil)
+end
+
+--- The names `out` pins: neither removed nor made, whatever a grant gives.
+local function pinned(out: Seatbelt.Profile): string
+  local held: mut {string} = {}
+  for name in out.text:gmatch('%(deny file%-write%-unlink file%-write%-create %(literal %(param "([%w_]+)"%)%)%)') do
+    held[#held + 1] = out.parameters[name] or name
+  end
+  table.sort(held)
+  return table.concat(held, " ")
+end
+
+--- `subpath` matches the directory itself, so a grant of `c` pins it, and
+--- the policy's `tmp` too, and one beneath another grant of `c`; not one that
+--- gives no `c`.
+local function test_a_directory_granted_c_is_itself_pinned()
+  local paths: {string:Seatbelt.Path} = { a = { path = "/a", directory = true }, ab = { path = "/ab", directory = true },
+    ["a/b"] = { path = "/a/b", directory = true }, d = { path = "/d", directory = true } }
+  assert(pinned(compile({ grants = { { path = "a", letters = "rwc" }, { path = "a/b", letters = "rwxc" },
+    { path = "ab", letters = "c" }, { path = "d", letters = "rw" } }, setup = { tmp = true } }, paths)) == "/a /a/b /ab TMP")
+  assert(pinned(compile({ grants = { { path = "a", letters = "rw" }, { path = "a/b", letters = "rwc" } } }, paths)) == "/a/b")
 end
 
 local function test_directory_profile_is_recursive_and_parameterized()
@@ -52,6 +80,7 @@ local function test_directory_profile_is_recursive_and_parameterized()
   assert(out.text == BASE .. [[(allow file-read* file-map-executable (subpath (param "PATH_1")))
 (allow file-write-data (subpath (param "PATH_1")))
 (allow file-write-create file-write-unlink (subpath (param "PATH_1")))
+(deny file-write-unlink file-write-create (literal (param "PATH_1")))
 ]], out.text)
   assert(out.parameters["PATH_1"] == "/private/data")
   assert(not out.text:find("/private/data", 1, true), out.text)
@@ -66,6 +95,7 @@ local function test_a_cap_denies_after_the_allows()
 (allow file-write-data (subpath (param "PATH_1")))
 (allow process-exec file-map-executable (subpath (param "PATH_1")))
 (allow file-write-create file-write-unlink (subpath (param "PATH_1")))
+(deny file-write-unlink file-write-create (literal (param "PATH_1")))
 (deny file-write-data file-write-create file-write-unlink file-write-mode file-write-owner file-write-times file-write-flags file-write-xattr (subpath (param "CAP_1")))
 (deny file-write* (subpath (param "CAP_1")))
 (deny network-outbound (subpath (param "CAP_1")))
@@ -116,12 +146,7 @@ local function test_a_cap_pins_the_directories_on_its_way()
   local paths: {string:Seatbelt.Path} = { w = { path = "/w", directory = true },
     ["w/ci/deeper/pin"] = { path = "/w/ci/deeper/pin", directory = false } }
   local out = compile({ grants = { { path = "w", letters = "rwxc" }, { at_most = "w/ci/deeper/pin", letters = "r" } } }, paths)
-  local denies: mut {string} = {}
-  for name in out.text:gmatch('%(deny file%-write%-unlink file%-write%-create %(literal %(param "([%w_]+)"%)%)%)') do
-    denies[#denies + 1] = out.parameters[name]!
-  end
-  table.sort(denies)
-  assert(table.concat(denies, " ") == "/w/ci /w/ci/deeper", out.text)
+  assert(pinned(out) == "/w /w/ci /w/ci/deeper", out.text)
   -- Where no grant above gives `c`, nothing there is renamed: none is pinned.
   local read = compile({ grants = { { path = "w", letters = "rw" }, { at_most = "w/ci/deeper/pin", letters = "r" } } }, paths)
   assert(read.text:find("CAP_DIR_", 1, true) == nil, read.text)
@@ -399,6 +424,7 @@ local function test_tmp_is_granted_through_a_parameter_the_caller_sets()
   assert(out.text == BASE .. [[(allow file-read* file-map-executable (subpath (param "TMP")))
 (allow file-write-data (subpath (param "TMP")))
 (allow file-write-create file-write-unlink (subpath (param "TMP")))
+(deny file-write-unlink file-write-create (literal (param "TMP")))
 ]], out.text)
   assert(out.tmp == "TMP" and out.parameters["TMP"] == nil)
   assert(compile({}).tmp == nil)
@@ -448,6 +474,9 @@ local function test_a_grant_through_a_link_planted_in_a_grant_is_refused(tmp: st
   assert(sys.symlink("inside", proj .. "/within"))
   assert(sys.symlink("../secret", proj .. "/up"))
   assert(sys.symlink(proj, tmp .. "/above"))
+  -- To a directory above the link: a grant of it holds the link too.
+  assert(sys.symlink(tmp, proj .. "/over"))
+  assert(sys.symlink("..", proj .. "/over2"))
   local function resolved(policy: Sandbox.Policy, base?: string): string
     local options, why = Seatbelt.resolve(policy, base)
     if options ~= nil then return "" end
@@ -466,6 +495,11 @@ local function test_a_grant_through_a_link_planted_in_a_grant_is_refused(tmp: st
       grants({ path = tmp .. "/above", letters = "rw" }, { path = tmp .. "/above/tools", letters = "r" }),
       grants({ path = proj, letters = "r" }, { path = proj .. "/tools", letters = "r" }),
       grants({ path = proj, letters = "rw" }, { at_most = proj .. "/tools", letters = "r" }),
+      grants({ path = proj, letters = "rwc" }, { path = proj .. "/over", letters = "rwc" }),
+      grants({ path = proj, letters = "r" }, { path = proj .. "/over", letters = "r" }),
+      grants({ path = proj, letters = "r" }, { path = proj .. "/over", letters = "rwc" }),
+      grants({ path = proj, letters = "rwc" }, { path = proj .. "/over", letters = "rwc" },
+          { path = proj .. "/over2", letters = "rwc" }),
   }) do
     local why = resolved(policy)
     assert(refused(why), why)

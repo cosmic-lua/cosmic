@@ -43,7 +43,9 @@ local function test_a_nesting_program_reads_and_writes_files_open_for_one_way_al
   end
   local finished = assert(result, tostring(why))
   local out, err = assert(Fs.read(tmp .. "/out")), assert(Fs.read(tmp .. "/err"))
-  if finished.code == 125 and ChildPolicy.unsandboxable(err) then Test.skip(err) end
+  if finished.code == 125 and ChildPolicy.unsandboxable(err) then
+    Test.skip(err, ChildPolicy.need(err))
+  end
   assert(finished.code == 3 and out == "out\nin\n" and err == "err\n", tostring(finished.code) .. ": " .. out .. err)
 end
 
@@ -68,7 +70,9 @@ local function test_a_sealed_program_runs_in_a_root_of_its_own_whatever_the_umas
       local _ = sys.umask(before)
     end)
     local ran = fixture.sealing(work, words)
-    if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then Test.skip(ran.err) end
+    if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then
+      Test.skip(ran.err, ChildPolicy.need(ran.err))
+    end
     assert(ran.code == 0 and ran.out == "ran\n",
       table.concat(more, " ") .. ": " .. tostring(ran.code) .. ": " .. ran.out .. ran.err)
   end
@@ -80,6 +84,14 @@ local function test_a_moved_root_directory_is_removed(tmp: string)
   local top = assert(sys.realpath(tmp)) .. "/top"
   assert(Fs.mkdirs(top))
   local program = assert(Proc.executable())
+  local words = { "sandbox", "--isolate=file", "--grant", tmp .. ":r", "--grant", program .. ":rx", "--", program, "--version" }
+  -- Whether the host gives a sandbox is asked before anything is moved: a start whose directory is moved fails by
+  -- whichever errno its next step meets, some of them (EACCES) a host's refusal too.
+  local unmoved = fixture.sealing(tmp, words, top)
+  if unmoved.code == 125 and ChildPolicy.unsandboxable(unmoved.err) then
+    Test.skip(unmoved.err, ChildPolicy.need(unmoved.err))
+  end
+  assert(unmoved.code == 0, tostring(unmoved.code) .. unmoved.err)
   local mover = Test.cosmic({ "-e", [[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -107,9 +119,7 @@ end
   while Fs.read(tmp .. "/moved") == nil do
     runs = runs + 1
     assert(runs < 100, "no start's directory was moved")
-    local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--grant", tmp .. ":r",
-      "--grant", program .. ":rx", "--", program, "--version" }, top)
-    if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then Test.skip(ran.err) end
+    local ran = fixture.sealing(tmp, words, top)
     if ran.code ~= 0 then
       -- The mover writes `moved` just after it moves the directory, so a start can fail before it is there.
       local waited = 0

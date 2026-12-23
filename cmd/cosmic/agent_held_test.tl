@@ -143,6 +143,63 @@ local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_
   assert(assert(Fs.status(work .. "/new/.git.refused")).is_dir and assert(Fs.status(work .. "/build/x/.git")).is_dir)
 end
 
+--- A snippet swaps a directory in a writable --grant, on the way to another,
+--- for a link out of it, which a run's end leaves there (it takes aside those
+--- of the working directory alone): the next run with those grants is
+--- refused, and grants nothing of what the link names. A link that stays in
+--- the grant it is in, and one beneath no grant, are followed.
+local function test_a_link_a_snippet_planted_on_the_way_to_a_grant_is_not_followed(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  local open, secret = base .. "/open", base .. "/secret"
+  assert(Fs.mkdirs(open .. "/x/build"))
+  assert(Fs.mkdirs(secret .. "/build"))
+  for _, dir in ipairs({ open, open .. "/x", open .. "/x/build", secret, secret .. "/build" }) do
+    searchable.share(dir)
+  end
+  local replies: {Json.Value} = {
+    { content = { { type = "tool_use", id = "t1", name = "run",
+      input = { code = "local Fs = require(\"cosmic.fs\")\nassert(Fs.rename(\"../open/x\", \"../open/aside\"))\n" ..
+          "assert(Fs.symlink(\"../secret\", \"../open/x\"))\nprint(\"swap\" .. \"ped\")\n" } } }, stop_reason = "tool_use" },
+    agent_fixture.text_reply("done") }
+  local bodies: mut {string} = {}
+  local ran: Ran? = nil
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    local body = assert(Stream.read_all(req.body))
+    bodies[#bodies + 1] = body
+    local reply = replies[#bodies]
+    if reply == nil then return { status = 500, body = "no more replies" } end
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+      body = agent_fixture.streamed(assert(Json.encode(reply))) }
+  end }, function(address: Net.Address)
+    ran = agent(tmp, { "ask", "--grant", "../open:rwc", "--grant", "../open/x/build:rwc", "hi" }, { ANTHROPIC_API_KEY = "k",
+      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+  local result = assert(ran)
+  if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
+    Test.skip(result.err)
+  end
+  assert(result.code == 0 and #bodies == 2 and bodies[2]!:find("swapped", 1, true) ~= nil,
+    tostring(result.code) .. ": " .. result.err .. tostring(bodies[2]))
+  assert(Fs.absolute(open .. "/x/build") == secret .. "/build", "the snippet left no link")
+  for _, args in ipairs({ { "policy" }, { "ask", "hi" } }) do
+    local next_run = agent(tmp, { args[1]!, "--grant", "../open:rwc", "--grant=../open/x/build:rwc", table.unpack(args, 2) }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
+    assert(next_run.code == 2 and next_run.err:find("/open/x/build: reached through the link", 1, true) ~= nil and
+        next_run.out:find("secret", 1, true) == nil, tostring(next_run.code) .. ": " .. next_run.err .. next_run.out)
+  end
+  -- A name of the person's own, a link beneath no grant, is granted and held by its real path.
+  assert(Fs.symlink(secret, base .. "/alias"))
+  assert(Fs.symlink("aside", open .. "/inner"))
+  local followed = { "--grant", "../alias/build:r", "--grant=../open:r", "--grant=../open/inner/build:rw" }
+  local shown = agent(tmp, { "policy", table.unpack(followed) })
+  assert(shown.code == 0 and shown.out:find("r     " .. secret .. "/build\n", 1, true) ~= nil and
+      shown.out:find("rw    " .. open .. "/aside/build\n", 1, true) ~= nil, shown.err .. shown.out)
+  -- The session starts itself again with those real paths: no route to the API answers, so it fails there.
+  local held = agent(tmp, { "ask", "hi", table.unpack(followed) },
+    { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
+  assert(held.code == 5 and held.err:find("--grant", 1, true) == nil, tostring(held.code) .. ": " .. held.err)
+end
+
 --- `cosmic agent policy` shows the cap on the empty .git a run would hold, and leaves none behind.
 local function test_policy_leaves_no_empty_dot_git(tmp: string)
   local ran = agent(tmp, { "policy" })

@@ -255,7 +255,7 @@ in a separately checked external database. The checked-in pin
 preseed a temporary pin cache with a digest-verified locally built host, but
 that does not establish release publication or immutability.
 
-`run`, `platform`, and `provenance` read their context from the environment
+`platform` and `provenance` read their context from the environment
 rather than from positional arguments: `GITHUB_WORKSPACE` (the candidate
 checkout root), `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `RUNNER_TEMP`,
 `COSMIC_WORKER` (the workflow sets this from `matrix.leg`, or to
@@ -327,7 +327,7 @@ itself to.
 ci.yml, with its leg actions, runs:
 
 - `platform`, `provenance`: [`ci/orchestration.tl`]
-- `run`, `summarize`: [`ci/driver_commands.tl`]
+- `summarize`: [`ci/driver_commands.tl`]
 - `failures`: [`ci/failures.tl`]
 - `compiles-trim`, `verdicts-trim`: [`ci/compiles.tl`] and [`ci/verdicts.tl`],
   over [`ci/cache_trim.tl`]
@@ -356,10 +356,11 @@ The other workflows, by job, run:
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- zig-mirrors.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
 - bench.yml `bench`: `ceilings-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
-A person runs `report` ([`ci/report.tl`]), `failed` ([`ci/failed.tl`]: what
+A person runs `failed` ([`ci/failed.tl`]: what
 the jobs of a red run said failed, and which tests main's newest full run
 failed too), `hand-over` ([`ci/hand_over.tl`]: check a branch, push it and open
 its pull request) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
@@ -664,9 +665,6 @@ takes that test's row out of the entry it saves.
 jobs of one leg keep theirs apart) are kept seven days. The `ci` join reads
 the products within the run, and prerelease.yml as the run completes;
 a re-run of either job more than seven days later cannot download them.
-`report` reads the driver databases, so its suite rows cover about the
-last week; a run whose artifacts expired it reports from its step times
-alone.
 
 For a question about many runs, `driver.tl runs` ([`ci/runs.tl`]) prints one CSV
 line for each run of the last days, which `cosmic sql` reads:
@@ -731,7 +729,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/prerelease_next.tl`]: prerelease_next.tl
 [`ci/ref_caches.tl`]: ref_caches.tl
 [`ci/release_promote.tl`]: release_promote.tl
-[`ci/report.tl`]: report.tl
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
 [`ci/run_local_proof.tl`]: run_local_proof.tl
@@ -742,6 +739,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/train_suites.tl`]: train_suites.tl
 [`ci/unentered.tl`]: unentered.tl
 [`ci/verdicts.tl`]: verdicts.tl
+[`ci/zig_copy.tl`]: zig_copy.tl
 [`ci/zig_mirrors.tl`]: zig_mirrors.tl
 [`ci/zig_prune.tl`]: zig_prune.tl
 [`ci/zig_restat.tl`]: zig_restat.tl

@@ -833,11 +833,9 @@ local function resolving(db: Database, pending: link_index.Pending,
   end
   -- A name in full that starts with a module the projection holds,
   -- and which names a symbol of the projection's, is taken as that:
-  -- the library's modules are cosmic's, which no project holds, so
-  -- only one of its symbols spelled with the same last names
-  -- (`X.other.fn` beside the project's `other.fn`) could make it two,
-  -- which `cosmic fix` would refuse and the index keeps as the
-  -- project's.
+  -- the library's modules are cosmic's, which no project holds, and a
+  -- name in full is meant before a symbol spelled with the same last
+  -- names (`X.other.fn` beside the project's `other.fn`).
   local function symbols_of(query: string): {link_resolve.Symbol}?, string
     local ours = false
     for at in query:gmatch("()[.:]") do
