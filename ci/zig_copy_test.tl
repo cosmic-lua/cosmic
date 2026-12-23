@@ -1,0 +1,108 @@
+local Fs = require("cosmic.fs")
+local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
+local ZigCopy = require("ci.zig_copy")
+
+local a <const> = string.rep("a", 64)
+local b <const> = string.rep("b", 64)
+local PIN <const> = "version 0.17.1\nx86_64-linux " .. a .. "\naarch64-macos " .. b .. "\n"
+
+--- A context whose GitHub answers as `answers` says, by method and path
+--- below `releases`, an upload 201 unless `answers` holds its name, and
+--- whose downloads write each URL into its file. `log` gets the requests
+--- and downloads, in order.
+local function context(tmp: string, log: mut {string}, answers: {string:GithubApi.Reply}): ZigCopy.Context
+  local fake = GithubApiFake.new(function(method: string, path: string): GithubApi.Reply?
+    log[#log + 1] = method .. " " .. path
+    return answers[method .. " " .. path]
+  end, "repos/o/r/releases")
+  local client: GithubApi.Client = {
+    base = fake.client.base, fetch = fake.client.fetch,
+    upload_origin = "https://uploads.test:443", upload_path = "",
+    send = function(request: GithubApi.Request): GithubApi.Reply?, string
+      local name = request.url:match("^https://uploads%.test/repos/o/r/releases/7/assets%?name=(.*)$")
+      if name == nil then return fake.client.send(request) end
+      log[#log + 1] = "upload " .. name .. " " .. (request.body or "")
+      return answers["upload " .. name] or GithubApiFake.reply("{}", 201), ""
+    end,
+  }
+  return { client = client, repository = "o/r", pin = PIN, temp = tmp,
+    download = function(url: string, path: string, sha256: string): string
+      log[#log + 1] = "download " .. url .. " " .. sha256:sub(1, 1)
+      assert(Fs.write(path, "bytes of " .. sha256:sub(1, 1)))
+      return ""
+    end }
+end
+
+local MADE <const> = GithubApiFake.reply(
+  '{"id":7,"upload_url":"https://uploads.test/repos/o/r/releases/7/assets{?name,label}"}', 201)
+
+--- A release is made a draft, given every tarball, and only then published.
+local function test_the_copy_is_published_once_it_holds_every_tarball(tmp: string)
+  local log: mut {string} = {}
+  local said = ZigCopy.publish(context(tmp, log, { ["POST "] = MADE, ["PATCH /7"] = GithubApiFake.reply("{}") }))
+  assert(said == "zig-0.17.1 is published, with 2 tarballs", said)
+  assert(table.concat(log, "\n") == table.concat({
+    "GET /tags/zig-0.17.1",
+    "download https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz a",
+    "download https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz b",
+    "POST ",
+    "upload zig-x86_64-linux-0.17.1.tar.xz bytes of a",
+    "upload zig-aarch64-macos-0.17.1.tar.xz bytes of b",
+    "PATCH /7",
+  }, "\n"), table.concat(log, "\n"))
+end
+
+local function test_a_published_copy_is_left_alone(tmp: string)
+  local log: mut {string} = {}
+  local said = ZigCopy.publish(context(tmp, log, { ["GET /tags/zig-0.17.1"] = GithubApiFake.reply("{}") }))
+  assert(said == "zig-0.17.1 is published already", said)
+  assert(#log == 1, table.concat(log, "\n"))
+end
+
+--- An answer that is neither the release nor its absence makes nothing.
+local function test_an_unclear_answer_makes_nothing(tmp: string)
+  local log: mut {string} = {}
+  local ok, why = pcall(ZigCopy.publish,
+    context(tmp, log, { ["GET /tags/zig-0.17.1"] = GithubApiFake.reply('{"message":"down"}', 502) }))
+  assert(not ok and tostring(why):find("HTTP 502: down", 1, true), tostring(why))
+  assert(#log == 1, table.concat(log, "\n"))
+end
+
+--- A tarball that is not the pin's makes no release.
+local function test_a_failed_download_makes_no_release(tmp: string)
+  local log: mut {string} = {}
+  local base = context(tmp, log, { ["POST "] = MADE })
+  local ok, why = pcall(ZigCopy.publish, { client = base.client, repository = base.repository, pin = base.pin,
+    temp = base.temp, download = function(_url: string, _path: string, _sha256: string): string return "sha256 mismatch" end })
+  assert(not ok and tostring(why):find("x86_64-linux-0.17.1.tar.xz: sha256 mismatch", 1, true), tostring(why))
+  assert(#log == 1, table.concat(log, "\n"))
+end
+
+--- A refused upload deletes the draft, and fails with the refusal.
+local function test_a_failed_upload_deletes_the_draft(tmp: string)
+  local log: mut {string} = {}
+  local ok, why = pcall(ZigCopy.publish, context(tmp, log, { ["POST "] = MADE,
+    ["upload zig-aarch64-macos-0.17.1.tar.xz"] = GithubApiFake.reply('{"message":"no room"}', 500) }))
+  assert(not ok and tostring(why):find("HTTP 500: no room", 1, true), tostring(why))
+  assert(log[#log] == "DELETE /7", table.concat(log, "\n"))
+end
+
+--- A refused publication fails, and deletes nothing: the release may be published all the same.
+local function test_a_failed_publication_deletes_nothing(tmp: string)
+  local log: mut {string} = {}
+  local ok, why = pcall(ZigCopy.publish, context(tmp, log, { ["POST "] = MADE,
+    ["PATCH /7"] = GithubApiFake.reply('{"message":"late"}', 504) }))
+  assert(not ok and tostring(why):find("HTTP 504: late", 1, true), tostring(why))
+  assert(log[#log] == "PATCH /7", table.concat(log, "\n"))
+end
+
+--- bin/zig.pin in another shape is refused.
+local function test_a_pin_of_another_shape_is_refused()
+  for text, want in pairs({ [""] = "names no tarball", ["version 0.17.1\n"] = "names no tarball",
+    ["x86_64-linux " .. a .. "\n"] = "does not start with", ["version ../1\n"] = "does not start with",
+    ["version 0.17.1\nx86_64-linux abc\n"] = "a line is not" }) do
+    local ok, why = pcall(ZigCopy.read_pin, text)
+    assert(not ok and tostring(why):find(want, 1, true), tostring(why))
+  end
+end
