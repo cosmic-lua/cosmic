@@ -73,3 +73,46 @@ local function test_a_sealed_program_runs_in_a_root_of_its_own_whatever_the_umas
       table.concat(more, " ") .. ": " .. tostring(ran.code) .. ": " .. ran.out .. ran.err)
   end
 end
+
+--- The empty directory a start builds its root on is removed where another process moved it meanwhile, whether the
+--- start then fails or not.
+local function test_a_moved_root_directory_is_removed(tmp: string)
+  local top = assert(sys.realpath(tmp)) .. "/top"
+  assert(Fs.mkdirs(top))
+  local program = assert(Proc.executable())
+  local mover = Test.cosmic({ "-e", [[
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+local top = arg[1]!
+local moved = 0
+assert(Fs.put(Fs.stdout, "ready\n"))
+while not assert(Fs.status(top .. "/../stop")).exists do
+  for _, name in ipairs(assert(Fs.list(top))) do
+    if name:find("^cosmic%-root%-") ~= nil then
+      -- The start opens it right after it makes it, and does not find one moved before that.
+      assert(Clock.sleep(200000))
+      local ok, _ = sys.rename(top .. "/" .. name, top .. "/moved-" .. tostring(moved + 1))
+      if ok then
+        moved = moved + 1
+        assert(Fs.write(top .. "/../moved", tostring(moved)))
+      end
+    end
+  end
+end
+]], top }, { stdout = "stream", timeout_ns = Clock.seconds(60) })
+  local child <close> = assert(Child.start(mover.argv, mover.options))
+  assert(assert(child.stdout_stream):read(6) == "ready\n")
+  local runs = 0
+  while Fs.read(tmp .. "/moved") == nil do
+    runs = runs + 1
+    assert(runs < 100, "no start's directory was moved")
+    local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--grant", tmp .. ":r", "--", program, "--version" }, top)
+    if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then Test.skip(ran.err) end
+    assert(ran.code == 0 or Fs.read(tmp .. "/moved") ~= nil, tostring(ran.code) .. ran.err)
+  end
+  assert(Fs.write(tmp .. "/stop", ""))
+  assert(child:wait())
+  local left = assert(Fs.list(top))
+  assert(#left == 0, table.concat(left, " "))
+end
