@@ -155,7 +155,7 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
   searchable.open(tmp)
   local base = assert(sys.realpath(tmp))
   local fake = assert(Fake.build(base .. "/fake", "internal.build.caps_closed_fake"))
-  for _, dir in ipairs({ "up/at/deep", "up/clear", "low", "work", "shown", "linked", "alone", "apart",
+  for _, dir in ipairs({ "up/at/deep", "up/clear", "low/at", "work", "shown", "linked", "alone", "apart",
       "up/kept", "up/tied", "up/pair", "up/plain" }) do
     assert(Fs.mkdirs(base .. "/" .. dir))
     searchable.open(base .. "/" .. dir)
