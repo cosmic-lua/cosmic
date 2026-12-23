@@ -235,7 +235,10 @@ local record Control
     c2n_timeout_ns?: integer
   end
 
-  --- A connection to a control server, from [`Control.connect`].
+  --- A connection to a control server, from [`Control.connect`]. A
+  --- server may say it takes no more requests on it (HTTP/2's GOAWAY):
+  --- the first one refused after that closes the client, which ends its
+  --- `poll` too, so connect again.
   interface Client
     --- The server's host, as the URL names it.
     host: string
@@ -612,10 +615,18 @@ local class Connected is Control.Client
     if #lb == 1 then headers["ts-lb"] = lb[1]! elseif #lb > 1 then headers["ts-lb"] = lb end
     -- Go sends every request with the scheme https, whatever the outer
     -- connection: control's HTTP/2 server sees what Go's clients send.
-    return self.h2:request({
+    local response, why = self.h2:request({
       method = "POST", path = path, authority = self.authority, scheme = "https", headers = headers, body = body,
       timeout_ns = timeout_ns,
     })
+    if response ~= nil then return response end
+    -- A server that sent GOAWAY takes no more requests, yet may leave the
+    -- map poll open: end the client, so that its caller connects again.
+    -- A request the server had taken ends with it, to be asked again.
+    if why.code == H2.REFUSED_STREAM and not self.h2:usable() then
+      local _, _ = self:close()
+    end
+    return nil, why
   end
 
   function register(self, opts: Control.RegisterOptions): (Control.Registration) | (nil, Failure)
