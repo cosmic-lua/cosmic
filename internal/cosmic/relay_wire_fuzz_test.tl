@@ -48,7 +48,7 @@ end
 
 local function greeting_fresh(password: boolean): function(): function(string): Answer
   return function(): function(string): Answer
-    local reader = Wire.socks_greeting_reader(password)
+    local reader = Wire.socks_greeting_reader(if password then "the token" else nil end)
     return function(chunk: string): Answer
       local r = reader:feed(chunk)
       return { status = r.status, consumed = r.consumed, key = shown({ r.status, r.consumed, r.reason, r.method }) } -- checked: any_use*4

@@ -8,7 +8,7 @@ local function connect_head(input: string): Wire.Connect
 end
 
 local function socks_greeting(input: string, password?: boolean): Wire.SocksGreeting
-  return Wire.socks_greeting_reader(password):feed(input)
+  return Wire.socks_greeting_reader(if password == true then "the sandbox's token" else nil end):feed(input)
 end
 
 local function socks_auth(input: string): Wire.SocksAuth

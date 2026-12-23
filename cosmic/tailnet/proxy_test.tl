@@ -45,6 +45,7 @@ end
 local record Settings
   password?: string
   idle?: integer
+  head?: integer
   stats?: Proxy.Stats
 end
 
@@ -61,6 +62,7 @@ local function with_proxy(opts: Settings, body: function(port: integer, dialed: 
       if host == "refused.example.com" then
         return nil, Failure.new(host .. " is no name of the tailnet (the proxy reaches the tailnet alone)")
       end
+      if host == "far.example.ts.net" then return nil, Failure.new("network is unreachable") end
       return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = timeout_ns })
     end
     Net.with_loopback(function(conn: Net.Conn)
@@ -72,7 +74,7 @@ local function with_proxy(opts: Settings, body: function(port: integer, dialed: 
         status = function(): string return "the status page\n" end,
         home = function(): string return "the home page" end,
         own = function(host: string): boolean return host == "laptop" end,
-        stats = opts.stats, timeouts = { idle = opts.idle },
+        stats = opts.stats, timeouts = { idle = opts.idle, head = opts.head },
       })
     end, function(port: integer) body(port, dialed, logged) end)
   end)
@@ -263,6 +265,43 @@ local function test_a_wrong_socks5_password_is_refused()
     local got, ended = read_to_end(conn)
     assert(got == "\5\2\1\1" and ended, Codec.hex(got))
     assert(#dialed == 0)
+  end)
+end
+
+local function test_a_refusal_names_the_proxy()
+  with_proxy({ password = "sesame" }, function(port: integer, _: {string}, logged: {string})
+    local bare <close> = client(port)
+    assert(bare:write("CONNECT wiki:443 HTTP/1.1\r\n\r\n"))
+    local asked = read_until(bare, "\r\n\r\n")
+    assert(asked:find('Basic realm="cosmic tailscale proxy"', 1, true) ~= nil, asked)
+    local socks <close> = client(port)
+    assert(socks:write("\5\1\0"))
+    local _, _ = read_to_end(socks)
+    assert(#logged == 1 and logged[1]!:find("the proxy's password needs username/password", 1, true) ~= nil,
+      table.concat(logged, "; "))
+  end)
+end
+
+local function test_a_request_begun_and_not_finished_is_refused()
+  with_proxy({ head = Clock.ms(200) }, function(port: integer, dialed: {string}, logged: {string})
+    local slow <close> = client(port)
+    assert(slow:write("CONNECT wiki:443 HT"))
+    local got, ended = read_to_end(slow)
+    assert(got:find("^HTTP/1.1 408 request not received within 200 milliseconds") ~= nil and ended, got)
+    local socks <close> = client(port)
+    assert(socks:write("\5\1\0\5\1"))
+    local answered, over = read_to_end(socks)
+    assert(answered == "\5\0" and over, Codec.hex(answered))
+    assert(#logged == 2 and #dialed == 0, table.concat(logged, "; "))
+  end)
+end
+
+local function test_an_unreachable_target_is_told_apart()
+  with_proxy({}, function(port: integer)
+    local conn <close> = client(port)
+    assert(conn:write("\5\1\0" .. "\5\1\0\3\18far.example.ts.net\0\22"))
+    local got, _ = read_to_end(conn)
+    assert(got:sub(1, 4) == "\5\0\5\3", Codec.hex(got))
   end)
 end
 
