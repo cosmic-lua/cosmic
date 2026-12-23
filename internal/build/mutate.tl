@@ -22,11 +22,8 @@
 --- reaches the refusal only in some runs can be missed.
 ---
 --- Where several refusals reach a stage, it runs once with all of them turned off, to the end. A test that passes then
---- judges none of them, so only the tests that failed run after it: on each mutant alone in the first stage, which
---- catches most of what it reaches; in a later one, which lets most through, on half of the refusals off at once, and
---- on half of those again where a test fails, down to one. A stage of many tests so costs a few runs, not one for each
---- mutant. A test that fails with one refusal off and passes with another off as well is missed; the mutant named alone
---- (`<file>:<line>`) runs it.
+--- judges none of them, so only the tests that failed run after it, on each mutant alone. A test that fails with one
+--- refusal off and passes with another off as well is missed; the mutant named alone (`<file>:<line>`) runs it.
 ---
 --- A mutant can lose a narrowing the lines after it need (`if x == nil then return nil, why end` before `x.field`), so
 --- the checker refuses it. In cosmic's own tree the run then marks each finding it was told of
@@ -882,14 +879,6 @@ local function run_stage(work: Work, at: integer, pending: {Pending}, guard: Sig
     if #one.tests > 0 then reaching[#reaching + 1] = one end
   end
   local caught: mut {Pending: boolean} = {}
-  -- Runs the refusals of `group` turned off at once, each test that any of them may turn on.
-  local function run_group(group: {Pending}, bail: boolean): Tried?, string
-    local sites: mut {mutate.Site} = {}
-    for i, one in ipairs(group) do
-      sites[i] = one.site
-    end
-    return run_mutant(work, mutate.mutant(work.original, sites), tests_of(group), bail)
-  end
   local function run_alone(one: Pending): boolean, string
     if guard:cancelled() ~= 0 then
       return false, "stopped by signal " .. tostring(guard:cancelled())
@@ -904,40 +893,15 @@ local function run_stage(work: Work, at: integer, pending: {Pending}, guard: Sig
     end
     return true, ""
   end
-  -- Finds which of `group`, some of which a test caught together, are caught alone.
-  local function halve(group: {Pending}): boolean, string
-    local low: mut {Pending} = {}
-    local high: mut {Pending} = {}
-    for i, one in ipairs(group) do
-      if i <= #group // 2 then low[#low + 1] = one else high[#high + 1] = one end
-    end
-    for _, half in ipairs({ low, high }) do
-      local only = half[1]
-      if only ~= nil and #half == 1 then
-        local went, why = run_alone(only)
-        if not went then return false, why end
-      elseif only ~= nil then
-        if guard:cancelled() ~= 0 then
-          return false, "stopped by signal " .. tostring(guard:cancelled())
-        end
-        local tried, trouble = run_group(half, true)
-        if tried == nil then return false, trouble end
-        for _, one in ipairs(half) do
-          one.judged = true
-        end
-        if not tried.ran.ok then
-          local went, why = halve(half)
-          if not went then return false, why end
-        end
-      end
-    end
-    return true, ""
-  end
   local suspects: {Pending} = reaching
   if #reaching > 1 then
     local _, _ = logger.summary("test", "--mutate: " .. plural.count(#reaching, "refusal") .. " off at once, stage " ..
         tostring(at) .. " of " .. tostring(#stages.list))
-    local tried, trouble = run_group(reaching, false)
+    local sites: mut {mutate.Site} = {}
+    for i, one in ipairs(reaching) do
+      sites[i] = one.site
+    end
+    local tried, trouble = run_mutant(work, mutate.mutant(work.original, sites), tests_of(reaching), false)
     if tried == nil then return nil, trouble end
     local failed = mutate.failed_tests(tests_of(reaching), tried.ran)
     if failed ~= nil then
@@ -950,14 +914,9 @@ local function run_stage(work: Work, at: integer, pending: {Pending}, guard: Sig
       suspects = left
     end
   end
-  if at > 1 and #suspects > 1 then
-    local went, why = halve(suspects)
+  for _, one in ipairs(suspects) do
+    local went, why = run_alone(one)
     if not went then return nil, why end
-  else
-    for _, one in ipairs(suspects) do
-      local went, why = run_alone(one)
-      if not went then return nil, why end
-    end
   end
   local left: mut {Pending} = {}
   for _, one in ipairs(pending) do

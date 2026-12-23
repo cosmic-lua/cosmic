@@ -201,7 +201,7 @@ local function test_a_later_stage_judges_what_the_first_lets_through(tmp: string
 end
 
 --- A stage runs once on the file as it is and once with every refusal that reached it off; after that only a test that
---- failed there runs, on half of the refusals, then on half of the half it fails for.
+--- failed there runs, on each refusal alone.
 local function test_a_stage_runs_once_for_all_the_refusals_it_lets_through(tmp: string)
   local root = project(tmp)
   local function door_test(name: string, claim: string): string
@@ -232,8 +232,7 @@ local function test_a_stage_runs_once_for_all_the_refusals_it_lets_through(tmp: 
   assert(ran.out:find("suite/gate.tl:6 survived", 1, true) ~= nil and
       ran.out:find("suite/gate.tl:10 accepted", 1, true) ~= nil, said)
   assert(assert(Fs.read(tmp .. "/fine")) == "xx", "the test no refusal turns on ran " .. assert(Fs.read(tmp .. "/fine")))
-  -- Of the eight: four, two and one that hold the first, and what is beside each.
-  assert(assert(Fs.read(tmp .. "/low")) == ("x"):rep(2 + 6), "the test that failed ran " .. assert(Fs.read(tmp .. "/low")))
+  assert(assert(Fs.read(tmp .. "/low")) == ("x"):rep(2 + 8), "the test that failed ran " .. assert(Fs.read(tmp .. "/low")))
   assert(assert(Fs.read(root .. "/suite/gate.tl")) == gate, "the run left the file changed")
 end
 

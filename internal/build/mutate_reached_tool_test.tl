@@ -81,9 +81,9 @@ local function test_a_test_that_may_start_the_program_is_run(tmp: string)
   assert(said == "suite/gate.tl:5 survived: if n > 100 then\n", said)
 end
 
---- Where the refusals off at once do not compile, those that a later stage lets through in a half are not told as reached
---- by no test.
-local function test_refusals_judged_in_a_half_are_told_as_judged(tmp: string)
+--- Where the refusals off at once do not compile, those that a later stage lets through alone are not told as
+--- reached by no test.
+local function test_refusals_judged_alone_are_told_as_judged(tmp: string)
   local gate = GATE:gsub("  return true, \"\"\n", "  if n > 90 then\n    return false, \"near\"\n  end\n" ..
       "  if n > 80 then\n    return false, \"nearer\"\n  end\n" ..
       "  local held: integer? = if n > 70 then nil else n end\n  if held == nil then\n    return false, \"none\"\n  end\n" ..
