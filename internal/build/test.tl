@@ -237,6 +237,8 @@ local record test
     fuzz_case?: string
     --- Whether the run prints the tests it chooses and runs none (`--list`).
     list?: boolean
+    --- Whether a run that passes says one line, and any other, one of no test included, its report on stderr (`--quiet`).
+    quiet?: boolean
   end
 end
 
@@ -1718,6 +1720,8 @@ local record Run
   mut fuzz_case?: string
   --- Whether the run prints the tests it chooses and runs none (`--list`).
   mut list?: boolean
+  --- What holds the lines a quiet run says (`--quiet`), nil for any other.
+  mut held_lines?: logger.Held
 
   -- The checkout ([`hold_checkout`]).
   mut started?: integer
@@ -2678,11 +2682,14 @@ local function execute(ctx: Run): integer?
         cancel_records(ctx)
         -- A test that failed before the signal keeps its directory,
         -- named as a finished run's report names it: the failures on
-        -- stdout, as there, and the errors and the cancellation on stderr.
+        -- stdout, as there (stderr for a quiet run), and the errors and the cancellation on stderr.
         say_failures(rec, assert(ctx.failures))
         for _, line in ipairs(assert(ctx.errors)) do
           log:complain("test: ERROR  " .. line)
         end
+        -- The guard ends the process as it closes, before a hold of the run's would.
+        local held = ctx.held_lines
+        if held ~= nil then held:release() end
         log:complain("test: cancelled; every running test was ended")
         return 130
       end
@@ -3176,13 +3183,22 @@ local function report(ctx: Run): integer
       log:say(function_line)
     end
     log:say("test: " .. test_report.time(ctx.spent))
-    local _, _ = log:say("test: " .. test_report.passed({ total = total,
-      modules = #assert(ctx.selected_modules),
+    local counts: test_report.Passed = { total = total, modules = #assert(ctx.selected_modules),
       ran = tally.ran, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
-      every = tally.every, shared = tally.shared },
+      every = tally.every, shared = tally.shared }
+    local _, _ = log:say("test: " .. test_report.passed(counts,
       clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) .. floor_clause(ctx)))
     -- A floor not met fails the run as a failing test does: status 1.
-    return if floor_clause(ctx) == "" then 0 else 1 end
+    if floor_clause(ctx) ~= "" then return 1 end
+    -- A quiet run holds the lines above, and says one in their place; a run of no test says why there was none.
+    if ctx.held_lines ~= nil and total > 0 then
+      local wrote, why = logger.settle("test: " .. test_report.quiet(counts))
+      if not wrote then
+        log:complain("test: --quiet: " .. why)
+        return 5
+      end
+    end
+    return 0
   end
   say_skips(rec)
   say_violations(rec)
@@ -3259,7 +3275,7 @@ end
 --- summary and returning the exit code: 0
 --- when every test passed. Each phase above does one part, in order,
 --- and the first to return an exit code ends the run.
-local function run(options: test.Options): integer
+local function run(options: test.Options, held?: logger.Held): integer
   -- Captured once, up front, and threaded through everything below as
   -- this run's own identifier: see internal/build/work.tl for why a nanosecond
   -- timestamp, not an autoincrement id, identifies a run.
@@ -3271,6 +3287,7 @@ local function run(options: test.Options): integer
     accept_foreign = options.accept_foreign, census = options.census, checks = options.checks, bail = options.bail,
     floors = options.floors, show_output = options.show_output, profile = options.profile, bench = options.bench,
     fuzz_deep = options.fuzz_deep, fuzz_case = options.fuzz_case, list = options.list,
+    held_lines = held,
   }
   local code = hold_checkout(ctx)
   if code ~= nil then return code end
@@ -3315,7 +3332,13 @@ local function run(options: test.Options): integer
 end
 
 function test.run(options: test.Options): integer
-  local code = run(options)
+  if options.quiet ~= true then
+    local code = run(options)
+    rebuild_lock.release()
+    return code
+  end
+  local held <close> = logger.hold()
+  local code = run(options, held)
   rebuild_lock.release()
   return code
 end
