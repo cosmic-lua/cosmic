@@ -3,6 +3,7 @@
 --- test. They drive an app through [`Web.test_client`], which calls its
 --- handler in-process; `web_serve_example.tl` serves one on the loopback.
 
+local Failure = require("cosmic.failure")
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Stream = require("cosmic.stream")
@@ -159,10 +160,10 @@ function Example.mounts()
     }, { name = "api" }),
     Web.mount_handler("/static", function(req: Web.Request): Web.Response
       return Web.text("static " .. table.concat(req.segments, "/", 2))
-    end, { name = "static", reverse = function(prefix: string, params: {string:string}): string?, string
+    end, { name = "static", reverse = function(prefix: string, params: {string:string}): (string) | (nil, Failure)
       local path = params["path"]
-      if path == nil then return nil, "static: a path is needed" end
-      return prefix .. "/" .. path .. "?v=1", ""
+      if path == nil then return nil, Failure.new("static: a path is needed") end
+      return prefix .. "/" .. path .. "?v=1"
     end }),
   } }
   local client = Web.test_client(app)

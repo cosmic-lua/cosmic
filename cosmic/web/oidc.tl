@@ -635,7 +635,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
 
   local function callback(req: Types.Request): Types.Response
     local query, bad = req:query()
-    if query == nil then return Response.problem(400, bad) end
+    if query == nil then return Response.problem(400, tostring(bad)) end
     local state = Url.query_first(query, "state")
     if state == nil then return Response.problem(400, "the provider's answer has no state") end
     local session = Session.of(req)

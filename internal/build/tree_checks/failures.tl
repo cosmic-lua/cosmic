@@ -102,17 +102,7 @@ local worded: {string} = {
   "cosmic.web.dev SuperviseOptions.start",
   "cosmic.web.dev supervise",
   "cosmic.web.tailnet Reached.put_up",
-  "cosmic.web.types App.url_for",
   "cosmic.web.types AppSpec.lifespan",
-  "cosmic.web.types MountOptions.reverse",
-  "cosmic.web.types Request.base_url",
-  "cosmic.web.types Request.bytes",
-  "cosmic.web.types Request.query",
-  "cosmic.web.types Request.text",
-  "cosmic.web.types Request.url_for",
-  "cosmic.web.types ReverseEntry.resolve",
-  "cosmic.web.types Route.reverse",
-  "cosmic.web.types Router.reverse",
 }
 
 --- Each public function of `db` that answers a failure as words ([`tree_failures.words`]) and is not of `held` (by
