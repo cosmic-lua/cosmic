@@ -236,6 +236,7 @@ end
 
 --- A redirect that came is read though more silent connections than the listener reads at once came just behind it,
 --- while `open` ran; and of two redirects read at once, one alone is told it signed in.
+--- Past the most it reads at once, the oldest is ended.
 local function test_a_redirect_is_read_among_many_connections()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
@@ -269,9 +270,23 @@ local function test_a_redirect_is_read_among_many_connections()
         local _ = connect(port)
       end
     end)
-    local settled = 0
     signs_in(function(port: integer, target: string)
       Poll.spawn(function()
+        local oldest = connect(port)
+        for _ = 1, 40 do
+          local _ = connect(port)
+        end
+        -- Ended for a newer one, well before its 5 s are up.
+        oldest:set_timeout(Clock.seconds(3))
+        local ended, kept = oldest:read(1)
+        assert(ended ~= nil, "the oldest connection was kept: " .. tostring(kept))
+        assert(connect(port):write("GET " .. target .. rest))
+      end)
+    end)
+    local settled = 0
+    local redirecting: Poll.Task? = nil
+    signs_in(function(port: integer, target: string)
+      redirecting = Poll.spawn(function()
         local first, second = connect(port), connect(port)
         assert(first:write("GET "))
         assert(second:write("GET "))
@@ -287,9 +302,7 @@ local function test_a_redirect_is_read_among_many_connections()
         end
       end)
     end)
-    -- The responses are read by a task beside the sign-in.
-    while settled == 0 do assert(Clock.sleep(0)) end
-    assert(Clock.sleep(0))
+    assert(assert(redirecting):join(WAIT))
     assert(settled == 1, tostring(settled))
     for _, conn in ipairs(conns) do
       local _, _ = conn:close()

@@ -456,7 +456,7 @@ local function callback(listener: Net.Listener, deadline_ns: integer, state: str
         for i = #reading, 1, -1 do
           if Array.at(reading, i):has_ended() then table.remove(reading, i) end
         end
-        if #reading >= READ_MOST then table.remove(reading, 1)!:cancel() end
+        if #reading > READ_MOST then table.remove(reading, 1)!:cancel() end
       end
     end
   end)

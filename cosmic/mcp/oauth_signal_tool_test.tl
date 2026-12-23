@@ -18,16 +18,16 @@ local type _ = require("cosmic.mcp.oauth")
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
 
 --- Signs in at the server `argv[1]`, called as `argv[2]` says, and prints how it went, the signal caught, and whether
---- it took under 4 s, less than a silent connection is given. With "signal" it signals itself, just before the wait,
---- and holds a silent connection open; else it sends the redirect.
+--- it took under 4 s, less than a silent connection is given. With "signal" it says so to the server, which signals
+--- it a little later, and holds a silent connection open; else it sends the redirect.
 local CLIENT <const> = [[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Http = require("cosmic.http")
 local McpOAuth = require("cosmic.mcp.oauth")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
-local sys = require("cosmic.sys")
 return function(argv: {string}): integer
   local base, how = argv[1] or "", argv[2] or ""
   local guard = assert(Signal.guard())
@@ -40,7 +40,7 @@ return function(argv: {string}): integer
       held = conn
       began = Clock.monotonic_ns()
       if how == "signal" then
-        assert(sys.kill(sys.getpid(), sys.SIGINT))
+        assert(Http.get(base .. "/waits", { timeout_ns = Clock.seconds(20) }))
       else
         assert(conn:write("GET /callback?code=c&state=" .. assert(url:match("[?&]state=([^&]+)")) ..
           " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))
@@ -76,6 +76,7 @@ local function client_says(tmp: string, how: string): string
   local script = tmp .. "/client.tl"
   assert(Fs.write(script, CLIENT))
   local ended: mut {Child.Result} = {}
+  local waits = false
   local base = ""
   local function reply(value: {string: Json.Value}): HttpServer.Reply
     return { status = 200, headers = { ["Content-Type"] = "application/json" }, body = assert(Json.encode(value)) }
@@ -86,6 +87,10 @@ local function client_says(tmp: string, how: string): string
         return reply({ issuer = base, authorization_endpoint = base .. "/authorize", token_endpoint = base .. "/token",
           code_challenge_methods_supported = Json.array({ "S256" }) })
       end
+      if req.path == "/waits" then
+        waits = true
+        return reply({})
+      end
       if req.path == "/token" then return reply({ access_token = "a", token_type = "Bearer" }) end
       return reply({ resource = base .. "/mcp", authorization_servers = Json.array({ base }) })
     end,
@@ -93,7 +98,16 @@ local function client_says(tmp: string, how: string): string
     base = "http://127.0.0.1:" .. tostring(address.port)
     local started = Test.cosmic({ "--standalone", script, base, how },
       { timeout_ns = Clock.seconds(60), stdout = "capture", stderr = "capture" })
-    ended[1] = assert(Child.run(started.argv, started.options))
+    local child = assert(Child.start(started.argv, started.options))
+    if how == "signal" then
+      while not waits and not assert(child:try_wait()).finished do
+        assert(Clock.sleep(Clock.ms(10)))
+      end
+      -- Into its wait: one sent before it began would end it too, and check less.
+      assert(Clock.sleep(Clock.ms(300)))
+      assert(child:stop(sys.SIGINT))
+    end
+    ended[1] = assert(child:wait(Clock.seconds(60)))
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ended[1])
@@ -101,7 +115,7 @@ local function client_says(tmp: string, how: string): string
   return result.stdout or ""
 end
 
---- A sign-in made in no run waits in one of its own, where no signal ends a wait: it asks for one itself, and a silent
+--- A sign-in made in no run waits in one of its own, where no signal ends a wait: it asks for one itself as it waits, and a silent
 --- connection does not hold its end back.
 local function test_a_caught_signal_ends_a_sign_in_outside_a_run(tmp: string)
   local said = client_says(tmp, "signal")
