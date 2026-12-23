@@ -249,7 +249,7 @@ local function test_a_file_cut_short_fails_the_read(tmp: string)
   assert(table.concat(said, "|") == "hel|lo|refused true", table.concat(said, "|"))
 end
 
---- The size of a waiting file is the Content-Length the daemon names, of 18 digits at most: one of more is no size a
+--- The size of a waiting file is the Content-Length the daemon names, of at most 18 digits past its leading zeros: one of more is no size a
 --- file has, though 19 digits may still fit an integer.
 local function test_a_file_length_past_18_digits_is_refused(tmp: string)
   local size = 0
