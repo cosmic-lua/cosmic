@@ -1826,6 +1826,18 @@ local function test_ignore_lines_that_end_in_spaces(tmp: string)
   assert(table.concat(listed, ",") == ".gitignore,kept", table.concat(listed, ","))
 end
 
+--- What git takes odd runs of stars for, as `git ls-files -o` of git 2.43 told it.
+local function test_odd_stars_as_git_reads_them(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, ".gitignore", "d/***/x\na**/y\nq/*****\ne**f\n/s**\n")
+  for _, name in ipairs({ "d/x", "d/a/b/x", "dx", "ay", "a/b/y", "ab/c/y", "b/y", "q/a/b", "eaf", "e/f", "sa/b" }) do
+    put(root, name, "")
+  end
+  local listed = assert(assert(Git.open(root)):status()).untracked
+  assert(table.concat(listed, ",") == ".gitignore,b/y,dx,e/f", table.concat(listed, ","))
+end
+
 --- What git takes a bracket for where a range or a class in it is odd, as `git check-ignore` of git 2.43 told it.
 local function test_odd_brackets_as_git_reads_them(tmp: string)
   local root = tmp .. "/repo"
