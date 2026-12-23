@@ -5,6 +5,7 @@
 --- again when the edit changes what the module does.
 
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
 local Sqlite = require("cosmic.sqlite")
 local closure_store = require("internal.build.closure_store")
@@ -469,6 +470,62 @@ local function test_a_full_store_keeps_the_source_of_a_module_its_walk_reaches_b
   local typed, typed_store = full(tmp .. "/b", "typed", { ["internal/build/typed"] = "-- a comment" })
   assert(typed ~= plain, "a comment in a module the walk reaches by a type alone left the address as it was")
   assert(typed_store:close())
+end
+
+--- After an edit, a basis takes what the one kept beside the projection found of each module whose chunk or source has
+--- not moved, and works the rest out again. (Each finding kept of the test is
+--- altered, to tell those taken from those made again.) What another code kept is not taken, nor a damaged file.
+local function test_a_basis_takes_what_the_last_found_of_the_modules_that_stand(tmp: string)
+  local root, whole = tmp .. "/a", tmp .. "/whole.db"
+  local kept = whole .. ".basis"
+  local typed = 'local type _zip = require("cosmic.zip")'
+  assert(Fs.mkdirs(root))
+  greet(root, "--- Greets.", 'return "hello"')
+  project(root, whole, typed)
+  local first = assert(closure_store.basis(whole, true))
+  local digest = assert(first.stripped["greet_test"])
+  assert(table.concat(assert(first.type_requires["greet_test"]), " ") == "cosmic.zip")
+  local altered = digest:reverse()
+  assert(altered ~= digest)
+  local code, token, _, start = string.unpack("<s4s4s4", assert(Fs.read(kept)))
+  local body = assert(Fs.read(kept)):sub(start):gsub(digest, altered):gsub("cosmic%.zip", "cosmic.zzz")
+  local function keeping(by: string): string
+    return string.pack("<s4s4s4", by, token, Hash.hex_sha256(body)) .. body
+  end
+  local before = keeping(code)
+
+  greet(root, "--- Greets.", 'return "goodbye"')
+  project(root, whole, typed)
+  assert(Fs.write(kept, before))
+  local taken = assert(closure_store.basis(whole, true))
+  assert(taken.stripped["greet_test"] == altered, "a chunk that stands was stripped again")
+  assert(table.concat(assert(taken.type_requires["greet_test"]), " ") == "cosmic.zzz", "a source that stands was scanned again")
+  assert(Fs.remove(kept))
+  local fresh = assert(closure_store.basis(whole, true))
+  assert(fresh.stripped["greet"] ~= first.stripped["greet"], "the edit moved no chunk, so this shows nothing")
+  assert(taken.stripped["greet"] == fresh.stripped["greet"] and taken.modules["greet"] == fresh.modules["greet"],
+    "what was kept of a module before its edit was taken")
+
+  project(root, whole, 'local type _tar = require("cosmic.tar")')
+  assert(Fs.write(kept, before))
+  local edited = assert(closure_store.basis(whole, true))
+  assert(table.concat(assert(edited.type_requires["greet_test"]), " ") == "cosmic.tar", "an edited test kept its names")
+
+  -- The code is named by its version, each module that makes a finding, and the Lua it runs on.
+  project(root, whole, typed)
+  local others: mut {string} = { before .. "x", before:sub(1, -2) .. "\1" }
+  local parts = 0
+  for at, part in code:gmatch("()(%S+)") do
+    parts = parts + 1
+    others[#others + 1] = keeping(code:sub(1, at - 1) .. part:reverse() .. code:sub(at + #part))
+  end
+  assert(parts == 5, code)
+  for i, bytes in ipairs(others) do
+    assert(bytes ~= before)
+    assert(Fs.write(kept, bytes))
+    assert(assert(closure_store.basis(whole, true)).stripped["greet_test"] == digest,
+      "what another code kept, or a damaged file, was taken: " .. tostring(i))
+  end
 end
 
 --- A closure that declares no read keeps no source: the same project with the declaration left out holds no source
