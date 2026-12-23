@@ -31,6 +31,7 @@ local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local sums = require("internal.cosmic.compress")
 local PackIndex = require("internal.cosmic.git_pack_index")
+local Heap = require("internal.cosmic.heap")
 local HeldTree = require("internal.cosmic.held_tree")
 local RelativeName = require("internal.cosmic.relative_name")
 
@@ -2112,6 +2113,12 @@ local function parse_tree(oid: string, data: string): ({Git.TreeEntry}) | (nil, 
   return entries
 end
 
+--- Whether a tree entry's mode is a tree's, which old histories write
+--- with a zero before it.
+local function is_tree_mode(mode: string): boolean
+  return mode == "40000" or mode:find("^0+40000$") ~= nil
+end
+
 --- The mode in a tree entry as the integer an index entry holds.
 local function mode_number(mode: string): integer
   return math.tointeger(tonumber(mode, 8)) or 0
@@ -2739,6 +2746,22 @@ local record Asking
   tags: Git.FetchTags
 end
 
+--- What a fetch has [`Repository.keep_pack_bytes`] do on the way: a
+--- refusal of `settle` or `land` adds nothing to the store.
+local record KeepSteps
+  --- Called once the pack is whole and before any of it is in the store,
+  --- with what tells the kind of an object the pack holds, and what the
+  --- pack names that the store holds and it does not: commits and what
+  --- tags are on, then trees.
+  settle: function((function(string): Git.Kind?), {string}, {string}): (true) | (nil, Failure)
+  --- Called once the pack is written under a temporary name, or is found
+  --- in the store.
+  land: function(): (true) | (nil, Failure)
+  --- Called before a pack is refused that names what neither it nor the
+  --- store holds.
+  lacks: function()
+end
+
 --- What the remote sent for an [`Asking`].
 local record Brought
   objects: integer
@@ -2755,39 +2778,9 @@ local function wanted_tips(order: {string}, found: {string:string}): {string}
   return tips
 end
 
---- Commits by committer time, the newest first out: a binary heap, as a
---- store may have a ref at each of many thousand commits.
-local function push_commit(heap: mut {Git.Commit}, c: Git.Commit)
-  heap[#heap + 1] = c
-  local i = #heap
-  while i > 1 do
-    local up = i // 2
-    local parent = heap[up]!
-    if parent.committer.time >= c.committer.time then break end
-    if heap[i] ~= nil then heap[i] = parent end
-    heap[up] = c
-    i = up
-  end
-end
-
-local function pop_commit(heap: mut {Git.Commit}): Git.Commit
-  local last = table.remove(heap)!
-  local top = heap[1]
-  if top == nil then return last end
-  local i = 1
-  while true do
-    local child = 2 * i
-    local first, second = heap[child], heap[child + 1]
-    if first == nil then break end
-    if second ~= nil and second.committer.time > first.committer.time then
-      child, first = child + 1, second
-    end
-    if first.committer.time <= last.committer.time then break end
-    if heap[i] ~= nil then heap[i] = first end
-    i = child
-  end
-  if heap[i] ~= nil then heap[i] = last end
-  return top
+--- Whether commit `a` is newer than `b`: newer ones are walked first.
+local function newer(a: Git.Commit, b: Git.Commit): boolean
+  return a.committer.time > b.committer.time
 end
 
 local class Repository is Git.Repo
@@ -4530,7 +4523,9 @@ local class Repository is Git.Repo
     local flags: mut {string:integer} = {}
     local known: mut {string:Git.Commit} = {}
     local queued: mut {string:boolean} = {}
-    local queue: mut {Git.Commit} = {}
+    -- A heap, as a store may have a ref at each of many thousand commits.
+    local queue: mut {integer:Git.Commit} = {}
+    local size = 0
     local function enqueue(oid: string): (true) | (nil, Failure)
       local c = known[oid]
       if c == nil then
@@ -4539,7 +4534,8 @@ local class Repository is Git.Repo
         known[oid] = read
         c = read
       end
-      push_commit(queue, c)
+      size = size + 1
+      Heap.push(queue, size, c, newer)
       queued[oid] = true
       return true
     end
@@ -4558,11 +4554,12 @@ local class Repository is Git.Repo
     local also, atrouble = seed(haves, 2)
     if also == nil then return nil, atrouble end
     local interesting = 0
-    for _, c in ipairs(queue) do
-      if flags[c.oid] == 1 then interesting = interesting + 1 end
+    for oid in pairs(queued) do
+      if flags[oid] == 1 then interesting = interesting + 1 end
     end
     while interesting > 0 do
-      local c = pop_commit(queue)
+      local c = Heap.pop(queue, size, newer)
+      size = size - 1
       queued[c.oid] = nil
       local f = flags[c.oid]!
       if f == 1 then interesting = interesting - 1 end
@@ -4883,18 +4880,12 @@ local class Repository is Git.Repo
 
   --- What [`keep_pack`] does with the pack in `pack` from byte `first`
   --- on, read a window at a time where `pack` is a file: what it holds
-  --- of the pack is a window, not the whole. `settle` is called once the
-  --- pack is whole and before any of it is in the store, with what tells
-  --- the kind of an object the pack holds and what the pack names that the
-  --- store holds and it does not (commits and what tags are on, then
-  --- trees), and `land` once the pack is written under a temporary name, or
-  --- is found in the store: a refusal of either adds nothing to the store. A
-  --- pack once in the store is never taken out, as another process may have
-  --- kept the same one and moved its refs to it.
+  --- of the pack is a window, not the whole. A pack once in the store is
+  --- never taken out, as another process may have kept the same one and
+  --- moved its refs to it.
   function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
-                           settle?: function((function(string): Git.Kind?), {string}, {string}): (true) | (nil, Failure),
-                           land?: function(): (true) | (nil, Failure)): (integer) | (nil, Failure)
-    local kept, trouble = self:keep_pack_from(pack, first, limits, settle, land)
+                           steps?: KeepSteps): (integer) | (nil, Failure)
+    local kept, trouble = self:keep_pack_from(pack, first, limits, steps)
     local failed = pack.failed()
     if failed ~= nil then return nil, failed end
     if kept == nil then return nil, trouble end
@@ -4902,8 +4893,7 @@ local class Repository is Git.Repo
   end
 
   function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
-                          settle?: function((function(string): Git.Kind?), {string}, {string}): (true) | (nil, Failure),
-                          land?: function(): (true) | (nil, Failure)): (integer) | (nil, Failure)
+                          steps?: KeepSteps): (integer) | (nil, Failure)
     local given: Git.PackLimits = limits or {}
     local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
     local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
@@ -5093,7 +5083,7 @@ local class Repository is Git.Repo
         if listed == nil then return nil, ttrouble end
         for _, t in ipairs(listed) do
           if t.mode ~= "160000" then names[t.oid] = true end
-          if t.mode == "40000" then trees[t.oid] = true end
+          if is_tree_mode(t.mode) then trees[t.oid] = true end
         end
       elseif kind == "tag" then
         local target = data:match("^object (%x+)\n")
@@ -5157,6 +5147,7 @@ local class Repository is Git.Repo
       if by_oid[oid] == nil and not self:has(oid) then absent[#absent + 1] = oid end
     end
     if #absent > 0 then
+      if steps ~= nil then steps.lacks() end
       table.sort(absent)
       return refuse("the pack names " .. String.counted(#absent, "object") .. " neither it nor the store holds, " ..
           absent[1]! .. " first")
@@ -5177,7 +5168,7 @@ local class Repository is Git.Repo
     -- A read that failed reads as no bytes: nothing is kept of it.
     local read_failed = pack.failed()
     if read_failed ~= nil then return nil, read_failed end
-    if settle ~= nil then
+    if steps ~= nil then
       local function stored(named: {string:boolean}): {string}
         local out: mut {string} = {}
         for oid in pairs(named) do
@@ -5185,7 +5176,7 @@ local class Repository is Git.Repo
         end
         return out
       end
-      local settled, strouble = settle(function(oid: string): Git.Kind?
+      local settled, strouble = steps.settle(function(oid: string): Git.Kind?
         local i = by_oid[oid]
         return if i ~= nil then entries[i]!.kind else nil end
       end, stored(roots), stored(trees))
@@ -5208,8 +5199,8 @@ local class Repository is Git.Repo
           local _, _ = file:abort()
           return nil, wtrouble
         end
-        if land ~= nil then
-          local landing, ltrouble = land()
+        if steps ~= nil then
+          local landing, ltrouble = steps.land()
           if not landing then
             local _, _ = file:abort()
             return nil, ltrouble
@@ -5223,8 +5214,8 @@ local class Repository is Git.Repo
       end)
       -- The pack stays without an index, unread until one is written: another process may be about to index the same one.
       if not indexed then return nil, itrouble end
-    elseif land ~= nil then
-      local landing, ltrouble = land()
+    elseif steps ~= nil then
+      local landing, ltrouble = steps.land()
       if not landing then return nil, ltrouble end
     end
     self.packs = nil
@@ -5400,9 +5391,8 @@ local class Repository is Git.Repo
   --- Every object a ref of the store is at, HEAD among them.
   function ref_oids(self): ({string:boolean}) | (nil, Failure)
     local out: mut {string:boolean} = {}
-    local at, htrouble = self:head()
-    if at == nil then return nil, htrouble end
-    if at ~= false then out[at] = true end
+    local at, _ = self:head()
+    if at ~= nil and at ~= false then out[at] = true end
     local names, ntrouble = self:refs_under("refs/")
     if names == nil then return nil, ntrouble end
     local packed, ptrouble = Fs.read(self.commondir .. "/packed-refs")
@@ -5459,7 +5449,7 @@ local class Repository is Git.Repo
       local oid = table.remove(pending)!
       if seen[oid] == nil then
         seen[oid] = true
-        if refs[oid] == true and self:has(oid) then
+        if refs[oid] == true then
           edge[#edge + 1] = oid
         else
           local object, trouble = self:read(oid)
@@ -5516,7 +5506,7 @@ local class Repository is Git.Repo
           else
             local entries, _ = self:tree(tree)
             for _, e in ipairs(entries or {}) do
-              if e.mode == "40000" then
+              if is_tree_mode(e.mode) then
                 stack[#stack + 1] = e.oid
               elseif e.mode ~= "160000" then
                 known[e.oid] = true
@@ -5537,7 +5527,7 @@ local class Repository is Git.Repo
         local entries, trouble = self:tree(tree)
         if entries == nil then return nil, trouble end
         for _, e in ipairs(entries) do
-          if e.mode == "40000" then
+          if is_tree_mode(e.mode) then
             stack[#stack + 1] = e.oid
           elseif e.mode ~= "160000" and known[e.oid] == nil then
             if not self:has(e.oid) then
@@ -5715,6 +5705,10 @@ local class Repository is Git.Repo
     -- its history, which another process may have cut there since.
     self.shallow = nil
     local cut_since = self:shallow_set()
+    -- TODO: a commit the store holds with its parents, whose history ends
+    -- further on though no ref reaches it, is refused each time a shallow
+    -- remote cuts there. The cure waits on a walk that says, for each of
+    -- several commits at once, whether the store holds its history.
     for _, oid in ipairs(ad.shallow) do
       local c = if cut_since[oid] == nil and self:has(oid) then (self:commit_info(oid)) else nil end
       local parented = c ~= nil
@@ -5770,6 +5764,7 @@ local class Repository is Git.Repo
           end
         end
         if not whole then
+          partial = true
           return refuse(url .. " uncut " .. oid .. " but sent no parents of it")
         end
       end
@@ -5837,7 +5832,9 @@ local class Repository is Git.Repo
       return true
     end
     self.shallow = cut_now
-    local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, settle, land)
+    local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, { settle = settle, land = land, lacks = function()
+      partial = true
+    end })
     if indexed == nil then
       if partial and again ~= true then return self:bring(asking, opts, true) end
       return nil, itrouble
