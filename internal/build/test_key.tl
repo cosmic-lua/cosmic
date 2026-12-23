@@ -1521,7 +1521,7 @@ function test_key.may_turn_on(rec: Recording, m: Module, id: string, path: strin
   if effective.files[file] == true or effective.store or effective.store_text == true then
     return true
   end
-  -- A closure that holds a module of these is given a store with the text of modules it need not import.
+  -- A closure that holds a module under `internal.build.reads` is given a store with the text of modules it need not import.
   for _, name in ipairs(rec.closures[m.path] or {}) do
     if name:find("internal.build.reads.", 1, true) == 1 then return true end
   end

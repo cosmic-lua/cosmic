@@ -717,7 +717,8 @@ local PASSES <const>: {mutate.Kind: boolean} = { caught = true, accepted = true 
 
 --- Runs the mutants `options` asks for, prints each verdict on stdout, and returns the exit status: 0 where every
 --- refusal is caught or accepted, 1 where any other verdict is told, no test can judge one or the tree does not build,
---- 2 for a line that is no refusal, 5 where the run cannot go on.
+--- 2 for a line that is no refusal, 5 where the run cannot go on. A tool older than the tree is rebuilt and the run
+--- started again, whose status is then returned.
 function mutate.run(options: mutate.Options): integer
   local started = Clock.monotonic_ns()
   local root = options.root
@@ -842,20 +843,24 @@ function mutate.run(options: mutate.Options): integer
     local _, _ = logger.summary("test", "--mutate: " .. options.file .. ": " .. table.concat(parts, ", ") .. ", " ..
         tostring((Clock.monotonic_ns() - started) // 1000000000) .. " s")
   end)
+  -- So that the next command of the tree does not find a mutant's build. The link stays where that fails: it is the last
+  -- copy of the program.
+  local tool = stages.tool
+  if tool ~= nil then
+    local why = tool_back(tool)
+    if why == nil then
+      local _, _ = Fs.remove(tool.kept)
+    else
+      log:complain("test: --mutate: " .. tool.program .. " is a mutant's build: " .. why .. "; " .. tool.kept ..
+          " holds the program as it was before the run")
+      code = 5
+    end
+  end
   -- The file is put back by `try` after each mutant; a raise between the write and that leaves it to this. Where it
   -- cannot be, the record stays for the next run.
   local put, put_why = put_back(path, options.file, original, written)
   if put then
     local _, _ = Fs.remove(record)
-    -- So that the next command of the tree does not find a mutant's build.
-    local tool = stages.tool
-    if tool ~= nil then
-      local why = tool_back(tool)
-      if why ~= nil then
-        log:complain("test: --mutate: " .. tool.program .. " is a mutant's build: " .. why)
-      end
-      local _, _ = Fs.remove(tool.kept)
-    end
   else
     local kept, _ = Fs.status(record)
     log:complain("test: --mutate: " .. put_why ..
