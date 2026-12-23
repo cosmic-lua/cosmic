@@ -43,8 +43,9 @@
 --- 4. the results go back as the next user message, and it goes to 2
 --- 5. when the model ends its turn, the prompt is done
 ---
---- A reply that fails before any piece of it comes is asked for once
---- more; one that fails later, or twice in a row, ends the turn.
+--- A reply that fails before any word or call of it comes is asked for
+--- once more (the Messages API's only where no thinking came either);
+--- one that fails later, or twice in a row, ends the turn.
 ---
 --- The model's replies are kept as they came, thinking included, so
 --- the next request continues them. There is no limit on turns, no

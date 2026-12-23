@@ -317,9 +317,14 @@ end
 
 local function test_a_model_that_stops_with_an_error_says_the_providers_reason()
   local wire = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]},"finish_reason":"error",' ..
-      '"native_finish_reason":"MALFORMED_FUNCTION_CALL"}]}') .. "data: [DONE]\n\n"
-  local m = assert(OpenRouter.provider.message(reading(wire)))
-  assert(has(tostring(m["failed"]), "stopped with an error (MALFORMED_FUNCTION_CALL)") and m["content"] == nil)
+      '"native_finish_reason":"MALFORMED_FUNCTION_CALL"}]}')
+  local m, why = OpenRouter.provider.message(reading(wire .. "data: [DONE]\n\n"))
+  assert(m == nil and has(why, "stopped with an error (MALFORMED_FUNCTION_CALL)"), why)
+  -- What it used, where it says so, comes with why, so that it is counted.
+  local told = assert(OpenRouter.provider.message(reading(wire ..
+      chunk('{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":90,"cost":0.01}}') .. "data: [DONE]\n\n")))
+  assert(told["failed"] == why and told["content"] == nil)
+  assert(has(assert(Json.encode(told["usage"]!)), '"cost":0.01') and has(assert(Json.encode(told["usage"]!)), '"output_tokens":90'))
 end
 
 --- A reply of `text` alone, as OpenRouter streams it, having read `read` tokens of input, ended for `finish` (stop).

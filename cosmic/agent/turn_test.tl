@@ -3,10 +3,13 @@
 
 local Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
+local type Failure = require("cosmic.failure")
+local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local type Provider = require("cosmic.agent.provider")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
 Test.policy{ env = { "TMPDIR" } }
@@ -20,6 +23,35 @@ local function kept(replies: {Json.Value}, messages?: {Json.Value}, model?: stri
   return k.session, k.api, k.db
 end
 local type Api = agent_fixture.Api
+
+--- A stream of the Messages API that fails before any piece of its reply is asked for once more, and its row kept; one
+--- that fails past a piece is not.
+local function test_a_stream_that_fails_at_its_start_is_asked_for_once_more()
+  local start = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"role\":\"assistant\"}}\n\n"
+  local overloaded = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"," ..
+    "\"message\":\"Overloaded\"}}\n\n"
+  --- A session whose API answers with the stream `first`, then with a whole reply; and how many requests it was sent.
+  local function broken_off(first: string): Agent.Session, Sqlite.Handle, function(): integer
+    local s, _, db = kept({ text_reply("ok") })
+    local times, send = 0, assert(s.send)
+    s.send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+      times = times + 1
+      if times > 1 then return send(url, opts) end
+      return { status = 200, headers = {}, body = Stream.from_string(first) }
+    end
+    return s, db, function(): integer return times end
+  end
+  local s, db, times = broken_off(start .. overloaded)
+  assert(s:prompt("go"))
+  assert(times() == 2 and #s.messages == 2)
+  local rows = assert(db:rows("SELECT error, context FROM requests ORDER BY id"))
+  assert(#rows == 2 and rows[1]!:text(1):find("Overloaded", 1, true) ~= nil and rows[1]!:is_null(2) and rows[2]!:is_null(1))
+  local word = "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":" ..
+    "{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\"," ..
+    "\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"wo\"}}\n\n"
+  local late, _, late_times = broken_off(start .. word .. overloaded)
+  assert(not late:prompt("go") and late_times() == 1)
+end
 
 local function test_each_output_is_kept_before_it_is_shown()
   local s, _, db = kept({ { content = { say_call("t1", "one") }, stop_reason = "tool_use" }, text_reply("ok") })

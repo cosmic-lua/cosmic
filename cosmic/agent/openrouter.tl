@@ -598,6 +598,8 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     local reason = native
     local why_failed = "the stream failed: the model stopped with an error" ..
       (if reason ~= nil and reason ~= "error" then " (" .. reason .. ")" else "" end)
+    -- With no word of what it used, it is a plain failure: a usage of nothing would be kept as a count of 0.
+    if next(usage) == nil then return nil, why_failed end
     return { failed = why_failed, usage = usage }, ""
   end
   local text = table.concat(words)
