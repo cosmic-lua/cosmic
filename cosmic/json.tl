@@ -127,6 +127,7 @@ local raw = require("internal.cosmic.json")
 
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
+local FieldPath = require("internal.cosmic.field_path")
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
 
@@ -879,12 +880,6 @@ function Json.members(t: {any:any}, gaps?: boolean): Json.Members -- declared: k
   return { layout = layout, keys = keys, extent = extent }
 end
 
---- The escape `quote` writes for the one character `c` it escapes.
-local function escape(c: string): string
-  if c == '"' or c == "\\" then return "\\" .. c end
-  return ("\\u%04x"):format(String.byte_at(c, 1))
-end
-
 --- The integer `digits` spells in `base`, 10 or 16. Every byte must be a
 --- digit of the base, and the callers bound the length so that the
 --- value fits: it does not check either.
@@ -899,12 +894,13 @@ local function integer_of(digits: string, base: integer): integer
 end
 
 --- `s` as a JSON string literal, for a message: `"` and `\\` escaped and
---- every control character a `\u` escape, so a key or a value reads in
---- a message as it did in the text. It is for messages and is not a
---- JSON encoder: it handles any bytes, UTF-8 or not, where `encode`
---- refuses what is not UTF-8. Use [`Json.encode`] to write JSON.
+--- every control character a `\u` escape, U+0080 to U+009F, the line separators
+--- and the marks that turn text around too, so a key or a value reads in
+--- a message as it did in the text. It is for messages and for the names
+--- in a JSON Path, and is not a JSON encoder: it handles any bytes, UTF-8
+--- or not, where `encode` refuses what is not UTF-8. Use [`Json.encode`] to write JSON.
 function Json.quote(s: string): string
-  return '"' .. s:gsub('[%c"\\]', escape) .. '"'
+  return FieldPath.quote(s)
 end
 
 -- ---- paths ---------------------------------------------------------
