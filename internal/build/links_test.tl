@@ -9,6 +9,7 @@ local links = require("internal.build.links")
 local Node = require("internal.build.syntax_node")
 local SyntaxLinks = require("internal.build.syntax_links")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
+local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local StringListFixture = require("internal.build.string_list_fixture")
 
@@ -1267,6 +1268,48 @@ local function test_an_answer_says_whether_a_symbol_is_private(dir: string)
     return link_resolve.answer(link_resolve.resolver(context), "s", "A.b")
   end
   assert(said(true) ~= said(false), said(true))
+end
+
+--- The symbols a name gives stand in one order, whatever was asked before: the rows of a module are read when a name
+--- first asks for them, here the second module's before the first's.
+local function test_the_symbols_of_a_name_stand_in_one_order(dir: string)
+  local function declaring(module: string): string
+    return lines("local record " .. module, "  --- A box.", "  record Box", "    --- Its lid.", "    lid: integer",
+      "  end", "end", "", "return " .. module)
+  end
+  local db = fixture.database(dir, { ["lib/a.tl"] = declaring("A"), ["lib/b.tl"] = declaring("B") })
+  local function named(before: {string}): string
+    local context = links.context(dir, function(): Doc.View?, string
+      return docs.view({ db })
+    end, function(): string? return nil end)
+    for _, query in ipairs(before) do
+      assert(#assert(context.symbols(query)) == 1, query .. " names no one symbol")
+    end
+    local out: mut {string} = {}
+    for _, symbol in ipairs((assert(context.symbols("Box.lid")))) do
+      out[#out + 1] = symbol.module .. "." .. symbol.symbol
+    end
+    return table.concat(out, " ")
+  end
+  local alone = named({})
+  assert(alone == "lib.a.Box.lid lib.b.Box.lid", alone)
+  assert(named({ "lib.b.Box.lid" }) == alone, "a name asked before moved the order")
+end
+
+--- A name whose rows cannot be read is told as that, not as a name nothing declares.
+local function test_a_symbol_that_cannot_be_read_says_why(dir: string)
+  local db = fixture.database(dir, { ["lib/a.tl"] = lines("local record A", "  --- A lid.", "  lid: integer", "end", "",
+    "return A") })
+  local copied = dir .. "/copied.db"
+  assert(db:run("VACUUM INTO ?1", { { text = copied } }))
+  local copy = assert(Sqlite.open(copied, { writable = true }))
+  local context = links.context(dir, function(): Doc.View?, string
+    return docs.view({ copy })
+  end, function(): string? return nil end)
+  assert(#assert(context.symbols("Other.lid")) == 0)
+  assert(copy:exec("DROP TABLE docs"))
+  local found, why = context.symbols("A.lid")
+  assert(found == nil and why:find("no such table: docs", 1, true) ~= nil, why)
 end
 
 --- A member a type takes from another module's, through the name its
