@@ -2913,7 +2913,7 @@ local function say_violations(rec: Recording)
   end
   local distinct = #rec.violation_order
   log:say(string.format("test: run-time types: %s, %d distinct, at %s (a parameter declared under cosmic/, " ..
-      "or a return or field write in its code outside a test, fails the test that meets it; the rest are reported only)%s; all of them: cosmic sql --build 'SELECT * FROM " ..
+      "or a return, a field write or a local in its code outside a test, fails the test that meets it; the rest are reported only)%s; all of them: cosmic sql --build 'SELECT * FROM " ..
       "type_violations'",
     plural.count(total, "violation"), distinct, plural.count(places, "place"),
     if rec.violations_dropped > 0 then string.format("; %s more went unrecorded",

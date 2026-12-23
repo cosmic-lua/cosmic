@@ -45,6 +45,13 @@
 --- ```
 ---
 --- with a statement for each field checked. A local takes the values as the targets would, so as many are given.
+---
+--- A `local` statement whose names declare their types, or take what a function of the Lua library returns (a
+--- [`Check.Boundary`] of role "local"), is followed on its last line by
+---
+--- ```text
+--- if __cosmic_tc and (<mismatch>) then __cosmic_tc(2, "l;<file>:<line>;;<name>=<kinds>;...", <name>, ...) end
+--- ```
 -- TODO: check the class a table parameter is an instance of ([`Boundaries.Kinds.classes`]), once a report of it is shown
 -- to hold no row a test planted: a parameter is checked only by the kinds of Lua value its type admits.
 local Boundaries = require("lang.boundaries")
@@ -65,8 +72,9 @@ local record BoundaryChecks
   mismatch: function(name: string, kinds: {string}, integers?: {integer}): string
 
   --- The statement that checks the parameters of the function whose parameters are `rows` (all the rows of one function,
-  --- by `param`), placed `at` the line the function begins on of the file `file`; nil where no parameter is checked.
-  statement: function(rows: {Check.Boundary}, file: string, line: integer): string?
+  --- by `param`), placed `at` the line the function begins on of the file `file`; nil where no parameter is checked. The
+  --- locals of one `local` statement are checked alike, with `tag` "l" in place of "p".
+  statement: function(rows: {Check.Boundary}, file: string, line: integer, tag: string): string?
 
   --- The check of the `return` whose checked values are `rows` (all the rows of one `return`, by `param`), on the line
   --- `line` of the file `file`; nil where no value is checked.
@@ -83,7 +91,7 @@ local record BoundaryChecks
     --- The check of every `return` that checks its values, by the id of its node.
     returns: {integer: Bound}
     --- The statement that checks the fields an assignment writes, by the id of its node: it reads `__cosmic_f<n>`, the
-    --- value bound for the target at position n.
+    --- value bound for the target at position n. That of a `local` statement is here too: it reads the locals.
     fields: {integer: string}
   end
 
@@ -166,15 +174,15 @@ function BoundaryChecks.mismatch(name: string, kinds: {string}, integers?: {inte
   return "(" .. joined .. ")"
 end
 
-function BoundaryChecks.statement(rows: {Check.Boundary}, file: string, line: integer): string?
+function BoundaryChecks.statement(rows: {Check.Boundary}, file: string, line: integer, tag: string): string?
   local first = rows[1]
   if first == nil then
     return nil
   end
-  local spec: mut {string} = { "p", field(file) .. ":" .. tostring(line), field(first.owner) }
+  local spec: mut {string} = { tag, field(file) .. ":" .. tostring(line), field(first.owner) }
   local names: mut {string} = {}
   local tests: mut {string} = {}
-  -- A name given to two parameters (`_`) is the later one in the body: the earlier cannot be passed on by name.
+  -- A name given to two of them (`_`) is the later one in the body: the earlier cannot be passed on by name.
   local given: mut {string: integer} = {}
   for _, row in ipairs(rows) do
     given[row.name] = (given[row.name] or 0) + 1
@@ -294,8 +302,13 @@ function BoundaryChecks.of(boundaries: {Check.Boundary}, file: string): Boundary
         if written ~= nil then
           returns[first.id] = written
         end
+      elseif first.role == "local" then
+        local written = BoundaryChecks.statement(group, file, line, "l")
+        if written ~= nil then
+          fields[first.id] = written
+        end
       else
-        local written = BoundaryChecks.statement(group, file, line)
+        local written = BoundaryChecks.statement(group, file, line, "p")
         if written ~= nil then
           checks[first.id] = written
         end

@@ -1128,6 +1128,52 @@ local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
   end
 end
 
+--- Whether the value of `e` is one the checker has seen the kind of: a literal, which no code can make lie.
+local function literal_kind(e: Ast.Exp): boolean
+  local k = e.kind
+  return k == "Nil" or k == "Boolean" or k == "Integer" or k == "Float" or k == "String" or k == "Table" or k == "FunctionLit"
+end
+
+--- Whether `e` calls a function of the Lua library by its global name: `next(t)`, `math.floor(x)`. `pcall` and `xpcall`
+--- return what the function they are given does, which is checked at its own `return`.
+local function calls_library(e: Ast.Exp): boolean
+  local call = peel(e)
+  if call.kind ~= "Call" then
+    return false
+  end
+  local callee = peel(call.callee)
+  while callee.kind == "Field" do
+    callee = peel(callee.object)
+  end
+  return callee.kind == "Name" and callee.binding == nil and callee.text ~= "pcall" and callee.text ~= "xpcall"
+end
+
+--- Lists the names of the `local` `s` a checked run checks once it has run ([`Check.Boundary`]): each that declares its
+--- type, and each that takes what a function of the Lua library returns, whose type is only declared. A name given a
+--- literal is not.
+local function local_boundaries(ctx: Ctx, s: Ast.Local, wants: {integer: Type})
+  if ctx.quiet > 0 then
+    return
+  end
+  local at, y = Lexer.offset(ctx.tokens, s.first), Lexer.y(ctx.tokens, s.first)
+  for i, b in ipairs(s.bindings) do
+    local value = s.values[math.min(i, #s.values)]
+    local want = wants[i]
+    if want == nil and value ~= nil and calls_library(value) then
+      want = ctx.vars[b.id]
+    end
+    -- `local _, _ = f()`: the name is the later one's.
+    local hidden = false
+    for j, other in ipairs(s.bindings) do
+      hidden = hidden or (j > i and other.name == b.name)
+    end
+    if value ~= nil and want ~= nil and want.tag ~= "any" and not hidden and not (i <= #s.values and literal_kind(value)) then
+      ctx.boundaries[b.id] = { id = s.id, role = "local", name = b.name, param = i, owner = "", type = want,
+        optional = false, at = at, y = y }
+    end
+  end
+end
+
 --- `local a, b: T, U = f(), g()`.
 local function local_statement(ctx: Ctx, s: Ast.Local)
   local n = #s.bindings
@@ -1256,6 +1302,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
   if counted and next(wants) == nil then
     tie_locals(ctx, s, vals, reported)
   end
+  local_boundaries(ctx, s, wants)
 end
 
 --- The type of `object` to write a member of, after reporting what it may not be.
@@ -1278,12 +1325,6 @@ local function inits_module(ctx: Ctx, s: Ast.Assign, target: Ast.Field): boolean
   end
   ctx.initialized[target.name] = true
   return true
-end
-
---- Whether the value of `e` is one the checker has seen the kind of: a literal, which no code can make lie.
-local function literal_kind(e: Ast.Exp): boolean
-  local k = e.kind
-  return k == "Nil" or k == "Boolean" or k == "Integer" or k == "Float" or k == "String" or k == "Table" or k == "FunctionLit"
 end
 
 --- The type a write of the field `name` of a value of the union `base` puts in: each member is a record or a class that

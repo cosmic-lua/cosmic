@@ -200,7 +200,7 @@ local record State
   mut checks: {integer: string}
   --- The check of the values a `return` gives, by the id of its node.
   mut returns: {integer: BoundaryChecks.Bound}
-  --- The statement that checks the fields an assignment writes, by the id of its node.
+  --- The statement that checks the fields an assignment writes, or the names a `local` declares, by the id of its node.
   mut fields: {integer: string}
   --- How `v is R` tests a record by its tag, by the id of the tested type's node ([`Check.Checked`]'s `tags`).
   mut tags: {integer: {string}}
@@ -1595,6 +1595,10 @@ local function local_statement(s: Ast.Local): Output
   elseif only ~= nil then
     put(out, " =")
     add_child(out, exps(values, line_of(only.first - 1)), " ")
+  end
+  local check = G.fields[s.id]
+  if check ~= nil then
+    add_child(out, text(line_of(s.last), check), " ", G.indent)
   end
   return out
 end

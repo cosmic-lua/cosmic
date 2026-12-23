@@ -1013,8 +1013,11 @@ for a violation a `pcall` swallowed, naming the first. A parameter
 declared elsewhere is reported, and the function runs on. A variadic
 parameter, `self` and a parameter typed `any` are not checked.
 
-The values of a `return` and of a write of a record's field are checked
-too ([`lang.boundary_checks`]). A wrong one raises in `cosmic/` and
+The values of a `return`, of a write of a record's field and of a `local`
+are checked too ([`lang.boundary_checks`]). A `local` is checked where it
+declares its type. It is checked also where a function of the Lua library,
+called by its global name, gives the value: only a declaration says what
+that returns. A wrong value raises in `cosmic/` and
 `internal/cosmic/` outside their tests, and is reported elsewhere. Among
 those not checked are:
 
@@ -1023,6 +1026,7 @@ those not checked are:
 - a literal, with a table or a function written in place
 - a field given in a table literal
 - a write of a field on more than one line
+- a `local` with no type that a method, `pcall` or `xpcall` gives its value
 - a value typed `any`, a type variable, `Coroutine` or `Yielder`
 
 A check compares the kind of the value, and that an integer of an enum is
@@ -1041,7 +1045,7 @@ modules carry checks.
 
 The run ends with the count, the distinct violations and the commonest
 ten, each with the line that sent the value: the caller for a parameter,
-the `return` or the write for the others. `cosmic sql --build 'SELECT *
+the `return`, the write or the `local` for the others. `cosmic sql --build 'SELECT *
 FROM type_violations'` lists all of them, from the latest checked run.
 `type_violation_tests` lists the tests that met each, which are the tests
 that never stand. A line beneath says how many fact wraps and parameter

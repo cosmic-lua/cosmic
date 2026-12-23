@@ -35,20 +35,18 @@ for the hole and nothing else.
 ## what a checked run finds
 
 A checked run (`cosmic test --check-types`) finds a false type where a
-test narrowed a place, at a typed parameter, and at most returns and
-writes of a record's field. [`doc/testing.md`] has the limits. Of the
-open programs:
+test narrowed a place, at a typed parameter, at a `local` that declares
+its type or takes what a function of the Lua library returns, and at most
+returns and writes of a record's field. [`doc/testing.md`] has the
+limits. Of the open programs:
 
 - it fails the fixed field.
-- it reports the comparator and both computed patterns, and fails
-  nothing.
+- it reports the comparator, the computed pattern, the large float and
+  the field that is never given, and fails nothing.
 - it misses the coroutine, because it does not check a parameter of the
   type `Yielder` (`lang-boundaries-thread-kind-for-coroutine`).
 - it misses the chunk of `load`, because Lua loaded at run time holds no
   check.
-- it misses the others, because it checks neither the value of a `local`
-  that declares its type nor what a function of the Lua library returns
-  (`lang-checked-run-declared-locals`).
 
 ## open
 
