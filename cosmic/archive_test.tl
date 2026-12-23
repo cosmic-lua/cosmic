@@ -7,6 +7,7 @@
 
 local Array = require("cosmic.array")
 local Codec = require("cosmic.codec")
+local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Stream = require("cosmic.stream")
@@ -648,7 +649,6 @@ local function test_extract_never_commits_a_file_that_fails_its_crc(tmp: string)
 end
 
 local function test_extract_fails_on_a_truncated_compressed_tar(tmp: string)
-  local Compress = require("cosmic.compress")
   local c = Stream.collect()
   local gz = Stream.transform_writer(c, (assert(Compress.encoder("gzip"))))
   local tw = Tar.writer(gz)
@@ -829,7 +829,6 @@ local function test_extract_refuses_a_tar_claiming_four_gib_by_default(tmp: stri
 end
 
 local function test_extract_refuses_a_tgz_bomb_and_leaves_no_file(tmp: string)
-  local Compress = require("cosmic.compress")
   local c = Stream.collect()
   local gz = Stream.transform_writer(c, (assert(Compress.encoder("gzip"))))
   local tw = Tar.writer(gz)
@@ -1518,4 +1517,53 @@ local function test_a_stream_that_times_out_keeps_the_kind(tmp: string)
   local r = assert(Archive.open(failing_after(c:result():sub(1, 1024), timeout)))
   local written, why = Archive.extract(r, tmp .. "/out")
   assert(written == nil and why == timeout, said(why))
+end
+
+--- The header block of a tar entry named `name`, of type `typeflag`, with a body of `size` bytes.
+local function tar_header(name: string, typeflag: string, size: integer): string
+  local before = name .. ("\0"):rep(100 - #name) .. ("0000644\0"):rep(3) .. ("%011o\0"):format(size) .. ("0"):rep(11) .. "\0"
+  local after = typeflag .. ("\0"):rep(100) .. "ustar\00000" .. ("\0"):rep(247)
+  local sum = 8 * 32
+  for _, half in ipairs({ before, after }) do
+    for i = 1, #half do
+      sum = sum + half:byte(i)!
+    end
+  end
+  return before .. ("%06o\0 "):format(sum) .. after
+end
+
+--- `first`, then `text` over and over for `mib` MiB, compressed.
+local function packed(first: string, text: string, mib: integer): string
+  local out: mut {string} = {}
+  local codec = assert(Compress.encoder("gzip"))
+  local some = text:rep(math.max(1, (1 << 20) // #text))
+  local opening = assert(codec:update(first))
+  out[#out + 1] = opening
+  for _ = 1, (mib << 20) // #some do
+    local piece = assert(codec:update(some))
+    out[#out + 1] = piece
+  end
+  local last = assert(codec:finish())
+  out[#out + 1] = last
+  return table.concat(out)
+end
+
+--- The headers of a compressed tar take time and memory that its size does not tell, whether they are of entries or
+--- all before one. The bodies are the caller's to limit, and take no part.
+local function test_the_headers_of_a_compressed_tar_are_bounded(tmp: string)
+  local long = tar_header("n", "L", 1 << 20) .. ("n"):rep(1 << 20) .. tar_header("n", "2", 0)
+  for i, bytes in ipairs({ packed("", long, 72), packed("", tar_header("g", "g", 0), 72) }) do
+    local path = tmp .. "/headers" .. tostring(i) .. ".tar.gz"
+    assert(Fs.write(path, bytes))
+    local entries, why = Archive.list(path)
+    assert(entries == nil and why.message:find("headers of the tar's entries unpack to more than 64 MiB", 1, true) ~= nil, tostring(why))
+    local written, extract_why = Archive.extract(path, tmp .. "/out", { links = "skip" })
+    assert(written == nil and extract_why.message == why.message, tostring(extract_why))
+  end
+  -- 72 MiB of zeros as one body, and what is left of a tar after its end.
+  for i, first in ipairs({ tar_header("zeros", "0", 71 << 20), tar_header("empty", "0", 0) }) do
+    local path = tmp .. "/zeros" .. tostring(i) .. ".tar.gz"
+    assert(Fs.write(path, packed(first, "\0", 72)))
+    assert(#assert(Archive.list(path)) == 1)
+  end
 end
