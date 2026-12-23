@@ -1056,20 +1056,22 @@ local function holds(sparse: {string}?, path: string): boolean
   return false
 end
 
---- What `script` says it and what it starts read of the checkout: the
---- paths of its `# reads:` line, each a file or directory there is. A
---- script a job runs from a sparse checkout must have the line, since the
---- job would otherwise find a file it lacks missing only when it runs.
-local function reads_of(script: string): {string}
-  local line = ("\n" .. assert(Fs.read(script))):match("\n# reads:([^\n]*)")
-  assert(line ~= nil, script .. " runs from a sparse checkout and has no `# reads:` line: " ..
-      "name there each path of the checkout that it reads")
+--- What `script`, which holds `text`, says it and what it starts read of
+--- the checkout: the paths of its `# reads:` lines, each a file or
+--- directory there is. A script a job runs from a sparse checkout must
+--- name some, since the job would otherwise find a file it lacks missing
+--- only when it runs.
+local function reads_of(script: string, text: string): {string}
   local paths: mut {string} = {}
-  for path in line:gmatch("%S+") do
-    local named = normal(path)
-    assert(assert(Fs.status(named)).exists, script .. " says it reads " .. path .. ", which is not there")
-    paths[#paths + 1] = named
+  for line in ("\n" .. text):gmatch("\n# reads:([^\n]*)") do
+    for path in line:gmatch("%S+") do
+      local named = normal(path)
+      assert(assert(Fs.status(named)).exists, script .. " says it reads " .. path .. ", which is not there")
+      paths[#paths + 1] = named
+    end
   end
+  assert(#paths > 0, script .. " runs from a sparse checkout and its `# reads:` lines name nothing: " ..
+      "name there each path of the checkout that it reads")
   return paths
 end
 
@@ -1136,13 +1138,13 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
     -- What `text` names under SCRIPTS, from `base` (a `run` starts in its
     -- step's working directory; the files a `hashFiles` hashes lie
     -- under the checkout's root wherever the step starts).
-    local function scripts_in(text: string, base: string)
+    local function scripts_in(text: string, base: string, runs: boolean)
       for named in text:gmatch("[%w_./%-]*%.github/scripts/[%w_./%-]+") do
         local script = normal(base .. "/" .. named)
         assert(walk.checkout, where .. " runs " .. script .. " before any checkout")
         assert(holds(walk.sparse, script), where .. "'s sparse checkout does not hold " .. script)
-        if walk.sparse ~= nil then
-          for _, path in ipairs(reads_of(script)) do
+        if runs and walk.sparse ~= nil then
+          for _, path in ipairs(reads_of(script, (assert(Fs.read(script))))) do
             assert(holds(walk.sparse, path), where .. "'s sparse checkout does not hold " .. path .. ", which " ..
                 script .. " reads")
           end
@@ -1162,9 +1164,9 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
         return ""
       end)
       -- Only a `run` runs what it names; an `env` value names what it hashes.
-      if text == run then scripts_in(rest, directory(step, holders)) end
+      if text == run then scripts_in(rest, directory(step, holders), true) end
       for _, call in ipairs(hashed) do
-        scripts_in(call, ".")
+        scripts_in(call, ".", false)
       end
     end
   end
@@ -1322,8 +1324,9 @@ local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
   -- One that does not say is refused, in a sparse checkout alone.
   local silent = { run = "sh .github/scripts/root-tests.sh" }
   got = refusal({ sparse("/.github/\n"), silent })
-  assert(got:find(".github/scripts/root-tests.sh runs from a sparse checkout and has no `# reads:` line", 1, true), got)
+  assert(got:find(".github/scripts/root-tests.sh runs from a sparse checkout and its `# reads:` lines name nothing", 1, true), got)
   assert(refusal({ { uses = CHECKOUT }, silent }) == "")
+  assert(refusal({ sparse("/.github/\n"), { env = { KEY = "${{ hashFiles('.github/scripts/root-tests.sh') }}" } } }) == "")
   -- A list in the workflow's env is read as one in the step.
   local whole = "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"
   assert(refusal({ sparse(whole), { uses = DRIVER } }) == "")
@@ -1332,6 +1335,14 @@ local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
   assert(got:find("job j's sparse checkout does not hold .github/actions/cosmic-driver", 1, true), got)
   got = refusal({ sparse("${{ env.ELSEWHERE }}"), { uses = DRIVER } }, { FILES = whole })
   assert(got:find("names env.ELSEWHERE, which no job or workflow sets", 1, true), got)
+end
+
+--- Every `# reads:` line counts, and each path of one is there.
+local function test_a_scripts_reads_are_paths_there_are()
+  local got = reads_of("a.sh", "# reads: ci/ ./bin/zig.pin\nset -eu\n# reads: bin/cosmic-bootstrap\n")
+  assert(table.concat(got, ",") == "ci,bin/zig.pin,bin/cosmic-bootstrap", table.concat(got, ","))
+  local ok, err = pcall(reads_of, "a.sh", "# reads: ci/gone.pin\n")
+  assert(not ok and tostring(err):find("a.sh says it reads ci/gone.pin, which is not there", 1, true) ~= nil, tostring(err))
 end
 
 --- A job whose `run` steps default to a shell of their own -- one that
