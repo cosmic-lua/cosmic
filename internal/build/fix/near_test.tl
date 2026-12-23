@@ -303,6 +303,57 @@ local function test_a_database_that_withholds_its_docs_fails()
   assert(found == nil and trouble:find("store_text = true", 1, true) ~= nil, trouble)
 end
 
+--- The symbols read for a few candidates give the notes the whole library gives: a word cut from a longer one
+--- (`caf` of `café`) or said on an `@entry` line, which the index of words lacks, makes no pair, and a module is
+--- the first database's though only a later one's row of it shares a word. A command's stand-in is found too.
+local function test_the_symbols_read_for_candidates_give_the_notes_of_all(dir: string)
+  local function proc(text: string): string
+    return joined("local record Proc", "end", "", text, "function Proc.find(name: string): string", "  return name",
+      "end", "", "return Proc")
+  end
+  local first = fixture.database(dir, { ["cosmic/proc.tl"] = proc("--- Another matter."), ["cosmic/fs.tl"] = joined(
+    "local record Fs",
+    "end",
+    "",
+    "--- Copies every byte between two open descriptors until none remain.",
+    "function Fs.copy(from: integer, to: integer)",
+    "end",
+    "",
+    "--- Seven words tell nothing, café debé fadé gabé.",
+    "--- @entry daemon keeper runner starter",
+    "function Fs.told(path: string): string",
+    "  return path",
+    "end",
+    "",
+    "--- Makes a directory, as `mkdir -p` does.",
+    "function Fs.make(path: string)",
+    "end",
+    "",
+    "return Fs") })
+  local second = fixture.database(dir, {
+    ["cosmic/proc.tl"] = proc("--- Where a program would run from on this very host."),
+  })
+  local databases = { first, second }
+  local all = assert(near.known(databases))
+  local function noted(name: string, text: string): integer, integer
+    local mine: {near.Candidate} = { { source_symbol = name, text = text, line = 1 } }
+    local found = assert(near.known(databases, mine))
+    local notes = near.notes("tools.x", mine, found)
+    assert(table.concat(notes, "\n") == table.concat(near.notes("tools.x", mine, all), "\n"), text)
+    return #notes, #found
+  end
+  local notes, read = noted("X.pump", "Copies every byte between two open descriptors until none remains.")
+  assert(notes == 1 and read == 1, tostring(notes) .. " notes of " .. tostring(read) .. " symbols")
+  noted("X.seek", "Where a program would run from on this very host.")
+  -- Four of eight words are looked up, the rarest: here those that no index holds.
+  noted("X.tell", "Seven words tell nothing, caf deb fad gab.")
+  noted("X.tell", "Seven words tell nothing, daemon keeper runner starter.")
+  notes, read = noted("X.mkdir", "A new place.")
+  assert(notes == 1 and read == #all, "a command was not compared with the whole library")
+  notes, read = noted("X.short", "Too short.")
+  assert(notes == 0 and read == 0, "a comment too short to compare read the library")
+end
+
 --- One index of the library, made once and handed to the notes of each
 --- module, notes what an index made for each module alone notes: a name
 --- the module itself declares is no other module's, so `which` is taken
