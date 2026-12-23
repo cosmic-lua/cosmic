@@ -71,6 +71,7 @@ local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Errors = require("cosmic.errors")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -85,6 +86,7 @@ local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
+local Sse = require("cosmic.http.sse")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
@@ -393,7 +395,7 @@ local record McpServer
     --- method other than POST, 401 where `spec.authorize` says no (or, with
     --- `spec.oauth`, where no access token `verify` takes comes with it), 415 for a
     --- body that is not `application/json`, 406 for an `Accept` that takes
-    --- no JSON, 400 where the body cannot be read, 413 for a body past
+    --- no JSON (a weight of 0 takes none), 400 where the body cannot be read, 413 for a body past
     --- [`Mcp.MAX_MESSAGE_BYTES`], 400 for a body
     --- that is no JSON-RPC message, and 400 for headers that disagree with the body
     --- (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, and each
@@ -1764,23 +1766,29 @@ end
 --- Whether the media type `header` names is `want`, its parameters
 --- aside.
 local function media_is(header: string?, want: string): boolean
-  if header == nil then return false end
-  local kind = header:match("^%s*([^;%s]+)")
-  return kind ~= nil and kind:lower() == want
+  return Fields.media_type(header).essence == want
 end
 
---- Whether `accept` takes `want`, as itself or a wildcard.
+--- Whether a range of an Accept header is given a weight of 0: not acceptable (RFC 9110 12.4.2).
+local function refuses(range: Fields.MediaType): boolean
+  return Fields.qvalue(range.params["q"] or "1") == 0
+end
+
+--- Whether `accept` takes `want`, as itself or a wildcard: the most specific range that matches decides,
+--- and of two as specific, one that takes it.
 local function accepts(accept: string?, want: string): boolean
   if accept == nil then return true end
   local major = want:match("^[^/]+") or want
+  local levels: {string:integer} = { [want] = 3, [major .. "/*"] = 2, ["*/*"] = 1 }
+  local best, taken = 0, false
   for item in accept:gmatch("[^,]+") do
-    local kind = item:match("^%s*([^;%s]+)")
-    if kind ~= nil then
-      kind = kind:lower()
-      if kind == want or kind == "*/*" or kind == major .. "/*" then return true end
+    local range = Fields.media_type(item)
+    local level = levels[range.essence] or 0
+    if level > best or (level > 0 and level == best and not taken) then
+      best, taken = level, not refuses(range)
     end
   end
-  return false
+  return taken
 end
 
 --- What the body of a request names that a header must agree with.
@@ -1908,16 +1916,16 @@ local class EventReader is Stream.Reader
       if queued ~= nil then
         self.queue[self.head] = nil
         self.head = self.head + 1
-        return "event: message\ndata: " .. queued .. "\n\n"
+        return Sse.format({ event = "message", data = queued })
       end
       if latest ~= nil then
         self.latest = nil
-        return "event: message\ndata: " .. latest .. "\n\n"
+        return Sse.format({ event = "message", data = latest })
       end
       if final ~= nil then
         self.answer = nil
         self.finished = true
-        return "event: message\ndata: " .. final .. "\n\n"
+        return Sse.format({ event = "message", data = final })
       end
       if self.finished then return false end
       -- A client that leaves has the server close the stream, which wakes this wait.
@@ -1993,8 +2001,8 @@ end
 local function names(accept: string?, want: string): boolean
   if accept == nil then return false end
   for item in accept:gmatch("[^,]+") do
-    local kind = item:match("^%s*([^;%s]+)")
-    if kind ~= nil and kind:lower() == want then return true end
+    local range = Fields.media_type(item)
+    if range.essence == want and not refuses(range) then return true end
   end
   return false
 end

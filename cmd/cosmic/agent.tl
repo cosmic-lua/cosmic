@@ -2006,7 +2006,6 @@ verb.spec = {
   tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
-  takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or what it prints could not be written.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }

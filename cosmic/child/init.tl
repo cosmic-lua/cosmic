@@ -279,6 +279,14 @@ local record Options
   --- More descriptors the child gets, by the number it sees them as
   --- (3 to 255): a descriptor of this process, or "capture". Every other
   --- descriptor above 2 is closed in the child.
+  ---
+  --- On Linux these, and 0 to 2, give more than their open flags say. A
+  --- file handed open for writing can be emptied and overwritten, one
+  --- opened with O_APPEND too (`nest` is handed such a file only where it is
+  --- open for reading too). A program that runs as the user who made a
+  --- pipe can open the pipe's other end through /proc/self/fd/N. Give a
+  --- program a pipe that no other process shares, and copy a log it may only
+  --- add to from that pipe.
   fds?: {integer:integer | string}
   --- How many bytes of each captured stream are kept, the newest ones,
   --- and how many unread bytes of each streamed one are held before the
@@ -420,8 +428,8 @@ local record Options
   ---     services, an abstract unix name's among them. So is a device not
   ---     open for reading and writing (but /dev/null, zero, full, random
   ---     and urandom), and any descriptor opened with O_PATH, as a
-  ---     terminal's may be. A pipe is handed, though the program may open
-  ---     the pipe's other end through /proc/self/fd/N.
+  ---     terminal's may be. A pipe is handed, as to every held program
+  ---     (`fds`).
   ---   - Not held: the size of a tmpfs the program mounts itself, which counts as its
   ---     memory does, not as `tmp`'s; and a procfs it mounts in a pid
   ---     namespace of its own, which shows what the host's /proc shows a
@@ -642,10 +650,10 @@ local record Options
   --- it would hold the child to nothing; so is a list whose layers name
   --- different setup (`set_env`, `user`, `group`, `database`, `mark`).
   ---
-  ---     local base = { grants = { { path = "/srv", letters = "rwc" }, { calls = "fork" } } }
-  ---     local tool = { grants = { { path = "/srv/data", letters = "r" } } }
+  ---     local base: Sandbox.Policy = { grants = { { path = "/srv", letters = "rwc" }, { calls = "fork" } } }
+  ---     local tool: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "r" } } }
   ---     -- The child reads /srv/data and nothing else, and does not fork.
-  ---     Child.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = base, layers = { tool } })
+  ---     assert(Child.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = base, layers = { tool } }))
   layers?: {Rules.Policy}
   --- Whether the policy's `database` is a file made for this start alone,
   --- in a directory of its own that no other user may search. Where a root

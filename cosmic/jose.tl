@@ -225,7 +225,7 @@ end
 --- point are checked for form, not strength, so a key set is fetched
 --- only from a provider the app trusts, over https.
 ---
----     local key = assert(Jose.key(Json.decode_object(text)))
+---     local key = assert(Jose.key(assert(Json.decode_object(text))))
 function Jose.key(jwk: {string: Json.Value}): (Jose.Jwk) | (nil, Failure)
   local value, why = key_text(jwk)
   if value == nil then return nil, Failure.new(why) end

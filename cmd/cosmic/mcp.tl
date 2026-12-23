@@ -284,8 +284,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   program_slot = verb.program_slot,
-  takes = "an action and its words, then the server",
-  exits = "`mcp` prints the server's answer as one line of JSON, and nothing after; it exits 1 when a tool's result is an error, 2 when it refuses its command line, 5 when the server failed or refused, or a write fails.",
+  exits = "`mcp` prints the server's answer as one line of JSON, and nothing after; it exits 0 when it got a reply, 1 when a tool's result is an error, 2 when it refuses its command line, 5 when the server failed or refused, or a write fails.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/mcp_test.tl)",
 }
 

@@ -457,7 +457,6 @@ local function spec_of(word: string): verb_spec.Spec?
       reads = found.reads,
       recheck_on_refusal = found.recheck_on_refusal,
       summarizes_failure = found.summarizes_failure,
-      takes = found.takes,
       guide = found.guide,
       tests = found.tests,
     }
@@ -729,7 +728,6 @@ function Dispatch.main(argv: {string}): integer
       bare = own_spec.bare,
       reads = own_spec.reads,
       recheck_on_refusal = false,
-      takes = own_spec.takes,
       guide = own_spec.guide,
       tests = own_spec.tests,
     }

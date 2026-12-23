@@ -15,9 +15,7 @@
 --- must be padded with `=` and base64url must not be, as each is
 --- written; `--lenient` accepts the other spelling (missing padding on
 --- base64, `=` padding on base64url) and is refused for hex. The whole
---- input is read at once. It prints no summary: its output is the data
---- a pipe reads; exits 0 when done, 2 for a command line it refuses, 5
---- for an input or a write it cannot use.
+--- input is read at once.
 --- @public
 
 local Flags = require("cosmic.flags")

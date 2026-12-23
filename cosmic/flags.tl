@@ -2090,8 +2090,9 @@ end
 ---
 ---     local bytes, why = Flags.read("-")
 ---     if bytes == nil then return refused(why) end
----     local spool <close>, trouble = Flags.spool(bytes, "db")
+---     local spool, trouble = Flags.spool(bytes, "db")
 ---     if spool == nil then return undone(trouble) end
+---     local _ <close> = spool
 ---     open(spool.path)
 --- @param bytes string What the file holds
 --- @param name string The file's name, which a message that names the file shows

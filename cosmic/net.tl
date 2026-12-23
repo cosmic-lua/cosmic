@@ -1020,7 +1020,10 @@ end
 --- itself. The hosts file answers no lookup of records.
 ---
 ---     local found = assert(Net.lookup("_imaps._tcp.example.com", Dns.SRV))
----     for _, record in ipairs(found) do print(record.srv.target, record.srv.port) end
+---     for _, record in ipairs(found) do
+---       local srv = record.srv
+---       if srv ~= nil then print(srv.target, srv.port) end
+---     end
 ---
 --- Fails as [`Net.resolve`] does, with "name has no record of that type"
 --- where the name has no record of the type (or only an alias to a name

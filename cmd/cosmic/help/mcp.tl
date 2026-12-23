@@ -13,9 +13,7 @@
 --- action that starts with `-` is read as one. Examples: `cosmic mcp tools
 --- -- server.tl`, `cosmic mcp call add '{"a":1,"b":2}' -- server.tl`.
 --- A program serves with [`cosmic.mcp.server`] and asks with
---- [`cosmic.mcp.client`]. It prints no summary. Exits 0 when it
---- got a reply, 1 when a tool's result is an error, 2 for a command
---- line it refuses, 5 when the server failed or refused, or a write failed.
+--- [`cosmic.mcp.client`].
 --- @public
 
 local Flags = require("cosmic.flags")

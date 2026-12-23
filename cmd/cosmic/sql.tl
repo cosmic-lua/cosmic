@@ -1226,7 +1226,6 @@ sql.spec = {
   bare = false,
   reads = true,
   recheck_on_refusal = false,
-  takes = "one statement and any number of files",
 }
 
 return sql

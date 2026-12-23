@@ -10,7 +10,8 @@
 --- [`Show.json`] is its `--json` and its rpc: a line of JSON an event.
 ---
 ---     local agent = Agent.new({ sign = sign, cwd = cwd })
----     local text = Show.text(print, function(line: string) io.stderr:write(line, "\n") end)
+---     local text = Show.text(function(line: string) print(line) end,
+---       function(line: string) io.stderr:write(line, "\n") end)
 ---     agent.on = function(e: Agent.Event)
 ---       if e.kind == "request" then print("cost", e.request.cost) end
 ---       text(e)
@@ -337,7 +338,8 @@ end
 ---     local db = assert(Sessions.open(":memory:"))
 ---     local id = assert(Sessions.start(db, "/", "m", 0))
 ---     assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m"))
----     print(Show.session(assert(Sessions.read(db, id)))) -- starts with # Session 1
+---     local history = assert(Sessions.read(db, id))
+---     print(Show.session(history)) -- starts with # Session 1
 function Show.session(history: Sessions.History, options?: Show.SessionOptions): string
   local most = options and options.most_lines
   local out: mut {string} = {}

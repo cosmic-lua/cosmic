@@ -3,6 +3,7 @@
 --- (driver_commands_test.tl holds those words to this table).
 local ChecksSeal = require("ci.checks_seal")
 local Compiles = require("ci.compiles")
+local Carry = require("ci.carry")
 local CeilingsBase = require("ci.ceilings_base")
 local ChangedPaths = require("ci.changed_paths")
 local Context = require("ci.context")
@@ -12,6 +13,7 @@ local Find = require("ci.find")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
+local HandOver = require("ci.hand_over")
 local HostId = require("ci.host_id")
 local GithubReach = require("ci.github_reach")
 local Identity = require("ci.identity")
@@ -138,6 +140,10 @@ local commands: {string:Command} = {
     usage = "PATH [SINCE]", handler = ChecksSeal.command },
   ["ref-caches"] = { about = "fail a train's run whose own ref, GITHUB_REF, holds a cache, which only code a run of it ran could have saved",
     usage = "", handler = RefCaches.command },
+  ["carry-find"] = { about = "name the green train's run that tested this commit, whose verdicts and compiles main's push takes",
+    usage = "", handler = Carry.find_command },
+  ["carry-keys"] = { about = "name the caches a train's job of LEG uploaded, from the file it wrote",
+    usage = "LEG SHA FILE", handler = Carry.keys_command },
   ["github-reach"] = { about = "fail where the pinned driver gets no answer from GitHub's API",
     usage = "", handler = GithubReach.command },
   ["zig-prune"] = { about = "remove the zig build outputs no manifest of a current step vouches for",
@@ -196,6 +202,9 @@ local commands: {string:Command} = {
     usage = "", handler = ZigMirrors.command },
   ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
     usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
+  ["hand-over"] = { about = "merge main into this branch, check it, run its tests, and with --title and --body push it and open its pull request, ready for a train",
+    usage = "[--title TITLE --body FILE [--draft]]", spec = HandOver.spec(),
+    options = function(got: Flags.Parsed): integer return HandOver.command(got) end },
   failed = { about = "say what the failed jobs of a run of ci.yml said failed, and which tests main's newest full run failed too, from GitHub's API",
     usage = "RUN", handler = function(words: {string}): integer return Failed.command(words) end },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",

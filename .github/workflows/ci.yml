@@ -101,6 +101,7 @@
         join: "${{ steps.choose.outputs.join }}",
         alone: "${{ steps.choose.outputs.alone }}",
         products: "${{ steps.choose.outputs.products }}",
+        train: "${{ steps.train.outputs.run }}",
       },
       steps: [
         {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
@@ -126,6 +127,83 @@
           env: {BASE: "${{ steps.base.outputs.sha }}", MACOS: "${{ inputs.macos }}"},
           run: "cosmic-ci jobs",
         },
+        # The green train's run that tested the commit main moved to
+        # (ci/carry.tl); none where it finds none.
+        {
+          name: "find the train that tested main's commit",
+          id: "train",
+          if: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+          env: {GH_TOKEN: "${{ github.token }}"},
+          run: "cosmic-ci carry-find",
+        },
+      ],
+    },
+    # On a push to main, what the train that tested this very commit left of
+    # each Linux leg's suite: its verdicts and compiles, saved as main's
+    # newest before a suite starts. So main's suites stand on them, and a
+    # pull request made on the commit need not wait for main's run to end.
+    # Where it fails the suites run what does not stand, so its failure
+    # fails neither the run nor the gate.
+    carry: {
+      needs: ["jobs"],
+      if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success') && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.jobs.outputs.train != ''",
+      name: "carry-${{ matrix.leg }}",
+      "continue-on-error": true,
+      strategy: {
+        "fail-fast": false,
+        matrix: {leg: ["linux-x86_64", "linux-aarch64", "alpine-x86_64"]},
+      },
+      defaults: {run: {"working-directory": "ci", shell: "sh"}},
+      "runs-on": "ubuntu-24.04",
+      # actions: to download the train's artifacts.
+      permissions: {contents: "read", actions: "read"},
+      "timeout-minutes": 10,
+      steps: [
+        {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
+        {name: "fetch the pinned CI driver", run: "sh ../.github/scripts/cosmic-driver.sh"},
+        # Into a directory of its own: what an archive holds must not land
+        # on the driver the next step runs.
+        {
+          name: "download the train's verdicts and compiles",
+          id: "download",
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {
+            name: "carry-${{ matrix.leg }}",
+            path: "${{ runner.temp }}/carry",
+            "run-id": "${{ needs.jobs.outputs.train }}",
+            "github-token": "${{ github.token }}",
+          },
+        },
+        {
+          name: "name the train's caches",
+          id: "keys",
+          run: "cosmic-ci carry-keys \"${{ matrix.leg }}\" \"${{ github.sha }}\" \"$RUNNER_TEMP/carry/carry-keys\"",
+        },
+        # To the paths the legs restore them to: a cache is found only under
+        # the path it was saved from. An archive keeps no modes, and the
+        # build refuses a cache another user may write.
+        {
+          name: "lay the train's caches out where the legs restore them",
+          run: "mv \"$RUNNER_TEMP/carry/verdicts\" \"$RUNNER_TEMP/carry/build-cache\" \"$RUNNER_TEMP/\" && chmod -R go-w \"$RUNNER_TEMP/verdicts\" \"$RUNNER_TEMP/build-cache\"",
+        },
+        {
+          name: "save the train's verdicts as main's",
+          if: "env.COSMIC_CI_SAVES == 'true' && steps.keys.outputs.verdicts != ''",
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/verdicts",
+            key: "${{ steps.keys.outputs.verdicts }}",
+          },
+        },
+        {
+          name: "save the train's compiles as main's",
+          if: "env.COSMIC_CI_SAVES == 'true' && steps.keys.outputs.compiles != ''",
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/build-cache",
+            key: "${{ steps.keys.outputs.compiles }}",
+          },
+        },
       ],
     },
     # A platform leg, whole (part `all`) or one part of it. A pull request
@@ -146,7 +224,7 @@
     # shows is met there, after the change landed, and holds up the
     # prerelease.
     platform: {
-      needs: ["jobs"],
+      needs: ["jobs", "carry"],
       if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success')",
       name: "${{ matrix.name }}",
       defaults: {run: {"working-directory": "ci", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"}},
@@ -167,6 +245,9 @@
       env: {
         COSMIC_WORKER: "${{ matrix.leg }}",
         TARGET: "${{ matrix.target }}",
+        # Whether the job uploads what it used for main's push to take
+        # (`carry` above): a train's suites.
+        COSMIC_CI_CARRIES: "${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && matrix.part == 'suite' }}",
         # The checked suite and the format check run in jobs and steps
         # of their own (`checked`, "check the tree's format" below).
         COSMIC_CI_CHECKED_SUITE: "skip",
@@ -514,7 +595,7 @@
         {
           name: "keep only this run's compiles and parses",
           id: "compiles-trim",
-          if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && env.COSMIC_CI_SAVES == 'true'",
+          if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
           run: "cosmic-ci compiles-trim \"${{ steps.setup.outputs.since }}\" \"${{ runner.temp }}/compiles-restored.db\"",
         },
         # A run that failed keeps what it restored too (`whole`). Else cut
@@ -522,7 +603,7 @@
         {
           name: "keep only this run's test verdicts",
           id: "verdicts-trim",
-          if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && env.COSMIC_CI_SAVES == 'true'",
+          if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
           run: "cosmic-ci verdicts-trim ${{ job.status == 'success' && steps.setup.outputs.since || 'whole' }}",
         },
         # The driver's records, the container's removal and the tree's
@@ -540,6 +621,34 @@
             shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}",
           },
         },
+        # A train's, for main's push to save under the names given here, which
+        # end in the commit: main's own suites, which add next to nothing to
+        # them, do not save them again (below). A scheduled run of the commit
+        # does: a test that fails there takes its verdict out. Only a green train's are taken
+        # (ci/carry.tl), and one that cannot be uploaded costs main's push
+        # time, never the train.
+        {
+          name: "name the caches main takes from this train",
+          id: "carry",
+          if: "env.COSMIC_CI_CARRIES == 'true' && steps.verdicts-trim.outputs.digest != '' && steps.compiles-trim.outputs.digest != ''",
+          shell: "sh",
+          env: {VERDICTS: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}-${{ github.sha }}", COMPILES: "compiles-${{ matrix.leg }}-${{ steps.compiles-trim.outputs.digest }}-${{ github.sha }}"},
+          run: "printf '%s\\n' \"$VERDICTS\" \"$COMPILES\" > \"$RUNNER_TEMP/carry-keys\"",
+        },
+        {
+          name: "upload the verdicts and compiles main takes from this train",
+          if: "steps.carry.outcome == 'success'",
+          "continue-on-error": true,
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "carry-${{ matrix.leg }}",
+            path: "${{ runner.temp }}/carry-keys\n${{ runner.temp }}/verdicts\n${{ runner.temp }}/build-cache\n",
+            "if-no-files-found": "error",
+            # A job run again uploads again.
+            overwrite: true,
+            "retention-days": 1,
+          },
+        },
         # Whatever failed (a failing verdict takes a passing one out),
         # where the rows differ from the entry restored. Not the macOS
         # leg's weekly run: its keys hold the tree's path, which that run
@@ -547,7 +656,7 @@
         # match no other run.
         {
           name: "save test verdicts",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event.schedule == '41 3 * * 0' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event.schedule == '41 3 * * 0' && env.COSMIC_CI_DECLARED_KEYS == '1') && !(github.event_name == 'push' && endsWith(steps.verdicts.outputs.matched-key, github.sha)) && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
@@ -558,7 +667,7 @@
         # stopped short would leave the next only what it reached.
         {
           name: "save compiles and parses",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && steps.compiles-restore.outputs.cache-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && !(github.event_name == 'push' && endsWith(steps.compiles-restore.outputs.cache-matched-key, github.sha)) && steps.compiles-restore.outputs.cache-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/build-cache",

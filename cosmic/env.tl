@@ -90,8 +90,6 @@ local record Env
     "COSMIC_TEST_PROMISES"
     --- "0" runs workers unsandboxed, "1" requires a sandbox.
     "COSMIC_TEST_SANDBOX"
-    --- How the run that started this one digested its program's database, so this run need not hash it again.
-    "COSMIC_TEST_SEALING"
     --- For a test of the runner alone: "1" fails each copy that writes closure stores.
     "COSMIC_TEST_STORE_COPIES_FAIL"
     --- For a test of the runner alone: the core the store is keyed to.

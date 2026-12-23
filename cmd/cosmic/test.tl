@@ -452,7 +452,6 @@ verb.spec = {
   tests = { "internal.build.test_test", "internal.build.test_selection_test", "internal.build.test_selection_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = false,
-  takes = "exact module names, source paths, directories and names of tests",
 }
 
 return verb

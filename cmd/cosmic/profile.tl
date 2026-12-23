@@ -744,8 +744,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return verb.run_parsed(read.line) end,
   bare = true,
-  takes = "options and the profile directories or files",
-  exits = "`profile` prints its report and nothing after; it exits 2 when it refuses its command line, 5 when it cannot read a file, a file named itself is not a profile, no profile is left, or a write fails.",
+  exits = "`profile` prints its report and nothing after; it exits 0 when it printed, 2 when it refuses its command line, 5 when it cannot read a file, a file named itself is not a profile, no profile is left, or a write fails.",
   passthrough = "it reads profiles a profiled run wrote, so its exit status is the verdict (cmd/cosmic/profile_test.tl)",
 }
 

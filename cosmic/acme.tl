@@ -3,7 +3,7 @@
 --- challenge, and returns the certificate chain as PEM.
 ---
 ---     local Failure = require("cosmic.failure")
----     local served: {string: string} = {} -- what a web server on port 80 serves
+---     local served: mut {string: string} = {} -- what a web server on port 80 serves
 ---     local account = Key.generate("p256")
 ---     local client = Acme.client({ directory = Acme.LETS_ENCRYPT_STAGING, key = account, classical = true })
 ---     assert(client:account({ contact = { "mailto:ops@example.com" }, terms_agreed = true }))
@@ -1359,7 +1359,7 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
     return pair
   end
 
-  local function source(min_validity_ns?: integer): {Tls.Pair}?, string
+  local function source(min_validity_ns?: integer): ({Tls.Pair}) | (nil, Failure)
     local text, _ = Fs.read(dir .. "/certificate.pem")
     if text ~= nil then
       local kept = pair_in(text)
@@ -1367,12 +1367,12 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
       -- one that cannot be read, is issued again rather than refused.
       if kept ~= nil and fresh(kept, names, min_validity_ns) then
         local usable, _ = Tls.certs(Tls.static({ kept })):load()
-        if usable then return { kept }, "" end
+        if usable then return { kept } end
       end
     end
     local pair, why = issued()
-    if pair == nil then return nil, tostring(why) end
-    return { pair }, ""
+    if pair == nil then return nil, why end
+    return { pair }
   end
 
   local function again(): boolean return passing end

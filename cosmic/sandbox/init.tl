@@ -28,9 +28,9 @@
 --- apart from this module so that a program that only runs a child under a
 --- policy does not carry a JSON reader and a schema checker.
 ---
----     local policy = { grants = { { path = "data", letters = "r" } }, setup = { tmp = true } }
+---     local policy: Sandbox.Policy = { grants = { { path = "data", letters = "r" } }, setup = { tmp = true } }
 ---     local merged = assert(Sandbox.union(policy, { grants = { { calls = "fork" } } }))
----     print(Sandbox.paths(merged)[1].path, Sandbox.calls(merged)[1]) -- data  fork
+---     print(Sandbox.paths(merged)[1]!.path, Sandbox.calls(merged)[1]) -- data  fork
 ---
 --- Nothing here raises on a policy's contents: a function that fails
 --- returns `nil` and why, under the module's name.
@@ -214,7 +214,7 @@ end
 --- The grants of `p` that name a path, in its order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { path = "data", letters = "r" }, { calls = "fork" } } }
----     print(#Sandbox.paths(p), Sandbox.paths(p)[1].path) -- 1  data
+---     print(#Sandbox.paths(p), Sandbox.paths(p)[1]!.path) -- 1  data
 function Sandbox.paths(p: Sandbox.Policy): {Sandbox.Path}
   return rules.paths(p)
 end
@@ -271,7 +271,7 @@ end
 --- The caps of `p`, in its order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { path = ".", letters = "rw" }, { at_most = ".git", letters = "r" } } }
----     print(Sandbox.caps(p)[1].at_most) -- .git
+---     print(Sandbox.caps(p)[1]!.at_most) -- .git
 function Sandbox.caps(p: Sandbox.Policy): {Sandbox.Cap}
   return rules.caps(p)
 end
@@ -283,8 +283,8 @@ end
 --- and one absolute, are not met here: merge [`Sandbox.named`] first.
 ---
 ---     local merged = assert(Sandbox.union({ grants = { { path = ".", letters = "rw" }, { at_most = ".git", letters = "r" } } }))
----     local live = Sandbox.live_caps(merged)
----     print(live[1].cap.at_most, live[1].over, live[1].under.path) -- .git  w  .
+---     local live = Sandbox.live_caps(merged)[1]!
+---     print(live.cap.at_most, live.over, live.under.path) -- .git  w  .
 function Sandbox.live_caps(merged: Sandbox.Policy, base?: string): {Sandbox.Live}
   return rules.live_caps(merged, base)
 end
@@ -297,7 +297,7 @@ end
 ---
 ---     local p = Sandbox.named({ grants = { { path = "/srv/data", letters = "rw" }, { at_most = "data", letters = "r" } } }, "/srv")
 ---     local merged = assert(Sandbox.union(p))
----     print(Sandbox.paths(merged)[1].letters) -- r
+---     print(Sandbox.paths(merged)[1]!.letters) -- r
 function Sandbox.named(p: Sandbox.Policy, base: string): Sandbox.Policy
   return rules.named(p, base)
 end
@@ -348,10 +348,10 @@ end
 --- /proc of the sandbox's own.
 --- Nil and a Failure for a name it has not, or one this host cannot give.
 ---
----     local system = assert(Sandbox.profile("system"))
----     print(system.grants[1].path, system.grants[1].letters) -- /usr  r (Linux and macOS)
----     local proc = assert(Sandbox.profile("proc"))
----     print(proc.grants and proc.grants[1].path) -- /proc (nil on macOS)
+---     local system = Sandbox.paths(assert(Sandbox.profile("system")))[1]!
+---     print(system.path, system.letters) -- /usr  r (Linux and macOS)
+---     local proc = Sandbox.paths(assert(Sandbox.profile("proc")))[1]
+---     print(if proc ~= nil then proc.path else nil end) -- /proc (nil on macOS)
 function Sandbox.profile(name: string): (Sandbox.Policy) | (nil, Failure)
   return rules.profile(name)
 end
@@ -363,7 +363,7 @@ end
 --- digest; this is where a path acquires one.
 ---
 ---     local db = assert(Sandbox.database("/etc/hostname"))
----     print(#db.sha256) -- 64
+---     print(#db.sha256!) -- 64
 function Sandbox.database(path: string): (Sandbox.Database) | (nil, Failure)
   return rules.database(path)
 end
@@ -387,10 +387,10 @@ end
 --- unknown profile, a letter outside "rwxcu", a malformed address -- is
 --- refused naming its field, as [`PolicyJson.decode`] does.
 ---
----     local a = { grants = { { path = "/srv", letters = "x" }, { calls = "fork" } } }
----     local b = { grants = { { path = "/srv", letters = "r" }, { calls = "fork" }, { calls = "jit" } } }
+---     local a: Sandbox.Policy = { grants = { { path = "/srv", letters = "x" }, { calls = "fork" } } }
+---     local b: Sandbox.Policy = { grants = { { path = "/srv", letters = "r" }, { calls = "fork" }, { calls = "jit" } } }
 ---     local merged = assert(Sandbox.union(a, b))
----     print(Sandbox.paths(merged)[1].letters, table.concat(Sandbox.calls(merged), ",")) -- rx  fork,jit
+---     print(Sandbox.paths(merged)[1]!.letters, table.concat(Sandbox.calls(merged), ",")) -- rx  fork,jit
 function Sandbox.union(...: Sandbox.Policy): (Sandbox.Policy) | (nil, Failure)
   return rules.merge(...)
 end
@@ -417,10 +417,10 @@ end
 --- result is to be exact. A `connect` target of "*" meets names alone,
 --- since the relay opens no address or tailnet node by it.
 ---
----     local a = { grants = { { path = "/srv", letters = "rwx" }, { connect = "*:443" } } }
----     local b = { grants = { { path = "/srv/data", letters = "r" }, { connect = "api.github.com:*" } } }
+---     local a: Sandbox.Policy = { grants = { { path = "/srv", letters = "rwx" }, { connect = "*:443" } } }
+---     local b: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "r" }, { connect = "api.github.com:*" } } }
 ---     local both = assert(Sandbox.intersect(a, b))
----     local path = Sandbox.paths(both)[1]
+---     local path = Sandbox.paths(both)[1]!
 ---     print(path.path, path.letters, Sandbox.connects(both)[1]) -- /srv/data  r  api.github.com:443
 function Sandbox.intersect(...: Sandbox.Policy): (Sandbox.Policy) | (nil, Failure)
   return rules.intersect(...)
@@ -524,7 +524,7 @@ local ACTIONS <const>: {string:{letter: string, directory: boolean}} = {
 --- through [`Sandbox.dir`], which opens the real name this returns with
 --- no link followed. [`Sandbox.allows`] is the plain rule under it.
 ---
----     local policy = { grants = { { path = "/srv/data", letters = "rwc" } } }
+---     local policy: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "rwc" } } }
 ---     print(Sandbox.permits(policy, "/srv/data/new.txt", "create")) -- /srv/data/new.txt
 ---     print(Sandbox.permits(policy, "/srv/other", "read")) -- nil  sandbox: ...
 function Sandbox.permits(policy: Sandbox.Policy, path: string, action: string, cwd?: string): (string) | (nil, Failure)
@@ -641,9 +641,11 @@ end
 --- that write. Nil and a Failure where `policy` does not permit it, for "/",
 --- and where a link is met on the way (a name changed since the check).
 ---
----     local policy = { grants = { { path = "/srv/data", letters = "rwc" } } }
----     local dir <close>, name = Sandbox.dir(policy, "/srv/data/note.txt", "write")
----     assert(dir, name):write(name, "kept")
+---     local policy: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "rwc" } } }
+---     local dir, name = Sandbox.dir(policy, "/srv/data/note.txt", "write")
+---     if dir == nil then error(name) end
+---     local _ <close> = dir
+---     assert(dir:write(name, "kept"))
 function Sandbox.dir(policy: Sandbox.Policy, path: string, action: string, cwd?: string): (Fs.Dir, string) | (nil, Failure)
   if action ~= "read" and action ~= "write" and action ~= "create" then
     return refuse("dir: " .. string.format("%q", action) .. " is no act of a directory held: read, write or create")

@@ -46,6 +46,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local DevTag = require("cosmic.web.dev_tag")
 local Env = require("cosmic.env")
+local Fields = require("cosmic.http.fields")
 local Fs = require("cosmic.fs")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
@@ -435,7 +436,7 @@ local function injected(res: Types.Response, nonce: string?): Types.Response
   local body = res.body
   if not body is string then return res end
   local kind = Response.header(res, "Content-Type")
-  if kind == nil or not kind:lower():find("^text/html") then return res end
+  if Fields.media_type(kind).essence ~= "text/html" then return res end
   if Response.header(res, "Content-Encoding") ~= nil then return res end
   local lowered = body:lower()
   local at: integer? = nil

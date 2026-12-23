@@ -208,7 +208,6 @@ verb.spec = {
   tests = { "internal.build.embed_test", "cmd.cosmic.embed_tool_test", "cmd.cosmic.embed_portable_tool_test" },
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
-  takes = "the files or directories to act on",
 }
 
 return verb

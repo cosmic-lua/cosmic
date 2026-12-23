@@ -345,8 +345,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  takes = "a subcommand and its words",
-  exits = "`rand` prints what it draws and nothing after; it exits 2 when it refuses its command line, 5 when it cannot read a file, a write fails or the entropy source failed.",
+  exits = "`rand` prints what it draws and nothing after; it exits 0 when it did, 2 when it refuses its command line, 5 when it cannot read a file or meet a request, a write fails or the entropy source failed.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/rand_test.tl)",
 }
 
