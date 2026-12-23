@@ -1440,7 +1440,8 @@ the grammar is Teal's, made smaller and explicit.
   `cosmic -`) is let off this one.
 - there is no call with a string argument without parentheses.
 - `pcall` is typed, and its alternatives are told apart by a test of its
-  first value. what a coroutine yields, returns and is sent is `any`.
+  first value. what a coroutine yields and returns is `any`,
+  and nothing is sent in: its body reads the locals around it.
 
 a call can return several lists (`(true, R) | (false, E)`,
 `(T) | (nil, E)`). its lists are told apart by a position that is
@@ -1470,8 +1471,8 @@ each type parameter. [`lang/relation.tl`] reads that from the fields,
 methods and listed interfaces. a parameter is covariant where it is
 only read out, and contravariant where it is only taken in. it is
 invariant where it is read and written (a `mut` field, a `mut`
-collection, a map's key), or not used at all. an opaque declaration
-such as `Coroutine<Y, R, S>` means it by its name. nothing declares
+collection, a map's key), or not used at all. a tag type
+such as `Tagged<Meters>` means it by its name. nothing declares
 it.
 
 the rules the checker holds, each with its own codes, are these.

@@ -241,7 +241,7 @@ function Boundaries.spec(kinds: Boundaries.Kinds?): string
   return table.concat(words, "|")
 end
 
--- TODO: give `Coroutine` a kind of its own ("thread") once lang/stdlib.d.tl declares a thread type: it is a userdata
--- record there and a thread at run time, so a boundary typed with it is not checked.
+-- TODO: give `Coroutine` a kind of its own ("thread") once [`lang.boundary_checks`] and the worker's hook test for one: it
+-- is declared a userdata record and is a thread at run time, so a boundary typed with it is not checked.
 
 return Boundaries

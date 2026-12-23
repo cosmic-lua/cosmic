@@ -20,19 +20,15 @@ global coroutine record
   field close: function(Coroutine): (true) | (false, any)
   field create: function(function()): Coroutine
   field create: function<T>(function(): T): Coroutine
-  field create: function(function(...: any)): Coroutine
-  field create: function<T>(function(...: any): T): Coroutine
-  field create: function(function(...: any): any...): Coroutine
-  field isyieldable: function(): boolean
-  field resume: function(Coroutine, ...: any): (true, any...) | (false, any)
+  field create: function(function(): any...): Coroutine
+  field isyieldable: function(p1?: Coroutine): boolean
+  field resume: function(Coroutine): (true, any...) | (false, any)
   field running: function(): Coroutine, boolean
   field status: function(Coroutine): coroutine.Status
-  field wrap: function(function()): (function(...: any): any...)
-  field wrap: function<T>(function(): T): (function(...: any): any...)
-  field wrap: function(function(...: any)): (function(...: any): any...)
-  field wrap: function<T>(function(...: any): T): (function(...: any): any...)
-  field wrap: function(function(...: any): any...): (function(...: any): any...)
-  field yield: function(...: any): any...
+  field wrap: function(function()): (function(): any...)
+  field wrap: function<T>(function(): T): (function(): any...)
+  field wrap: function(function(): any...): (function(): any...)
+  field yield: function(...: any)
 global debug record
   field debug: function()
   field gethook: function(p1?: Coroutine): ((function(debug.HookEvent, integer?))?, integer)

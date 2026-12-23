@@ -635,12 +635,12 @@ local function settle_in(task: State, w: Wait): boolean, string
     if task.cancelled and task.shields == 0 then wake(task.loop, w, Poll.CANCELLED) end
   end
   task.waiting = true
-  local why = coroutine.yield(w)
+  coroutine.yield()
   task.waiting = false
   if w.done ~= true then error("poll: a task was resumed other than by Poll.run", 2) end
+  local why = task.woken_why
   if why == "" then return true, "" end
-  if why is string then return false, why end
-  error("poll: a task was resumed other than by Poll.run", 2)
+  return false, why
 end
 
 --- Has `task` wait in `w`, bounded by `timeout_ns`, and returns what ends
@@ -737,7 +737,6 @@ local class State is Poll.Task
   --- The run the task belongs to: a handle kept past it behaves as a
   --- task that has ended.
   loop: Loop
-  mut started: boolean
   --- Set while the task is yielded in one of this module's waits.
   mut waiting: boolean
   mut ended: boolean
@@ -1348,7 +1347,7 @@ end
 local function start(fn: function()): Poll.Task
   local loop = running()
   local state: State = {
-    co = coroutine.create(fn), loop = loop, started = false, waiting = false,
+    co = coroutine.create(fn), loop = loop, waiting = false,
     ended = false, killed = false, cancelled = false, shields = 0, parked = nil, joiners = {},
     woken_why = "", notice = nil, watch = nil, timer_slot = 0, timer_at = 0, timer_seq = 0 }
   loop.tasks[state.co] = state
@@ -1410,18 +1409,12 @@ local function close_all()
   end
 end
 
---- Resumes `task` with why its wait failed, "" for not, and settles what it did next:
---- ended, parked in a wait, or raised.
-local function step(task: State, why: string)
+--- Resumes `task`, whose wait returns by its `woken_why`, and settles what it did next: ended, parked in a wait, or
+--- raised.
+local function step(task: State)
   local loop = task.loop
   loop.held_since, loop.resumed = nil, task
-  local resumed, err: boolean, any
-  if task.started then
-    resumed, err = coroutine.resume(task.co, why)
-  else
-    task.started = true
-    resumed, err = coroutine.resume(task.co)
-  end
+  local resumed, err: boolean, any = coroutine.resume(task.co)
   if not resumed then
     -- The stack the error was raised from is the task's, which resume
     -- leaves in place until the coroutine is closed.
@@ -1699,7 +1692,7 @@ local function turn()
     for _, wakened in ipairs(batch) do
       -- One killed by a task earlier in the batch is passed by.
       if not wakened.ended then
-        step(wakened, wakened.woken_why)
+        step(wakened)
       else
         local notice_lost = wakened.notice
         if notice_lost ~= nil then notice_lost:notify_one() end

@@ -8,8 +8,9 @@
 -- `math.abs`) is declared by overloads, and `math.max` and `math.min` over a `Numeric` type parameter. The
 -- `coroutine` library is Lua's own, over `Coroutine`.
 do
-  -- A coroutine, of which Lua keeps no type: `coroutine.yield` is dynamically scoped, so nothing says which coroutine a
-  -- `yield` feeds, nor what it is sent. What goes in and out of one is `any`, which a test narrows.
+  -- A coroutine. Nothing says which one a `coroutine.yield` feeds, so what comes out of one is `any`. Nothing is sent in,
+  -- though Lua can: a `function()` may be one with an optional parameter of any type, which the values of a `resume`
+  -- would fill. A body reads its inputs from the locals around it, which have their types.
   global record Coroutine
     userdata
   end
@@ -28,15 +29,12 @@ do
 
   global record coroutine
     close: function(co: Coroutine): (true) | (false, any)
-    -- One overload for each form of a body: it takes nothing or any values, and returns nothing,
-    -- one value or any values.
+    -- A body returns nothing, one value, or any number of what is `any` already.
     create: function(f: function()): Coroutine
     create: function<R>(f: function(): R): Coroutine
-    create: function(f: function(...: any)): Coroutine
-    create: function<R>(f: function(...: any): R): Coroutine
-    create: function(f: function(...: any): any...): Coroutine
-    isyieldable: function(): boolean
-    resume: function(co: Coroutine, ...: any): (true, any...) | (false, any)
+    create: function(f: function(): any...): Coroutine
+    isyieldable: function(co?: Coroutine): boolean
+    resume: function(co: Coroutine): (true, any...) | (false, any)
     running: function(): (Coroutine, boolean)
 
     enum Status
@@ -47,12 +45,10 @@ do
     end
 
     status: function(co: Coroutine): Status
-    wrap: function(f: function()): function(...: any): any...
-    wrap: function<R>(f: function(): R): function(...: any): any...
-    wrap: function(f: function(...: any)): function(...: any): any...
-    wrap: function<R>(f: function(...: any): R): function(...: any): any...
-    wrap: function(f: function(...: any): any...): function(...: any): any...
-    yield: function(...: any): any...
+    wrap: function(f: function()): function(): any...
+    wrap: function<R>(f: function(): R): function(): any...
+    wrap: function(f: function(): any...): function(): any...
+    yield: function(...: any)
   end
 
   global record debug

@@ -176,10 +176,8 @@ do
     close: function(Coroutine): (true) | (false, any)
     create: function(function()): Coroutine
     create: function<R>(function(): R): Coroutine
-    create: function(function(...: any)): Coroutine
-    create: function<R>(function(...: any): R): Coroutine
-    create: function(function(...: any): any...): Coroutine
-    resume: function(Coroutine, ...: any): (true, any...) | (false, any)
+    create: function(function(): any...): Coroutine
+    resume: function(Coroutine): (true, any...) | (false, any)
     running: function(): (Coroutine, boolean)
     enum Status
       "suspended"
@@ -188,12 +186,10 @@ do
       "dead"
     end
     status: function(Coroutine): Status
-    wrap: function(function()): function(...: any): any...
-    wrap: function<R>(function(): R): function(...: any): any...
-    wrap: function(function(...: any)): function(...: any): any...
-    wrap: function<R>(function(...: any): R): function(...: any): any...
-    wrap: function(function(...: any): any...): function(...: any): any...
-    yield: function(...: any): any...
+    wrap: function(function()): function(): any...
+    wrap: function<R>(function(): R): function(): any...
+    wrap: function(function(): any...): function(): any...
+    yield: function(...: any)
   end
 
   global record Coroutine

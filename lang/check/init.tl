@@ -22,8 +22,8 @@
 ---
 --- **Generic calls.** A call of a generic function, an overload among them, instantiates it: each type parameter is
 --- solved from the receiver and the arguments, then from the type the call is expected to return ([`lang.generics`]),
---- and met against its bound, and the instance is applied as any function is. `pcall`, `xpcall`, `ipairs`, `assert`,
---- `table.insert` and the typed `Coroutine<Y, R, S>` are declarations of this ([`lang/stdlib.d.tl`]); a generic
+--- and met against its bound, and the instance is applied as any function is. `pcall`, `xpcall`, `ipairs`, `assert` and
+--- `table.insert` are declarations of this ([`lang/stdlib.d.tl`]); a generic
 --- function is a value of the function types its parameters can be taken from ([`lang.relation`]).
 ---
 --- **`match`.** Each arm tests the value for a type, as `is` does, and takes what the arms before it leave of it: a type no

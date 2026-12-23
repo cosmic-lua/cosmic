@@ -124,44 +124,43 @@ string
 
 ## closed
 
-### what a coroutine is given and gives is any
+### a coroutine is sent nothing
 
-`coroutine.yield` is dynamically scoped, so no type says what a
-coroutine yields or is sent. The library is declared as Lua has it: a
-body takes nothing or values of `any`, and `resume`, `yield` and a
-function that `wrap` returns answer `any`, which a test narrows.
+`coroutine.yield` is dynamically scoped, so what a coroutine yields and
+returns is `any`. The declarations let no program send a value in: a
+body with an optional parameter is a `function()`, and the value would
+fill that parameter whatever its type. A body reads the locals around
+it.
 
-```teal file=coroutine_first.tl
-local co = coroutine.create(function(...: any)
-  local first = (...)
-  if first is string then print(#first) end
+```teal file=coroutine_sent.tl
+local co = coroutine.create(function(first?: string)
+  if first ~= nil then print(type(first)) end
 end)
 print(coroutine.resume(co, 5))
 ```
 
 ```sh
-cosmic coroutine_first.tl
+cosmic coroutine_sent.tl # exits 4
 ```
 
 ```output
+```
+
+```teal file=coroutine_unsent.tl
+local first = "five"
+local co = coroutine.create(function()
+  print(type(first))
+end)
+print(coroutine.resume(co))
+```
+
+```sh
+cosmic coroutine_unsent.tl
+```
+
+```output
+string
 true
-```
-
-A body that asks for a type is refused, since a `resume` may send any
-value.
-
-```teal file=coroutine_typed.tl
-local co = coroutine.create(function(first: string)
-  print(#first)
-end)
-print(coroutine.resume(co, 5))
-```
-
-```sh
-cosmic coroutine_typed.tl # exits 4
-```
-
-```output
 ```
 
 ### a fixed field is a view of a field that changes
