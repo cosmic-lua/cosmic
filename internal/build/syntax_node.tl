@@ -98,8 +98,8 @@ local record Node
   end
 
   --- Every module `chunk` requires, as [`Node.requires`] finds them, each at its first call or import (line and column
-  --- 0 where the tree holds no such node).
-  require_sites: function(chunk: Ast.Chunk): {Site}
+  --- 0 where the tree holds no such node). With `every` each call and import of it, not the first alone.
+  require_sites: function(chunk: Ast.Chunk, every?: boolean): {Site}
 end
 
 function Node.base(node: Ast.Node): Ast.Base
@@ -192,7 +192,7 @@ function Node.range(chunk: Ast.Chunk, node: Ast.Node): Node.Range
   return { first = first, last = Lexer.stop(tokens, base.last) - 1 }
 end
 
-function Node.require_sites(chunk: Ast.Chunk): {Node.Site}
+function Node.require_sites(chunk: Ast.Chunk, every?: boolean): {Node.Site}
   local found: mut {Ast.Require} = {}
   local wanted: mut {integer: boolean} = {}
   for _, r in ipairs(chunk.requires) do
@@ -210,7 +210,7 @@ function Node.require_sites(chunk: Ast.Chunk): {Node.Site}
   local seen: mut {string: boolean} = {}
   local out: mut {Node.Site} = {}
   for _, r in ipairs(found) do
-    if seen[r.module] == nil then
+    if every == true or seen[r.module] == nil then
       seen[r.module] = true
       -- The module's name is the first string of the call or the import: `require("m")` is all of a call, and an
       -- import's name and `=` come before it.

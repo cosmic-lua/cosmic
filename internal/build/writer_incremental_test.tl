@@ -641,16 +641,16 @@ local function test_a_use_of_another_modules_record_follows_that_module(tmp: str
   local handle = assert(work.open(root))
   write_both(handle, out, whole, "writer-test")
   same_bytes(out, whole, "start")
-  assert(uses_of_a(out) == "b R1.go;b make", uses_of_a(out))
+  assert(uses_of_a(out) == "b ;b R1.go;b make", uses_of_a(out))
   local record Change
     name: string
     extra: string
     uses: string
   end
   local steps: {Change} = {
-    { name = "R2", extra = "", uses = "b R2.go;b make" },
-    { name = "R2", extra = " again", uses = "b R2.go;b make" },
-    { name = "R3", extra = " again", uses = "b R3.go;b make" },
+    { name = "R2", extra = "", uses = "b ;b R2.go;b make" },
+    { name = "R2", extra = " again", uses = "b ;b R2.go;b make" },
+    { name = "R3", extra = " again", uses = "b ;b R3.go;b make" },
   }
   for step, change in ipairs(steps) do
     put(change.name, change.extra)
