@@ -748,7 +748,7 @@ local record Types
     --- and the rest of [`Server.Transport`]. The app gives the server its
     --- own `handle` and limits each route's body. `grace_ns` is 10
     --- seconds here: the server's own default waits for every request, and
-    --- an event stream never ends. [`on_stop`] is called after
+    --- an event stream never ends. `server.on_stop` is called after
     --- `app:stopping()` is true and the functions of `app:on_stop` have
     --- run. It can be nil where `tailnet` or `acme` says where to listen.
     server?: Server.Options

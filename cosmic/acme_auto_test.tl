@@ -336,7 +336,10 @@ local function test_web_serve_takes_an_auto_as_its_acme(tmp: string)
   }
   local seen = ""
   assert(Web.serve(app, { server = {
-    listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, on_listen = listens(clear), on_ready = function(addresses: {Net.Address}, server: Net.Server)
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    clear = { Net.tcp("127.0.0.1", 0) },
+    on_listen = listens(clear),
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local tls_port = assert(addresses[1]).port
       local got = assert(Http.get("https://localhost:" .. tostring(tls_port) .. "/", { ca = TlsFixture.read("d.pem"), timeout_ns = WAIT }))
       local plain = assert(Http.get("http://127.0.0.1:" .. tostring(clear.port) .. "/", { follow = false, timeout_ns = WAIT }))
@@ -365,7 +368,11 @@ local function test_a_clear_request_keeps_the_servers_body_limit_under_acme(tmp:
   }
   local seen: mut {string} = {}
   assert(Web.serve(app, { server = {
-    limits = { body_bytes = 10 }, listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, on_listen = listens(clear), on_ready = function(addresses: {Net.Address}, server: Net.Server)
+    limits = { body_bytes = 10 },
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    clear = { Net.tcp("127.0.0.1", 0) },
+    on_listen = listens(clear),
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local over_tls = "https://localhost:" .. tostring(assert(addresses[1]).port) .. "/up"
       local in_clear = "http://127.0.0.1:" .. tostring(clear.port) .. "/up"
       local function sent(url: string, size: integer)

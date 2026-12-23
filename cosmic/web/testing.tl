@@ -750,7 +750,9 @@ function Testing.with_server(app: Types.App, fn: function(client: Testing.Loopba
   -- Why the test or its connection failed, if either did.
   local failures: mut {string} = {}
   local ok, why = App.serve(app, { server = {
-    listeners = { Net.tcp("127.0.0.1", 0) }, compress = opts and opts.compress, on_ready = function(addresses: {Net.Address}, server: Net.Server)
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    compress = opts and opts.compress,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local address = addresses[1]
       if address == nil then
         failures[1] = "web: with_server: the server listened on no address"

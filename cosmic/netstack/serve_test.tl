@@ -163,7 +163,8 @@ local function test_a_web_app_serves_over_a_stack_listener()
   } })
   local body = ""
   assert(Web.serve(app, { server = {
-    listening = { listener }, on_ready = function(_: {Net.Address}, server: Net.Server)
+    listening = { listener },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function() a:run() end)
       Poll.spawn(function() b:run() end)
       Poll.spawn(function()
@@ -230,7 +231,8 @@ local function test_a_debug_app_on_a_stack_listener_is_warned_of()
   local recorded = WebSinkFixture.recording()
   local app = Web.app{ routes = {}, debug = true, sink = recorded.sink }
   assert(Web.serve(app, { server = {
-    listening = { listener }, on_ready = function(_: {Net.Address}, server: Net.Server)
+    listening = { listener },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
       server:stop()
       a:close()
       b:close()
@@ -366,7 +368,8 @@ local function test_a_stack_listener_without_node_has_no_identity()
       acceptor = wrapper
     end
     assert(Web.serve(app, { server = {
-      listening = { acceptor }, on_ready = function(_: {Net.Address}, server: Net.Server)
+      listening = { acceptor },
+      on_ready = function(_: {Net.Address}, server: Net.Server)
         Poll.spawn(function() a:run() end)
         Poll.spawn(function() b:run() end)
         Poll.spawn(function()

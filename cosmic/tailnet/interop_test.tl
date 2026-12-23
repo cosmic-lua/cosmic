@@ -207,7 +207,8 @@ local function test_an_app_behind_serve_names_who_asked()
       end),
     },
   }, { server = {
-    listeners = { Net.unix(path) }, on_ready = function(_: {Net.Address}, server: Net.Server)
+    listeners = { Net.unix(path) },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
       local _ <close> = Defer.new(function() server:stop() end)
       local node = new_node(at, "cosmicasker")
       assert(node:up(Clock.seconds(60)))

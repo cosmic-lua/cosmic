@@ -220,7 +220,9 @@ local function test_web_serve_with_tls_says_its_scheme_is_https(tmp: string)
   end) } }
   local said = ""
   assert(Web.serve(app, { server = {
-    listeners = { Net.tcp("127.0.0.1", 0) }, tls = Tls.certs(Tls.static({ A })), on_ready = function(addresses: {Net.Address}, server: Net.Server)
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = Tls.certs(Tls.static({ A })),
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
       said = fetched(tmp, assert(Array.at(addresses, 1).port), { "localhost" })
       server:stop()
     end,

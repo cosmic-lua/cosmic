@@ -307,7 +307,9 @@ local function read_provider(doc: {string: Json.Value}, issuer: string): Oidc.Pr
     local url = Json.string_of(doc[name])
     if url == nil then return nil, "the discovery document has no " .. name end
     if not secure_url(url) then return nil, ("the provider's %s is not https"):format(name) end
-    if has_fragment(url) then return nil, ("the provider's %s has a fragment (#)"):format(name) end
+    if name ~= "jwks_uri" and has_fragment(url) then
+      return nil, ("the provider's %s has a fragment (#)"):format(name)
+    end
     found[name] = url
   end
   local ending = Json.string_of(doc["end_session_endpoint"])

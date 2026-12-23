@@ -176,7 +176,8 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
   local recorded = WebSinkFixture.recording()
   app.spec.sink = recorded.sink -- checked: field_fixed
   local ok, why = Web.serve(app, { server = {
-    listeners = { Net.tcp("127.0.0.1", 0) }, on_ready = function(addresses: {Net.Address}, server: Net.Server)
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local addresses_1 = assert(addresses[1], "expected addresses[1]")
       local conn <close> = assert(Net.connect(addresses_1, { timeout_ns = Clock.seconds(5) }))
       assert(conn:write("GET /events HTTP/1.1\r\nHost: x\r\n\r\n"))
@@ -184,7 +185,8 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
       while not got:find("data: hello", 1, true) do got = got .. Test.chunk(conn) end
       assert(not app:stopping())
       server:stop()
-    end, on_stop = function(_server: Net.Server) events[#events + 1] = "caller stop" end,
+    end,
+    on_stop = function(_server: Net.Server) events[#events + 1] = "caller stop" end,
   } })
   assert(ok, why)
   assert(Clock.monotonic_ns() - started < Clock.seconds(5), "the stream ended at once, not at the grace")
@@ -287,7 +289,9 @@ local function test_a_handler_that_ignores_stopping_is_cut_off_at_the_grace()
   end) } }
   local started = Clock.monotonic_ns()
   local ok, why = Web.serve(app, { server = {
-    listeners = { Net.tcp("127.0.0.1", 0) }, grace_ns = Clock.ms(200), on_ready = function(addresses: {Net.Address}, server: Net.Server)
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    grace_ns = Clock.ms(200),
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local addresses_1 = assert(addresses[1], "expected addresses[1]")
       local conn <close> = assert(Net.connect(addresses_1, { timeout_ns = Clock.seconds(5) }))
       assert(conn:write("GET /forever HTTP/1.1\r\nHost: x\r\n\r\n"))
@@ -706,7 +710,9 @@ local function test_serve_listens_as_listen_says(tmp: string)
   local bits = -1
   local app = Web.app{ routes = {} }
   assert(Web.serve(app, { server = {
-    listeners = { Net.unix(path) }, listen = { mode = 0x180, stale = "replace" }, on_ready = function(_addresses: {Net.Address}, server: Net.Server)
+    listeners = { Net.unix(path) },
+    listen = { mode = 0x180, stale = "replace" },
+    on_ready = function(_addresses: {Net.Address}, server: Net.Server)
       bits = assert(sys.lstat(path)).mode & 0x1ff
       server:stop()
     end,
@@ -735,7 +741,8 @@ local function test_a_request_over_a_unix_socket_names_its_user(tmp: string)
   end) } }
   local said: mut {string} = {}
   assert(Web.serve(app, { server = {
-    listeners = { Net.unix(tmp .. "/u.sock"), Net.tcp("127.0.0.1", 0) }, on_ready = function(addresses: {Net.Address}, server: Net.Server)
+    listeners = { Net.unix(tmp .. "/u.sock"), Net.tcp("127.0.0.1", 0) },
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
       for _, address in ipairs(addresses) do
         do
           local conn <close> = assert(Net.connect(address, { timeout_ns = Clock.seconds(10) }))

@@ -239,9 +239,10 @@ return function(): integer
     hosts = settings.hosts, https = settings.https,
   }
   local ok, trouble = Web.serve(app, { server = {
-listeners = { Net.tcp(settings.host, settings.port) }, -- The default, written out: an upload route sets its own body_limit.
+    listeners = { Net.tcp(settings.host, settings.port) },
+    -- The default, written out: an upload route sets its own body_limit.
     limits = { body_bytes = 1024 * 1024 },
-} })
+  } })
   if not ok then
     log:complain(tostring(trouble))
     return 1

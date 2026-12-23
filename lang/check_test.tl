@@ -482,6 +482,13 @@ local CASES <const>: {Case} = {
     msg = "`Fs` has no field `join`", fix = "`Fs` has: read",
   },
   {
+    -- An option of the server's given flat to [`Web.serve`], as it was before `server`.
+    code = "literal_unknown",
+    source = "local Types = require(\"cosmic.web.types\")\nlocal o: Types.ServeOptions = { listeners = 1 }\n",
+    modules = { ["cosmic.web.types"] = "local record Types\n  record ServeOptions\n    server?: integer\n  end\nend\nreturn Types\n" },
+    msg = "has no field `listeners`", fix = "it is under `server`: write `{ server = { listeners = ... } }`",
+  },
+  {
     -- A name the guess begins with is shown with its type, and the other members by name.
     code = "field_unknown", source = "local Fs = require(\"cosmic.fs\")\nlocal r = Fs.read_file\n",
     modules = { ["cosmic.fs"] = "local record Fs\n  read: function(string): string\n  walk: function(string)\nend\nreturn Fs\n" },

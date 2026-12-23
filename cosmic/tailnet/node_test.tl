@@ -829,7 +829,8 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
   }
   local got: mut {string} = {}
   assert(Web.serve(app, { server = {
-    listening = { assert(wiki:listen(80)) }, on_ready = function(_: {Net.Address}, server: Net.Server)
+    listening = { assert(wiki:listen(80)) },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function()
         assert(wiki:up(WAIT))
         assert(alice:up(WAIT))
@@ -890,7 +891,8 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
   }
   local got: mut {string} = {}
   assert(Web.serve(app, { server = {
-    listening = { assert(wiki:listen(80)) }, on_ready = function(_: {Net.Address}, server: Net.Server)
+    listening = { assert(wiki:listen(80)) },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function()
         assert(wiki:up(WAIT))
         assert(alice:up(WAIT))
@@ -983,7 +985,9 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
   })
   assert(not certs.classical)
   assert(Web.serve(app, { server = {
-    listening = { assert(wiki:listen(443)), assert(wiki:listen_funnel(443)) }, tls = certs, on_ready = function(_: {Net.Address}, server: Net.Server)
+    listening = { assert(wiki:listen(443)), assert(wiki:listen_funnel(443)) },
+    tls = certs,
+    on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function()
         assert(alice:up(WAIT))
         local deadline = Clock.monotonic_ns() + WAIT
@@ -3042,7 +3046,8 @@ local function test_one_server_hosts_two_services_with_caps_apart()
   }
   local got: mut {string: string} = {}
   assert(Web.serve(app, { server = {
-    listening = { assert(host:listen_service("svc:miles", 80)), assert(host:listen_service("svc:tv", 80)) }, on_ready = function(_: {Net.Address}, server: Net.Server)
+    listening = { assert(host:listen_service("svc:miles", 80)), assert(host:listen_service("svc:tv", 80)) },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function()
         assert(alice:up(WAIT))
         eventually(function(): boolean

@@ -215,8 +215,6 @@ local record Server
     mut upgrade?: function(Upgraded)
   end
 
-  --- What [`Server.serve`] serves, and how. A field of the wrong shape, or
-  --- one not named here, raises, naming it.
   --- What a server takes on at most; a field left nil has its default.
   record Limits
     --- The most connections open at once (256). At the limit, a
@@ -344,7 +342,8 @@ local record Server
   record Options is Transport
   end
 
-  --- What [`Server.serve`] takes: a [`Server.Transport`] and these.
+  --- What [`Server.serve`] takes: a [`Server.Transport`] and these. A field
+  --- of the wrong shape, or one not named here, raises, naming it.
   record ServeSpec is Transport
     --- Handles one request, in the connection's task: see [`Server.serve`].
     handle: function(Request): Reply

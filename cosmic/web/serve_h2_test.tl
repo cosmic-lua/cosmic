@@ -25,7 +25,9 @@ local function test_a_web_app_answers_a_request_over_tls_with_alpn_h2()
   } }
   local pair: Tls.Pair = TlsFixture.pair("a")
   assert(Web.serve(app, { server = {
-    listeners = { Net.tcp("127.0.0.1", 0) }, tls = Tls.certs(Tls.static({ pair }), { alpn = { "h2", "http/1.1" } }), on_ready = function(addresses: {Net.Address}, server: Net.Server)
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = Tls.certs(Tls.static({ pair }), { alpn = { "h2", "http/1.1" } }),
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local ok, trouble: boolean, any = pcall(function()
         local tls = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), alpn = { "h2" } }))
         local conn = assert(Net.connect(Array.at(addresses, 1), { tls = tls, server_name = "localhost",
