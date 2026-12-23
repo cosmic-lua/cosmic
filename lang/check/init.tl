@@ -866,8 +866,8 @@ end
 
 --- Reports each of `values`, given by the statement `node` to `n` names, that is a call whose lists of values one unread
 --- name drops: Lua keeps the first value alone of a call in parentheses, of one before the last value ([`Ctx.kept`]), and
---- of the last value where no name is left to take the rest. `lists` are those of a last value given to locals; one given
---- to a lone name is for [`check_counts`], and one given to other targets is refused where they are assigned.
+--- of the last value, whose lists are `lists`, where no name is left to take the rest. [`check_counts`] tells one given to a
+--- lone name.
 local function check_dropped(ctx: Ctx, node: Ast.Node, n: integer, lists: {Alt}?, values: {Ast.Exp})
   for i, value in ipairs(values) do
     local call = peel(value)
@@ -1762,7 +1762,7 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
     end
   end
   local vals = check_assignment(ctx, s)
-  check_dropped(ctx, s, #s.targets, nil, s.values)
+  check_dropped(ctx, s, #s.targets, if vals ~= nil then vals.lists else nil end, s.values)
   given_by(ctx, s)
   for i, target in ipairs(s.targets) do
     -- A nil at an index may take the last element of an array, whatever name the array has.
@@ -1932,9 +1932,16 @@ local function check_return(ctx: Ctx, s: Ast.Return)
   local several = vals.lists
   if several ~= nil then
     for _, got in ipairs(several) do
+      -- The values before the last one stand ahead of each of its lists.
+      local items: mut {Type} = {}
+      for _, list in ipairs({ vals.types, got.items }) do
+        for _, item in ipairs(list) do
+          items[#items + 1] = item
+        end
+      end
       local fits = false
       for _, alt in ipairs(alts) do
-        fits = fits or list_fits(ctx, got.items, got.tail, alt)
+        fits = fits or list_fits(ctx, items, got.tail, alt)
       end
       if not fits then
         report(ctx, "not_assignable", last, subject(ctx, last) .. " answers a list of values this function does not", -- checked: nil_not_allowed*2

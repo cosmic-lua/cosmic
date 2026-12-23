@@ -166,7 +166,8 @@ function Writes.value_at(ctx: Ctx, vals: Values, i: integer): Type?
   if held ~= nil then
     return held
   elseif several ~= nil then
-    return column(ctx, several, i)
+    -- The lists are those of the last value, after the values before it.
+    return column(ctx, several, i - #vals.types)
   elseif tail ~= nil then
     if tail.tag == "invalid" then
       return tail

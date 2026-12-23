@@ -226,6 +226,7 @@ local function test_one_unread_name_drops_no_failure_beside_another_value()
   refused("local x, _ = 1, (parse(\"x\"))\nprint(x)\n", "failure_ignored")
   refused("local _, _n = parse(\"x\"), (flag(true))\n", "failure_ignored failure_ignored")
   refused("local x, _ = 1, parse(\"x\")\nprint(x)\n", "failure_ignored")
+  refused("local x, _m: integer, integer? = 1, nil\nx, _m = 2, parse(\"x\")\nprint(x)\n", "failure_ignored")
   refused("local _: integer? = nil\n_ = (parse(\"x\"))\n", "failure_ignored")
   refused("local _: integer? = nil\nlocal x = 0\nx, _ = 1, (parse(\"x\"))\nprint(x)\n", "failure_ignored")
   -- A read before the assignment reads another value.
@@ -301,4 +302,15 @@ local function test_a_call_that_may_fail_is_passed_whole_where_every_value_is_an
   stands("print(parse(\"4\"), 1)\n", "4\t1")
   -- Where the lists differ in length and the parameters are counted, one of them does not fit.
   refused("print(tostring(parse(\"4\")))\n", "alternatives_as_value")
+end
+
+--- The lists of a last value stand after the values before it, for the names given and for the values returned.
+local function test_a_last_value_of_several_lists_after_another_value_keeps_its_place()
+  refused("local x, v = 1, parse(\"7\")\nif v ~= nil then\n  print(v:upper(), x)\nend\n", "not_indexable")
+  stands("local x, v, why = 1, parse(\"7\")\nif v ~= nil then\n  print(v + x, why)\nend\n", "8\tnil")
+  refused("local x, v = \"\", 0\nx, v = 1, parse(\"7\")\nprint(x, v)\n", "not_assignable nil_not_allowed")
+  stands("local v: integer? = 0\nlocal x = 1\nx, v = 1, parse(\"7\")\nprint(x, v)\n", "1\t7")
+  refused("local function f(): (integer) | (nil, string)\n  return \"text\", parse(\"7\")\nend\nprint(f())\n", "not_assignable")
+  refused("local function f(): (string, integer) | (string, nil, string)\n  return 1, parse(\"7\")\nend\nprint(f())\n", "not_assignable")
+  stands("local function f(): (string, integer) | (string, nil, string)\n  return \"text\", parse(\"7\")\nend\nprint(f())\n", "text\t7")
 end
