@@ -645,7 +645,29 @@ local function checks_of(loading: Loading): Host.Checks
       end }
     local made = Pipeline.checked_alone(path, text, strict, path:sub(-8) == "_test.tl")
     if made.code ~= nil then return {} end
-    return made.lines
+    -- A text whose grammar is refused is told of that alone. The modules it uses and does not require are told with it:
+    -- a snippet needs no such require, so the model forgets them in a file, and would learn of them a request later.
+    local grammar = false
+    for _, line in ipairs(made.told) do
+      local problem = line.problem
+      if line.file == path and problem ~= nil and problem.stage == "syntax" then grammar = true end
+    end
+    if not grammar then return made.lines end
+    local wanted: mut {string} = {}
+    for _, pair in ipairs(made.implicit or {}) do
+      local name, module = assert(pair[1]), assert(pair[2])
+      local line = "local " .. name .. " = require(\"" .. module .. "\")"
+      if carried(module) ~= nil then
+        wanted[#wanted + 1] = "`" .. line .. "`"
+      end
+    end
+    if #wanted == 0 then return made.lines end
+    local lines: mut {string} = {}
+    for _, line in ipairs(made.lines) do
+      lines[#lines + 1] = line
+    end
+    lines[#lines + 1] = path .. ": a file requires each cosmic.* module it uses: where it means these, add at its top " .. table.concat(wanted, ", ")
+    return lines
   end
 end
 
