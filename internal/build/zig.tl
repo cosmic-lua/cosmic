@@ -1547,7 +1547,7 @@ function Zig.enter(argv: {string}, script: string): integer
           build_argv[#build_argv + 1] = a
         end
         -- On a terminal zig shows its steps itself.
-        return Zig.run(build_argv, zig_env, not Proc.is_tty(2))
+        return Zig.run(build_argv, zig_env, not sys.isatty(2))
       end)
       -- Nor is a refusal of a tree that has moved since one of the tree as it stands.
       if built.moved and Zig.boots(given) then local _, _ = Fs.remove(output .. refused_name) end

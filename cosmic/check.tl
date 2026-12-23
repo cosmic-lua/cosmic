@@ -65,14 +65,14 @@ end
 
 --- true where `path` passes the check of its type, as its module says; else nil and why: the one reason the module
 --- gives, with `path`, or the checker's lines for a `.tl` path. It fails too where the type has no check, or where
---- `options` give a `kind` that names none (before any bytes are taken), where `path` cannot be opened, or for `.tl`
---- where `options` give no checker.
-function Check.file(path: string, options?: Check.Options): (true) | (nil, Failure)
+--- `opts` give a `kind` that names none (before any bytes are taken), where `path` cannot be opened, or for `.tl`
+--- where `opts` give no checker.
+function Check.file(path: string, opts?: Check.Options): (true) | (nil, Failure)
   local kind = (path:match("%.([%w]+)$") or ""):lower()
   local teal: Check.Teal? = nil
-  if options ~= nil then
-    teal = options.teal
-    local given = options.kind
+  if opts ~= nil then
+    teal = opts.teal
+    local given = opts.kind
     if given ~= nil then
       kind = given:lower():gsub("^%.", "")
       if kind ~= "tl" and readers[kind] == nil then

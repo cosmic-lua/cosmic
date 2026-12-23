@@ -4,11 +4,11 @@
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
-local Store = require("cosmic.store")
 local String = require("cosmic.string")
 local analysis_schema = require("internal.build.analysis_schema")
 local bind = require("internal.build.bind")
 local CodeHash = require("internal.build.code_hash")
+local CodeText = require("internal.build.code_text")
 local CodeWalk = require("internal.build.code_walk")
 local tree = require("internal.build.tree")
 local type Failure = require("cosmic.failure")
@@ -85,11 +85,6 @@ local record identity
     stamper: string
     linker: string
   end
-
-  --- What names the lexer this process runs, which the code hashes `code_hashes` keeps are of: the image hash of the
-  --- tool and the hash of its internal.build.code_text, or nil where none is carried (a boot, a test's worker), which keeps
-  --- none. A test sets it to reach the cache.
-  mut lexed_by: function(): string?
 end
 
 local text = bind.text
@@ -435,20 +430,20 @@ local function seed_paths(root: string): {string}?, string
   return paths, ""
 end
 
---- The hash of a seed file's code text ([`internal.build.code_text`]), kept in `code_hashes` by the hash of its bytes, as
+--- The hash of a seed file's code text ([`internal.build.code_text`]), kept in `lexed_code` by the hash of its bytes, as
 --- a module's is: a stage lexed every seed file each time, some half a second.
 local function seed_code_hash(db: Database, bytes: string, path: string): string
-  local by = identity.lexed_by()
+  local by = CodeHash.lexed_by()
   local key = "seed " .. Hash.hex_sha256(bytes)
   if by ~= nil then
-    local rows, _ = db:rows("SELECT code_hash FROM code_hashes WHERE source_hash = ?1 AND by = ?2", { text(key), text(by) })
+    local rows, _ = db:rows("SELECT code_hash FROM lexed_code WHERE source_hash = ?1 AND by = ?2", { text(key), text(by) })
     local row = if rows ~= nil then rows[1] else nil end
     if row ~= nil then return row:text(1) end
   end
   local made = CodeHash.text_hash(bytes, path)
   if by ~= nil then
-    -- A cache: a database opened to be read keeps none and loses nothing.
-    local _, _ = db:run("INSERT OR REPLACE INTO code_hashes (source_hash, by, code_hash) VALUES (?1, ?2, ?3)",
+    -- A cache: a database opened to be read keeps none and loses nothing. No walk asks what a seed's row requires.
+    local _, _ = db:run("INSERT OR REPLACE INTO lexed_code (source_hash, by, code_hash, requires) VALUES (?1, ?2, ?3, '')",
       { text(key), text(by), text(made) })
   end
   return made
@@ -568,35 +563,21 @@ local pins <const> =
   "ORDER BY path) FROM tool WHERE path = 'vendor/lua/PIN' " ..
   "OR path IN ('lang/prelude.d.tl', 'lang/stdlib.d.tl') OR path GLOB 'patch/lua/*'), '')"
 
--- The lexer is the seed's (lang/lexer.tl is in internal/build/seed.txt), which the image hash covers, and internal.build.code_text, which
--- is not: the key is both, the image hash and the hash of the running tool's own internal.build.code_text bytecode. A rebuild
--- that changes neither lexes alike, so its cached code hashes stand. The boot hash, which moves with every module of
--- the tool, threw them all away at each rebuild, and each lexed the compiler's three hundred modules again.
---- The key of a lexer ([`identity.lexed_by`]) of the tool's image hash and its internal.build.code_text bytecode: nil where
---- either is missing, since a key without it would stand for any lexer, and no cached code hash is then taken.
-function identity.lexer_key(image?: string, code_text?: string): string?
-  if image == nil or code_text == nil then return nil end
-  return image .. " " .. Hash.hex_sha256(code_text)
-end
-
-local lexer_key: string? = nil
-identity.lexed_by = function(): string?
-  if lexer_key == nil then
-    local code_text, _ = Store.bytecode("internal.build.code_text")
-    lexer_key = identity.lexer_key(Store.meta("image_hash"), code_text)
-  end
-  return lexer_key
+--- What `lexed_code` keeps of a source.
+local record Lexed
+  code_hash: string
+  requires: string
 end
 
 --- The hash of the code text of each of `names` the tree holds ([`CodeHash.text_hash`]), by name. A name is one file: no tool
 --- is built from a tree that holds a module and a declaration of one name.
 ---
---- A module's hash is kept in `code_hashes` by its source's hash and the key of the tool that lexed it, whose
---- lexer the hash is of ([`identity.lexed_by`]), so a build of an unchanged tree lexes nothing. A write of new hashes
+--- A module's hash is kept in `lexed_code`, with what the module requires ([`CodeHash.staged`]), by its source's hash and the key of the tool that lexed it, whose
+--- lexer the hash is of ([`CodeHash.lexed_by`]), so a build of an unchanged tree lexes nothing. A write of new hashes
 --- drops the rows no staged source holds any longer.
 local function hashed_code(db: Database, names: {string}): {string:string}?, string
   local slots: mut {string} = {}
-  local by = identity.lexed_by()
+  local by = CodeHash.lexed_by()
   local values: mut {Sqlite.Value} = { text(by or "") }
   for index, name in ipairs(names) do
     slots[#slots + 1] = "?" .. tostring(index + 1)
@@ -605,20 +586,21 @@ local function hashed_code(db: Database, names: {string}): {string:string}?, str
   -- A source is read only where no code hash is kept for it.
   local rows, trouble = db:rows("SELECT i.path, i.file, i.source_hash, coalesce(c.code_hash, ''), " ..
       "CASE WHEN c.code_hash IS NULL THEN i.source END FROM inputs i " ..
-      "LEFT JOIN code_hashes c ON c.source_hash = i.source_hash AND c.by = ?1 WHERE i.path IN (" ..
+      "LEFT JOIN lexed_code c ON c.source_hash = i.source_hash AND c.by = ?1 WHERE i.path IN (" ..
       table.concat(slots, ", ") .. ") ORDER BY i.path, i.file", values)
   if rows == nil then
     return nil, tostring(trouble)
   end
   local hashes: mut {string:string} = {}
-  local found: mut {string:string} = {}
+  local found: mut {string:Lexed} = {}
   local missed = false
   for _, row in ipairs(rows) do
     local file, source_hash = row:text(2), row:text(3)
     local code_hash = row:text(4)
     if code_hash == "" then
-      code_hash = CodeHash.text_hash(row:text(5), file)
-      found[source_hash] = code_hash
+      local source = row:text(5)
+      code_hash = CodeHash.text_hash(source, file)
+      found[source_hash] = { code_hash = code_hash, requires = table.concat(CodeText.requires(source, file) or {}, "\n") }
       missed = true
     end
     hashes[row:text(1)] = code_hash
@@ -626,25 +608,25 @@ local function hashed_code(db: Database, names: {string}): {string:string}?, str
   if by ~= nil and missed then
     -- A cache: a database another process holds, or one opened to be read, keeps none and loses nothing. A write
     -- that fails is taken back to the savepoint, so it leaves no part of itself and nothing else of the caller's.
-    local began, begin_trouble = db:exec("SAVEPOINT code_hashes")
+    local began, begin_trouble = db:exec("SAVEPOINT lexed_code")
     if not began then
       return nil, tostring(begin_trouble)
     end
     -- Rows of another lexer go, and so do rows of a source no input holds any longer, or of a seed file's bytes no
     -- staged file holds: an edit leaves its old source's row behind, and a long-lived checkout would keep them all.
-    local kept, _ = db:run("DELETE FROM code_hashes WHERE by <> ?1 OR (source_hash NOT LIKE 'seed %' AND " ..
+    local kept, _ = db:run("DELETE FROM lexed_code WHERE by <> ?1 OR (source_hash NOT LIKE 'seed %' AND " ..
         "source_hash NOT IN (SELECT source_hash FROM inputs)) OR (source_hash LIKE 'seed %' AND " ..
         "source_hash NOT IN (SELECT 'seed ' || sha256 FROM files))", { text(by) })
-    for source_hash, code_hash in pairs(found) do
+    for source_hash, one in pairs(found) do
       if kept then
-        kept, _ = db:run("INSERT OR REPLACE INTO code_hashes (source_hash, by, code_hash) VALUES (?1, ?2, ?3)",
-          { text(source_hash), text(by), text(code_hash) })
+        kept, _ = db:run("INSERT OR REPLACE INTO lexed_code (source_hash, by, code_hash, requires) VALUES (?1, ?2, ?3, ?4)",
+          { text(source_hash), text(by), text(one.code_hash), text(one.requires) })
       end
     end
     if not kept then
-      local _, _ = db:exec("ROLLBACK TO code_hashes")
+      local _, _ = db:exec("ROLLBACK TO lexed_code")
     end
-    local released, release_trouble = db:exec("RELEASE code_hashes")
+    local released, release_trouble = db:exec("RELEASE lexed_code")
     if not released then
       return nil, tostring(release_trouble)
     end
@@ -800,12 +782,6 @@ end
 --- of [`identity.compiler_modules`] the tree holds, the declarations the new checker
 --- types a program with and Lua's pins and patches.
 ---
---- What a module requires is what `requires` holds of its source, which
---- only a parse fills. So before [`internal.build.importer.derive`] the walk
---- reaches only what earlier parses found: the same modules, and so the
---- same identity, while none of them has changed, and another whenever
---- one it reaches has, since each one's code text is in it.
----
 --- It holds what a compile or a parse stores is a function of beyond its
 --- own key (a module's Lua, bytecode, record-field uses and refusal, and
 --- a source's rows in the analysis tables), and nothing else:
@@ -847,38 +823,16 @@ function identity.compiler_identity(db: Database): string?, string
 end
 
 --- The code that finds the links of the files as the tree holds it, recorded nowhere: [`CodeHash.identity`] of each
---- module `require` reaches from [`internal.build.link_files`] ([`internal.build.code_walk`]'s `links`) over the
---- `requires` the working database holds now, by its source there, as [`CodeHash.staged`] reads it: as the binary
+--- module `require` reaches from [`internal.build.link_files`] ([`internal.build.code_walk`]'s `links`), by its source there, as [`CodeHash.staged`] reads it: as the binary
 --- carries it ([`CodeHash.carried`]). A tool names that code the same way by what it
 --- carries ([`internal.build.work`]'s `links_finder`), so a boot, which runs the tree's own code, names it by this: an
 --- edit elsewhere, to the core's C or another module, reads no file's links again, nor does the next tool the tree's
---- code is the same in. Where a module the walk reaches has a source not yet parsed, it names the tree's whole hash
---- instead (`unparsed`), since the walk may have stopped there.
+--- code is the same in.
 function identity.links_code(db: Database): string?, string
   local staged = CodeHash.staged(db)
   local names, trouble = CodeWalk.reach(CodeWalk.links, staged.requires)
   if names == nil then
     return nil, tostring(trouble)
-  end
-  -- A module whose source has not been parsed has no `requires` yet, so the walk may have stopped at it; and a build
-  -- that ends before it parses would leave it so through an edit to a module it requires. The tree's whole hash then
-  -- names the code, which any edit moves.
-  local slots: mut {string} = {}
-  local values: mut {Sqlite.Value} = {}
-  for index, name in ipairs(names) do
-    slots[#slots + 1] = "?" .. tostring(index)
-    values[#values + 1] = text(name)
-  end
-  local unparsed, unparsed_trouble = db:rows("SELECT count(*) FROM inputs i WHERE i.path IN (" ..
-      table.concat(slots, ", ") .. ") AND i.file GLOB '*.tl' AND i.file NOT GLOB '*.d.tl' AND " ..
-      "NOT EXISTS (SELECT 1 FROM parsed p WHERE p.source_hash = i.source_hash)", values)
-  if unparsed == nil then
-    return nil, tostring(unparsed_trouble)
-  end
-  if assert(unparsed[1], "a count answers one row"):integer(1) > 0 then
-    local whole, whole_trouble = identity.hash_over(db, "1")
-    if whole == nil then return nil, whole_trouble end
-    return "unparsed " .. whole, ""
   end
   return CodeHash.identity({ names = names, hash = CodeHash.of(staged.source) })
 end
@@ -915,10 +869,8 @@ end
 
 --- The identities, computed over the tree and written into `meta` for
 --- the projections to carry, and returns them. See [`Identities`] for what
---- each is over. The compiler's closes over `requires`, so the tree must be parsed
---- ([`internal.build.importer.derive`]) first: on a fresh working database the
---- closure would otherwise stop at its roots, and keys
---- made under that identity would match no later build's.
+--- each is over. A module made from a template or a C header is
+--- one the walks reach only once [`internal.build.importer.derive`] has made it.
 function identity.record_identities(db: Database): identity.Identities?, string
   local requires = CodeHash.staged(db).requires
   local found: mut {string:string} = {}

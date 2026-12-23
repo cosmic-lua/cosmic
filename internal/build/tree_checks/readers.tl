@@ -298,7 +298,7 @@ local stand_ins_expected: {{string}} = {
   { "ln -s", "Fs.symlink" },
   { "touch", "Fs.set_mtime" },
   { "nproc", "Proc.cpu_count" },
-  { "isatty", "Proc.is_tty" },
+  { "isatty", "Proc.tty" },
   { "getpid", "Proc.pid" },
   { "curl", "Http.download" },
   { "wget", "Http.download" },

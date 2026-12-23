@@ -768,9 +768,9 @@ local class EntryWriter is Tar.Writer
   deterministic: boolean
 
   function add_file(self, path: string, data: string | Stream.Reader,
-                    fopts?: Stream.EntryOptions): (true) | (nil, Failure)
-    fopts = fopts or {}
-    local given = fopts.size
+                    opts?: Stream.EntryOptions): (true) | (nil, Failure)
+    opts = opts or {}
+    local given = opts.size
     if given ~= nil and given < 0 then
       error("tar: opts.size must be at least 0", 2)
     end
@@ -782,8 +782,8 @@ local class EntryWriter is Tar.Writer
     else
       return nil, Failure.new("tar: add_file needs opts.size for a Reader body")
     end
-    local mode = fopts.mode or 0x1a4
-    local mtime = fopts.mtime or 0
+    local mode = opts.mode or 0x1a4
+    local mtime = opts.mtime or 0
     local ok, trouble = put_entry(self, path, "0", size, mode, mtime, "")
     if not ok then return nil, trouble end
     local sink = self.sink
@@ -806,18 +806,18 @@ local class EntryWriter is Tar.Writer
     return sink:put(pad_bytes(size))
   end
 
-  function add_dir(self, path: string, fopts?: Stream.EntryOptions): (true) | (nil, Failure)
-    fopts = fopts or {}
-    local mode = fopts.mode or 0x1ed
-    local mtime = fopts.mtime or 0
+  function add_dir(self, path: string, opts?: Stream.EntryOptions): (true) | (nil, Failure)
+    opts = opts or {}
+    local mode = opts.mode or 0x1ed
+    local mtime = opts.mtime or 0
     local dirpath = if path:sub(-1) == "/" then path else path .. "/" end
     return put_entry(self, dirpath, "5", 0, mode, mtime, "")
   end
 
-  function add_symlink(self, path: string, target: string, fopts?: Stream.EntryOptions): (true) | (nil, Failure)
-    fopts = fopts or {}
-    local mode = fopts.mode or 0x1ff
-    local mtime = fopts.mtime or 0
+  function add_symlink(self, path: string, target: string, opts?: Stream.EntryOptions): (true) | (nil, Failure)
+    opts = opts or {}
+    local mode = opts.mode or 0x1ff
+    local mtime = opts.mtime or 0
     return put_entry(self, path, "2", 0, mode, mtime, target)
   end
 
