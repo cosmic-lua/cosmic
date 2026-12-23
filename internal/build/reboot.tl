@@ -422,6 +422,38 @@ local function reads_moved(handle: work.Handle): boolean
   return tree_code ~= nil and tree_code ~= code_identity.coded("")
 end
 
+--- The first of `files`, refused for what they hold, that is part of the code that compiles and checks the tree (what
+--- [`reboot.compiler_moved`] and [`reads_moved`] hash) and is not as HEAD has it: nil where there is none, or no git
+--- checkout to tell by. That code is what a boot would check the tree with, so a refusal of it is taken for a fault of the
+--- edit, which a boot of a minute or more would only say again.
+--- @param files paths from the root of the tree `handle` holds, staged and parsed
+function reboot.edited_reader(handle: work.Handle, files: {string}): string?
+  local CodeWalk = require("internal.build.code_walk")
+  local requires = require("internal.build.code_hash").staged(handle.db).requires
+  local reads: mut {string:boolean} = {}
+  local checker, _ = CodeWalk.reach(CodeWalk.pipeline, requires)
+  local compiler, _ = identity.compiler_modules(requires)
+  for _, names in ipairs({ checker or {}, compiler or {} }) do
+    for _, name in ipairs(names) do
+      reads[name] = true
+    end
+  end
+  local source = require("internal.build.ceilings_base").live(handle.root)
+  local at_head = source:paths("HEAD")
+  if at_head == nil then return nil end
+  for _, file in ipairs(files) do
+    local rows, _ = handle.db:rows("SELECT path FROM inputs WHERE file = ?", { file })
+    local row = if rows ~= nil then rows[1] else nil end
+    if row ~= nil and reads[row:text(1)] == true then
+      if at_head[file] ~= true then return file end
+      local held = source:blobs("HEAD", { file })
+      local now, _ = Fs.read(handle.root .. "/" .. file)
+      if held ~= nil and now ~= nil and held[file] ~= now then return file end
+    end
+  end
+  return nil
+end
+
 --- The web assets a rebuilt tool carries: those of `db`, the running
 --- binary's database, else, for a binary from before the table that has
 --- none, those of the vendored trees under `root` (a project's tree has
@@ -595,7 +627,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
         if learned.code then tool = recorded.compiler end
       end
       return GrammarMode.tool(tool), ""
-    end, true, shared_compiles.for_build(), importer.telling())
+    end, true, shared_compiles.for_build(), importer.telling(argv[1] ~= "check"))
   if result == nil then
     -- The compiler of a tool settling is the tree's: it cannot have moved,
     -- though files may have moved under the run.
@@ -619,13 +651,19 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   if refusals.uncarried_only(breaches, result.refusal_roots) then
     log:complain(refusals.text(breaches, result.refusal_roots or {}) .. "\n" .. refusals.written_without_uncarried())
   elseif #breaches > 0 then
-    local moved = not settle and
+    local moved: boolean = not settle and
       (reboot.compiler_moved(Store.meta("compiler"), learned.compiler) or reads_moved(handle))
+    local edited = if moved then reboot.edited_reader(handle, result.own_refused or {}) else nil end
     -- A finding refused on a line that lost a marker of HEAD's names the marker. Required here, so that a build that
     -- refuses nothing never loads cosmic.git.
     local told = refusals.text(breaches, result.refusal_roots or {})
     local lost = require("internal.build.ceilings_base").lost_markers(handle.root, breaches)
     if #lost > 0 then told = told .. "\n" .. table.concat(lost, "\n") end
+    if edited ~= nil then
+      told = told .. "\n" .. edited .. " is part of the checker and you edited it, so this is taken for a fault of the edit; " ..
+        "if the checker as you changed it takes what this tool refuses, run bin/zig build boot"
+      moved = false
+    end
     return not_built(handle, told, "the tree did not build, so no tool is written from it"), moved
   end
   local layout = build_paths.resolve(handle.root)

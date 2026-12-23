@@ -1927,11 +1927,11 @@ local function defaulting(name: string, head: string, calls: string): string
 end
 
 --- The refusals of a compile of the project `files`, the modules it built, and how many compiles it kept.
-local function refusals_of_project(case: string, files: {string:string}): importer.Result, integer
+local function refusals_of_project(case: string, files: {string:string}, outcome?: importer.Outcome): importer.Result, integer
   local root = assert(write_fixture(case, files))
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
-  local result, trouble = importer.compile(handle, "importer-test")
+  local result, trouble = importer.compile(handle, "importer-test", nil, nil, nil, nil, outcome)
   local kept = assert(handle.db:rows("SELECT key FROM compiled"))
   work.close(handle)
   return assert(result, trouble), #kept
@@ -1967,6 +1967,22 @@ local function test_a_module_that_requires_a_refused_one_is_checked_and_its_find
   assert(#assert(roots["a.tl"]) == 1 and #assert(roots["b.tl"]) == 2 and #assert(roots["c.tl"]) == 3 and
       #assert(roots["d.tl"]) == 1)
   assert(#result.modules == 1 and assert(result.modules[1]).path == "e" and kept == 1, tostring(kept))
+end
+
+--- A caller that builds again once the refused modules are mended has what requires them left unchecked, and is still told
+--- every module refused for what it holds that requires none.
+local function test_a_compile_for_the_roots_alone_leaves_what_requires_them_unchecked()
+  local result, kept = refusals_of_project("roots-only", {
+    ["a.tl"] = defaulting("A", "", "x"),
+    ["b.tl"] = defaulting("B", "local A = require(\"a\")\n", "A.f(x)"),
+    ["c.tl"] = defaulting("C", "", "x"),
+    ["e.tl"] = "local record E\nend\nfunction E.f(n: integer): integer\n  return n\nend\nreturn E\n",
+  }, { refused = false, roots_only = true })
+  local refused = table.concat(result.refused, "\n")
+  assert(table.concat(assert(result.own_refused), " ") == "a.tl c.tl", refused)
+  assert(refused:find("b.tl: not compiled: it requires a, which did not build", 1, true) ~= nil and
+      refused:find("checked", 1, true) == nil, refused)
+  assert(#result.modules == 1 and kept == 1, tostring(kept))
 end
 
 --- In cosmic's own tree an error a marker holds is one the module builds with: a module whose `return` holds a marked error
