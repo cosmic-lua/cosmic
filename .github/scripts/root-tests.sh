@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs the test modules of a root caller's sandbox paths as root, in a run
 # that does not sandbox its workers (`COSMIC_TEST_SANDBOX=0`): a sandboxed
-# worker is never root, so the full suite skips them. A second run sandboxes
+# worker is never root, so the full suite skips them, or runs them as another
+# user alone. A second run sandboxes
 # its workers and tests what holds them. The tool is the one the
 # build step made for the unprivileged runner (ci.yml's COSMIC_ROOT_TOOL);
 # root keeps its caches apart, so it re-owns nothing of the runner's.
