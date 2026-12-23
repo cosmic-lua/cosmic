@@ -8,8 +8,8 @@
 --- local is every value a local of that name is given in the file, and a field every value that a table or an assignment
 --- in its module gives a field of that name. So the build may carry a module that the program never names, since it does
 --- not know which value a name holds where it is read. Nothing else is followed: not what a function is given or
---- returns (but for `!`, `must` and `assert`), what a loop steps through, an index that is no written string, or a string
---- made of others.
+--- returns (but for `!`, `must` and `assert`), what a module returns before its last statement, what a loop steps
+--- through, an index that is no written string, or a string made of others.
 
 local Ast = require("lang.ast")
 local SyntaxNode = require("internal.build.syntax_node")
@@ -35,7 +35,7 @@ local record Bound
   --- The values it gives a `pages` in a table literal: a [`Flags.Documented`]'s fields are fixed, so no assignment
   --- gives one.
   starts: mut {Ast.Exp}
-  --- What it returns as a module, where it returns a value.
+  --- What its last statement returns as a module, where it returns a value.
   mut returned?: Ast.Exp
 end
 

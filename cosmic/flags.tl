@@ -245,8 +245,8 @@ local record Flags
     --- another where its main requires it, and documents the module a module it carries names as `pages` by a string
     --- (`{ pages = "commands" }`), which it carries for that, but a test, an example, one under `internal/` and one of
     --- another program's `cmd/<name>/`. The build follows the string through locals, fields and the modules a
-    --- `require` reaches (`{ pages = Names.pages }`), but not through what a function is given or returns, a loop or
-    --- a string made of others, for which it carries no module.
+    --- `require` reaches (`{ pages = Names.pages }`), but not through what a function is given or returns, a loop,
+    --- an index that is no written string or a string made of others, for which it carries no module.
     pages?: string
     --- The titles of the sections of the program's help ([`Flags.Command`]'s `group`), in the order to show
     --- them; a title not among them follows, those in order by title. In order by title when nil.
