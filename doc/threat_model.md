@@ -100,7 +100,9 @@ parts of a policy that a running process can take on. `cosmic run` and
   paths. the start refuses to hand it a socket that can still connect or
   send to a new address, or a directory, file or device it could open again
   for more than it was opened for (a terminal opened with O_PATH, a
-  read-only file).
+  read-only file). the program may mount, and may not call `umount2` or
+  `pivot_root`. so bubblewrap, and `isolate` file of a cosmic released
+  before 2026-12-23, cannot start a sandbox there.
 - **a handed file or pipe gives more than its open flags say.** this
   holds for each standard stream and each `fds` descriptor. a program
   handed a log opened with `O_APPEND` can empty it (`ftruncate`) or

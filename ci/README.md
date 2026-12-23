@@ -592,6 +592,8 @@ of them, and each item says what failed without it:
    `seccomp-profile.sh` narrows `.github/seccomp/default.json` (moby's
    default at a pinned commit, checked by its sha256) to allow just
    those seven, not `seccomp=unconfined`, which drops every other rule.
+   A sandbox started in a sandbox needs `chroot` too, which the default
+   allows with `CAP_SYS_CHROOT`, one of Docker's own.
    The container holds no extra capability. The root step (`root-tests.sh`)
    makes idmapped mounts, which need `CAP_SYS_ADMIN` in the host's user
    namespace and a file system that maps: it runs through
