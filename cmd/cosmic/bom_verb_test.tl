@@ -56,6 +56,8 @@ local function test_the_verb_prints_the_binary_s_own_rows(tmp: string)
       assert(line:find('"license":"MIT","modified":[],"name":"lua","patched":["patch/lua/', 1, true) ~= nil, line)
     end
   end
+  local late = invoke.run({ "bom", "--json", "licenses" }, { cwd = tmp })
+  assert(late.code == 2 and late.stderr:find("name the command first", 1, true) ~= nil, late.stderr)
   local notices = invoke.run({ "bom", "licenses" }, { cwd = tmp })
   assert(notices.code == 0, notices.stderr)
   assert(notices.stdout:find("Lua.org, PUC-Rio", 1, true), "lua's notice is printed")

@@ -22,6 +22,7 @@ local command: Flags.Command = {
   usage = "[list | licenses | cyclonedx] [file|-]",
   examples = {
     { line = "", about = "the components this binary carries" },
+    { line = "--json", about = "the same, a JSON object a line" },
     { line = "./app", about = "the components of the program in a file" },
     { line = "licenses", about = "their license notices" },
     { line = "cyclonedx -o bom.json", about = "a CycloneDX document of them" },
