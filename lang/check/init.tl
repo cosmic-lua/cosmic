@@ -1586,10 +1586,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       local muted = ctx.muted
       local asking = ctx.asking
       ctx.asking = true
-      Unfilled.own_schemas(ctx, function()
-        Unfilled.quietly(ctx, function()
-          asked = values_of(ctx, s.values, wants, nil)
-        end)
+      Unfilled.quietly(ctx, function()
+        asked = values_of(ctx, s.values, wants, nil)
       end)
       ctx.asking = asking
       ctx.flow = before
