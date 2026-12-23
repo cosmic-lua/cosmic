@@ -40,37 +40,13 @@ test narrowed a place, at a typed parameter, at the declaration of a
 returns, and at most returns and writes of a record's field.
 [`doc/testing.md`] has the limits. Of the open programs:
 
-- it reports the computed pattern and the field that is never given, and
-  fails nothing.
+- it reports the computed pattern, and fails nothing.
 - it misses the coroutine, because it does not check a parameter of the
   type `Yielder` (`lang-boundaries-thread-kind-for-coroutine`).
 - it misses the chunk of `load`, because Lua loaded at run time holds no
   check.
 
 ## open
-
-### a field of a module is read and never given
-
-Todo `lang-static-field-never-given`. A record that is a module, or a
-namespace, declares fields that nothing assigns. A function that is
-declared and not defined is the same hole: a call of it raises.
-
-```teal file=static_field.tl
-local record Limits
-  most: integer
-end
-
-local most: integer = Limits.most
-print(type(most))
-```
-
-```sh
-cosmic static_field.tl
-```
-
-```output
-nil
-```
 
 ### a position capture of a computed pattern is an integer
 
@@ -376,6 +352,32 @@ cosmic gsub_captures_kind.tl
 
 ```output
 nila
+```
+
+### a field of a module is read and never given
+
+A record used as a value, such as a module, is a table that its module
+fills: `Limits.most = 8` or `function Limits.of(...)`. A declared field
+that no such statement gave was read as its type, and was nil. A read of
+it is refused, and so is a read that runs before the statement. The
+statement is one of the module itself, not of a block or a function,
+which may not run. For a record declared in a block or a function, any
+statement counts, and no read before it is refused.
+
+```teal file=static_field.tl
+local record Limits
+  most: integer
+end
+
+local most: integer = Limits.most
+print(type(most))
+```
+
+```sh
+cosmic static_field.tl # exits 4
+```
+
+```output
 ```
 
 ### the iterator of utf8.codes gives nil at the end

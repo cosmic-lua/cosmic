@@ -382,7 +382,7 @@ end
 local function test_a_module_read_through_another_checks_the_document_again()
   local root = project()
   local inner = "local record inner\n  n: integer\nend\nreturn inner\n"
-  local middle = 'local inner = require("inner")\nlocal record middle\n  value: inner\nend\nreturn middle\n'
+  local middle = 'local inner = require("inner")\nlocal record middle\n  value: inner\nend\nmiddle.value = error()\nreturn middle\n'
   local top = 'local middle = require("middle")\nlocal m: middle = { value = { n = 1 } }\nreturn m\n'
   assert(Fs.write(root .. "/inner.tl", inner))
   assert(Fs.write(root .. "/middle.tl", middle))
@@ -593,8 +593,8 @@ end
 local function test_an_open_dependency_edited_to_require_another_is_read_through_its_text()
   local root = project()
   local inner = "local record inner\n  n: integer\nend\nreturn inner\n"
-  local before = "local record middle\n  record Plain\n    n: integer\n  end\n  value: Plain\nend\nreturn middle\n"
-  local after = 'local inner = require("inner")\nlocal record middle\n  value: inner\nend\nreturn middle\n'
+  local before = "local record middle\n  record Plain\n    n: integer\n  end\n  value: Plain\nend\nmiddle.value = { n = 1 }\nreturn middle\n"
+  local after = 'local inner = require("inner")\nlocal record middle\n  value: inner\nend\nmiddle.value = error()\nreturn middle\n'
   local top = 'local middle = require("middle")\nlocal n: integer = middle.value.n\nreturn n\n'
   assert(Fs.write(root .. "/inner.tl", inner))
   assert(Fs.write(root .. "/middle.tl", before))
@@ -667,7 +667,7 @@ local function test_an_open_dependency_that_does_not_parse_is_read_again_once_it
   local root = project()
   local inner = "local record inner\n  n: integer\nend\nreturn inner\n"
   local broken = 'local inner = require(\n'
-  local fixed = 'local inner = require("inner")\nlocal record middle\n  value: inner\nend\nreturn middle\n'
+  local fixed = 'local inner = require("inner")\nlocal record middle\n  value: inner\nend\nmiddle.value = error()\nreturn middle\n'
   local top = 'local middle = require("middle")\nlocal n: integer = middle.value.n\nreturn n\n'
   assert(Fs.write(root .. "/inner.tl", inner))
   assert(Fs.write(root .. "/middle.tl", fixed))

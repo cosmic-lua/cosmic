@@ -166,6 +166,21 @@ local function written_names(s: Ast.Stat): {string}
   return written
 end
 
+--- The value of the top-level statement `s`, an assignment `M.f = v` of fields of a name `wanted` holds, with `error()`
+--- in its place; nil for any other statement. The checker of a program that requires the module reads that a statement
+--- gives the field ([`Declarations.Program.absent`]), and not what the field is given.
+local function given_value(s: Ast.Stat, wanted: {string: boolean}): Span?
+  if not (s.kind == "Assign") then return nil end
+  local first, last = s.values[1], s.values[#s.values]
+  if first == nil or last == nil then return nil end
+  for _, target in ipairs(s.targets) do
+    if not (target.kind == "Field") then return nil end
+    local object = target.object
+    if not (object.kind == "Name") or wanted[object.text] ~= true then return nil end
+  end
+  return { first = Node.base(first).first, last = Node.base(last).last, instead = "error()" }
+end
+
 --- Whether the top-level statement `s` gives the one name it declares a type no later statement can change: a type
 --- declaration, a local function, whose type is its signature, or a local whose type is written. Nothing infers any of
 --- these from what follows, though a later statement may narrow a local's union (see [`droppable`]).
@@ -183,7 +198,8 @@ end
 --- module returns a name whose last top-level declaration spells its type ([`spells_its_type`]); nil for any other
 --- module, whose stub keeps every statement. Such a module's type is that declaration's, with what each `function M.f`
 --- on it adds, so the stub keeps the `return`, then what a kept statement names, to a fixed point: the declaration of
---- each name one of its tokens spells (outside a body `bodies` left out), and each `function M.f` whose `M` is kept. A
+--- each name one of its tokens spells (outside a body `bodies` left out), and each `function M.f` whose `M` is kept. Of an
+--- assignment `M.f = v` of such an `M` it keeps all but the value ([`given_value`]). A
 --- name is taken for a reference wherever it is spelt, as a field's name too, which keeps a statement at worst.
 local function unneeded(chunk: Ast.Chunk, bodies: {Span}): {Span}?
   local statements = chunk.body.stats
@@ -266,8 +282,9 @@ local function unneeded(chunk: Ast.Chunk, bodies: {Span}): {Span}?
   local out: mut {Span} = {}
   for i = 1, #statements - 1 do
     if kept[i] == nil then
-      local base = Node.base((assert(statements[i], "i is within statements")))
-      out[#out + 1] = { first = base.first, last = base.last, instead = nil }
+      local statement = assert(statements[i], "i is within statements")
+      local base = Node.base(statement)
+      out[#out + 1] = given_value(statement, wanted) or { first = base.first, last = base.last, instead = nil }
     end
   end
   return out
@@ -294,6 +311,7 @@ function Stub.made(chunk: Ast.Chunk, every?: boolean): Stub.Made
   for _, span in ipairs(spans) do
     for k = span.first, span.last do
       out_of[k] = true
+      instead[k] = nil -- of a body within a statement left out
     end
     if span.instead ~= nil then
       instead[span.first] = span.instead

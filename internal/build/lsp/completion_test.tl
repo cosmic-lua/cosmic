@@ -1202,7 +1202,7 @@ local function test_the_functions_of_a_declaration_are_read_from_the_program_the
     open(root, "other.tl", 'local record Other\n  v: integer\nend\nreturn Other\n'),
     ask(2, root, "main.tl", 10, 16),
   })
-  assert(has(items(ran, 2), { "origin", "x" }) == "origin,x", answer(ran, 2) .. ran.err)
+  assert(has(items(ran, 2), { "origin", "x" }) == "origin", answer(ran, 2) .. ran.err)
 end
 
 local function test_the_colon_of_an_annotation_offers_types_and_not_the_methods_of_the_name()

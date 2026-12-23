@@ -37,7 +37,7 @@ end
 local function test_a_file_of_a_project_is_checked_in_its_tree(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
-  assert(Fs.write(root .. "/other.tl", "local record other\n  hi: string\nend\nreturn other\n"))
+  assert(Fs.write(root .. "/other.tl", "local record other\n  hi: string\nend\nother.hi = \"hi\"\nreturn other\n"))
   assert(Fs.write(root .. "/user.tl", 'local n = require("other")\nprint(n.hi)\n'))
   assert(Fs.write(root .. "/alone.tl", "print(1)\n"))
   local user = tool_fixture.cosmic(root, { "check", "user.tl" })

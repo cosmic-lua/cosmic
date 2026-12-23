@@ -60,7 +60,7 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
   local absent = ctx.program.absent[decl] or {}
   for _, f in ipairs(body.fields) do
     -- A function field that every value holds and no statement gives the table of the functions is not in that table.
-    if not (value and (decl.kind == "class" or absent[f.name] == true)) then
+    if not (value and (decl.kind == "class" or (absent[f.name] == true and takes_receiver(ctx, decl, f.type)))) then
       local list = index.by_name[f.name] or {}
       list[#list + 1] = { type = f.type, mut = f.mut == true, method = false, params = f.params } -- checked: view_written
       index.by_name[f.name] = list
