@@ -1733,8 +1733,7 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
         destination = "mut {integer: " .. show(ctx, element) .. "}"
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
-          " cannot be assigned", Naming.declare_mut(ctx, p.target.object, destination) ..
-          (if destination ~= plain then " (a map: this write may leave a hole in an array)" else "" end) .. read_out(ctx, p.target, base),
+          " cannot be assigned", Naming.declare_mut(ctx, p.target.object, destination, destination ~= plain) .. read_out(ctx, p.target, base),
         { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end)
     end
     if not leaves_no_hole(p) then

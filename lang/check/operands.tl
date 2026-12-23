@@ -325,15 +325,16 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
   elseif all_text(t) then
     fix = "write the test: `" .. text_of(ctx, node) .. " ~= \"\"`" .. narrowed
   elseif tag == "integer" or tag == "number" then
-    local kind = peel(node).kind
-    if kind == "Binary" or kind == "Unary" or kind == "Integer" or kind == "Float" then
+    local at = peel(node)
+    local kind = at.kind
+    if (at.kind == "Binary" and at.op ~= "and" and at.op ~= "or") or kind == "Unary" or kind == "Integer" or kind == "Float" then
       -- What an operator gives is never nil in any declaration, so the test asks whether it is 0.
       fix = "write the test: `" .. text_of(ctx, node) .. " ~= 0`"
     elseif narrowed ~= "" then
       fix = "remove the condition: " .. s .. " is not nil here, and 0 is true in Lua"
     else
-      fix = "remove the condition: " .. s .. " is never nil, and 0 is true in Lua; where it may be nil, declare it `" ..
-        show(ctx, t) .. "?` and write the test `" .. text_of(ctx, node) .. " ~= nil`"
+      fix = "remove the condition: " .. s .. " is never nil, and 0 is true in Lua" .. (if kind == "Name" or kind == "Field" then
+        "; where it may be nil, declare it `" .. show(ctx, t) .. "?` and write the test `" .. text_of(ctx, node) .. " ~= nil`" else "" end)
     end
   end
   report(ctx, "condition_type", node, s .. " is " .. tq(ctx, t) .. ", which is no boolean or optional, so it is no condition",

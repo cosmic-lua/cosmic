@@ -246,12 +246,30 @@ local function declared_type(ctx: Ctx, e: Ast.Node): Type?
   return if member ~= nil then put_in(ctx, owner, member.type) else nil end
 end
 
+--- The declarations that write the field `name` of `decl`, each with the type it gives it, added to `out`: `decl` itself where
+--- it does, and the interfaces it lists, which a field declared again must agree with.
+local function add_writers(decl: Decl, name: string, out: mut {Decl: Type}, order: mut {Decl})
+  local body = decl.body
+  if body == nil or out[decl] ~= nil then return end
+  for _, f in ipairs(body.fields) do
+    if f.name == name then
+      out[decl] = f.type
+      order[#order + 1] = decl
+    end
+  end
+  for _, super in ipairs(body.supers) do
+    if super.tag == "named" then add_writers(super.decl, name, out, order) end
+  end
+end
+
 --- The fix of a write to the view `node`, or of its use where a `mut` collection is wanted: to declare it as `made`
---- (`mut {T}`). For a field it is the whole declaration of the field in the record that has it, since a `mut` before the
---- name of a field (`mut items: {T}`) lets the field be assigned and leaves the collection a view.
-function Naming.declare_mut(ctx: Ctx, node: Ast.Node, made: string): string
+--- (`mut {T}`). For a field it is the whole declaration of the field, in each type that writes it, since a `mut` before the
+--- name of a field (`mut items: {T}`) lets the field be assigned and leaves the collection a view. `sparse` says that `made`
+--- is a map in place of the array the field holds, since the write may leave a hole.
+function Naming.declare_mut(ctx: Ctx, node: Ast.Node, made: string, sparse?: boolean): string
   local at = peel(node)
-  local plain = "declare " .. Context.subject(ctx, node) .. " `" .. made .. "` where it is made or received"
+  local note = if sparse == true then " (a map: this write may leave a hole in an array)" else "" end
+  local plain = "declare " .. Context.subject(ctx, node) .. " `" .. made .. "`" .. note .. " where it is made or received"
   if at.kind ~= "Field" then return plain end
   local above = declared_type(ctx, at.object)
   local owner = if above ~= nil then ctx.store:non_nil(above) else nil end
@@ -264,15 +282,29 @@ function Naming.declare_mut(ctx: Ctx, node: Ast.Node, made: string): string
   local written = if member ~= nil and not member.method then ctx.store:non_nil(member.type) else nil end
   if member == nil or written == nil or not (written.tag == "array" or written.tag == "map") then
     return plain
-  elseif Naming.fixed(ctx, owner.decl.module) then
-    return "write a copy that you make (`local own: " .. made .. " = {}`): a program does not change what a library holds"
   end
-  local optional = if written ~= member.type then "?" else "" end
-  local field, of = "the field `" .. at.name, "` in " .. quoted(Naming.owner(owner.decl))
+  local types: mut {Decl: Type} = {}
+  local writers: mut {Decl} = {}
+  add_writers(owner.decl, at.name, types, writers)
+  local names: mut {string} = {}
+  local open = false
+  for _, decl in ipairs(writers) do
+    if Naming.fixed(ctx, decl.module) then
+      return "write a copy that you make (`local own: " .. made .. " = {}`): a program does not change what a library holds"
+    end
+    names[#names + 1] = quoted(Naming.owner(decl))
+    local t = types[decl]
+    open = open or (t ~= nil and t.open ~= 0)
+  end
+  if #names == 0 then return plain end
+  local field = (if member.mut then "mut " else "" end) .. at.name .. ": "
+  local places = " in " .. table.concat(names, " and in ")
   -- A field whose type names a type parameter is not declared with the type it has here.
-  return "declare " .. (if written.open ~= 0 then field .. of .. " with `mut` before its type: `" .. at.name .. ": mut ...`"
-    else field .. ": " .. made .. optional .. of end) ..
-    (if member.mut then ": the `mut` before `" .. at.name .. "` lets the field be assigned, not its elements" else "" end)
+  if open then
+    return "declare the field `" .. at.name .. "`" .. places .. " with `mut` before its type: `" .. field ..
+      (if sparse == true then "mut {integer: ...}" else "mut ..." end) .. "`" .. note
+  end
+  return "declare the field `" .. field .. made .. (if written ~= member.type then "?" else "" end) .. "`" .. note .. places
 end
 
 --- The module of the first of the union's `members` whose declaration the program cannot edit, or nil. A text has the

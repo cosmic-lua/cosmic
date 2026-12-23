@@ -790,6 +790,10 @@ local function test_a_number_as_a_condition_is_told_to_be_removed_or_declared_op
   assert(has(value, "declare it `number?`") and has(value, "`v ~= nil`") and not has(value, "~= 0"), value)
   local tested = fix("local function f(v: number?)\n  if v ~= nil then\n    if v then end\n  end\nend\n")
   assert(has(tested, "remove the condition: `v` is not nil here") and not has(tested, "declare"), tested)
+  local called = fix("local function f(s: string)\n  if #s and s:len() then end\nend\n")
+  assert(has(called, "write the test: `#s ~= 0`"), called)
+  local answer = fix("local function f(s: string)\n  if s:len() then end\nend\n")
+  assert(has(answer, "remove the condition") and not has(answer, "declare"), answer)
   local masked = fix("local function f(v: integer)\n  if v & 1 then end\nend\n")
   assert(has(masked, "write the test: `v & 1 ~= 0`") and not has(masked, "declare"), masked)
 end
@@ -802,8 +806,7 @@ local function test_a_view_held_by_a_field_is_told_the_whole_declaration_of_the_
   local fixed = fix("items: {string}", "r.items[#r.items + 1] = \"a\"", "view_written")
   assert(fixed == "declare the field `items: mut {string}` in `Room`", fixed)
   local reassigned = fix("mut items: {string: integer}", "r.items[\"a\"] = 1", "view_written")
-  assert(reassigned == "declare the field `items: mut {string: integer}` in `Room`: the `mut` before `items` lets the field " ..
-      "be assigned, not its elements", reassigned)
+  assert(reassigned == "declare the field `mut items: mut {string: integer}` in `Room`", reassigned)
   local optional = fix("items: {string}?", "if r.items ~= nil then r.items[1] = \"a\" end", "view_written")
   assert(optional == "declare the field `items: mut {string}?` in `Room`", optional)
   local passed = fix("items: {string}", "table.insert(r.items, \"a\")", "overload_none")
@@ -814,7 +817,16 @@ local function test_a_view_held_by_a_field_is_told_the_whole_declaration_of_the_
     "view_written").fix
   assert(generic == "declare the field `items` in `Box` with `mut` before its type: `items: mut ...`", generic)
   local hole = fix("items: {string}", "r.items[5] = \"a\"", "view_written")
-  assert(hole == "declare the field `items: mut {integer: string}` in `Room` (a map: this write may leave a hole in an array)", hole)
+  assert(hole == "declare the field `items: mut {integer: string}` (a map: this write may leave a hole in an array) in `Room`", hole)
+  local open_hole = first_error("local record Box<T>\n  items: {T}\nend\nlocal function f(b: Box<string>)\n  b.items[5] = \"a\"\nend\n",
+    "view_written").fix
+  assert(has(open_hole, "`items: mut {integer: ...}` (a map: "), open_hole)
+  -- A field an interface declares is written there, and again where a record that lists it declares it too.
+  local body = "local function f(r: A)\n  r.xs[1] = \"a\"\nend\n"
+  local inherited = first_error("local interface I\n  xs: {string}\nend\nlocal record A is I\n  n: integer\nend\n" .. body, "view_written").fix
+  assert(inherited == "declare the field `xs: mut {string}` in `I`", inherited)
+  local again = first_error("local interface I\n  xs: {string}\nend\nlocal record A is I\n  xs: {string}\nend\n" .. body, "view_written").fix
+  assert(again == "declare the field `xs: mut {string}` in `A` and in `I`", again)
   local nested = first_error("local record In\n  xs: {string}\nend\nlocal record Out\n  ins: {In}\nend\n" ..
       "local function f(o: Out)\n  for _, i in ipairs(o.ins) do i.xs[1] = \"a\" end\nend\n", "view_written").fix
   assert(has(nested, "declare the field `xs: mut {string}` in `In`"), nested)
