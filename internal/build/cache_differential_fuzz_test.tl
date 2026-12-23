@@ -3,15 +3,17 @@
 --- `cosmic test` runs after each with the caches the runs before it left:
 --- those of the project's build directory (what it staged, its compiles,
 --- the files it knows to be laid out, its test records) and the compiles
---- and verdicts that checkouts share, which alone are left where the
---- project moves to another directory. Then both verbs run again, and once
+--- that checkouts share, which alone serve where the project moves to
+--- another directory: a verdict of a test that no sandbox holds is of the
+--- directory it ran in. Then both verbs run again, and once
 --- more with no cache and a new build directory: any difference is a stale
 --- answer.
 ---
 --- The edits are those that a key can miss: a file put back as it was, one
 --- of the same size and date as the one before it, one moved, renamed
 --- over another or only touched, and a fault in a file that another
---- file's answer rests on. What `check` keeps of cosmic's own tree alone
+--- file's answer rests on. Only the first edit of a file meets one the
+--- tool knows by its date, since a file edited just now is read again. What `check` keeps of cosmic's own tree alone
 --- is not covered, since no other project has it: the verdict of a whole
 --- run ([`internal.build.fix.verdict`]), what it read of each file
 --- ([`internal.build.fix.read_memo`]), and the verdicts of the links and
@@ -127,6 +129,7 @@ local function change(root: string, edit: Edit, path: string, which: integer)
   local there = sys.lstat(at)
   if edit == "write" then
     assert(Fs.write(at, support.nth(file_at(path).texts, which)))
+    assert(Fs.set_mtime(at, Clock.now_ns() // Clock.seconds(1)))
   elseif edit == "write and keep the date" then
     if there == nil then return end
     -- In place: the same inode, where [`Fs.write`] puts a new file there.
@@ -161,25 +164,34 @@ local record Caches
   shared?: string
 end
 
---- The starts of the lines that say how a run went, and of the note on the links to symbols that a tree which does not
+--- The lines that say how a run went, as patterns, and the note on the links to symbols that a tree which does not
 --- build leaves unchecked: it says what the last build left, and a new build directory has none.
-local WORK <const>: {string} = { "build: ", "test: declared: ", "test: time: ", "test: shared verdicts: ",
-  "test: observed reads: ", "check: note  links: ", "  its directory is kept: " }
+local WORK <const>: {string} = { "^build: %d+ modules? %(", "^test: declared: ", "^test: time: ",
+  "^test: shared verdicts: none of ", "^test: observed reads: ", "^check: note  links: ", "^  its directory is kept: " }
 
---- What `said`, the output of a run, holds of what it found: each line but those of [`WORK`], up to its counts of the
---- tests that ran and stood and the time it took.
+--- What `said`, the output of a run, holds of what it found: each line but those of [`WORK`], less its counts of the
+--- tests that ran and stood, the time it took and a hint of what the docs of the last build hold.
 local function found(said: string): string
   local lines: mut {string} = {}
   for line in said:gmatch("[^\n]+") do
     local works = false
-    for _, start in ipairs(WORK) do
-      works = works or line:sub(1, #start) == start
+    for _, pattern in ipairs(WORK) do
+      works = works or line:find(pattern) ~= nil
     end
     if not works then
-      lines[#lines + 1] = (line:gsub("; %d+ ran, .*$", ""):gsub(", %d+ ms.*$", ""))
+      lines[#lines + 1] = (line:gsub("; %d+ ran, .*$", ""):gsub(", %d+ ms.*$", ""):gsub(" %-%- see also in docs: .*$", ""))
     end
   end
   return table.concat(lines, "\n")
+end
+
+--- Labels what the run that printed `said` took from its caches.
+local function label_reuse(said: string)
+  if said:find("compiled, [1-9]%d* cached") ~= nil then Fuzz.label("compiles kept") end
+  if said:find("of them taken from another checkout", 1, true) ~= nil then
+    Fuzz.label("compiles shared")
+  end
+  if said:find("; %d+ ran, [1-9]%d* stood") ~= nil then Fuzz.label("tests stood") end
 end
 
 --- What `cosmic <verb>` says of the project in `root`: its exit status and what it [`found`].
@@ -194,6 +206,7 @@ local function answer(root: string, verb: string, caches: Caches): string
   local started = Test.cosmic({ verb }, { cwd = root, env = env, stdout = "capture", stderr = "stdout",
     process_group = true, timeout_ns = Clock.seconds(60) })
   local ran = assert(Child.run(started.argv, started.options))
+  if shared ~= nil then label_reuse(ran.stdout or "") end
   return ("exit %s\n%s"):format(tostring(ran.code), found(ran.stdout or ""))
 end
 
@@ -228,11 +241,13 @@ end
 
 local function fuzz_the_caches_answer_as_a_run_with_none(tmp: string): Fuzz.Target
   tmp = assert(Fs.absolute(tmp))
+  local deep = Env.get("FUZZ_SECONDS") ~= nil
+  local told = false
   local take = projects(tmp .. "/projects")
   return Fuzz.target({
     name = "cache differential",
     gen = gen,
-    max_iters = if Env.get("FUZZ_SECONDS") == nil then PLAIN_ITERS else nil end,
+    max_iters = if deep then nil else PLAIN_ITERS end,
     check = function(input: string): boolean, string
       local base = tmp .. "/run"
       assert(Fs.remove_tree(base))
@@ -264,11 +279,17 @@ local function fuzz_the_caches_answer_as_a_run_with_none(tmp: string): Fuzz.Targ
         local fresh = answer(root, verb, { build = base .. "/fresh-" .. verb })
         Fuzz.label(verb .. (if fresh:sub(1, 7) == "exit 0\n" then " passed" else " failed" end))
         if cached ~= fresh then
-          return false, ("%s with its caches said\n%s\nand with none\n%s"):format(verb, cached, fresh)
+          local why = ("%s with its caches said\n%s\nand with none\n%s"):format(verb, cached, fresh)
+          -- Said at once: an input costs seconds, so the test's time may end before the input is shrunk and reported.
+          if not told then print(table.concat(fields, " ") .. "\n" .. why) end
+          told = true
+          return false, why
         end
       end
       return true, ""
     end,
-    requires = { "check passed", "check failed", "test passed", "test failed" },
+        -- The few inputs of a run that is not deep may miss one, whatever its seed.
+    requires = if deep then { "check passed", "check failed", "test passed", "test failed", "compiles kept",
+      "compiles shared", "tests stood" } else {} end,
   })
 end
