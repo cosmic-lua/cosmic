@@ -90,7 +90,7 @@ function Example.subcommands()
   local function main(argv: {string}): integer
     local ran, why = Flags.dispatch(argv, 1, commands, "ledger")
     if ran == nil then
-      -- A program writes this to standard error: Log.new("ledger"):complain(why).
+      -- A program writes this to standard error: Log.new("ledger"):complain(tostring(why)).
       local said = tostring(why)
       asked[#asked + 1] = said
       return 2
