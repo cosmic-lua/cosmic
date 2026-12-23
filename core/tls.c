@@ -204,6 +204,8 @@ struct session {
   bool ended;
   /* The errno a send or a receive last failed with, 0 for none. */
   int failure;
+  /* Whether [`verified`] refused the peer's chain. */
+  bool refused;
   /* Whether a receive found the peer's socket ended (recv's 0). */
   bool peer_gone;
   /* Whether a read over a socket takes only what the library already
@@ -498,11 +500,14 @@ static struct session *verifying (X509_STORE_CTX *store) {
  * verifies, the root first, `ok` its verdict. A client's adds what the
  * trust store's distrust dates and OneCRL refuse: Mozilla's dates are
  * for server certificates, so a client's chain is held to its roots
- * alone. A server's that does not require a client's certificate takes
- * one that does not verify, and reports its peer unverified. */
+ * alone. The first refusal ends the verification, on a server too: see
+ * [`chain_checked`]. */
 static int verified (int ok, X509_STORE_CTX *store) {
   struct session *s = verifying(store);
-  if (!s->config->client) return s->config->required ? ok : 1;
+  if (!s->config->client) {
+    if (!ok) s->refused = true;
+    return ok;
+  }
   if (!ok) {
     /* The library checks the name before it calls here for any
      * certificate: what else is wrong with the chain is said too. */
@@ -515,6 +520,19 @@ static int verified (int ok, X509_STORE_CTX *store) {
   }
   if (cosmic_roots_distrust(store, &s->note)) return 0;
   return 1;
+}
+
+/* The library's callback that verifies a whole chain, on a server that
+ * does not require a client's certificate: it takes a chain [`verified`]
+ * refused, whose error stays in `store` and reports the peer unverified.
+ * It takes it here, not there, because the library goes on from an error
+ * that [`verified`] takes, and what is left to check of a chain no root
+ * signed costs what its sender chose. A failure that is no refusal (no
+ * memory, an extension that does not parse) ends the handshake. */
+static int chain_checked (X509_STORE_CTX *store, void *context) {
+  (void)context;
+  int ret = X509_verify_cert(store);
+  return ret <= 0 && verifying(store)->refused ? 1 : ret;
 }
 
 /* A new configuration, on the stack, a client's where `client`, with
@@ -690,6 +708,7 @@ static int tls_config (lua_State *L) {
                                       SSL_VERIFY_FAIL_IF_NO_PEER_CERT
                                 : SSL_VERIFY_PEER);
     if (pushed != 0) return pushed;
+    if (!required) SSL_CTX_set_cert_verify_callback(c->ctx, chain_checked, NULL);
   }
   return 1;
 }
@@ -1078,6 +1097,7 @@ static int tls_session (lua_State *L) {
   s->out = NULL;
   s->ended = false;
   s->failure = 0;
+  s->refused = false;
   s->peer_gone = false;
   s->held_only = false;
   s->live = true;

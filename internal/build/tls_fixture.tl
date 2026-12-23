@@ -16,7 +16,8 @@ end
 
 --- The certificate `<name>.pem` and its key: "a" is for localhost and
 --- *.a.test and "b" for 127.0.0.1, both issued by ca.pem, and "client"
---- is a client's, issued by client-ca.pem.
+--- and "explicit" are a client's, issued by client-ca.pem and, through
+--- an intermediate, by explicit-ca.pem.
 function tls_fixture.pair(name: string): Tls.Pair
   return { cert = tls_fixture.read(name .. ".pem"), key = tls_fixture.read(name .. ".key") }
 end
