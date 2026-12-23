@@ -13,16 +13,16 @@ local record compress
 
     -- Feeds a chunk, returning at most `max_bytes` bytes of output (a
     -- decoder's default 1 MiB; an encoder returns everything). nil and a
-    -- Failure on corrupt data, or where the codec's library refuses the
-    -- call; the stream is finished after an error, and after a raise
-    -- inside the call (out of memory). Raises when
+    -- Failure on corrupt data, or where the codec's library fails (it can
+    -- be out of memory); the stream is finished after an error, and after
+    -- a raise inside the call (Lua out of memory). Raises when
     -- `max_bytes` is not positive, and on a finished stream.
     update: function(Stream, chunk: string, max_bytes?: integer): (string) | (nil, Failure)
     -- No more input: returns the remaining output, which for a decoder
     -- is only what follows its drained output (in practice ""). Raises
     -- while [`pending()`] is true, and on a finished stream. nil and a
-    -- Failure if a decoder's compressed stream ended early, or where the
-    -- codec's library refuses the call.
+    -- Failure as `update` gives, or if a decoder's compressed stream ended
+    -- early.
     finish: function(Stream): (string) | (nil, Failure)
     -- Decoder only: whether the end of the compressed data was seen.
     done: function(Stream): boolean
