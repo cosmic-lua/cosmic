@@ -1,12 +1,12 @@
---- `cosmic fix --rename Old=new`: renames a module's member, a field of a record a module declares, or a method of a class,
---- at its declaration and at each place `cosmic uses` finds ([`cosmic.doc`]'s [`Doc.uses`]): a read or a call through the module, an alias of
---- it, or a value the checker typed, and each link to it in a comment or a Markdown file. The rest of the run is the fix it
---- is part of. Where it names no paths, that covers the files written and each Teal file that binds the module by
+--- `cosmic fix --rename Old=new`: renames a module's member, a field of a record a module declares, or a method of a
+--- class, at its declaration and at each place `cosmic uses` finds ([`cosmic.doc`]'s [`Doc.uses`]): a read or a call
+--- through the module, an alias of it, or a value the checker typed, and each link to it in a comment or a Markdown file.
+--- The rest of the run is the fix it is part of. Where it names no paths, that covers the files written and each Teal file that binds the module by
 --- `require`, which it lays out and builds, so a place left there fails that build at its line.
 ---
 --- An edit is made only where it names one place. On a line of code that is a `.old` or `:old` after a name: the only one
---- of the line, or each one after a name that the file binds to the module by `require`, or after the member's own
---- record. A line with more than one and none of those is left as it was. Once those are written, each place the checker
+--- of the line, or each one after a name that the file binds to the module by `require`, or, in the file
+--- that declares it, after the member's own record. A line with more than one and none of those is left as it was. Once those are written, each place the checker
 --- refuses because the record or class has nothing of the old name is renamed too: a key of a table literal, a read, a
 --- write, or a call of a class's method. A line left before is told where none of its places was renamed so. A place on a
 --- union is not renamed, because the name is that of its other members too: the build after names it.
@@ -300,7 +300,9 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
           met[at] = true
           local splice: Splice = { offset = at, length = #old, text = new }
           splices[#splices + 1] = splice
-          lines[file .. ":" .. tostring(problem.y)] = true
+          -- The line of the name, as `uses` gives it: the expression may start on one before.
+          local _, above = text:sub(1, at - 1):gsub("\n", "")
+          lines[file .. ":" .. tostring(above + 1)] = true
         end
       end
       if #splices > 0 then
@@ -380,7 +382,8 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     end
   end
   table.sort(order)
-  -- A use through the member's own record, in its file or another: `Money` of `Money.format`.
+  -- A use through the member's own record in its file: `Money` of `Money.format`. In another file that name may be of
+  -- another record.
   local owner = entry.source_symbol:match("^([%a_][%w_]*)[.:]") or ""
   -- What a link to the member may write, before its last part: the module, the record, or an alias of the module.
   local rest = entry.symbol:sub(1, #entry.symbol - #last)
@@ -395,7 +398,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     local teal = file:match("%.tl$") ~= nil
     local tokens: Lexer.Tokens? = if teal then Lexer.lex(source, file).tokens else nil end
     local owners = aliases(source, entry.module)
-    if owner ~= "" then owners[owner] = true end
+    if owner ~= "" and file == entry.file then owners[owner] = true end
     local splices: mut {Splice} = {}
     local function tell(y: integer, why: string?)
       if why ~= nil then
@@ -426,7 +429,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     table.sort(linked)
     local names: mut {string: boolean} = {
       [dotted(entry.module .. "." .. entry.symbol)] = true, [dotted(entry.symbol)] = true,
-      [dotted(entry.source_symbol)] = true }
+      [dotted(entry.source_symbol)] = true, [dotted(entry.module .. "." .. entry.source_symbol)] = true }
     for alias in pairs(owners) do
       names[dotted(alias .. "." .. rest .. last)] = true
     end
@@ -482,8 +485,8 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
   end
   voice.say("--rename " .. entry.module .. " " .. entry.symbol .. " to " .. new .. ": " ..
       String.counted(count, "place") .. " in " .. String.counted(#written, "file") ..
-      (if #left > 0 then ", " .. String.counted(#left, "line") .. " left" else "" end) ..
-      "; the build below names any place left, " .. clock.took(started))
+      (if #left > 0 then ", " .. String.counted(#left, "line") .. " left"
+        else "; the build below names any place left" end) .. ", " .. clock.took(started))
   return { module = entry.module, written = written, left = told, places = count }
 end
 

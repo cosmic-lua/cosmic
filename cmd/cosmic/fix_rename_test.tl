@@ -142,12 +142,33 @@ local function test_a_rename_tells_two_records_apart_on_one_line(tmp: string)
   assert(Fs.write(project .. "/both.tl",
     "--- Both.\nlocal record Both\n  --- A jar.\n  record Jar\n    name: string\n  end\n\n  --- A pot.\n  record Pot\n" ..
       "    name: string\n  end\nend\n\n--- Their names.\nfunction Both.names(p: Both.Pot, j: Both.Jar): string\n" ..
-      "  return p.name .. j.name\nend\n\nreturn Both\n"))
+      "  return p.name .. j.name\nend\n\n--- The same over two lines.\n" ..
+      "function Both.over(p: Both.Pot, j: Both.Jar): string\n  local out = p\n    .name .. j.name\n  return out\nend\n\n" ..
+      "return Both\n"))
   local result = cosmic(project, { "fix", "--rename", "Both.Pot.name=label" })
   local said = result.stdout .. result.stderr
   assert(result.code == 0, said)
   assert(read(project .. "/both.tl"):find("return p.label .. j.name", 1, true) ~= nil, said)
-  assert(said:find("2 places in 1 file;", 1, true) ~= nil, said)
+  assert(read(project .. "/both.tl"):find("%.label %.%. j%.name\n  return out") ~= nil, said)
+  assert(said:find("3 places in 1 file;", 1, true) ~= nil, said)
+end
+
+--- Two classes of one name, each with a method of the old name and the other of the new one: a call through the name of
+--- the class is not renamed in a file where that name is the other class's.
+local function test_a_rename_of_a_method_leaves_another_class_of_the_name(tmp: string)
+  local project = project_in(tmp)
+  local class_text = "--- A pot.\nlocal class Pot\n  name: string\n\n  --- Opens it.\n  function open(self): string\n" ..
+    "    return self.name\n  end\n"
+  assert(Fs.write(project .. "/pot.tl", class_text .. "end\n\nreturn Pot\n"))
+  assert(Fs.write(project .. "/garden.tl",
+    "local Kitchen = require(\"pot\")\n\n" .. class_text ..
+      "\n  --- Lifts it.\n  function lift(self): string\n    return self.name .. \"!\"\n  end\nend\n\n--- Garden.\n" ..
+      "local record Garden\n  type Pot = Pot\nend\n\n--- Opens both.\n" ..
+      "function Garden.both(k: Kitchen, g: Pot): string\n  return Kitchen.open(k) .. Pot.open(g)\nend\n\nreturn Garden\n"))
+  local result = cosmic(project, { "fix", "--rename", "pot.open=lift" })
+  local said = result.stdout .. result.stderr
+  assert(result.code == 0, said)
+  assert(read(project .. "/garden.tl"):find("return Kitchen.lift(k) .. Pot.open(g)", 1, true) ~= nil, said)
 end
 
 --- A project with a template: a call in a function given to the template is renamed.

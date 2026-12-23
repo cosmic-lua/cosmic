@@ -30,6 +30,8 @@
 --- the module, an alias or a typed value, a write to a field, a key of
 --- a table literal, and links. The run then lays out and builds the
 --- tree as ever, so a place it missed fails the build at its line.
+--- It renames nothing in a code block of a Markdown file, and does not
+--- say so: search those for the old name.
 ---
 --- Links and their definitions are all that it writes to a Markdown or
 --- Zig file: it never reflows or re-indents one. `cosmic check` is the
