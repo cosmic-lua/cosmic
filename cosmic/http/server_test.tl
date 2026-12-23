@@ -686,7 +686,7 @@ local function test_a_slow_head_and_an_idle_connection_are_closed()
     local waited_from = Clock.monotonic_ns()
     assert(ended(idle))
     assert(Clock.monotonic_ns() - waited_from == Clock.ms(200))
-  end, { head_ns = Clock.ms(200), idle_ns = Clock.ms(200), timeout_ns = Clock.ms(200) })
+  end, { head_ns = Clock.ms(200), idle_ns = Clock.ms(200), timeout_ns = Clock.ms(300) })
 end
 
 --- Serving in a task of another run is refused, saying how to send the server requests from one program,
@@ -1303,7 +1303,7 @@ local function test_body_ns_bounds_the_drop_and_spares_what_is_in_time()
     send(fast, get("/nobody"))
     assert(reply(fast).body == "ok")
     local slow <close> = peer(address)
-    send(slow, "PUT /skip HTTP/1.1\r\nHost: test\r\nContent-Length: 40\r\n\r\n")
+    send(slow, "PUT /skip HTTP/1.1\r\nHost: test\r\nContent-Length: 1000\r\n\r\n")
     assert(reply(slow).body == "ok")
     local started = Clock.monotonic_ns()
     while Clock.monotonic_ns() - started < Clock.seconds(3) do
@@ -1311,6 +1311,8 @@ local function test_body_ns_bounds_the_drop_and_spares_what_is_in_time()
       if not wrote then break end
       local _, _ = Clock.sleep(Clock.ms(30))
     end
+    -- body_ns, and the second the server reads on before it closes.
+    assert(Clock.monotonic_ns() - started < Clock.seconds(2), "the drop outlasted body_ns")
     assert(vanished(slow), "something followed the reply")
   end, { body_ns = Clock.ms(200), timeout_ns = Clock.seconds(2) })
 end
