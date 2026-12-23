@@ -764,6 +764,7 @@ local checked_narrowing_test_timeout_s <const> = "120"
 -- The same test then boots that tree with a refused file, which compiles
 -- one module and no C (18 s in a local run), bounded at 120 s: its bound
 -- and the fixture's hold both.
+-- The product's install of zig (`install_timeout_ns` there, 420 s) runs beside that test, on a worker of its own.
 local self_driven_test_timeout_ns <const> = Clock.seconds(600)
 local self_driven_per_test_timeout_s <const> = "540"
 local runtime_test_timeout_ns <const> = Clock.seconds(45)

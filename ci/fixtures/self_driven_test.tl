@@ -81,9 +81,9 @@ Test.policy{
 -- self-driven bounds say the runs), so its bound is 360 s.
 local boot_timeout_ns <const> = Clock.seconds(360)
 
--- An install is one download of about 50 MB, from ziglang.org or a mirror, and 7 s of processor time; a mirror that
--- answers nothing is waited for before the next.
-local install_timeout_ns <const> = Clock.seconds(300)
+-- An install is one download of about 55 MB, from a few mirrors in turn and then ziglang.org. The bound leaves room for
+-- two mirrors that trickle to their own limit of 180 s (internal/build/zig_fetch.tl).
+local install_timeout_ns <const> = Clock.seconds(420)
 
 --- `product` as a tool built from the tree at `tree`, which it runs a file of: the product is built from the checkout
 --- CI booted it in, and a file of a copy of that tree at another path is run by a tool built from that copy or it
@@ -137,9 +137,10 @@ local function test_the_product_boots_its_own_tree_to_itself(tmp: string)
       ", want 5: " .. Fixture.read(refused.err))
 end
 
---- The product, as the next pin, fetches, verifies and unpacks the zig bin/zig.pin names on a host that has none: `bin/zig
---- version` on an empty cache, which installs the release first (internal/build/zig_fetch.tl) and prints what it is. It
---- needs the network, so it runs where the product's boot does and nowhere else.
+--- The product, as the next pin, fetches and unpacks the zig bin/zig.pin names on a host that has none: `bin/zig
+--- version` on an empty cache, which installs the release first (internal/build/zig_fetch.tl) and prints what it is. That
+--- a release of another sha256 is refused is internal/build/zig_fetch_test.tl's to hold. It needs the network, so it runs
+--- where the product's boot does and nowhere else.
 local function test_the_product_installs_zig(tmp: string)
   if Fixture.required("COSMIC_FIXTURE_SELF_BOOT") == "skip" then
     Test.skip("a pull request and a train leave the product's install of zig to the daily run (COSMIC_FIXTURE_SELF_BOOT=skip)")
@@ -147,23 +148,30 @@ local function test_the_product_installs_zig(tmp: string)
   local source = Fixture.required("COSMIC_FIXTURE_SOURCE")
   local cache = tmp .. "/cache"
   assert(sys.mkdir(cache, 0x1c0))
-  local captured = Fixture.succeeded("zig-install", Fixture.call_with_environment(
+  local outcome = Fixture.call_with_environment(
     "zig-install", { source .. "/bin/zig", "version" }, source, tmp .. "/logs", Fixture.environment({
       COSMIC_BOOTSTRAP = Fixture.required("COSMIC_FIXTURE_PRODUCT") .. "/cosmic",
       COSMIC_PORTABLE_CACHE = tmp .. "/portable-cache",
       COSMIC_ZIG = "",
       XDG_CACHE_HOME = cache,
-    }), install_timeout_ns))
+    }), install_timeout_ns)
   local pinned = assert(Fixture.read(source .. "/bin/zig.pin"):match("^version (%S+)\n"), "bin/zig.pin names no version")
-  assert(Fixture.read(captured.out) == pinned .. "\n", "the zig the product installed says it is " ..
-      Fixture.read(captured.out) .. ", want " .. pinned)
   local installed = 0
-  for _, name in ipairs((assert(Fs.list(cache .. "/cosmic/zig")))) do
-    if name:sub(1, #pinned + 1) == pinned .. "-" and assert(Fs.stat(cache .. "/cosmic/zig/" .. name)).kind == "dir" then
-      Fixture.assert_executable(cache .. "/cosmic/zig/" .. name .. "/zig")
-      installed = installed + 1
+  local installs = cache .. "/cosmic/zig"
+  if assert(Fs.status(installs)).exists then
+    for _, name in ipairs((assert(Fs.list(installs)))) do
+      local path = installs .. "/" .. name
+      if name:sub(1, #pinned + 1) == pinned .. "-" and assert(Fs.stat(path)).kind == "dir" and
+          assert(Fs.status(path .. "/zig")).exists then
+        installed = installed + 1
+      end
     end
   end
+  -- Before anything can fail: a failed test's directory is uploaded, and an install is over 600 MB.
+  assert(Fs.remove_tree(cache))
+  local captured = Fixture.succeeded("zig-install", outcome)
+  assert(Fixture.read(captured.out) == pinned .. "\n", "the zig the product installed says it is " ..
+      Fixture.read(captured.out) .. ", want " .. pinned)
   assert(installed == 1, "the product installed " .. tostring(installed) .. " zigs into an empty cache, want 1")
 end
 
