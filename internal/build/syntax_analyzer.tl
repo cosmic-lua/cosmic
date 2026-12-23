@@ -377,19 +377,17 @@ local function symbol_of(stat: Ast.Stat): string
   return ""
 end
 
---- A function's head, from the token `first` (`local` or `function`) to just before its body, which begins at `body`:
---- `function Fs.read(path: string): string?, string`. It ends at the head's own last token, so a comment that opens the
---- body is not read as part of the head; a comment inside the head is left out too, as it would swallow the words
---- after it once the lines are joined.
-local function head_text(chunk: Ast.Chunk, lines: {string}, first: integer, body: Ast.Block): string
+--- A declaration's head, the tokens `first` to `final`, on one line. It ends at the head's own last token, so a comment
+--- that opens the body is not read as part of the head; a comment inside the head is left out too, as it would swallow
+--- the words after it once the lines are joined.
+local function head_text(chunk: Ast.Chunk, lines: {string}, first: integer, final: integer): string
   local tokens = chunk.tokens
-  local start = Node.base(body).first
-  local opener, last = token_at(tokens, first), token_at(tokens, start - 1)
+  local opener, last = token_at(tokens, first), token_at(tokens, final)
   local head: mut {integer: string} = {}
   for line_no = opener.y, last.yend do
     head[line_no] = lines[line_no] or ""
   end
-  for at = first + 1, start - 1 do
+  for at = first + 1, final do
     for _, comment in ipairs(tokens.comments[at] or {}) do
       local line = head[comment.y]
       if line ~= nil then
@@ -416,12 +414,29 @@ local function head_text(chunk: Ast.Chunk, lines: {string}, first: integer, body
   return (joined:gsub("%( ", "("):gsub(" %)", ")"))
 end
 
+--- A function's head, from the token `first` (`local` or `function`) to just before `body`:
+--- `function Fs.read(path: string): string?, string`.
+local function function_head(chunk: Ast.Chunk, lines: {string}, first: integer, body: Ast.Block): string
+  return head_text(chunk, lines, first, Node.base(body).first - 1)
+end
+
+--- The signature of the type declaration `node`: its first line, or, where it lists the types it is, its head to the end
+--- of that list, which may be on other lines or have members after it. The docs read the list from here
+--- ([`internal.cosmic.alias_members`]).
+local function type_signature(chunk: Ast.Chunk, lines: {string}, node: Ast.Node): string
+  local declared = Node.declared(node)
+  local supers: {Ast.TypeName} = if declared ~= nil then declared.supers else {} end
+  local last = supers[#supers]
+  if last == nil then return line_at(lines, line_of(chunk, node)) end
+  return head_text(chunk, lines, Node.base(node).first, last.last)
+end
+
 --- The head of a function declaration `stat`.
 local function function_signature(chunk: Ast.Chunk, lines: {string}, stat: Ast.Stat): string
   if (stat.kind == "LocalFunction") then
-    return head_text(chunk, lines, Node.base(stat).first, stat.fn.body)
+    return function_head(chunk, lines, Node.base(stat).first, stat.fn.body)
   elseif (stat.kind == "Function") then
-    return head_text(chunk, lines, Node.base(stat).first, stat.fn.body)
+    return function_head(chunk, lines, Node.base(stat).first, stat.fn.body)
   end
   return ""
 end
@@ -747,7 +762,7 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
           (member.kind == "Enum")) then
         local name = symbol .. "." .. nested.name.name
         table.insert(out, { symbol = name, source_symbol = name, exported = false, kind = type_kind(member),
-          signature = line_at(lines, line), text = doc_text(nested.name.doc), line = line })
+          signature = type_signature(chunk, lines, member), text = doc_text(nested.name.doc), line = line })
         type_docs(chunk, lines, name, member, out)
       elseif pass == 1 and nested ~= nil then
         local name = symbol .. "." .. nested.name.name
@@ -764,7 +779,7 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
           local name = symbol .. (if meta then "." else ":" end) .. member.name.name
           table.insert(out, { symbol = name, source_symbol = name, exported = false,
             kind = if meta then "metamethod" else "method" end,
-            signature = head_text(chunk, lines, Node.base(member).first, member.body), text = doc_text(member.doc),
+            signature = function_head(chunk, lines, Node.base(member).first, member.body), text = doc_text(member.doc),
             line = line })
         end
       end
@@ -861,7 +876,7 @@ local function docs_of(chunk: Ast.Chunk, lines: {string}): {Entry}, {Entry: bool
       local name = declared.name
       local kind = type_kind(stat)
       table.insert(out, { symbol = name.name, source_symbol = name.name, exported = false, kind = kind,
-        signature = line_at(lines, line), text = doc_text(name.doc), line = line })
+        signature = type_signature(chunk, lines, stat), text = doc_text(name.doc), line = line })
       if kind ~= "type" then
         type_docs(chunk, lines, name.name, stat, out)
       end
