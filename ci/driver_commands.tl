@@ -142,7 +142,7 @@ local commands: {string:Command} = {
   ["carry-find"] = { about = "name the green train's run that tested this commit, whose verdicts and compiles main's push takes",
     usage = "", handler = Carry.find_command },
   ["carry-keys"] = { about = "name the caches a train's job of LEG uploaded, from the file it wrote",
-    usage = "LEG FILE", handler = Carry.keys_command },
+    usage = "LEG SHA FILE", handler = Carry.keys_command },
   ["github-reach"] = { about = "fail where the pinned driver gets no answer from GitHub's API",
     usage = "", handler = GithubReach.command },
   ["zig-prune"] = { about = "remove the zig build outputs no manifest of a current step vouches for",

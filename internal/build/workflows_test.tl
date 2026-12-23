@@ -1703,11 +1703,12 @@ local SKIPPED_ON_A_BRANCH <const>: {string: boolean} = {
 }
 
 --- Every job of the run gates it: none continues on error, so a failed
---- job always fails the run.
+--- job always fails the run. All but `carry`, which tests nothing: where it
+--- fails, main's suites run what it would have let stand.
 local function test_every_job_gates_the_run()
   local jobs = ci_workflow().jobs
   for id, job in pairs(jobs) do
-    assert(job["continue-on-error"] ~= true, id .. " fails without gating")
+    assert((job["continue-on-error"] == true) == (id == "carry"), id .. " gates the run otherwise")
   end
 end
 
@@ -2234,7 +2235,7 @@ local function test_a_gating_download_is_tried_twice()
           end
           assert(waits == 1, where .. ": " .. tostring(waits) .. " steps between the tries sleep and clear, under its `if`")
         elseif is_download(step) then
-          assert(step["continue-on-error"] == true, where .. ": no first try; run it first with continue-on-error and an id, then retry it `if: steps.<id>.outcome == 'failure'`")
+          assert(step["continue-on-error"] == true or job["continue-on-error"] == true, where .. ": no first try; run it first with continue-on-error and an id, then retry it `if: steps.<id>.outcome == 'failure'`")
         end
       end
       for id, count in pairs(retried) do
@@ -2508,7 +2509,7 @@ end
 --- What main's push takes of the train that tested its commit (ci/carry.tl): `jobs` finds the train's run on main's push
 --- alone, `carry` downloads that run's artifacts and no other's and saves them, and the suites wait for it. The train's
 --- suites alone upload them, trimmed, from the very paths the legs restore, since a cache is found only under the path
---- it was saved from. No step of `carry` that reaches a service fails its job.
+--- it was saved from. The archive is unpacked apart from the driver, and only the two caches leave its directory.
 local function test_mains_push_takes_what_its_train_left()
   local jobs = ci_workflow().jobs
   local gate, carry, platform = job_of(jobs, "jobs"), job_of(jobs, "carry"), job_of(jobs, "platform")
@@ -2520,8 +2521,8 @@ local function test_mains_push_takes_what_its_train_left()
     "carry runs otherwise: " .. tostring(carry["if"]))
   assert(table.concat(needs_of(platform), ",") == "jobs,carry", "a suite starts before what the train left is saved")
   local download = step_with_id(carry.steps, "download")
-  assert(is_download(download) and download["continue-on-error"] == true and param(download, "name") == "carry-${{ matrix.leg }}" and
-      param(download, "path") == "${{ runner.temp }}" and param(download, "run-id") == "${{ needs.jobs.outputs.train }}",
+  assert(is_download(download) and param(download, "name") == "carry-${{ matrix.leg }}" and
+      param(download, "path") == "${{ runner.temp }}/carry" and param(download, "run-id") == "${{ needs.jobs.outputs.train }}",
     "carry takes other artifacts")
   local legs: mut {string} = {}
   for name, leg in pairs(platform_legs("train")) do
@@ -2539,6 +2540,9 @@ local function test_mains_push_takes_what_its_train_left()
   local _, torn_down_at = step_named(platform.steps, "tear down the leg")
   assert(torn_down_at < upload_at and upload["if"] == "steps.carry.outcome == 'success'" and upload["continue-on-error"] == true,
     "the train uploads otherwise")
+  local laid = step_named(carry.steps, "lay the train's caches out where the legs restore them")
+  assert(String.starts_with(laid.run or "", 'mv "$RUNNER_TEMP/carry/verdicts" "$RUNNER_TEMP/carry/build-cache" "$RUNNER_TEMP/" && '),
+    "carry lays out more than the caches")
   local restored = param(step_with_id(local_action(LEG_VERDICTS).runs.steps, "verdicts-restore"), "path")
   local compiles = param(step_with_id(platform.steps, "compiles-restore"), "path")
   assert(param(upload, "name") == "carry-${{ matrix.leg }}" and
@@ -2546,12 +2550,15 @@ local function test_mains_push_takes_what_its_train_left()
     "the train uploads other paths than the legs restore")
   for kind, path in pairs({ verdicts = restored, compiles = compiles }) do
     local save = step_named(carry.steps, "save the train's " .. kind .. " as main's")
-    assert(param(save, "path") == path and param(save, "key") == "${{ steps.keys.outputs." .. kind .. " }}" and
-        save["continue-on-error"] == true, "carry saves the " .. kind .. " otherwise")
-    -- Under the name main's own suite would save it: its save's `key`.
+    assert(param(save, "path") == path and param(save, "key") == "${{ steps.keys.outputs." .. kind .. " }}",
+      "carry saves the " .. kind .. " otherwise")
+    -- Under the name main's own suite would save it, its save's `key`, and the commit, by which that suite knows it.
     local own = step_named(platform.steps, if kind == "verdicts" then "save test verdicts" else "save compiles and parses" end)
     local named = map_of(step_with_id(platform.steps, "carry").env)
-    assert(named[kind:upper()] == param(own, "key"), "the train names its " .. kind .. " otherwise than main")
+    local matched = if kind == "verdicts" then "steps.verdicts.outputs.matched-key" else "steps.compiles-restore.outputs.cache-matched-key" end
+    assert((own["if"] or ""):find(" && !endsWith(" .. matched .. ", github.sha) && ", 1, true) ~= nil,
+      "main saves the " .. kind .. " its train left again")
+    assert(named[kind:upper()] == param(own, "key") .. "-${{ github.sha }}", "the train names its " .. kind .. " otherwise than main")
   end
   -- The trims run where the upload does: on a train's suites, and on what saves.
   local carries = assert(map_of(platform.env)["COSMIC_CI_CARRIES"])
@@ -2832,7 +2839,7 @@ end
 local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   local jobs = ci_workflow().jobs
   local gate = job_of(jobs, "ci")
-  assert(table.concat(needs_of(gate), ",") == "jobs,carry,platform,checked" and
+  assert(table.concat(needs_of(gate), ",") == "jobs,platform,checked" and
       gate["if"] == "always() && !(cancelled() && github.event_name == 'pull_request')",
     "the gate needs " .. table.concat(needs_of(gate), ","))
   local passed = step_named(gate.steps, "every job passed")
@@ -2840,10 +2847,9 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   assert(env["RESULT"] == "${{ needs.platform.result }}" and
       env["CHECKED"] == "${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'success' || needs.checked.result }}" and
       env["NARROWING"] == nil and
-      env["CARRY"] == "${{ needs.carry.result == 'skipped' && 'success' || needs.carry.result }}" and
       env["JOBS"] == "${{ github.event_name == 'pull_request' && 'success' || needs.jobs.result }}" and
       env["DRIVER"] == nil and (passed.run or ""):find("DRIVER", 1, true) == nil and
-      (passed.run or ""):match("; (%[.*)$") == "[ \"$REF_TYPE\" != tag ] && [ \"$JOBS\" = success ] && [ \"$CARRY\" = success ] && " ..
+      (passed.run or ""):match("; (%[.*)$") == "[ \"$REF_TYPE\" != tag ] && [ \"$JOBS\" = success ] && " ..
       "[ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]" and passed["if"] == nil and passed["continue-on-error"] == nil,
     "the gate reads other results, or passes one that failed")
   -- A run on a tag fails, so none on a tag named main reads as main's.

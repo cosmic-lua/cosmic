@@ -514,8 +514,11 @@ green train tested, so its `carry` jobs save the verdicts and compiles
 that train's suites uploaded (`carry-<leg>`, kept a day) as main's newest
 caches, before main's suites start and stand on them ([`ci/carry.tl`]).
 A pull request made on the commit thus stands on them a minute or two after
-main moved, not once main's run ends. Where no train tested the commit,
-or a download fails, main's suites run what does not stand. A pull request or a
+main's run starts, not once it ends. (Main's runs go one at a time, so one may
+first wait for the run before it.) Their names end in the commit, and main's
+suites, which would add some 3 tests and 80 compiles, then save none of their
+own. Where no train tested the commit, or `carry` fails, which fails no run,
+main's suites run what does not stand, and save it. A pull request or a
 train stands on what main's last push saved, and a
 train's checked shares on what the last daily run saved. A row stands
 only for a test whose key is the same, so a cache decides how many tests

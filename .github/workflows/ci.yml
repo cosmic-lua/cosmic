@@ -142,11 +142,13 @@
     # each Linux leg's suite: its verdicts and compiles, saved as main's
     # newest before a suite starts. So main's suites stand on them, and a
     # pull request made on the commit need not wait for main's run to end.
-    # Every step may fail: the suites then run what does not stand.
+    # Where it fails the suites run what does not stand, so its failure
+    # fails neither the run nor the gate.
     carry: {
       needs: ["jobs"],
       if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success') && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.jobs.outputs.train != ''",
       name: "carry-${{ matrix.leg }}",
+      "continue-on-error": true,
       strategy: {
         "fail-fast": false,
         matrix: {leg: ["linux-x86_64", "linux-aarch64", "alpine-x86_64"]},
@@ -159,16 +161,15 @@
       steps: [
         {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
         {name: "fetch the pinned CI driver", run: "sh ../.github/scripts/cosmic-driver.sh"},
-        # Into the paths the legs restore them to: a cache is found only
-        # under the path it was saved from.
+        # Into a directory of its own: what an archive holds must not land
+        # on the driver the next step runs.
         {
           name: "download the train's verdicts and compiles",
           id: "download",
-          "continue-on-error": true,
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {
             name: "carry-${{ matrix.leg }}",
-            path: "${{ runner.temp }}",
+            path: "${{ runner.temp }}/carry",
             "run-id": "${{ needs.jobs.outputs.train }}",
             "github-token": "${{ github.token }}",
           },
@@ -176,13 +177,18 @@
         {
           name: "name the train's caches",
           id: "keys",
-          if: "steps.download.outcome == 'success'",
-          run: "cosmic-ci carry-keys \"${{ matrix.leg }}\" \"$RUNNER_TEMP/carry-keys\"",
+          run: "cosmic-ci carry-keys \"${{ matrix.leg }}\" \"${{ github.sha }}\" \"$RUNNER_TEMP/carry/carry-keys\"",
+        },
+        # To the paths the legs restore them to: a cache is found only under
+        # the path it was saved from. An archive keeps no modes, and the
+        # build refuses a cache another user may write.
+        {
+          name: "lay the train's caches out where the legs restore them",
+          run: "mv \"$RUNNER_TEMP/carry/verdicts\" \"$RUNNER_TEMP/carry/build-cache\" \"$RUNNER_TEMP/\" && chmod -R go-w \"$RUNNER_TEMP/verdicts\" \"$RUNNER_TEMP/build-cache\"",
         },
         {
           name: "save the train's verdicts as main's",
           if: "env.COSMIC_CI_SAVES == 'true' && steps.keys.outputs.verdicts != ''",
-          "continue-on-error": true,
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
@@ -192,7 +198,6 @@
         {
           name: "save the train's compiles as main's",
           if: "env.COSMIC_CI_SAVES == 'true' && steps.keys.outputs.compiles != ''",
-          "continue-on-error": true,
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/build-cache",
@@ -616,15 +621,17 @@
             shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}",
           },
         },
-        # A train's, for main's push to save under the names given here: only
-        # a green train's are taken (ci/carry.tl), and one that cannot be
-        # uploaded costs main's push time, never the train.
+        # A train's, for main's push to save under the names given here, which
+        # end in the commit: main's own suites, which add next to nothing to
+        # them, do not save them again (below). Only a green train's are taken
+        # (ci/carry.tl), and one that cannot be uploaded costs main's push
+        # time, never the train.
         {
           name: "name the caches main takes from this train",
           id: "carry",
           if: "env.COSMIC_CI_CARRIES == 'true' && steps.verdicts-trim.outputs.digest != '' && steps.compiles-trim.outputs.digest != ''",
           shell: "sh",
-          env: {VERDICTS: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}", COMPILES: "compiles-${{ matrix.leg }}-${{ steps.compiles-trim.outputs.digest }}"},
+          env: {VERDICTS: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}-${{ github.sha }}", COMPILES: "compiles-${{ matrix.leg }}-${{ steps.compiles-trim.outputs.digest }}-${{ github.sha }}"},
           run: "printf '%s\\n' \"$VERDICTS\" \"$COMPILES\" > \"$RUNNER_TEMP/carry-keys\"",
         },
         {
@@ -648,7 +655,7 @@
         # match no other run.
         {
           name: "save test verdicts",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event.schedule == '41 3 * * 0' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event.schedule == '41 3 * * 0' && env.COSMIC_CI_DECLARED_KEYS == '1') && !endsWith(steps.verdicts.outputs.matched-key, github.sha) && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
@@ -659,7 +666,7 @@
         # stopped short would leave the next only what it reached.
         {
           name: "save compiles and parses",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && steps.compiles-restore.outputs.cache-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && !endsWith(steps.compiles-restore.outputs.cache-matched-key, github.sha) && steps.compiles-restore.outputs.cache-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/build-cache",
@@ -909,7 +916,7 @@
     # since a skipped required check passes.
     ci: {
       name: "${{ github.event_name == 'push' && 'ci' || 'gate' }}",
-      needs: ["jobs", "carry", "platform", "checked"],
+      needs: ["jobs", "platform", "checked"],
       if: "always() && !(cancelled() && github.event_name == 'pull_request')",
       "runs-on": "ubuntu-24.04",
       # actions: to list the train's ref's caches again.
@@ -948,8 +955,6 @@
           env: {
             RESULT: "${{ needs.platform.result }}",
             CHECKED: "${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'success' || needs.checked.result }}",
-            # Main's push alone has it, and only where a train tested the commit.
-            CARRY: "${{ needs.carry.result == 'skipped' && 'success' || needs.carry.result }}",
             JOBS: "${{ github.event_name == 'pull_request' && 'success' || needs.jobs.result }}",
             # A run on a tag fails: its head_branch is the tag's name, so one
             # on a tag named main would read as main's to prerelease.yml, and
@@ -957,7 +962,7 @@
             # code on that tag may have saved.
             REF_TYPE: "${{ github.ref_type }}",
           },
-          run: "echo \"jobs: $JOBS; carry: $CARRY; legs: $RESULT; checked suites: $CHECKED; ref type: $REF_TYPE\"; [ \"$REF_TYPE\" != tag ] && [ \"$JOBS\" = success ] && [ \"$CARRY\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]",
+          run: "echo \"jobs: $JOBS; legs: $RESULT; checked suites: $CHECKED; ref type: $REF_TYPE\"; [ \"$REF_TYPE\" != tag ] && [ \"$JOBS\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]",
         },
         {
           name: "bootstrap the pinned provenance driver",

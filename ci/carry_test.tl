@@ -55,34 +55,36 @@ local function test_a_lookup_that_fails_names_no_run()
   for _, client in ipairs({ refused.client }) do
     local step = StepFake.new()
     assert(Carry.find(ENV, step.step, client) == 0 and #step.outputs == 0)
-    assert(assert(step.printed[1]):find("every test runs again", 1, true) ~= nil)
+    assert(assert(step.printed[1]):find("main takes nothing", 1, true) ~= nil)
   end
   local step = StepFake.new()
   assert(Carry.find(ENV, step.step, nil, "no token") == 0 and #step.outputs == 0)
-  assert(step.printed[1] == "carry-find: no token; every test runs again")
+  assert(step.printed[1] == "carry-find: no token; main takes nothing")
 end
 
---- What `keys` outputs for linux-x86_64 where the train's job wrote `text`.
+--- What `keys` outputs for linux-x86_64 and SHA where the train's job wrote `text`.
 local function keys(text: string): string
   local step = StepFake.new()
-  assert(Carry.keys("linux-x86_64", text, step.step) == 0)
+  assert(Carry.keys("linux-x86_64", SHA, text, step.step) == 0)
   return StepFake.text(step.outputs)
 end
 
---- Each cache is named only as its own kind, of the job's own leg, ended by a digest: a name is a whole line, so no text
+--- Each cache is named only as its own kind, of the job's own leg, and as the commit's: a name is a whole line, so no text
 --- of the file writes another output.
-local function test_keys_names_only_the_legs_own_caches()
-  local verdicts, compiles = "verdicts-linux-x86_64-f265e97c-0de7cf39-25769502", "compiles-linux-x86_64-0123abcd"
+local function test_keys_names_only_the_legs_own_caches_of_the_commit()
+  local verdicts, compiles = "verdicts-linux-x86_64-f265e97c-0de7cf39-25769502-" .. SHA, "compiles-linux-x86_64-0123abcd-" .. SHA
   assert(keys(verdicts .. "\n" .. compiles .. "\n") == "verdicts=" .. verdicts .. "\ncompiles=" .. compiles .. "\n")
   assert(keys(compiles .. "\n") == "compiles=" .. compiles .. "\n")
-  for _, text in ipairs({ "", "verdicts-linux-aarch64-0123\n", "verdicts-linux-x86_64-\n", "verdicts-linux-x86_64-0123-\n",
-      "verdicts-linux-x86_64-0123 x\n", "checks-linux-x86_64-0123\n", "x" .. verdicts .. "\n", "run=7\n" }) do
-    assert(keys(text) == "", text)
+  for _, text in ipairs({ "", "verdicts-linux-aarch64-0123-" .. SHA, "verdicts-linux-x86_64-" .. SHA, "verdicts-linux-x86_64-0123",
+      "verdicts-linux-x86_64-0123-" .. ("cd34"):rep(10), "verdicts-linux-x86_64-01 23-" .. SHA, "checks-linux-x86_64-0123-" .. SHA,
+      "x" .. verdicts, verdicts .. " x", "run=7" }) do
+    assert(keys(text .. "\n") == "", text)
   end
 end
 
---- The command refuses words it does not take, and a train that wrote no names fails no job.
-local function test_the_command_takes_a_leg_and_a_file()
-  assert(Carry.keys_command({ "linux-x86_64" }) == 2)
+--- The command refuses words it does not take, and fails where the train's job left no file.
+local function test_the_command_takes_a_leg_a_commit_and_a_file()
+  assert(Carry.keys_command({ "linux-x86_64", SHA }) == 2)
   assert(Carry.keys_command({}) == 2)
+  assert(Carry.keys_command({ "linux-x86_64", SHA, "/no/such/carry-keys" }) == 1)
 end

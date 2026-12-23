@@ -10,11 +10,12 @@
 ---
 --- A run is taken only where it is a green run of ci.yml, for a push to a
 --- branch `train/`, in this repository, of the commit itself: the jobs of
---- main's push run the same code. Its gate passed, so no cache of its own
---- ref reached it (ci/ref_caches.tl).
+--- main's push run the same code. Its gate passed, so its ref held no cache
+--- of its own when the gate looked (ci/ref_caches.tl).
 ---
---- Without it main's push runs every test, as it does where no train tested
---- its commit. So a lookup that fails names no run, and fails no job.
+--- Without it main's suites stand only on what main saved before, as they do
+--- where no train tested the commit. So a lookup that fails names no run, and
+--- fails no job.
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
@@ -55,7 +56,7 @@ function Carry.find(env: {string:string}, step: StepEnv.Step, client?: GithubApi
   local sha = StepEnv.required(env, "GITHUB_SHA")
   local repository = StepEnv.required(env, "GITHUB_REPOSITORY")
   if client == nil then
-    step.print("carry-find: " .. (absent or "no client") .. "; every test runs again")
+    step.print("carry-find: " .. (absent or "no client") .. "; main takes nothing")
     return 0
   end
   local text, why = GithubApi.get(client, "repos/" .. repository .. "/actions/workflows/ci.yml/runs?head_sha=" .. sha ..
@@ -66,7 +67,7 @@ function Carry.find(env: {string:string}, step: StepEnv.Step, client?: GithubApi
     listed, why = decoded, tostring(trouble)
   end
   if listed == nil then
-    step.print("carry-find: GitHub did not say which runs tested " .. sha .. " (" .. why .. "); every test runs again")
+    step.print("carry-find: GitHub did not say which runs tested " .. sha .. " (" .. why .. "); main takes nothing")
     return 0
   end
   for _, run in ipairs(listed.workflow_runs) do
@@ -78,7 +79,7 @@ function Carry.find(env: {string:string}, step: StepEnv.Step, client?: GithubApi
       return 0
     end
   end
-  step.print("carry-find: no train tested " .. sha .. "; every test runs again")
+  step.print("carry-find: no train tested " .. sha .. "; main takes nothing")
   return 0
 end
 
@@ -91,13 +92,15 @@ end
 
 --- The step that names the caches a train's job of `leg` uploaded, from the
 --- `text` of its `carry-keys` file: the outputs `verdicts` and `compiles`,
---- each only where the file names a cache of that kind and leg. Always 0.
-function Carry.keys(leg: string, text: string, step: StepEnv.Step): integer
+--- each only where the file names a cache of that kind and leg, whose name
+--- ends in the commit `sha`. Main's suites tell by that end that they stand
+--- on a train's, and save none of their own (ci.yml). Always 0.
+function Carry.keys(leg: string, sha: string, text: string, step: StepEnv.Step): integer
   for _, kind in ipairs({ "verdicts", "compiles" }) do
     local prefix = kind .. "-" .. leg .. "-"
     local named = ""
     for line in text:gmatch("[^\n]+") do
-      if line:sub(1, #prefix) == prefix and line:sub(#prefix + 1):match("^[%x-]*%x$") ~= nil then
+      if line:sub(1, #prefix) == prefix and line:sub(#prefix + 1):match("^[%x-]*%x%-(%x+)$") == sha then
         named = line
       end
     end
@@ -110,20 +113,20 @@ function Carry.keys(leg: string, text: string, step: StepEnv.Step): integer
   return 0
 end
 
---- `driver.tl carry-keys LEG FILE`.
+--- `driver.tl carry-keys LEG SHA FILE`: 1 where the train's job left no such file.
 function Carry.keys_command(argv: {string}): integer
-  local leg, path = argv[1], argv[2]
-  if leg == nil or path == nil or #argv ~= 2 then
-    local _, _ = Fs.put(Fs.stderr, "carry-keys: name the leg and the file the train's job wrote\n")
+  local leg, sha, path = argv[1], argv[2], argv[3]
+  if leg == nil or sha == nil or path == nil or #argv ~= 3 then
+    local _, _ = Fs.put(Fs.stderr, "carry-keys: name the leg, the commit and the file the train's job wrote\n")
     return 2
   end
   local step = StepEnv.live(Env.all())
   local text, why = Fs.read(path)
   if text == nil then
     step.print("carry-keys: " .. tostring(why))
-    return 0
+    return 1
   end
-  return Carry.keys(leg, text, step)
+  return Carry.keys(leg, sha, text, step)
 end
 
 return Carry
