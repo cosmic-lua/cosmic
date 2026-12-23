@@ -325,7 +325,7 @@ local record Derp
     --- it raises.
     http?: boolean
     --- Of [`Derp.connect`]: how a host is looked up, as [`Net.resolve`]
-    --- takes it: its `servers` and `hosts_file`, for tests.
+    --- takes it, for tests.
     resolve?: Net.ResolveOptions
   end
 
@@ -654,8 +654,10 @@ end
 --- address of, or nil and why there is none.
 local function looked_up(t: Target, resolve: Net.ResolveOptions?, deadline: integer): ({string}) | (nil, Failure)
   local how = resolve or {}
+  local left_ns = math.max(deadline - Clock.monotonic_ns(), 0)
   local found, why = Net.resolve(t.host, {
-    timeout_ns = math.max(deadline - Clock.monotonic_ns(), 0), servers = how.servers, hosts_file = how.hosts_file })
+    timeout_ns = math.min(how.timeout_ns or left_ns, left_ns), servers = how.servers, hosts_file = how.hosts_file,
+    complete = how.complete })
   if found == nil then return nil, Failure.within(why, "resolving " .. t.host) end
   local addresses: mut {string} = {}
   for _, slot in ipairs(t.slots) do
@@ -669,9 +671,9 @@ local function looked_up(t: Target, resolve: Net.ResolveOptions?, deadline: inte
   return addresses
 end
 
---- Two dials of one server, of which the first to connect is kept: once
---- it is left, the tasks still dialing are cancelled, and a connection
---- they or a killed caller leave is closed.
+--- Two dials of one server, of which the first to connect is kept. As
+--- the scope that holds it ends, by a kill too, it cancels the tasks
+--- still dialing and closes a connection no one took.
 local class Race
   mut tasks: {Poll.Task}
   mut conn?: Net.Conn
@@ -818,7 +820,8 @@ end
 --- has, and they are raced as [`Net.dial`] races them, the families in
 --- turn, until one connects. A [`Node`] that gives an address of one
 --- family alone is dialed there at once, while its host name is looked
---- up for the other. Nil and a [`Failure`]
+--- up for the other, whose addresses are dialed too once the first
+--- fails or has had a second. Nil and a [`Failure`]
 --- where none connects, TLS fails, or the login fails.
 ---
 --- Looking the host up and connecting last at most 10 seconds together,
