@@ -79,3 +79,30 @@ local function test_standalone_reads_a_file_and_never_runs_it(tmp: string)
   local unused = tool_fixture.cosmic(tmp, { "check", "--standalone", "unused.tl" })
   assert(unused.code == 1 and unused.out:find("unused_variable", 1, true) ~= nil, unused.out .. unused.err)
 end
+
+--- `--trusted` lists what a project's file rests on: the library's C modules and marked findings, and no error of its own.
+--- It takes files, no other option, and a file that the tree holds.
+local function test_trusted_lists_what_a_file_rests_on(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/other.tl", 'local Hash = require("cosmic.hash")\nlocal record other\nend\n' ..
+      'function other.name(): string\n  return Hash.hex_sha256("x")\nend\nreturn other\n'))
+  assert(Fs.write(root .. "/user.tl", 'local n = require("other")\nprint(n.name())\n'))
+  local listed = tool_fixture.cosmic(root, { "check", "--trusted", "user.tl" })
+  assert(listed.code == 0 and listed.out:find("internal.cosmic.hash (the module, required by cosmic/hash.tl)\n", 1, true) ~= nil,
+    listed.out .. listed.err)
+  assert(listed.err:find(" modules read: ", 1, true) ~= nil and listed.err:find("Lua's library", 1, true) ~= nil, listed.err)
+  local missing = tool_fixture.cosmic(root, { "check", "--trusted", "nowhere.tl" })
+  assert(missing.code == 5 and missing.err:find("nowhere.tl: no module of the tree's build", 1, true) ~= nil, missing.err)
+  local broken = tmp .. "/broken"
+  assert(Fs.mkdirs(broken))
+  assert(Fs.write(broken .. "/wrong.tl", 'local n: integer = "text"\nreturn n\n'))
+  local unbuilt = tool_fixture.cosmic(broken, { "check", "--trusted", "wrong.tl" })
+  assert(unbuilt.code == 5 and unbuilt.out == "" and unbuilt.err:find("there is none: ", 1, true) ~= nil and
+      unbuilt.err:find("not_assignable", 1, true) ~= nil, unbuilt.out .. unbuilt.err)
+  for _, words in ipairs({ { "check", "--trusted" }, { "check", "--trusted", "--standalone", "user.tl" },
+      { "check", "--trusted", "--changed", "user.tl" } }) do
+    local refused = tool_fixture.cosmic(root, words)
+    assert(refused.code == 2 and refused.err:find("--trusted takes the files to read", 1, true) ~= nil, refused.err)
+  end
+end

@@ -22,6 +22,16 @@
 --- only: it takes what `cosmic --standalone` runs, and refuses an unused
 --- name too.
 ---
+--- `--trusted` checks nothing: it lists what the checker takes on trust in
+--- the files named and in each module they require, a `file:line` each.
+--- These are the declarations of C functions, with how many lines use
+--- each, and the markers that hold a finding in place (`-- checked: any_use`),
+--- `cast_refused` for a cast. The declarations of Lua's own library are
+--- trusted by every file, and only its summary says so. It builds the
+--- tree first, as `uses` does. In a tree that is not cosmic's own, the
+--- program does not record which members the standard library uses, so
+--- it lists the declarations of those by module.
+---
 --- `cosmic help fix` says which files a tree's check reads.
 --- @public
 
@@ -34,11 +44,14 @@ local command: Flags.Command = {
     { line = "", about = "check the tree" },
     { line = "tally.tl", about = "check one file, in its tree where it has one" },
     { line = "--standalone script.tl", about = "check a file's types alone, with no tree" },
+    { line = "--trusted tally.tl", about = "list what the check of a file takes on trust" },
   },
   spec = {
     ["--changed"] = { about = "in cosmic's own tree, check the layout of only the paths named, which " ..
         "changed since the whole tree passed; what spans files still covers it all" },
     ["--standalone"] = { about = "check the types of each file alone, against the standard library, with no tree" },
+    ["--trusted"] = { about = "check nothing: list the declarations of C functions, the markers and the casts that the " ..
+        "files, and all they require, rest on" },
   },
 }
 
