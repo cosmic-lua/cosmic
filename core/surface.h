@@ -41,6 +41,13 @@ void cosmic_surface_close (lua_State *L);
  * closes it all, so Lua's own asserts that every byte came back run. */
 void cosmic_surface_finish (lua_State *L);
 
+/* Writes into `out` where an error now being raised was raised, for a
+ * message handler: "chunk:line" of the first frame from `level` up that runs
+ * a Lua function outside the standard library (`cosmic.*`), whose line is the
+ * program's own, or else of the first that runs one. False, with `out`
+ * untouched, where the stack holds none. Allocates nothing. */
+bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size);
+
 /* If `name` is a library the surface removed (io, os, debug), pushes
  * what to write instead and returns true; otherwise pushes nothing and
  * returns false. */

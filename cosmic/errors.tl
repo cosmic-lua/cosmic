@@ -6,6 +6,7 @@
 --- is for the place that reports one to a person, where the message
 --- alone is not enough.
 
+local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local errors = require("internal.cosmic.errors")
@@ -280,6 +281,77 @@ function Errors.guidance(message: string): string?
     end
   end
   return nil
+end
+
+--- Line `line` of `text` without its indent, or "" where it has none.
+local function line_of(text: string, line: integer): string
+  local at = 1
+  for _ = 2, line do
+    local newline = text:find("\n", at, true)
+    if newline == nil then
+      return ""
+    end
+    at = newline + 1
+  end
+  local found = text:match("^[ \t]*([^\r\n]*)", at)
+  return found or ""
+end
+
+--- `cosmic: at <file>:<line>: <that line>` for line `line` of the chunk
+--- `name`: a module some database holds, or else the file a run without a
+--- tree loaded -- the one `cosmic <file.tl>` was given, whose chunk is named
+--- as its module, or the path `--standalone` names its chunk by. Nil where
+--- the line cannot be read.
+local function shown(name: string, line: integer): string?
+  local held = Store.module_source(name)
+  local file = name
+  local text: string? = nil
+  if held ~= nil then
+    file, text = held.file, held.text
+  else
+    if name == source_run.main then
+      file = source_run.script or name
+    end
+    if file:sub(-3) == ".tl" then
+      local read, _ = Fs.read(file)
+      text = read
+    end
+  end
+  local said = if text ~= nil then line_of(text, line) else "" end
+  if said == "" then
+    return nil
+  end
+  return "cosmic: at " .. file .. ":" .. tostring(line) .. ": " .. said .. "\n"
+end
+
+--- Where the uncaught error whose text is `message` was raised, as the line
+--- `cosmic: at <file>:<line>: <that line>` cosmic prints beneath it, or nil.
+--- The place is the `module:line: ` a Lua error opens with, where it names a
+--- module of the program. Otherwise it is `raised`, the "chunk:line" the error was
+--- raised at, since a value raised by `!`, `assert` or `error(e, 0)` carries
+--- none; one whose source cannot be read is told as it is, unless the
+--- message opens with it already.
+function Errors.position(message: string, raised?: string): string?
+  local name, line = message:match("^([%w%._%-]+):(%d+):")
+  local at = if line ~= nil then math.tointeger(tonumber(line)) else nil end
+  if name ~= nil and at ~= nil and at > 0 and Store.module_source(name) ~= nil then
+    return shown(name, at)
+  end
+  if raised == nil then
+    return nil
+  end
+  local chunk, number = raised:match("^(.*):(%d+)$")
+  local raised_at = if number ~= nil then math.tointeger(tonumber(number)) else nil end
+  if chunk ~= nil and raised_at ~= nil then
+    local said = shown(chunk, raised_at)
+    if said ~= nil then
+      return said
+    end
+  end
+  if message:sub(1, #raised + 1) == raised .. ":" then
+    return nil
+  end
+  return "cosmic: at " .. raised .. "\n"
 end
 
 --- The call stack as text, with `message` at the top when one is given.

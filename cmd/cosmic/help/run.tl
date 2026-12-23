@@ -16,6 +16,9 @@
 --- - a whole number from 0 to 255, or text that holds one: that number;
 --- - anything else: an error, and exit 2.
 ---
+--- An error that nothing caught exits 1, and prints its message and the
+--- line of the program it was raised on.
+---
 --- The file's top level finds the same words in its `...`, each a
 --- `string?`, and in the global `arg`. A module the file requires finds
 --- its own name in its `...`, as `require` gives it. So does the main

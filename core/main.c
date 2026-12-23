@@ -7,7 +7,6 @@
 #define _DEFAULT_SOURCE /* realpath, as glibc and musl hide it under -std=c11 */
 #define _DARWIN_C_SOURCE
 
-#include <ctype.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -22,9 +21,7 @@
 #include "boot.h"
 #include "check.h"
 #include "coverage.h"
-#include "compress.h"
 #include "executable.h"
-#include "memory.h"
 #include "process.h"
 #include "profile.h"
 #include "socket.h"
@@ -195,140 +192,58 @@ static bool open_database (const char *path, int given,
   return true;
 }
 
-/* Returns what [`cosmic.errors`]'s `guidance` says beneath the uncaught
- * error at 1: the catalog's guidance for it, as lines to print, or
- * nothing. */
-static int ask_guidance (lua_State *L) {
-  lua_getglobal(L, "require");
-  lua_pushliteral(L, "cosmic.errors");
-  lua_call(L, 1, 1);
-  lua_getfield(L, -1, "guidance");
-  lua_pushvalue(L, 1);
-  lua_call(L, 1, 1);
+/* Where the stack stood when the error that ended the program was raised
+ * ([`cosmic_surface_raised`]), or "" where no Lua frame did. Kept here and
+ * not in the state, since noting it must not allocate. */
+static char raised[256];
+
+/* The message handler of the program's run: notes where the error was
+ * raised, before the stack unwinds, and hands the error on. */
+static int note_raised (lua_State *L) {
+  if (!cosmic_surface_raised(L, 1, raised, sizeof raised)) {
+    raised[0] = '\0';
+  }
+  lua_settop(L, 1);
   return 1;
 }
 
-/* Prints the guidance [`Errors.guidance`] finds for the uncaught error on
- * top of the stack, the one policy of a report that is more than its
- * message and line, and leaves the stack as it was. The state is sound
- * after the failed call that raised it; anything that goes wrong asking
- * -- memory, a catalog that raises -- prints nothing more. */
-static void print_guidance (lua_State *L) {
+/* Calls [`cosmic.errors`]'s function named by the light userdata at 1 with
+ * the uncaught error at 2 and where it was raised, and returns what it says
+ * beneath the error, as lines to print, or nothing. */
+static int ask_errors (lua_State *L) {
+  const char *ask = lua_touserdata(L, 1);
+  lua_getglobal(L, "require");
+  lua_pushliteral(L, "cosmic.errors");
+  lua_call(L, 1, 1);
+  lua_getfield(L, -1, ask);
+  lua_pushvalue(L, 2);
+  if (raised[0] == '\0') {
+    lua_pushnil(L);
+  } else {
+    lua_pushstring(L, raised);
+  }
+  lua_call(L, 2, 1);
+  return 1;
+}
+
+/* Prints what [`cosmic.errors`]'s function `ask` says beneath the uncaught
+ * error on top of the stack, and leaves the stack as it was. The state is
+ * sound after the failed call that raised it; anything that goes wrong
+ * asking -- memory, a catalog that raises -- prints nothing more. */
+static void print_beneath (lua_State *L, char *ask) {
   int top = lua_gettop(L);
-  if (!lua_checkstack(L, 2)) {
+  if (!lua_checkstack(L, 3)) {
     return;
   }
-  lua_pushcfunction(L, ask_guidance);
+  lua_pushcfunction(L, ask_errors);
+  lua_pushlightuserdata(L, ask);
   lua_pushvalue(L, top);
-  if (lua_pcall(L, 1, 1, 0) == LUA_OK && lua_type(L, -1) == LUA_TSTRING) {
+  if (lua_pcall(L, 2, 1, 0) == LUA_OK && lua_type(L, -1) == LUA_TSTRING) {
     size_t len = 0;
     const char *text = lua_tolstring(L, -1, &len);
     fwrite(text, 1, len, stderr);
   }
   lua_settop(L, top);
-}
-
-static bool source_line (lua_State *L, const char *name, long line);
-
-/* Where an uncaught error's message says it was raised, as the source
- * it names: a Lua error message opens `chunk:line: `, and a module's
- * chunk name is its import path, so the line is one of that module's
- * own Teal lines -- tl's generated Lua keeps the line numbers of the
- * Teal it came from. Prints `cosmic: at <file>:<line>: <that line>`
- * from the first database, in the store's search order, that holds the module,
- * and says whether it did. */
-static bool source_position (lua_State *L, const char *message) {
-  if (message == NULL) {
-    return false;
-  }
-  const char *colon = strchr(message, ':');
-  if (colon == NULL || colon == message) {
-    return false;
-  }
-  size_t name_len = (size_t)(colon - message);
-  for (size_t i = 0; i < name_len; i++) {
-    unsigned char c = (unsigned char)message[i];
-    if (!isalnum(c) && c != '.' && c != '_' && c != '-') {
-      return false;
-    }
-  }
-  char *after = NULL;
-  long line = strtol(colon + 1, &after, 10);
-  if (after == colon + 1 || line <= 0 || *after != ':') {
-    return false;
-  }
-  char name[256];
-  if (name_len >= sizeof name) {
-    return false;
-  }
-  memcpy(name, message, name_len);
-  name[name_len] = '\0';
-  /* A read of one module by name, as a test that started this process is
-   * told (`cosmic_store_observe`, core/store.c). */
-  cosmic_store_observe(name, true);
-  bool shown = source_line(L, name, line);
-  cosmic_store_observe(NULL, false);
-  return shown;
-}
-
-/* Prints line `line` of module `name`'s source from the first database
- * that holds it, and answers whether it printed one. */
-static bool source_line (lua_State *L, const char *name, long line) {
-  int count = cosmic_store_count(L);
-  for (int index = 1; index <= count; index++) {
-    sqlite3 *db = cosmic_store_database(L, index);
-    if (db == NULL) {
-      continue;
-    }
-    sqlite3_stmt *stmt = NULL;
-    const char *sql = "SELECT file, source FROM main.modules WHERE path = ?1";
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
-      continue;
-    }
-    sqlite3_bind_text(stmt, 1, name, -1, SQLITE_STATIC);
-    bool owned = false;
-    bool found = false;
-    unsigned char *source = NULL;
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-      owned = true;
-      const char *file = (const char *)sqlite3_column_text(stmt, 0);
-      /* The build stores source deflated ([`internal.build.writer`]). A row that
-       * will not inflate prints no line rather than a wrong one. */
-      const void *stream = sqlite3_column_blob(stmt, 1);
-      size_t stream_len = (size_t)sqlite3_column_bytes(stmt, 1);
-      size_t source_len = 0;
-      if (stream != NULL &&
-          cosmic_inflate_raw(stream, stream_len,
-                             /* the store's own limit: no more than the
-                              * database holds as one value */
-                             (size_t)sqlite3_limit(db, SQLITE_LIMIT_LENGTH, -1),
-                             &source, &source_len) != NULL) {
-        source = NULL;
-      }
-      const char *p = source == NULL ? "" : (const char *)source;
-      for (long at = 1; at < line && *p != '\0'; at++) {
-        const char *nl = strchr(p, '\n');
-        p = nl == NULL ? p + strlen(p) : nl + 1;
-      }
-      const char *nl = strchr(p, '\n');
-      size_t len = nl == NULL ? strlen(p) : (size_t)(nl - p);
-      while (len > 0 && (*p == ' ' || *p == '\t')) {
-        p++;
-        len--;
-      }
-      if (len > 0) {
-        fprintf(stderr, "cosmic: at %s:%ld: %.*s\n", file == NULL ? name : file,
-                line, (int)len, p);
-        found = true;
-      }
-    }
-    cosmic_free(source);
-    sqlite3_finalize(stmt);
-    if (owned) {
-      return found;
-    }
-  }
-  return false;
 }
 
 /* The text of the error object at 1 that is no string or number: what
@@ -367,9 +282,15 @@ static int failed (lua_State *L) {
   }
   const char *message = lua_tostring(L, -1);
   fprintf(stderr, "cosmic: %s\n", message == NULL ? "failed" : message);
-  source_position(L, message);
-  if (message != NULL) {
-    print_guidance(L);
+  static char position[] = "position", guidance[] = "guidance";
+  if (message == NULL) {
+    /* The error left has no text: its place is asked for a message of none. */
+    lua_pushliteral(L, "");
+    print_beneath(L, position);
+    lua_pop(L, 1);
+  } else {
+    print_beneath(L, position);
+    print_beneath(L, guidance);
   }
   return 1;
 }
@@ -426,9 +347,10 @@ static int run_main (lua_State *L, int argc, char **argv) {
   }
 
   struct entry entry = {main_name, argc, argv, 0};
+  lua_pushcfunction(L, note_raised);
   lua_pushcfunction(L, enter_main);
   lua_pushlightuserdata(L, &entry);
-  if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+  if (lua_pcall(L, 1, 0, -3) != LUA_OK) {
     return failed(L);
   }
   return entry.status;

@@ -4,7 +4,11 @@
 --- (cosmic/errors_example.tl shows it over the binary's own catalog).
 local Errors = require("cosmic.errors")
 local Sqlite = require("cosmic.sqlite")
+local Store = require("cosmic.store")
 local Test = require("cosmic.test")
+
+-- The place of an error is read from this module's own source.
+Test.policy{ store_text = true }
 
 --- A catalog row: its message, its own guidance (nil to take the doc
 --- comment of `symbol` in `module` instead), and where it was found.
@@ -214,4 +218,18 @@ local function test_trace_refuses_a_level_below_one()
   Test.raises(function() Errors.trace(nil, 0) end, "level must be at least 1")
   Test.raises(function() Errors.trace(nil, -1) end)
   assert(Errors.trace(nil, 1000) == "stack traceback:")
+end
+
+--- Where an error was raised is told from the message where it names a module the store holds, from where it was raised
+--- otherwise, and not twice.
+local function test_the_place_of_an_error_is_told_once()
+  local here = assert(Store.module_source("cosmic.errors_test"))
+  assert(here.file == "cosmic/errors_test.tl", here.file)
+  local said = Errors.position("cosmic.errors_test:4: boom", "elsewhere:9")
+  assert(said ~= nil and said:find("cosmic: at cosmic/errors_test.tl:4: ", 1, true) == 1, tostring(said))
+  assert(Errors.position("/nope: No such file", "cosmic.errors_test:4") == said, "the place it was raised")
+  assert(Errors.position("port:80: refused", "chunk:3") == "cosmic: at chunk:3\n", "a word and a number are no place")
+  assert(Errors.position("chunk:3: boom", "chunk:3") == nil, "the message says it")
+  assert(Errors.position("boom") == nil)
+  assert(Errors.position("cosmic.errors_test:99999: boom", "cosmic.errors_test:99999") == nil, "no such line")
 end

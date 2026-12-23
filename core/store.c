@@ -182,15 +182,6 @@ static void watch_binary (const char *named, const char *column) {
   cosmic_store_observe_all(why);
 }
 
-void cosmic_store_observe (const char *name, bool begin) {
-  if (!begin) {
-    observed.by_name--;
-    return;
-  }
-  observe(name);
-  observed.by_name++;
-}
-
 void cosmic_store_write_observed (int fd) {
   if (cosmic_store_unfolded)
     cosmic_store_observe_all("a process gathered its own processes' reads and took none into its own");

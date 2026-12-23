@@ -144,6 +144,48 @@ static int surface_where (lua_State *L) {
   return 1;
 }
 
+/* Whether `chunk` is a module of the standard library or its internals. */
+static bool library_chunk (const char *chunk) {
+  return strncmp(chunk, "cosmic.", 7) == 0 ||
+         strncmp(chunk, "internal.cosmic.", 16) == 0;
+}
+
+bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size) {
+  lua_Debug ar;
+  bool found = false;
+  for (; lua_getstack(L, level, &ar); level++) {
+    lua_getinfo(L, "Sl", &ar);
+    if (ar.currentline <= 0) {
+      continue;
+    }
+    /* A chunk named by '@' or '=' is told by its whole name, which
+     * `short_src` cuts. */
+    const char *chunk = ar.source[0] == '@' || ar.source[0] == '=' ? ar.source + 1 : ar.short_src;
+    bool library = library_chunk(chunk);
+    if (library && found) {
+      continue;
+    }
+    found = true;
+    snprintf(out, size, "%s:%d", chunk, ar.currentline);
+    if (!library) {
+      break;
+    }
+  }
+  return found;
+}
+
+/* [`cosmic_surface_raised`] for a message handler written in Teal, which
+ * calls this: the frame that raised is above the handler's, at 2. */
+static int surface_raised (lua_State *L) {
+  char place[256];
+  if (cosmic_surface_raised(L, 2, place, sizeof place)) {
+    lua_pushstring(L, place);
+  } else {
+    lua_pushnil(L);
+  }
+  return 1;
+}
+
 /* `table`: returns the table of the program's globals, which `load`
  * takes as the environment of a chunk that needs all of them. */
 static int globals_table (lua_State *L) {
@@ -159,7 +201,9 @@ static int open_globals (lua_State *L) {
 }
 
 static int open_errors (lua_State *L) {
-  lua_createtable(L, 0, 3);
+  lua_createtable(L, 0, 4);
+  lua_pushcfunction(L, surface_raised);
+  lua_setfield(L, -2, "raised");
   lua_pushcfunction(L, surface_where);
   lua_setfield(L, -2, "where");
   lua_pushcfunction(L, surface_trace);

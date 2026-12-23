@@ -131,7 +131,7 @@ Every verb exits with one of these codes:
 
 `cosmic sandbox` adds 124 to 127, and `cosmic lsp` gives 1 the meaning its
 protocol does. A verb that runs a program (a file run, `-e`, `--standalone`,
-`sandbox`, `tailscale run`) exits with the program's status.
+`sandbox`, `tailscale run`) exits with the program's status, or 1 if it raised.
 
 Standard output holds the result alone. Standard error says what went wrong,
 and ends with a summary: `fix: 3 Teal files, 0 fixed, 12 ms`. A verb whose
