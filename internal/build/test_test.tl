@@ -95,7 +95,7 @@ local function test_the_feature_check_costs_no_more_for_the_modules_a_worker_loa
     local _ = test.reached(reaches, few, few)
   end, function()
     local _ = test.reached(reaches, many, many)
-  end, 2)
+  end, 1.5)
   assert(ok, "four times the modules loaded " .. why)
 end
 

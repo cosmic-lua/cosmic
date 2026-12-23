@@ -21,6 +21,7 @@
 #include "hook.h"
 #include "meta.h"
 #include "profile.h"
+#include "surface.h"
 #include "lauxlib.h"
 #include "lapi.h"
 /* setsvalue2s checks the string is live when Lua is built with its own
@@ -773,6 +774,7 @@ static int coverage_budget (lua_State *L) {
   luaL_argcheck(L, count >= 0, 1, "is negative");
   Collector *collector = current_collector(L);
   if (!collector) return 0;
+  if (cosmic_steps_counting()) return luaL_error(L, "budget: steps are being counted");
   collector->budget = count;
   install_hook(L, collector);
   return 0;
@@ -891,5 +893,37 @@ int cosmic_open_budget (lua_State *L) {
   lua_createtable(L, 0, 1);
   lua_pushcfunction(L, coverage_budget);
   lua_setfield(L, -2, "budget");
+  return 1;
+}
+
+/* count(work): calls `work` and returns the VM instructions it ran and the
+ * bytes Lua's allocator gave it. The collector stands still meanwhile, so
+ * that no finalizer's instructions, nor a string made again because it was
+ * collected, are counted. What `work` raises is raised again. */
+static int steps_count (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TFUNCTION);
+  lua_settop(L, 1);
+  Collector *collector = current_collector(L);
+  if (cosmic_steps_counting() || (collector && collector->budget > 0)) {
+    return luaL_error(L, "count: steps are being counted, or a budget is armed");
+  }
+  int collecting = lua_gc(L, LUA_GCISRUNNING);
+  lua_gc(L, LUA_GCSTOP);
+  int64_t before = cosmic_surface_given();
+  cosmic_steps_start(L);
+  int status = lua_pcall(L, 0, 0, 0);
+  int64_t steps = cosmic_steps_stop(L);
+  int64_t bytes = cosmic_surface_given() - before;
+  if (collecting) lua_gc(L, LUA_GCRESTART);
+  if (status != LUA_OK) return lua_error(L);
+  lua_pushinteger(L, (lua_Integer)steps);
+  lua_pushinteger(L, (lua_Integer)bytes);
+  return 2;
+}
+
+int cosmic_open_steps (lua_State *L) {
+  lua_createtable(L, 0, 1);
+  lua_pushcfunction(L, steps_count);
+  lua_setfield(L, -2, "count");
   return 1;
 }

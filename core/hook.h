@@ -1,9 +1,9 @@
 /*
  * Lua's one hook slot, shared. A thread has one hook function, one event
  * mask and one instruction count, and three parts of the core want them:
- * coverage counts lines (core/coverage.c), the instruction budget counts
- * instructions (core/coverage.c), and the profiler takes a sample at the
- * instruction after its timer fires (core/profile.c). Each asks here for
+ * coverage counts lines (core/coverage.c), the instruction budget and the
+ * count of steps count instructions (core/coverage.c), and the profiler
+ * takes a sample at the instruction after its timer fires (core/profile.c). Each asks here for
  * what it wants, and the one hook this installs gives each event to the
  * part it is for, so none turns another off.
  */
@@ -12,6 +12,7 @@
 #define COSMIC_HOOK_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "lua.h"
 
 /* Sets what coverage and the budget want of the calling thread `L`, and
@@ -19,6 +20,18 @@
  * while `lines` is set, and a count event every `budget` instructions
  * while it is above 0. Neither clears a sample the profiler armed. */
 void cosmic_hook_set (lua_State *L, int lines, int budget);
+
+/* Starts a count, from 0, of the VM instructions `L` runs, and of those the
+ * threads it makes from now on run. The budget and the count want the one
+ * count event, so no budget may be armed before [`cosmic_steps_stop`]. */
+void cosmic_steps_start (lua_State *L);
+
+/* Ends the count `L` started and returns it: exact for `L`, and short of
+ * up to 1,000 instructions for each thread it made. */
+int64_t cosmic_steps_stop (lua_State *L);
+
+/* Whether a count is running. */
+bool cosmic_steps_counting (void);
 
 /* Arms a count event at `L`'s next instruction, for the profiler, and
  * keeps what `L` had to give back after it. Safe in a signal handler: it
