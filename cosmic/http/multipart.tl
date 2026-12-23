@@ -197,7 +197,7 @@ local function seek_first(p: Parser): (true) | (nil, Failure)
     local at = p.buf:find(p.delim, 1, true)
     if at ~= nil then
       if dropped + at - 1 > p.max_header_bytes then return nil, no_boundary(p) end
-      p.buf = p.buf:sub(at + #p.delim)
+      p.at = at + #p.delim
       return true
     end
     if #p.buf > keep then
