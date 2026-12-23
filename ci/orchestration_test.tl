@@ -161,6 +161,31 @@ local function append(base: {string}, values: {string}): {string}
   return out
 end
 
+--- An operations database that is a link into the checkout is refused
+--- before a phase runs, and the file it names is left as it was.
+local function test_an_operations_database_linked_into_the_checkout_is_refused(tmp: string)
+  local base, project = command(tmp)
+  local candidate = tmp .. "/candidate"
+  assert(Fs.mkdirs(candidate))
+  assert(Fs.write(candidate .. "/AGENTS.md", "fixture\n"))
+  local runner_temp = tmp .. "/runner-temp"
+  assert(Fs.mkdirs(runner_temp .. "/cosmic-ci"))
+  -- A real database, so a driver that opened it would change it: a plain
+  -- file would only make the open fail.
+  local linked = candidate .. "/linked.db"
+  local seed = assert(Sqlite.open(linked, { writable = true }))
+  assert(seed:exec("CREATE TABLE linked (id INTEGER PRIMARY KEY)"))
+  assert(seed:close())
+  local before = Hash.hex_sha256((assert(Fs.read(linked))))
+  assert(Fs.symlink(linked, runner_temp .. "/cosmic-ci/operations.db"))
+  local refused = Fixture.call("linked-database", append(base, { "platform", "local" }), project,
+    tmp .. "/logs", context(candidate, runner_temp, { TARGET = "x86_64-linux-musl" }))
+  assert(not refused.result.ok, "a linked operations database was accepted")
+  local why = Fixture.read(refused.err)
+  assert(why:find("outside candidate checkout", 1, true) ~= nil, why)
+  assert(Hash.hex_sha256((assert(Fs.read(linked)))) == before, "the refused link's target changed")
+end
+
 local function test_provenance_failures_are_durable(tmp: string)
   local base, project = command(tmp)
   local candidate = tmp .. "/candidate"
@@ -202,12 +227,16 @@ local function test_provenance_failures_are_durable(tmp: string)
   assert(not Fixture.call("bad-provenance", append(base, { "provenance" }), project,
     tmp .. "/logs", context(candidate, bad_runner_temp, two)).result.ok)
 
+  -- An operation the job was ended under, which has a start and no end.
+  State.start(bad_runner_temp .. "/cosmic-ci/operations.db", "worker", "run", "1", "interrupted", 1)
   local summary = tmp .. "/bad-summary.md"
   assert(Fixture.call("summarize", append(base, { "summarize" }), project,
     tmp .. "/logs", context(candidate, bad_runner_temp,
       { GITHUB_STEP_SUMMARY = summary })).result.ok)
-  assert(assert(Fs.read(summary)):find(
-    "| worker | run | 1 | provenance | error |", 1, true))
+  local table_said = assert(Fs.read(summary))
+  for _, row in ipairs({ "| worker | run | 1 | provenance | error |", "| worker | run | 1 | interrupted | incomplete |" }) do
+    assert(table_said:find(row, 1, true) ~= nil, "the summary omitted " .. row .. ":\n" .. table_said)
+  end
 
   local corrupt_runner_temp = seeded_runner_temp("corrupt")
   assert(Fs.write(
@@ -1416,12 +1445,10 @@ local function test_the_fixed_point_fixture_runs_on_the_weekly_run_and_when_aske
     "the fixed-point fixture runs on more than the weekly run and an asking dispatch, or not on them: " .. value)
 end
 
---- Every whole leg runs the
---- portable suite: no switch skips it (COSMIC_CI_PORTABLE_SUITE), and the four legs
+--- The four whole legs, each of which runs the portable suite,
 --- are a glibc and a musl x86-64 host, a Linux and a macOS aarch64 one.
-local function test_every_leg_runs_the_portable_suite()
-  local legs, env = platform_legs_and_env()
-  assert(env["COSMIC_CI_PORTABLE_SUITE"] == nil, "a leg skips the portable suite")
+local function test_the_whole_legs_are_a_glibc_a_musl_and_two_aarch64_hosts()
+  local legs, _ = platform_legs_and_env()
   local names: mut {string} = {}
   for name in pairs(legs) do
     names[#names + 1] = name
@@ -1431,49 +1458,6 @@ local function test_every_leg_runs_the_portable_suite()
   assert(assert(assert(legs["alpine-x86_64"])["image"]):find("alpine", 1, true) ~= nil and
       assert(assert(legs["linux-x86_64"])["image"]):find("alpine", 1, true) == nil and
       assert(legs["macos-aarch64"])["image"] == "", "the legs' hosts")
-end
-
---- A leg that skips the portable suite (COSMIC_CI_PORTABLE_SUITE=skip)
---- starts no suite and says so, still records the artifact's digest
---- that attest compares, and its boundary, with no suite's database or
---- cache to hold, passes.
-local function test_a_leg_that_skips_the_portable_suite_still_attests(tmp: string)
-  local base, project = command(tmp)
-  local fake = tmp .. "/portable-skip"
-  local runner_temp = fake .. "-runner-temp"
-  local work = runner_temp .. "/cosmic-ci/platform"
-  local diagnostics = work .. "/portable-diagnostics"
-  assert(Fs.mkdirs(fake))
-  assert(Fs.mkdirs(diagnostics))
-  assert(Fs.mkdirs(work .. "/portable-source"))
-  assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
-  local executable = diagnostics .. "/cosmic-portable"
-  local seen = fake .. "-seen"
-  Fixture.write(executable, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SEEN\"\nexit 0\n", 493)
-  local digest = Hash.hex_sha256((assert(Fs.read(executable)))) .. "\n"
-  assert(Fs.write(diagnostics .. "/portable-artifact.before.sha256", digest))
-  for _, phase in ipairs({ "portable", "portable-boundary" }) do
-    local outcome = Fixture.call("portable-skip-" .. phase,
-      append(base, { "platform", phase, "success" }), project, tmp .. "/logs",
-      context(fake, runner_temp, {
-        TARGET = "x86_64-linux-musl", SEEN = seen, COSMIC_CI_EVENT = "push",
-        COSMIC_CI_PORTABLE_SUITE = "skip",
-        COSMIC_VERDICT_CACHE = runner_temp .. "/verdicts/verdicts.db",
-        XDG_CACHE_HOME = tmp .. "/cache",
-      }))
-    local err = Fixture.read(outcome.err)
-    assert(outcome.result.ok, phase .. ": failed: " .. err)
-    assert(err:find(": skipped on this leg (COSMIC_CI_PORTABLE_SUITE=skip)", 1, true) ~= nil,
-      phase .. ": " .. err)
-  end
-  local ran, _ = Fs.read(seen)
-  assert(ran == nil, "a skipped portable suite ran the artifact: " .. tostring(ran))
-  assert(assert(Fs.read(diagnostics .. "/portable-artifact.after.sha256")) == digest,
-    "a skipped portable suite recorded no digest for attest")
-  local immediate, _ = Fs.read(diagnostics .. "/portable-immediate/hashes.sha256")
-  local boundary, _ = Fs.read(diagnostics .. "/portable-boundary/hashes.sha256")
-  assert(immediate == nil and boundary == nil,
-    "a skipped portable suite snapshotted a database")
 end
 
 --- A gating suite's workers are given none of what names the run --
@@ -1586,8 +1570,6 @@ exit 0
       context(fake, runner_temp, {
         TARGET = "x86_64-linux-musl", SEEN = seen,
         COSMIC_CI_EVENT = case.event, COSMIC_CI_REQUIRE_SANDBOX = "1",
-        -- As on a leg that runs it, whatever the leg running this test sets.
-        COSMIC_CI_PORTABLE_SUITE = "run",
         COSMIC_VERDICT_CACHE = runner_temp .. "/verdicts/verdicts.db",
         XDG_CACHE_HOME = tmp .. "/cache",
       }))
