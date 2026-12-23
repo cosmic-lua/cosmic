@@ -33,8 +33,8 @@
 #include "protobuf.h"
 #include "sign.h"
 #include "tls.h"
+#include "trust.h"
 #include "socket.h"
-#include "http.h"
 #include "json.h"
 #include "lexer.h"
 #include "guard.h"
@@ -275,7 +275,7 @@ static const struct raw_value {
   {"internal.cosmic.vector", cosmic_open_vector, 1},
   {"internal.cosmic.process", cosmic_open_process, 1},
   {"internal.cosmic.compress", cosmic_open_compress, 1},
-  {"internal.cosmic.http", cosmic_open_http, 1},
+  {"internal.cosmic.x509", cosmic_open_x509, 1},
   {"internal.cosmic.socket", cosmic_open_socket, 1},
   {"internal.cosmic.json", cosmic_open_json, 1},
   {"internal.cosmic.xml", cosmic_open_xml, 1},
@@ -727,6 +727,50 @@ static int store_searcher (lua_State *L) {
     lua_concat(L, 3);
   }
   return 1;
+}
+
+/* The preloaded loader of the module named by upvalue 3: calls the loader
+ * the store's searcher found, upvalue 1, with the elements of upvalue 2. It
+ * serves one load, so it takes itself out of package.preload. */
+static int loader_with_words (lua_State *L) {
+  lua_settop(L, 0);
+  lua_getfield(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
+  lua_pushvalue(L, lua_upvalueindex(3));
+  lua_pushnil(L);
+  lua_settable(L, -3);
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_Unsigned count = lua_rawlen(L, lua_upvalueindex(2));
+  if (count >= INT_MAX || !lua_checkstack(L, (int)count + 1))
+    return luaL_error(L, "too many words to run a program with");
+  for (int i = 1; i <= (int)count; i++) lua_rawgeti(L, lua_upvalueindex(2), i);
+  lua_call(L, (int)count, 1);
+  return 1;
+}
+
+int cosmic_store_give_words (lua_State *L) {
+  const char *name = luaL_checkstring(L, 1);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  lua_settop(L, 2);
+  lua_getfield(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+  lua_getfield(L, 3, name);
+  if (lua_toboolean(L, -1)) {
+    return 0;
+  }
+  lua_getfield(L, 3, "package");
+  lua_getfield(L, -1, "searchers");
+  lua_geti(L, -1, 2);
+  lua_pushvalue(L, 1);
+  lua_call(L, 1, 2);
+  if (lua_isfunction(L, -2) && lua_type(L, -1) == LUA_TSTRING) {
+    lua_pop(L, 1);
+    lua_getfield(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
+    lua_insert(L, -2);
+    lua_pushvalue(L, 2);
+    lua_pushvalue(L, 1);
+    lua_pushcclosure(L, loader_with_words, 3);
+    lua_setfield(L, -2, name);
+  }
+  return 0;
 }
 
 static void release_database (void *db) { sqlite3_close_v2(db); }

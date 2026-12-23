@@ -91,7 +91,7 @@ function Example.encode()
   assert(Codec.hex(bytes) == "08960112026869")
   local refused, why = Protobuf.encode({ { number = 1, wire = Protobuf.LEN, value = 150 } })
   print(why)
-  assert(refused == nil and why ~= "")
+  assert(refused == nil and why.message ~= "")
 end
 
 --- Bytes that are no message are a failure to handle, never a raise: here the last field says it holds five
@@ -99,7 +99,7 @@ end
 function Example.decode_refuses()
   local message, why = Protobuf.decode("\x08\x01\x12\x05ab")
   print(why)
-  assert(message == nil and why == "protobuf: byte 3: the length of field 2 passes the end of the bytes")
+  assert(message == nil and tostring(why) == "protobuf: byte 3: the length of field 2 passes the end of the bytes")
 end
 
 --- Bytes from a peer are held to bounds: how many fields a message may hold and how deep messages may nest.
@@ -110,7 +110,7 @@ function Example.bounds()
   local flood = ("\x08\x01"):rep(1000)
   local refused, why = Protobuf.decode(flood, { max_fields = 100 })
   print(why)
-  assert(refused == nil and why == "protobuf: the message holds more than 100 fields")
+  assert(refused == nil and tostring(why) == "protobuf: the message holds more than 100 fields")
 
   local nest = ""
   for _ = 1, 50 do

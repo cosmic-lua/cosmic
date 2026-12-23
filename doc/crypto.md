@@ -45,7 +45,7 @@ also takes TLS 1.2 and the classical groups, after the hybrid ones. a
 tailnet node's `certs` ([`cosmic.tailnet`]) keeps the two apart: `ca_classical` for
 its request to the CA, `classical` for what it serves.
 
-- **key exchange**: `COSMIC_TLS_HYBRID_GROUPS` in [`core/http.h`]:
+- **key exchange**: `COSMIC_TLS_HYBRID_GROUPS` in [`core/tls.c`]:
   X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024. two cosmic
   ends agree on X25519MLKEM768, ML-KEM-768 joined with X25519. a
   cosmic server picks a hybrid group from its own order, even for a
@@ -61,8 +61,7 @@ its request to the CA, `classical` for what it serves.
   quantum-safe: Grover's search halves a key's bits at most, and a
   256-bit key keeps 128 bits of margin.
 - **TLS 1.2 ciphers**: only with `classical`. ECDHE with AES-256-GCM or
-  ChaCha20-Poly1305 only (`COSMIC_TLS12_CIPHERS` in [`core/http.h`]),
-  for curl and [`core/tls.c`] alike. ECDHE is classical key exchange:
+  ChaCha20-Poly1305 only (`COSMIC_TLS12_CIPHERS` in [`core/tls.c`]). ECDHE is classical key exchange:
   not quantum-safe.
 - **signature algorithms**: AWS-LC's defaults less SHA-1
   (rsa_pkcs1_sha1, ecdsa_sha1), to sign with and to verify a peer's.
@@ -233,7 +232,6 @@ simulations and tests.
 [`Cipher.box_key`]: ../cosmic/cipher.tl
 [`Control.CAPABILITY_VERSION`]: ../cosmic/tailnet/control.tl
 [`Control.Options.cleartext_fallback`]: ../cosmic/tailnet/control.tl
-[`core/http.h`]: ../core/http.h
 [`core/tls.c`]: ../core/tls.c
 [`cosmic.acme`]: ../cosmic/acme.tl
 [`cosmic.cipher`]: ../cosmic/cipher.tl

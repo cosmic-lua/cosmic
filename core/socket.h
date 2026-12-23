@@ -28,7 +28,7 @@
 
 /* How long a TCP connection is quiet before its first keepalive probe,
  * and how long between probes, in seconds, and how many go unanswered
- * before it fails: every TCP socket the table makes, and curl's, start
+ * before it fails: every TCP socket the table makes starts
  * with these, so a connection whose peer vanished without a FIN or RST
  * ends in 10 minutes, as a [`cosmic.netstack`] one does. */
 #define COSMIC_KEEPALIVE_SECONDS 60
@@ -38,12 +38,6 @@
 
 /* Opens the table as the raw [`internal.cosmic.socket`] module. */
 int cosmic_open_socket (lua_State *L);
-
-/* Pushes a Socket that owns `fd`, a connected stream socket another part
- * of the core made (core/http.c's `dial` ends): the collector, `close`
- * or `<close>` closes it from then on. Raises when memory runs out,
- * leaving `fd` the caller's to close. */
-void cosmic_socket_push (lua_State *L, int fd);
 
 /* The room [`cosmic_send_rights`] needs to send `count` descriptors: a
  * type, for a variable of the caller's. */

@@ -76,8 +76,8 @@ local function test_a_declaration_beside_its_source_stops_a_file_run(tmp: string
   assert(result.code == 0 and result.stdout == "42\n", (result.stdout or "") .. (result.stderr or ""))
 end
 
---- An error a file raises at level 2 of its top level names no line, as one of a module under `require` does: the
---- caller is no file of the project, so none of cosmic's own is blamed.
+--- An error a file raises at level 2 of its top level, or of the function it returns, names no line, as one of a module
+--- under `require` does: the caller is no file of the project, so none of cosmic's own is blamed.
 local function test_a_level_two_error_at_the_top_level_blames_no_file(tmp: string)
   local root = tmp .. "/raises"
   assert(Fs.mkdirs(root))
@@ -86,6 +86,10 @@ local function test_a_level_two_error_at_the_top_level_blames_no_file(tmp: strin
   assert(Fs.write(root .. "/main.tl", 'local named = require("named")\nerror("boom " .. named.word, 2)\n'))
   local result = run_in(root, "main.tl")
   assert(result.code == 1 and (result.stderr or ""):match("^cosmic: boom w\n") ~= nil, result.stderr)
+  assert(Fs.write(root .. "/main.tl", 'local named = require("named")\nreturn function(_argv: {string}): integer\n' ..
+      '  error("boom " .. named.word, 2)\nend\n'))
+  local returned = run_in(root, "main.tl")
+  assert(returned.code == 1 and (returned.stderr or ""):match("^cosmic: boom w\n") ~= nil, returned.stderr)
 end
 
 --- A tree of `files`, by name, under `tmp`.

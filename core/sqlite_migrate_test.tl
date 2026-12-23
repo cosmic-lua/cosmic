@@ -113,11 +113,53 @@ local function test_a_current_database_waits_behind_no_writer(tmp: string)
   assert(db:exec("COMMIT"))
   assert(other:close())
   assert(db:close())
-  -- A read-only handle behind the version fails at the step that writes.
-  local reader = assert(Sqlite.open(path))
-  local stuck, stuck_why = reader:migrate({ FIRST, SECOND, "CREATE TABLE more (x)" })
-  assert(stuck == nil and tostring(stuck_why):find("step 3: ", 1, true) ~= nil, tostring(stuck_why))
-  assert(reader:close())
+end
+
+--- A database at the version is told by its header alone: no table of its own, no limit of the handle hides that.
+local function test_a_current_version_is_read_from_the_header()
+  local db <close> = assert(Sqlite.memory())
+  local ran = 0
+  local steps: {Sqlite.Migration} = { function(handle: Sqlite.Handle): (true) | (nil, Failure)
+    ran = ran + 1
+    return handle:exec("CREATE TABLE pragma_user_version (user_version INTEGER); INSERT INTO pragma_user_version VALUES (0)")
+  end }
+  assert(assert(db:migrate(steps)) == 1)
+  db:limit("sql_length", 100)
+  assert(assert(db:migrate(steps)) == 1)
+  assert(ran == 1, "a step ran again")
+end
+
+--- On a read-only handle migrate runs no step: it says whether the database is at the version, and why not.
+local function test_a_read_only_handle_checks_the_version(tmp: string)
+  local path = tmp .. "/read.db"
+  local ran = 0
+  local steps: {Sqlite.Migration} = { FIRST, function(_: Sqlite.Handle): (true) | (nil, Failure)
+    ran = ran + 1
+    return true
+  end }
+  --- What a read-only migrate of the file refuses it for, once `sql` ran on it.
+  local function refusal(sql: string): string
+    local db = assert(Sqlite.open(path, { writable = true }))
+    assert(db:exec(sql))
+    assert(db:close())
+    local reader <close> = assert(Sqlite.open(path))
+    local version, why = reader:migrate(steps, { fresh = FIRST })
+    assert(version == nil and why.code == nil, tostring(why))
+    -- One held to queries, which refuses a transaction too, says the same.
+    local held <close> = assert(Sqlite.open(path, { reads_only = true }))
+    local held_version, held_why = held:migrate(steps, { fresh = FIRST })
+    assert(held_version == nil and tostring(held_why) == tostring(why), tostring(held_why))
+    return tostring(why)
+  end
+  local empty = refusal("SELECT 1")
+  assert(empty:find("the database is empty, and this handle cannot write it", 1, true) ~= nil, empty)
+  local theirs = refusal("CREATE TABLE theirs (x)")
+  assert(theirs:find("another program's database", 1, true) ~= nil, theirs)
+  local older = refusal("PRAGMA user_version = 1")
+  assert(older:find("version 1, older than version 2", 1, true) ~= nil and older:find("writable = true", 1, true) ~= nil, older)
+  local newer = refusal("PRAGMA user_version = 3")
+  assert(newer:find("version 3, and the steps given end at version 2", 1, true) ~= nil, newer)
+  assert(ran == 0, "a step ran")
 end
 
 --- A step that commits on its own stops the steps after it and says so.

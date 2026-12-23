@@ -514,7 +514,7 @@ local function from_archive(tree: string, pin: Vendor.Pin, archive_path: string)
   end
   local entries, list_trouble = Archive.list(archive_path)
   if entries == nil then
-    return nil, archive_path .. ": " .. tostring(list_trouble)
+    return nil, archive_path .. ": " .. list_trouble.message
   end
   local files, keep_trouble = Vendor.kept(pin, entries)
   if files == nil then

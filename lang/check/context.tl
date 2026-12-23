@@ -126,6 +126,8 @@ local record Privacy
   escapes: mut {integer: mut {integer}}
   --- The first and last token of each loop.
   loops: mut {Privacy.Span}
+  --- The first token of the last read of each local whose name begins with `_`, by the id of the binding.
+  last_reads: mut {integer: integer}
 end
 
 --- What a numeric loop `for i = 1, #t do` whose body leaves the length of `t` alone knows: `i` is a key `t` has for as long
@@ -472,6 +474,8 @@ local record Ctx
   --- The statement that drops every value of the call on purpose, by the id of the one local that a call which may return a
   --- failure is given to: what the warning of one that nothing reads names.
   discards: mut {integer: string}
+  --- The lists of each call whose first value alone was kept, by the id of its node ([`ValueLists.kept_value`]).
+  kept: mut {integer: {Types.Alt}}
   --- The result columns of each call of `rows` or `one` on a handle of a `local schema` with literal SQL
   --- that SQLite prepares against it, by the id of the call.
   call_columns: mut {integer: {Sql.Column}}

@@ -1,8 +1,8 @@
 --- What the code generator takes as true of a value ([`lang.codegen`]): the rule that tells an `if` expression whose
 --- middle operand is never false, which is written `c and a or b`, from one that needs a function called on the spot.
---- [`Truthy.never_false`] reads the syntax alone, and the driver gives it for every source. [`Truthy.typed`] adds what the
---- checker's type report says of a name, a call, a field and an index, which the build's compile gives a module the
---- checker found no error in ([`internal.build.compile_grammar`]).
+--- [`Truthy.never_false`] reads the syntax alone, and is what the generator takes where it is told no other rule.
+--- [`Truthy.typed`] adds what the checker's type report says of a name, a call, a field and an index, which the build's
+--- compile gives a module the checker found no error in ([`internal.build.compile_grammar`]).
 local Ast = require("lang.ast")
 local Types = require("lang.types")
 

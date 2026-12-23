@@ -275,7 +275,7 @@ local function maintain_file(path: string, options: maintenance.Options,
   if before.kind ~= "file" then return failed(file, "not a regular database file") end
   file.before_bytes = before.size
   local opened, open_why = Sqlite.open(path, { writable = true, create = false })
-  if opened == nil then return failed(file, tostring(open_why)) end
+  if opened == nil then return failed(file, open_why.message) end
   local database <close> = owned(opened)
   local db = opened
   db:busy_timeout(options.lock_wait_ns or Clock.seconds(10))
@@ -340,7 +340,7 @@ end
 --- A partial traversal never produces a fallback byte digest.
 local function feed_rows(hasher: Hash.Hasher, path: string, guard: Signal.Guard): boolean, string
   local opened, open_why = Sqlite.open(path, { writable = true, create = false })
-  if opened == nil then return false, tostring(open_why) end
+  if opened == nil then return false, open_why.message end
   local database <close> = owned(opened)
   local db = opened
   db:busy_timeout(Clock.seconds(10))

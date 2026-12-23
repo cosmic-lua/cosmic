@@ -639,7 +639,7 @@ end
 --- The [`Edges`] of the projection at `path`.
 local function projection_edges(path: string): Edges?, string
   local opened, trouble = Sqlite.open(path)
-  if opened == nil then return nil, path .. ": " .. tostring(trouble) end
+  if opened == nil then return nil, tostring(trouble) end
   local db: Sqlite.Handle = opened
   local found, found_trouble = test_key.type_only_imports(db)
   local declared, declared_trouble = test_key.declaration_modules(db)
@@ -2359,7 +2359,7 @@ local program_stamps: mut {string:{string:string}} = {}
 --- refuses OFF). Nil and why where it cannot be opened.
 local function open_filling(path: string, attached: {{string}}): Sqlite.Handle?, string
   local opened, open_trouble = Sqlite.open(path, { writable = true })
-  if opened == nil then return nil, path .. ": " .. tostring(open_trouble) end
+  if opened == nil then return nil, tostring(open_trouble) end
   local db: Sqlite.Handle = opened
   local function fail(why: string): nil, string
     local _, _ = db:close()
@@ -2543,7 +2543,7 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       end
       local program, program_trouble = Sqlite.open(sealing.program)
       if program == nil then
-        return nil, Failure.new(sealing.program .. ": " .. tostring(program_trouble))
+        return nil, program_trouble
       end
       local stamped = program_stamps[sealing.program]
       if stamped == nil then
@@ -2615,7 +2615,7 @@ local function whole_digest(sealing: Sealing, whole: string): string?, string
   local kept = sealing.wholes[whole]
   if kept ~= nil then return kept, "" end
   local db, open_trouble = Sqlite.open(whole)
-  if db == nil then return nil, whole .. ": " .. tostring(open_trouble) end
+  if db == nil then return nil, tostring(open_trouble) end
   local rows, trouble = db:rows("SELECT path FROM modules ORDER BY path")
   local _, _ = db:close()
   if rows == nil then return nil, whole .. ": " .. tostring(trouble) end

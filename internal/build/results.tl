@@ -198,7 +198,7 @@ end
 --- Opens the store at `path`, made with its tables where it is new. Many processes may share it.
 function results.open(path: string): (results.Store) | (nil, string)
   local db, why = Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" })
-  if db == nil then return nil, "results " .. path .. ": " .. tostring(why) end
+  if db == nil then return nil, "results " .. tostring(why) end
   local made, made_why = db:exec(results.SHARED .. results.BENCH .. results.TESTS)
   if not made then
     local _, _ = db:close()
