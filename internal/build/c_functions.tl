@@ -220,21 +220,30 @@ local function definition(lines: {string}, name: string): integer?
   return nil
 end
 
---- The lines of each C file `functions` names, read under `root`, by
---- path; a file that cannot be read is left out.
-function c_functions.sources(root: string, functions: {Coverage.Function}): {string: {string}}
-  local sources: mut {string: {string}} = {}
+--- The text of each C file `functions` names, read under `root`, by
+--- path; a file that cannot be read is left out. Read them as a run
+--- starts: a hit's line is one of the text the core was built from, and
+--- a file edited while the tests run has its functions elsewhere.
+function c_functions.texts(root: string, functions: {Coverage.Function}): {string: string}
+  local texts: mut {string: string} = {}
   for _, fn in ipairs(functions) do
-    if sources[fn.path] == nil and fn.path:match("%.c$") ~= nil then
+    if texts[fn.path] == nil and fn.path:match("%.c$") ~= nil then
       local text, _ = Fs.read(root .. "/" .. fn.path)
-      if text ~= nil then
-        local lines: mut {string} = {}
-        for line in String.lines(text) do
-          lines[#lines + 1] = line
-        end
-        sources[fn.path] = lines
-      end
+      if text ~= nil then texts[fn.path] = text end
     end
+  end
+  return texts
+end
+
+--- The lines of each of `texts` ([`c_functions.texts`]), by path.
+function c_functions.sources(texts: {string: string}): {string: {string}}
+  local sources: mut {string: {string}} = {}
+  for path, text in pairs(texts) do
+    local lines: mut {string} = {}
+    for line in String.lines(text) do
+      lines[#lines + 1] = line
+    end
+    sources[path] = lines
   end
   return sources
 end

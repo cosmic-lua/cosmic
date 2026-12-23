@@ -714,16 +714,14 @@ end
 -- `cpu_features` stand on a host of another processor.
 local function dispatch_failure(rec: Recording, job: Job, reported: worker.Report?): string
   local effective = rec.effective[job.m.path]
-  -- A test of the runner stands a project in for cosmic's tree by copying the core's C under core/
-  -- (internal/build/sandboxed_verdicts_test.tl).
-  local held = rec.own_tree or Env.read("COSMIC_TEST_DISPATCH_CHECK") == "1"
-  if not held or reported == nil or effective == nil or effective.cpu_features == true then
+  local texts = rec.c_texts
+  if texts == nil or reported == nil or effective == nil or effective.cpu_features == true then
     return ""
   end
   local reaches = rec.dispatched
   if reaches == nil then
     local functions = Coverage.native_functions()
-    local sources = c_functions.sources(rec.root, functions)
+    local sources = c_functions.sources(texts)
     reaches = dispatch_sites.reaching(c_functions.spans(functions, sources), sources)
     rec.dispatched = reaches
   end
@@ -1931,6 +1929,8 @@ local record Run
   --- The C functions' prerequisites this host lacks, probed before any
   --- worker starts. Unknown results and missing promises retain coverage.
   mut c_unavailable?: {string: string}
+  --- The text of the core's C as the run started ([`c_functions.texts`]), nil in a tree that is not held to it.
+  mut c_texts?: {string: string}
   mut function_lines?: {string}
   mut cov_line?: string
 end
@@ -2031,6 +2031,12 @@ local function hold_checkout(ctx: Run): integer?
     if code ~= nil then
       return code
     end
+  end
+  -- Read here, where the guard found the binary to be of the text the tree holds: an edit made while the tests run is
+  -- not in the core whose lines they hit. A test of the runner stands a project in for cosmic's tree by copying the
+  -- core's C under core/ (internal/build/sandboxed_verdicts_test.tl).
+  if standing.own or Env.read("COSMIC_TEST_DISPATCH_CHECK") == "1" then
+    ctx.c_texts = c_functions.texts(root, Coverage.native_functions())
   end
   return nil
 end
@@ -2506,7 +2512,7 @@ local function make_recording(ctx: Run)
     failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, cases_checked = 0, cases_skipped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
     taking = { hits = hits, unowned = unowned, identities = TestHits.identities(assert(ctx.result).modules), folded = {},
       unplaced = {} },
-    by_test = by_test, packed_by_test = {}, stale = {}, timed = false, own_tree = ctx.own_tree == true,
+    by_test = by_test, packed_by_test = {}, stale = {}, timed = false, own_tree = ctx.own_tree == true, c_texts = ctx.c_texts,
     tally = tally, not_run = 0,
     owed = { kept = {}, used = {}, failed = {}, stores = {} }, shared_keys = {},
     consult_shared = ctx.consult == true,
@@ -3176,7 +3182,7 @@ local function settle(ctx: Run)
     -- A host whose name cannot be had is held to every function.
     local names, uname_trouble = sys.uname()
     if names == nil then errors[#errors + 1] = "uname: " .. uname_trouble end
-    local entered = c_functions.tally(functions, hits, c_functions.sources(assert(ctx.root), functions),
+    local entered = c_functions.tally(functions, hits, c_functions.sources(ctx.c_texts or {}),
       if names ~= nil then names.sysname else nil end, ctx.c_unavailable)
     for _, key in ipairs(entered.unentered) do
       failures[#failures + 1] = key .. ": a C function no test enters"
@@ -3200,7 +3206,7 @@ local function settle(ctx: Run)
     local this_share = assert(ctx.shard)
     local names, uname_trouble = sys.uname()
     if names == nil then errors[#errors + 1] = "uname: " .. uname_trouble end
-    local entered = c_functions.tally(functions, hits, c_functions.sources(assert(ctx.root), functions),
+    local entered = c_functions.tally(functions, hits, c_functions.sources(ctx.c_texts or {}),
       if names ~= nil then names.sysname else nil end, ctx.c_unavailable)
     local out = assert(ctx.unentered_out)
     local listed = c_functions.share_list(this_share.index, this_share.count, entered)
