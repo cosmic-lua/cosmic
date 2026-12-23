@@ -39,6 +39,9 @@ local text_reply = agent_fixture.text_reply
 -- directories under it: each test's own, made as it starts.
 local home = ""
 
+--- Whether [`cli`]'s writes to standard output fail, as on a full disk.
+local lost = false
+
 local KEYED <const>: {string: string} = { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "https://api.test" }
 
 --- How a run waits for each line typed: `wait` returns the next of `answers` at each call
@@ -81,7 +84,7 @@ local function cli(argv: {string}, env: {string: string}, replies: {Json.Value},
   if not named and runs[argv[1] or ""] == true then full[#full + 1] = "--sandbox=off" end
   local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
     return agent.run(full, {
-      out = io.out,
+      out = if lost then function(_: string): boolean, string return false, "No space left on device" end else io.out end,
       err = io.err,
       read_line = function(_: string): string?
         at = at + 1
@@ -169,6 +172,16 @@ local function test_budget_ends_a_turn()
   -- A prompt with a budget is kept as blocks, and the sessions list still shows its words.
   local listed = cli({ "sessions" }, KEYED, {})
   assert(listed.out:find("%$0%.000%s+go\n?$") ~= nil, listed.out)
+  local rows = cli({ "sessions", "--json" }, KEYED, {})
+  local _, sessions = listed.out:gsub("\n", "")
+  local _, objects = rows.out:gsub('{"context":%d+,"cost":[%d.]+,"first":"[^\n]*","id":%d+,[^\n]+}\n', "")
+  assert(rows.code == 0 and objects == sessions - 1, rows.out)
+  lost = true
+  for _, words in ipairs({ { "sessions" }, { "sessions", "--json" } }) do
+    local cut = cli(words, KEYED, {})
+    assert(cut.code == Flags.UNDONE and cut.err:find("standard output: No space", 1, true) ~= nil, cut.err)
+  end
+  lost = false
   for _, bad in ipairs({ "", "turns=0", "turns=1.5", "cost=-1", "cost=x", "time=10d", "time=0", "speed=1",
       "turns=1,turns=2", "turns" }) do
     r, a = cli({ "ask", "--budget", bad, "go" }, KEYED, {})
@@ -583,7 +596,7 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(none.code == Flags.REFUSED and none.err:find("name ask, chat", 1, true) ~= nil, none.err)
   assert(cli({ "nope" }, KEYED, {}).err:find("no such command: nope; usage: cosmic agent ask [prompt...] | <chat|", 1,
     true) ~= nil)
-  assert(cli({ "sessions", "--json" }, KEYED, {}).err:find("sessions: no such option: --json", 1, true) ~= nil)
+  assert(cli({ "sessions", "--jsn" }, KEYED, {}).err:find("sessions: no such option: --jsn", 1, true) ~= nil)
   assert(cli({ "chat", "--json" }, KEYED, {}).code == Flags.REFUSED)
   for _, given in ipairs({ "", "localhost", "0.0.0.0 " }) do
     local bound = cli({ "serve", "--bind", given }, KEYED, {})
