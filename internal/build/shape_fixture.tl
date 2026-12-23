@@ -6,8 +6,8 @@ local record shape_fixture
 end
 
 --- The array of values of `spec` the JSON `text` holds, or a failed assertion that says why it is none.
-function shape_fixture.list<T>(text: string, spec: Shape.Spec<T>): {T}
-  local values, why: {T}?, string = Shape.decode_into(text, Shape.list(spec))
+function shape_fixture.list<T is Some>(text: string, spec: Shape.Spec<T>): {T}
+  local values, why = Shape.decode_into(text, Shape.list(spec))
   assert(values ~= nil, tostring(why) .. ": " .. text)
   return values
 end

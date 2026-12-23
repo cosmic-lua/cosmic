@@ -259,7 +259,7 @@ end
 function Prerelease.source_valid(text: string, commit: string, digest: string,
                                  run_prefix: string): boolean, string
   local source, why = SOURCE:decode_into(text)
-  if source == nil then return false, "source.json is no source record: " .. why end
+  if source == nil then return false, "source.json is no source record: " .. tostring(why) end
   if source.commit ~= commit then return false, "source.json names another commit" end
   if source.digest ~= digest then return false, "source.json names another digest" end
   local run_url = source.run_url
@@ -311,13 +311,13 @@ local RELEASE_ROW <const> = Shape.record_of("ReleaseRow")
 --- the scan would pass over unseen is one the publish would make again
 --- beside it.
 function Prerelease.draft_ids(page: string, tag: string): Prerelease.Drafts
-  local items, why: {any}?, string = Shape.decode_into(page, Shape.list(Shape.any))
-  assert(items ~= nil, "a page of the releases list is no array: " .. why)
+  local items, why = Shape.decode_into(page, Shape.list(Shape.any))
+  assert(items ~= nil, "a page of the releases list is no array: " .. tostring(why))
   local ids: mut {integer} = {}
   local published = false
   for _, item in ipairs(items) do
     local release, trouble = RELEASE_ROW:into(item)
-    assert(release ~= nil, "a release is no object: " .. trouble)
+    assert(release ~= nil, "a release is no object: " .. tostring(trouble))
     local draft = release.draft
     assert(draft is boolean, "release " .. tostring(release.tag_name) .. " has no draft flag")
     if not draft then
@@ -562,7 +562,7 @@ local function committed_day(client: GithubApi.Client, repository: string, commi
   local object, trouble = GithubApi.object(client, "GET", path)
   assert(object ~= nil, trouble)
   local decoded, why = COMMIT_JSON:decode_into(object)
-  assert(decoded ~= nil, "GET " .. path .. ": " .. why)
+  assert(decoded ~= nil, "GET " .. path .. ": " .. tostring(why))
   local inner = decoded.commit
   local person = if inner ~= nil then inner.committer else nil end
   local date = if person ~= nil then person.date else nil end
@@ -607,7 +607,7 @@ local function release_ids(p: Prerelease.Publish): {integer}
     assert(found.status >= 200 and found.status <= 299,
       "GET " .. by_tag .. " failed (HTTP status " .. tostring(found.status) .. ")")
     local published, decode_trouble = RELEASE_ID:decode_into(found.body)
-    assert(published ~= nil, "GET " .. by_tag .. ": " .. decode_trouble)
+    assert(published ~= nil, "GET " .. by_tag .. ": " .. tostring(decode_trouble))
     local id = published.id
     assert(id is integer, "release " .. tag .. " has no id")
     ids[#ids + 1] = id
@@ -654,7 +654,7 @@ end
 --- The ref or annotated tag at `path`, read from the API.
 local function git_ref(p: Prerelease.Publish, path: string): GitRef
   local ref, why = GIT_REF:decode_into(api_object(p, path))
-  assert(ref ~= nil, "GET " .. path .. ": " .. why)
+  assert(ref ~= nil, "GET " .. path .. ": " .. tostring(why))
   return ref
 end
 
@@ -677,7 +677,7 @@ local function tag_ref(p: Prerelease.Publish): GitRef
       assert(reply.status >= 200 and reply.status <= 299,
         "GET " .. path .. " failed (HTTP status " .. tostring(reply.status) .. ")")
       local ref, trouble = GIT_REF:decode_into(reply.body)
-      assert(ref ~= nil, "GET " .. path .. ": " .. trouble)
+      assert(ref ~= nil, "GET " .. path .. ": " .. tostring(trouble))
       return ref
     end
     assert(try < TAG_READS, tag .. ": each read of " .. path .. " answered 404 (" ..
@@ -733,13 +733,13 @@ local COMPARISON <const> = Shape.record_of("Comparison")
 local function workflows_moved(p: Prerelease.Publish): boolean
   local path = "repos/" .. p.repository
   local repo, why = REPOSITORY:decode_into(api_object(p, path))
-  assert(repo ~= nil, "GET " .. path .. ": " .. why)
+  assert(repo ~= nil, "GET " .. path .. ": " .. tostring(why))
   local branch = repo.default_branch
   assert(branch is string, p.repository .. " names no default branch")
   -- The branch's full ref: a tag of the same name would answer its short one.
   local compare_path = "repos/" .. p.repository .. "/compare/" .. p.commit .. "...refs/heads/" .. branch
   local compare, trouble = COMPARISON:decode_into(api_object(p, compare_path))
-  assert(compare ~= nil, "GET " .. compare_path .. ": " .. trouble)
+  assert(compare ~= nil, "GET " .. compare_path .. ": " .. tostring(trouble))
   local files = compare.files
   assert(files ~= nil, "the compare to " .. branch .. " lists no files")
   for _, file in ipairs(files) do
@@ -810,7 +810,7 @@ local RELEASE_VIEW <const> = Shape.record_of("ReleaseView")
 local function view(p: Prerelease.Publish, id: integer): ReleaseView
   local path = "repos/" .. p.repository .. "/releases/" .. tostring(id)
   local release, why = RELEASE_VIEW:decode_into(api_object(p, path))
-  assert(release ~= nil, "GET " .. path .. ": " .. why)
+  assert(release ~= nil, "GET " .. path .. ": " .. tostring(why))
   return release
 end
 
@@ -1058,7 +1058,7 @@ function Prerelease.publish(p: Prerelease.Publish): string
       "repos/" .. p.repository .. "/releases", made)
     assert(created_text ~= nil, trouble)
     local created, created_trouble = RELEASE_ID:decode_into(created_text)
-    assert(created ~= nil, "the created release: " .. created_trouble)
+    assert(created ~= nil, "the created release: " .. tostring(created_trouble))
     local created_id = created.id
     assert(created_id is integer, "the created release has no id")
     release = created_id
@@ -1220,7 +1220,7 @@ function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): str
       "repos/" .. p.repository .. "/releases", made)
     assert(created_text ~= nil, trouble)
     local created, created_trouble = RELEASE_ID:decode_into(created_text)
-    assert(created ~= nil, "the created release: " .. created_trouble)
+    assert(created ~= nil, "the created release: " .. tostring(created_trouble))
     local created_id = created.id
     assert(created_id is integer, "the created release has no id")
     release = created_id

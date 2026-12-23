@@ -92,7 +92,7 @@ local function fuzz_binding_never_raises_and_answers_a_value_or_every_error(): F
         local r_value = r.value
         if r_value == nil then return false, "neither a value nor a refusal" end
         local again, why = Shape.into(r_value, spec)
-        if again == nil then return false, "the value fails its own spec: " .. why end
+        if again == nil then return false, "the value fails its own spec: " .. tostring(why) end
         Fuzz.label("bound")
         return true, ""
       end

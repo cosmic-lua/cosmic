@@ -85,7 +85,7 @@ local report_limit <const> = 4 * 1024 * 1024
 local function report(text: string, request: CacheTrim.Request): Report?, string
   local paths = request.paths
   local value, why = REPORT:decode_into(text)
-  if value == nil then return nil, why end
+  if value == nil then return nil, tostring(why) end
   if value.version ~= 1 then return nil, "unsupported cache report version" end
   if #value.files ~= #paths then return nil, "cache report names another file set" end
   if #value.warnings > 0 then

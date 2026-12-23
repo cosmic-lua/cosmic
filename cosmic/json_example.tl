@@ -38,7 +38,7 @@ function Example.decode()
   assert(got1 ~= nil, tostring(why1))
   local _, bad = JOB:into(got1)
   print(bad)
-  assert(bad == 'Job: $.cmd: want list, got string', bad)
+  assert(tostring(bad) == 'Job: $.cmd: want list, got string', bad)
 end
 
 --- Test the value: `null` is a document too, and it decodes to

@@ -226,7 +226,7 @@ function tree_build.legs(root: string): {string:{string}}?, string
   local text, read_trouble = Fs.read(path)
   if text == nil then return nil, tostring(read_trouble) end
   local capabilities, shape_trouble = Shape.decode_into(text, CAPABILITIES.spec)
-  if capabilities == nil then return nil, path .. ": " .. shape_trouble end
+  if capabilities == nil then return nil, path .. ": " .. tostring(shape_trouble) end
   return capabilities.legs, ""
 end
 

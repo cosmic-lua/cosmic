@@ -243,7 +243,7 @@ local INDEX <const> = Shape.record_of("Index")
 function refresh.tzdata_release(text: string): refresh.Source?, string
   local index, trouble = INDEX:decode_into(text)
   if index == nil then
-    return nil, "PyPI's description of tzdata: " .. trouble
+    return nil, "PyPI's description of tzdata: " .. tostring(trouble)
   end
   if not index.info.version:match("^[%w%.]+$") then
     return nil, "PyPI's description of tzdata names an odd version: " .. index.info.version

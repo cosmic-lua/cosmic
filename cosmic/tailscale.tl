@@ -677,7 +677,7 @@ local STATES <const>: {integer: State} = {
 
 local function notify_of(line: string): Notify?, string
   local wire, bad = NOTIFY:decode_into(line)
-  if wire == nil then return nil, "tailscale: watch-ipn-bus: " .. bad end
+  if wire == nil then return nil, "tailscale: watch-ipn-bus: " .. tostring(bad) end
   local state = wire.State
   return {
     version = nonempty(wire.Version),
@@ -973,7 +973,7 @@ local function me_of(endpoint: Endpoint, timeout_ns: integer): (WireMe) | (nil, 
   local text = mine.body
   if text == nil then return nil, Failure.new(mine.reason) end
   local status, unread = ME:decode_into(text)
-  if status == nil then return nil, Failure.new("tailscale: status: " .. unread) end
+  if status == nil then return nil, Failure.new("tailscale: status: " .. tostring(unread)) end
   return status
 end
 
@@ -1207,7 +1207,7 @@ local class Client is Types.Source
     -- Null kept as itself, so that a capability granted with no value
     -- stays a key of CapMap.
     local wire, bad = WHOIS:decode_into(text, { null_value = Json.null })
-    if wire == nil then return nil, Failure.new("tailscale: whois: " .. bad) end
+    if wire == nil then return nil, Failure.new("tailscale: whois: " .. tostring(bad)) end
     -- The daemon reports its own node for its own address; only its
     -- status tells that node from a peer's.
     local status, unread = me_of(self.endpoint, self.timeout_ns)
@@ -1252,7 +1252,7 @@ local class Client is Types.Source
     local text = answer.body
     if text == nil then return nil, Failure.new(answer.reason) end
     local wire, bad = STATUS:decode_into(text)
-    if wire == nil then return nil, Failure.new("tailscale: status: " .. bad) end
+    if wire == nil then return nil, Failure.new("tailscale: status: " .. tostring(bad)) end
     return status_of(wire)
   end
 
@@ -1262,7 +1262,7 @@ local class Client is Types.Source
     local text = answer.body
     if text == nil then return nil, Failure.new(answer.reason) end
     local wire, bad = PREFS:decode_into(text)
-    if wire == nil then return nil, Failure.new("tailscale: prefs: " .. bad) end
+    if wire == nil then return nil, Failure.new("tailscale: prefs: " .. tostring(bad)) end
     return prefs_of(wire)
   end
 
@@ -1334,7 +1334,7 @@ local class Client is Types.Source
     local text = answer.body
     if text == nil then return nil, Failure.new(answer.reason) end
     local wire, bad = PING:decode_into(text)
-    if wire == nil then return nil, Failure.new("tailscale: ping: " .. bad) end
+    if wire == nil then return nil, Failure.new("tailscale: ping: " .. tostring(bad)) end
     local err = wire.Err
     if err ~= nil and err ~= "" then
       return nil, Failure.new("tailscale: ping " .. address .. ": " .. err)
@@ -1356,7 +1356,7 @@ local class Client is Types.Source
     -- Go writes a list of none as null.
     if text:match("^%s*null%s*$") ~= nil then return {} end
     local wire, bad = Shape.decode_into(text, Shape.list(FILE_TARGET.spec))
-    if wire == nil then return nil, Failure.new("tailscale: file-targets: " .. bad) end
+    if wire == nil then return nil, Failure.new("tailscale: file-targets: " .. tostring(bad)) end
     local targets: mut {FileTarget} = {}
     for _, target in ipairs(wire) do
       targets[#targets + 1] = { node = node_of(target.Node), peerapi_url = target.PeerAPIURL or "" }
@@ -1413,7 +1413,7 @@ local class Client is Types.Source
     if text == nil then return nil, Failure.new(answer.reason) end
     if text:match("^%s*null%s*$") ~= nil then return {} end
     local wire, bad = Shape.decode_into(text, Shape.list(WAITING_FILE.spec))
-    if wire == nil then return nil, Failure.new("tailscale: files: " .. bad) end
+    if wire == nil then return nil, Failure.new("tailscale: files: " .. tostring(bad)) end
     local files: mut {WaitingFile} = {}
     for _, file in ipairs(wire) do
       if not file_name_ok(file.Name) then
@@ -1674,7 +1674,7 @@ end
 --- none.
 function Tailscale.whois_decode(text: string): (WhoIs) | (nil, Failure)
   local wire, bad = WHOIS:decode_into(text, { null_value = Json.null })
-  if wire == nil then return nil, Failure.new("tailscale: whois: " .. bad) end
+  if wire == nil then return nil, Failure.new("tailscale: whois: " .. tostring(bad)) end
   return whois_of(wire, false)
 end
 

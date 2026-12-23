@@ -909,6 +909,12 @@ local function region_id(text: string): integer?
   return math.tointeger(tonumber(text))
 end
 
+--- The DERP map `value` holds, as JSON text or decoded, by its fields' names on the wire.
+local function wire_of(value: string | Json.Value): (WireMap) | (nil, Failure)
+  if value is string then return Shape.decode_into(value, MAP_SHAPE.spec) end
+  return MAP_SHAPE:into(value)
+end
+
 --- The DERP map `value` holds: a tailcfg.DERPMap as JSON text, or
 --- already decoded (the `DERPMap` of a map response that
 --- [`cosmic.json`] read). A region must give its RegionID, RegionCode
@@ -921,14 +927,8 @@ end
 ---     local derp_map = assert(Derp.map(text))
 ---     for id, region in pairs(derp_map.regions or {}) do print(id, region.region_code, #region.nodes) end
 function Derp.map(value: string | Json.Value): (Derp.Map) | (nil, Failure)
-  local wire: WireMap? = nil
-  local bad = ""
-  if value is string then
-    wire, bad = Shape.decode_into(value, MAP_SHAPE.spec)
-  else
-    wire, bad = MAP_SHAPE:into(value)
-  end
-  if wire == nil then return nil, Failure.new("derp: the DERP map does not fit: " .. bad) end
+  local wire, bad = wire_of(value)
+  if wire == nil then return nil, Failure.within(bad, "derp: the DERP map does not fit") end
   local home_params: Derp.HomeParams? = nil
   local home = wire.HomeParams
   if home ~= nil then

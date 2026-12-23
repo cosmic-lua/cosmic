@@ -1315,8 +1315,8 @@ end
 
 --- ci.yml's platform legs on a full run, by name.
 local function full_run_legs(): {string: {string: string}}
-  local entries, why: {{string: string}}?, string = Shape.decode_into(Jobs.platform("full"), Shape.list(Shape.map(Shape.string)))
-  assert(entries ~= nil, why)
+  local entries, why = Shape.decode_into(Jobs.platform("full"), Shape.list(Shape.map(Shape.string)))
+  assert(entries ~= nil, tostring(why))
   local legs: mut {string: {string: string}} = {}
   for _, entry in ipairs(entries) do
     legs[assert(entry["name"])] = entry

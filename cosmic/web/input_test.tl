@@ -682,12 +682,12 @@ local function test_a_json_body_reports_where_it_failed()
 end
 
 --- A record of no declared shape, as the typed value of the JSON body binder: `spec` checks, and nothing describes fields.
-local function typed_by<T>(name: string, spec: Shape.Spec<T>): Shape.Typed<T>
-  local function into(_self: Shape.Typed<T>, _value: any): T?, string
-    return nil, ""
+local function typed_by<T is Some>(name: string, spec: Shape.Spec<T>): Shape.Typed<T>
+  local function into(_self: Shape.Typed<T>, _value: any): (T) | (nil, Failure)
+    return nil, Failure.new("not asked")
   end
-  local function decode_into(_self: Shape.Typed<T>, _text: string, _opts?: Json.DecodeOptions): T?, string
-    return nil, ""
+  local function decode_into(_self: Shape.Typed<T>, _text: string, _opts?: Json.DecodeOptions): (T) | (nil, Failure)
+    return nil, Failure.new("not asked")
   end
   local function strict(self: Shape.Typed<T>): Shape.Typed<T>
     return self
