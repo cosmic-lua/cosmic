@@ -12,7 +12,7 @@
 --- not exist (the day its month lacks, a moment outside what the calendar
 --- holds, a result in a gap a zone skipped, under `--disambiguate
 --- reject`), 2 a command line, a time, a duration or a zone it cannot
---- read. So a local time a zone skipped or repeated that the user typed,
+--- read, 5 a failed write. So a local time a zone skipped or repeated that the user typed,
 --- read under `reject`, is bad input (2), while one an `add` lands in is
 --- a result that does not exist (1). cmd/cosmic/dispatch.tl's `bare` names
 --- the verb.
