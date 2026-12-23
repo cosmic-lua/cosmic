@@ -628,7 +628,7 @@ local record Options
   --- meets the file it names in another, and a grant whose name does not
   --- resolve is refused ([`Sandbox.real`]). An empty list is refused, as
   --- it would hold the child to nothing; so is a list whose layers name
-  --- different setup (`set_env`, `user`, `group`, `database`).
+  --- different setup (`set_env`, `user`, `group`, `database`, `mark`).
   ---
   ---     local base = { grants = { { path = "/srv", letters = "rwc" }, { calls = "fork" } } }
   ---     local tool = { grants = { { path = "/srv/data", letters = "r" } } }

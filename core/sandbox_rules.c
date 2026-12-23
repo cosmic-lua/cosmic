@@ -3100,10 +3100,10 @@ COSMIC_SYSCALL(own_proc, 0) {
 }
 
 #if defined(__APPLE__)
-/* sandbox_check's filter of a path, and its flag to log nothing of the ask
+/* sandbox_check's filter of a Mach service by its name, and its flag to log nothing of the ask
  * (libsandbox's SANDBOX_CHECK_NO_REPORT, read from it where it is
- * exported, so a refusal of `unmarked` is never logged as a violation). */
-enum { SEATBELT_FILTER_PATH = 1, SEATBELT_NO_REPORT = 0x40000000 };
+ * exported, so a refusal is never logged as a violation). */
+enum { SEATBELT_FILTER_GLOBAL_NAME = 2, SEATBELT_NO_REPORT = 0x40000000 };
 
 static int seatbelt_no_report (void) {
   const int *exported = seatbelt_symbol("SANDBOX_CHECK_NO_REPORT");
@@ -3112,17 +3112,19 @@ static int seatbelt_no_report (void) {
 
 /* Whether the process `pid` is one of `uid`'s, not this process, alive
  * (no zombie: a killed one stays listed until it is reaped), and held by
- * a profile that lets it read `marked` and not `unmarked`. None runs as
+ * a profile that lets it look up the service `mark` and not `none`, a
+ * name no profile allows by itself: a process whose every lookup is
+ * allowed, as one no profile holds is, is not marked. None runs as
  * another user: a held process executes no setuid program, which the
  * kernel refuses it whatever its profile (forbidden-exec-sugid). */
-static bool seatbelt_marks (seatbelt_check_function check, pid_t pid, uid_t uid, const char *marked,
-                            const char *unmarked) {
+static bool seatbelt_marks (seatbelt_check_function check, pid_t pid, uid_t uid, const char *mark,
+                            const char *none) {
   if (pid <= 0 || pid == getpid()) return false;
   struct proc_bsdshortinfo info;
   if (proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, (int)sizeof info) != (int)sizeof info) return false;
   if (info.pbsi_uid != uid || info.pbsi_status == SZOMB) return false;
-  int type = SEATBELT_FILTER_PATH | seatbelt_no_report();
-  return check(pid, "file-read-data", type, marked) == 0 && check(pid, "file-read-data", type, unmarked) == 1;
+  int type = SEATBELT_FILTER_GLOBAL_NAME | seatbelt_no_report();
+  return check(pid, "mach-lookup", type, mark) == 0 && check(pid, "mach-lookup", type, none) == 1;
 }
 
 /* Every pid there is, into `*pids` (a block of the guard's), and how
@@ -3160,10 +3162,10 @@ static int seatbelt_all_pids (struct cosmic_guard *guard, pid_t **pids, int *err
 }
 #endif
 
-COSMIC_SYSCALL(seatbelt_end_marked, 2) {
-  const char *marked = luaL_checkstring(L, 1);
-  const char *unmarked = luaL_checkstring(L, 2);
+COSMIC_SYSCALL(seatbelt_end_marked, 1) {
+  const char *mark = luaL_checkstring(L, 1);
 #if defined(__APPLE__)
+  const char *none = lua_pushfstring(L, "%s.none", mark);
   void *symbol = seatbelt_symbol("sandbox_check");
   seatbelt_check_function check = NULL;
   memcpy(&check, &symbol, sizeof check);
@@ -3185,7 +3187,7 @@ COSMIC_SYSCALL(seatbelt_end_marked, 2) {
     int stopped = 0;
     int refused = 0;
     for (int i = 0; i < count; i++) {
-      if (!seatbelt_marks(check, pids[i], uid, marked, unmarked)) continue;
+      if (!seatbelt_marks(check, pids[i], uid, mark, none)) continue;
       if (kill(pids[i], SIGSTOP) == 0) pids[stopped++] = pids[i];
       else if (errno != ESRCH) refused = errno;
     }
@@ -3197,7 +3199,7 @@ COSMIC_SYSCALL(seatbelt_end_marked, 2) {
     for (int i = 0; i < stopped; i++) {
       /* One no longer marked is a pid let go and taken by another process
        * of this user since the search: it goes on. */
-      if (!seatbelt_marks(check, pids[i], uid, marked, unmarked)) kill(pids[i], SIGCONT);
+      if (!seatbelt_marks(check, pids[i], uid, mark, none)) kill(pids[i], SIGCONT);
       else if (kill(pids[i], SIGKILL) == 0) ended++;
     }
     /* Those stopped are killed first, so a refusal leaves none stopped. */
@@ -3209,8 +3211,7 @@ COSMIC_SYSCALL(seatbelt_end_marked, 2) {
   }
   return cosmic_fail(L, EAGAIN);
 #else
-  (void)marked;
-  (void)unmarked;
+  (void)mark;
   return cosmic_fail(L, ENOSYS);
 #endif
 }
