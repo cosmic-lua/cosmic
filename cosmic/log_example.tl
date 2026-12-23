@@ -9,8 +9,8 @@ local Example = {} -- checked: literal_needs_type
 --- A command's findings, on stdout.
 function Example.say()
   local log = Log.new("notes")
-  local wrote, trouble = log:say("1  buy milk")
-  assert(wrote, trouble)
+  local why = log:say("1  buy milk")
+  assert(why == nil, why)
 end
 
 --- A failure names the program on stderr.

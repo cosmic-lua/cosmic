@@ -524,12 +524,12 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
     end)
     local _, _ = Fs.put(Fs.stderr, require("internal.build.terminal_text").lines(shown) .. "\n")
     if why ~= nil then
-      local _, _ = log:complain(why)
+      log:complain(why)
     end
     if outcome.refused then
       local hint = project_hint(file, source)
       if hint ~= "" then
-        local _, _ = log:complain(hint)
+        log:complain(hint)
       end
     end
     return if outcome.refused then exit_status.uncompiled else 5 end

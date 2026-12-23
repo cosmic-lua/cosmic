@@ -41,8 +41,14 @@ local record Runs
     --- How many snippets of run named each Host helper, by its name (`bash` for Host.bash, a command no other
     --- helper served): the use a helper is kept or pruned by.
     helpers: {string: integer}
+    --- How many bytes the model was shown from each source ("cosmic test", "files": [`Printed.add`]).
+    printed: {string: integer}
     --- What the session's first request read from the cache: the prefix it shared with another session.
     first_read: integer
+    --- How many tokens the session's first request sent, read from the cache or not: what a session starts with.
+    start: integer
+    --- What of the cost its subagents spent.
+    subagents: number
   end
 
   --- One run's result.
@@ -171,6 +177,9 @@ CREATE TABLE IF NOT EXISTS runs (
   layers TEXT,
   guesses TEXT,
   helpers TEXT,
+  printed TEXT,
+  start INTEGER,
+  subagents REAL,
   PRIMARY KEY (round, arm, task, rep)
 );
 CREATE VIEW IF NOT EXISTS causes AS
@@ -329,24 +338,25 @@ function Runs.put(db: Runs.Store, round: string, arm: Runs.Arm, model: string, r
         { integer = s.cache_read }, { integer = s.cache_write }, { number = s.cost }, { number = s.seconds },
         { integer = s.tools }, { integer = s.runs }, { integer = s.refused }, { integer = s.first_read },
         { integer = s.resends }, { integer = s.sorts }, { text = counted(s.codes) }, { text = counted(s.causes) },
-        { text = counted(s.layers) }, { text = counted(s.guesses) }, { text = counted(s.helpers) } }) do
+        { text = counted(s.layers) }, { text = counted(s.guesses) }, { text = counted(s.helpers) },
+        { text = counted(s.printed) }, { integer = s.start }, { number = s.subagents } }) do
       values[#values + 1] = v
     end
   else
-    for _ = 1, 18 do
+    for _ = 1, 21 do
       values[#values + 1] = Sqlite.NULL
     end
   end
   local ok, why = db:run("INSERT OR REPLACE INTO runs (round, arm, task, rep, model, binary, grade, why, wall, requests, " ..
       "input, output, cache_read, cache_write, cost, seconds, tools, runs, refused, first_read, resends, sorts, codes, " ..
-      "causes, layers, guesses, helpers) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, " ..
-      "?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)", values)
+      "causes, layers, guesses, helpers, printed, start, subagents) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, " ..
+      "?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)", values)
   if not ok then return nil, tostring(why) end
   return true
 end
 
 local COLUMNS <const> = "arm, task, rep, grade, why, wall, requests, input, output, cache_read, cache_write, cost, " ..
-  "seconds, tools, runs, refused, first_read, resends, sorts, codes, causes, layers, guesses, helpers"
+  "seconds, tools, runs, refused, first_read, resends, sorts, codes, causes, layers, guesses, helpers, printed, start, subagents"
 
 --- The result a row of `COLUMNS` holds.
 local function result_of(row: Sqlite.Row): Runs.Result
@@ -358,7 +368,8 @@ local function result_of(row: Sqlite.Row): Runs.Result
       tools = row:integer(14), runs = row:integer(15), refused = row:integer(16), first_read = row:integer(17),
       resends = row:integer(18), sorts = row:integer(19), codes = uncounted(maybe_text(row, 20)),
       causes = uncounted(maybe_text(row, 21)), layers = uncounted(maybe_text(row, 22)),
-      guesses = uncounted(maybe_text(row, 23)), helpers = uncounted(maybe_text(row, 24)) }
+      guesses = uncounted(maybe_text(row, 23)), helpers = uncounted(maybe_text(row, 24)),
+      printed = uncounted(maybe_text(row, 25)), start = row:integer(26), subagents = row:number(27) }
   end
   return result
 end

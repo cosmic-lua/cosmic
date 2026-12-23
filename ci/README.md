@@ -198,7 +198,7 @@ last candidate, for a fixture edit. It remakes the product and the runtime, so r
 `internal/build/identity`, the seed or the startup handshake can pass the suite
 and `cosmic check` and still fail this fixture.
 
-Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
+Like a pull request's CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
 caller sets it, so `fixtures` skips the fixed-point regression, its
 slowest fixture. Any other value, such as `run`, runs it.
 
@@ -255,7 +255,7 @@ in a separately checked external database. The checked-in pin
 preseed a temporary pin cache with a digest-verified locally built host, but
 that does not establish release publication or immutability.
 
-`run`, `platform`, and `provenance` read their context from the environment
+`platform` and `provenance` read their context from the environment
 rather than from positional arguments: `GITHUB_WORKSPACE` (the candidate
 checkout root), `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `RUNNER_TEMP`,
 `COSMIC_WORKER` (the workflow sets this from `matrix.leg`, or to
@@ -327,7 +327,7 @@ itself to.
 ci.yml, with its leg actions, runs:
 
 - `platform`, `provenance`: [`ci/orchestration.tl`]
-- `run`, `summarize`: [`ci/driver_commands.tl`]
+- `summarize`: [`ci/driver_commands.tl`]
 - `failures`: [`ci/failures.tl`]
 - `compiles-trim`, `verdicts-trim`: [`ci/compiles.tl`] and [`ci/verdicts.tl`],
   over [`ci/cache_trim.tl`]
@@ -335,8 +335,7 @@ ci.yml, with its leg actions, runs:
 - `carry-find`, `carry-keys`: [`ci/carry.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github_reach.tl`]
-- `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
-  [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
+- `zig-restat` (fuzz.yml and tailnet-interop.yml run it too): [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
 - `leg-host-id`: [`ci/host_id.tl`]
 - `changed-paths`: [`ci/changed_paths.tl`]
@@ -358,10 +357,11 @@ The other workflows, by job, run:
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- zig-mirrors.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
 - bench.yml `bench`: `ceilings-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
-A person runs `report` ([`ci/report.tl`]), `failed` ([`ci/failed.tl`]: what
+A person runs `failed` ([`ci/failed.tl`]: what
 the jobs of a red run said failed, and which tests main's newest full run
 failed too), `hand-over` ([`ci/hand_over.tl`]: check a branch, push it and open
 its pull request) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
@@ -424,7 +424,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   train's passes, main moves to that very commit. It runs a pull request's `linux-x86_64` and `check`; the
   native suites of `linux-aarch64` and `alpine-x86_64`; `product`
   (linux-x86_64's assemble and regressions, the self-rebuild one among
-  them); and both phases of the checked job. A leg's suite job runs the
+  them, and the fixed-point one, which a pull request leaves out); and both phases of the checked job. A leg's suite job runs the
   credential proofs too.
   What only a whole leg runs is met after a change lands, on the daily run
   or a manual run, and holds up the prerelease: the portable suite, the comparison of the
@@ -499,7 +499,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`); a push
   keeps no row of the portable suite, so that suite runs nearly whole.
   macOS's leg and the checked suites stand on the last daily run's. Sunday's,
-  the weekly run, stands on none, runs the fixed-point regression, and
+  the weekly run, stands on none, runs the fixed-point regression on every leg, and
   builds zig's caches cold. A manual run with `every_test` stands on none
   either, and one with `fixed_point` runs that regression too. macOS
   keys its verdicts by the tree's path, which stays the leg's own in a
@@ -648,8 +648,7 @@ by its host, below) and its compiles and parses, each trimmed to the rows
 the run used since its start and named by their digest
 ([`ci/cache_trim.tl`]), so a run that reached only what it restored
 saves nothing new; the zig build outputs, once per vendor and core part
-and leg, pruned to what a current build reads first
-([`ci/zig_prune.tl`]), and apart (`<vendor>part-`) where assemble failed
+and leg, and apart (`<vendor>part-`) where assemble failed
 after the boot, so a red run still warms the next one; and the pinned zig and the driver's
 bootstrap, by their pins. A restore decides only how many tests stand,
 never whether a verdict or a compile is right: every row is keyed by its
@@ -666,9 +665,6 @@ takes that test's row out of the entry it saves.
 jobs of one leg keep theirs apart) are kept seven days. The `ci` join reads
 the products within the run, and prerelease.yml as the run completes;
 a re-run of either job more than seven days later cannot download them.
-`report` reads the driver databases, so its suite rows cover about the
-last week; a run whose artifacts expired it reports from its step times
-alone.
 
 For a question about many runs, `driver.tl runs` ([`ci/runs.tl`]) prints one CSV
 line for each run of the last days, which `cosmic sql` reads:
@@ -735,7 +731,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/prerelease_sweep.tl`]: prerelease_sweep.tl
 [`ci/ref_caches.tl`]: ref_caches.tl
 [`ci/release_promote.tl`]: release_promote.tl
-[`ci/report.tl`]: report.tl
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
 [`ci/run_local_proof.tl`]: run_local_proof.tl
@@ -746,8 +741,8 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/train_suites.tl`]: train_suites.tl
 [`ci/unentered.tl`]: unentered.tl
 [`ci/verdicts.tl`]: verdicts.tl
+[`ci/zig_copy.tl`]: zig_copy.tl
 [`ci/zig_mirrors.tl`]: zig_mirrors.tl
-[`ci/zig_prune.tl`]: zig_prune.tl
 [`ci/zig_restat.tl`]: zig_restat.tl
 [`Fixture.figure`]: fixture.tl
 [`fixtures/self_rebuild_test.tl`]: fixtures/self_rebuild_test.tl

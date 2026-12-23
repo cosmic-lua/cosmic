@@ -44,7 +44,7 @@
         shell: "${{ inputs.shell }}",
         run: "cosmic-ci summarize",
       },
-      # The run's operations and suite rows, for `driver.tl report`. A
+      # The run's operations and suite rows. A
       # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
       # job whose tests passed.
       {
