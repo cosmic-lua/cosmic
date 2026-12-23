@@ -92,8 +92,6 @@ while not assert(Fs.status(top .. "/../stop")).exists do
     if name:find("^cosmic%-root%-") ~= nil then
       -- The start opens it right after it makes it, and does not find one moved before that.
       assert(Clock.sleep(200000))
-      -- Written first: a start may fail of the move before the next line runs.
-      assert(Fs.write(top .. "/../moving", ""))
       local ok, _ = sys.rename(top .. "/" .. name, top .. "/moved-" .. tostring(moved + 1))
       if ok then
         moved = moved + 1
@@ -111,7 +109,22 @@ end
     assert(runs < 100, "no start's directory was moved")
     local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--grant", tmp .. ":r", "--", program, "--version" }, top)
     if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then Test.skip(ran.err) end
-    assert(ran.code == 0 or Fs.read(tmp .. "/moving") ~= nil, tostring(ran.code) .. ran.err)
+    if ran.code ~= 0 then
+      -- The mover writes `moved` just after it moves the directory, so a start can fail before it is there.
+      local waited = 0
+      while Fs.read(tmp .. "/moved") == nil do
+        waited = waited + 1
+        assert(waited < 5000, tostring(ran.code) .. ran.err)
+        assert(Clock.sleep(1000000))
+      end
+      if ran.err:find("child: start: No such file or directory", 1, true) ~= nil then
+        -- Moved before the start opened it, so no descriptor names it and it stays (core/spawn.c's TODO): try another.
+        local stays = assert(Fs.list(top))
+        assert(#stays == 1, table.concat(stays, " "))
+        assert(Fs.remove_tree(top .. "/" .. stays[1]!))
+        assert(Fs.remove(tmp .. "/moved"))
+      end
+    end
   end
   assert(Fs.write(tmp .. "/stop", ""))
   assert(child:wait())
