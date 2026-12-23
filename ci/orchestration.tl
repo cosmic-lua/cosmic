@@ -1604,7 +1604,7 @@ end
 --- The candidate's cores and boot, on a fresh checkout: the `build`
 --- phase without its native suite. It is all the `boot` phase runs, for
 --- a job that runs no native suite (ci.yml's `checked`,
---- `checked-narrowing` and `format`).
+--- `checked-narrowing` and `format`) and for `ci/run-local boot`.
 local function boot(p: PlatformContext): integer
   local c = p.operation
   local root = p.root

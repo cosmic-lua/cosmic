@@ -40,7 +40,7 @@ local record Boundaries
     --- admits is one of an integer enum's; nil where it admits an integer of any value (or any number), or none.
     integers: {integer}?
     --- The classes the type's tables are instances of, where every table it admits is an instance of one of them (the
-    --- metatables `__fact` holds a table to); nil where any other table, a record's or an interface's, is admitted.
+    --- metatables [`lang.boundary_checks`] holds a parameter to); nil where any other table, a record's or an interface's, is admitted.
     classes: {Types.Decl}?
   end
 

@@ -6,11 +6,11 @@ local record shape_fixture
 end
 
 --- The values of `spec` that JSON Lines `text` holds, one a line, or a failed assertion that says why a line is none.
-function shape_fixture.lines<T>(text: string, spec: Shape.Spec<T>): {T}
+function shape_fixture.lines<T is Some>(text: string, spec: Shape.Spec<T>): {T}
   assert(text == "" or text:sub(-1) == "\n", "the last line does not end: " .. text)
   local values: mut {T} = {}
   for line in text:gmatch("([^\n]*)\n") do
-    local value, why: T?, string = Shape.decode_into(line, spec)
+    local value, why = Shape.decode_into(line, spec)
     assert(value ~= nil, tostring(why) .. ": " .. text)
     values[#values + 1] = value
   end

@@ -1284,6 +1284,10 @@ local function test_json_leaves_nothing_whenever_an_allocation_fails()
   -- An object too large for a set of its keys on the C stack, whose
   -- keys go through a Lua table, holding a key twice.
   local wide_text = assert(Json.encode_any(wide)):gsub("}$", ',"key1":0}')
+  -- A text large enough to be read in pieces, though it takes few allocations: two strings are too long for a piece,
+  -- and an array needs more than the memory lent to a piece's document.
+  local long = '"' .. ("x"):rep(40 * 1024) .. '"'
+  local large_text = '{"a": [1, ' .. long .. ', null], "b": ' .. long .. ', "d": [' .. ("1,"):rep(15000) .. '1], "c": null' .. (" "):rep(256 * 1024) .. "}"
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
@@ -1292,6 +1296,8 @@ local function test_json_leaves_nothing_whenever_an_allocation_fails()
     assert(assert(Json.encode(value)) == '{"a":{"c":{},"d":[]},"b":[1,2.5,"x\xc3\xa9",true,null]}')
     assert(assert(Json.encode_any(wide, { layout = "expanded" })):sub(1, 1) == "{")
     assert(assert(Json.encode_any(wide, { layout = "fractured", width = 60 })):sub(1, 1) == "{")
+    local large, large_trouble = Json.decode_object(large_text)
+    assert(large ~= nil and large["c"] == nil, large_trouble)
     local picked, pick_trouble = Json.decode(text, { only = { { "a", "c" }, { "b", 3 } } })
     assert(picked ~= nil, pick_trouble)
     local rows, rows_trouble = Json.decode_lines(text .. "\n\n" .. text .. '\n["\\ud83d"]\n' .. text,
@@ -1331,6 +1337,29 @@ local function test_xml_leaves_nothing_whenever_an_allocation_fails()
   end)
   assert(ended > 0, "parsing allocates")
   assert_c_heap(bytes, blocks, "XML under refusal")
+end
+
+--- A large text's document is never whole beside the values: each piece of the text is read in memory lent to it, and
+--- the C heap gives none, where a text read whole takes its document from there.
+local function test_json_reads_a_large_text_without_a_document_of_it()
+  local rows = ('[1,null,"two"],'):rep(20000) .. "0"
+  local space = (" "):rep(40 * 1024)
+  for what, text in pairs({
+      ["rows"] = "[" .. rows .. "]",
+      -- As deep as a text may be: 64 levels with the rows.
+      ["nested"] = ("["):rep(63) .. rows .. ("]"):rep(63),
+      ["many large"] = "[" .. ("[" .. ("[1],"):rep(9000) .. "1],"):rep(40) .. "0]",
+      ["quotes, brackets and backslashes in strings"] = "[" ..
+        ('"a\\"]b","[\\\\",{"\\\\\\"}":"' .. ("\\\\"):rep(33) .. '"},'):rep(4000) .. "0]",
+      ["lone surrogates"] = "[" .. rows .. ',"\\ud83d"]',
+      ["a small array before a long space"] = "[[" .. rows .. "],[1]" .. space .. "]",
+  }) do
+    testing.fail_at("json_malloc")
+    local value, why = Json.decode(text, { lone_surrogates = true })
+    local unasked = testing.fail_at()
+    assert(value ~= nil, what .. ": " .. tostring(why))
+    assert(unasked, what .. ": decode took a document from the C heap")
+  end
 end
 
 --- A fault armed at a point no call passes stays armed, and disarming

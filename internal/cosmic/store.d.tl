@@ -33,10 +33,19 @@ local record store
     mtime_ns: integer
     ctime: integer
     ctime_ns: integer
+    --- Its access time, the same way.
+    atime: integer
+    atime_ns: integer
+    --- How many links name it, and its owner and group.
+    nlink: integer
+    uid: integer
+    gid: integer
+    --- Its kind, always "file".
+    kind: string
     --- Its bytes, where they were asked for.
-    bytes: string
+    bytes?: string
     --- Its SHA-256 as lowercase hex, hashed from the descriptor in pieces, where it was asked for.
-    sha256: string
+    sha256?: string
   end
 
   --- The paths of the files the runtime holds open for the store: each

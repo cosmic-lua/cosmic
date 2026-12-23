@@ -542,7 +542,9 @@ input to the build, never to the runtime. one database holds:
 - **uses**: one row per place a module refers to another module's
   symbol through a top-level require alias (`Fs.read(...)` under
   `local Fs = require("cosmic.fs")`). it is resolved against the name
-  the other module returns. `cosmic uses Fs.read` lists them.
+  the other module returns. `cosmic uses Fs.read` lists them. a
+  `require` of the module is a row too, with no symbol, and `cosmic
+  uses cosmic.fs` lists those.
 - **links**: one row per link in a module's comments that resolves
   ([`internal/build/link_index.tl`]). a row holds what the link names (a
   symbol, a file, or a heading of one) and where it is. A parse keeps
@@ -628,9 +630,10 @@ input to the build, never to the runtime. one database holds:
 - **catalog**: the errors a program can meet. there is one row per
   literal `return nil, ...` or `return false, ...` message under a
   top-level function or under a function it returns, naming the
-  documented method or the top-level function. hand-authored rows add the
-  `strerror()` messages a syscall can raise. an FTS5 index over it,
-  `catalog_fts`, is where an uncaught error's message is looked up. a
+  documented method or the top-level function. an FTS5 index over it,
+  `catalog_fts`, is where an uncaught error's message is looked up first.
+  a message no row fits that ends with one of [`cosmic.errno`]'s gets
+  what that field's comment says to check. a
   row's own text prints as guidance. a row with none prints one line
   naming the function the message came from and `cosmic docs
   <symbol>`, which shows its doc comment. where functions share a

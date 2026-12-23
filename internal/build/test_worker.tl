@@ -58,6 +58,8 @@ local record worker
     --- As a row of hits writes them ([`internal.build.test_hits`]'s `row_line`).
     runs: string
     largest: integer
+    --- How many lines that is.
+    count: integer
   end
 
   --- What one worker found, as the runner reads it back.
@@ -130,7 +132,7 @@ local record worker
   --- One value that crossed a typed boundary of a checked run
   --- ([`importer.compile`]'s `checks`) as a kind its declared type does
   --- not admit, which the run reports, and fails where it is a parameter
-  --- declared under "cosmic/" ([`worker.install_checks`]). `at` is the place
+  --- declared under "cosmic/" or "internal/cosmic/" ([`worker.install_checks`]). `at` is the place
   --- that sent it: the caller's file and line for a parameter, the `return`
   --- or the write for a return value and a field. The same boundary, place
   --- and kinds again count up `count`.
@@ -442,12 +444,14 @@ end
 --- function, or the field), and for each value the kinds its declared type
 --- admits (after the parameter's name and "=" for "p"; "-" for a value not
 --- checked), joined by "|" (`type`'s
---- names, and "integer" for a number that `math.type` says is one). The
+--- names, "integer" for a number that `math.type` says is one, and
+--- "class C" for an instance of the class C, which the test ahead of the
+--- call has read, so a value that reaches the hook is none). The
 --- hook returns the values (the first, for a field) and records a value of
 --- another kind: "absent" for a return value the `return` gave none of,
 --- which Lua reads as nil, apart from a nil it gave. A violation is
 --- recorded, and the value passes on, except where the check is in the
---- standard library (a place under "cosmic/"): the call raises "parameter
+--- standard library (a place under "cosmic/" or "internal/cosmic/"): the call raises "parameter
 --- violated at <caller>: parameter <name> of <function> (<declaration>) is
 --- <kind>, declared <kinds>" (or "return value violated", "field violated",
 --- for a `return` of a declared list and a field written there, outside a
@@ -1089,9 +1093,13 @@ function worker.time_bench(fn: function(Bench.B), directory: string, target_ns: 
   return { n = n, bytes = bytes, batches = batches }
 end
 
---- One more than the most lines a run of a report's hits names ([`worker.decode`] refuses a longer one): no chunk the
---- core loads holds this many instructions, nor a source this many lines.
-local longest_run <const> = 1 << 24
+--- The most lines the hits of one report name together ([`worker.decode`] refuses one that names more): some twenty
+--- times what the test of cosmic's own that names the most does, 56,628. A run of lines is a few bytes however long it
+--- is, and the runner spells out each at some 25 bytes, so the size of a report bounds nothing.
+-- TODO: bound what the reports of one run name together too, once a run knows the last line each path can have (a
+-- module's, by its text and its bytecode, and a C file's, by the core's own list): a line past it, or of a path that
+-- is neither, would then be dropped before it is spelled, where today each report adds up to 26 MB to the runner.
+local most_lines <const> = 1 << 20
 
 --- The `load-hit` lines of a forking worker's load, spelled once before its copies fork: every copy reports the same
 --- load, and spelling it again in each made each test pay for its module's whole load. Nil where none is spelled, or
@@ -1268,7 +1276,7 @@ end
 local decoded_paths: mut {string:DecodedPath} = {}
 
 --- The hits one line of a report spells: `spelled`, a path in hex, and `runs`, its lines as a row of hits writes
---- them. Nil where it spells none.
+--- them. Nil where it spells none, or more than [`most_lines`].
 local function decoded_hit(spelled: string, runs: string): string?, worker.Lines?
   local known = decoded_paths[spelled]
   if known == nil then
@@ -1279,10 +1287,10 @@ local function decoded_hit(spelled: string, runs: string): string?, worker.Lines
   end
   local lines = known.lines[runs]
   if lines == nil then
-    -- As the encoder writes them, and none a run longer than the instructions of a chunk can be.
-    local largest = runs_end(runs, longest_run)
-    if largest == nil then return nil, nil end
-    lines = { runs = runs, largest = largest }
+    -- As the encoder writes them, and no more than a report may name.
+    local largest, count = runs_end(runs, most_lines)
+    if largest == nil or count == nil then return nil, nil end
+    lines = { runs = runs, largest = largest, count = count }
     known.lines[runs] = lines
   end
   return known.path, lines
@@ -1294,6 +1302,8 @@ end
 local record DecodedLoad
   text: string
   hits: {string:worker.Lines}
+  --- How many lines they are together.
+  count: integer
 end
 local decoded_loads: mut {DecodedLoad} = {}
 
@@ -1306,33 +1316,37 @@ local load_hit <const> = "\nload-hit "
 --- The tag of the lines of hits after those, as a line begins with it.
 local test_hit <const> = "\ntest-hit "
 
---- Puts in `hits` those `block` spells, lines that each begin with a newline and `tag`, one of the two above. False
---- where a line of it is no whole one, which the reader of a report's every line then says of it.
-local function decode_block(block: string, tag: string, hits: mut {string:worker.Lines}): boolean
-  local read = 0
+--- Puts in `hits` those `block` spells, lines that each begin with a newline and `tag`, one of the two above, and
+--- returns how many lines of modules they name. Nil where a line of it is no whole one, which the reader of a report's
+--- every line then says of it.
+local function decode_block(block: string, tag: string, hits: mut {string:worker.Lines}): integer?
+  local read, count = 0, 0
   -- One match a line, over the whole block: a run reads a million of them.
   for spelled, runs in block:gmatch((tag:gsub("%-", "%%-")) .. "([0-9a-f]*) ([0-9,+]*)") do
-    if runs == nil then return false end
+    if runs == nil then return nil end
     local path, lines = decoded_hit(spelled, runs)
-    if path == nil or lines == nil then return false end
+    if path == nil or lines == nil then return nil end
     hits[path] = lines
+    count = count + lines.count
     read = read + #tag + #spelled + 1 + #runs
   end
-  return read == #block
+  return if read == #block then count else nil end
 end
 
 --- The hits `block` spells, lines of `load-hit` each beginning with a newline, as one table: the one returned
 --- for the same text before, while it is remembered. Nil where a line of it is no whole `load-hit`, which the
 --- reader of a report's every line then says of it.
-local function decoded_load(block: string): {string:worker.Lines}?
+local function decoded_load(block: string): DecodedLoad?
   for _, known in ipairs(decoded_loads) do
-    if known.text == block then return known.hits end
+    if known.text == block then return known end
   end
   local hits: mut {string:worker.Lines} = {}
-  if not decode_block(block, load_hit, hits) then return nil end
+  local count = decode_block(block, load_hit, hits)
+  if count == nil then return nil end
   if #decoded_loads >= loads_kept then table.remove(decoded_loads, 1) end
-  decoded_loads[#decoded_loads + 1] = { text = block, hits = hits }
-  return hits
+  local made: DecodedLoad = { text = block, hits = hits, count = count }
+  decoded_loads[#decoded_loads + 1] = made
+  return made
 end
 
 --- The modules a `modules` line names, by the text past its tag: the tests of a module load the same hundreds of
@@ -1376,6 +1390,8 @@ function worker.decode(text: string): worker.Report?, string
   local loaded: mut {string:worker.Lines}? = nil
   local tested: mut {string:worker.Lines} = {}
   report.test_hits = tested
+  -- How many lines its hits name so far, a module named twice counted twice.
+  local named = 0
   local from = text:find(load_hit, 1, true)
   -- Lines after the report's end are read where they stand, which refuses them.
   local ending = text:find("\nend\n", 1, true)
@@ -1383,7 +1399,8 @@ function worker.decode(text: string): worker.Report?, string
     local past = text:find("\n[^l]", from + 1) or #text
     local block = decoded_load(text:sub(from, past - 1))
     if block ~= nil then
-      report.load_hits = block
+      report.load_hits = block.hits
+      named = named + block.count
       text = text:sub(1, from) .. text:sub(past + 1)
     end
   end
@@ -1396,7 +1413,9 @@ function worker.decode(text: string): worker.Report?, string
     -- `timing` begins as they do.
     local other = text:find("\nt[^e]", test_from + 1)
     if other ~= nil and other < past then past = other end
-    if decode_block(text:sub(test_from, past - 1), test_hit, read) then
+    local count = decode_block(text:sub(test_from, past - 1), test_hit, read)
+    if count ~= nil then
+      named = named + count
       tested = read
       report.test_hits = read
       text = text:sub(1, test_from) .. text:sub(past + 1)
@@ -1427,7 +1446,10 @@ function worker.decode(text: string): worker.Report?, string
         local spelled, runs = rest:match("^([0-9a-f]*) ([0-9,+]*)$")
         local path, lines: string?, worker.Lines?
         if spelled ~= nil and runs ~= nil then path, lines = decoded_hit(spelled, runs) end
-        if path == nil or lines == nil then return nil, "a malformed hit: " .. line end
+        if path == nil or lines == nil then
+          return nil, "a malformed hit, or one of more than " .. tostring(most_lines) .. " lines: " .. line
+        end
+        named = named + lines.count
         if tag == "test-hit" then
           tested[path] = lines
         else
@@ -1517,6 +1539,9 @@ function worker.decode(text: string): worker.Report?, string
   end
   if first then return nil, "not a test report" end
   if not finished then return nil, "the report was cut short" end
+  if named > most_lines then
+    return nil, "its hits name " .. tostring(named) .. " lines, more than the " .. tostring(most_lines) .. " a report may"
+  end
   return report, ""
 end
 

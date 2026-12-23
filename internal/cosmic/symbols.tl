@@ -287,7 +287,7 @@ function symbols.named_where(alias: string): string
     "(" .. alias .. ".symbol = '' AND " .. alias .. ".module = ?1)) AND " .. candidates .. ")"
 end
 
---- The condition under which `alias` (a row of `docs`) is the own row
+--- The condition under which `alias` (a row of `docs`, or a use of or link to a module) is the own row
 --- of a module whose last dotted name is `?1` (`json` for `cosmic.json`),
 --- which a bare name means before any symbol: a module under
 --- `internal.cosmic`, a test module and an example module are never

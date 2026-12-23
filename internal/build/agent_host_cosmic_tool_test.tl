@@ -91,6 +91,6 @@ print(Host.docs("cosmic.shape"))
 ]] }, { cwd = dir, worker = w })
   Worker.close(w)
   assert(not ran.is_error and ran.text:find("^true\tover: \n") ~= nil, ran.text)
-  assert(ran.text:find("Shape.into<T>(value: any", 1, true) ~= nil and
+  assert(ran.text:find("Shape.into<T is Some>(value: any", 1, true) ~= nil and
       ran.text:find("shows one whole)", 1, true) ~= nil, ran.text)
 end

@@ -341,33 +341,51 @@ function confine.seccomp_available(): boolean, string
   error("the seccomp probe failed: " .. why, 0)
 end
 
+--- Whether a socket on 127.0.0.1 that failed with `errno` says that
+--- loopback is refused. A refusal is EPERM or EACCES, or EAFNOSUPPORT,
+--- EPROTONOSUPPORT or ENOSYS, as a filter of address families gives. A
+--- network namespace with no loopback address up (EADDRNOTAVAIL) is one
+--- too, but not under `own_namespace`. There, any failure but a refusal
+--- says nothing of a child's namespace, so loopback is taken as permitted.
+--- Elsewhere, such a failure cannot tell, so it raises.
+--- @param kind the socket's, "TCP" or "UDP"
+--- @param why the failure
+--- @param own_namespace as [`confine.loopback_available`]'s
+function confine.loopback_refused(kind: string, why: string, errno: integer, own_namespace: boolean): boolean
+  if errno == sys.EPERM or errno == sys.EACCES or errno == sys.EAFNOSUPPORT or
+      errno == sys.EPROTONOSUPPORT or errno == sys.ENOSYS then
+    return true
+  end
+  if own_namespace then return false end
+  if sys.errno_name(errno) == "EADDRNOTAVAIL" then return true end
+  error("the loopback " .. kind .. " probe failed: " .. why, 0)
+end
+
 --- Whether this host permits loopback sockets: a TCP listener bound to
 --- 127.0.0.1 at a port the kernel chooses, and a UDP socket bound the
 --- same way. Both are tried, since a host may refuse one kind alone, and
---- the name [`internal.build.host_requires`] checks is the pair. A refusal
---- means absent (EPERM or EACCES, or EAFNOSUPPORT, EPROTONOSUPPORT or
---- ENOSYS, as a filter of address families gives), as does a network
---- namespace with no loopback address up (EADDRNOTAVAIL). Any other
---- failure cannot tell whether loopback is permitted, so it raises.
-function confine.loopback_available(): boolean, string
-  local function absent(errno: integer): boolean
-    return errno == sys.EPERM or errno == sys.EACCES or errno == sys.EAFNOSUPPORT or
-      errno == sys.EPROTONOSUPPORT or errno == sys.ENOSYS or sys.errno_name(errno) == "EADDRNOTAVAIL"
-  end
+--- the name [`internal.build.host_requires`] checks is the pair
+--- ([`confine.loopback_refused`]).
+--- @param own_namespace whether what would use loopback is a child of this
+--- process in a network namespace of its own, whose loopback is up: only
+--- what the child inherits (a seccomp filter, a security module, a
+--- Landlock ruleset) may then refuse it
+function confine.loopback_available(own_namespace?: boolean): boolean, string
+  local own = own_namespace == true
   local listener, why, errno = listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 1)
-  if listener == nil then
-    if not absent(errno) then error("the loopback TCP probe failed: " .. why, 0) end
+  if listener ~= nil then
+    local closed, close_trouble = listener:close()
+    if not closed then error("closing the loopback TCP probe: " .. close_trouble, 0) end
+  elseif confine.loopback_refused("TCP", why, errno, own) then
     return false, "TCP " .. why
   end
-  local closed, close_trouble = listener:close()
-  if not closed then error("closing the loopback TCP probe: " .. close_trouble, 0) end
   local udp, udp_why, udp_errno = datagram({ kind = "udp", host = "127.0.0.1", port = 0 })
-  if udp == nil then
-    if not absent(udp_errno) then error("the loopback UDP probe failed: " .. udp_why, 0) end
+  if udp ~= nil then
+    local udp_closed, udp_close_trouble = udp:close()
+    if not udp_closed then error("closing the loopback UDP probe: " .. udp_close_trouble, 0) end
+  elseif confine.loopback_refused("UDP", udp_why, udp_errno, own) then
     return false, "UDP " .. udp_why
   end
-  local udp_closed, udp_close_trouble = udp:close()
-  if not udp_closed then error("closing the loopback UDP probe: " .. udp_close_trouble, 0) end
   return true, ""
 end
 

@@ -200,6 +200,21 @@ local function test_what_a_test_read_is_kept_with_its_verdict(tmp: string)
   shared_verdicts.close(cache)
 end
 
+--- What a cache could not take names the statement that failed and SQLite's extended code: the words alone, as "disk I/O
+--- error", say neither.
+local function test_a_cache_that_cannot_be_written_says_which_statement_and_why(tmp: string)
+  local path = tmp .. "/cache/verdicts.db"
+  local cache = assert(shared_verdicts.open(path))
+  local db = assert(Sqlite.open(path, { writable = true }))
+  assert(db:exec("CREATE TRIGGER refuse BEFORE INSERT ON declared_v1 BEGIN SELECT RAISE(ABORT, 'no room'); END"))
+  assert(db:close())
+  local settled, why = shared_verdicts.settle(cache, "first", {
+    kept = { { key = "k", test = "a_test.tl test_a", packed = {}, elapsed_ns = 1 } }, used = {}, failed = {} }, Clock.now_ns())
+  -- 1811 is SQLITE_CONSTRAINT_TRIGGER; its primary code, 19, is any constraint's.
+  assert(not settled and why:find("^keep a verdict: .*no room.* %(SQLite 1811%)$") ~= nil, why)
+  shared_verdicts.close(cache)
+end
+
 --- The digest of a closure store's bytes is kept by its address: found
 --- once a run kept it, freshened by a run that relies on it, and gone
 --- once no run has for thirty days. A file whose declared_v1 table has

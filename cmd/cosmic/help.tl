@@ -267,7 +267,7 @@ local function index_help(): string
       "More:",
       "  cosmic help <verb>       a verb's full text, with its options",
       "  cosmic help exit         exit codes and summaries",
-      "  cosmic docs              every module of the standard library",
+      "  cosmic docs              every module: your own, then the library's",
       "  cosmic docs <module>     a module, or a symbol such as Fs.read",
       "  cosmic - [args]          run the Teal that standard input holds",
       "  cosmic --profile <dir> <file.tl|verb> ...",

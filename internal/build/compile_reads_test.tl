@@ -323,10 +323,10 @@ local function test_the_modules_of_a_circle_are_held_and_not_the_order_into_it()
   assert(not changes(texts(body .. c), "c", (named:gsub("A.T", "integer")) .. c), "a body of one of none")
 end
 
---- A stage of a template written in a call is a call of the function it names, by the import path the source need not require.
+--- A stage of a template written in a call is a call of the function it names, by the import path.
 local function test_the_function_of_a_template_s_stage_is_read()
   for _, slot in ipairs({ "{{.b | lib.make}}", "{{.b | cosmic.string.upper |lib.make 2}}", "{{if .b}}{{- .b |\n lib.make -}}{{end}}" }) do
-    local user = "local Template = require(\"cosmic.template\")\nlocal function f(b: string): string\n  return Template.text([[" .. slot ..
+    local user = "local Template = require(\"cosmic.template\")\nlocal _ = require(\"lib\")\nlocal function f(b: string): string\n  return Template.text([[" .. slot ..
       "]], { b = b })\nend\nreturn f\n"
     assert(moves(user, "lib", "make(): Point", "make(n?: integer): Point"), slot)
     assert(moves(user, "lib", "x: integer", "x: number"), "what the function's type leads to, by " .. slot)
@@ -334,19 +334,11 @@ local function test_the_function_of_a_template_s_stage_is_read()
   end
 end
 
---- A stage leads to its module as a `require` does: it may close a circle, and is held where the source is read whole.
-local function test_a_stage_of_a_template_leads_to_its_module()
-  local function c(slot: string): string
-    return "local Template = require(\"cosmic.template\")\nlocal record C\n  type T = integer\nend\nfunction C.f(b: string): string\n" ..
-      "  return Template.text(\"" .. slot .. "\", { b = b })\nend\nreturn C\n"
-  end
-  local texts: {string: string} = { a = "local C = require(\"c\")\nlocal record A\n  x: C.T\nend\nreturn A\n", c = c("{{.b}}"),
-    user = "local A = require(\"a\")\nreturn A.x\n" }
-  assert(changes(texts, "c", c("{{.b | a.f}}")), "a circle closed by a stage")
-  assert(not changes(texts, "c", c("{{.b | d.f}}")), "a stage that closes none")
+--- A source that is read whole for the name of a `require` holds what the rest of its requires give.
+local function test_a_require_of_a_name_with_a_space_leaves_the_others_read()
   local m = "local record M\nend\nfunction M.f(s: string): string return s end\nreturn M\n"
-  local odd: {string: string} = { m = m, user = "local _ = require(\"o d\")\n" .. c("{{.b | m.f}}") }
-  assert(changes(odd, "m", (m:gsub("s: string", "s: integer"))), "beside a require of a name with a space")
+  local odd: {string: string} = { m = m, user = "local _ = require(\"o d\")\nlocal M = require(\"m\")\nreturn M.f\n" }
+  assert(changes(odd, "m", (m:gsub("s: string", "s: integer"))))
 end
 
 --- A name no use follows: the compile is refused where there is no such module.
