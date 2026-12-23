@@ -1714,7 +1714,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local code = result.code or (128 + (result.signal or 0))
   -- The session wrote into a pipe, and ends by SIGPIPE or well: the loss is known here alone.
   if result.lost_output ~= nil then
-    r.complain("standard output: " .. result.lost_output)
+    r.complain(result.lost_output)
     if code == 0 or result.signal == sys.SIGPIPE then return bare.undone end
   end
   return code

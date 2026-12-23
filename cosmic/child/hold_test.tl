@@ -122,6 +122,6 @@ end
 --- A look at a descriptor that raises for another reason than that the runtime retains it is raised on, not told as
 --- one the runtime retains.
 local function test_a_descriptor_that_cannot_be_one_is_raised()
-  local ok, why = pcall(Hold.nest_descriptors, { [0] = 1 << 40 })
+  local ok, why = pcall(Hold.refused_descriptor, { [0] = 1 << 40 }, true)
   assert(not ok and tostring(why):find("retain", 1, true) == nil, tostring(why))
 end
