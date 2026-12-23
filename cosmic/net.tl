@@ -626,9 +626,13 @@ local record Net
     --- Whether to connect to public addresses alone, for a host that is
     --- not trusted, such as one in a URL a user gave: each address, just
     --- before it is dialed and whether looked up or given, is held to the
-    --- classes [`cosmic.relay.address`] refuses (loopback, private,
-    --- link-local, metadata, NAT64 and the like) and to this machine's
-    --- own addresses ([`Net.interfaces`]). One refused is passed over, and
+    --- classes the sandbox's network relay refuses: loopback and
+    --- unspecified, private, carrier-grade NAT, link-local, multicast and
+    --- broadcast, cloud metadata services, documentation, benchmarking,
+    --- reserved and other special ranges, every IPv6 address outside
+    --- 2000::/3, and an IPv6 address that carries an IPv4 one (mapped,
+    --- NAT64, 6to4). It is held to this machine's own addresses too
+    --- ([`Net.interfaces`]). One refused is passed over, and
     --- the dial fails where none is left. No second lookup is made, so a
     --- name cannot show one address to the check and another to the
     --- connection. False by default.
