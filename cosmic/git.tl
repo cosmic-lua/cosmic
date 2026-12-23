@@ -140,7 +140,8 @@ local record Git
   record AddOptions
     --- How long the call may take: once it passes, `add` fails with kind
     --- "timeout". It is looked at before each path and each attributes
-    --- rule, so one file being read and stored may end late.
+    --- rule, so a call that reads and stores one file may end
+    --- late; it then fails too, with nothing staged.
     timeout_ns?: integer
   end
 
@@ -4373,6 +4374,10 @@ local class Repository is Git.Repo
     end)
     local ok, trouble = self:add_held(lock, paths, nil, deadline)
     if not ok then return nil, trouble end
+    -- The last file's own work can pass the limit.
+    if deadline ~= nil and Clock.monotonic_ns() >= deadline then
+      return nil, Failure.timeout("git: timed out", nil)
+    end
     held = nil
     return commit_lock(lock)
   end
