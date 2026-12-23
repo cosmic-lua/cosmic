@@ -740,7 +740,7 @@ end
 --- not: else it would outlive its relay and reach a port another process
 --- may take.
 local function test_a_relayed_program_ends_with_its_killed_starter(tmp: string)
-  SeatbeltFixture.macos_only()
+  SeatbeltFixture.macos_only_chunk(KEEPER)
   local script, pid_file = tmp .. "/keep.tl", tmp .. "/pid"
   assert(Fs.write(script, KEEPER))
   local started = Test.cosmic({ "--standalone", script, sealed_client(tmp), pid_file },

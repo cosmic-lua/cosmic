@@ -4,7 +4,8 @@
 --- case restricts a child of this program (`cosmic -e`, started past its
 --- launcher), which prints what it could and could not do and ends; the
 --- test reads that. macOS alone has Seatbelt, and no `requires` name stands
---- for it, so every case calls [`Test.skip`] on any other host, where
+--- for it, so every case calls [`Test.skip`] on any other host, once the
+--- chunk it gives a child is checked there, where
 --- Landlock and seccomp hold the process (cosmic/sandbox_restrict_test.tl).
 
 local Child = require("cosmic.child")
@@ -95,13 +96,18 @@ local function in_child(chunk: string): Said
   return said
 end
 
+--- [`in_child`] on macOS; elsewhere the chunk is checked and the test ends.
+local function held_child(chunk: string): Said
+  SeatbeltFixture.macos_only_chunk(PRELUDE .. chunk, "a process")
+  return in_child(chunk)
+end
+
 local function test_a_granted_file_is_read_and_another_is_refused(tmp: string)
-  SeatbeltFixture.macos_only("a process")
   assert(Fs.mkdirs(tmp .. "/granted"))
   assert(Fs.mkdirs(tmp .. "/other"))
   assert(Fs.write(tmp .. "/granted/a", "alpha"))
   assert(Fs.write(tmp .. "/other/b", "beta"))
-  local said = in_child(string.format([[
+  local said = held_child(string.format([[
 do local ok, trouble = Sandbox.restrict({ grants = { { path = %q, letters = "r" } } }); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
 say("granted", reads(%q))
 say("other", reads(%q))
@@ -116,12 +122,8 @@ end
 --- The sockets are in a directory of /private/tmp: a test's own under
 --- /private/var/folders can pass the 103 bytes a socket's path may take.
 local function test_a_u_grant_connects_to_its_socket_and_no_other()
-  SeatbeltFixture.macos_only("a process")
-  local real = assert(sys.mkdtemp("/private/tmp/u-grant-XXXXXX"))
-  local granted = assert(Net.listen(Net.unix(real .. "/a.sock"), { timeout_ns = Clock.seconds(1) }))
-  local other = assert(Net.listen(Net.unix(real .. "/b.sock"), { timeout_ns = Clock.seconds(1) }))
-  local linked = real:sub(9)
-  local said = in_child(string.format([[
+  local function chunk(real: string): string
+    return string.format([[
 local Net = require("cosmic.net")
 local function reach(path: string): string
   local conn, why = Net.connect(Net.unix(path))
@@ -133,7 +135,13 @@ do local ok, trouble = Sandbox.restrict({ grants = { { path = %q, letters = "u" 
 say("granted", reach(%q))
 say("linked", reach(%q))
 say("other", reach(%q))
-]], real .. "/a.sock", real .. "/a.sock", linked .. "/a.sock", real .. "/b.sock"))
+]], real .. "/a.sock", real .. "/a.sock", real:sub(9) .. "/a.sock", real .. "/b.sock")
+  end
+  SeatbeltFixture.macos_only_chunk(PRELUDE .. chunk("/private/tmp"), "a process")
+  local real = assert(sys.mkdtemp("/private/tmp/u-grant-XXXXXX"))
+  local granted = assert(Net.listen(Net.unix(real .. "/a.sock"), { timeout_ns = Clock.seconds(1) }))
+  local other = assert(Net.listen(Net.unix(real .. "/b.sock"), { timeout_ns = Clock.seconds(1) }))
+  local said = in_child(chunk(real))
   assert(granted:close())
   assert(other:close())
   assert(Fs.remove_tree(real))
@@ -149,8 +157,7 @@ end
 --- runs the core from the cache by name only where its default leaf under HOME is warm and stamped (as the first
 --- start just left it); a start that is no portable one runs as its own core and is skipped.
 local function test_the_restricted_process_starts_this_program_again()
-  SeatbeltFixture.macos_only("a process")
-  local said = in_child([[
+  local said = held_child([[
 local Proc = require("cosmic.proc")
 local program = assert(Proc.executable())
 say("core", sys.core_path() ~= program)
@@ -223,8 +230,7 @@ local function test_another_process_is_not_seen_by_a_restricted_process(tmp: str
 end
 
 local function test_a_second_restriction_is_refused()
-  SeatbeltFixture.macos_only("a process")
-  local said = in_child([[
+  local said = held_child([[
 do local ok, trouble = Sandbox.restrict({}); say("first", ok, if trouble == nil then "" else tostring(trouble) end) end
 do local ok, trouble = Sandbox.restrict({}); say("second", ok, if trouble == nil then "" else tostring(trouble) end) end
 ]])
@@ -233,8 +239,7 @@ do local ok, trouble = Sandbox.restrict({}); say("second", ok, if trouble == nil
 end
 
 local function test_a_child_under_a_policy_is_refused_after_the_restriction()
-  SeatbeltFixture.macos_only("a process")
-  local said = in_child([[
+  local said = held_child([[
 do local ok, trouble = Sandbox.restrict({ grants = { { profile = "system" } } }); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
 local started, why = Child.start({ "/bin/cat" }, { timeout_ns = Child.FOREVER, policy = { grants = { { profile = "system" } } },
   stdin = "null" })
@@ -249,10 +254,9 @@ end
 --- refused and never restricted, so a later restriction still holds, and a
 --- file no grant names is still read until then.
 local function test_what_cannot_be_held_is_refused_before_anything_is_applied(tmp: string)
-  SeatbeltFixture.macos_only("a process")
   assert(Fs.write(tmp .. "/free", "free"))
   assert(Fs.write(tmp .. "/held", "held"))
-  local said = in_child(string.format([[
+  local said = held_child(string.format([[
 do local ok, trouble = Sandbox.restrict({ grants = { { calls = "nest" } } }); say("nest", ok, if trouble == nil then "" else tostring(trouble) end) end
 say("free", reads(%q))
 local fd = assert(sys.open(%q, sys.O_RDONLY))
@@ -273,9 +277,8 @@ say("still", reads(%q))
 end
 
 local function test_a_named_descriptor_is_kept_and_its_path_is_not(tmp: string)
-  SeatbeltFixture.macos_only("a process")
   assert(Fs.write(tmp .. "/f", "held"))
-  local said = in_child(string.format([[
+  local said = held_child(string.format([[
 local fd = assert(sys.open(%q, sys.O_RDONLY))
 do local ok, trouble = Sandbox.restrict({}, { fds = { fd } }); say("named", ok, if trouble == nil then "" else tostring(trouble) end) end
 say("through", assert(sys.read(fd, 10)))
@@ -320,7 +323,6 @@ end
 --- A process a policy's profile holds, started by [`Child.start`], is
 --- refused a restriction before any limit of it is lowered.
 local function test_a_child_under_a_policy_is_refused_a_restriction()
-  SeatbeltFixture.macos_only("a process")
   local chunk = [[
 local sys = require("cosmic.sys")
 local Sandbox = require("cosmic.sandbox")
@@ -334,6 +336,7 @@ local ok, why = Sandbox.restrict({ limits = { open_files = 17 } })
 print(tostring(ok) .. " " .. (if why == nil then "" else tostring(why) end))
 print(soft() == before)
 ]]
+  SeatbeltFixture.macos_only_chunk(chunk, "a process")
   local result, why = Child.run({ (assert(Proc.executable())), "-e", chunk }, {
     policy = { grants = { { profile = "system" } } }, stdout = "capture", stderr = "capture",
     stdin = "null", timeout_ns = Clock.seconds(60) })
@@ -345,10 +348,9 @@ end
 --- A program started without a policy after the restriction is held by
 --- the process's own profile.
 local function test_a_child_started_without_a_policy_is_held_by_the_profile(tmp: string)
-  SeatbeltFixture.macos_only("a process")
   assert(Fs.write(tmp .. "/granted", "granted-bytes"))
   assert(Fs.write(tmp .. "/other", "other-bytes"))
-  local said = in_child(string.format([[
+  local said = held_child(string.format([[
 do local ok, trouble = Sandbox.restrict({
   grants = { { profile = "system" }, { profile = "programs" }, { path = %q, letters = "r" }, { calls = "fork" } } }); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
 local granted, _ = Child.run({ "/bin/cat", %q }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" })
@@ -367,9 +369,7 @@ end
 --- profile) reads its own line through kern.proc and finds nothing for
 --- the test's pid, which it read before, or for the list of all.
 local function test_other_processes_are_hidden_from_a_restricted_process(tmp: string)
-  SeatbeltFixture.macos_only("a process")
-  assert(Fs.write(tmp .. "/ps", assert(Fs.read("/bin/ps")), tonumber("755", 8)))
-  local said = in_child(string.format([[
+  local chunk = string.format([[
 local function ps(argv: {string}): string
   local got, why = Child.run(argv, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" })
   if got == nil then return "failed " .. tostring(why) end
@@ -381,7 +381,10 @@ do local ok, trouble = Sandbox.restrict({
 say("other", ps({ %q, "-p", %q, "-o", "pid=,command=" }))
 say("all", ps({ %q, "-A", "-o", "pid=" }))
 say("own", ps({ "/bin/sh", "-c", "exec " .. %q .. " -p $$ -o comm=" }))
-]], tmp .. "/ps", tostring(Proc.pid()), tmp, tmp .. "/ps", tostring(Proc.pid()), tmp .. "/ps", tmp .. "/ps"))
+]], tmp .. "/ps", tostring(Proc.pid()), tmp, tmp .. "/ps", tostring(Proc.pid()), tmp .. "/ps", tmp .. "/ps")
+  SeatbeltFixture.macos_only_chunk(PRELUDE .. chunk, "a process")
+  assert(Fs.write(tmp .. "/ps", assert(Fs.read("/bin/ps")), tonumber("755", 8)))
+  local said = in_child(chunk)
   local pid = tostring(Proc.pid())
   assert(said.lines["before"] == "0  " .. pid .. " " or said.lines["before"] == "0 " .. pid .. " ", said.raw)
   assert(said.lines["restrict"] == "true ", said.raw)
@@ -400,13 +403,9 @@ end
 --- restriction it finds the key in the environment of a fake started
 --- with it, and after, nothing; it still finds the key in its own.
 local function test_another_process_s_environment_is_hidden_from_a_restricted_process(tmp: string)
-  SeatbeltFixture.macos_only("a process")
-  assert(Fs.write(tmp .. "/ps", assert(Fs.read("/bin/ps")), tonumber("755", 8)))
   local key = "sk-cosmic-test-" .. tostring(Proc.pid())
-  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.sandbox_restrict_fake"))
-  local sleeper <close> = assert(Child.start({ probe, "sleep-forever" }, { timeout_ns = Child.FOREVER,
-    env = { COSMIC_TEST_KEY = key } }))
-  local said = in_child(string.format([[
+  local function chunk(pid: integer): string
+    return string.format([[
 local function ps(argv: {string}): string
   local got, why = Child.run(argv, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" })
   if got == nil then return "failed " .. tostring(why) end
@@ -419,7 +418,14 @@ do local ok, trouble = Sandbox.restrict({
   grants = { { profile = "system" }, { profile = "programs" }, { path = %q, letters = "rx" }, { calls = "fork" } } }); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
 say("after", finds(ps({ program, "-E", "-ww", "-p", pid, "-o", "command=" })))
 say("own", finds(ps({ "/bin/sh", "-c", "COSMIC_TEST_KEY=" .. key .. " exec " .. program .. " -E -ww -p $$ -o command=" })))
-]], key, tmp .. "/ps", tostring(sleeper.pid), tmp))
+]], key, tmp .. "/ps", tostring(pid), tmp)
+  end
+  SeatbeltFixture.macos_only_chunk(PRELUDE .. chunk(Proc.pid()), "a process")
+  assert(Fs.write(tmp .. "/ps", assert(Fs.read("/bin/ps")), tonumber("755", 8)))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.sandbox_restrict_fake"))
+  local sleeper <close> = assert(Child.start({ probe, "sleep-forever" }, { timeout_ns = Child.FOREVER,
+    env = { COSMIC_TEST_KEY = key } }))
+  local said = in_child(chunk(sleeper.pid))
   local _, _ = sleeper:stop(sys.SIGKILL)
   local _, _ = sleeper:wait()
   -- The read works unheld, and on itself held, so its failure on the
@@ -433,8 +439,7 @@ end
 --- A policy with no limits is given a child's defaults: 1024 open files and
 --- no core dump, each only ever lowered.
 local function test_a_child_s_default_limits_hold_the_process()
-  SeatbeltFixture.macos_only("a process")
-  local said = in_child([[
+  local said = held_child([[
 local nofile = assert(sys.getrlimit(sys.RLIMIT_NOFILE))
 say("before", nofile.soft >= 1024 and nofile.hard >= 1024)
 do local ok, trouble = Sandbox.restrict({}); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
