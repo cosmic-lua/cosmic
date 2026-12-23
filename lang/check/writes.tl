@@ -50,11 +50,11 @@ local record Writes
   type Bound = Bound
 end
 
---- Whether `a` and `b` name the same place: a name, or fields of one.
+--- Whether `a` and `b` name the same place: a name, or fields of one. A global is one place, since no program assigns it.
 function Writes.same_place(a: Ast.Exp, b: Ast.Exp): boolean
   local x, y = peel(a), peel(b)
   if (x.kind == "Name") and (y.kind == "Name") then
-    return x.binding ~= nil and x.binding == y.binding
+    return x.binding == y.binding and (x.binding ~= nil or x.text == y.text)
   elseif (x.kind == "Field") and (y.kind == "Field") then
     return x.name == y.name and Writes.same_place(x.object, y.object)
   end

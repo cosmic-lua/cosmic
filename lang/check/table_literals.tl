@@ -362,7 +362,8 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
     end
     if nilable(element) then
       report(ctx, "array_of_optional", e, "an element of this literal may be nil, and an array is dense",
-        "use a map `{integer: T}` for sparse data, or keep the missing element out", { show(ctx, element) })
+        (if last ~= nil then Refusals.range_fix(ctx, last) else nil end) or
+          "use a map `{integer: T}` for sparse data, or keep the missing element out", { show(ctx, element) })
       return ctx.invalid
     end
     return store:array(TableLiterals.widened(ctx, element), true)

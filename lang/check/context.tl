@@ -178,6 +178,16 @@ local record Lost
   ranged?: boolean
 end
 
+--- A range given to `table.unpack` that may reach past the array: what of it is inside, for the fix to leave.
+local record Ranged
+  --- Whether each key is one integer that the call shows.
+  plain: boolean
+  --- Whether the first key is 1 or more.
+  starts: boolean
+  --- Whether the last key is at most the length of the array.
+  ends: boolean
+end
+
 --- A loop being walked: where its `break`s and `continue`s leave from.
 local record Loop
   --- The states at the `break`s, met: nil where none.
@@ -396,7 +406,7 @@ local record Ctx
   --- of 1 or more for as long as it lives, since nothing assigns it.
   positive: mut {integer: boolean}
   --- The calls of `table.unpack`, by the id of the node, whose range may reach past the array ([`Calls.unpacked`]).
-  ranged: mut {integer: boolean}
+  ranged: mut {integer: Ranged}
   --- The key of each local's place, by id.
   keys: mut {integer: string}
   --- The edges of the `and`s and `or`s evaluated, by the id of the node.
@@ -514,6 +524,7 @@ local record Context
   type Guarded = Guarded
   type Edges = Edges
   type Tie = Tie
+  type Ranged = Ranged
   type BodyFills = BodyFills
   type Frame = Frame
   type Ctx = Ctx

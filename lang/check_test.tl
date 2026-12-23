@@ -2205,10 +2205,37 @@ local function test_table_unpack_gives_the_element_type_only_where_its_range_is_
   gives("local function f(): {integer}, integer, integer\n  return xs, 0, 9\nend\ntakes(table.unpack(f()))\n", "nil_not_allowed")
   gives("local function f(): {integer}\n  return xs\nend\ntakes(table.unpack(f()))\n", "")
   gives("local function f(...: integer)\n  takes(table.unpack(xs, ...))\nend\nf(0)\n", "nil_not_allowed")
-  -- the fix is the call with the range held inside
-  Programs.says(head .. "takes(table.unpack(xs, k, k + 1))\n", "nil_not_allowed", "may be nil",
-    "`table.unpack(xs, math.max(k, 1), math.min(k + 1, #xs))`")
-  gives("takes(table.unpack(xs, math.max(k, 1), math.min(k + 1, #xs)))\n", "")
+  -- a sum that wraps to a range short enough for Lua to take
+  gives("takes(table.unpack(xs, math.max(k, 1) + 9223372036854775807))\n", "nil_not_allowed")
+  gives("for i = 1, #xs do\n  takes(table.unpack(xs, i + 1, #xs))\n  takes(table.unpack(xs, i + 1, #xs - 9223372036854775807))\nend\n",
+    "nil_not_allowed")
+  -- the library held by a local, and a global array
+  gives("local t = table\nlocal up = t.unpack\ntakes(t.unpack(xs))\ntakes(up(xs, 1, #xs))\ntakes(up(xs, 1, 3))\n", "nil_not_allowed")
+  gives("local r = { xs = { 7, 8 } }\ntakes(table.unpack(r.xs, 1, #r.xs))\n", "")
+end
+
+local function test_the_fix_of_an_unpacked_range_holds_it_inside_and_compiles()
+  local head = "local function takes(...: integer)\nend\nlocal xs: {integer} = { 7, 8, 9 }\nlocal k = 2\nlocal r = { xs = xs }\n" ..
+    "local function f(): integer\n  return k\nend\nlocal function g(): integer, integer\n  return k, k\nend\n" ..
+    "local function box(): {string: integer}\n  return {}\nend\nlocal function rows(): {{integer}}\n  return { xs }\nend\n"
+  -- the call with the keys that may be outside held inside, and the others left
+  for args, held in pairs({
+      ["xs, k, k + 1"] = "xs, math.max(k, 1), math.min(k + 1, #xs)", ["r.xs, 1, k"] = "r.xs, 1, math.min(k, #r.xs)",
+      ["xs, k, math.min(k, #xs)"] = "xs, math.max(k, 1), math.min(k, #xs)", ["xs, k"] = "xs, math.max(k, 1)",
+  }) do
+    Programs.says(head .. "takes(table.unpack(" .. args .. "))\n", "nil_not_allowed", "may be nil", "`table.unpack(" .. held .. ")`")
+    Programs.says(head .. "local ys = { table.unpack(" .. args .. ") }\nprint(#ys)\n", "array_of_optional", "may be nil",
+      "`table.unpack(" .. held .. ")`")
+    expect_codes(head .. "takes(table.unpack(" .. held .. "))\n", "")
+  end
+  -- a key or an array that must be a local first: the form to write, and none that would lose a key or call twice
+  for _, args in ipairs({ "xs, f()", "xs, 1, f()", "xs, g()", "rows()[1]!, 1, k", "xs, box()[\"first\"]!, 2", "xs, nil, 3" }) do
+    Programs.says(head .. "takes(table.unpack(" .. args .. "))\n", "nil_not_allowed", "may be nil",
+      "`table.unpack(xs, math.max(i, 1), math.min(j, #xs))`, with the array in a local `xs`")
+  end
+  -- one value: the range held inside may be empty, so the value is taken with `!`
+  Programs.says(head .. "local a: integer = table.unpack(xs, k, k)\nprint(a)\n", "nil_not_allowed", "may be nil", "take it with `!` after the call")
+  expect_codes(head .. "local a: integer = table.unpack(xs, k, k)!\nprint(a)\n", "")
 end
 
 local function test_a_read_of_an_array_is_an_element_where_a_length_test_shows_it_is_there()

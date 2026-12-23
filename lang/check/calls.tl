@@ -1233,11 +1233,15 @@ function Calls.held_key(ctx: Ctx, xs: Ast.Exp, e: Ast.Exp): boolean
   return Tests.length_proves(ctx, xs, e) or Writes.counted_key(ctx, xs, e)
 end
 
+--- The largest literal that a first key of `table.unpack` may add.
+local SMALL <const> = 1000000
+
 --- Whether the integer `e`, a first key given to `table.unpack` of the array `xs`, is 1 or more: a literal, the index of a
 --- loop that counts up from one ([`Ctx.positive`]), a key `xs` is shown to have, or a `math.max` of one of these.
---- `dense` says that the array has no hole, so that a key that holds a value is one of its keys. `alone` says that no last key is given: the range then ends at `#xs`, so a literal added to one of these is a first
---- key too, for a sum past the largest integer wraps to a range that Lua refuses as too long.
-function Calls.starts_inside(ctx: Ctx, xs: Ast.Exp, dense: boolean, e: Ast.Exp, alone: boolean): boolean
+--- `dense` says that the array has no hole, so that a key that holds a value is one of its keys. `whole` says that the
+--- range ends at `#xs`: a small literal added to one of these is then a first key too, for a sum past the largest integer
+--- wraps to so low a key that Lua refuses the range as too long.
+function Calls.starts_inside(ctx: Ctx, xs: Ast.Exp, dense: boolean, e: Ast.Exp, whole: boolean): boolean
   local at = peel(e)
   if at.kind == "Integer" then
     return at.value >= 1
@@ -1248,7 +1252,7 @@ function Calls.starts_inside(ctx: Ctx, xs: Ast.Exp, dense: boolean, e: Ast.Exp, 
     end
   elseif at.kind == "Binary" and at.op == "+" then
     local by = peel(at.right)
-    return alone and by.kind == "Integer" and by.value >= 0 and Calls.starts_inside(ctx, xs, dense, at.left, false)
+    return whole and by.kind == "Integer" and by.value >= 0 and by.value <= SMALL and Calls.starts_inside(ctx, xs, dense, at.left, false)
   elseif at.kind == "Call" and Calls.bound_of(at, "max") then
     for _, given in ipairs(at.args) do
       if Calls.starts_inside(ctx, xs, dense, given, false) then
@@ -1276,9 +1280,9 @@ function Calls.ends_inside(ctx: Ctx, xs: Ast.Exp, dense: boolean, e: Ast.Exp): b
 end
 
 --- The function `c`, called with the values `prep`, where the call `node` is one of `table.unpack` whose range is inside the
---- array: it answers values of the element type `T`. `table.unpack` is declared to answer `T?`, since a key outside the
+--- array: it returns values of the element type `T`. `table.unpack` is declared to return `T?`, since a key outside the
 --- array gives nil. The keys 1 to the length, which it takes where it is given the array alone, are inside. Any other
---- call answers what `c` declares.
+--- call returns what `c` declares.
 function Calls.unpacked(ctx: Ctx, node: Ast.Node, c: Fn, args: {Ast.Exp}, prep: Prepared): Fn
   if node.kind ~= "Call" or Calls.library_value(ctx, node.callee) ~= UNPACK then
     return c
@@ -1291,20 +1295,24 @@ function Calls.unpacked(ctx: Ctx, node: Ast.Node, c: Fn, args: {Ast.Exp}, prep: 
   if element == nil or xs == nil then
     return c
   end
-  -- A last argument that answers several values, or any number of them, may give a range that the call does not show.
-  local inside = prep.count == #args and prep.tail == nil and prep.lists == nil
+  -- A last argument that returns several values, or any number of them, may give a range that the call does not show.
+  local plain = prep.count == #args and prep.tail == nil and prep.lists == nil and #args <= 3
   local held = prep.known[1]
   -- An array of no known type has been reported where it is made.
-  if inside and from ~= nil and (held == nil or held.tag ~= "invalid") then
-    local dense = held ~= nil and held.tag == "array" and Tests.dense(ctx, held.element)
-    inside = Calls.starts_inside(ctx, xs, dense, from, to == nil)
-    if inside and to ~= nil then
-      -- A function called after `xs` is read may assign it, or shorten the array.
-      inside = not Tests.has_call(ctx, from) and not Tests.has_call(ctx, to) and Calls.ends_inside(ctx, xs, dense, to)
+  local judged = held == nil or held.tag ~= "invalid"
+  local starts, ends = true, true
+  if plain and from ~= nil and judged then
+    for i = 2, #args do
+      local t = prep.known[i]
+      plain = plain and (t == nil or not nilable(t))
     end
+    local dense = held ~= nil and held.tag == "array" and Tests.dense(ctx, held.element)
+    starts = Calls.starts_inside(ctx, xs, dense, from, to == nil or Writes.is_length_of(to, xs))
+    -- A function called after `xs` is read may assign it, or shorten the array.
+    ends = to == nil or (not Tests.has_call(ctx, from) and not Tests.has_call(ctx, to) and Calls.ends_inside(ctx, xs, dense, to))
   end
-  if not inside then
-    ctx.ranged[node.id] = true
+  if not (plain and starts and ends) then
+    ctx.ranged[node.id] = { plain = plain, starts = starts, ends = ends }
     return c
   end
   local made = ctx.store:fn({ tparams = c.tparams, params = c.params, rest = c.rest, rets = { { items = {}, tail = element } } })
@@ -1713,17 +1721,21 @@ function Calls.library_value(ctx: Ctx, e: Ast.Node): string?
   if name == nil or object == nil or Literals.functions[name] ~= true then
     return nil
   end
-  if name == "unpack" and object.kind == "Name" and object.binding == nil and object.text == "table" then
-    return UNPACK
-  end
   if (object.kind == "String") then
     return name
   elseif (object.kind == "Name") then
     local object_binding = object.binding
     if object_binding == nil then
+      if object.text == "table" and name == "unpack" then
+        return UNPACK
+      end
       return object.text == "string" and name or nil -- checked: and_ternary
     end
     local held = ctx.vars[object_binding]
+    local tables = ctx.program.globals["table"]
+    if name == "unpack" and held ~= nil and held.tag == "named" and tables ~= nil and held.decl == tables.decl then
+      return UNPACK
+    end
     local library = ctx.program.globals["string"]
     if held ~= nil and (is_text(held) or ((held.tag == "named") and library ~= nil and held.decl == library.decl)) then
       return name

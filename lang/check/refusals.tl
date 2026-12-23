@@ -184,29 +184,35 @@ local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
     "read into a wrong value"
 end
 
-local function is_call(node: Ast.Node): boolean
-  return node.kind == "Call" or node.kind == "MethodCall"
+--- Whether `e` is a name, or a field of one.
+local function rooted(e: Ast.Exp): boolean
+  local at = peel(e)
+  return at.kind == "Name" or (at.kind == "Field" and rooted(at.object))
 end
 
 --- The fix for the call `e` of `table.unpack` whose range may reach past the array ([`Calls.unpacked`]): the call with
---- the range held inside. The array must be a place, and the range must run no code of the program.
-local function range_fix(ctx: Ctx, e: Ast.Call): string
-  local xs, from, to = e.args[1], e.args[2], e.args[3]
-  local why = "a key outside the array reads nil, so hold the range inside it: "
-  if xs == nil or from == nil then
-    return why .. "`table.unpack(xs)` gives every element"
+--- the range held inside where its text shows one, and the form of such a call where it does not. Nil for any other call.
+function Refusals.range_fix(ctx: Ctx, e: Ast.Node): string?
+  local call = peel(e)
+  local range = ctx.ranged[call.id]
+  if range == nil or call.kind ~= "Call" then
+    return nil
   end
-  local at = peel(xs)
-  local named = at.kind == "Name" or at.kind == "Field"
-  local list = if named then text_of(ctx, xs) else "xs" end
-  local first = peel(from)
-  local start = if first.kind == "Integer" and first.value >= 1 then text_of(ctx, from) else
-    "math.max(" .. text_of(ctx, from) .. ", 1)" end
-  local stop = if to ~= nil then ", math.min(" .. text_of(ctx, to) .. ", #" .. list .. ")" else "" end
-  local calls = Ast.any(from, is_call) or (to ~= nil and Ast.any(to, is_call))
-  return why .. "`table.unpack(" .. list .. ", " .. start .. stop .. ")`" ..
-    (if named then "" else ", with the array in a local `xs`" end) ..
-    (if calls then ", with what a function of the program answers taken to a local first" else "" end)
+  local xs, from, to = call.args[1], call.args[2], call.args[3]
+  local function calls(key: Ast.Exp): boolean
+    return Ast.any(key, function(n: Ast.Node): boolean
+      return n.kind == "Call" or n.kind == "MethodCall"
+    end)
+  end
+  local held = "`table.unpack(xs, math.max(i, 1), math.min(j, #xs))`, with the array in a local `xs` and each key in a local of its own"
+  if xs ~= nil and from ~= nil and range.plain and rooted(xs) and (range.starts or not calls(from)) and
+      (to == nil or range.ends or not calls(to)) and not (range.starts and range.ends) then
+    local list = text_of(ctx, xs)
+    held = "`table.unpack(" .. list .. ", " .. (if range.starts then text_of(ctx, from) else "math.max(" .. text_of(ctx, from) .. ", 1)" end) ..
+      (if to == nil then "" elseif range.ends then ", " .. text_of(ctx, to) else ", math.min(" .. text_of(ctx, to) .. ", #" .. list .. ")" end) .. ")`"
+  end
+  return "a key outside the array reads nil, so hold the range inside it: " .. held ..
+    "; where one value is wanted, test it or take it with `!` after the call"
 end
 
 --- The fix for a value of type `t` that may be nil: test it, or take it with `!`, which raises at nil alone (a `false`
@@ -216,8 +222,9 @@ function Refusals.nil_fix(ctx: Ctx, node: Ast.Node, t: Type): string
   if (e.kind == "Nil") then
     return "`nil` is always nil, so no test helps: write the value meant in its place"
   end
-  if e.kind == "Call" and ctx.ranged[e.id] == true then
-    return range_fix(ctx, e)
+  local ranged = Refusals.range_fix(ctx, e)
+  if ranged ~= nil then
+    return ranged
   end
   if (e.kind == "Call") or (e.kind == "MethodCall") then
     local call = subject(ctx, e)
