@@ -344,8 +344,8 @@ local SMALL_CHUNK <const> = 4096
 local QUEUED_MOST <const> = 256 * 1024
 --- The most one write sends of a queue that holds some of a body, and so
 --- what a connection must take within [`Request.low_speed_ns`] to count
---- as moving, as for an HTTP/1.1 body.
-local PIECE <const> = 16 * 1024
+--- as moving. At 16 KiB a fast upload is a fourth slower.
+local PIECE <const> = 64 * 1024
 --- How many before the reader task stops reading until they go: what it
 --- answers (PING and SETTINGS ACKs, WINDOW_UPDATE, RST_STREAM) would
 --- otherwise pile up without end from a server that sends and does not
