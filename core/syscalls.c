@@ -738,6 +738,46 @@ COSMIC_SYSCALL(entropy, 1) {
   return 1;
 }
 
+/* The generator whose four state words are the array at 1. */
+static struct cosmic_rand rand_state (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  struct cosmic_rand generator;
+  for (int word = 0; word < 4; word++) {
+    if (lua_rawgeti(L, 1, word + 1) != LUA_TNUMBER || !lua_isinteger(L, -1))
+      luaL_argerror(L, 1, "the state is not four integers");
+    generator.s[word] = (uint64_t)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+  }
+  return generator;
+}
+
+/* Writes `generator` back to the array at 1. [`rand_state`] read its four
+ * slots, so they exist and storing cannot allocate. */
+static void keep_rand_state (lua_State *L, const struct cosmic_rand *generator) {
+  for (int word = 0; word < 4; word++) {
+    lua_pushinteger(L, (lua_Integer)generator->s[word]);
+    lua_rawseti(L, 1, word + 1);
+  }
+}
+
+COSMIC_SYSCALL(rand_seed, 1) {
+  struct cosmic_rand generator = cosmic_rand_seed((uint64_t)luaL_checkinteger(L, 1));
+  lua_createtable(L, 4, 0);
+  for (int word = 0; word < 4; word++) {
+    lua_pushinteger(L, (lua_Integer)generator.s[word]);
+    lua_rawseti(L, -2, word + 1);
+  }
+  return 1;
+}
+
+COSMIC_SYSCALL(rand_bits, 1) {
+  struct cosmic_rand generator = rand_state(L);
+  uint64_t bits = cosmic_rand_bits(&generator);
+  keep_rand_state(L, &generator);
+  lua_pushinteger(L, (lua_Integer)bits);
+  return 1;
+}
+
 COSMIC_SYSCALL(rand_draw, 5) {
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_Integer kind = luaL_checkinteger(L, 2);
@@ -753,13 +793,7 @@ COSMIC_SYSCALL(rand_draw, 5) {
     luaL_argcheck(L, isfinite(first) && isfinite(second) && first > 0.0 && second > 0.0, 4,
                   "a gamma's shape and scale must be finite and positive");
   }
-  struct cosmic_rand generator;
-  for (int word = 0; word < 4; word++) {
-    if (lua_rawgeti(L, 1, word + 1) != LUA_TNUMBER || !lua_isinteger(L, -1))
-      return luaL_argerror(L, 1, "the state is not four integers");
-    generator.s[word] = (uint64_t)lua_tointeger(L, -1);
-    lua_pop(L, 1);
-  }
+  struct cosmic_rand generator = rand_state(L);
   /* The table is made at its size before the first draw, so storing a
    * value cannot allocate or raise with the generator half advanced. */
   lua_createtable(L, (int)count, 0);
@@ -767,11 +801,7 @@ COSMIC_SYSCALL(rand_draw, 5) {
     lua_pushnumber(L, cosmic_rand_next(&generator, (enum cosmic_rand_kind)kind, first, second));
     lua_rawseti(L, -2, i);
   }
-  /* The four slots exist, read above, so storing back cannot allocate. */
-  for (int word = 0; word < 4; word++) {
-    lua_pushinteger(L, (lua_Integer)generator.s[word]);
-    lua_rawseti(L, 1, word + 1);
-  }
+  keep_rand_state(L, &generator);
   return 1;
 }
 

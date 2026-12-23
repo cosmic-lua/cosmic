@@ -30,6 +30,7 @@
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Number = require("cosmic.number")
 local sys = require("cosmic.sys")
 
 local record Rand
@@ -92,39 +93,6 @@ local KIND_FLOAT <const> = 0
 local KIND_NORMAL <const> = 1
 local KIND_GAMMA <const> = 2
 
-local record State
-  mut s0: integer
-  mut s1: integer
-  mut s2: integer
-  mut s3: integer
-end
-
-local function rotl(x: integer, k: integer): integer
-  return (x << k) | (x >> (64 - k))
-end
-
---- The next 64 bits of xoshiro256**, as a Lua integer (any bit pattern).
-local function next64(st: State): integer
-  local result = rotl(st.s1 * 5, 7) * 9
-  local t = st.s1 << 17
-  st.s2 = st.s2 ~ st.s0
-  st.s3 = st.s3 ~ st.s1
-  st.s1 = st.s1 ~ st.s2
-  st.s0 = st.s0 ~ st.s3
-  st.s2 = st.s2 ~ t
-  st.s3 = rotl(st.s3, 45)
-  return result
-end
-
---- One splitmix64 step from `x`: the next state and its output.
-local function splitmix(x: integer): integer, integer
-  x = x + 0x9e3779b97f4a7c15
-  local z = x
-  z = (z ~ (z >> 30)) * 0xbf58476d1ce4e5b9
-  z = (z ~ (z >> 27)) * 0x94d049bb133111eb
-  return x, z ~ (z >> 31)
-end
-
 --- The smallest all-ones mask covering `n`, read as unsigned.
 local function mask_for(n: integer): integer
   local m = n
@@ -153,13 +121,14 @@ function Rand.uniform(draw: function(): integer, min: integer, max: integer): in
   if min > max then
     error(("rand: int(%d, %d): min is greater than max"):format(min, max), 2)
   end
-  -- The width minus one, as unsigned; max - min wraps into it exactly.
-  local span = max - min
+  -- The width minus one, as unsigned, past `math.maxinteger` where the range is that wide.
+  local wide = min < 0 and max > min + math.maxinteger
+  local span = if wide then Number.wrapping_sub(max, min) else max - min end
   local mask = mask_for(span)
   while true do
     local candidate = draw() & mask
     if not math.ult(span, candidate) then
-      return min + candidate
+      return if wide then Number.wrapping_add(min, candidate) else min + candidate end
     end
   end
 end
@@ -216,16 +185,9 @@ local function standard_gamma(draw: function(): integer, shape: number): number
 end
 
 --- `count` values of `kind` from `st`'s generator by the core, which
---- advances the state: it is lent as four words and written back.
-local function bulk(st: State, kind: integer, count: integer, first: number, second: number): {number}
-  local words: mut {integer} = { st.s0, st.s1, st.s2, st.s3 }
-  local values = sys.rand_draw(words, kind, count, first, second)
-  -- The core writes four integers back; assert narrows what a read of the array cannot.
-  st.s0 = assert(words[1])
-  st.s1 = assert(words[2])
-  st.s2 = assert(words[3])
-  st.s3 = assert(words[4])
-  return values
+--- advances the state.
+local function bulk(st: mut {integer}, kind: integer, count: integer, first: number, second: number): {number}
+  return sys.rand_draw(st, kind, count, first, second)
 end
 
 --- The most values one bulk draw returns, as core/rand.h's.
@@ -300,15 +262,8 @@ end
 --- @param seed integer The seed
 --- @return Source A fresh source
 function Rand.new(seed: integer): Rand.Source
-  local s0, s1, s2, s3: integer, integer, integer, integer
-  local x = seed
-  x, s0 = splitmix(x)
-  x, s1 = splitmix(x)
-  x, s2 = splitmix(x)
-  local _, last = splitmix(x)
-  s3 = last
-  local st: State = { s0 = s0, s1 = s1, s2 = s2, s3 = s3 }
-  local function draw(): integer return next64(st) end
+  local st: mut {integer} = { table.unpack(sys.rand_seed(seed)) }
+  local function draw(): integer return sys.rand_bits(st) end
 
   return {
     int = function(_self: Rand.Source, min: integer, max: integer): integer
@@ -324,7 +279,7 @@ function Rand.new(seed: integer): Rand.Source
       local parts: mut {string} = {}
       local words = (count + 7) // 8
       for i = 1, words do
-        parts[i] = string.pack("<i8", next64(st))
+        parts[i] = string.pack("<i8", draw())
       end
       return table.concat(parts):sub(1, count)
     end,

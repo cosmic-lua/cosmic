@@ -1,4 +1,5 @@
 local Dns = require("cosmic.dns")
+local Number = require("cosmic.number")
 local Bench = require("cosmic.bench")
 
 --- A response with nothing in it, to put records in.
@@ -739,7 +740,7 @@ local function test_decode_never_raises()
   end
   local state = 1
   local function random(limit: integer): integer
-    state = (state * 6364136223846793005 + 1442695040888963407) & 0x7fffffffffffffff
+    state = Number.wrapping_add(Number.wrapping_mul(state, 6364136223846793005), 1442695040888963407) & 0x7fffffffffffffff
     return (state >> 33) % limit
   end
   local read = 0

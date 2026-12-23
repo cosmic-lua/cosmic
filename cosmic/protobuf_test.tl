@@ -3,6 +3,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Number = require("cosmic.number")
 local Protobuf = require("cosmic.protobuf")
 
 local function bytes_of(hex: string): string
@@ -1171,7 +1172,7 @@ local function test_chosen_field_numbers_decode_about_as_fast_as_any()
   -- The multiplier's inverse mod 2^32, by Newton's iteration.
   local inverse = multiplier
   for _ = 1, 5 do
-    inverse = (inverse * (2 - multiplier * inverse)) & 0xffffffff
+    inverse = Number.wrapping_mul(inverse, 2 - Number.wrapping_mul(multiplier, inverse) % (1 << 32)) & 0xffffffff
   end
   -- A table of 65536 slots or more for 32768 fields: shift 16. Each hash
   -- below 2^20 lands in the first 16 slots; its number is hash * inverse.
