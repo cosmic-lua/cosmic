@@ -127,7 +127,7 @@ local keep: {string:{string}} = {
   x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512_vnni", "avx512_vpopcntdq", "avx512bw",
     "avx512cd", "avx512dq", "avx512f", "avx512ifma", "avx512vl", "avx_vnni", "bmi1", "bmi2", "genuine_intel", "movbe",
     "osxsave", "pclmulqdq", "sha_ni", "sse4_1", "ssse3", "vaes", "vpclmulqdq", "xcr0_ymm", "xcr0_zmm", "xsave" },
-  aarch64 = { "aes", "asimd", "crc32", "pmull", "sha1", "sha2", "sha3", "sha512" },
+  aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" },
 }
 
 -- Each sysctl name core/syscalls.c's `cpu_features` asks on macOS, by
@@ -140,7 +140,6 @@ end
 local darwin_features: {DarwinFeature} = {
   { name = "aes", sysctl = "hw.optional.arm.FEAT_AES" },
   { name = "asimd", sysctl = "hw.optional.AdvSIMD" },
-  { name = "crc32", sysctl = "hw.optional.armv8_crc32" },
   { name = "pmull", sysctl = "hw.optional.arm.FEAT_PMULL" },
   { name = "sha1", sysctl = "hw.optional.arm.FEAT_SHA1" },
   { name = "sha2", sysctl = "hw.optional.arm.FEAT_SHA256" },
