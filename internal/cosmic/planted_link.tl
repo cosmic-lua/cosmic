@@ -23,13 +23,23 @@ local record planted_link
   end
 end
 
---- Whether the link at `step`, in the directory `dir`, is the system's:
---- root's, in a directory root owns that no one else may write, as
---- core/sandbox_rules.c's [`system_link`] has it on Linux.
+--- Whether the link at `step`, in the directory `dir` (absolute, walked
+--- with no link on it), is the system's: root's, in a directory only root
+--- writes, as is each above it, so that what the link says next is the
+--- system's too. core/sandbox_rules.c's [`system_link`] judges the link and
+--- its directory alone, by descriptors it holds.
 local function system_link(step: string, dir: string): boolean
   local link, _ = sys.lstat(step)
-  local parent, _ = sys.stat(dir)
-  return link ~= nil and parent ~= nil and link.uid == 0 and parent.uid == 0 and parent.mode & 18 == 0
+  if link == nil or link.uid ~= 0 then return false end
+  local at = dir
+  while true do
+    local held, _ = sys.lstat(at)
+    if held == nil or held.kind ~= "dir" or held.uid ~= 0 or held.mode & 18 ~= 0 then
+      return false
+    end
+    if at == "/" or at == "." then return at == "/" end
+    at = Fs.dirname(at)
+  end
 end
 
 --- The most links a walk follows, as many as macOS does itself (Linux
@@ -61,6 +71,18 @@ local function settled(here: string): string?, string
   return real, ""
 end
 
+--- Why the link `hold` holds is refused.
+local function leads_out(hold: Hold): string
+  local through = "reached through the link " .. string.format("%q", hold.link) .. ", which leads out of "
+  local named = string.format("%q", hold.root.real)
+  if hold.root.writes then
+    return through .. "a grant that gives w or c (" .. named .. "): a program a sandbox held there may have " ..
+      "put it there; grant the real path"
+  end
+  return through .. "the grant " .. named .. " and is not the system's (root's, in directories only root " ..
+    "writes): a program a sandbox held may have put it there; grant the real path"
+end
+
 --- Walks `at`, an absolute path, a part at a time, to the real path it
 --- reaches or why it is refused. A link in a directory beneath any of
 --- `roots` (each grant's real path) must not lead out of that one, since a
@@ -71,7 +93,9 @@ end
 --- grant is the policy's own name, and followed. What any link says is
 --- walked a part at a time too, so each link on that way is held so, and
 --- where a held one leads is judged by where the walk arrives, not by
---- another look at the link, which may say something else by then. Linux's
+--- another look at the link, which may say something else by then. A `..`
+--- past such a link must not climb out of its root either, from a place the
+--- link chose. Linux's
 --- start holds a link so too (core/sandbox_rules.c's `cosmic_grant_open`).
 --- What is granted is to be the real path the walk reached, so a link
 --- swapped after it names nothing granted.
@@ -90,6 +114,8 @@ function planted_link.walk(at: string, roots: {planted_link.Root}): planted_link
   end
   ahead(at)
   local holds: mut {Hold} = {}
+  -- The holds the walk is past.
+  local passed: mut {Hold} = {}
   local links = 0
   while true do
     while #holds > 0 and #parts <= holds[#holds]!.left do
@@ -97,15 +123,9 @@ function planted_link.walk(at: string, roots: {planted_link.Root}): planted_link
       local real, why = settled(here)
       if real == nil then return { refused = why } end
       if not Fs.within(real, hold.root.real) then
-        local through = "reached through the link " .. string.format("%q", hold.link) .. ", which leads out of "
-        local named = string.format("%q", hold.root.real)
-        if hold.root.writes then
-          return { refused = through .. "a grant that gives w or c (" .. named .. "): a program a sandbox " ..
-              "held there may have put it there; grant the real path" }
-        end
-        return { refused = through .. "the grant " .. named .. " and is not the system's (root's, in a " ..
-            "directory only root writes): a program a sandbox held may have put it there; grant the real path" }
+        return { refused = leads_out(hold) }
       end
+      passed[#passed + 1] = hold
     end
     local part = table.remove(parts)
     if part == nil then break end
@@ -115,6 +135,13 @@ function planted_link.walk(at: string, roots: {planted_link.Root}): planted_link
       -- No link is on the way here, so its parent is the name before it.
       local stat, _ = sys.lstat(here)
       if stat == nil or stat.kind ~= "dir" then return { refused = "" } end
+      if #passed > 0 then
+        local real, why = settled(here)
+        if real == nil then return { refused = why } end
+        for _, hold in ipairs(passed) do
+          if real ~= "/" and real == hold.root.real then return { refused = leads_out(hold) } end
+        end
+      end
       here = Fs.dirname(here)
     else
       local step = if here == "/" then "/" .. part else here .. "/" .. part end
