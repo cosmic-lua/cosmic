@@ -79,11 +79,12 @@ a checkout of the old commit, the edit is committed, and the hot code is in
 ```
 
 It stops at once where either [`core/json.c`] has uncommitted edits, and puts
-both files back when it ends; run `bin/zig build boot` in each tree after it. The added function never runs. It puts `$pad`
-bytes before the file's other functions, so it moves them, and each file of
-`core/` and libc linked after it, to four places 16 bytes apart in a cache line. The
-vendored code keeps its places. A cloud container of 4 CPUs took half a minute
-for each build and five minutes for each compare.
+both files back when it ends; run `bin/zig build boot` in each tree after it.
+The added function never runs. It puts `$pad` bytes before the file's other
+functions, so it moves them, and each file of `core/` and libc linked after
+it, to four places 16 bytes apart in a cache line. The vendored code keeps its
+places. A cloud container of 4 CPUs took half a minute for each build and five
+minutes for each compare.
 
 Believe the edit made the code faster, or slower, only where all four
 compares give that verdict; the mean of their four paired ratios is then the
