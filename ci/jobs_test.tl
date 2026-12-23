@@ -31,8 +31,8 @@ end
 
 local function test_each_kind_of_run_has_its_jobs()
   local suites = "linux-x86_64-checked linux-x86_64-checked-narrowing"
-  local shares = "linux-x86_64-checked-1 linux-x86_64-checked-2 linux-x86_64-checked-3 " ..
-    "linux-x86_64-checked-narrowing-1 linux-x86_64-checked-narrowing-2 linux-x86_64-checked-narrowing-3"
+  local shares = "linux-x86_64-checked-1 linux-x86_64-checked-2 linux-x86_64-checked-3 linux-x86_64-checked-4 " ..
+    "linux-x86_64-checked-narrowing-1 linux-x86_64-checked-narrowing-2 linux-x86_64-checked-narrowing-3 linux-x86_64-checked-narrowing-4"
   local linux = "linux-x86_64 linux-aarch64 alpine-x86_64"
   local record Case
     event: string
@@ -45,7 +45,7 @@ local function test_each_kind_of_run_has_its_jobs()
   end
   local cases <const>: {Case} = {
     { event = "push", ref = "refs/heads/main", platform = "linux-x86_64 check linux-aarch64 alpine-x86_64", checked = "" },
-    { event = "push", ref = "refs/heads/train/run-5-1", platform = "linux-x86_64 check product linux-aarch64 alpine-x86_64",
+    { event = "push", ref = "refs/heads/train/run-5-1", platform = "linux-x86_64-1of2 linux-x86_64-2of2 check product linux-aarch64 alpine-x86_64-1of2 alpine-x86_64-2of2",
       checked = "linux-x86_64-checked-2of4 linux-x86_64-checked-narrowing-2of4" },
     { event = "schedule", ref = "refs/heads/main", platform = linux .. " macos-aarch64", checked = suites, products = "4" },
     { event = "workflow_dispatch", ref = "refs/heads/main", macos = "false", platform = linux .. " macos-aarch64", checked = suites, products = "4" },

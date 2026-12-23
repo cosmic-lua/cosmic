@@ -1944,6 +1944,9 @@ local function test_the_credential_proof_follows_the_native_suite()
   assert(proved < ran, "local runner proof must follow the credential proof")
   assert(runner["if"] == compile["if"] and runner.shell == "leg-shell --root {0}" and
       runner["continue-on-error"] == nil, "local runner proof lost its required privileged Linux gate")
+  local early = step_running(steps, "run-local-proof.sh changed")
+  assert(early["if"]!:find("github.event_name == 'pull_request' && matrix.part == 'check'", 1, true) ~= nil and
+      early.shell == runner.shell and early["continue-on-error"] == nil, "a pull request does not prove its local runner")
 end
 
 --- `leg-shell --admin` runs a step as root in the leg's container that
@@ -2162,7 +2165,7 @@ local function test_a_gating_download_is_tried_twice()
   assert(retries > 0, "no retried download found: the test reads nothing")
 end
 
---- A pull request runs linux-x86_64's suite in two halves, `check` and `product`; a train a job for each part of a Linux leg it runs; a push to main `check` and
+--- A pull request runs linux-x86_64's suite in two halves, `check` and `product`; a train those, linux-aarch64's suite and alpine-x86_64's in halves; a push to main `check` and
 --- every Linux leg's suite; the daily scheduled run and a manual run of main all four. A leg has the same values whatever the
 --- run, every entry sets the same values, and alpine-x86_64,
 --- linux-x86_64's runner and target in the alpine image, is the only leg in
@@ -2173,7 +2176,7 @@ local function test_each_kind_of_run_has_its_legs()
     "ci.yml spells a pull request's jobs otherwise than ci/jobs.tl")
   local pr, train, push, full = platform_legs("pr"), platform_legs("train"), platform_legs("push"), platform_legs("full")
   assert(names_of(pr) == "check linux-x86_64-1of2 linux-x86_64-2of2 product", "a pull request's legs: " .. names_of(pr))
-  assert(names_of(train) == "alpine-x86_64 check linux-aarch64 linux-x86_64 product", "a train's legs: " .. names_of(train))
+  assert(names_of(train) == "alpine-x86_64-1of2 alpine-x86_64-2of2 check linux-aarch64 linux-x86_64-1of2 linux-x86_64-2of2 product", "a train's legs: " .. names_of(train))
   -- The product's boot of its own tree (the self-driven fixture's) proves the next pin: the daily run and a manual run
   -- run it, a pull request and a train do not.
   assert(map_of(job_of(ci_workflow().jobs, "platform").env)["COSMIC_CI_SELF_BOOT"] ==
@@ -2182,23 +2185,21 @@ local function test_each_kind_of_run_has_its_legs()
   for name, job in pairs(train) do
     local part = parts[name] or "suite"
     local leg = assert(full[assert(job["leg"])], name .. " is of no leg a full run has")
-    assert(job["part"] == part and (part == "suite" and job["leg"] == name or job["leg"] == "linux-x86_64"),
+    local whole, half = name:match("^(.*)%-(%d)of2$")
+    assert(job["part"] == part and job["leg"] == (if part == "suite" then whole or name else "linux-x86_64" end) and
+        job["shard"] == (if half == nil then "" else half .. "/2" end),
       name .. " runs " .. tostring(job["part"]) .. " of " .. tostring(job["leg"]))
     for _, key in ipairs({ "runner", "target", "image" }) do
       assert(job[key] == leg[key], "a train runs " .. name .. " on another host: " .. key)
     end
   end
-  -- A pull request's jobs are a train's, but for the share a half of the suite runs.
+  -- A pull request's jobs are a train's.
   for name, job in pairs(pr) do
-    local half = name:match("^linux%-x86_64%-(%d)of2$")
-    assert(job["shard"] == (if half == nil then "" else half .. "/2" end), name .. " runs the share " .. tostring(job["shard"]))
     for key, value in pairs(job) do
-      assert(half ~= nil and (key == "name" or key == "shard") or
-          assert(train[if half == nil then name else "linux-x86_64" end])[key] == value,
-        "a pull request runs " .. name .. " otherwise: " .. key)
+      assert(assert(train[name])[key] == value, "a pull request runs " .. name .. " otherwise: " .. key)
     end
   end
-  for _, legs in ipairs({ train, push, full }) do
+  for _, legs in ipairs({ push, full }) do
     for name, job in pairs(legs) do
       assert(job["shard"] == "", name .. " runs a share of its suite")
     end
@@ -2206,8 +2207,10 @@ local function test_each_kind_of_run_has_its_legs()
   -- So are a push's, which fills the caches both restore. macOS's are the daily run's to save.
   assert(names_of(push) == "alpine-x86_64 check linux-aarch64 linux-x86_64", "a push's legs: " .. names_of(push))
   for name, job in pairs(push) do
+    local half = train[name] == nil
     for key, value in pairs(job) do
-      assert(assert(train[name])[key] == value, "a push runs " .. name .. " otherwise: " .. key)
+      assert(half and (key == "name" or key == "shard") or assert(train[name] or train[name .. "-1of2"])[key] == value,
+        "a push runs " .. name .. " otherwise: " .. key)
     end
   end
   local zig_save = step_named(job_of(ci_workflow().jobs, "platform").steps, "save zig build outputs")
@@ -2441,12 +2444,14 @@ local function test_mains_push_takes_what_its_train_left()
     "carry runs otherwise: " .. tostring(carry["if"]))
   assert(table.concat(needs_of(platform), ",") == "jobs,carry", "a suite starts before what the train left is saved")
   local download = step_with_id(carry.steps, "download")
-  assert(is_download(download) and param(download, "name") == "carry-${{ matrix.leg }}" and
+  assert(is_download(download) and param(download, "pattern") == "carry-${{ matrix.leg }}*" and
       param(download, "path") == "${{ runner.temp }}/carry" and param(download, "run-id") == "${{ needs.jobs.outputs.train }}",
     "carry takes other artifacts")
   local legs: mut {string} = {}
   for name, leg in pairs(platform_legs("train")) do
-    if leg["part"] == "suite" then legs[#legs + 1] = assert(leg["leg"], name) end
+    if leg["part"] == "suite" and not name:find("%-2of2$") then
+      legs[#legs + 1] = assert(leg["leg"], name)
+    end
   end
   table.sort(legs)
   local carried: mut {string} = {}
@@ -2461,14 +2466,15 @@ local function test_mains_push_takes_what_its_train_left()
   assert(torn_down_at < upload_at and upload["if"] == "steps.carry.outcome == 'success'" and upload["continue-on-error"] == true,
     "the train uploads otherwise")
   local laid = step_named(carry.steps, "lay the train's caches out where the legs restore them")
-  assert(String.starts_with(laid.run or "", 'mv "$RUNNER_TEMP/carry/verdicts" "$RUNNER_TEMP/carry/build-cache" "$RUNNER_TEMP/" && '),
+  assert(String.starts_with(laid.run or "", 'mv "$JOINED/verdicts" "$JOINED/build-cache" "$RUNNER_TEMP/" && ') and
+      map_of(laid.env)["JOINED"] == "${{ steps.keys.outputs.dir }}",
     "carry lays out more than the caches")
   local _, laid_at = step_named(carry.steps, "lay the train's caches out where the legs restore them")
   assert(step_with_id(carry.steps, "keys").run ==
-      'cosmic-ci carry-keys "${{ matrix.leg }}" "${{ github.sha }}" "$RUNNER_TEMP/carry/carry-keys"', "carry reads other names")
+      'cosmic-ci carry-join "${{ matrix.leg }}" "${{ github.sha }}" "$RUNNER_TEMP/carry"', "carry reads other names")
   local restored = param(step_with_id(local_action(LEG_VERDICTS).runs.steps, "verdicts-restore"), "path")
   local compiles = param(step_with_id(platform.steps, "compiles-restore"), "path")
-  assert(param(upload, "name") == "carry-${{ matrix.leg }}" and
+  assert(param(upload, "name") == "carry-${{ matrix.name }}" and
       param(upload, "path") == "${{ runner.temp }}/carry-keys\n" .. restored .. "\n" .. compiles .. "\n",
     "the train uploads other paths than the legs restore")
   for kind, path in pairs({ verdicts = restored, compiles = compiles }) do
@@ -2618,7 +2624,7 @@ local function test_check_leaves_the_legs_saves_to_the_suite()
   end
 end
 
---- A manual run of a branch runs each checked phase in three shares at once, each a job named
+--- A manual run of a branch runs each checked phase in four shares at once, each a job named
 --- for its share, which saves no verdicts, and a train the shares ci/train_suites.tl names; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
 --- run checks the C functions, which a share cannot (internal/build/test.tl), and `linux-x86_64-checked-narrowing`.
 --- Whole, the checked suite took 1738-1749 s of its 1860 s deadline and missed it on slower runners (45557741219);
@@ -2638,11 +2644,12 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
     return table.concat(out, " ")
   end
   local dealt: {string: string} = {
-    checked = "linux-x86_64-checked-1=1/3=linux-x86_64-checked linux-x86_64-checked-2=2/3=linux-x86_64-checked " ..
-      "linux-x86_64-checked-3=3/3=linux-x86_64-checked",
-    narrowing = "linux-x86_64-checked-narrowing-1=1/3=linux-x86_64-checked-narrowing " ..
-      "linux-x86_64-checked-narrowing-2=2/3=linux-x86_64-checked-narrowing " ..
-      "linux-x86_64-checked-narrowing-3=3/3=linux-x86_64-checked-narrowing",
+    checked = "linux-x86_64-checked-1=1/4=linux-x86_64-checked linux-x86_64-checked-2=2/4=linux-x86_64-checked " ..
+      "linux-x86_64-checked-3=3/4=linux-x86_64-checked linux-x86_64-checked-4=4/4=linux-x86_64-checked",
+    narrowing = "linux-x86_64-checked-narrowing-1=1/4=linux-x86_64-checked-narrowing " ..
+      "linux-x86_64-checked-narrowing-2=2/4=linux-x86_64-checked-narrowing " ..
+      "linux-x86_64-checked-narrowing-3=3/4=linux-x86_64-checked-narrowing " ..
+      "linux-x86_64-checked-narrowing-4=4/4=linux-x86_64-checked-narrowing",
   }
   local whole: {string: string} = {
     checked = "linux-x86_64-checked==linux-x86_64-checked",
@@ -2679,7 +2686,7 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
     local chosen, trouble = Json.decode(TrainSuites.matrix(2, whole_suite))
     assert(chosen ~= nil, trouble)
     local entries = entries_of(chosen)
-    assert(#entries == (if whole_suite then 4 else 2 end), "a train's checked jobs: " .. tostring(#entries))
+    assert(#entries == (if whole_suite then 5 else 2 end), "a train's checked jobs: " .. tostring(#entries))
     for _, entry in ipairs(entries) do
       local phase = assert(entry["phase"])
       local like = manual[assert(entry["name"])] or assert(manual["linux-x86_64-checked-" .. (if phase == "narrowing" then "narrowing-" else "" end) .. "1"])
@@ -2931,7 +2938,7 @@ end
 
 --- Each share of a suite uploads the C functions its tests did
 --- not enter, and the gate joins the lists of a run that holds every
---- share (a pull request's halves of the native suite; of the checked suite, a train's that changes the core and a
+--- share (a pull request's and a train's halves of a native suite; of the checked suite, a train's that changes the core and a
 --- manual run's), so a function no test enters fails that run, not the first that runs the suite whole. A red half
 --- hides none: its list and the join run whatever failed.
 local function test_the_gate_joins_the_shares_c_functions()
@@ -2940,15 +2947,18 @@ local function test_the_gate_joins_the_shares_c_functions()
   assert(half["if"] == "!cancelled() && matrix.shard != '' && steps.release-suite.outcome != 'skipped'", tostring(half["if"]))
   assert(map_of(job_of(jobs, "platform").env)["COSMIC_CI_SHARD"] == "${{ matrix.shard }}", "a half runs the whole suite")
   local upload = step_named(job_of(jobs, "checked").steps, "upload the C functions this share's tests did not enter")
-  assert(upload["if"] == "matrix.phase == 'checked' && matrix.shard != ''", tostring(upload["if"]))
+  assert(upload["if"] == "matrix.phase == 'checked' && matrix.shard != '' && needs.jobs.outputs.join == 'run'", tostring(upload["if"]))
   assert(with_of(upload)["name"] == "unentered-${{ matrix.name }}", tostring(with_of(upload)["name"]))
   assert(with_of(upload)["overwrite"] == true, "a share's job run again cannot upload its list again")
   for _, key in ipairs({ "name", "path", "overwrite", "retention-days" }) do
     assert(with_of(half)[key] == with_of(upload)[key], "a half uploads its list otherwise: " .. key)
   end
+  assert(with_of(half)["if-no-files-found"] == "${{ steps.release-suite.outcome == 'success' && 'error' || 'warn' }}",
+    "a half that passed may leave no list")
   local gate = job_of(jobs, "ci").steps
   local download = step_with_id(gate, "unentered-download")
-  assert(download["if"] == "!cancelled() && (github.event_name == 'pull_request' || needs.checked.result == 'success' && needs.jobs.outputs.join == 'run')", tostring(download["if"]))
+  assert(download["if"] == "!cancelled() && (github.event_name == 'pull_request' || needs.platform.result == 'success' && " ..
+      "needs.checked.result == 'success' && (" .. ON_TRAIN .. " || needs.jobs.outputs.join == 'run'))", tostring(download["if"]))
   assert(with_of(download)["pattern"] == "unentered-*", tostring(with_of(download)["pattern"]))
   local join = step_named(gate, "fail for a C function no share entered")
   assert((join["if"] or ""):find("^!cancelled%(%) && ") ~= nil, "a red half hides the C functions no half entered")

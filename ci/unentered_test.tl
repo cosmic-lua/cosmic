@@ -41,17 +41,24 @@ local function test_a_join_that_cannot_tell_says_why()
   assert(none == "no share wrote its list", none)
 end
 
---- The command reads every file of DIR: 1 and the function where none
---- entered it, 0 where every one was entered.
-local function test_the_command_fails_for_a_function_no_share_entered()
+--- The command reads every suite's files: 1 and the function where no share
+--- of one suite entered it, whatever another suite entered, 0 where every one
+--- was entered in each.
+local function test_the_command_fails_for_a_function_no_share_of_a_suite_entered()
   local dir = assert(Fs.mkdtemp("cosmic-unentered-test-"))
-  assert(Fs.write(dir .. "/share-1.txt", "shard 1/2\ncore/a.c:f\n"))
-  assert(Fs.write(dir .. "/share-2.txt", "shard 2/2\ncore/a.c:f\ncore/b.c:g\n"))
-  assert(Unentered.command({ dir }) == 1)
-  assert(Fs.write(dir .. "/share-2.txt", "shard 2/2\ncore/b.c:g\n"))
+  assert(Unentered.command({ dir }) == 1, "no suite passes")
+  for _, suite in ipairs({ "a", "b" }) do
+    assert(Fs.mkdirs(dir .. "/" .. suite))
+    assert(Fs.write(dir .. "/" .. suite .. "/share-1.txt", "shard 1/2\ncore/a.c:f\n"))
+    assert(Fs.write(dir .. "/" .. suite .. "/share-2.txt", "shard 2/2\ncore/b.c:g\n"))
+  end
   assert(Unentered.command({ dir }) == 0)
-  assert(Fs.write(dir .. "/share-1.txt", "not a list\n"))
+  assert(Fs.write(dir .. "/a/share-2.txt", "shard 2/2\ncore/a.c:f\ncore/b.c:g\n"))
   assert(Unentered.command({ dir }) == 1)
+  assert(Fs.write(dir .. "/a/share-2.txt", "not a list\n"))
+  assert(Unentered.command({ dir }) == 1)
+  assert(Fs.remove(dir .. "/a/share-2.txt"))
+  assert(Unentered.command({ dir }) == 1, "a suite with a share missing passes")
   assert(Unentered.command({}) == 2)
 end
 

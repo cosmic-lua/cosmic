@@ -6,10 +6,7 @@ local Fs = require("cosmic.fs")
 local Descriptor = require("ci.descriptor")
 local Fuzz = require("ci.fuzz")
 local Maps = require("ci.maps")
-local Proc = require("cosmic.proc")
 local Seams = require("ci.seams")
-local sys = require("cosmic.sys")
-local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
 -- These tests start this program (the pinned driver's own cosmic, or a copy of it
@@ -32,16 +29,6 @@ end
 --- A yes or no a closure shares with the test that made it.
 local record Flag
   mut value: boolean
-end
-
---- The result of a wait run under `pcall`.
-local record Waited
-  mut result?: Child.Result
-end
-
---- A descriptor, once one is opened, that a closure shares with the test that made it.
-local record Slot
-  mut value?: integer
 end
 
 local function write(path: string, data: string, mode?: integer)
@@ -67,21 +54,20 @@ local function pieces(text: string, size: integer): function(): string
   end
 end
 
---- What GNU grep, cut, head and tail (coreutils 9.4, under LC_ALL=C)
---- make of the `n`th of [`outputs()`], for kind "failure" or "tail", kept
+--- What GNU grep, cut and head (coreutils 9.4, under LC_ALL=C)
+--- make of the `n`th of [`outputs()`], kept
 --- in testdata/fuzz/. It is the reference the driver's Teal must match;
 --- a host's own tools may differ (BSD cut, on macOS, leaves a last line
 --- unended). It was written by
 ---
----     failure: grep '^test: FAIL' "$OUT" | cut -c1-300 | head -30 || true
----              echo
----              grep -v -e '^build:' -e '^test: ' "$OUT" | cut -c1-300 | head -60 || true
----     tail:    tail -n 40 "$OUT" 2>/dev/null | cut -c1-300 || true
+---     grep '^test: FAIL' "$OUT" | cut -c1-300 | head -30 || true
+---     echo
+---     grep -v -e '^build:' -e '^test: ' "$OUT" | cut -c1-300 | head -60 || true
 ---
 --- with `$OUT` each output in turn; change [`outputs()`] and they must be
 --- written again.
-local function expected(kind: string, n: integer): string
-  return (assert(Fs.read("ci/testdata/fuzz/" .. kind .. "-" .. tostring(n) .. ".txt")))
+local function expected(n: integer): string
+  return (assert(Fs.read("ci/testdata/fuzz/failure-" .. tostring(n) .. ".txt")))
 end
 
 --- Outputs where a line's length, its end, or a chunk's edge counts.
@@ -113,7 +99,7 @@ local function test_failure_matches_the_shell_it_replaced()
     " once fixed, keep each in testdata/fuzz/<property>/ as its report says." ..
     "\n\n~~~~\n"
   for n, output in ipairs(outputs()) do
-    local want = prefix .. expected("failure", n) .. "~~~~\n"
+    local want = prefix .. expected(n) .. "~~~~\n"
     for _, size in ipairs({ 1, 7, 65536 }) do
       if size > 1 or #output < 10000 then
         local text = Fuzz.failure(pieces(output, size), "7")
@@ -159,44 +145,17 @@ local function test_failure_stops_reading_once_it_has_its_lines()
   assert(select(2, text:gsub("report\n", "")) == 60)
 end
 
-local function test_tail_matches_the_shell_it_replaced(tmp: string)
-  assert(Fuzz.tail(tmp .. "/missing") == nil)
-  for n, output in ipairs(outputs()) do
-    write(tmp .. "/fuzz.out", output)
-    local tail = assert(Fuzz.tail(tmp .. "/fuzz.out"))
-    local got = table.concat(tail, "\n") .. (if #tail > 0 then "\n" else "" end)
-    local want = expected("tail", n)
-    assert(got == want, "output " .. tostring(n) .. "'s tail differs:\n" ..
-        got .. "\nfrom:\n" .. want)
-  end
-end
-
-local function test_cancelled_summary_shows_the_end_of_the_output()
-  local head = "\nCancelled, at the time limit or by hand, before fuzzing" ..
-    " finished: a property\nthat hangs is the likeliest cause.\n"
-  local end_of = "\nThe end of its output:\n\n~~~~\n"
-  assert(Fuzz.cancelled_summary(nil) == head .. end_of .. "~~~~\n")
-  assert(Fuzz.cancelled_summary({ "a", "", "b" }) == head .. end_of .. "a\n\nb\n~~~~\n")
-end
-
---- The progress line a run says once ten tests have failed or run long.
-local progress_line <const> = "test: running 185/225 tests, 51 min 14 s; 2 failed so far; longest running: " ..
-  "lang/a_fuzz_test.tl:test_slow 48 min 2 s, core/b_fuzz_test.tl:test_other 3 min 1 s"
-
-local function test_scan_keeps_the_last_progress_line_and_every_slow_test()
+local function test_scan_keeps_every_slow_test_and_how_far_the_run_was()
   local output = "build: 1 modules\n" ..
-    "test: running 1/225 tests, 10 s\n" ..
     "test: slow: lang/c_fuzz_test.tl:test_c took 6 min 2 s\n" ..
     "test: running 184/225 tests, 38 min 13 s\n" ..
     "test: slow: lang/d_fuzz_test.tl:test_d took 21 min 0 s\n" ..
-    "test: runningfoo 3/4 tests, 1 s\n" ..
-    progress_line .. "\nsome report"
+    "some report"
   local scanned = Fuzz.scan(pieces(output, 7))
-  assert(scanned.progress == progress_line, tostring(scanned.progress))
   assert(#scanned.slow == 2 and scanned.slow[1] == "slow: lang/c_fuzz_test.tl:test_c took 6 min 2 s" and
       scanned.slow[2] == "slow: lang/d_fuzz_test.tl:test_d took 21 min 0 s", table.concat(scanned.slow, "|"))
-  local none = Fuzz.scan(pieces("test: PASS\n", 65536))
-  assert(none.progress == nil and #none.slow == 0)
+  assert(scanned.running == "test: running 184/225 tests, 38 min 13 s")
+  assert(#Fuzz.scan(pieces("test: PASS\n", 65536)).slow == 0)
 end
 
 local function test_scan_and_the_summary_keep_the_properties_a_run_stopped_early()
@@ -208,10 +167,10 @@ local function test_scan_and_the_summary_keep_the_properties_a_run_stopped_early
   assert(Fuzz.slow_summary(Fuzz.scan(pieces("test: PASS\n", 5))) == "")
 end
 
-local function test_scan_reads_a_progress_line_that_names_long_tests_whole()
-  local long = "test: running 9/225 tests, 40 s; longest running: " .. ("x"):rep(600)
+local function test_scan_reads_a_line_that_names_what_stopped_whole()
+  local long = "test: fuzz: 9 properties stopped by FUZZ_SECONDS: " .. ("x"):rep(600)
   local scanned = Fuzz.scan(pieces(long .. "\n", 65536))
-  assert(scanned.progress == long, "a progress line was cut at " .. tostring(#(scanned.progress or "")))
+  assert(scanned.stopped == long, "the line was cut at " .. tostring(#(scanned.stopped or "")))
 end
 
 local function test_scan_bounds_the_slow_tests_it_keeps()
@@ -223,16 +182,6 @@ local function test_scan_bounds_the_slow_tests_it_keeps()
   assert(#scanned.slow == 60 and scanned.slow[60] == "slow: t60 took 6 min 0 s")
 end
 
-local function test_cancelled_summary_names_the_tests_still_running()
-  local scanned: Fuzz.Scanned = { progress = progress_line, slow = { "slow: lang/c_fuzz_test.tl:test_c took 6 min 2 s" } }
-  local text = Fuzz.cancelled_summary({ "last" }, scanned)
-  assert(text:find("the longest first:\n\n~~~~\n" .. progress_line .. "\n~~~~\n", 1, true), text)
-  assert(text:find("~~~~\nslow: lang/c_fuzz_test.tl:test_c took 6 min 2 s\n~~~~\n", 1, true), text)
-  assert(text:sub(-#"\nThe end of its output:\n\n~~~~\nlast\n~~~~\n") == "\nThe end of its output:\n\n~~~~\nlast\n~~~~\n", text)
-  -- No progress line, no slow test: the text of a run that said neither.
-  assert(not Fuzz.cancelled_summary({ "x" }, { slow = {} }):find("longest first", 1, true))
-end
-
 --- A checkout whose checked core is a script standing in for it: it
 --- says what it was given and ran with, and fails as told.
 local function fake_checkout(root: string, exit: string, body?: {string})
@@ -241,7 +190,7 @@ local function fake_checkout(root: string, exit: string, body?: {string})
   write(root .. "/o/sanitized/bin/cosmic", table.concat(body or {
     "#!/bin/sh",
     "echo \"args: $*\"",
-    "echo \"env: $FUZZ_SEED $FUZZ_ITERS $COSMIC_AUTO_BOOT $COSMIC_TEST_TIMEOUT $TMPDIR $FUZZ_SECONDS\"",
+    "echo \"env: $FUZZ_SEED $FUZZ_ITERS $COSMIC_AUTO_BOOT $COSMIC_TEST_TIMEOUT $TMPDIR $FUZZ_SECONDS $COSMIC_TEST_DEADLINE\"",
     "echo \"cwd: $(pwd)\"",
     "echo 'build: PASS'",
     "echo 'test: FAIL ./build/a_fuzz_test.tl' >&2",
@@ -265,11 +214,10 @@ local function test_execute_runs_the_checked_core_on_every_property(tmp: string)
   local out = read(temp .. "/fuzz.out")
   assert(out == read(tmp .. "/log"), "the log differs from the kept output")
   assert(out:find("args: test --fuzz-deep\n", 1, true), out)
-  assert(out:find("env: 9 5 0 1200 " .. temp .. "/fuzz 120\n", 1, true), out)
+  assert(out:find("env: 9 5 0 1200 " .. temp .. "/fuzz 120 3600\n", 1, true), out)
   assert(out:find("cwd: " .. assert(Fs.absolute(root)) .. "\n", 1, true), out)
   local exists = assert(Fs.status(temp .. "/fuzz")).is_dir
   assert(exists, "the scratch directory was not made")
-  assert(read(temp .. "/fuzz.status") == "3\n")
   assert(#summary == 2 and summary[1] == Fuzz.header("9", "5") and
       summary[2] == Fuzz.failure(pieces(out, 65536), "9"), table.concat(summary))
   assert(assert(summary[2]):find("~~~~\ntest: FAIL ./build/a_fuzz_test.tl\n\n", 1, true))
@@ -284,7 +232,7 @@ local function test_execute_leaves_the_seconds_a_job_names_alone(tmp: string)
     summarize = function(_text: string) end })
   assert(Fs.close(log_fd))
   assert(status == 0)
-  assert(read(temp .. "/fuzz.out"):find(temp .. "/fuzz 7\n", 1, true), read(temp .. "/fuzz.out"))
+  assert(read(temp .. "/fuzz.out"):find(temp .. "/fuzz 7 3600\n", 1, true), read(temp .. "/fuzz.out"))
 end
 
 local function test_execute_passes_and_says_so_briefly(tmp: string)
@@ -297,7 +245,7 @@ local function test_execute_passes_and_says_so_briefly(tmp: string)
     log = log_fd,
     summarize = function(text: string) summary[#summary + 1] = text end })
   assert(Fs.close(log_fd))
-  assert(status == 0 and read(temp .. "/fuzz.status") == "0\n")
+  assert(status == 0)
   assert(#summary == 1 and summary[1] == Fuzz.header("", ""))
 end
 
@@ -321,30 +269,46 @@ local function test_execute_lists_the_tests_that_ran_long_whatever_the_status(tm
   end
 end
 
-local function test_execute_reports_a_core_that_cannot_start(tmp: string)
-  local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
-  write(root .. "/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n")
-  write(root .. "/AGENTS.md", "fixture\n")
-  assert(Fs.mkdirs(temp))
-  local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
-  local status = Fuzz.execute({ root = root, temp = temp, env = {},
-    log = log_fd, summarize = function(_text: string) end })
-  assert(Fs.close(log_fd))
-  assert(status == 127 and read(temp .. "/fuzz.status") == "127\n")
-  assert(read(temp .. "/fuzz.out"):find("o/sanitized/bin/cosmic: ", 1, true))
-end
-
-local function test_execute_reports_a_core_it_cannot_execute(tmp: string)
+local function test_execute_raises_for_a_core_it_cannot_execute(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
   fake_checkout(root, "0")
   assert(Fs.chmod(root .. "/o/sanitized/bin/cosmic", 0x1a4))
   assert(Fs.mkdirs(temp))
-  local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
-  local status = Fuzz.execute({ root = root, temp = temp, env = {},
-    log = log_fd, summarize = function(_text: string) end })
-  assert(Fs.close(log_fd))
-  assert(status == 126 and read(temp .. "/fuzz.status") == "126\n",
-    tostring(status))
+  Test.raises(function()
+    local _ = Fuzz.execute({ root = root, temp = temp, env = {}, log = Fs.stdout, summarize = function(_text: string)
+    end })
+  end, "o/sanitized/bin/cosmic")
+end
+
+--- A run that hangs is ended before the job is, and what it said until then is kept.
+local function test_execute_says_a_run_was_ended_at_its_limit(tmp: string)
+  local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
+  fake_checkout(root, "0", { "#!/bin/sh", "trap 'sleep 1; echo \"test: FAIL b\"; exit 130' TERM",
+    "echo 'test: running 3/4 tests'", "while :; do sleep 0.1; done" })
+  assert(Fs.mkdirs(temp))
+  local seams = Seams.calls()
+  local run = seams.child_run
+  local bound: Count = { value = 0 }
+  seams.child_run = function(argv: {string}, options?: Child.Options): Child.Result?, string
+    local given = assert(options)
+    bound.value = given.timeout_ns
+    return run(argv, { timeout_ns = Clock.seconds(2), grace_ns = given.grace_ns, process_group = given.process_group,
+      cwd = given.cwd, env = given.env, stdout = given.stdout, stderr = given.stderr })
+  end
+  local log = assert(Descriptor.open_write(tmp .. "/log"))
+  local summary: mut {string} = {}
+  local called, status = pcall(Fuzz.execute, { root = root, temp = temp, env = { PATH = "/usr/bin:/bin" }, log = log,
+    summarize = function(text: string) summary[#summary + 1] = text end })
+  seams.child_run = run
+  assert(Fs.close(log))
+  assert(called and status == 124, tostring(status))
+  assert(bound.value == Clock.minutes(70), tostring(bound.value))
+  -- The shell may say between the two that its `sleep` was terminated.
+  local said = read(tmp .. "/log")
+  assert(said:sub(1, 24) == "test: running 3/4 tests\n" and said:sub(-13) == "test: FAIL b\n", said)
+  local text = table.concat(summary)
+  assert(text:find("Ended at its limit of 70 min. How far it was:\n\n~~~~\ntest: running 3/4 tests\n", 1, true) ~= nil and
+      text:find("test: FAIL b\n", 1, true) ~= nil, text)
 end
 
 --- The driver's commands read their context from the environment: the
@@ -371,242 +335,4 @@ local function test_driver_commands_read_the_environment(tmp: string)
   local text = read(summary)
   assert(text:sub(1, #Fuzz.header("11", "2")) == Fuzz.header("11", "2"))
   assert(text:find("fuzz-inputs-11 artifact", 1, true), text)
-  local cancelled = assert(Child.run({ driver, "fuzz-cancelled" },
-    { timeout_ns = Child.FOREVER, cwd = project, env = env, stdout = "capture", stderr = "capture" }))
-  assert(cancelled.ok, (cancelled.stdout or "") .. (cancelled.stderr or ""))
-  local said = Fuzz.cancelled_summary(Fuzz.tail(temp .. "/fuzz.out"), Fuzz.scan(pieces(read(temp .. "/fuzz.out"), 65536)))
-  assert(read(summary) == text .. said)
-  -- The summary is a page of its own, which nobody opens from the log: the
-  -- log says the same.
-  assert(cancelled.stdout == said, cancelled.stdout)
-  assert(Fs.remove(temp .. "/fuzz.out"))
-  assert(assert(Child.run({ driver, "fuzz-cancelled" },
-    { timeout_ns = Child.FOREVER, cwd = project, env = env, stdout = "null", stderr = "null" })).ok,
-    "fuzz-cancelled refused a run that kept no output")
-end
-
---- Waits up to `seconds` for the file at `path` to hold `text`.
-local function until_found(path: string, text: string, seconds: integer): boolean
-  local deadline = Clock.monotonic_ns() + seconds * 1000000000
-  while Clock.monotonic_ns() < deadline do
-    local got, _ = Fs.read(path)
-    local held = got or ""
-    if held:find(text, 1, true) then return true end
-    assert(Clock.sleep(20 * 1000 * 1000))
-  end
-  return false
-end
-
---- `driver.tl fuzz` started on a checkout whose core runs `body`, its
---- stdout (the job's log) in `<tmp>/log`.
-local function start_fuzz(tmp: string, body: {string},
-                          extra?: {string:string}): Child.Handle, string, string
-  local driver, project = driver_project(tmp)
-  local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
-  fake_checkout(root, "0", body)
-  assert(Fs.mkdirs(temp))
-  local env = Maps.with(Maps.with(Env.all(), { GITHUB_WORKSPACE = root, RUNNER_TEMP = temp,
-    GITHUB_STEP_SUMMARY = tmp .. "/summary.md" }), extra or {})
-  local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
-  local handle, trouble = Child.start({ driver, "fuzz" },
-    { timeout_ns = Child.FOREVER, cwd = project, env = env, stdout = log_fd, stderr = "null" })
-  assert(Fs.close(log_fd))
-  assert(handle, trouble)
-  return handle, temp, tmp .. "/log"
-end
-
---- A SIGTERM the driver gets reaches the core, whose status is kept
---- before the driver dies of the signal itself.
-local function test_fuzz_passes_a_signal_on_and_keeps_the_status(tmp: string)
-  local handle <close>, temp, log = start_fuzz(tmp, {
-    "#!/bin/sh",
-    "trap 'echo trapped; exit 143' TERM",
-    "echo ready",
-    "i=0",
-    "while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done",
-    "exit 9",
-  }, {})
-  assert(until_found(temp .. "/fuzz.out", "ready\n", 120),
-    "the core did not start")
-  assert(handle:stop(sys.SIGTERM))
-  local result = assert(handle:wait(Clock.seconds(120)))
-  assert(result.signal == sys.SIGTERM,
-    "the driver ended with " .. tostring(result.code) .. "/" .. tostring(result.signal))
-  assert(read(temp .. "/fuzz.status") == "143\n", read(temp .. "/fuzz.status"))
-  assert(read(temp .. "/fuzz.out"):find("trapped\n", 1, true), "the trap did not run")
-  assert(read(log):find("trapped\n", 1, true), "the log missed the trap's line")
-end
-
---- The log gets the core's output while the core runs: this core goes
---- on only once the test has seen its first line there.
-local function test_fuzz_streams_the_log_as_the_core_runs(tmp: string)
-  local go = tmp .. "/go"
-  local handle <close>, temp, log = start_fuzz(tmp, {
-    "#!/bin/sh",
-    "echo first",
-    "i=0",
-    "while [ ! -e \"$FUZZ_TEST_GO\" ]; do",
-    "  [ $i -lt 400 ] || exit 9",
-    "  sleep 0.05; i=$((i+1))",
-    "done",
-    "echo second",
-  }, { FUZZ_TEST_GO = go })
-  -- The core's own output first, which waits out the driver's build;
-  -- then the log, well within the time the core waits.
-  local started = until_found(temp .. "/fuzz.out", "first\n", 120)
-  local seen = started and until_found(log, "first\n", 5)
-  -- Let the core go on either way, so nothing is left running.
-  write(go, "")
-  local result = assert(handle:wait(Clock.seconds(120)))
-  assert(seen, "the log did not get the core's first line while it ran")
-  assert(result.code == 0, tostring(result.code) .. "/" .. tostring(result.signal))
-  assert(read(temp .. "/fuzz.status") == "0\n")
-  assert(read(log):find("first\nsecond\n", 1, true), read(log))
-end
-
-local function test_fuzz_forwards_repeated_signals_and_keeps_each_trap(tmp: string)
-  local handle <close>, temp, log = start_fuzz(tmp, {
-    "#!/bin/sh", "n=0", "trap 'n=$((n+1)); echo trap$n; [ $n -lt 2 ] || exit 143' TERM",
-    "echo ready", "while :; do sleep 0.05; done",
-  }, {})
-  assert(until_found(temp .. "/fuzz.out", "ready\n", 120))
-  assert(handle:stop(sys.SIGTERM))
-  assert(until_found(log, "trap1\n", 5), "first signal was not forwarded")
-  assert(handle:stop(sys.SIGTERM))
-  local result = assert(handle:wait(Clock.seconds(120)))
-  assert(result.signal == sys.SIGTERM)
-  assert(read(temp .. "/fuzz.status") == "143\n")
-  assert(read(log):find("trap2\n", 1, true))
-  assert(read(temp .. "/fuzz.out") == read(log), "successful drains duplicated or omitted bytes")
-end
-
---- Path of `setsid`. Linux ships it, so a missing one there is a broken
---- host and fails. macOS has none: there the test is skipped.
-local function find_setsid(): string?
-  local found, _ = Proc.find("setsid")
-  if found ~= nil then return found end
-  local proc, _ = Fs.stat("/proc/self")
-  local on_linux = proc ~= nil
-  assert(not on_linux, "this Linux host has no setsid")
-  Test.skip("this host has no setsid")
-  return nil
-end
-
--- Each of these two starts the driver once: a start takes about 5 s on a development machine, so two in one test
--- spent a large share of the test's limit, and a busy runner ran out of it.
-local function test_fuzz_waits_after_output_eof(tmp: string)
-  local first <close>, temp = start_fuzz(tmp, { "#!/bin/sh", "exec 1>&- 2>&-", "sleep 0.2", "exit 7" }, {})
-  assert(assert(first:wait(Clock.seconds(120))).code == 7)
-  assert(read(temp .. "/fuzz.status") == "7\n")
-end
-
-local function test_fuzz_drains_a_finite_post_exit_tail(tmp: string)
-  local setsid = find_setsid()!
-  local tail = tmp .. "/tail"
-  assert(Fs.mkdirs(tail))
-  local second <close>, tail_temp, log = start_fuzz(tail,
-    { "#!/bin/sh", "\"$FUZZ_SETSID\" /bin/sh -c 'echo ready > \"$FUZZ_TAIL_READY\"; sleep 0.2; echo final-tail' &",
-      "while [ ! -e \"$FUZZ_TAIL_READY\" ]; do sleep 0.01; done", "exit 3" },
-    { FUZZ_SETSID = setsid, FUZZ_TAIL_READY = tail .. "/ready" })
-  assert(assert(second:wait(Clock.seconds(120))).code == 3)
-  assert(read(tail_temp .. "/fuzz.status") == "3\n")
-  assert(read(log) == "final-tail\n" and read(tail_temp .. "/fuzz.out") == read(log))
-end
-
-local function test_fuzz_output_exceeding_capture_limit_is_saved_without_truncation(tmp: string)
-  local handle <close>, temp, log = start_fuzz(tmp,
-    { "#!/bin/sh", "head -c 20000000 /dev/zero", "echo complete" }, {})
-  assert(assert(handle:wait(Clock.seconds(120))).code == 0)
-  assert(assert(Fs.stat(log)).size == 20000009)
-  assert(read(temp .. "/fuzz.out") == read(log))
-end
-
-local function test_a_sink_constructor_failure_closes_the_output_descriptor(tmp: string)
-  local root, temp = tmp .. "/checkout", tmp .. "/temp"
-  fake_checkout(root, "0")
-  assert(Fs.mkdirs(temp))
-  local seams = Seams.calls()
-  local original_open, original_tee = seams.fs_open_write, seams.stream_tee
-  local opened: Slot = {}
-  seams.fs_open_write = function(path: string, mode?: integer): integer?, string
-    local fd, why = original_open(path, mode)
-    if path == temp .. "/fuzz.out" then opened.value = fd end
-    return fd, why
-  end
-  seams.stream_tee = function(_a: Stream.Writer, _b: Stream.Writer): Stream.Writer
-    error("injected sink constructor failure")
-  end
-  local ok, why = pcall(Fuzz.execute, { root = root, temp = temp, env = {}, log = Fs.stdout,
-    summarize = function(_text: string) end })
-  seams.fs_open_write, seams.stream_tee = original_open, original_tee
-  assert(not ok and tostring(why):find("injected sink constructor failure", 1, true) ~= nil)
-  local opened_value = opened.value
-  assert(opened_value ~= nil)
-  local _, _, errno = sys.write(opened_value, "must be closed")
-  assert(errno == sys.EBADF, "the output descriptor leaked")
-end
-
---- Exit can become visible inside drain before the sink fails. A bounded
---- status observation keeps that actual code before handle cleanup runs.
-local function test_a_failed_drain_preserves_the_status_it_observed(tmp: string)
-  local root, temp = tmp .. "/checkout", tmp .. "/temp"
-  fake_checkout(root, "0")
-  assert(Fs.mkdirs(temp))
-  local seams = Seams.calls()
-  local original = seams.child_start
-  local ended: Flag = { value = false }
-  local closed: Flag = { value = false }
-  seams.child_start = function(_argv: {string}, _opts?: Child.Options): Seams.Started?, string
-    local fake = Seams.started({
-      stop = function(_signal?: integer): boolean, string return true, "" end,
-      try_wait = function(): Child.TryWait?, string
-        if ended.value then
-          return { finished = true, result = { ok = false, code = 17, signal = nil, timed_out = false,
-            stdout = nil, stderr = nil, captured = {}, truncated = false } }, ""
-        end
-        return { finished = false }, ""
-      end,
-      drain = function(options: Child.DrainOptions): Child.DrainResult
-        assert(assert(options.stdout):write("saved-once\n"))
-        ended.value = true
-        return { kind = "failed", bytes = 11, reason = "injected sink failure" }
-      end,
-      close = function(): boolean, string
-        closed.value = true
-        return true, ""
-      end,
-    })
-    return fake, ""
-  end
-  local log = assert(Descriptor.open_write(tmp .. "/log"))
-  local ok, why = pcall(Fuzz.execute, { root = root, temp = temp, env = {}, log = log,
-    summarize = function(_text: string) end })
-  seams.child_start = original
-  assert(Fs.close(log))
-  assert(not ok and tostring(why):find("injected sink failure", 1, true) ~= nil)
-  assert(closed.value and read(temp .. "/fuzz.status") == "17\n")
-  assert(read(temp .. "/fuzz.out") == "saved-once\n" and read(tmp .. "/log") == "saved-once\n")
-end
-
-local function test_an_escaped_writer_bounds_final_drain_without_replacing_child_status(tmp: string)
-  local setsid = find_setsid()!
-  local pid_file = tmp .. "/escaped-pid"
-  local handle <close>, temp = start_fuzz(tmp, {
-    "#!/bin/sh",
-    "\"$FUZZ_SETSID\" /bin/sh -c 'echo $$ > \"$FUZZ_ESCAPE_PID\"; sleep 30' &",
-    "while [ ! -e \"$FUZZ_ESCAPE_PID\" ]; do sleep 0.01; done",
-    "echo before-exit", "exit 23",
-  }, { FUZZ_SETSID = setsid, FUZZ_ESCAPE_PID = pid_file })
-  local waited: Waited = {}
-  local ok, raised = pcall(function()
-    waited.result = assert(handle:wait(Clock.seconds(120)))
-  end)
-  local got, _ = Fs.read(pid_file)
-  local pid = math.tointeger(tonumber(got or ""))
-  if pid ~= nil then local _, _ = sys.kill(-pid, sys.SIGKILL) end
-  assert(ok, raised)
-  local result = assert(waited.result)
-  assert(not result.ok, "incomplete output was reported as successful")
-  assert(read(temp .. "/fuzz.status") == "23\n", "drain failure replaced the child's actual status")
-  assert(read(temp .. "/fuzz.out") == "before-exit\n")
 end
