@@ -412,6 +412,8 @@ local record Http
   --- means is the run's to say, as for a socket: a task's request ends
   --- when the task is cancelled, not at the signal itself.
   ---
+  --- The addresses of the host's name are raced ([`Net.dial`]), and the
+  --- next is tried where the server drops one in the TLS handshake.
   --- A connection not made within `connect_timeout_ns` (default 30
   --- seconds) fails, and so does a transfer that moves fewer than
   --- `low_speed_bytes` (default 1) per second for `low_speed_ns`

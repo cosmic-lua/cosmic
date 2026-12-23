@@ -634,6 +634,8 @@ local __doctest_proc = require("cosmic.proc")
 --- directory and caches go in a fresh directory beside `tmp`, never
 --- inside it: a build directory inside the project is refused. A run
 --- that does not exit with `status` raises, with what it said on stderr.
+--- A `cosmic test` it runs does not sandbox its own tests: this test's sandbox holds them, and a host may refuse a
+--- second within it.
 --- The limit is a minute, as a file run builds the tree around it.
 local function __doctest_cosmic(tmp: string, words: {string}, status: integer): string
   local relaunch = assert(__doctest_proc.relaunch())
@@ -642,6 +644,7 @@ local function __doctest_cosmic(tmp: string, words: {string}, status: integer): 
   for name, value in pairs(relaunch.env) do env[name] = value end
   env["COSMIC_BUILD_HOME"] = home .. "/build"
   env["XDG_CACHE_HOME"] = home .. "/cache"
+  env["COSMIC_TEST_SANDBOX"] = "0"
   local argv = { table.unpack(relaunch.argv) }
   for _, word in ipairs(words) do argv[#argv + 1] = word end
   local said, trouble = __doctest_child.run(argv, { env = env, fds = relaunch.fds, cwd = tmp,

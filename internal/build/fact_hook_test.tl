@@ -110,6 +110,13 @@ local function test_a_false_fact_fails_the_read_and_is_recorded()
     "kind one of sq")
   refuses(8, { kind = "ci" }, "nil", nil, nil, "kind", "sq,tr", "a table whose kind is string \"ci\"", "kind one of sq|tr")
   refuses(9, { kind = 3 }, "nil", nil, nil, "kind", "sq,tr", "a table whose kind is integer", "kind one of sq|tr")
+  -- Records told apart by the field each alone has: a table of none of the members the checker left. A field that is
+  -- false is there.
+  refuses(10, { kind = 3 }, "", nil, nil, "", "size", "a table that has none", "a table that has size")
+  refuses(11, { kind = 3 }, "", nil, nil, "", "name,size", "a table that has none", "a table that has name or size")
+  refuses(12, { ["name,size"] = 1 }, "", nil, nil, "", "name,size", "a table that has none", "a table that has name or size")
+  assert(worker.fact({ size = false }, "", "place", nil, nil, "", "name,size", "ok.tl:2:1") ~= nil)
+  assert(worker.fact({ size = 1 }, "", "place", nil, nil, "", "size", "ok.tl:2:2") ~= nil)
   -- The joined text of the values is the set of them, and a member of it passes.
   assert(worker.fact({ kind = "tr" }, "nil", "place", nil, nil, "kind", "sq,tr", "ok.tl:1:1") ~= nil)
 end

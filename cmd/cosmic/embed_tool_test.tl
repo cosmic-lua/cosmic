@@ -607,7 +607,8 @@ local function test_a_pages_module_named_by_a_local_is_carried(tmp: string)
 end
 
 --- A pages module named by a field of another module the program requires (`{ pages = Names.docs_module }`) is
---- carried and documented: the build reads the string that module binds the field to.
+--- carried and documented: the build reads the string that module binds the field to. So is one a third module names,
+--- read off a `require` with no local.
 local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/spam"))
   assert(Fs.write(tmp .. "/cmd/spam/main.tl", table.concat({
@@ -616,6 +617,7 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
     "return function(argv: {string}): integer",
     "  local commands: {string:Flags.Command} = { fry = { about = \"fry it\", run = function(_: Flags.Parsed): integer return 0 end } }",
     "  local ran, _ = Flags.dispatch(argv, 1, commands, \"spam\", { pages = Names.docs_module })",
+    "  local _, _ = Flags.dispatch(argv, 1, commands, \"spam\", { pages = require(\"names\").other })",
     "  if ran == nil then return 2 end",
     "  return ran.code",
     "end",
@@ -623,13 +625,19 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
   }, "\n")))
   assert(Fs.write(tmp .. "/names.tl", table.concat({
     "--- The names the program reads.",
+    'local Third = require("third")',
     "local record names",
     "  docs_module: string",
+    "  other: string",
     "end",
-    'local n: names = { docs_module = "by_module" }',
+    'local n: names = { docs_module = "by_module", other = Third.page }',
     "return n",
     "",
   }, "\n")))
+  assert(Fs.write(tmp .. "/third.tl", "--- Names a page.\nlocal record third\n  page: string\nend\n" ..
+      'local v: third = { page = "by_third" }\nreturn v\n'))
+  assert(Fs.write(tmp .. "/by_third.tl", "--- Named by a third module.\nlocal record m\n  --- Boils.\n  boil: integer\nend\n" ..
+      "local v: m = { boil = 1 }\nreturn v\n"))
   assert(Fs.write(tmp .. "/by_module.tl", "--- Named by another module.\nlocal record m\n  --- Fries.\n  fry: integer\nend\n" ..
       "local v: m = { fry = 1 }\nreturn v\n"))
   assert(embed.tree(tmp, true))
@@ -640,9 +648,10 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
   for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")) do
     modules[#modules + 1] = row:text(1)
   end
-  assert(table.concat(modules, " ") == "by_module cmd.spam.main names", table.concat(modules, " "))
-  local documented = rows_of(path, "SELECT count(*) FROM docs WHERE module = 'by_module' AND symbol = 'm.fry'")
-  assert(support.nth(documented, 1):integer(1) == 1, "it is documented")
+  assert(table.concat(modules, " ") == "by_module by_third cmd.spam.main names third", table.concat(modules, " "))
+  local documented = rows_of(path, "SELECT count(*) FROM docs WHERE (module = 'by_module' AND symbol = 'm.fry') " ..
+      "OR (module = 'by_third' AND symbol = 'm.boil')")
+  assert(support.nth(documented, 1):integer(1) == 2, "both are documented")
 end
 
 --- A test or example file is only a kind by its name: one the program
@@ -835,11 +844,11 @@ end
   assert(assert(Fs.read(tmp .. "/native/digest")):sub(1, #core.bytes) == core.bytes, "this tool's core starts it")
   local again = invoke.run({ "pack", tmp .. "/native/digest", "-o", tmp .. "/native/digest", "--rebase",
     "--without", "launcher" }, { cwd = tmp, env = build_env() })
-  assert(again.code == 1, "a program is never written over itself")
+  assert(again.code == 5, "a program is never written over itself")
   assert(Fs.symlink(tmp .. "/native", tmp .. "/alias"))
   local aliased = invoke.run({ "pack", tmp .. "/native/digest", "-o", tmp .. "/alias/digest", "--rebase",
     "--without", "launcher" }, { cwd = tmp, env = build_env() })
-  assert(aliased.code == 1, "nor through a link to its directory")
+  assert(aliased.code == 5, "nor through a link to its directory")
 end
 
 --- A host program of this tool (its core and database, no portable prefix) refuses `build` of a portable program,
@@ -872,8 +881,8 @@ local function test_from_refuses_what_it_cannot_make_a_program_of(tmp: string)
   local function packed(words: {string}): integer
     return invoke.run(words, { cwd = tmp, env = build_env() }).code
   end
-  assert(packed({ "pack", tmp .. "/plain", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 1)
-  assert(packed({ "pack", tmp .. "/missing", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 1)
+  assert(packed({ "pack", tmp .. "/plain", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 5)
+  assert(packed({ "pack", tmp .. "/missing", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 5)
   assert(packed({ "pack", tmp .. "/plain", "--rebase" }) == 2, "needs -o")
   assert(build_verb.run({ "build", "--host", "--from", tmp .. "/plain", "-o", tmp .. "/o" }, tmp) == 2, "moved to pack")
   assert(Fs.read(tmp .. "/plain") == "not a program" and not assert(Fs.status(tmp .. "/o")).exists)
@@ -902,7 +911,7 @@ local function test_build_in_cosmic_s_own_tree_takes_out_alone(tmp: string)
   assert(assert(Fs.read(tmp .. "/dist/cosmic")) == assert(Fs.read(tool)), "the copy differs from the tool")
   assert(not assert(Fs.status(support.build_dir(root) .. "/bin/hello")).exists, "a program of the tree was built")
   assert(Fs.remove(tool))
-  assert(build_verb.run({ "build" }, root, own) == 1, "a tree with no tool answered for one")
+  assert(build_verb.run({ "build" }, root, own) == 5, "a tree with no tool answered for one")
 end
 
 --- A host program runs without checking its own core's digest, but the
@@ -1099,7 +1108,7 @@ local function test_stamp_outside_a_checkout_fails_the_build(tmp: string)
   if open_trouble == nil then Test.skip("the temporary directory is in a git checkout") end
   write_project(tmp)
   local built = invoke.run({ "build", "--host", "--stamp" }, { cwd = tmp, env = build_env() })
-  assert(built.code == 1, built.stdout .. built.stderr)
+  assert(built.code == 5, built.stdout .. built.stderr)
   assert(built.stderr:find("build without --stamp", 1, true) ~= nil, built.stderr)
   local there = assert(Fs.status(support.build_dir(tmp) .. "/bin/hello"))
   assert(not there.exists, "no program is written")
@@ -1553,7 +1562,7 @@ local function test_a_failure_to_write_outranks_a_refusal_and_names_it(tmp: stri
   assert(Fs.write(tmp .. "/shared_test.tl", 'local n: integer = "x"\nreturn n\n'))
   assert(Fs.write(support.build_dir(tmp) .. "/bin", "a file where the directory of executables goes"))
   local built = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
-  assert(built.code == 1, tostring(built.code) .. built.stdout .. built.stderr)
+  assert(built.code == 5, tostring(built.code) .. built.stdout .. built.stderr)
   assert(built.stderr:find("shared_test.tl", 1, true) ~= nil, "the refusal was not named: " .. built.stderr)
   assert(built.stderr:find("/bin", 1, true) ~= nil, built.stderr)
 end
@@ -1621,7 +1630,7 @@ local function test_an_environment_failure_removes_no_executable(tmp: string)
   assert(first.code == 0, first.stderr)
   local bin = support.build_dir(tmp) .. "/bin"
   local again = build_on(host_only_tool({}), tmp, { "build", "-o", "dist" })
-  assert(again.code == 1 and again.stderr:find("-Dboot-cores=all", 1, true) ~= nil,
+  assert(again.code == 5 and again.stderr:find("-Dboot-cores=all", 1, true) ~= nil,
     tostring(again.code) .. again.stderr)
   assert(assert(Fs.status(bin .. "/one")).exists and assert(Fs.status(bin .. "/two")).exists, "an environment failure removed a program")
   assert(not assert(Fs.status(tmp .. "/dist")).exists, "-o was made for a build that wrote nothing")
@@ -1642,7 +1651,7 @@ local function test_a_portable_build_on_a_host_only_tool_boots_every_core(tmp: s
   local refusing: mut {string:string} = {}
   local refused = build_on(host_only_tool(refusing), tmp, { "build", "cmd/one" })
   assert(refusing["asked"] == "build cmd/one\n", tostring(refusing["asked"]))
-  assert(refused.code == 1 and refused.stderr:find("carries the host's core alone", 1, true) ~= nil,
+  assert(refused.code == 5 and refused.stderr:find("carries the host's core alone", 1, true) ~= nil,
     tostring(refused.code) .. refused.stderr)
 
   local host: mut {string:string} = { answer = "booted for a --host build" }
@@ -2407,7 +2416,7 @@ local function test_arch_writes_the_native_program_with_that_systems_core(tmp: s
   assert(assert(artifact.split(made)).database == parts.database, "the database is the program's")
 
   local nothing = build_on(host_only_tool({}), tmp, { "build", "--arch", "linux-aarch64", "cmd/one" })
-  assert(nothing.code == 1 and nothing.stderr:find("--arch linux-aarch64", 1, true) ~= nil,
+  assert(nothing.code == 5 and nothing.stderr:find("--arch linux-aarch64", 1, true) ~= nil,
     tostring(nothing.code) .. nothing.stderr)
 
   -- A system the tool has no arm for is refused as a usage error, before the tree compiles.

@@ -43,7 +43,7 @@ local STRINGS <const> = shapes_of("string", '"three"')
 
 --- What a main is told of a module `lib.shapes` the database lists none of.
 local NO_SHAPES <const> = "the project has no module `lib.shapes` (require_unknown): require a module of the " ..
-  "project: `bin/cosmic docs` lists them"
+  "project: `cosmic docs` lists them"
 
 --- A module with nothing in it, as the checker takes one.
 local EMPTY <const> = "local record empty\nend\nlocal e: empty = {}\nreturn e\n"

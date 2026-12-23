@@ -124,9 +124,8 @@ local function test_the_groups_name_every_verb_once_and_nothing_else()
   assert(#Cli.order == #verb_list.order, "Cli.order is verb_list.order")
 end
 
---- `cosmic help exit` gathers each bare verb's clause with the others', in the
---- order of [`Cli.order`], so a clause that leans on its neighbours ("instead", "likewise")
---- says something else there than in its own module.
+--- `cosmic help <verb>` prints each bare verb's clause, in the
+--- page of that verb alone, so a clause leans on no other verb's ("instead", "likewise").
 local function test_a_spec_prose_stands_by_itself()
   for _, spec in ipairs(verb_list.specs()) do
     for _, prose in ipairs({ spec.takes, spec.exits or "" }) do

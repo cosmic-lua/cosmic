@@ -645,8 +645,8 @@ end
 local PASSES <const>: {mutate.Kind: boolean} = { caught = true, accepted = true }
 
 --- Runs the mutants `options` asks for, prints each verdict on stdout, and returns the exit status: 0 where every
---- refusal is caught or accepted, 1 where any other verdict is told, no test can judge one or the tree does not build,
---- 2 for a line that is no refusal, 5 where the run cannot go on.
+--- refusal is caught or accepted, 1 where any other verdict is told, or no test can judge one,
+--- 2 for a line that is no refusal, 5 where the run cannot go on, as where the tree does not build or cannot be read.
 function mutate.run(options: mutate.Options): integer
   local started = Clock.monotonic_ns()
   local root = options.root
@@ -665,7 +665,7 @@ function mutate.run(options: mutate.Options): integer
   local built, built_trouble = rebuild.here("test", true, root)
   if not built then
     log:complain("test: --mutate: " .. built_trouble)
-    return 1
+    return 5
   end
   local path = root .. "/" .. options.file
   local original, read_why = Fs.read(path)
