@@ -950,6 +950,25 @@ local function test_trades_from_one_address_are_limited()
   assert(callback(client, state).status == 303)
 end
 
+--- One host commonly holds a whole IPv6 /64: its addresses are one client, which cannot use up the limit of all.
+local function test_trades_from_one_ipv6_network_are_limited_as_one()
+  local p = provider_new()
+  p.token_status = 400
+  local app = app_of(p)
+  local function trade(host: string): integer
+    local client, peer = browser(app), Net.tcp(host, 50000)
+    local location = assert(client:get("/auth/login", { peer = peer }).redirect_location)
+    local state = assert(Url.query_first(query_of(location), "state"))
+    return client:get("/auth/callback", { query = { state = state, code = "x" }, peer = peer }).status
+  end
+  for i = 1, 10 do
+    assert(trade(("2001:db8:1:2::%x"):format(i)) == 401)
+  end
+  assert(trade("2001:db8:1:2:ffff::1") == 429)
+  assert(trade("2001:db8:1:3::1") == 401, "another network is another client")
+  assert(p.fetched[TOKEN] == 11, p.fetched[TOKEN])
+end
+
 --- Logins that succeed count for their address alone: many addresses
 --- logging in leave the limit of all trades to the ones that fail.
 local function test_logins_leave_the_limit_of_all_alone()
