@@ -196,7 +196,8 @@ function Operators.ordered(ctx: Ctx, node: Ast.Binary, left: Type, right: Type)
       return
     end
     Operands.bad_operand(ctx, node.left, l, node.op, "numbers, strings, or values of a class that declares `" .. meta .. "`",
-      "declare `function " .. meta .. "(self, other: " .. show(ctx, l) .. "): boolean` in " .. tq(ctx, l))
+      if Naming.fixed(ctx, l.decl.module) then Operands.COMPARE_PARTS else
+        "declare `function " .. meta .. "(self, other: " .. show(ctx, l) .. "): boolean` in " .. tq(ctx, l) end)
     return
   end
   if (Operands.bounded_by(ctx, l, "Numeric") or number(l)) and (Operands.bounded_by(ctx, r, "Numeric") or number(r)) then
