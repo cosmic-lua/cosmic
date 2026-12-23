@@ -414,9 +414,9 @@ print(count("[1, 2, 3]"))
 `xs[i]` is `T?`: Lua gives nil for an index out of range. Write `xs[i] or 0` and an out-of-range read becomes a zero that
 nothing reports. Four ways to read that name the case instead (`index_may_be_nil`, `cosmic docs index_may_be_nil`).
 
-A loop `for i = 1, #xs do` counts the keys of `xs`, and in its body `xs[i]` is a `T`. It holds when the loop starts at a
-literal of 1 or more, steps by a literal of 1 or more or not at all, and runs to `#xs` of a local `xs`, and the body cannot
-change `xs`. So does a loop that counts down, `for i = #xs, 1, -1 do`, to a literal of 1 or more by a negative literal. Where other code may name `xs`, that means:
+A loop `for i = 1, #xs do` counts the keys of `xs`, and in its body `xs[i]` is a `T`. So does a loop that
+counts down, `for i = #xs, 1, -1 do`. It holds when the loop runs between a literal of 1 or more and `#xs` of a local
+`xs`, its step is a literal or left out, and the body cannot change `xs`. Where other code may name `xs`, that last means:
 
 - It calls only functions that run no code of the program. `assert` and `type` run none, whatever they are given.
   `print`, `tostring`, `tonumber`, `select`, `rawlen`, `string.*`, `math.*`, `utf8.*`, `table.concat`,
