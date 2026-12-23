@@ -355,15 +355,15 @@ local function with_census(words: {string}): {string}
   return out
 end
 
---- Where share `share` (`I/N`) of a suite writes the C
---- functions its tests did not enter, under `temp` (RUNNER_TEMP):
---- `unentered/share-I.txt`, which ci.yml uploads for
+--- Where share `share` (`I/N`) of the suite of `worker` (COSMIC_WORKER)
+--- writes the C functions its tests did not enter, under `temp`
+--- (RUNNER_TEMP): `unentered/WORKER/share-I.txt`, which ci.yml uploads for
 --- the gate's join. Nil for a whole run, or with no `temp`.
-function Orchestration.unentered(share?: string, temp?: string): string?
+function Orchestration.unentered(worker: string, share?: string, temp?: string): string?
   if share == nil or temp == nil then return nil end
   local index = share:match("^(%d+)/%d+$")
   if index == nil then return nil end
-  return temp .. "/unentered/share-" .. index .. ".txt"
+  return temp .. "/unentered/" .. worker .. "/share-" .. index .. ".txt"
 end
 
 --- `words`, a suite's command, run as the share `share` (`I/N`) of its
@@ -386,7 +386,7 @@ end
 --- share entered (ci/unentered.tl).
 local function in_share(words: {string}, env: {string:string}): {string}, {string:string}
   local share = named("COSMIC_CI_SHARD")
-  local list = Orchestration.unentered(share, named("RUNNER_TEMP"))
+  local list = Orchestration.unentered(named("COSMIC_WORKER") or "suite", share, named("RUNNER_TEMP"))
   if list == nil then return words, env end
   assert(Fs.mkdirs(Fs.dirname(list)))
   return Orchestration.with_share(words, share), Maps.with(env, { COSMIC_TEST_UNENTERED = list })
