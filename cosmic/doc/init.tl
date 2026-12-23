@@ -466,8 +466,8 @@ end
 
 --- Every module `view` holds, by name, with the first sentence of its
 --- documentation ("" for one it does not document) -- no test or
---- example, which a reader never calls: what `cosmic docs` lists when
---- asked nothing. Each `closed` is "": the list `cosmic docs` prints
+--- example, which a reader never calls. `cosmic docs` asked nothing lists
+--- them in its own order, less some ([`Doc.answer`]). Each `closed` is "": the list `cosmic docs` prints
 --- judges it ([`marked`]), which no other reader of the index pays for.
 function Doc.index(view: Doc.View): ({Doc.Summary}) | (nil, Failure)
   local value, why = index_text(view)
@@ -758,8 +758,11 @@ local function marked(view: View, index: {Summary}): {Summary}
 end
 
 --- The modules `cosmic docs <words...>` lists when [`Doc.asked`] names no
---- query: every module for no words, the standard library's modules and
---- guides for `cosmic`. Nil and why when a database cannot be read; a mark that cannot be judged
+--- query. For no words these are the tree's own modules, then those of a
+--- public source: the library a project builds with, less the pages of
+--- the tool's verbs ([`symbols.is_tool_page`]), which no project
+--- requires. For `cosmic` they are the standard library's modules and
+--- guides. Nil and why when a database cannot be read; a mark that cannot be judged
 --- is left off.
 local function modules_asked(view: View, words: {string}): {Summary}?, string
   local index, trouble = index_text(view)
@@ -769,7 +772,17 @@ local function modules_asked(view: View, words: {string}): {Summary}?, string
   -- Only the list of every module is marked: `cosmic` lists the library's public modules and guides, none of which
   -- is ever marked.
   if table.concat(words, " ") == "" then
-    return marked(view, index), ""
+    local own: mut {Summary} = {}
+    local shipped: mut {Summary} = {}
+    for _, summary in ipairs(index) do
+      local owner = view.owners[summary.module]
+      if owner == nil or view.public[owner] ~= true then
+        own[#own + 1] = summary
+      elseif not symbols.is_tool_page(summary.module) then
+        shipped[#shipped + 1] = summary
+      end
+    end
+    return marked(view, table.move(shipped, 1, #shipped, #own + 1, own)), ""
   end
   local library: mut {Summary} = {}
   for _, summary in ipairs(index) do
@@ -848,7 +861,8 @@ local function answer_text(view: View, words: {string}): Answer?, string
 end
 
 --- What `cosmic docs <words...>` prints, short of its summary:
---- - no words: every module ([`Doc.index`]);
+--- - no words: every module ([`Doc.index`]), the tree's own first, less
+---   the pages of the tool's verbs outside cosmic's own tree;
 --- - `cosmic` (or `cosmic.`) alone: the standard library's modules and
 ---   guides, which no search for the word could list in a page;
 --- - several words, each a qualified name ([`Fs.read`] [`Fs.write`]):
@@ -873,9 +887,20 @@ local BRIEF_NOTE <const> = 100
 --- function the query names or the search relates to, in the order [`Doc.lookup`] gives, leaving out the modules'
 --- tests and examples. For a name that several modules share ("walk"), or a word to search for, which a page of each
 --- would show whole and at length. A field of a function's type is listed where its module hands it out itself, or
---- where it is a method. `found` is false when there is no line; `said` counts them.
+--- where it is a method. No words list the modules [`Doc.answer`] does. `found` is false when there is no
+--- line; `said` counts them.
 --- Nil and a [`Failure`] when a database cannot be read.
 function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
+  if table.concat(words, " ") == "" then
+    local index, trouble = modules_asked(view, words)
+    if index == nil then return nil, Failure.new(trouble) end
+    local lines: mut {string} = {}
+    for _, summary in ipairs(index) do
+      local note = clipped((if summary.closed ~= "" then "(" .. summary.closed .. ") " else "" end) .. summary.text, BRIEF_NOTE)
+      lines[#lines + 1] = summary.module .. (if note ~= "" then " -- " .. note else "" end)
+    end
+    return { lines = lines, found = #lines > 0, said = String.counted(#lines, "line") }
+  end
   -- Several by_name names are each looked up as alone, as [`Doc.answer`] does; other words are one query.
   local by_name = #words > 1
   for _, word in ipairs(words) do

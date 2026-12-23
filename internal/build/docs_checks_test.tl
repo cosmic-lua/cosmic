@@ -270,6 +270,14 @@ local function test_a_public_module_row_with_no_text_is_named()
   assert(#docs_checks.rendered(projection(clean()), none) == 0)
 end
 
+--- A help page of the tool's verbs is judged too, though `cosmic docs` lists none of them in a project.
+local function test_a_verb_page_with_no_comment_is_named()
+  local db = projection({ row("cmd.cosmic.help.sql", "", "module", "", "") })
+  assert(db:exec("INSERT INTO public_modules VALUES ('cmd.cosmic.help.sql')"))
+  local found = docs_checks.rendered(db, none)
+  assert(#mentioning(found, "cmd.cosmic.help.sql: no doc comment of its own") == 1, table.concat(found, "\n"))
+end
+
 --- What a page and a help text refer to must exist: a `cosmic docs`
 --- query, a verb of `cosmic help`, and a `Module.symbol`.
 local function test_a_dangling_reference_is_named()
