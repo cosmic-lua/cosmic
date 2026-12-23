@@ -625,15 +625,15 @@ end
 --- [`Failure`] that names `path` and the errno that says why
 --- (`why.errno == sys.ENOENT` for a file that is not there).
 ---
---- With `limit`, it reads at most that many bytes: a file that grows
+--- With `max_bytes`, it reads at most that many bytes: a file that grows
 --- while it is read (a log another process appends to) gives the bytes
---- up to `limit`, not a read that never reaches its end.
-function Fs.read(path: string, limit?: integer): (string) | (nil, Failure)
+--- up to `max_bytes`, not a read that never reaches its end.
+function Fs.read(path: string, max_bytes?: integer): (string) | (nil, Failure)
   local fd, _, errno = sys.open(path, sys.O_RDONLY)
   if fd == nil then
     return nil, Failure.system(errno, path)
   end
-  local data, trouble = read_fd(fd, path, limit)
+  local data, trouble = read_fd(fd, path, max_bytes)
   local _, _ = sys.close(fd)
   if data == nil then return nil, trouble end
   return data

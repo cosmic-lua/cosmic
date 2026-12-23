@@ -406,7 +406,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   -- whatever its address: a stack's connections come over a tunnel.
   local everywhere: mut {Net.Address} = { table.unpack(listeners) }
   local function machine_only(address: Net.Address): boolean
-    return address.kind ~= "unix" and Net.is_loopback(address)
+    return address.kind ~= "unix" and Net.loopback(address)
   end
   for _, address in ipairs(clear or {}) do
     everywhere[#everywhere + 1] = address

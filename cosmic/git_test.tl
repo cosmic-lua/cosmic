@@ -334,7 +334,7 @@ local function test_commit_is_one_git_accepts(tmp: string)
   assert(repo:rev("HEAD~1")! == oid and repo:head()! == after)
 end
 
---- `merge_base` names the newest commit two histories share, `is_shallow` reads the `shallow` file, and `files` lists
+--- `merge_base` names the newest commit two histories share, `shallow` reads the `shallow` file, and `files` lists
 --- every file of a commit by its path.
 local function test_merge_base_shallow_and_files(tmp: string)
   local root = scratch(tmp)
@@ -349,10 +349,10 @@ local function test_merge_base_shallow_and_files(tmp: string)
   local moved = assert(repo:commit({ message = "moved", author = WHO, committer = WHO }))
   assert(repo:merge_base("main", "side")! == SECOND)
   assert(repo:merge_base("side", moved)! == SECOND)
-  assert(not repo:is_shallow())
+  assert(not repo:shallow())
   put(root, ".git/shallow", FIRST .. "\n")
   local cut = assert(Git.open(root))
-  assert(cut:is_shallow())
+  assert(cut:shallow())
   local files = assert(repo:files("HEAD~3"))
   assert(files["a.txt"]!.oid == FIRST_A and files["a.txt"]!.mode == "100644" and files["a.txt"]!.name == "a.txt")
   local now = assert(repo:files("HEAD"))
@@ -402,9 +402,9 @@ local function test_merge_base_with_skew_and_criss_cross(tmp: string)
   local m2 = raw_commit(root, { y, x }, 3100)
   assert(repo:merge_base(m1, m2)! == y)
   assert(repo:merge_base(m2, m1)! == y)
-  assert(not repo:is_shallow())
+  assert(not repo:shallow())
   put(root, ".git/shallow", "")
-  assert(assert(Git.open(root, true)):is_shallow())
+  assert(assert(Git.open(root, true)):shallow())
 end
 
 --- Runs the Teal `chunk` in a child of this program, in `cwd`, with `env` added to its environment and `args` as its

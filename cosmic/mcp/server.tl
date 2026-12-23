@@ -2247,7 +2247,7 @@ local function listening(parsed: Flags.Parsed, at: string): (Listening) | (nil, 
     end
     authorize = McpServer.bearer(token)
   elseif anyone then
-    if not Net.is_loopback(address) then
+    if not Net.loopback(address) then
       return nil, Failure.new("--anyone serves every caller, so only on a loopback host, not " .. at)
     end
     authorize = McpServer.anyone

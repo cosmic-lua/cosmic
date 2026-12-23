@@ -331,7 +331,7 @@ local function sample_claims(): {string: Json.Value}
   return { iss = "https://id.example.com", sub = "ada", aud = "my-app", exp = Clock.now_ns() // 1000000000 + 3600 }
 end
 
-local function signing(b: Bench.B, curve: Key.Alg)
+local function signing(b: Bench.B, curve: Key.Algorithm)
   local key, claims = Key.generate(curve), sample_claims()
   b.reset()
   for _ = 1, b.n do
@@ -339,7 +339,7 @@ local function signing(b: Bench.B, curve: Key.Alg)
   end
 end
 
-local function verifying(b: Bench.B, curve: Key.Alg)
+local function verifying(b: Bench.B, curve: Key.Algorithm)
   local key = Key.generate(curve)
   local signed = Jose.sign(key, sample_claims(), { typ = "JWT", kid = "k" })
   local keys = Jose.keys({ keys = Json.array({ Jose.jwk(key.public, "k") }) })!

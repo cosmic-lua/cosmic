@@ -416,7 +416,7 @@ local function run_rounds(ask: test_against.Ask, copy: Copy, sides: {Side}, roun
     timed[i] = timed_in(child(s, words, FIRST_SECONDS, guard))
   end
   refuse_untimed(ask, copy, sides, timed)
-  local tty = Proc.is_tty(2)
+  local tty = Proc.tty(2)
   for round = 1, rounds do
     if tty then
       local _, _ = Fs.put(Fs.stderr, string.format("\rtest: --against: round %d/%d", round, rounds))

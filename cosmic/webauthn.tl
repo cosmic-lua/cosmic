@@ -184,7 +184,7 @@ local record Webauthn
 end
 
 --- The COSE algorithms taken, best first, and the JOSE ones they are.
-local ALGS: {integer: Jose.Alg} = { [-8] = "EdDSA", [-7] = "ES256", [-257] = "RS256", [-37] = "PS256" }
+local ALGS: {integer: Jose.Algorithm} = { [-8] = "EdDSA", [-7] = "ES256", [-257] = "RS256", [-37] = "PS256" }
 local ALG_ORDER: {integer} = { -8, -7, -257, -37 }
 
 local TIMEOUT_MS <const> = 300000

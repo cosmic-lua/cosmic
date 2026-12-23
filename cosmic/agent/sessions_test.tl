@@ -134,7 +134,7 @@ local function test_a_request_keeps_its_shape_build_and_cache_miss()
     system = "s", status = 200, headers = "{}", shape = "{}",
     reply = '{"id":"msg_9","diagnostics":{"cache_miss_reason":{"type":"tools_changed","cache_missed_input_tokens":5}}}' }))
   local misses = assert(db:rows("SELECT cache_miss, cache_missed FROM requests ORDER BY id"))
-  assert(#misses == 3 and assert(misses[2]):is_null(1) and assert(misses[3]):text(1) == "tools_changed")
+  assert(#misses == 3 and assert(misses[2]):null(1) and assert(misses[3]):text(1) == "tools_changed")
   assert(assert(misses[3]):integer(2) == 5)
   assert(Sessions.last_reply(db, id) == "msg_9")
   assert(db:close())

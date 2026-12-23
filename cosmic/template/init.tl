@@ -235,11 +235,11 @@ end
 --- module (for its types alone, unless a stage reads it), and each stage's.
 --- @param src string The template source
 --- @param name string The template's name (its file), which heads each reason
---- @param options? Template.Options Dialects other than the built-in ones
+--- @param opts? Template.Options Dialects other than the built-in ones
 --- @return string|nil The module source, with line N the template's line N
 --- @return Failure The reason, as `name:line:col: ...`, when the template is refused
-function Template.compile(src: string, name: string, options?: Template.Options): (string) | (nil, Failure)
-  local registry = if options ~= nil and options.dialects ~= nil then options.dialects else dialect.registry end
+function Template.compile(src: string, name: string, opts?: Template.Options): (string) | (nil, Failure)
+  local registry = if opts ~= nil and opts.dialects ~= nil then opts.dialects else dialect.registry end
   local template, why = parse.parse(src, name, registry)
   if template == nil then
     return nil, why

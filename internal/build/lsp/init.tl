@@ -194,7 +194,7 @@ local function listen(root: string, listeners: {Net.Address}, outdated: function
       open.server, open.addresses = server, addresses
       for _, address in ipairs(addresses) do
         bare.err("cosmic: lsp: listening at " .. named(address))
-        if not Net.is_loopback(address) then
+        if not Net.loopback(address) then
           bare.err("cosmic: lsp: warning: " .. named(address) .. " is reached from beyond this " ..
               "host, and any client there reads the files below the root it names, unasked " ..
               "who it is")

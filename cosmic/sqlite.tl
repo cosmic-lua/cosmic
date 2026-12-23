@@ -87,7 +87,7 @@ end
 ---     local db = assert(Sqlite.memory())
 ---     local rows = assert(db:rows("SELECT 7, 'seven', NULL, x'ff'"))
 ---     local row = rows[1]!
----     print(row:count(), row:integer(1), row:text(2), row:is_null(3), #row:blob(4))
+---     print(row:count(), row:integer(1), row:text(2), row:null(3), #row:blob(4))
 ---
 --- `rows` returns, and [`Handle.query`] reads, rows that keep each
 --- column's SQLite type.
@@ -97,7 +97,7 @@ local interface Row
   --- The type of the column: `"null"` for SQL NULL.
   kind: function(Row, integer): Kind
   --- Whether the column is SQL NULL.
-  is_null: function(Row, integer): boolean
+  null: function(Row, integer): boolean
   --- The column of an INTEGER cell. A number, text or NULL cell raises.
   integer: function(Row, integer): integer
   --- The column of an INTEGER or REAL cell, an integer as the nearest
@@ -145,7 +145,7 @@ end
 local record Stored is {any}
   count: function(Stored): integer
   kind: function(Stored, integer): Kind
-  is_null: function(Stored, integer): boolean
+  null: function(Stored, integer): boolean
   integer: function(Stored, integer): integer
   number: function(Stored, integer): number
   text: function(Stored, integer): string
@@ -208,8 +208,8 @@ function Stored.kind(self: Stored, index: integer): Kind
   return kind
 end
 
-function Stored.is_null(self: Stored, index: integer): boolean
-  local kind, _ = cell_at(self, index, "is_null")
+function Stored.null(self: Stored, index: integer): boolean
+  local kind, _ = cell_at(self, index, "null")
   return kind == "null"
 end
 
