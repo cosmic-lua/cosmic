@@ -1053,6 +1053,11 @@ local SOME_HEAD <const> = "local function first<T is Some>(xs: {T}): (T) | (nil,
 local function test_a_type_parameter_bounded_by_some_is_never_nil()
   Programs.stands(SOME_HEAD .. "local v, why = first({ 3 })\nif v == nil then\n  error(why)\nend\n" ..
       "local w, _ = first({ { \"a\" } })\nprint(v + 1, w ~= nil, wrap(\"s\"))\n", "4\ttrue\ts")
+  -- An array of it holds the keys 1 to its length, so a counted loop, a length test and a nil test show its elements.
+  Programs.stands("local function last<T is Some>(d: T, xs: {T}): T\n  for i = 1, #xs do\n    d = xs[i]\n  end\n  return d\nend\n" ..
+      "local function second<T is Some>(d: T, ...: T): T\n  local xs = { ... }\n  if #xs >= 2 then\n    return xs[2]\n  end\n  return d\nend\n" ..
+      "local function at<K is Key>(d: K, xs: {K}, i: integer): K\n  if xs[i] ~= nil then\n    return xs[i]\n  end\n  return d\nend\n" ..
+      "print(last(0, { 4, 5 }), second(\"a\"), second(\"a\", \"b\", \"c\"), at(1, { 8 }, 1), at(1, { 8 }, 2))\n", "5\ta\tc\t8\t1")
   -- A closed source returns `false`, not a failure, beside its values.
   Programs.stands("local function next_of<T is Some>(xs: {T}, i: integer): (T | false) | (nil, string)\n" ..
       "  local x = xs[i]\n  if x == nil then\n    return false\n  end\n  return x\nend\n" ..
@@ -1073,6 +1078,43 @@ local function test_a_type_parameter_bounded_by_some_is_never_nil()
   local passed = Programs.run(SOME_HEAD .. "local function pass<U>(u: U): U\n  return wrap(u)\nend\n")
   local e = Array.at(passed.errors, 1)
   assert(e.code == "bound_unmet" and e.fix == "bound `U` by `Some` where it is declared (`<U is Some>`)", e.fix)
+end
+
+--- A type parameter is fixed by a function argument that answers a value or a failure, from the list that holds the value.
+local function test_a_type_parameter_is_fixed_by_a_function_of_two_lists()
+  local head = "local record A\n  n: integer\nend\n" ..
+    "local function use<T is Some>(read: function(integer): (T) | (nil, string)): T?\n  local v, _ = read(1)\n  return v\nend\n" ..
+    "local function some<V>(xs: {V}): {V}?\n  if #xs == 0 then return nil end\n  return xs\nend\n" ..
+    "local function all<T is Some>(read: function(integer): (T) | (nil, string)): {T}\n" ..
+    "  local v, _ = read(1)\n  if v == nil then return {} end\n  return { v }\nend\n" ..
+    "local function mine(n: integer): (A) | (nil, string)\n  if n == 0 then return nil, \"z\" end\n  return { n = n }\nend\n"
+  Programs.stands(head .. "local q = use(mine)\nif q ~= nil then print(q.n) end\n", "1")
+  Programs.stands(head .. "local xs = some(all(mine))\nif xs ~= nil then print(#xs) end\n", "1")
+  -- A function that only answers the value fixes it too, and one that only fails fixes nothing.
+  Programs.stands(head .. "local q = use(function(n: integer): integer return n end)\nprint(q)\n", "1")
+  Programs.refused(head .. "local q = use(function(_: integer): (nil, string) return nil, \"no\" end)\nprint(q)\n", "cannot_infer")
+  -- The values that name no parameter tell the lists apart: `true` and `false` here.
+  Programs.stands("local function got<T>(f: function(): (true, T) | (false, string)): T?\n  local ok, v = f()\n" ..
+      "  if ok then return v end\n  return nil\nend\nlocal function mine(): (true, integer) | (false, string) return true, 4 end\n" ..
+      "print(got(mine))\n", "4")
+  -- What another argument, or the type expected, says goes first: the lists only fill what nothing else does.
+  Programs.stands("local function attempt<T>(f: function(): (boolean, T), other: T): T\n  local ok, v = f()\n" ..
+      "  if ok then return v end\n  return other\nend\n" ..
+      "local function mine(): (true, integer) | (false, string) return true, 4 end\n" ..
+      "local function run(u: integer | string)\n  print(attempt(mine, u))\nend\nrun(1)\n", "4")
+  Programs.stands("local interface Animal\n  name: string\nend\nlocal class Dog is Animal\n  name: string\nend\n" ..
+      "local function second<T>(f: function(): (string?, T)): T\n  local _, v = f()\n  return v\nend\n" ..
+      "local function mine(): (string, Dog) | (nil, Animal)\n  local d: Dog = { name = \"d\" }\n  return nil, d\nend\n" ..
+      "local a: Animal = second(mine)\nprint(a.name)\n", "d")
+  -- The type found is held to the bound, and to the rest of the call.
+  Programs.refused(head .. "local q = use(function(n: integer): integer? return n end)\nprint(q)\n", "bound_unmet")
+  Programs.refused(head .. "local q: string? = use(mine)\nprint(q)\n", "not_assignable")
+  -- It does not choose among overloads, which only a declaration file has: the one that fits without it is taken.
+  local lib = "local record lib\n  run: function<T is Some>(function(integer): (T) | (nil, string)): T\n" ..
+    "  run: function(any): string\nend\nreturn lib\n"
+  local r = Programs.run("local lib = require(\"lib\")\nlocal function mine(n: integer): (integer) | (nil, string)\n" ..
+      "  if n == 0 then return nil, \"z\" end\n  return n\nend\nlocal s = lib.run(mine)\nlocal t: string = s\nprint(t)\n", nil, { lib = lib })
+  assert(Programs.codes(r) == "", Programs.codes(r))
 end
 
 --- A test against `false` drops `false` where it fails: `T | false` is `T` there, so "none" as a value is taken apart

@@ -438,11 +438,19 @@ local record Fs
   --- [`Fs.output`] writes the path in place there is no neighbor: both
   --- only close it, and what was written stays. `abort` always returns
   --- true. Every failure names the path, never the neighbor, and is
-  --- sticky: every later `write`, `sync` and `close` returns it.
+  --- sticky but [`set_mtime`]'s: every later `write`, `sync` and `close`
+  --- returns it.
   interface Staged is Writer
     --- Flushes what was written to storage, so that the rename `close`
     --- makes cannot reach it before the data does.
     sync: function(Staged): (true) | (nil, Failure)
+    --- Sets the file's modification time, as [`Fs.set_mtime`] takes it,
+    --- before `close` puts the file at its path. Call it after the last
+    --- `write`, since a write sets the time to now. Its own failure is
+    --- not sticky: the bytes are whole, and `close` still keeps them.
+    --- Where [`Fs.output`] writes the path in place, the time of what is
+    --- there changes at once.
+    set_mtime: function(Staged, seconds: integer, ns?: integer): (true) | (nil, Failure)
   end
 
   --- A directory held by a descriptor, as [`Fs.dir`] opens it.
@@ -649,6 +657,14 @@ local function discard(self: StagedFile)
   if temporary ~= nil then local _, _ = sys.unlink(temporary) end
 end
 
+--- Raises, at the caller of the function that calls this, for nanoseconds
+--- that are no part of a second.
+local function check_nanoseconds(ns: integer?)
+  if ns ~= nil and (ns < 0 or ns >= 1000000000) then
+    error("fs: nanoseconds are outside [0, 1e9)", 3)
+  end
+end
+
 --- What [`Fs.create`] and [`Fs.output`] return: its methods live on the
 --- record's own table, so creating a file costs a table, not four closures.
 local class StagedFile is Fs.Staged
@@ -682,6 +698,16 @@ local class StagedFile is Fs.Staged
       return true
     end
     return nil, failing(self, why, errno)
+  end
+
+  function set_mtime(self, seconds: integer, ns?: integer): (true) | (nil, Failure)
+    check_nanoseconds(ns)
+    if self.closed then return nil, Failure.new("the file is closed", self.path) end
+    local failed = self.failure
+    if failed ~= nil then return nil, failed end
+    local set, _, errno = sys.futimens(self.fd, nil, nil, seconds, ns)
+    if not set then return nil, Failure.system(errno, self.path) end
+    return true
   end
 
   function abort(self): (true) | (nil, Failure)
@@ -1254,8 +1280,10 @@ function Fs.data_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Fai
   return own_dir(base, { name }, opts)
 end
 
---- Removes a name: the path operation corresponding to os.remove, or
---- `unlink`. A name that is already gone is not a failure.
+--- Removes a file or a link, never what the link names: `unlink`. A name
+--- that is already gone is not a failure. A directory is refused, even an
+--- empty one, which Lua's `os.remove` takes. [`Fs.remove_tree`] removes a
+--- directory.
 function Fs.remove(path: string): (true) | (nil, Failure)
   local gone, _, number = sys.unlink(path)
   if gone or number == sys.ENOENT or number == sys.ENOTDIR then
@@ -1272,7 +1300,8 @@ end
 --- removed with the rest: the walk is by descriptor, from each directory
 --- to its entries. A path that is already gone is not a failure. A
 --- directory that cannot be opened, or that something keeps filling,
---- fails the call, with what was removed gone.
+--- fails the call, with what was removed gone. So does anything more than
+--- 1000 levels below `path`, with the errno `ENAMETOOLONG`.
 function Fs.remove_tree(path: string): (true) | (nil, Failure)
   local removed, _, number = sys.remove_tree(path)
   if not removed then return nil, Failure.system(number, path) end
@@ -1451,11 +1480,12 @@ function Fs.absolute(path: string): (string) | (nil, Failure)
 end
 
 --- Moves a name, replacing the destination if it is there; this corresponds
---- to os.rename, or `mv -T` within one file system. A failure names `from`.
+--- to os.rename, or `mv -T` within one file system. A failure names both:
+--- its path is `from`, and its message begins "rename to" and `to`.
 function Fs.rename(from: string, to: string): (true) | (nil, Failure)
   local moved, _, number = sys.rename(from, to)
   if not moved then
-    return nil, Failure.system(number, from)
+    return nil, Failure.system(number, from, "rename to " .. to .. ": " .. sys.errno_message(number))
   end
   return true
 end
@@ -1477,10 +1507,10 @@ function Fs.chmod(path: string, mode: integer): (true) | (nil, Failure)
   return true
 end
 
---- The Lua io module and io.open handles are unavailable. This opens a file
---- for reading and returns it as an [`Fs.File`], whose `fd` [`Fs.take`]
---- reads: `local f <close> = assert(Fs.open_read(path))` closes it on
---- every way out of the block. Most callers want [`Fs.read`].
+--- Opens a file for reading, as an [`Fs.File`] whose `fd` [`Fs.take`]
+--- reads. `local f <close> = assert(Fs.open_read(path))` closes it on
+--- every way out of the block. Most callers want [`Fs.read`]. Lua's
+--- `io.open` is not there.
 function Fs.open_read(path: string): (Fs.File) | (nil, Failure)
   local fd, why, errno = sys.open(path, sys.O_RDONLY)
   if fd == nil then
@@ -1583,9 +1613,7 @@ end
 --- is, as `touch -h -m -d` does. Changes the link itself, not its
 --- target. `ns` outside [0, 1e9) raises.
 function Fs.set_mtime(path: string, seconds: integer, ns?: integer): (true) | (nil, Failure)
-  if ns ~= nil and (ns < 0 or ns >= 1000000000) then
-    error("fs: nanoseconds are outside [0, 1e9)", 2)
-  end
+  check_nanoseconds(ns)
   local set, _, number = sys.utimensat(path, nil, nil, seconds, ns)
   if not set then
     return nil, Failure.system(number, path)

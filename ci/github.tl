@@ -54,7 +54,7 @@ local record Github
   ask: function(host: Host, path: string, paginate: boolean, seconds: integer): {string}?
   --- `driver.tl github-reach`: 0 where GitHub's API answers one of `host`'s
   --- three requests with success, else 1. ci.yml runs it on a pull request
-  --- that runs the product's parts, one that moves the driver's pin among them.
+  --- that moves the driver's pin.
   reach: function(host: Host): integer
   reach_command: function(argv: {string}): integer
 end

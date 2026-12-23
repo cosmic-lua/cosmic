@@ -100,7 +100,7 @@ local function test_connect_joins_input_and_output(tmp: string)
     local err = function(line: string) said[#said + 1] = line end
     assert(shared.connect(state, "hub.example.ts.net", 22, err, io) == 0, table.concat(said, "; "))
     assert(table.concat(out) == "hello\nre ping" and finished and dialed[1] == "22", table.concat(out))
-    assert(shared.connect(state, "example.com", 22, err, io) == bare.failed)
+    assert(shared.connect(state, "example.com", 22, err, io) == bare.undone)
     assert(said[1]!:find("example.com:22: example.com is no name of the tailnet", 1, true) ~= nil, said[1])
     assert(shared.connect(state .. "/none", "hub.example.ts.net", 22, err, io) == bare.undone)
     assert(said[2]!:find("start `cosmic tailscale proxy`", 1, true) ~= nil, said[2])
