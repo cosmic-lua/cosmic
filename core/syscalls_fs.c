@@ -1041,11 +1041,16 @@ COSMIC_SYSCALL(rename_new, 2) {
   int number = renamed_new(from, to);
   if (number == 0) return cosmic_ok(L);
   /* EINVAL is Linux's answer for a file system without the move (NFS),
-   * ENOTSUP macOS's, ENOSYS that of a kernel or a filter without the call. */
+   * ENOTSUP macOS's, ENOSYS that of a kernel without the call. */
   if (number != EINVAL && number != ENOTSUP && number != ENOSYS)
     return cosmic_fail_effect(L, number);
   if (linkat(AT_FDCWD, from, AT_FDCWD, to, 0) != 0) return cosmic_fail_effect(L, errno);
-  if (unlink(from) != 0) return cosmic_fail_effect(L, errno);
+  if (unlink(from) != 0) {
+    /* A directory that keeps `from` may have let `to` be made. */
+    int kept = errno;
+    (void)unlink(to);
+    return cosmic_fail_effect(L, kept);
+  }
   return cosmic_ok(L);
 }
 

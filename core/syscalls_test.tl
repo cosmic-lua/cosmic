@@ -436,6 +436,10 @@ local function test_rename_new_replaces_nothing(tmp: string)
   local moved, trouble = sys.rename_new(tmp .. "/a", tmp .. "/c")
   assert(moved == true, trouble)
   assert(assert(sys.stat(tmp .. "/c")).size == 3)
+  -- Only the host's own move takes a directory: links cannot stand in for it.
+  assert(sys.mkdir(tmp .. "/dir", 448))
+  moved, trouble = sys.rename_new(tmp .. "/dir", tmp .. "/moved")
+  assert(moved == true, trouble)
   do
     local got, got_why, got_errno = sys.rename_new(tmp .. "/a", tmp .. "/d")
     failed_with(sys.ENOENT, got, got_why, got_errno)

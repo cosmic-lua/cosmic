@@ -1,7 +1,8 @@
 --- What the checked core's instruments reach of the syscall bindings: a
 --- directory entry of unknown type, a path buffer too small, the mount
---- table of an NFS file, and a file system without a move that never replaces. Another core has none of them, so this module
---- requires `checked`.
+--- table of an NFS file, and a file system without a move that never
+--- replaces. Another core has none of them, so this module requires
+--- `checked`.
 
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
@@ -65,6 +66,25 @@ local function test_rename_new_without_the_hosts_move(tmp: string)
   assert(sys.rename_new(tmp .. "/a", tmp .. "/c"))
   assert(not testing.fail_at(), "the move never reached rename_new")
   assert(assert(Fs.read(tmp .. "/c")) == "new" and not assert(Fs.status(tmp .. "/a")).exists)
+  assert(sys.mkdir(tmp .. "/dir", 448))
+  testing.fail_at("rename_new", 0)
+  moved, _, errno = sys.rename_new(tmp .. "/dir", tmp .. "/other")
+  assert(not testing.fail_at(), "the move never reached rename_new")
+  assert(not moved and errno == sys.EPERM, "a directory has no hard links")
+end
+
+--- A directory that gives up no name keeps `from`, so the link made at `to` is taken back.
+local function test_rename_new_leaves_one_name_where_the_old_one_stays(tmp: string)
+  if sys.geteuid() == 0 then Test.skip("root writes every directory") end
+  assert(sys.mkdir(tmp .. "/kept", 448))
+  assert(Fs.write(tmp .. "/kept/a", "old"))
+  assert(sys.chmod(tmp .. "/kept", 320))
+  testing.fail_at("rename_new", 0)
+  local moved, _, errno = sys.rename_new(tmp .. "/kept/a", tmp .. "/b")
+  assert(sys.chmod(tmp .. "/kept", 448))
+  assert(not testing.fail_at(), "the move never reached rename_new")
+  assert(not moved and errno == sys.EACCES)
+  assert(not assert(Fs.status(tmp .. "/b")).exists, "no second name is left")
 end
 
 --- The core's own lookup of its path refuses a buffer the path does not
