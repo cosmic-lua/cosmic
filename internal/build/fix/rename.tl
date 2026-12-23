@@ -1,5 +1,5 @@
---- `cosmic fix --rename Old=new`: renames a module's member, or a field of a record a module declares, at its declaration
---- and at each place `cosmic uses` finds ([`cosmic.doc`]'s [`Doc.uses`]): a read or a call through the module, an alias of
+--- `cosmic fix --rename Old=new`: renames a module's member, a field of a record a module declares, or a method of a class,
+--- at its declaration and at each place `cosmic uses` finds ([`cosmic.doc`]'s [`Doc.uses`]): a read or a call through the module, an alias of
 --- it, or a value the checker typed, and each link to it in a comment or a Markdown file. The rest of the run is the fix it
 --- is part of. Where it names no paths, that covers the files written and each Teal file that binds the module by
 --- `require`, which it lays out and builds, so a place left there fails that build at its line.
@@ -9,10 +9,12 @@
 --- record. A line with more than one and none of those is left as it was and told. Once those are written, a key of a
 --- table literal, a write or a call of a class's method that the checker refuses because the record or class has nothing of
 --- the old name is renamed too.
+local Ast = require("lang.ast")
 local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
 local Fs = require("cosmic.fs")
 local Lexer = require("lang.lexer")
+local Parser = require("lang.parser")
 local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
 local Sqlite = require("cosmic.sqlite")
@@ -191,12 +193,37 @@ local record Places
   mut declared: integer
 end
 
---- The splices of the places [`Rename.run`] has no use for, after the first edits are written: each key of a table
---- literal, each write and each call of a class's method that the checker now refuses because `record` (`Invoice.Line`)
---- has no field or method `old`, in each Teal file of the tree at `root` (its standing `own`) whose text names `old`.
---- Checked over the build the run staged, with the texts as they now stand.
-local function refused_splices(root: string, own: boolean, record: string, old: string, new: string):
-    ({string: {Splice}}) | (nil, string)
+--- The offset of the name of each read or call of `old` in `text` (`p.old`, `p:old()`), by the span of the whole of it:
+--- its offset and its length, as `offset:length`. That span is where the checker reports what it refuses of one.
+local function named_at(text: string, filename: string, old: string): {string: integer}
+  local lexed = Lexer.lex(text, filename)
+  local tokens = lexed.tokens
+  local out: mut {string: integer} = {}
+  Ast.walk(Parser.parse(lexed, filename, "tl").chunk, function(node: Ast.Node): boolean
+    if (node.kind == "Field" or node.kind == "MethodCall") and node.name == old then
+      local span = Lexer.span(tokens, node.first, node.last)
+      -- The name follows the object and its `.` or `:`.
+      out[tostring(span.offset) .. ":" .. tostring(span.length)] = Lexer.offset(tokens, node.object.last + 2)
+    end
+    return true
+  end)
+  return out
+end
+
+--- What [`refused_edits`] makes of the tree: the new text of each file it changes, by path from the root, and how many
+--- places it renames.
+local record Edited
+  texts: {string: string}
+  places: integer
+end
+
+--- Renames `old` to `new` at each key of a table literal, each write and each call of a method that the checker refuses,
+--- once the first edits are written, because `record` (`Invoice.Line`) has no field `old`: in each Teal file of the tree
+--- at `root` (its standing `own`) whose text names `old`. No row of `uses` gives these places as [`Rename.run`] reads
+--- them. The files are checked over the build the run staged, with the texts as they now stand, and a file that is
+--- changed is checked again: of `p:old():old()` the checker refuses the first call alone until it is renamed.
+local function refused_edits(root: string, own: boolean, record: string, old: string, new: string):
+    (Edited) | (nil, string)
   local options, options_trouble = Pipeline.options(root, own)
   if options == nil then return nil, options_trouble end
   local db, open_trouble = Sqlite.open(build_paths.resolve(root).working)
@@ -206,40 +233,44 @@ local function refused_splices(root: string, own: boolean, record: string, old: 
   if built == nil then return nil, built_trouble end
   local build = built.build
   local word = "%f[%w_]" .. old .. "%f[^%w_]"
-  local named: mut {string} = {}
+  local due: mut {string} = {}
   local texts: mut {string: string} = {}
   local files: mut {string: string} = {}
   for _, source in ipairs(built.index.sources) do
     if source.dialect == "tl" then
       local text, _ = Fs.read(root .. "/" .. source.filename)
-      if text ~= nil and text:find(word) ~= nil then
-        named[#named + 1] = source.module
-        texts[source.module] = text
-        files[source.module] = source.filename
+      if text ~= nil then
+        -- The declaring file is replaced though it may not name `old` any more: the others are checked against it.
         if text ~= source.text then local _ = build:replace(source.module, text) end
+        if text:find(word) ~= nil then
+          due[#due + 1] = source.module
+          texts[source.module] = text
+          files[source.module] = source.filename
+        end
       end
     end
   end
-  build:lower(named)
-  local out: mut {string: {Splice}} = {}
   local owner = "`" .. record .. "`"
   local field = "`" .. old .. "`"
-  for _, module in ipairs(named) do
-    local result = build:result(module, true)
-    local text = texts[module]!
-    if result ~= nil then
+  local edited: mut {string: string} = {}
+  local count = 0
+  while #due > 0 do
+    build:lower(due)
+    local again: mut {string} = {}
+    for _, module in ipairs(due) do
+      local result = build:result(module, true)
+      local text, file = texts[module]!, files[module]!
       local splices: mut {Splice} = {}
+      local names: {string: integer}? = nil
+      if result == nil then continue end
       for _, problem in ipairs(result.errors) do
         if problem.msg:find(owner, 1, true) ~= nil and problem.msg:find(field, 1, true) ~= nil then
-          -- A key names the field where the error is; a write's error is at its target (`l` of `l.name = x`), whose
-          -- `.name` follows on the line.
-          local at: integer? = nil
-          if text:sub(problem.offset, problem.offset + #old - 1) == old then
+          local spans = names or named_at(text, file, old)
+          names = spans
+          local at = spans[tostring(problem.offset) .. ":" .. tostring(problem.length)]
+          -- A key of a table literal is where the error is.
+          if at == nil and text:find("^" .. old .. "%f[^%w_]", problem.offset) ~= nil then
             at = problem.offset
-          else
-            local dot = text:find("[.:]" .. old .. "%f[^%w_]", problem.offset)
-            local newline = text:find("\n", problem.offset, true)
-            if dot ~= nil and (newline == nil or dot < newline) then at = dot + 1 end
           end
           if at ~= nil then
             local splice: Splice = { offset = at, length = #old, text = new }
@@ -247,10 +278,19 @@ local function refused_splices(root: string, own: boolean, record: string, old: 
           end
         end
       end
-      if #splices > 0 then out[files[module]!] = splices end
+      if #splices > 0 then
+        count = count + #splices
+        texts[module] = spliced(text, splices)
+        edited[file] = texts[module]!
+        again[#again + 1] = module
+      end
     end
+    for _, module in ipairs(again) do
+      local _ = build:replace(module, texts[module]!)
+    end
+    due = again
   end
-  return out
+  return { texts = edited, places = count }
 end
 
 --- Renames `old` (as `cosmic uses` takes it) to `new` in the tree at `root` (its standing `own`), from the last build's
@@ -376,26 +416,24 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       written[#written + 1] = file
     end
   end
-  -- A key of a table literal or a write is no use, and a call of a class's method (`Pot:open`) is a use of `Pot.open`, but
-  -- once the declaration is renamed the checker refuses each one by the old name: those are renamed too.
+  -- A key of a table literal or a write is no use, and `uses` gives a call of a class's method by another symbol than the
+  -- method's own (`Pot.open`, not `Pot:open`), so none is in `files`. Once the declaration is renamed the checker refuses
+  -- each of them by the old name, at its place.
   local record_name = entry.source_symbol:match("^(.+)[.:][%a_][%w_]*$")
   if record_name ~= nil and #written > 0 then
-    local more, more_trouble = refused_splices(root, own, record_name, last, new)
+    local more, more_trouble = refused_edits(root, own, record_name, last, new)
     if more == nil then
       voice.say("--rename: no keys, writes nor calls of a method looked for: " .. more_trouble)
     else
+      count = count + more.places
       local more_files: mut {string} = {}
-      for file in pairs(more) do
+      for file in pairs(more.texts) do
         more_files[#more_files + 1] = file
       end
       table.sort(more_files)
       for _, file in ipairs(more_files) do
-        local path = root .. "/" .. file
-        local source, read_trouble = Fs.read(path)
-        if source == nil then return nil, tostring(read_trouble) end
-        local ok, write_trouble = Fs.write(path, spliced(source, more[file]!))
+        local ok, write_trouble = Fs.write(root .. "/" .. file, more.texts[file]!)
         if not ok then return nil, tostring(write_trouble) end
-        count = count + #more[file]!
         local seen = false
         for _, w in ipairs(written) do
           if w == file then seen = true end
