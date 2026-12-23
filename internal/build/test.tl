@@ -728,6 +728,16 @@ local function dispatch_failure(rec: Recording, job: Job, reported: worker.Repor
   return dispatch_sites.failure(reaches, test.reached(reaches, reported.load_hits, reported.test_hits))
 end
 
+--- What a fuzz property that ran past its deadline under `FUZZ_ITERS` is told beside that: it asks for inputs and
+--- lengthens no deadline. "" for any other test, and where `FUZZ_SECONDS` is set, whose user knows it.
+local function deadline_hint(name: string): string
+  local view = test_key.worker_view()
+  local iters = view["FUZZ_ITERS"]
+  if iters == nil or not test_names.is_fuzz(name) or view["FUZZ_SECONDS"] ~= nil then return "" end
+  return "\n  FUZZ_ITERS=" .. iters .. " lengthens no deadline: give a longer --timeout SECONDS; with neither that nor " ..
+    "COSMIC_TEST_TIMEOUT named, FUZZ_SECONDS=N draws for N s at most under ten times that"
+end
+
 --- Records one finished job: the verdict its worker reported, or a
 --- failure that says why there is no report to go by
 --- ([`test_key.judge`], which also says whether it checked, and
@@ -748,6 +758,9 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   local reported, passed = judged.report, judged.passed
   -- What is shown and recorded of the message says a position in a pure store's import at its line.
   local message = placed_positions(rec, judged.message)
+  if not passed and result ~= nil and result.timed_out then
+    message = message .. deadline_hint(job.name)
+  end
   -- A guide's example fails at a line of the module made from it: said at the guide's own line.
   if job.m.generated == true and job.m.file:sub(-3) == ".md" then
     message = Doctest.in_doc(job.m.source, job.m.path, job.m.file, message)

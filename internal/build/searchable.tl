@@ -25,6 +25,14 @@ function searchable.open(dir: string): string
   return dir
 end
 
+--- Adds search, and no read, for every user to `dir` alone.
+function searchable.enter(dir: string)
+  local st, _ = sys.stat(dir)
+  if st ~= nil then
+    local _, _ = sys.chmod(dir, st.mode & 4095 | 1)
+  end
+end
+
 --- Adds read, write and, for a directory, search for every user to `path`,
 --- which a test grants writable: the user of a root caller's child owns
 --- nothing there. Returns `path`.
