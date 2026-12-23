@@ -220,7 +220,7 @@ end
 local assign_fix = Functions.assign_fix
 
 --- Notes that making the function `fn_id` reads each local of the code around it that it names, and reports one that no
---- path has assigned yet.
+--- path has assigned yet, unless no path makes the function.
 local function read_at_creation(ctx: Ctx, fn_id: integer, whole: Ast.Node)
   local list = ctx.reads[fn_id]
   if list == nil or ctx.flow.unsets == 0 then
@@ -229,12 +229,14 @@ local function read_at_creation(ctx: Ctx, fn_id: integer, whole: Ast.Node)
   local tokens = ctx.tokens
   for _, v in ipairs(list) do
     if ctx.flow.unset[v.id] == true then
-      local t = ctx.vars[v.id]
-      report(ctx, "not_assigned", whole, "this function names " .. quoted(v.name) .. ", which no path has assigned yet, and " ..
-          "making a function reads what it names",
-        t ~= nil and assign_fix(ctx, v.name, t, ctx.assigning[v.id] == true) or "assign " .. quoted(v.name) .. " before this function is made", -- checked: and_ternary
-        { t ~= nil and show(ctx, t) or "" }, -- checked: and_ternary
-        Lexer.place(tokens, v.declared))
+      if ctx.flow.live then
+        local t = ctx.vars[v.id]
+        report(ctx, "not_assigned", whole, "this function names " .. quoted(v.name) .. ", which no path has assigned yet, and " ..
+            "making a function reads what it names",
+          t ~= nil and assign_fix(ctx, v.name, t, ctx.assigning[v.id] == true) or "assign " .. quoted(v.name) .. " before this function is made", -- checked: and_ternary
+          { t ~= nil and show(ctx, t) or "" }, -- checked: and_ternary
+          Lexer.place(tokens, v.declared))
+      end
       ctx.flow = Flow.assigned(ctx.flow, v.id)
     end
   end

@@ -301,6 +301,8 @@ local function test_a_local_declared_with_no_value_is_read_only_where_every_path
   -- no path comes to the condition after a body that always returns
   assert(codes_of("local function f(x: boolean): integer\n  repeat\n    local n: integer\n    if x then\n      return 1\n    end\n" ..
       "    return 2\n  until n > 0\nend\nf(true)\n") == "")
+  assert(codes_of("local function f(): integer\n  repeat\n    local n: integer\n    return 2\n" ..
+      "  until (function(): boolean return n > 0 end)()\nend\nf()\n") == "")
   -- a `continue` comes to it
   assert(codes_of("local function f(x: boolean): integer\n  repeat\n    local n: integer\n    if x then\n      continue\n    end\n" ..
       "    return 2\n  until n > 0\n  return 3\nend\nf(true)\n") == "not_assigned")
