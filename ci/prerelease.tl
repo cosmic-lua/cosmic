@@ -662,7 +662,7 @@ local function git_ref(client: GithubApi.Client, path: string): GitRef
 end
 
 --- How many times the tag's ref is read before its 404 fails the
---- publish; the waits between grow by 2 s, 20 s in all.
+--- publish or the promotion; the waits between grow by 2 s, 20 s in all.
 local TAG_READS <const> = 5
 
 --- The tag's ref, read from the API. GitHub may answer a read of a ref it

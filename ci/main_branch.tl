@@ -31,9 +31,9 @@ end
 --- The commit the branch main names in `repository`, where `sha` is it
 --- or one of its ancestors; raises otherwise, naming `named`, the thing
 --- whose commit `sha` is, and where GitHub does not answer or holds no
---- commit `sha`. The branch is read
---- from `branches/main`, which no tag can answer, and compared by its
---- commit, so a tag or a branch named main off main's history is refused.
+--- commit `sha`. The branch is read from `branches/main`, which no tag
+--- can answer, and compared by its commit, so a tag or a branch named main
+--- off main's history is refused.
 function MainBranch.holding(client: GithubApi.Client, repository: string, sha: string, named: string): string
   assert(is_commit(sha), named .. ": not a commit: " .. sha)
   local repo = "repos/" .. repository

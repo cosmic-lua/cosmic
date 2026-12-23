@@ -24,14 +24,13 @@ local function branch_of(name: string, commit: string): string
   return '{"name":"' .. name .. '","commit":{"sha":"' .. commit .. '"}}'
 end
 
---- The tip and an ancestor of it are in main's history, and main's tip is
---- answered for both.
+--- For the tip and for an ancestor of it, main's tip is returned.
 local function test_the_tip_and_its_ancestors_are_held()
   assert(MainBranch.holding(client(branch_of("main", tip)), "o/r", tip, "it") == tip)
   assert(MainBranch.holding(client(branch_of("main", tip), '{"status":"ahead"}'), "o/r", sha, "it") == tip)
 end
 
---- Any other answer raises.
+--- The error names the commit's holder, or the read of main that failed.
 local function test_any_other_answer_raises()
   local ahead <const> = '{"status":"ahead"}'
   local function refused(said: string, asked: GithubApi.Client, commit?: string)

@@ -48,8 +48,9 @@ local record ReleasePromote
     repository: string
     --- Whether to say what would be promoted and edit nothing.
     dry_run: boolean
-    --- Waits between reads of `releases/latest`, or of a tag not found, in nanoseconds;
-    --- [`Clock.sleep`] where nil. A test passes one that returns at once.
+    --- Waits between reads of `releases/latest`, or of a tag not found,
+    --- in nanoseconds; [`Clock.sleep`] where nil. A test passes one that
+    --- returns at once.
     sleep?: function(ns: integer)
   end
 end
