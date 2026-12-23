@@ -118,28 +118,37 @@ end
 --- each, and no more of them than are kept.
 local function test_a_connection_not_made_is_said(tmp: string)
   local lines: mut {string} = {}
+  local told: function(line: string) = function(_: string) end
   local result, why = sandbox_node.with{
     state = tmp .. "/node", granted = {}, late = true, say = function(line: string)
       lines[#lines + 1] = line
     end,
     run = function(_node: TsNode.Dialer, failed: sandbox_node.Failed): Child.Result?, string
+      -- The node's own lines, past what is kept of them, leave these their room.
+      for i = 1, 150 do
+        told("line " .. tostring(i))
+      end
       for _ = 1, 2 do
         failed("db\27[2J", 5432, Failure.new("no peer"))
       end
       assert(#lines == 0, "said while the program has the terminal")
-      for port = 1, 200 do
-        failed("db", port, Failure.new("no peer"))
+      for i = 1, 200 do
+        failed("db", i, Failure.new("no peer"))
+        failed("db" .. tostring(i), 5432, Failure.new("no peer"))
       end
       return { code = 0, ok = true, timed_out = false, captured = {}, truncated = false }, ""
     end,
-    make = function(_dir: string, _say: function(line: string)): sandbox_node.Joining
+    make = function(_dir: string, say: function(line: string)): sandbox_node.Joining
+      told = say
       local node: StandIn = { seen = { what = {} }, refusal = nil }
       return node
     end,
   }
   assert(result ~= nil, why)
-  assert(lines[1] == "the tailnet node made no connection to db?[2J port 5432: no peer", lines[1])
-  assert(#lines == 21 and lines[21]!:find("left out", 1, true) ~= nil, tostring(#lines))
+  assert(#lines == 100 + 21 + 1, tostring(#lines))
+  assert(lines[101] == "the tailnet node made no connection to db?[2J port 5432: no peer", lines[101])
+  assert(lines[102] == "the tailnet node made no connection to db port 1: no peer", lines[102])
+  assert(lines[121]!:find("left out here", 1, true) ~= nil, lines[121])
 end
 
 local function test_a_node_that_does_not_join_starts_nothing(tmp: string)

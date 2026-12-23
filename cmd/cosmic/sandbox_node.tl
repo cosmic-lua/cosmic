@@ -71,17 +71,19 @@ local function shows(state: string, granted: {string}): string?
   return nil
 end
 
---- Says by `say` why each connection was not made, a line once however
---- often it is so, and at most [`FAILURES`] of them.
+--- Says by `say` why each connection was not made: a host's reason once,
+--- whatever the port, and at most [`FAILURES`] lines.
 local function failures(say: function(line: string)): sandbox_node.Failed
   local said: mut {string: boolean} = {}
   local count = 0
   return function(host: string, port: integer, failure: Failure)
     if count > FAILURES then return end
     -- The program chose the host.
-    local line = ("the tailnet node made no connection to %s port %d: %s"):format(host, port, tostring(failure)):gsub("[%c\127-\255]", "?")
-    if said[line] == true then return end
-    said[line] = true
+    local why = tostring(failure)
+    local line = ("the tailnet node made no connection to %s port %d: %s"):format(host, port, why):gsub("[%c\127-\255]", "?")
+    local key = host .. " " .. why
+    if said[key] == true then return end
+    said[key] = true
     count = count + 1
     say(if count > FAILURES then "more connections the tailnet node did not make are left out here" else line end)
   end
@@ -126,9 +128,10 @@ function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
   local up = false
   local result: Child.Result? = nil
   local why = ""
-  local function say(line: string)
+  -- `always` for a line that is few enough to need no limit here.
+  local function say(line: string, always?: boolean)
     if up and opts.late then
-      if #kept < KEPT then
+      if always == true or #kept < KEPT then
         kept[#kept + 1] = line
       else
         dropped = dropped + 1
@@ -138,7 +141,7 @@ function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
     end
   end
   Poll.within(function()
-    local node = (opts.make or standard_make)(real, say)
+    local node = (opts.make or standard_make)(real, function(line: string) say(line) end)
     local _closing <close> = Defer.new(function() node:close() end)
     -- Why the node is not up; "" once it is.
     local unjoined = "cancelled"
@@ -167,7 +170,7 @@ function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
         why = late
       else
         up = true
-        result, why = opts.run(node, failures(say))
+        result, why = opts.run(node, failures(function(line: string) say(line, true) end))
       end
     end
   end)

@@ -157,6 +157,38 @@ local function test_a_failed_dial_is_told_in_fixed_words()
   end)
 end
 
+--- Calls that wait to be told of failures hold no request back, and what
+--- waits of them is bounded.
+local function test_a_failure_being_told_holds_no_request()
+  Poll.run(function()
+    local pair = assert(raw.pair())
+    local starter, relay = assert(pair[1]), assert(pair[2])
+    local calls = 0
+    local free = Poll.notifier()
+    local freed = false
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+        return nil, Failure.new("connection refused")
+      end, nil, function(_: string, _: integer, _: Failure)
+        calls = calls + 1
+        while not freed do
+          local _, _ = free:wait(Clock.seconds(30))
+        end
+      end)
+    end)
+    for i = 1, 70 do
+      local none, why = Route.ask(relay:fd(), "db", 1, Clock.seconds(30))
+      assert(none == nil and why == "connection refused", tostring(i) .. ": " .. why)
+    end
+    assert(calls == 64, tostring(calls))
+    freed = true
+    free:notify_all()
+    assert(relay:close())
+    assert(serving:join(Clock.seconds(30)))
+    assert(starter:close())
+  end)
+end
+
 --- A starter with as many requests in flight as it takes at once sees the
 --- relay end though none of them is answered, and takes the next request
 --- once one is.

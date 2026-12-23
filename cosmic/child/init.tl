@@ -713,9 +713,11 @@ local record Options
   routes?: {string: Dial}
   --- Told why a connection this process was asked for, by `tailnet` or
   --- `routes`, was not made: the target's host and port and the dial's own
-  --- failure, or what it raised. It runs in the task that dialed, and what
-  --- it raises is dropped. The program chooses when to ask, so what is
-  --- kept of these is for the caller to bound.
+  --- failure, or what it raised. It runs in a task of the run once the
+  --- program is answered, what it raises is dropped, and while 64 calls of
+  --- it wait a further failure is not told. The program chooses when to
+  --- ask, so what is kept of these is for the caller to bound. One with
+  --- neither `tailnet` nor `routes` raises.
   route_failed?: function(host: string, port: integer, failure: Failure)
 end
 
@@ -2197,6 +2199,9 @@ local function validate(argv: {string}, opts: Options)
     if next(routes) ~= nil and opts.policy == nil and opts.layers == nil then
       error("child: routes need a policy whose connect grants each routed target", 3)
     end
+  end
+  if opts.route_failed ~= nil and opts.tailnet == nil and routes == nil then
+    error("child: route_failed is told of the connections of tailnet and routes: give one of them", 3)
   end
   local suffix = opts.tailnet_suffix
   if suffix ~= nil then

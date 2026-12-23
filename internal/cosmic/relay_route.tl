@@ -58,9 +58,10 @@ local record Route
   --- unreachable.
   type Dial = function(host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
 
-  --- Told in the starter, in the task that dialed, why a dial of `host` at
-  --- `port` made no connection. The relay chose both, so `host` is any
-  --- bytes but white space. What it raises is dropped.
+  --- Told in the starter, in a task of its run, why a dial of `host` at
+  --- `port` made no connection, once the relay is answered. The relay
+  --- chose both, so `host` is any bytes but white space. What it raises is
+  --- dropped.
   type Failed = function(host: string, port: integer, failure: Failure)
 end
 
@@ -268,10 +269,17 @@ local function told_of(failure: Failure): string
   return "the starter made no connection"
 end
 
+--- A dial that made no connection.
+local record Missed
+  host: string
+  port: integer
+  failure: Failure
+end
+
 --- Answers one request, on the end `conn` the relay sent: the target's
 --- connection once `ok` is written, or nil once a refusal is (both ends
---- then closed). A dial that raises is a failure like any other.
-local function answered(conn: Stream.Duplex, dial: Route.Dial, failed?: Route.Failed): Stream.Duplex?
+--- then closed), `missed` told of a dial that failed or raised.
+local function answered(conn: Stream.Duplex, dial: Route.Dial, missed: function(Missed)): Stream.Duplex?
   local line, _ = line_of(conn, Clock.monotonic_ns() + MOST_WAIT_NS)
   if line == nil then
     local _, _ = conn:close()
@@ -297,7 +305,7 @@ local function answered(conn: Stream.Duplex, dial: Route.Dial, failed?: Route.Fa
     -- answer, so an unanswered close costs it its whole wait.
     local _, _ = conn:write("no " .. (if made then told_of(why) else "route: the dial failed" end) .. "\n")
     local _, _ = conn:close()
-    if failed ~= nil then local _, _ = pcall(failed, host, port, why) end
+    missed({ host = host, port = port, failure = why })
     return nil
   end
   local told, _ = conn:write("ok\n")
@@ -319,7 +327,9 @@ end
 --- its own program's file), or this task is cancelled; every connection
 --- it carries is closed then, and each before that once it has passed no
 --- byte either way for `idle_ns`. At most 64 requests are answered (read
---- and dialled) at once; the connections made are not counted. In a task
+--- and dialled) at once; the connections made are not counted. `failed`
+--- holds none of those requests back: while 64 calls of it wait, a further
+--- failure is not told, and none is once the channel has ended. In a task
 --- of [`Poll.run`].
 --- @param channel integer The starter's end of the channel
 --- @param dial Route.Dial What makes each connection
@@ -329,6 +339,9 @@ function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, fail
   local busy = 0
   -- Told of each request answered.
   local freed = Poll.notifier()
+  -- The calls of `failed` that have not returned.
+  local telling = 0
+  local over = false
   local live: mut {Stream.Duplex: boolean} = {}
   local function take(socket: raw.Socket)
     local checked, _ = raw.unix_stream(socket:fd())
@@ -340,12 +353,20 @@ function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, fail
     busy = busy + 1
     live[conn] = true
     Poll.spawn(function()
-      local made, far = pcall(answered, conn, dial, failed)
+      local lost: Missed? = nil
+      local made, far = pcall(answered, conn, dial, function(missed: Missed) lost = missed end)
       busy = busy - 1
       freed:notify_all()
       if not made or far == nil then
         local _, _ = conn:close()
         live[conn] = nil
+        -- A dial cut short by the end of the run is no failure to tell.
+        local miss = lost
+        if miss ~= nil and failed ~= nil and not over and telling < MOST_AT_ONCE then
+          telling = telling + 1
+          local _, _ = pcall(failed, miss.host, miss.port, miss.failure)
+          telling = telling - 1
+        end
         return
       end
       live[far] = true
@@ -382,6 +403,7 @@ function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, fail
       end
     end
   end
+  over = true
   -- The relay is gone: nothing it carried may hold the run.
   for conn in pairs(live) do
     local _, _ = conn:close()
