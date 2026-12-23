@@ -21,6 +21,7 @@ local tree_ci = require("internal.build.tree_checks.ci")
 local tree_common = require("internal.build.tree_checks.common")
 local tree_declares = require("internal.build.tree_checks.declares")
 local tree_docs = require("internal.build.tree_checks.docs")
+local tree_failures = require("internal.build.tree_checks.failures")
 local tree_readers = require("internal.build.tree_checks.readers")
 local tree_tests = require("internal.build.tree_checks.tests")
 local writer = require("internal.build.writer")
@@ -331,6 +332,73 @@ local function test_a_quieted_method_no_record_declares_is_refused(dir: string)
   assert(#found == 2, table.concat(found, "\n"))
   assert(support.nth(found, 1):find("^cosmic%.log Logger%.shout is quieted") ~= nil, found[1])
   assert(support.nth(found, 2):find("^cosmic%.gone Gone is quieted") ~= nil, found[2])
+end
+
+--- A public function that answers words where it fails is refused by its place, whether its module declares it or its
+--- record's field does; one that answers a `Failure`, or takes such a function, passes, and so does one listed until it
+--- answers a Failure too.
+local function test_a_public_failure_in_words_is_refused(dir: string)
+  local db = fixture.database(dir, {
+    ["cosmic/thing.tl"] = source(
+      "local Failure = require(\"cosmic.failure\")",
+      "local record Thing",
+      "  record Part",
+      "    --- Its bytes.",
+      "    bytes: function(self: Part): string?, string",
+      "  end",
+      "end",
+      "--- Reads.",
+      "function Thing.read(_path: string): (string) | (nil, string) return nil, \"no\" end",
+      "--- Opens.",
+      "function Thing.open(_path: string): (string) | (nil, Failure) return nil, Failure.new(\"no\") end",
+      "--- Calls.",
+      "function Thing.call(_fn: function(string): boolean, string): integer return 1 end",
+      "--- Splits.",
+      "function Thing.split(line: string): string, string return line, line end",
+      "local function own(): boolean, string return false, \"no\" end",
+      "own()",
+      "return Thing"),
+    ["internal/build/inner.tl"] = source(
+      "local record inner",
+      "end",
+      "function inner.read(): string?, string return nil, \"no\" end",
+      "return inner"),
+  })
+  local found = tree_failures.worded(db, {})
+  assert(#found == 2, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("^cosmic/thing%.tl:5: cosmic%.thing Part%.bytes answers a failure") ~= nil, found[1])
+  assert(support.nth(found, 2):find("^cosmic/thing%.tl:9: cosmic%.thing read answers a failure") ~= nil, found[2])
+  found = tree_failures.worded(db, { "cosmic.thing Part.bytes", "cosmic.thing read", "cosmic.thing open" })
+  assert(#found == 1 and found[1]:find("^cosmic%.thing open is listed") ~= nil, table.concat(found, "\n"))
+end
+
+--- What a signature answers a failure as: words beside nil, a value that may be nil, or a boolean.
+local function test_which_signatures_answer_words()
+  for _, signature in ipairs({
+      "function T.f(a: string): string?, string",
+      "function T:f(): boolean, string",
+      "function T.f<T>(a: {string: integer}, b?: function(string): (T) | (nil, string)): (T, integer) | (nil, string)",
+      "f: function(self: T): {string: T}?, string",
+      "f?: function(): (true) | (nil, string)",
+      "mut f: function(self: T): boolean, string",
+      "type F = function(a: string): string?, string",
+      "function T.f(): (true) | (false, string)",
+      "function T.f(): (true) | (nil, string?)",
+  }) do
+    assert(tree_failures.words(signature), signature)
+  end
+  for _, signature in ipairs({
+      "function T.f(a: string)",
+      "function T.f(a: string): string, string",
+      "function T.f(a: string): (string) | (nil, Failure)",
+      "function T.f(a: string): string?, string, integer",
+      "function T.f(a: string): (string, Failure?)",
+      "function T.f(a: function(): boolean, string): {string}",
+      "record T",
+      "f: string?",
+  }) do
+    assert(not tree_failures.words(signature), signature)
+  end
 end
 
 --- A member kept to a few files passes in them and is refused anywhere
@@ -916,7 +984,7 @@ local function test_a_run_names_each_check(dir: string)
     seen[line:match("^([^:]+): ") or line] = true
   end
   for _, name in ipairs({ "doc anchors", "compiler readers", "image_hash readers", "stand-ins",
-      "docs queries", "quieted", "rendered docs", "doc references", "error catalog" }) do
+      "docs queries", "quieted", "worded failures", "rendered docs", "doc references", "error catalog" }) do
     assert(seen[name] == true, name .. " reported nothing on a projection that has none of the tree")
   end
 end
