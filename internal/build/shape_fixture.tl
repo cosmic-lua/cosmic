@@ -5,10 +5,15 @@ local Shape = require("cosmic.shape")
 local record shape_fixture
 end
 
---- The array of values of `spec` the JSON `text` holds, or a failed assertion that says why it is none.
-function shape_fixture.list<T is Some>(text: string, spec: Shape.Spec<T>): {T}
-  local values, why = Shape.decode_into(text, Shape.list(spec))
-  assert(values ~= nil, tostring(why) .. ": " .. text)
+--- The values of `spec` that JSON Lines `text` holds, one a line, or a failed assertion that says why a line is none.
+function shape_fixture.lines<T is Some>(text: string, spec: Shape.Spec<T>): {T}
+  assert(text == "" or text:sub(-1) == "\n", "the last line does not end: " .. text)
+  local values: mut {T} = {}
+  for line in text:gmatch("([^\n]*)\n") do
+    local value, why = Shape.decode_into(line, spec)
+    assert(value ~= nil, tostring(why) .. ": " .. text)
+    values[#values + 1] = value
+  end
   return values
 end
 

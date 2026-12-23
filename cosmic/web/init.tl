@@ -68,6 +68,7 @@ local Types = require("cosmic.web.types")
 local type Tailnet = require("cosmic.web.tailnet")
 -- Only the type: the login, and the client of the provider it carries,
 -- load where an app asks for it.
+local type Login = require("cosmic.web.login")
 local type Oidc = require("cosmic.web.oidc")
 local type Tls = require("cosmic.tls")
 local type StaticFiles = require("cosmic.web.static")
@@ -284,9 +285,19 @@ local record Web
   --- Middleware of a login with an OpenID Connect provider: see
   --- [`Oidc.middleware`].
   oidc: function(opts: Oidc.Options): Types.Middleware
-  --- Middleware that requires a login of [`Web.oidc`]: see
-  --- [`Oidc.require_login`].
-  require_login: function(): Types.Middleware
+  --- Whose login [`Web.require_login`] takes.
+  type LoginBy = Login.By
+  --- Middleware that requires a login: of [`Web.oidc`] or of
+  --- [`Web.passkeys`], or of the one `by` names. A GET or HEAD that would
+  --- take HTML is sent to [`Web.oidc`]'s login path, to come back here
+  --- after; any other request with nobody logged in gets 401, as does each
+  --- where only [`Web.passkeys`] runs or `by` is "passkey", whose login is a
+  --- script of the app's own page. Put it inside the login's middleware, on
+  --- the app, a mount or a route. Where both run, a passkey counts for as
+  --- long as [`Web.passkeys`] says, also once the provider's login that
+  --- registered it is past [`Web.oidc`]'s `max_age`: name "oidc" where only
+  --- the provider may say who comes in.
+  require_login: function(by?: Login.By): Types.Middleware
 
   --- Who logged in with a passkey: see [`Passkeys.Identity`].
   type PasskeyIdentity = Passkeys.Identity
@@ -375,8 +386,8 @@ end
 Web.oidc = function(opts: Oidc.Options): Types.Middleware
   return require("cosmic.web.oidc").middleware(opts)
 end
-Web.require_login = function(): Types.Middleware
-  return require("cosmic.web.oidc").require_login()
+Web.require_login = function(by?: Login.By): Types.Middleware
+  return require("cosmic.web.login").require(by)
 end
 Web.require_client_cert = ClientCert.require
 Web.who = Identity.who

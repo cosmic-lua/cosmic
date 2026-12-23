@@ -149,7 +149,9 @@ end
 --- A root caller's program cannot change the program it runs, even under a grant to write all of a TMPDIR every user
 --- may search: neither write the file, change its mode, nor move its directory out of the run's cleanup.
 local function test_a_root_callers_program_cannot_change_its_own(tmp: string)
-  if sys.geteuid() ~= 0 then Test.skip("only a root caller's program runs as another user") end
+  if sys.geteuid() ~= 0 then
+    Test.skip("only a root caller's program runs as another user", "root")
+  end
   assert(Fs.write(tmp .. "/run.tl", [[
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")

@@ -26,7 +26,8 @@
 ---   run is cancelled, and it is built again. One whose change at fault is looked
 ---   for goes on until that is known, and so does one whose jobs run again, or that failed for good, since
 ---   its change at fault would fail the next train too; one that failed once with nobody named, or
----   as main does, is built again. One of suspects goes on too, as
+---   as main does, is built again. One that holds a pull request which was closed or made a draft
+---   is dropped at once, but for one of suspects, or whose change at fault is looked for. One of suspects goes on too, as
 ---   what it fails still says who is at fault; where it passes, its pull
 ---   requests are suspects no more;
 --- - one whose run is going is left to it, but where two of its jobs failed the
@@ -1619,9 +1620,18 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     cancelled(c, name, sha)
     return { over = true, said = name .. " is dropped: it holds a commit that names no pull request" }
   end
-  local past = not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok
   local held = held_as(c, members).state
-  -- One that main moved past cannot land: it is built again.
+  -- Why it cannot land, where a pull request left it. Asked again, as the list may miss one that is open.
+  local left = ""
+  for _, member in ipairs(members) do
+    local ready = held ~= "" or left ~= ""
+    for _, pull in ipairs(pulls) do
+      ready = ready or (pull.number == member.number and not pull.draft)
+    end
+    if not ready then left = changed(c, { member }) end
+  end
+  local past = left ~= "" or not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok
+  -- One that main moved past, or that a pull request left, cannot land: it is built again.
   local function rebuilt(): Settled
     local open: mut {integer} = {}
     for _, pull in ipairs(pulls) do
@@ -1629,9 +1639,9 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
         if pull.number == member.number then open[#open + 1] = pull.number end
       end
     end
-    tell_each(c, open, "Off " .. linked(c, name) .. ", since main moved without it. The next train is built anew.")
+    tell_each(c, open, "Off " .. linked(c, name) .. ", since " .. (if left ~= "" then left else "main moved without it" end) .. ". The next train is built anew.")
     cancelled(c, name, sha)
-    return { over = true, said = name .. " is built again: main moved" }
+    return { over = true, said = name .. " is built again: " .. (if left ~= "" then left else "main moved" end) }
   end
   local share = TrainSuites.named(git(c, { "log", "-1", "--format=%B", sha }))
   local run = run_of(c, name, sha)
@@ -1639,6 +1649,10 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   -- would fail the next train too. One off or held was taken apart by a step that stopped before the branch went.
   local fails = run ~= nil and (run.run_attempt > 1 or run.status == "completed") and run.conclusion ~= "success"
   if past and held == "" and not fails and #finds(c, name) == 0 then return rebuilt() end
+  -- What it fails is asked no more, but by a search: one that runs again has none, or one that named nobody.
+  if left ~= "" and (#finds(c, name) == 0 or (run ~= nil and run.status ~= "completed" and run.run_attempt > 1)) then
+    return rebuilt()
+  end
   if run == nil then
     local at = Report.seconds_of(git(c, { "log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%dT%H:%M:%SZ", sha }))
     if at ~= nil and c.now - at < STARTED_WITHIN then
@@ -1685,6 +1699,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
         return { over = true, said = name .. " does not build: " .. left_out(c, name, members, pulls, failed, found, by) }
       end
     end
+    if left ~= "" then return rebuilt() end
     return { over = true, said = name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, "", aboard) }
   end
   -- One cancelled for its search waits for that first.
@@ -1709,8 +1724,8 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     -- main alone is held to what a whole run failed.
     final = run.run_attempt > 1 or run.conclusion ~= "cancelled" and (broken or found == nil)
   end
-  -- It may be a flake, and its pull requests can board at once.
-  if not final and past and held == "" then return rebuilt() end
+  -- It may be a flake, and its pull requests can board at once. So can those of one whose search named nobody, where one left it.
+  if left ~= "" or (not final and past and held == "") then return rebuilt() end
   if not final and ran_again(c, run) then
     return { over = false, said = name .. " failed its first attempt: its failed jobs run again", failed = true, again = true }
   end

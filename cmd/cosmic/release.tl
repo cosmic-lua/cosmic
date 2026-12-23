@@ -352,7 +352,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local prefix = parsed.values["--commit"]
   if prefix ~= nil then
     if #prefix < 7 or #prefix > 40 or prefix:find("[^%x]") ~= nil then
-      return refuse("--commit wants 7 to 40 hex digits, not " .. prefix)
+      return refuse("--commit wants 7 to 40 hex digits, not " .. bare.shown(prefix))
     end
     prefix = prefix:lower()
   end
@@ -376,7 +376,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       if day ~= nil then ns = day + Clock.seconds(86400) - 1 end
     end
     if ns == nil then
-      return refuse("--until wants an RFC 3339 time or a date, not " .. until_text)
+      return refuse("--until wants an RFC 3339 time or a date, not " .. bare.shown(until_text))
     end
     until_ns = ns
   end
@@ -616,9 +616,11 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       shown[#shown + 1] = r
     end
     if as_json then
-      if #shown == 0 then return written(to.out("[]\n")) end
-      local encoded = assert(Json.encode_any(shown, { layout = "expanded" }))
-      return written(to.out(encoded .. "\n"))
+      local rows: mut {string} = {}
+      for _, r in ipairs(shown) do
+        rows[#rows + 1] = assert(Json.encode_any(r)) .. "\n"
+      end
+      return written(to.out(table.concat(rows)))
     end
     local lines: mut {string} = {}
     for _, r in ipairs(shown) do

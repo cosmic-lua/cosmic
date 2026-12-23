@@ -348,11 +348,12 @@ end
 -- Lua finalizes the newest first, so a key made after what holds it is
 -- wiped before the holder's own finalizer runs.
 local function test_a_key_that_was_collected_signs_nothing()
-  for _, alg in ipairs({ "ed25519", "rsa" }) do
+  local algs: {Key.Alg} = { "ed25519", "rsa", "ml-dsa-44" }
+  for _, alg in ipairs(algs) do
     local said: mut {string} = {}
     local function hold()
       local late: Late = { key = nil, said = said }
-      late.key = Key.generate(if alg == "rsa" then "rsa" else "ed25519" end)
+      late.key = Key.generate(alg)
     end
     hold()
     collectgarbage("collect")
@@ -361,30 +362,52 @@ local function test_a_key_that_was_collected_signs_nothing()
   end
 end
 
+--- A signing key and the functions of its algorithm: those that sign a
+--- message with it, and those that read a part of it.
+local record Signing
+  key: raw_sign.SigningKey
+  signs: {function(raw_sign.SigningKey, string): string}
+  reads: {function(raw_sign.SigningKey): string}
+end
+
+local function signing_keys(): {Signing}
+  local seed = string.rep("s", 32)
+  return {
+    { key = raw_sign.ed25519_key(seed), signs = { raw_sign.ed25519 }, reads = { raw_sign.ed25519_public } },
+    { key = raw_sign.rsa_key(Sign.rsa_secret()), signs = { raw_sign.rsa, raw_sign.rsa_pss },
+      reads = { raw_sign.rsa_public } },
+    { key = raw_sign.mldsa_key(44, seed), signs = { raw_sign.mldsa },
+      reads = { raw_sign.mldsa_public, raw_sign.mldsa_expanded } },
+  }
+end
+
+--- Each function of `signing` raises `says` when it is given `key`.
+local function all_raise(signing: Signing, key: raw_sign.SigningKey, says: string)
+  for _, sign in ipairs(signing.signs) do
+    Test.raises(function() local _ = sign(key, "message") end, says)
+  end
+  for _, read in ipairs(signing.reads) do
+    Test.raises(function() local _ = read(key) end, says)
+  end
+end
+
 -- By hand, so that each function meets one whatever order Lua finalizes in.
 local function test_every_function_refuses_a_collected_signing_key()
-  local ed, rsa = raw_sign.ed25519_key(string.rep("s", 32)), raw_sign.rsa_key(Sign.rsa_secret())
-  for _, key in ipairs({ ed, rsa }) do
-    local gc = assert(getmetatable(key)).__gc
-    gc(key)
-    gc(key)
+  for _, signing in ipairs(signing_keys()) do
+    local gc = assert(getmetatable(signing.key)).__gc
+    gc(signing.key)
+    gc(signing.key)
+    all_raise(signing, signing.key, "the key was collected")
   end
-  local says = "the key was collected"
-  Test.raises(function() local _ = raw_sign.ed25519(ed, "message") end, says)
-  Test.raises(function() local _ = raw_sign.ed25519_public(ed) end, says)
-  Test.raises(function() local _ = raw_sign.rsa(rsa, "message") end, says)
-  Test.raises(function() local _ = raw_sign.rsa_pss(rsa, "message") end, says)
-  Test.raises(function() local _ = raw_sign.rsa_public(rsa) end, says)
 end
 
 local function test_a_signing_key_of_another_algorithm_raises()
-  local ed, rsa = raw_sign.ed25519_key(string.rep("s", 32)), raw_sign.rsa_key(Sign.rsa_secret())
-  local says = "a key of another algorithm"
-  Test.raises(function() local _ = raw_sign.rsa(ed, "message") end, says)
-  Test.raises(function() local _ = raw_sign.rsa_pss(ed, "message") end, says)
-  Test.raises(function() local _ = raw_sign.rsa_public(ed) end, says)
-  Test.raises(function() local _ = raw_sign.ed25519(rsa, "message") end, says)
-  Test.raises(function() local _ = raw_sign.ed25519_public(rsa) end, says)
+  local all = signing_keys()
+  for i, signing in ipairs(all) do
+    for j, other in ipairs(all) do
+      if i ~= j then all_raise(signing, other.key, "a key of another algorithm") end
+    end
+  end
 end
 
 local function test_a_seed_of_the_wrong_length_raises()
@@ -1276,12 +1299,13 @@ local function test_an_ml_dsa_seed_of_the_wrong_length_fails_and_bad_arguments_r
     assert(key == nil and tostring(why):find("key: an ML-DSA seed is 32 bytes", 1, true) ~= nil, tostring(why))
   end
   local seed = string.rep("s", 32)
-  local ok, why = pcall(raw_sign.mldsa, 66, seed, "message")
+  local ok, why = pcall(raw_sign.mldsa_key, 66, seed)
   assert(not ok and tostring(why):find("ML-DSA is 44, 65 or 87", 1, true) ~= nil, tostring(why))
-  local signed, trouble = pcall(raw_sign.mldsa, 65, seed, "message", string.rep("c", 256))
+  local signer = raw_sign.mldsa_key(65, seed)
+  local signed, trouble = pcall(raw_sign.mldsa, signer, "message", string.rep("c", 256))
   assert(not signed and tostring(trouble):find("at most 255 bytes", 1, true) ~= nil, tostring(trouble))
-  assert(#raw_sign.mldsa(65, seed, "message", string.rep("c", 255)) == 3309)
-  local public = raw_sign.mldsa_public(65, seed)
+  assert(#raw_sign.mldsa(signer, "message", string.rep("c", 255)) == 3309)
+  local public = raw_sign.mldsa_public(signer)
   local checked, refused = pcall(raw_sign.mldsa_verify, 43, public, "message", "")
   assert(not checked and tostring(refused):find("ML-DSA is 44, 65 or 87", 1, true) ~= nil, tostring(refused))
   local long, past = pcall(raw_sign.mldsa_verify, 65, public, "message", "", string.rep("c", 256))

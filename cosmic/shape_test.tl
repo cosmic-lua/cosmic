@@ -682,3 +682,45 @@ local function test_lenient_is_kept_and_is_not_strict_too()
   -- The lenient record describes the same fields, so what reads its node reads the same record.
   assert(ARTIST:lenient().node == ARTIST.node)
 end
+
+local record Dot
+  dot: integer
+end
+
+local record Span
+  span: integer
+end
+
+local record Faulty
+  either: Dot | Span
+  rows: {integer}
+end
+
+local FAULTY <const> = Shape.record_of("Faulty")
+
+--- What `misses` finds in `value`, each as its path and code.
+local function misses_of<T is Some>(value: any, typed: Shape.Typed<T>): string
+  local out: mut {string} = {}
+  for _, miss in ipairs(typed.spec.misses!(value)) do
+    local parts: mut {string} = {}
+    for _, step in ipairs(miss.steps) do
+      parts[#parts + 1] = tostring(step)
+    end
+    out[#out + 1] = table.concat(parts, ".") .. ":" .. miss.code
+  end
+  return table.concat(out, " ")
+end
+
+local function test_misses_finds_each_value_that_does_not_fit()
+  local both = { dot = 1, span = 2 }
+  local got = misses_of({ either = both, rows = { [1] = 1, [4] = "x", [5] = Json.null } }, FAULTY)
+  assert(got == "either:type rows.2:required rows.4:integer rows.5:required", got)
+  local odd: {integer: integer} = { [7] = 2 }
+  got = misses_of(odd, FAULTY)
+  assert(got == "either:required rows:required", got)
+  got = misses_of({ either = { dot = "x", far = 1 }, rows = Json.array(), more = 1, less = 2 }, FAULTY:strict())
+  assert(got == "less:unknown more:unknown either.far:unknown either.dot:integer", got)
+  got = misses_of(odd, FAULTY:strict())
+  assert(got == ":type", got)
+  assert(misses_of({ either = { dot = 1 }, rows = { 1 } }, FAULTY) == "")
+end

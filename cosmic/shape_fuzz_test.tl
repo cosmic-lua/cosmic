@@ -283,6 +283,42 @@ local function check_total(input: string): boolean, string
   return total(r, WIDE)
 end
 
+--- A miss as text, to compare two.
+local function told(miss: Shape.Miss): string
+  local parts: mut {string} = { miss.code, miss.message }
+  for _, step in ipairs(miss.steps) do
+    parts[#parts + 1] = if step is integer then "#" .. tostring(step) else step end
+  end
+  return table.concat(parts, "|")
+end
+
+--- What `misses` finds agrees with `check`: nothing where the value fits, and else the same miss first, then each
+--- where no other is.
+local function agrees<T is Some>(r: Recipe, typed: Shape.Typed<T>): boolean, string
+  local value = gen_value(r, typed.node, 4, false)
+  local misses = typed.spec.misses!(value)
+  local fit, miss = typed.spec.check(value)
+  if fit then return #misses == 0, "a value that fits has misses" end
+  local first = misses[1]
+  if first == nil then return false, "a value refused has no miss: " .. told(miss) end
+  if told(first) ~= told(miss) then return false, told(first) .. " is not first: " .. told(miss) end
+  if #misses > Shape.MOST_MISSES then return false, "more misses than the most" end
+  local seen: mut {string: boolean} = {}
+  for _, each in ipairs(misses) do
+    local place = told({ code = "type", message = "", steps = each.steps })
+    if seen[place] == true then return false, "two misses at " .. place end
+    seen[place] = true
+  end
+  return true, ""
+end
+
+local function check_misses(input: string): boolean, string
+  local r: Recipe = { bytes = input, at = 0 }
+  local strict = byte(r, 2) == 0
+  if byte(r, 3) == 0 then return agrees(r, if strict then PLAIN:strict() else PLAIN end) end
+  return agrees(r, if strict then WIDE:strict() else WIDE end)
+end
+
 --- `value` with each hole of a list, which a null read without a stand-in
 --- leaves, written as [`Json.null`], so that it encodes.
 local function filled(value: any): any
@@ -386,6 +422,14 @@ local function fuzz_into_is_total_and_its_answer_fits_its_shape(): Fuzz.Target
     name = "shape into total",
     gen = function(src: Fuzz.Source): string return Fuzz.bytes(src, 200) end,
     check = check_total,
+  })
+end
+
+local function fuzz_misses_agree_with_the_check(): Fuzz.Target
+  return Fuzz.target({
+    name = "shape misses",
+    gen = function(src: Fuzz.Source): string return Fuzz.bytes(src, 200) end,
+    check = check_misses,
   })
 end
 

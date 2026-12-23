@@ -124,7 +124,8 @@
 --- - The first run signs the node in: with the key in `TS_AUTHKEY`, or at a
 ---   URL that it prints and waits for. Later runs need neither
 ---   until the node's key expires. What the
----   node says while the program has the terminal is printed after the run.
+---   node says while the program has the terminal is printed after the run,
+---   why it could not reach a node among it.
 --- - The program starts once the node is up. `--timeout` counts from there.
 --- - `--explain` starts no node, so it does not take this option.
 ---

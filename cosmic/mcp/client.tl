@@ -1017,13 +1017,7 @@ function McpClient.spawn(argv: {string}, opts: Child.Options, client_opts?: McpC
     error("mcp: spawn: opts.stderr of \"stdout\" would mix with the session's messages, and one of \"stream\" has no " ..
         "reader: use \"inherit\", \"null\", \"capture\" or a descriptor", 2)
   end
-  local given: Child.Options = {
-    env = opts.env, cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = opts.stderr, fds = opts.fds,
-    capture_limit = opts.capture_limit, process_group = opts.process_group, timeout_ns = opts.timeout_ns,
-    grace_ns = opts.grace_ns, ends_with_parent = opts.ends_with_parent, credentials = opts.credentials,
-    policy = opts.policy, layers = opts.layers, own_database = opts.own_database, relay_log = opts.relay_log,
-    tailscale = opts.tailscale, tailnet = opts.tailnet, tailnet_suffix = opts.tailnet_suffix, routes = opts.routes,
-  }
+  local given: Child.Options = { ...opts, stdin = "stream", stdout = "stream" }
   local handle, why = Child.start(argv, given)
   if handle == nil then
     return nil, Failure.within(why, "mcp: starting " .. (argv[1] or ""))

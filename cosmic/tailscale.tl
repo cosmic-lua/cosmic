@@ -307,6 +307,11 @@ local record WhoIs
   --- connects from the node's own address, so `user`, its owner, is
   --- not who asked.
   own: boolean
+  --- The public key ([`Client.self_key`]) of the node that was asked, read
+  --- after it answered: another than one read earlier where the daemon has
+  --- joined another tailnet since, whose peer this may be. Nil for a
+  --- whois that no daemon answered.
+  self_key?: string
 end
 
 --- A subset of the node's preferences, what `tailscale set` changes.
@@ -560,7 +565,7 @@ local function scopes_services(version?: string): boolean
   return a > 1 or (a == 1 and b >= 100)
 end
 
-local function whois_of(wire: WireWhoIs, own: boolean): WhoIs
+local function whois_of(wire: WireWhoIs, own: boolean, self_key?: string): WhoIs
   local caps: mut {string: {Json.Value}} = {}
   local granted, _ = Json.to_object(wire.CapMap)
   for name, values in pairs(granted or {}) do
@@ -570,7 +575,8 @@ local function whois_of(wire: WireWhoIs, own: boolean): WhoIs
     caps[name] = list or {}
   end
   local node = node_of(wire.Node)
-  return { node = node, user = user_of(wire.UserProfile), tagged = #node.tags > 0, caps = caps, own = own }
+  return { node = node, user = user_of(wire.UserProfile), tagged = #node.tags > 0, caps = caps, own = own,
+    self_key = self_key }
 end
 
 --- Go's zero time, which the daemon writes for a time it does not know.
@@ -1226,7 +1232,7 @@ local class Client is Types.Source
     for _, mine_ip in ipairs(me.TailscaleIPs or {}) do
       if mine_ip == host then own = true end
     end
-    return whois_of(wire, own)
+    return whois_of(wire, own, me.PublicKey)
   end
 
   --- The public key this node holds on its tailnet (`nodekey:...`):
@@ -1642,7 +1648,8 @@ end
 --- [`Tailscale.whois_decode`] reads back: how a process that holds the
 --- tailnet tells another, a sandboxed child, who a peer is
 --- ([`cosmic.net.passage`]). `own` is not carried: a whois of this node
---- itself names no peer, so send none.
+--- itself names no peer, so send none. Nor is `self_key`, since what
+--- reads it asks no daemon.
 function Tailscale.whois_encode(who: WhoIs): string
   local node, user = who.node, who.user
   local caps: mut {string: Json.Value} = {}

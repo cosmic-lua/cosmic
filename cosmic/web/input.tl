@@ -53,8 +53,9 @@
 --- that lists `""` never binds from text: an empty value is "required" (or
 --- nil if optional) before the list is consulted.
 ---
---- A JSON body goes through [`Shape.into`] unchanged, so only its first
---- failure is reported. A JSON client should read an error's `pointer`, not
+--- A JSON body is checked as [`Shape.into`] checks it, and each value that
+--- does not fit is an error, up to [`Shape.MOST_MISSES`]; only the first is
+--- for a lenient record ([`Shape.Typed.lenient`]). A JSON client should read an error's `pointer`, not
 --- its `field`: the dotted `field` is ambiguous for a key that holds a `.`.
 --- @public
 
@@ -461,6 +462,18 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
     m:discard()
     return remember({ invalid = invalid_ })
   end
+  -- The body could not be read: a later reader of the bytes is told the
+  -- same where the source failed (its limit, a timeout), and that they
+  -- are read already where the parser refused them.
+  local function read_stopped(why: Failure): Types.Parsed<Input.Multipart>
+    if req.body_text == nil and not why.message:find("^multipart: ") then
+      -- The limit is this read's, which the caller may have set, not the server's.
+      req.body_failure = if why == OVER_LIMIT then
+        Failure.coded(("http: the multipart body was over the limit, max_bytes = %d"):format(limit), 413)
+        else why end
+    end
+    return stop_with(multipart_failed(why, limit))
+  end
   local function storage_failed(why: string): Types.Parsed<Input.Multipart>
     m:discard()
     error("input: cannot store an upload: " .. why, 0)
@@ -471,7 +484,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   local parts = 0
   while true do
     local part, why = reader:next_part()
-    if part == nil then return stop_with(multipart_failed(why, limit)) end
+    if part == nil then return read_stopped(why) end
     if part == false then break end
     parts = parts + 1
     if parts > max_parts then
@@ -485,7 +498,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
       -- file input is a part with no filename and no bytes, which keeps
       -- nothing and makes no directory.
       local first, fwhy = part.body:read(CHUNK)
-      if first == nil then return stop_with(multipart_failed(fwhy, limit)) end
+      if first == nil then return read_stopped(fwhy) end
       if first ~= false or part.filename ~= "" then
         local into: string
         if dir == nil then
@@ -533,7 +546,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
         spooling.writer = nil
         if verdict == "disk" then return storage_failed(detail) end
         if verdict == "source" and rwhy ~= nil then
-          return stop_with(multipart_failed(rwhy, limit))
+          return read_stopped(rwhy)
         end
         if verdict == "over" then
           return stop_with(stop(413, "body", "", "too_large",
@@ -551,7 +564,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
       local size = 0
       while true do
         local chunk, rwhy = part.body:read(CHUNK)
-        if chunk == nil then return stop_with(multipart_failed(rwhy, limit)) end
+        if chunk == nil then return read_stopped(rwhy) end
         if chunk == false then
           break
         end
@@ -1015,14 +1028,22 @@ local function missed(miss: Shape.Miss, source: string, pointer?: string): Types
   return { source = source, field = dotted(miss.steps), code = miss.code, message = miss.message, pointer = pointer }
 end
 
---- Binds the decoded `value` to `spec` by its check, as the result or the one error it reports.
+--- Binds the decoded `value` to `spec` by its check, as the result or an error for each value that does not fit: the
+--- first alone where the spec cannot say more.
 local function bind_json<T>(value: any, spec: Shape.Spec<T>): Types.Parsed<T>
-  -- TODO: report every failure of a JSON body, as a form's are, once a check of cosmic.shape goes on past the first.
   local fits, found = spec.check(value)
   if not fits then
-    -- Nil for a name that is not UTF-8, which no body decodes to.
-    local pointer, _ = Json.pointer(found.steps)
-    return { invalid = invalid(422, { missed(found, "body", pointer) }) }
+    local misses: {Shape.Miss} = {}
+    if spec.misses ~= nil then misses = spec.misses(value) end
+    -- Never an empty refusal, whatever a spec written by hand says.
+    if #misses == 0 then misses = { found } end
+    local errors: mut {Types.FieldError} = {}
+    for i, miss in ipairs(misses) do
+      -- Nil for a name that is not UTF-8, which no body decodes to.
+      local pointer, _ = Json.pointer(miss.steps)
+      errors[i] = missed(miss, "body", pointer)
+    end
+    return { invalid = invalid(422, errors) }
   end
   return { value = found }
 end
@@ -1147,9 +1168,10 @@ function Input.multipart_into<T is Some>(req: Types.Request, typed: Shape.Typed<
 end
 
 --- The JSON body of `req` read by [`Input.json`] and checked against
---- `typed` by [`Shape.into`], whose first failure is the one error: its
---- `pointer` is the JSON Pointer of the failing value and its `field` the
---- same dotted (`/items/0/name` is `items.0.name`).
+--- `typed` by [`Shape.into`], each failure an error, up to the bound of
+--- [`Shape.Spec.misses`]: its `pointer` is the JSON Pointer of the
+--- failing value and its `field` the same dotted (`/items/0/name` is
+--- `items.0.name`).
 --- @param req Types.Request The request
 --- @param typed Shape.Typed<T> The record and its spec
 --- @param opts Types.InputOptions | nil The limit
