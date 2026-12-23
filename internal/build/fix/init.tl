@@ -928,7 +928,8 @@ local record Said
 end
 
 --- Takes the verdict kept under `key` where each answer it was given is the same now, adding its lines to the lists
---- and its count to the resolver's; returns whether it did.
+--- and its count to the resolver's; returns whether it did. It takes none that asked symbols which have moved and cannot
+--- be read now.
 local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_resolve.Resolver, out: mut {string},
                             would: mut {string}, redefined: mut {string}): boolean
   local text = memo.get(key)
@@ -952,7 +953,7 @@ local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_reso
       return false
     end
   end
-  -- Symbols that could not be read answer as ones that name nothing do, so such answers show no verdict to stand.
+  -- Symbols that cannot be read look like symbols that name nothing, so equal answers prove nothing.
   if symbols_row ~= nil and not symbols_same and resolver.trouble ~= nil then return false end
   for _, row in ipairs(rows) do
     local field = row[2] or ""
