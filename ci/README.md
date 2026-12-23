@@ -165,7 +165,8 @@ last line is `run-local: exit <status>`; a log without it is of a run cut
 off. While it runs, a run keeps `running` in its state, which it removes
 however it ends; a run killed outright (SIGKILL, out of memory, a container
 restarted under it) leaves it, and the next run says why the last did not
-end.
+end. A run holds its state to its end, so a second run on the same state is
+refused, and names the process of the first.
 
 What a run reached stands for the next run of the same checkout, though its candidate
 is a fresh one. The state keeps the candidates' compiles, their zig cache
