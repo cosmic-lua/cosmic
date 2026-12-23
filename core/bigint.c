@@ -391,6 +391,23 @@ static int bigint_sum (lua_State *L) {
   return push_fixed(L, result, (a_len > b_len ? a_len : b_len) + 1);
 }
 
+/* wrapping_add, wrapping_sub and wrapping_mul: of two Lua integers, by
+ * unsigned arithmetic, which wraps. */
+static int integer_add (lua_State *L) {
+  lua_pushinteger(L, luaL_intop(+, luaL_checkinteger(L, 1), luaL_checkinteger(L, 2)));
+  return 1;
+}
+
+static int integer_sub (lua_State *L) {
+  lua_pushinteger(L, luaL_intop(-, luaL_checkinteger(L, 1), luaL_checkinteger(L, 2)));
+  return 1;
+}
+
+static int integer_mul (lua_State *L) {
+  lua_pushinteger(L, luaL_intop(*, luaL_checkinteger(L, 1), luaL_checkinteger(L, 2)));
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"powmod", bigint_powmod},
   {"mul", bigint_mul},
@@ -405,6 +422,9 @@ static const luaL_Reg module[] = {
   {"secret_powmod", bigint_expmod},
   {"secret_mul", bigint_product},
   {"secret_add", bigint_sum},
+  {"wrapping_add", integer_add},
+  {"wrapping_sub", integer_sub},
+  {"wrapping_mul", integer_mul},
   {NULL, NULL},
 };
 

@@ -13,7 +13,7 @@
 --- @computes
 
 local Failure = require("cosmic.failure")
-local sys = require("cosmic.sys")
+local raw = require("internal.cosmic.bigint")
 
 local record Number
 end
@@ -105,7 +105,7 @@ end
 --- @param b integer The second
 --- @return integer The low 64 bits of the sum
 function Number.wrapping_add(a: integer, b: integer): integer
-  return sys.wrapping_add(a, b)
+  return raw.wrapping_add(a, b)
 end
 
 --- `a - b` for clocks and counters that start again from their least value: the
@@ -114,7 +114,7 @@ end
 --- @param b integer The second
 --- @return integer The low 64 bits of the difference
 function Number.wrapping_sub(a: integer, b: integer): integer
-  return sys.wrapping_sub(a, b)
+  return raw.wrapping_sub(a, b)
 end
 
 --- `a * b` as FNV, splitmix64 and other hashes define it, modulo 2^64. The
@@ -123,7 +123,7 @@ end
 --- @param b integer The second
 --- @return integer The low 64 bits of the product
 function Number.wrapping_mul(a: integer, b: integer): integer
-  return sys.wrapping_mul(a, b)
+  return raw.wrapping_mul(a, b)
 end
 
 return Number

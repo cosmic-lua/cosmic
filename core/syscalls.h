@@ -765,30 +765,6 @@ COSMIC_SYSCALL(rand_bits, 1);
 COSMIC_SYSCALL(rand_draw, 5);
 
 /*
- * --- `a + b` in 64 bits, as two's complement: a result that does not fit loses its high bits.
- * ---@param a integer the first
- * ---@param b integer the second
- * ---@return integer sum the low 64 bits
- */
-COSMIC_SYSCALL(wrapping_add, 2);
-
-/*
- * --- `a - b` in 64 bits, as two's complement: a result that does not fit loses its high bits.
- * ---@param a integer the first
- * ---@param b integer the second
- * ---@return integer difference the low 64 bits
- */
-COSMIC_SYSCALL(wrapping_sub, 2);
-
-/*
- * --- `a * b` in 64 bits, as two's complement: a result that does not fit loses its high bits.
- * ---@param a integer the first
- * ---@param b integer the second
- * ---@return integer product the low 64 bits
- */
-COSMIC_SYSCALL(wrapping_mul, 2);
-
-/*
  * --- Replaces the process with another program. It returns only on failure.
  * ---@param path string the executable to run
  * ---@param argv {string} the arguments, the program's own name first

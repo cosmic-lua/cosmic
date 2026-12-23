@@ -805,21 +805,6 @@ COSMIC_SYSCALL(rand_draw, 5) {
   return 1;
 }
 
-COSMIC_SYSCALL(wrapping_add, 2) {
-  lua_pushinteger(L, luaL_intop(+, luaL_checkinteger(L, 1), luaL_checkinteger(L, 2)));
-  return 1;
-}
-
-COSMIC_SYSCALL(wrapping_sub, 2) {
-  lua_pushinteger(L, luaL_intop(-, luaL_checkinteger(L, 1), luaL_checkinteger(L, 2)));
-  return 1;
-}
-
-COSMIC_SYSCALL(wrapping_mul, 2) {
-  lua_pushinteger(L, luaL_intop(*, luaL_checkinteger(L, 1), luaL_checkinteger(L, 2)));
-  return 1;
-}
-
 COSMIC_SYSCALL(umask, 1) {
   int mask = cosmic_checkint(L, 1);
   luaL_argcheck(L, mask >= 0 && mask <= 0777, 1, "the mask is not permission bits");
