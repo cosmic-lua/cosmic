@@ -66,7 +66,8 @@
 --- waits through the run all the same ([`Poll.shielded`]) until it is
 --- done: its grace ([`Options.grace_ns`], 250 ms by default) and a second or
 --- so for each child that ignores SIGTERM, most of it waiting for its group
---- to empty; a close in a finalizer holds the thread as long.
+--- to empty, and up to 10 s more for one that a system call holds in the
+--- kernel past its SIGKILL; a close in a finalizer holds the thread as long.
 --- [`Child.end_strays`] does not fail in a cancelled task: it goes on, and
 --- returns its count.
 ---
@@ -824,7 +825,13 @@ local POLL_NS <const> = Clock.ms(10)
 local REAP_NS <const> = Clock.seconds(1)
 --- The default of [`Options.grace_ns`].
 local TERM_GRACE_NS <const> = Clock.ms(250)
-local KILL_REAP_NS <const> = Clock.seconds(1)
+--- How long what is left of a child after SIGKILL, its group or the orphans
+--- it left, is waited for.
+local STRAYS_NS <const> = Clock.seconds(1)
+--- How long a child sent SIGKILL is waited for. It ends as it leaves the
+--- kernel, and a sync to a busy disk holds it there for seconds; the bound
+--- is for a call that never returns, as one on a lost mount.
+local KILLED_NS <const> = Clock.seconds(10)
 --- How long a network relay is given to end once its standard input has
 --- closed, before it is ended.
 local RELAY_STOP_NS <const> = Clock.seconds(1)
@@ -1433,7 +1440,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
         -- Only a child that ignored TERM gets here; the group's
         -- stragglers, if the leader honored it, are ended below.
         local _, _ = sys.kill(target(self), sys.SIGKILL)
-        killed, deadline = true, now() + KILL_REAP_NS
+        killed, deadline = true, now() + KILLED_NS
       end
     end
   end
@@ -1447,7 +1454,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
     end
     if not cleared then
       local _, _ = sys.kill(-self.pid, sys.SIGKILL)
-      cleared = group_gone(self, now() + KILL_REAP_NS)
+      cleared = group_gone(self, now() + STRAYS_NS)
     end
   end
   -- The program's way out is of no use once its group is gone.
@@ -4831,7 +4838,7 @@ function Child.end_strays(spared?: {integer}): integer
   end
   local ended = 0
   local seen: mut {integer:boolean} = {}
-  local deadline = now() + KILL_REAP_NS
+  local deadline = now() + STRAYS_NS
   while true do
     collect()
     local found = strays()
