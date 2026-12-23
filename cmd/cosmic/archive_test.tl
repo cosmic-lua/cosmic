@@ -1237,6 +1237,18 @@ local function test_a_move_that_fails_in_a_directory_gives_its_time_back(tmp: st
   assert(above.mtime == 1200000000, tostring(above.mtime))
 end
 
+--- A directory the destination holds, whose first file could not be moved in, keeps the time another process gave it since.
+local function test_a_move_that_changed_nothing_in_a_directory_leaves_its_time(tmp: string)
+  local dest = tmp .. "/dest"
+  assert(Fs.mkdirs(dest .. "/sub"))
+  local ran = run_moving(tmp, { file_member("sub/a.txt", "a") }, dest, "sub/a.txt", function()
+    assert(Fs.mkdirs(dest .. "/sub/a.txt"))
+    assert(Fs.set_mtime(dest .. "/sub", 1200000000))
+  end)
+  assert(ran.code == 5, ran.err)
+  assert(assert(sys.lstat(dest .. "/sub")).mtime == 1200000000)
+end
+
 --- Where the disk takes two spellings for one directory, an undone move takes out what came under either,
 --- in a directory it moved or in one the destination holds.
 local function test_an_undone_move_takes_out_the_files_of_both_spellings(tmp: string)
