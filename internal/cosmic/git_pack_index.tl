@@ -6,8 +6,8 @@
 local Hash = require("cosmic.hash")
 
 local record PackIndex
-  --- One pack and its index, parsed whole.
-  record Pack
+  --- One pack and what finds an object in its index.
+  interface Names
     --- The `.pack` file's path.
     path: string
     --- The `.idx` file's bytes.
@@ -17,6 +17,14 @@ local record PackIndex
     oids_at: integer
     offsets_at: integer
     large_at: integer
+  end
+
+  --- [`Names`] and no more.
+  record Bare is Names
+  end
+
+  --- One pack and its index, parsed whole.
+  record Pack is Names
     --- Every entry's offset, sorted, for where each entry ends.
     sorted: {integer}
     --- The `.pack` file's size.
@@ -34,9 +42,11 @@ local record PackIndex
   end
 end
 
---- The index `idx` (the bytes of the file at `idx_path`) of the pack
---- beside it, or nil and why it is malformed.
-function PackIndex.parse(idx: string, idx_path: string): (PackIndex.Pack) | (nil, string)
+--- What finds an object in the index `idx` (the bytes of the file at
+--- `idx_path`) of the pack beside it, or nil and why it is malformed. The
+--- offsets are not looked at, which takes a read of every entry:
+--- [`parse`] does that.
+function PackIndex.names(idx: string, idx_path: string): (PackIndex.Bare) | (nil, string)
   if #idx < 8 + 1024 + 40 or idx:sub(1, 4) ~= "\255tOc" then
     return nil, "not a version 2 pack index"
   end
@@ -56,6 +66,18 @@ function PackIndex.parse(idx: string, idx_path: string): (PackIndex.Pack) | (nil
     end
     previous = through
   end
+  return {
+    path = idx_path:sub(1, -5) .. ".pack", idx = idx, count = count,
+    oids_at = oids_at, offsets_at = offsets_at, large_at = large_at,
+  }
+end
+
+--- The index `idx` (the bytes of the file at `idx_path`) of the pack
+--- beside it, or nil and why it is malformed.
+function PackIndex.parse(idx: string, idx_path: string): (PackIndex.Pack) | (nil, string)
+  local names, why = PackIndex.names(idx, idx_path)
+  if names == nil then return nil, why end
+  local count, offsets_at, large_at = names.count, names.offsets_at, names.large_at
   local larges = (#idx - 40 - (large_at - 1)) // 8
   local sorted: mut {integer} = {}
   for i = 0, count - 1 do
@@ -74,29 +96,32 @@ function PackIndex.parse(idx: string, idx_path: string): (PackIndex.Pack) | (nil
   end
   table.sort(sorted)
   return {
-    path = idx_path:sub(1, -5) .. ".pack", idx = idx, count = count,
-    oids_at = oids_at, offsets_at = offsets_at, large_at = large_at, sorted = sorted,
+    path = names.path, idx = idx, count = count,
+    oids_at = names.oids_at, offsets_at = offsets_at, large_at = large_at, sorted = sorted,
   }
 end
 
 --- The raw oid of entry `i` (0-based).
-function PackIndex.oid(p: PackIndex.Pack, i: integer): string
+function PackIndex.oid(p: PackIndex.Names, i: integer): string
   local at = p.oids_at + 20 * i
   return p.idx:sub(at, at + 19)
 end
 
---- The offset of entry `i` (0-based).
-function PackIndex.offset(p: PackIndex.Pack, i: integer): integer
+--- The offset of entry `i` (0-based); 0 where it is a large offset the
+--- index lacks, which [`parse`] refuses.
+function PackIndex.offset(p: PackIndex.Names, i: integer): integer
   local off = string.unpack(">I4", p.idx, p.offsets_at + 4 * i)
   if off & 0x80000000 ~= 0 then
-    off = string.unpack(">I8", p.idx, p.large_at + 8 * (off & 0x7FFFFFFF))
+    local at = p.large_at + 8 * (off & 0x7FFFFFFF)
+    if at + 7 > #p.idx - 40 then return 0 end
+    off = string.unpack(">I8", p.idx, at)
   end
   return off
 end
 
 --- The first entry whose raw oid is not below `raw`, from the fanout
 --- table and a binary search, and the end of `raw`'s first byte's range.
-local function lower(p: PackIndex.Pack, raw: string): integer, integer
+local function lower(p: PackIndex.Names, raw: string): integer, integer
   local first = raw:byte(1)!
   local lo = if first == 0 then 0 else string.unpack(">I4", p.idx, 9 + 4 * (first - 1)) end
   local hi = string.unpack(">I4", p.idx, 9 + 4 * first)
@@ -116,13 +141,13 @@ end
 
 --- The entries from the first whose raw oid is not below `raw` to the end
 --- of `raw`'s first byte's range: where a prefix's matches start.
-function PackIndex.range(p: PackIndex.Pack, raw: string): Range
+function PackIndex.range(p: PackIndex.Names, raw: string): Range
   local first, stop = lower(p, raw)
   return { first = first, stop = stop }
 end
 
 --- The offset of the object whose raw oid is `raw`; nil where the pack lacks it.
-function PackIndex.find(p: PackIndex.Pack, raw: string): integer?
+function PackIndex.find(p: PackIndex.Names, raw: string): integer?
   local r = PackIndex.range(p, raw)
   if r.first < r.stop and PackIndex.oid(p, r.first) == raw then
     return PackIndex.offset(p, r.first)

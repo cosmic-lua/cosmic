@@ -2696,6 +2696,72 @@ local record StoredEntry
   stream: string
 end
 
+--- The entry at `offset` of the pack at `path` from its bytes `raw`, which
+--- start there: its `stream` is the rest of them.
+local function stored_entry(path: string, offset: integer, raw: string): (StoredEntry) | (nil, Failure)
+  local c = raw:byte(1)!
+  local kind_number = (c >> 4) & 7
+  local size = c & 0x0F
+  local shift = 4
+  local at = 2
+  while c & 0x80 ~= 0 do
+    c = raw:byte(at) or 0
+    at = at + 1
+    size = size | ((c & 0x7F) << shift)
+    shift = shift + 7
+  end
+  if size < 0 or size > MAX_OBJECT or shift > 60 then
+    return refuse("pack entry too large", path)
+  end
+  local base_offset: integer? = nil
+  local base_oid: string? = nil
+  if kind_number == 6 then
+    local back: integer
+    back, at = offset_varint(raw, at)
+    if back <= 0 or back > offset then return refuse("delta base outside the pack", path) end
+    base_offset = offset - back
+  elseif kind_number == 7 then
+    if #raw < at + 19 then return refuse("pack entry is truncated", path) end
+    base_oid = Codec.hex(raw:sub(at, at + 19))
+    at = at + 20
+  elseif KINDS[kind_number] == nil then
+    return refuse("pack entry of unknown type " .. tostring(kind_number), path)
+  end
+  return { code = kind_number, size = size, base_offset = base_offset, base_oid = base_oid, stream = raw:sub(at) }
+end
+
+--- How many times [`Repository.peek_object`] looks before the packs'
+--- indexes are parsed.
+local PEEKS <const> = 4
+--- The most bytes [`peek`] reads of an entry, and the most it expands to.
+local PEEK_BYTES <const> = 1 << 16
+
+--- What the entry at `offset` of the pack at `path` holds: nil where it is
+--- a delta, where one read does not hold all of it, or where anything is
+--- wrong. Where the entry ends is not known, so the caller checks the
+--- object's name.
+local function peek(path: string, offset: integer): Resolved?
+  if offset < 12 then return nil end
+  local opened, _ = Fs.open_read(path)
+  if opened == nil then return nil end
+  local raw: string? = nil
+  do
+    local file <close> = opened
+    local got, _ = sys.pread(file.fd, PEEK_BYTES, offset)
+    raw = got
+  end
+  if raw == nil or raw == "" then return nil end
+  local entry, _ = stored_entry(path, offset, raw)
+  local kind = if entry ~= nil then KINDS[entry.code] else nil end
+  if entry == nil or kind == nil or entry.size > PEEK_BYTES then return nil end
+  local decoder, _ = Compress.decoder("zlib")
+  if decoder == nil then return nil end
+  local d <close> = decoder
+  local data, _ = d:update(entry.stream, entry.size + 1)
+  if data == nil or #data ~= entry.size then return nil end
+  return { kind = kind, data = data }
+end
+
 --- The key of the entry at `offset` of `p` in a table of entries.
 local function place_key(p: Pack, offset: integer): string
   return p.path .. "@" .. tostring(offset)
@@ -2730,6 +2796,10 @@ local class Repository is Git.Repo
   object_dirs: {string}
   --- The packs of each object directory, read when first needed.
   mut packs?: {Pack}
+  --- What [`peek_object`] finds objects by while `packs` is nil, and how
+  --- many times it has looked.
+  mut names?: {PackIndex.Names}
+  mut peeks: integer
   --- Commits whose parents a shallow clone left out.
   mut shallow?: {string:boolean}
   --- Resolved pack objects by "<pack path>@<offset>", for delta bases.
@@ -2743,6 +2813,7 @@ local class Repository is Git.Repo
   function list_packs(self): {Pack}
     local packs = self.packs
     if packs ~= nil then return packs end
+    self.names = nil
     local found: mut {Pack} = {}
     for _, dir in ipairs(self.object_dirs) do
       local names, _ = sys.readdir(dir .. "/pack")
@@ -2766,6 +2837,42 @@ local class Repository is Git.Repo
     end
     self.packs = found
     return found
+  end
+
+  --- The object `oid` as the first pack that names it holds it, while the
+  --- packs' indexes are not parsed: that looks at every entry of each, and a
+  --- caller may want one commit. nil where a look is not enough, for
+  --- [`find_packed`] to find the object or to say what is wrong.
+  function peek_object(self, oid: string): Git.Object?
+    if self.packs ~= nil or self.peeks >= PEEKS then return nil end
+    self.peeks = self.peeks + 1
+    local names = self.names
+    if names == nil then
+      local found: mut {PackIndex.Names} = {}
+      for _, dir in ipairs(self.object_dirs) do
+        local listed, _ = sys.readdir(dir .. "/pack")
+        for name in pairs(listed or {}) do
+          if name:find("%.idx$") then
+            local path = dir .. "/pack/" .. name
+            local idx, _ = Fs.read(path)
+            local pack = if idx ~= nil then (PackIndex.names(idx, path)) else nil end
+            if pack ~= nil then found[#found + 1] = pack end
+          end
+        end
+      end
+      self.names = found
+      names = found
+    end
+    local raw = raw_of(oid)
+    for _, pack in ipairs(names) do
+      local offset = PackIndex.find(pack, raw)
+      if offset ~= nil then
+        local found = peek(pack.path, offset)
+        if found == nil or (name_of(found.kind, found.data)) ~= oid then return nil end
+        return { oid = oid, kind = found.kind, data = found.data }
+      end
+    end
+    return nil
   end
 
   --- Where a pack holds `oid`: the first that does, false where none does.
@@ -2792,35 +2899,7 @@ local class Repository is Git.Repo
       raw, rtrouble = Fs.take_at(file.fd, stop - offset, offset, p.path)
     end
     if raw == nil then return nil, rtrouble! end
-    local c = raw:byte(1)!
-    local kind_number = (c >> 4) & 7
-    local size = c & 0x0F
-    local shift = 4
-    local at = 2
-    while c & 0x80 ~= 0 do
-      c = raw:byte(at) or 0
-      at = at + 1
-      size = size | ((c & 0x7F) << shift)
-      shift = shift + 7
-    end
-    if size < 0 or size > MAX_OBJECT or shift > 60 then
-      return refuse("pack entry too large", p.path)
-    end
-    local base_offset: integer? = nil
-    local base_oid: string? = nil
-    if kind_number == 6 then
-      local back: integer
-      back, at = offset_varint(raw, at)
-      if back <= 0 or back > offset then return refuse("delta base outside the pack", p.path) end
-      base_offset = offset - back
-    elseif kind_number == 7 then
-      if #raw < at + 19 then return refuse("pack entry is truncated", p.path) end
-      base_oid = Codec.hex(raw:sub(at, at + 19))
-      at = at + 20
-    elseif KINDS[kind_number] == nil then
-      return refuse("pack entry of unknown type " .. tostring(kind_number), p.path)
-    end
-    return { code = kind_number, size = size, base_offset = base_offset, base_oid = base_oid, stream = raw:sub(at) }
+    return stored_entry(p.path, offset, raw)
   end
 
   --- What the pack entry at `offset` holds, its deltas applied. Its name
@@ -2892,6 +2971,8 @@ local class Repository is Git.Repo
     if loose == nil then return nil, ltrouble end
     local object: Git.Object? = if loose ~= false then loose else nil end
     if object == nil then
+      local peeked = self:peek_object(oid)
+      if peeked ~= nil then return peeked end
       local stored = self:find_packed(oid)
       if stored ~= false then
         local found, trouble = self:read_packed(stored.pack, stored.offset, depth)
@@ -7285,7 +7366,7 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
   end
   local repo: Repository = {
     gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config, local_config = repo_config,
-    object_dirs = object_dirs, packs = nil, shallow = nil, cache = {}, cached = 0, pack_trouble = nil,
+    object_dirs = object_dirs, packs = nil, names = nil, peeks = 0, shallow = nil, cache = {}, cached = 0, pack_trouble = nil,
   }
   return repo
 end
