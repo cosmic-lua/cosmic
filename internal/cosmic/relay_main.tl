@@ -166,7 +166,13 @@ local function serve(config: Config.Config): integer
     -- A routed target's connection is its starter's to make
     -- ([`internal.cosmic.relay_route`]), over the channel it handed.
     local route: Relay.Route? = nil
+    local ask: Relay.Ask? = nil
     local route_fd = config.route_fd
+    if route_fd ~= nil and config.asks == true then
+      ask = function(host: string, port: integer): Route.Approval?, string
+        return Route.approval(route_fd, host, port)
+      end
+    end
     if route_fd ~= nil then
       route = function(host: string, port: integer, timeout_ns: integer): Net.Conn?, string
         local socket, why = Route.ask(route_fd, host, port, timeout_ns)
@@ -176,7 +182,7 @@ local function serve(config: Config.Config): integer
     end
     local running, start_why = started({
       http = http, socks = socks, mixed = mixed, token = config.token, grants = config.grants, connect = Relay.dial,
-      routed = config.routed, route = route,
+      routed = config.routed, route = route, ask = ask,
       own_addresses = config.own_addresses, upstream = config.upstream, log = log,
       resolve = { servers = name_servers },
     })
