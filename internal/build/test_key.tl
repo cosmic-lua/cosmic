@@ -1427,6 +1427,12 @@ local function observes(rec: Recording): boolean
   return observing
 end
 
+--- The key of a test `m`'s `id` that runs the program, with the program's modules left out: `parts` is the program's.
+local function rest_key_of(rec: Recording, m: Module, id: string, parts: declared_key.ProgramParts): string?
+  -- The program's other paths (a core it relaunches) whole, as its key holds them.
+  return declared_of(rec, m, id, nil, declared_key.program_identity(digests_of(rec), tool_of(rec), parts.rest))
+end
+
 --- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left out,
 --- counted, and the pass it stands on where the modules it read when it last passed are as they were, counted too:
 --- the shared verdicts' only where the run `consult`s them and this checkout has none. No `rest_key` for a test
@@ -1440,9 +1446,7 @@ local function observed_lookup(rec: Recording, m: Module, id: string, may_stand:
   if #(effective.caches or {}) > 0 or not observes(rec) then return out end
   local parts = parts_of(rec)
   if parts == nil then return out end
-  -- The program's other paths (a core it relaunches) whole, as its key holds them.
-  local rest_key = declared_of(rec, m, id, nil,
-    declared_key.program_identity(digests_of(rec), tool_of(rec), parts.rest))
+  local rest_key = rest_key_of(rec, m, id, parts)
   out.rest_key = rest_key
   if rest_key == nil or not may_stand then return out end
   local observed = observed_of(rec)
@@ -1504,6 +1508,32 @@ local function observed_keep(rec: Recording, rest_key: string, key: string?, pas
       "VALUES (?1, ?2, ?3, ?4, ?5)",
     { text(rest_key), text(names), text(digest), { integer = rec.run_at_ns }, { integer = elapsed_ns } })
   if not kept and observed.unkept == "" then observed.unkept = tostring(trouble) end
+end
+
+--- Whether a process that the test `id` of `m` starts may run code of the module `path`, which no line of the test's own
+--- hits tells: not where its worker is kept from running the program ([`tool_use`]), nor where the processes of its last
+--- pass told what they read of the program and `path` is not among it. Any other test may: one whose reads are not
+--- known, and any that runs a program that does not carry `path`, which it can only have been given as a file.
+function test_key.may_run(rec: Recording, m: Module, id: string, path: string): boolean
+  local use = tool_use(rec, m)
+  if use == "forbidden" then return false end
+  if use == "sealed" or #(assert(rec.effective[m.path]).caches or {}) > 0 then return true end
+  local parts = parts_of(rec)
+  if parts == nil or parts.rows[path] == nil then return true end
+  local rest_key = rest_key_of(rec, m, id, parts)
+  if rest_key == nil then return true end
+  -- As this run left it: what a test that ran just now read is there, and no longer what one that failed did.
+  local row, _ = rec.records:one("SELECT names, digest FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
+  local names, digest = "", ""
+  if row ~= nil then
+    names, digest = row:text(1), row:text(2)
+  else
+    local _, read = observed_shared(rec, parts, rest_key)
+    if read == nil then return true end
+    names, digest = read.names, read.digest
+  end
+  if not unmoved(parts, names, digest) then return true end
+  return ("\n" .. names .. "\n"):find("\n" .. path .. "\n", 1, true) ~= nil
 end
 
 --- What this run says of its tests that run the program ([`observed_lookup`]), one line, or nil where none ran.

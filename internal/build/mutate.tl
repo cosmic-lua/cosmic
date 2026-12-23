@@ -14,6 +14,11 @@
 --- no mutant, so it is left out, and said. Tests named by hand are one stage, and must pass. In cosmic's own tree the
 --- CI driver's fixtures, which `cosmic test` there does not run, are never chosen.
 ---
+--- That run also says which lines of the file each test reached ([`internal.build.test_reached`]). A mutant differs from
+--- the file only where its refusal's condition holds, so of a stage it runs only the tests that reached the refusal, and
+--- those that may have reached it unseen: a test that starts processes is not told by line, and is left out only where
+--- none of them read the module. A mutant that no test of a stage reached is let through without a run.
+---
 --- A mutant can lose a narrowing the lines after it need (`if x == nil then return nil, why end` before `x.field`), so
 --- the checker refuses it. In cosmic's own tree the run then marks each finding it was told of
 --- ([`internal.build.markers`]) and builds it again, so such a mutant runs with the nil it let through; a project's
@@ -40,6 +45,7 @@ local Parser = require("lang.parser")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local TestReached = require("internal.build.test_reached")
 local build_paths = require("internal.build.paths")
 local identity = require("internal.build.identity")
 local logger = require("internal.build.logger")
@@ -60,6 +66,10 @@ local record mutate
     --- The byte its condition starts at, from 1, and the byte it ends at.
     from: integer
     to: integer
+    --- The first and the last of the lines a run that takes its arm reaches: its body's, or, where that begins on a
+    --- line of its condition, that condition's too, which a run that only tests it reaches.
+    first: integer
+    last: integer
     --- Where a comment above it says it survives: "redundant" or "race".
     accepted?: string
     --- That comment's reason.
@@ -205,7 +215,9 @@ function mutate.sites(text: string): {mutate.Site}
         -- The arm's first token is its condition's; the `if` or `elseif` is the one before.
         local line = Lexer.y(tokens, arm.first - 1)
         local kind, why = accepted_above(lines, line)
-        local site: mutate.Site = { line = line, text = lines[line] or "",
+        local first, last = Lexer.y(tokens, only.first), Lexer.yend(tokens, only.last)
+        if first <= Lexer.yend(tokens, arm.cond.last) then first = line end
+        local site: mutate.Site = { line = line, text = lines[line] or "", first = first, last = last,
           from = Lexer.offset(tokens, arm.cond.first), to = Lexer.stop(tokens, arm.cond.last) - 1,
           accepted = if kind ~= "" then kind else nil end, why = if kind ~= "" then why else nil end }
         out[#out + 1] = site
@@ -461,7 +473,7 @@ local DROPPED <const>: {string: boolean} = {
   COSMIC_PORTABLE_STARTUP_TEST_READY = true, COSMIC_PORTABLE_STARTUP_TEST_GO = true,
 }
 
-function mutate.child_environment(env: {string: string}): {string: string}
+function mutate.child_environment(env: {string: string}): mut {string: string}
   local out: mut {string: string} = {}
   for name, value in pairs(env) do
     if DROPPED[name] ~= true then out[name] = value end
@@ -469,8 +481,9 @@ function mutate.child_environment(env: {string: string}): {string: string}
   return out
 end
 
---- Runs `cosmic test` on `tests`, as this program, for at most `seconds`; with `bail`, to the first that fails.
-local function run_tests(options: mutate.Options, tests: {string}, bail: boolean): mutate.Ran?, string
+--- Runs `cosmic test` on `tests`, as this program, for at most `seconds`; with `bail`, to the first that fails. The
+--- run writes which lines of the file each test reached to `into`, where that is given.
+local function run_tests(options: mutate.Options, tests: {string}, bail: boolean, into?: string): mutate.Ran?, string
   local words: mut {string} = { "test" }
   if bail then words[#words + 1] = "--bail" end
   for _, word in ipairs(options.passed) do
@@ -483,7 +496,9 @@ local function run_tests(options: mutate.Options, tests: {string}, bail: boolean
   -- written, and rebuilds it, as any verb of the tree's own tool does.
   local argv, env, fds = Proc.relaunch_command(words, nil, nil, false)
   if argv == nil then return nil, "cannot start this program again: " .. tostring(env) end
-  local result, trouble = Child.run(argv, { cwd = options.root, env = mutate.child_environment(env or Env.all()),
+  local given = mutate.child_environment(env or Env.all())
+  if into ~= nil then TestReached.ask(given, { file = options.file, into = into }) end
+  local result, trouble = Child.run(argv, { cwd = options.root, env = given,
     fds = fds, stdout = "capture",
     stderr = "capture", timeout_ns = Clock.seconds(options.seconds) })
   if result == nil then return nil, tostring(trouble) end
@@ -500,6 +515,8 @@ local record Stage
   mut tests: {string}
   --- Whether they were run on the file as it is.
   mut proven: boolean
+  --- What each test of theirs reached of the file as it is, once proven; nil where the run did not tell.
+  mut reached?: {TestReached.Test}
 end
 
 --- The tests of a run, in the stages a mutant is run through.
@@ -525,17 +542,21 @@ end
 --- Runs `stage`, `at` in `stages`, on the file as it is until it passes, each time without the modules whose tests
 --- failed, so that no failure the file as it is has is taken for a mutant's; false and why where the stage cannot judge
 --- a mutant.
-local function prove(options: mutate.Options, path: string, original: string, stages: Stages, stage: Stage,
-                     at: integer): boolean, string
+local function prove(options: mutate.Options, path: string, record: string, original: string, stages: Stages,
+                     stage: Stage, at: integer): boolean, string
+  local into = record .. ".reached"
   local _, _ = logger.summary("test", "--mutate: the tests on the file as it is" ..
       (if #stages.list > 1 then ", stage " .. tostring(at) .. " of " .. tostring(#stages.list) else "" end))
   while #stage.tests > 0 do
-    local base, trouble = run_tests(options, stage.tests, stages.named)
+    local base, trouble = run_tests(options, stage.tests, stages.named, into)
+    local told, _ = Fs.read(into)
+    local _, _ = Fs.remove(into)
     if base == nil then return false, trouble end
     -- What an edited file fails says nothing of the file as it was.
     local held, _ = Fs.read(path)
     if held ~= original then return false, changed(options.file) end
     if base.ok then
+      stage.reached = if told ~= nil then TestReached.decode(told) else nil end
       stage.proven = true
       return true, ""
     end
@@ -576,6 +597,7 @@ local function try(options: mutate.Options, path: string, record: string, origin
   local trouble = ""
   local mode = mode_of(path)
   local rounds = 0
+  local judged_by_test = false
   local at = 1
   while true do
     local stage = stages.list[at]
@@ -585,14 +607,23 @@ local function try(options: mutate.Options, path: string, record: string, origin
       if not put then return nil, put_why end
       -- The file holds no mutant while the stage is proven, so a kill there leaves nothing to put back.
       local _, _ = Fs.remove(record)
-      local proven, why = prove(options, path, original, stages, stage, at)
+      local proven, why = prove(options, path, record, original, stages, stage, at)
       if not proven then
         verdict, trouble = nil, why
         break
       end
     end
-    local tests = stage.tests
+    if #stage.tests == 0 then
+      at = at + 1
+      continue
+    end
+    -- A test that did not take the refusal's arm does the same on its mutant, so it is not run.
+    local reached = stage.reached
+    local tests = if reached ~= nil then TestReached.of_lines(reached, site.first, site.last) else stage.tests end
     if #tests == 0 then
+      if verdict == nil then
+        verdict = mutate.judged(site, { ok = true, timed_out = false, output = "" })
+      end
       at = at + 1
       continue
     end
@@ -607,6 +638,7 @@ local function try(options: mutate.Options, path: string, record: string, origin
     if not wrote_record then return nil, tostring(record_why) end
     local wrote, why = Fs.write(path, text, mode)
     if not wrote then return nil, tostring(why) end
+    judged_by_test = true
     local ran, ran_trouble = run_tests(options, tests, true)
     if ran == nil then
       verdict, trouble = nil, ran_trouble
@@ -637,6 +669,9 @@ local function try(options: mutate.Options, path: string, record: string, origin
     if trouble ~= "" then return nil, trouble end
     stages.unproven = true
     return nil, "no test is left to judge " .. options.file
+  end
+  if verdict.kind == "survived" and not judged_by_test then
+    return { site = site, kind = "survived", detail = verdict.detail .. " (no test reaches it)" }, ""
   end
   return verdict, ""
 end
