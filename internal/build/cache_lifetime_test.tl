@@ -1,9 +1,17 @@
+local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local build_paths = require("internal.build.paths")
 local cache_lifetime = require("internal.build.cache_lifetime")
 local cache_places = require("internal.build.cache_places")
+local host_holders = require("internal.build.host_holders")
+-- For the program the test of a run without a lock starts.
+local _ = require("internal.build.work")
+
+Test.policy{ profiles = { "cosmic" } }
 
 local DAY <const> = 24 * 3600
 
@@ -405,6 +413,39 @@ local function test_a_clean_leaves_a_directory_a_run_prepared_meanwhile(tmp: str
   end
   did = cache_places.clean(cache_places.list(own, environment).places, own, environment)
   assert(#did.removed == 2 and #did.troubles == 0, table.concat(did.troubles, "\n"))
+end
+
+--- A clean leaves the directory of a run that recorded its use before the listing, takes no lock and has no
+--- file open there: another process that has closed the working database and not opened the projection yet.
+local function test_a_clean_leaves_a_directory_a_run_without_a_lock_entered(tmp: string)
+  local real = assert(sys.realpath(tmp))
+  local environment: {string:string} = { XDG_CACHE_HOME = real .. "/xdg", HOME = real .. "/home" }
+  local own = real .. "/own"
+  assert(Fs.mkdirs(own))
+  local script = [[
+local Fs = require("cosmic.fs")
+local work = require("internal.build.work")
+local root = ...
+if root == nil then return 2 end
+local handle = assert(work.open(root))
+assert(work.close(handle))
+local _, _ = Fs.put(Fs.stdout, handle.dir .. "\n")
+local _, _ = Fs.take(Fs.stdin, 1)
+return 0
+]]
+  local command = Test.cosmic({ "-e", script, own },
+    { env = environment, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(30) })
+  local run = assert(Child.start(command.argv, command.options))
+  local directory = assert(Test.line(Stream.lines(assert(run.stdout_stream))))
+  if host_holders.all() == nil then Test.skip("what live processes hold cannot be told here") end
+  local did = cache_places.clean(cache_places.list(own, environment).places, own, environment)
+  assert(#did.removed == 0 and exists(directory), "the directory of a run that takes no lock went")
+  assert(#did.troubles == 1 and did.troubles[1]!:find(": the running process " .. tostring(run.pid) .. " uses it", 1, true) ~= nil,
+    table.concat(did.troubles, "\n"))
+  assert(assert(run.stdin_stream):close())
+  assert(assert(run:wait()).ok)
+  did = cache_places.clean(cache_places.list(own, environment).places, own, environment)
+  assert(#did.removed == 1 and not exists(directory), table.concat(did.troubles, "\n"))
 end
 
 --- A clean that meets a run at the moment it records its use leaves the directory.

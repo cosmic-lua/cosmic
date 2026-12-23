@@ -55,30 +55,45 @@ local DEFAULT_READ_BYTES <const> = 4 * 1024 * 1024
 --- The byte order mark a stream may start with (U+FEFF in UTF-8).
 local BOM <const> = "\239\187\191"
 
---- The data of each whole event in `text_in`, a stream's text from an
---- event's start.
-local function events_of(text_in: string): {string}
+--- `text` with each CRLF and CR, which end a line as LF does, made LF.
+local function unified(text: string): string
+  if text:find("\r", 1, true) == nil then return text end
+  return (text:gsub("\r\n", "\n"):gsub("\r", "\n"))
+end
+
+--- The data of each whole event in `text`, a stream's text from an
+--- event's start, its line ends all LF. An event ends at a blank line,
+--- and one the stream ends inside is dropped, as the event stream
+--- format has it.
+local function events_of(text: string): {string}
   local out: mut {string} = {}
-  local data: mut {string} = {}
-  local function flush()
-    if #data > 0 then
-      local joined = table.concat(data, "\n")
-      out[#out + 1] = joined
-      data = {}
+  -- The data of the event so far, and its lines apart once it has two.
+  local data: string? = nil
+  local lines: (mut {string})? = nil
+  local at = 1
+  while true do
+    local stop = text:find("\n", at, true)
+    if stop == nil then return out end
+    if stop == at then
+      if data ~= nil then
+        out[#out + 1] = if lines ~= nil then table.concat(lines, "\n") else data end
+        data, lines = nil, nil
+      end
+    elseif text:find("^data[:\n]", at) ~= nil then
+      -- Past the colon, where there is one, and one space after it.
+      local from = at + 5
+      if from < stop and text:byte(from) == 32 then from = from + 1 end
+      local value = text:sub(from, stop - 1)
+      if data == nil then
+        data = value
+      elseif lines == nil then
+        lines = { data, value }
+      else
+        lines[#lines + 1] = value
+      end
     end
+    at = stop + 1
   end
-  -- A line ends at CRLF, LF or CR; an event, at a blank line, and one
-  -- the stream ends inside is dropped, as the event stream format has it.
-  local text = text_in:gsub("\r\n", "\n"):gsub("\r", "\n")
-  for line in text:gmatch("([^\n]*)\n") do
-    if line == "" then
-      flush()
-    else
-      local field, value = line:match("^([^:]*):? ?(.*)$")
-      if field == "data" and value ~= nil then data[#data + 1] = value end
-    end
-  end
-  return out
 end
 
 --- The data of each whole event in `body`, a whole stream: an event's
@@ -87,16 +102,16 @@ end
 --- ends inside.
 function Sse.events(body: string): {string}
   -- A byte order mark that starts the stream is not its text.
-  return events_of(if body:sub(1, #BOM) == BOM then body:sub(#BOM + 1) else body end)
+  return events_of(unified(if body:sub(1, #BOM) == BOM then body:sub(#BOM + 1) else body end))
 end
 
 --- The lines of `text`, any of LF, CR and CRLF ending one; a final line
 --- ending gives a last empty line.
 local function lines_of(text: string): {string}
-  local unified = text:gsub("\r\n", "\n")
-  unified = unified:gsub("\r", "\n")
+  local whole = unified(text)
+  if whole:find("\n", 1, true) == nil then return { whole } end
   local lines: mut {string} = {}
-  for line in (unified .. "\n"):gmatch("([^\n]*)\n") do
+  for line in (whole .. "\n"):gmatch("([^\n]*)\n") do
     lines[#lines + 1] = line
   end
   return lines
@@ -196,17 +211,21 @@ local function splitting(most: integer): Split
     local c = if cr then "\r" .. chunk else chunk end
     cr = c:sub(-1) == "\r"
     if cr then c = c:sub(1, -2) end
-    c = c:gsub("\r\n", "\n"):gsub("\r", "\n")
+    c = unified(c)
     if c == "" then return {} end
-    if (last_byte .. c):find("\n\n", 1, true) == nil then
+    local ends = (last_byte == "\n" and c:byte(1) == 10) or c:find("\n\n", 1, true) ~= nil
+    if not ends then
       parts[#parts + 1] = c
       size = size + #c
       last_byte = c:sub(-1)
       if size > most then return nil end
       return {}
     end
-    parts[#parts + 1] = c
-    local text = table.concat(parts)
+    local text = c
+    if size > 0 then
+      parts[#parts + 1] = c
+      text = table.concat(parts)
+    end
     local last = 0
     local at = 1
     while true do

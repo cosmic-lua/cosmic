@@ -21,6 +21,14 @@
 ---    A host that is an IP address is refused unless a grant names that
 ---    address and port literally ([`cosmic.relay.address`]'s `granted`),
 ---    whatever the address is. Nothing is resolved before this passes.
+---    Where the spec has an `ask`, a target no grant matches is asked of the
+---    sandbox's starter first, and a yes ("once", or "run" for every later
+---    connection to that host and port) passes this step alone: it is no
+---    literal grant, so step 3's address checks hold as for a name granted.
+---    No loopback name, and no address of a class those checks refuse, is
+---    asked about: a yes would open nothing. A question ends when
+---    the program ends its side of the connection it is about, whether or
+---    not it still reads: a close and a half-close look the same here.
 --- 3. A target the spec's `routed` matches is handed to its `route`, which
 ---    the sandbox's starter answers ([`internal.cosmic.relay_route`]): no
 ---    lookup, no upstream, and steps 3 and 4 are its. Any other
@@ -40,7 +48,8 @@
 --- 5. The program is told it has succeeded, and the first bytes it sends
 ---    are read as a TLS ClientHello when they are one: a hello that
 ---    carries Encrypted Client Hello or encrypted SNI, one whose server
----    name differs from the requested host, one that is malformed, and one
+---    name differs from the requested host, one that is malformed (off a TLS
+---    port, only where a server may still read it), and one
 ---    with no server name on a TLS port (443 and 853, or `tls_ports`)
 ---    close the connection, with a TLS alert, and log why. So does a TLS
 ---    record that holds no hello, where one that may hold it follows: a server
@@ -126,6 +135,7 @@ local Poll = require("cosmic.poll")
 local Front = require("internal.cosmic.proxy_front")
 local Tunnel = require("internal.cosmic.tunnel")
 local Config = require("internal.cosmic.relay_config")
+local type RelayRoute = require("internal.cosmic.relay_route")
 local Wire = require("internal.cosmic.relay_wire")
 local Address = require("cosmic.relay.address")
 local Grant = require("cosmic.relay.grant")
@@ -143,6 +153,12 @@ local record Relay
   --- waiting at most `timeout_ns`: the connection, or nil and why. The
   --- sandbox's asks its starter ([`internal.cosmic.relay_route`]).
   type Route = function(host: string, port: integer, timeout_ns: integer): Net.Conn?, string
+
+  --- Asks whether the program may connect to `host` (as [`Route`] has it)
+  --- at `port`, which no grant matches: what the yes opens, or nil and why
+  --- not. It ends its own wait, and `stop` cancels it. The sandbox's asks
+  --- its starter ([`internal.cosmic.relay_route`]'s `approval`).
+  type Ask = function(host: string, port: integer): RelayRoute.Approval?, string
 
   --- How long each wait may last, in nanoseconds; a nil field takes its
   --- default.
@@ -205,6 +221,8 @@ local record Relay
     routed?: {string}
     --- What makes a routed target's connection; needed with `routed`.
     route?: Route
+    --- What is asked about a target no grant matches; nil to refuse it.
+    ask?: Ask
     --- The resolver's options ([`Net.ResolveOptions`]): `servers` and
     --- `hosts_file`, which are the trusted caller's own; nil for the
     --- system's. Its `timeout_ns` is [`Timeouts.resolve`]'s.
@@ -385,9 +403,12 @@ local record Running
   live: mut {integer: {Net.Conn}}
   tasks: mut {integer: Poll.Task}
   acceptors: mut {Poll.Task}
-  --- The lookups in progress, each a task of its own that `stop` cancels,
-  --- so a connection waiting for a name does not hold the stop back.
-  lookups: mut {Poll.Task: boolean}
+  --- The lookups and questions in progress, each a task of its own that
+  --- `stop` cancels, so a connection waiting for a name or an answer does
+  --- not hold the stop back, by the target asked about ("" for a lookup).
+  waits: mut {Poll.Task: string}
+  --- The targets, `host:port`, an answer of "run" opened.
+  approved: mut {string: boolean}
 end
 
 --- One connection's request and what has been decided of it.
@@ -418,6 +439,26 @@ end
 local record Found
   addresses: {string}
   refused?: Front.Refusal
+end
+
+--- Runs `work` in a task of its own that `stop` cancels, and waits for its
+--- end; why, where this connection's task was cancelled first. A question
+--- about `asked` is cancelled once its `client` has gone too.
+local function waited(run: Running, work: function(), asked?: string, client?: Net.Conn): string?
+  local task = Poll.spawn(work)
+  run.waits[task] = asked or ""
+  local watch: Poll.Task? = nil
+  if client ~= nil then
+    watch = Poll.spawn(function()
+      if client:wait_gone() then task:cancel() end
+    end)
+  end
+  local joined, why = task:join()
+  run.waits[task] = nil
+  if watch ~= nil then watch:cancel() end
+  if joined then return nil end
+  task:cancel()
+  return why.message
 end
 
 --- What a lookup in a task of its own found, which it hands back in a
@@ -454,18 +495,13 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
         "host_unreachable") }
     end
     local looked: Looked = {}
-    local lookup = Poll.spawn(function()
+    local cut = waited(run, function()
       local found, why = Net.resolve(name, opts)
       looked.found, looked.why = found, if found == nil then tostring(why) else nil end
     end)
-    run.lookups[lookup] = true
-    local joined, joined_why = lookup:join()
-    run.lookups[lookup] = nil
     local found, why = looked.found, looked.why
-    if not joined then
-      -- This connection's task was cancelled, or the lookup was at stop.
-      lookup:cancel()
-      found, why = nil, joined_why.message
+    if cut ~= nil then
+      found, why = nil, cut
     elseif found == nil and why == nil then
       -- Ended without a result, which a cancel or a stop does not do.
       why = "the lookup ended without an answer"
@@ -618,7 +654,7 @@ end
 --- hello refused is logged and counted, and the program sent an alert.
 local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff: Sniff): Tunnel.Filter
   local settled = false
-  --- Reads what is no hello for one behind it; nil once none can come.
+  --- Reads what is no hello, or a broken one, for one a server would find; nil once none can come.
   local watch: Wire.HelloWatch? = nil
   local requested = target(req.host, req.port)
   local function refused(why: string, ending: string): string
@@ -640,12 +676,21 @@ local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff:
   end
   --- What to pass on, once the reader has decided on the held bytes.
   local function settle(seen: Wire.Hello): string?, string
+    local data = sniff.held
+    local begun = Wire.hello_watch()
+    -- Another protocol's first bytes may look like a hello's record and then
+    -- break its lengths (a MongoDB message does). Off a TLS port the watch,
+    -- which knows what servers take for a hello, has the last word on them.
+    if seen.status == "malformed" and not sniff.strict and begun:feed(data) == nil then
+      settled, watch = true, begun
+      sniff.held = ""
+      return data, ""
+    end
     local ok, why = judged(sniff, seen, requested)
     if not ok then return nil, refused(why, "refused by the hello check") end
     settled = true
-    local data = sniff.held
     sniff.held = ""
-    if seen.status == "not_tls" then watch = Wire.hello_watch() end
+    if seen.status == "not_tls" then watch = begun end
     return watched(data)
   end
   return {
@@ -744,6 +789,38 @@ local function loopback_name(host: string): boolean
   return LOOPBACK_NAMES[name] == true or name:sub(-10) == ".localhost"
 end
 
+--- How the target of `req`, which no grant matches, was approved, for the
+--- log; or nil and why it is refused, past naming its remedy.
+local function approved(run: Running, req: Request): string?, string
+  local ask = run.spec.ask
+  local shown = target(req.host, req.port)
+  if ask == nil then return nil, "" end
+  -- What the address checks refuse whatever is said is no question.
+  if req.kind == "name" then
+    if loopback_name(req.host) then return nil, "" end
+  elseif Address.refused(req.host, run.own) ~= "" then
+    return nil, ""
+  end
+  if run.approved[shown] == true then return " (approved for this run)", "" end
+  if run.stopping then return nil, "" end
+  local answer: RelayRoute.Approval? = nil
+  local why = "no answer"
+  local cut = waited(run, function()
+    answer, why = ask(req.host, req.port)
+  end, shown, req.client)
+  if run.stopping then return nil, "asked: the relay is stopping" end
+  if answer == "run" and run.approved[shown] ~= true then
+    run.approved[shown] = true
+    -- The same question, asked by another connection meanwhile, is answered.
+    for task, asked in pairs(run.waits) do
+      if asked == shown then task:cancel() end
+    end
+  end
+  if run.approved[shown] == true then return " (approved for this run)", "" end
+  if answer == nil then return nil, "asked: " .. (cut or why) end
+  return " (approved once)", ""
+end
+
 --- Serves one accepted connection. `over` is why it is refused outright, or
 --- "" when it is counted already; nil where it is counted once it has
 --- authenticated.
@@ -810,15 +887,19 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
   -- Step 2: the grants, before anything is resolved.
   local through = run.spec.upstream
   if through ~= nil and (bypasses(through.no_proxy, req.host, req.port)) then through = nil end
-  if req.kind == "name" then
-    if not name_granted(run.names, req.host, req.port) then
-      reject(refusal("not granted: --connect " .. shown, 403, "not_allowed"))
+  local granted = if req.kind == "name" then name_granted(run.names, req.host, req.port)
+    else Address.granted(req.host, req.port, run.spec.grants) end
+  local approval = ""
+  if not granted then
+    local yes, no = approved(run, req)
+    if yes == nil then
+      local note = if no ~= "" then no elseif req.kind ~= "name" then
+        "a request by IP address needs that address granted literally" else "" end
+      reject(refusal("not granted: --connect " .. shown .. (if note ~= "" then " (" .. note .. ")" else "" end),
+        403, "not_allowed"))
       return
     end
-  elseif not Address.granted(req.host, req.port, run.spec.grants) then
-    reject(refusal(("not granted: --connect %s (a request by IP address needs that address granted literally)"):
-        format(shown), 403, "not_allowed"))
-    return
+    approval = yes
   end
   local route = run.spec.route
   local routed = route ~= nil and (if req.kind == "name" then name_granted(run.routed_names, req.host, req.port)
@@ -897,7 +978,7 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
       return
     end
   end
-  run.log(("#%d %s %s: allowed %s"):format(id, req.protocol, shown, how))
+  run.log(("#%d %s %s: allowed %s%s"):format(id, req.protocol, shown, how, approval))
   -- A plain request is no TLS: what it reaches is the target its URL named, which the grants judged.
   local sniff: Sniff? = if plain then nil else {
     reader = Wire.hello_reader(), host = req.host, kind = req.kind, strict = run.tls_ports[req.port] == true,
@@ -1043,7 +1124,7 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
         logger:complain(clean)
       end
     end,
-    stopping = false, pending = 0, open = 0, accepted = 0, refused = 0, next_id = 0, live = {}, tasks = {}, acceptors = {}, lookups = {},
+    stopping = false, pending = 0, open = 0, accepted = 0, refused = 0, next_id = 0, live = {}, tasks = {}, acceptors = {}, waits = {}, approved = {},
   }
   for _, note in ipairs(notes) do
     run.log(note)
@@ -1073,8 +1154,8 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
       for _, task in ipairs(run.acceptors) do
         task:cancel()
       end
-      for lookup in pairs(run.lookups) do
-        lookup:cancel()
+      for wait in pairs(run.waits) do
+        wait:cancel()
       end
       for _, conns in pairs(run.live) do
         for _, conn in ipairs(conns) do

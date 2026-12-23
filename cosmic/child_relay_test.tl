@@ -150,6 +150,10 @@ return function(args)
     for i = 2, #args do
       through_connect(args[i], args[i])
     end
+  elseif args[1] == "asked" then
+    for i = 2, #args do
+      through_connect((i - 1) .. "_" .. args[i], args[i])
+    end
   elseif args[1] == "passage" then
     -- Takes one connection the starter passes at descriptor 3, replies
     -- "child:" with the four bytes it sends, and says who it came from.
@@ -652,6 +656,34 @@ local function test_no_connect_means_no_relay_and_no_extra_descriptors(tmp: stri
   assert(sys.close(fd))
 end
 
+--- An upstream proxy at a port of 127.0.0.2, as a task of the run: it
+--- records each request's first line in `asked`, says yes, and echoes.
+local function upstream_proxy(asked: mut {string}): Net.Listener, Poll.Task
+  local listener = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
+  local proxy = Poll.spawn(function()
+    while true do
+      local conn, _ = listener:accept()
+      if conn == nil then return end
+      Poll.spawn(function()
+        local head = ""
+        while not head:find("\r\n\r\n", 1, true) do
+          local data, _ = conn:read(4096)
+          if data == nil or data == false then break end
+          head = head .. data
+        end
+        table.insert(asked, head:match("^[^\r]*") or "")
+        local _, _ = conn:write("HTTP/1.1 200 Connection established\r\n\r\n")
+        local data, _ = conn:read(4)
+        if data is string then
+          local _, _ = conn:write("echo:" .. data)
+        end
+        local _, _ = conn:close()
+      end)
+    end
+  end)
+  return listener, proxy
+end
+
 --- An upstream proxy the caller names by address is reached by the relay:
 --- the program's flow goes to it, and it is asked to CONNECT to the
 --- target.
@@ -663,28 +695,7 @@ local function test_the_upstream_proxy_is_reached_by_the_relay(tmp: string)
   local said: {string:string}? = nil
   local refusal: string? = nil
   serving(function(granted: integer, ungranted: integer)
-    local listener = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
-    local proxy = Poll.spawn(function()
-      while true do
-        local conn, _ = listener:accept()
-        if conn == nil then return end
-        Poll.spawn(function()
-          local head = ""
-          while not head:find("\r\n\r\n", 1, true) do
-            local data, _ = conn:read(4096)
-            if data == nil or data == false then break end
-            head = head .. data
-          end
-          table.insert(asked, head:match("^[^\r]*") or "")
-          local _, _ = conn:write("HTTP/1.1 200 Connection established\r\n\r\n")
-          local data, _ = conn:read(4)
-          if data is string then
-            local _, _ = conn:write("echo:" .. data)
-          end
-          local _, _ = conn:close()
-        end)
-      end
-    end)
+    local listener, proxy = upstream_proxy(asked)
     local env = Test.environment()
     env["https_proxy"] = "http://127.0.0.2:" .. tostring(assert(listener.address.port))
     local started = Test.cosmic({ "--standalone", script, database, tostring(granted),
@@ -706,6 +717,86 @@ local function test_the_upstream_proxy_is_reached_by_the_relay(tmp: string)
   assert(fields_said["connect"] == "HTTP/1.1 200 Connection established" and fields_said["connect_echo"] == "echo:ping",
     tostring(fields_said["connect"]) .. " " .. tostring(fields_said["connect_echo"]))
   assert(#asked >= 1 and asked[1]:find("^CONNECT 127%.0%.0%.2:%d+ HTTP/1%.1$") ~= nil, table.concat(asked, " | "))
+end
+
+--- Starts the program, answering for what no grant matches: "once" twice
+--- for a.test, "run" for b.test, no else; says what the program said and
+--- then each question.
+local ASKED <const> = [==[
+local Child = require("cosmic.child")
+local Fs = require("cosmic.fs")
+local Poll = require("cosmic.poll")
+local Proc = require("cosmic.proc")
+return function(argv: {string}): integer
+  Poll.run(function()
+    local asked = ""
+    local result, why = Child.run({ assert(Proc.executable()), "asked", "a.test:443", "a.test:443", "b.test:443",
+        "b.test:443", "c.test:443", "127.0.0.2:80", "granted.test:443" }, {
+      timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture",
+      policy = { setup = { database = { path = argv[1] or "" } }, grants = { { connect = "granted.test:443" } } },
+      ask_connect = function(host: string, port: integer): Child.Approval?
+        asked = asked .. ("%s:%d "):format(host, port)
+        return if host == "a.test" then "once" elseif host == "b.test" then "run" else nil end
+      end,
+    })
+    assert(result, tostring(why))
+    local _, _ = Fs.put(Fs.stdout, assert(result.stdout) .. "asked\t" .. asked .. "\n")
+  end)
+  return 0
+end
+]==]
+
+--- A host no grant names reaches the starter's callback: a yes for once
+--- opens one connection and the next asks again, a yes for the run asks no
+--- more, a no is refused, and an address the relay refuses is not asked
+--- about. An upstream proxy stands in for the public network, which the
+--- worker has none of.
+local function test_an_ungranted_host_is_asked_of_the_starter(tmp: string)
+  local script = tmp .. "/asked.tl"
+  assert(Fs.write(script, ASKED))
+  local database = sealed_client(tmp)
+  local reached: mut {string} = {}
+  local ended: Child.Result? = nil
+  Poll.run(function()
+    local listener, proxy = upstream_proxy(reached)
+    local env = Test.environment()
+    env["https_proxy"] = "http://127.0.0.2:" .. tostring(assert(listener.address.port))
+    local started = Test.cosmic({ "--standalone", script, database },
+      { env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    ended = assert(Child.run(started.argv, started.options))
+    proxy:cancel()
+    assert(listener:close())
+  end)
+  local result = assert(ended)
+  local trouble = result.stderr or ""
+  if not result.ok and ChildPolicy.unsandboxable(trouble) then Test.skip(trouble) end
+  assert(result.ok, "exit " .. tostring(result.code) .. ": " .. trouble)
+  local said = fixture.fields(assert(result.stdout))
+  assert(said["asked"] == "a.test:443 a.test:443 b.test:443 c.test:443 ", tostring(said["asked"]))
+  for i, target in ipairs({ "a.test:443", "a.test:443", "b.test:443", "b.test:443" }) do
+    local key = tostring(i) .. "_" .. target
+    assert(said[key] == "HTTP/1.1 200 Connection established" and said[key .. "_echo"] == "echo:ping", key .. " " .. tostring(said[key]))
+  end
+  local refused, address = assert(said["5_c.test:443"]), assert(said["6_127.0.0.2:80"])
+  assert(refused:find("403 not granted: --connect c.test:443 (asked: refused)", 1, true) ~= nil, refused)
+  assert(address:find("403 not granted: --connect 127.0.0.2:80", 1, true) ~= nil, address)
+  assert(said["7_granted.test:443"] == "HTTP/1.1 200 Connection established")
+  assert(#reached == 5, table.concat(reached, " | "))
+end
+
+--- A start with `ask_connect` and no `connect` has no relay to ask, and one
+--- outside a run nothing to answer it.
+local function test_a_start_that_cannot_ask_is_refused(tmp: string)
+  local options: Child.Options = { ...granting(sealed_client(tmp), 9), ask_connect = function(_: string, _: integer): Child.Approval?
+    return nil
+  end }
+  local child, why = Child.start({ assert(Proc.executable()), "wait" }, options)
+  assert(child == nil, "a start that asks outside a run started")
+  if ChildPolicy.unsandboxable(tostring(why)) then Test.skip(tostring(why)) end
+  assert(tostring(why):find("in a task of Poll.run", 1, true) ~= nil, tostring(why))
+  local bare: Child.Options = { ...options, policy = { ...assert(options.policy), grants = {} } }
+  local none, no_connect = Child.start({ assert(Proc.executable()), "wait" }, bare)
+  assert(none == nil and tostring(no_connect):find("the policy grants no connect", 1, true) ~= nil, tostring(no_connect))
 end
 
 --- The reply of a name server that knows `svc.test` at 127.0.0.2 alone.

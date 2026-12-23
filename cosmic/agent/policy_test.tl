@@ -36,6 +36,23 @@ local function bash(command: string, cwd: string, policy: Sandbox.Policy): Ran
   return { text = ((res.stdout or ""):gsub("\n$", "")), is_error = not res.ok }
 end
 
+--- On Linux the tools have a loopback of their own, so a test of a server runs in a command. A policy that reaches a host
+--- gives one already, and refuses the grant beside a target on 127.0.0.1.
+local function test_the_tools_have_a_loopback_of_their_own()
+  local dir = scratch()
+  local names = assert(sys.uname())
+  local own = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  local shown = table.concat(Policy.describe(own), "\n")
+  if names.sysname == "Darwin" then
+    assert(#Sandbox.loopback(own) == 0 and shown:find("network: none\n", 1, true) ~= nil, shown)
+  else
+    assert(table.concat(Sandbox.loopback(own), ",") == "127.0.0.1" and #Sandbox.connects(own) == 0)
+    assert(shown:find("network: none but a loopback of the command's own\n", 1, true) ~= nil, shown)
+  end
+  local reaching = assert(Policy.of(dir, { mode = "write", network = false, connect = { "127.0.0.1:8123" }, grants = {} }))
+  assert(#Sandbox.loopback(reaching) == 0)
+end
+
 local function test_the_sandbox_holds_the_tools()
   local dir, outside = scratch(), scratch()
   local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))

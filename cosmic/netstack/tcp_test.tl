@@ -13,6 +13,7 @@ local Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
+local sys = require("cosmic.sys")
 local tcp = require("cosmic.netstack.tcp")
 local Test = require("cosmic.test")
 local text = require("internal.cosmic.text")
@@ -372,7 +373,7 @@ local function test_a_dial_to_a_closed_port_is_refused()
     if failure.kind ~= "timeout" then why = failure end
     return why ~= nil
   end))
-  assert(assert(why).message == "connection refused", tostring(why))
+  assert(assert(why).message == "connection refused" and why!.errno == sys.ECONNREFUSED, tostring(why))
   assert(count(w.a) == 0)
 end
 
@@ -920,6 +921,19 @@ local function drained(conn: Net.Conn): string
   return table.concat(got)
 end
 
+--- That the runs `tcb` keeps are those its held segments make.
+local function assert_runs(tcb: tcp.Tcb)
+  local at: mut {integer} = {}
+  local ends: mut {integer} = {}
+  for i, start in ipairs(tcb.ooo_at) do
+    if ends[#ends] == start then table.remove(ends) else at[#at + 1] = start end
+    ends[#ends + 1] = start + #tcb.ooo_data[i]!
+  end
+  local want = table.concat(at, " ") .. " to " .. table.concat(ends, " ")
+  local got = table.concat(tcb.runs_at, " ") .. " to " .. table.concat(tcb.runs_end, " ")
+  assert(got == want, got .. ", not " .. want)
+end
+
 local function test_overlapping_out_of_order_segments_hold_no_more_than_the_window()
   local b, conn, seq = handshaken()
   local tcb = only_tcb(b)
@@ -969,6 +983,7 @@ local function test_out_of_order_segments_in_any_order_arrive_whole()
     local from, to = piece[1]!, piece[2]!
     b:input(raw(A4, B4, 5000, 80, seq + from - 1, tcb.snd_nxt, tcp.ACK, 65535, data:sub(from, to)))
     assert(tcb.ooo_bytes <= #data)
+    assert_runs(tcb)
   end
   b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_nxt, tcp.ACK, 65535, data:sub(1, 1)))
   assert(drained(conn) == data)
@@ -982,6 +997,61 @@ local function test_tiny_out_of_order_segments_are_held_only_so_many()
     b:input(raw(A4, B4, 5000, 80, seq + 2 * at, tcb.snd_nxt, tcp.ACK, 65535, "x"))
   end
   assert(#tcb.ooo_at == 1024, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+  -- The first two holes fill, each by a segment that ends in a run or
+  -- where one starts; then one segment covers many.
+  b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_nxt, tcp.ACK, 65535, "xx"))
+  assert(#tcb.ooo_at == 1023, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+  b:input(raw(A4, B4, 5000, 80, seq + 3, tcb.snd_nxt, tcp.ACK, 65535, "xx"))
+  assert(#tcb.ooo_at == 1022, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+  b:input(raw(A4, B4, 5000, 80, seq + 101, tcb.snd_nxt, tcp.ACK, 65535, ("x"):rep(1000)))
+  assert(#tcb.ooo_at == 523 and #tcb.runs_at == 522, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+  -- What fills the way to it takes the run whole.
+  b:input(raw(A4, B4, 5000, 80, seq + 5, tcb.snd_nxt, tcp.ACK, 65535, ("x"):rep(96)))
+  assert(#tcb.ooo_at == 474, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+end
+
+--- A segment whose two halves are held already takes no place.
+local function test_a_segment_held_in_two_parts_is_not_held_again()
+  local b, _, seq = handshaken()
+  local tcb = only_tcb(b)
+  for _, at in ipairs({ 10, 20, 15 }) do
+    b:input(raw(A4, B4, 5000, 80, seq + at, tcb.snd_nxt, tcp.ACK, 65535, ("x"):rep(10)))
+  end
+  assert(tcb.ooo_last - tcb.rcv_at == 15, "it is still the one that came last")
+  assert(#tcb.ooo_at == 2 and tcb.ooo_bytes == 20, tostring(#tcb.ooo_at))
+  assert_runs(tcb)
+end
+
+--- What the ACK of a segment already held costs does not grow with how
+--- many are held: a peer could else fill the thread with a few.
+local function test_an_ack_does_not_walk_every_held_segment()
+  local function least(holes: integer): integer
+    local b, _, seq = handshaken()
+    local tcb = only_tcb(b)
+    tcb.sack_ok = true
+    for at = 1, holes do
+      b:input(raw(A4, B4, 5000, 80, seq + 2 * at, tcb.snd_nxt, tcp.ACK, 65535, "x"))
+    end
+    local again = raw(A4, B4, 5000, 80, seq + 2, tcb.snd_nxt, tcp.ACK, 65535, "x")
+    local best = math.maxinteger
+    for _ = 1, 10 do
+      local _ = b:packets()
+      local started = Clock.monotonic_ns()
+      for _ = 1, 50 do
+        b:input(again)
+      end
+      best = math.min(best, Clock.monotonic_ns() - started)
+    end
+    assert(#b:packets() == 50, "each is answered")
+    return best
+  end
+  local few, many = least(8), least(1024)
+  assert(many < 4 * few, tostring(many) .. " ns against " .. tostring(few))
 end
 
 local function test_a_closed_connection_stops_probing_a_window_held_shut()

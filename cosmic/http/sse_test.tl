@@ -1,6 +1,7 @@
 --- Reading an event stream as it comes: [`Sse.read`] cuts events at blank lines however the stream is chunked,
 --- drops or keeps an event cut short, and stops where `act` or its limit says.
 
+local Bench = require("cosmic.bench")
 local Failure = require("cosmic.failure")
 local Sse = require("cosmic.http.sse")
 local Test = require("cosmic.test")
@@ -88,4 +89,37 @@ local function test_read_fails_with_the_stream_and_past_its_limit()
     local _, _ = Sse.read(function(): (string | false) | (nil, Failure) return false end,
       function(_: string): (boolean) | (nil, Failure) return true end, { max_bytes = 0 })
   end, "max_bytes must be positive")
+end
+
+--- The data of an event as a model's API streams it: JSON on one line.
+local DELTA <const> = "{\"id\":\"gen-1766500000-abcdefghij\",\"model\":\"anthropic/claude\",\"object\":\"chat.completion.chunk\"," ..
+  "\"created\":1766500000,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\" hello\"}," ..
+  "\"finish_reason\":null,\"native_finish_reason\":null,\"logprobs\":null}]}"
+
+--- Reads `n` chunks of `events` events each.
+local function read_deltas(n: integer, events: integer)
+  local chunk = ("data: " .. DELTA .. "\n\n"):rep(events)
+  local left, seen = n, 0
+  assert(Sse.read(function(): (string | false) | (nil, Failure)
+    if left == 0 then return false end
+    left = left - 1
+    return chunk
+  end, function(_: string): (boolean) | (nil, Failure)
+    seen = seen + 1
+    return true
+  end))
+  assert(seen == n * events, tostring(seen))
+end
+
+--- A stream read as an API sends it, an event a chunk.
+local function bench_read_an_event_a_chunk(b: Bench.B) read_deltas(b.n, 1) end
+
+--- A stream read where many events come at once.
+local function bench_read_40_events_a_chunk(b: Bench.B) read_deltas(b.n, 40) end
+
+--- An event of one line of data.
+local function bench_format_an_event(b: Bench.B)
+  for i = 1, b.n do
+    local _ = Sse.format({ event = "delta", id = tostring(i), data = DELTA })
+  end
 end

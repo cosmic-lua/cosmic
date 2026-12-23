@@ -387,14 +387,14 @@ local function pax_rec(key: string, value: string): string
 end
 
 --- An archive of forty global pax headers, each naming a distinct
---- 256 KiB key, then one file. The pieces it joins go out of scope on
+--- 256 KiB key and followed by a file, then one more header and its file. The pieces it joins go out of scope on
 --- return, so only the reader holds the archive.
 local function global_pax_archive(): string
   local parts: mut {string} = {}
   local big = string.rep("v", 256 * 1024)
   for i = 1, 40 do
     local rec = pax_rec("comment." .. tostring(i), big)
-    table.insert(parts, header("PaxHeaders/g", "g", #rec) .. padded(rec))
+    table.insert(parts, header("PaxHeaders/g", "g", #rec) .. padded(rec) .. header("before", "0", 0))
   end
   local sparse = pax_rec("GNU.sparse.name", "x")
   local mtime = pax_rec("mtime", "12345")
@@ -409,12 +409,46 @@ local function test_global_pax_headers_keep_only_the_keys_the_reader_uses()
   local r = Tar.reader(Stream.from_string(global_pax_archive()))
   collectgarbage()
   local before = collectgarbage("count")
+  for _ = 1, 40 do
+    assert(entry_of(r).path == "before")
+  end
   local entry = entry_of(r)
   collectgarbage()
   local grown = collectgarbage("count") - before
   assert(grown < 1024, "reader retained " .. tostring(grown) .. " KiB")
   -- the keys it does use still apply
   assert(entry.kind == "other" and entry.mtime == 12345, entry.kind .. " " .. tostring(entry.mtime))
+end
+
+--- A name in a global header would be every entry's: 3.6 KB of gzip gave a thousand entries a path of 1 MiB each,
+--- which every reader of the entries then worked on again.
+local function test_a_name_in_a_global_pax_header_is_refused()
+  for _, key in ipairs({ "path", "linkpath" }) do
+    local rec = pax_rec(key, "a/b")
+    local entry, trouble = Tar.reader(Stream.from_string(header("P", "g", #rec) .. padded(rec) ..
+        header("f", "0", 0) .. END)):next()
+    assert(entry == nil and tostring(trouble):find("gives every entry one " .. key, 1, true) ~= nil, tostring(trouble))
+  end
+end
+
+--- The headers before one entry count together to the limit of one, whatever their kinds, and the count starts again
+--- after an entry.
+local function test_the_special_headers_of_one_entry_share_a_limit()
+  local half = pax_rec("comment", ("v"):rep((1 << 19) - 20))
+  local name = ("n"):rep(1 << 19)
+  local pax = header("P", "x", #half) .. padded(half)
+  local shared = header("P", "g", #half) .. padded(half)
+  local long = header("L", "L", #name) .. padded(name)
+  local file = header("f", "0", 0)
+  local r = Tar.reader(Stream.from_string(pax .. shared .. file .. pax .. long .. file .. END))
+  assert(entry_of(r).path == "f")
+  assert(#entry_of(r).path == #name)
+  assert(ended(r))
+  for _, headers in ipairs({ pax .. pax .. pax, shared .. shared .. shared, pax .. shared .. long }) do
+    local entry, trouble = Tar.reader(Stream.from_string(headers .. file .. END)):next()
+    assert(entry == nil and tostring(trouble):find("for the same entry, is over the 1048576-byte limit", 1, true) ~= nil,
+      tostring(trouble))
+  end
 end
 
 --- A pax time is read to its second, and one no integer holds is passed over.

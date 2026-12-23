@@ -737,23 +737,6 @@ function TableLiterals.reach_fix(ctx: Ctx, decl: Decl, function_name: string): s
   return function_name
 end
 
---- The fields of a value of `decl`: those it declares, then those it has from the interfaces it lists
---- ([`Declarations.inherited`]).
-function TableLiterals.fields_of(ctx: Ctx, decl: Types.Decl): {Types.Field}
-  local body = decl.body
-  local out: mut {Types.Field} = {}
-  if body == nil then
-    return out
-  end
-  for _, f in ipairs(body.fields) do
-    out[#out + 1] = f
-  end
-  for _, f in ipairs(Declarations.inherited(ctx.store, ctx.judge, decl)) do
-    out[#out + 1] = f
-  end
-  return out
-end
-
 --- A literal checked against a record or a class: each field given once and none the declaration lacks, every field
 --- that is not omittable given (a class names every field), each value checked against its field. A literal of a
 --- class of this module is noted for the code generator, which writes the class literal; the table of a class of
@@ -846,7 +829,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
   local typed: mut {string} = {}
   local first_missing: Types.Field? = nil
   local optional_field: Types.Field? = nil
-  for _, f in ipairs(TableLiterals.fields_of(ctx, n.decl)) do
+  for _, f in ipairs(Declarations.fields_of(ctx.store, ctx.judge, n.decl)) do
     if (is_class or f.omittable ~= true) and given[f.name] ~= true and not copied then
       missing[#missing + 1] = quoted(f.name)
       typed[#typed + 1] = "`" .. f.name .. ": " .. show(ctx, put_in(ctx, n, f.type)) .. "`"
@@ -1173,7 +1156,7 @@ function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): T
       return made
     end
     local fields: mut {string} = {}
-    for _, f in ipairs(TableLiterals.fields_of(ctx, made.decl)) do
+    for _, f in ipairs(Declarations.fields_of(ctx.store, ctx.judge, made.decl)) do
       fields[#fields + 1] = f.name
     end
     ctx.spreads[e.id] = fields

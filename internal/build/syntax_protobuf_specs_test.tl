@@ -366,3 +366,16 @@ local function test_a_use_the_build_does_not_complete_is_refused_where_it_stands
     "return example\n"
   assert(ProtobufSpecs.splices(Fixture.build_of({ ["main.tl"] = guide }, STANDARD), "main", "guide.md", guide).refusal == nil)
 end
+
+local function test_a_call_refused_in_a_text_being_typed_leaves_the_others_resolved()
+  local head = 'local Schema = require("cosmic.protobuf.schema")\nlocal record M\n  id: integer\nend\n' ..
+    'local GOOD <const> = Schema.message_of("M", { id = 1 })\n'
+  for _, broken in ipairs({ 'local BAD <const> = Schema.message_of("Nobody", { id = 1 })\n',
+      'local BAD <const> = Schema.message_of("M", { other = 1 })\n', 'local BAD <const> = Schema.message_of("M")\n',
+      "local other = Schema.enum_of\n" }) do
+    local text = head .. broken .. "print(GOOD.\n"
+    local found = ProtobufSpecs.splices(Fixture.build_of({ ["main.tl"] = text }, STANDARD), "main", "main.tl", text, true)
+    assert(found.refusal == nil, broken)
+    assert(#found.splices == 1 and found.splices[1].at < #head, ("%d splices for %s"):format(#found.splices, broken))
+  end
+end

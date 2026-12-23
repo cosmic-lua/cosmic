@@ -327,7 +327,7 @@ end
 --- that named none would key every test apart from the other's and stand on none of its verdicts. The cache is
 --- content-addressed (internal/build/caches.tl), so sharing it changes no verdict. It does change what the portable suite's
 --- start meets: the native tool's launcher has extracted the same cores there first, so the portable artifact verifies
---- an entry and the portable boundary's read-only run reads it; a cold extraction is the launcher fixtures'
+--- an entry and the portable phase's read-only run reads it; a cold extraction is the launcher fixtures'
 --- (phase_fixtures).
 function Orchestration.suite_cores(work: string): string
   return work .. "/suite-cores"
@@ -355,15 +355,15 @@ local function with_census(words: {string}): {string}
   return out
 end
 
---- Where share `share` (`I/N`) of the checked suite writes the C
+--- Where share `share` (`I/N`) of a suite writes the C
 --- functions its tests did not enter, under `temp` (RUNNER_TEMP):
---- `checked-unentered/share-I.txt`, which ci.yml's `checked` uploads for
---- the `ci` gate's join. Nil for a whole run, or with no `temp`.
-function Orchestration.checked_unentered(share?: string, temp?: string): string?
+--- `unentered/share-I.txt`, which ci.yml uploads for
+--- the gate's join. Nil for a whole run, or with no `temp`.
+function Orchestration.unentered(share?: string, temp?: string): string?
   if share == nil or temp == nil then return nil end
   local index = share:match("^(%d+)/%d+$")
   if index == nil then return nil end
-  return temp .. "/checked-unentered/share-" .. index .. ".txt"
+  return temp .. "/unentered/share-" .. index .. ".txt"
 end
 
 --- `words`, a suite's command, run as the share `share` (`I/N`) of its
@@ -378,6 +378,18 @@ function Orchestration.with_share(words: {string}, share?: string): {string}
   out[#out + 1] = "--shard"
   out[#out + 1] = share
   return out
+end
+
+--- `words` and `env`, a suite's command and environment, as the share this job runs of it (COSMIC_CI_SHARD,
+--- `I/N`), as they are for a whole run. A share cannot check the C functions alone, which only a whole
+--- run's tests all enter: it writes the ones its tests did not enter ([`unentered`]), and the gate fails for one no
+--- share entered (ci/unentered.tl).
+local function in_share(words: {string}, env: {string:string}): {string}, {string:string}
+  local share = named("COSMIC_CI_SHARD")
+  local list = Orchestration.unentered(share, named("RUNNER_TEMP"))
+  if list == nil then return words, env end
+  assert(Fs.mkdirs(Fs.dirname(list)))
+  return Orchestration.with_share(words, share), Maps.with(env, { COSMIC_TEST_UNENTERED = list })
 end
 
 local record Context
@@ -665,7 +677,7 @@ local checked_suite_test_timeout_s <const> = "120"
 --- runs of 23 October 2026), and by November 1276 and 1289 s, past its deadline
 --- (the bound less `checked_margin_ns`, 1260 s; #4241, #4245). The bound is
 --- 1500 s; a train and a manual run of a branch run the suite in three
---- shares (COSMIC_CI_NARROWING_SHARD), each well within it, and the scheduled
+--- shares (COSMIC_CI_SHARD), each well within it, and the scheduled
 --- run and a manual run of main whole.
 local checked_narrowing_timeout_ns <const> = Clock.seconds(1500)
 local checked_narrowing_test_timeout_s <const> = "120"
@@ -1245,21 +1257,11 @@ local function checked_suite(c: Context, target: string, work: string,
     checked_argv[#checked_argv + 1] = word
   end
   -- A train and a manual run of a branch run the suite in
-  -- shares, each a job of its own (COSMIC_CI_CHECKED_SHARD, `I/N`;
-  -- ci.yml's `checked`). A share cannot check the C functions alone,
-  -- which only a whole run's tests all enter: it writes the ones its
-  -- tests did not enter (COSMIC_TEST_UNENTERED, [`checked_unentered`]),
-  -- and the `ci` gate fails for one no share entered
-  -- (ci/unentered.tl). The scheduled run and a manual run of main
-  -- run it whole.
-  local share = named("COSMIC_CI_CHECKED_SHARD")
-  local checked_env = Orchestration.deadlined(checked_run.env, checked_suite_timeout_ns, checked_margin_ns)
-  local unentered = Orchestration.checked_unentered(share, named("RUNNER_TEMP"))
-  if unentered ~= nil then
-    assert(Fs.mkdirs(unentered:match("^(.*)/[^/]*$") or "."))
-    checked_env = Maps.with(checked_env, { COSMIC_TEST_UNENTERED = unentered })
-  end
-  s = logged(c, "checked suite", Orchestration.with_share(checked_argv, share),
+  -- shares, each a job of its own (ci.yml's `checked`). The scheduled
+  -- run and a manual run of main run it whole.
+  local shared_argv, checked_env = in_share(checked_argv,
+    Orchestration.deadlined(checked_run.env, checked_suite_timeout_ns, checked_margin_ns))
+  s = logged(c, "checked suite", shared_argv,
     diagnostics .. "/checked-test.out", diagnostics .. "/checked-test.err",
     checked_suite_timeout_ns, c.root, checked_env)
   record_suite(c, "checked", s, diagnostics .. "/checked-test.out")
@@ -1283,6 +1285,8 @@ local record Snapped
   mut status: integer
 end
 
+--- Copies the working database of `c`'s candidate, as a suite left it, to `<diagnostics>/<label>` and checks the
+--- integrity of a disposable copy of that, with `cosmic`: the status of the check.
 local function snapshot(c: Context, diagnostics: string, label: string,
                         cosmic: string): integer
   assert(label:match("^[%w-]+$"), "invalid snapshot label")
@@ -1305,13 +1309,6 @@ local function snapshot(c: Context, diagnostics: string, label: string,
       write(out .. "/" .. name, read(BuildPaths.directory(c.root) .. "/" .. name))
     end
   end
-  local hashes = hash(out .. "/build.db") .. "  build.db\n"
-  for _, name in ipairs(sidecars) do
-    if assert(Fs.status(out .. "/" .. name)).exists then
-      hashes = hashes .. hash(out .. "/" .. name) .. "  " .. name .. "\n"
-    end
-  end
-  write(out .. "/hashes.sha256", hashes)
   State.external_path(Fs.temp_dir() .. "/probe", c.root)
   local inspect = assert(Fs.mkdtemp("cosmic-work-db-integrity-"))
   local integrity: Snapped = { status = 1 }
@@ -1381,8 +1378,6 @@ local function suite(c: Context, name: string, executable: string,
   local err = diagnostics .. "/" .. name .. "-test.err"
   local run = Orchestration.suite_run(env)
   local values = if name == "portable" then Orchestration.portable_promise(run.env) else run.env end
-  -- What an earlier attempt left: its boundary would otherwise pass for this run's.
-  assert(Fs.remove_tree(diagnostics .. "/" .. name .. "-boundary"))
   -- Its key parts said, as the checked suite's are, for its row.
   local words = with_census(run.words)
   local argv: mut {string} = { executable }
@@ -1392,15 +1387,16 @@ local function suite(c: Context, name: string, executable: string,
   -- What the tree holds before the suite, to tell what a test wrote into it ([`ci.tree_writes`]).
   local before, before_trouble = tree_now(c.root)
   local began = Clock.monotonic_ns()
-  local status = logged(c, name .. " suite", argv, out, err,
-    suite_timeout_ns, c.root, Orchestration.deadlined(values, suite_timeout_ns, suite_margin_ns))
+  -- A pull request's native suite is two shares, each a job of its own.
+  local shared_argv, shared_env = in_share(argv, Orchestration.deadlined(values, suite_timeout_ns, suite_margin_ns))
+  local status = logged(c, name .. " suite", shared_argv, out, err, suite_timeout_ns, c.root, shared_env)
   local wrote = tree_written(c.root, name, before, before_trouble)
   say_bound(name, began, suite_timeout_ns, "suite")
   record_suite(c, name, status, out)
   write(diagnostics .. "/" .. name .. "-test.status", tostring(status) .. "\n")
   local snapped: Snapped = { status = 1 }
   local snap_called, snap_answer = pcall(function()
-    snapped.status = snapshot(c, diagnostics, name .. "-immediate", executable)
+    snapped.status = snapshot(c, diagnostics, name .. "-database", executable)
   end)
   local snapshot_status = snapped.status
   if not snap_called then
@@ -1444,7 +1440,6 @@ local host_systems <const>: {string:string} = {
   ["x86_64-linux-musl"] = "linux-x86_64", ["aarch64-linux-musl"] = "linux-aarch64", ["aarch64-macos"] = "macos-arm64" }
 
 local record PlatformContext
-  trailing?: string
   operation: Context
   root: string
   target: string
@@ -1581,8 +1576,7 @@ end
 --- its own, "darwin", which says the listed modules ran -- or nothing,
 --- said on stderr, where the native suite ran every test already
 --- ([`native_ran_every`]). A phase of its
---- own, after `local-boundary`: it writes the working database, which
---- the boundary holds unchanged since the native suite.
+--- own, after the native suite's.
 local function phase_darwin_suite(p: PlatformContext): integer
   if p.target ~= "aarch64-macos" then return 0 end
   local c = p.operation
@@ -1691,8 +1685,8 @@ local function phase_checked_narrowing(p: PlatformContext): integer
   local out = p.local_diagnostics .. "/checked-narrowing-test.out"
   local values = release_promises(run.env)
   -- A train and a manual run of a branch run it in shares, each a job of its own
-  -- (COSMIC_CI_NARROWING_SHARD, `I/N`; ci.yml's `checked`, phase `narrowing`), as the checked suite's.
-  local status = logged(c, "checked narrowing", Orchestration.with_share(argv, named("COSMIC_CI_NARROWING_SHARD")), out,
+  -- (COSMIC_CI_SHARD, `I/N`; ci.yml's `checked`, phase `narrowing`), as the checked suite's.
+  local status = logged(c, "checked narrowing", Orchestration.with_share(argv, named("COSMIC_CI_SHARD")), out,
     p.local_diagnostics .. "/checked-narrowing-test.err", checked_narrowing_timeout_ns, c.root,
     Orchestration.deadlined(values, checked_narrowing_timeout_ns, checked_margin_ns))
   return if status == 0 then carried_checks("checked narrowing", out) else status end
@@ -1894,16 +1888,6 @@ local function phase_checked_build(p: PlatformContext): integer
   end)
 end
 
-local function phase_local_boundary(p: PlatformContext): integer
-  local c = p.operation
-  local root = p.root
-  local local_d = p.local_diagnostics
-  local s = snapshot(c, local_d, "local-boundary", BuildPaths.directory(root) .. "/bin/cosmic")
-  if s ~= 0 then return s end
-  assert(read(local_d .. "/local-immediate/hashes.sha256") == read(local_d .. "/local-boundary/hashes.sha256"), "local database changed across boundary")
-  return 0
-end
-
 --- The format check's command, below: `cosmic check .`, or, where
 --- COSMIC_CI_FORMAT_CHANGED names a file, one path a line, of what a pull
 --- request or a train changed since its merge base with main,
@@ -1942,14 +1926,7 @@ end
 --- workflow runs it in a step of its own on one leg, linux-x86_64's, and
 --- every leg's assemble skips it (COSMIC_CI_FORMAT=skip), as
 --- COSMIC_CI_CHECKED_SUITE does the checked suite.
---- Where a native suite ran, `fix` writes the working database only
---- after its boundary was checked (`local-boundary`); a job that ran
---- none has no boundary to keep.
 local function format_check(p: PlatformContext): integer
-  if assert(Fs.status(p.local_diagnostics .. "/local-immediate/hashes.sha256")).exists then
-    assert(assert(Fs.status(p.local_diagnostics .. "/local-boundary/hashes.sha256")).exists,
-      "no local-boundary snapshot; run the local-boundary phase first")
-  end
   if named("COSMIC_CI_FORMAT") == "skip" then
     local _, _ = Fs.put(Fs.stderr, "format check: skipped on this leg " ..
         "(COSMIC_CI_FORMAT=skip)\n")
@@ -2104,6 +2081,20 @@ local function phase_assemble(p: PlatformContext): integer
   return 0
 end
 
+--- The portable artifact starts on a cache of cores it cannot write, the
+--- one its suite filled.
+local function read_only_cache_run(c: Context, executable: string, cache: string): integer
+  local locked = step(c, "portable cache read-only mode",
+    function(): boolean, string return chmodded(cache, 0x140) end)
+  if locked ~= 0 then return locked end
+  local help = checked(c, "read-only cache execution",
+    { executable, "help" }, Clock.seconds(30), c.root, environment({ COSMIC_PORTABLE_CACHE = cache }))
+  local restored = step(c, "portable cache restore mode",
+    function(): boolean, string return chmodded(cache, 0x1c0) end)
+  if help ~= 0 then return help end
+  return restored
+end
+
 local function phase_portable(p: PlatformContext): integer
   local c = p.operation
   local portable_d = p.portable_diagnostics
@@ -2126,6 +2117,9 @@ local function phase_portable(p: PlatformContext): integer
   -- elsewhere it runs every test, as they do.
   local s = suite(portable_context, "portable", executable, portable_d,
     Orchestration.suite_env("portable", p.work, Env.all()))
+  if s == 0 then
+    s = read_only_cache_run(portable_context, executable, Orchestration.suite_cores(p.work))
+  end
   local hash_called, hash_error = pcall(function(): boolean
     write(portable_d .. "/portable-artifact.after.sha256", hash(executable) .. "\n")
     assert(read(portable_d .. "/portable-artifact.before.sha256") ==
@@ -2139,32 +2133,6 @@ local function phase_portable(p: PlatformContext): integer
   if s ~= 0 then return s end
   if not hash_called then return 1 end
   return s
-end
-
-local function phase_portable_boundary(p: PlatformContext): integer
-  local c = p.operation
-  local portable_d = p.portable_diagnostics
-  local fresh = p.fresh
-  local portable_context: Context = { db = c.db, worker = c.worker, run = c.run,
-    attempt = c.attempt, root = fresh, driver = c.driver, phase = c.phase }
-  local s = snapshot(portable_context, portable_d, "portable-boundary",
-    portable_d .. "/cosmic-portable")
-  if s ~= 0 then return s end
-  if p.trailing == "success" then
-    assert(read(portable_d .. "/portable-immediate/hashes.sha256") == read(portable_d .. "/portable-boundary/hashes.sha256"), "portable database changed across boundary")
-    local executable = portable_d .. "/cosmic-portable"
-    local cache = Orchestration.suite_cores(p.work)
-    local locked = step(portable_context, "portable cache read-only mode",
-      function(): boolean, string return chmodded(cache, 0x140) end)
-    if locked ~= 0 then return locked end
-    local help = checked(portable_context, "read-only cache execution",
-      { executable, "help" }, Clock.seconds(30), fresh, environment({ COSMIC_PORTABLE_CACHE = cache }))
-    local restored = step(portable_context, "portable cache restore mode",
-      function(): boolean, string return chmodded(cache, 0x1c0) end)
-    if help ~= 0 then return help end
-    if restored ~= 0 then return restored end
-  end
-  return 0
 end
 
 --- The candidate's tracked source, unpacked afresh at `destination`
@@ -2460,8 +2428,6 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return phase_changed_unsandboxed(p)
   elseif phase == "changed-core" then
     return phase_changed_core(p)
-  elseif phase == "local-boundary" then
-    return phase_local_boundary(p)
   elseif phase == "checked-narrowing" then
     return phase_checked_narrowing(p)
   elseif phase == "darwin-suite" then
@@ -2480,8 +2446,6 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return phase_assemble(p)
   elseif phase == "portable" then
     return phase_portable(p)
-  elseif phase == "portable-boundary" then
-    return phase_portable_boundary(p)
   elseif phase == "fixtures" then
     return phase_fixtures(p)
   elseif phase == "self-rebuild" then
@@ -2544,13 +2508,13 @@ local function run_phase(c: Context, name: string, action: function(): integer):
 end
 
 function Orchestration.platform(a: {string}): integer
-  local phase = assert(a[1], "usage: driver.tl platform PHASE [ARG]")
+  local phase = assert(a[1], "usage: driver.tl platform PHASE")
   local ctx = ContextEnv.read()
   local target = ContextEnv.target()
   local c: Context = { db = ctx.db, worker = ctx.worker, run = ctx.run,
     attempt = ctx.attempt, root = ctx.root, driver = assert(Fs.absolute(assert(Launch.driver()))),
     phase = phase }
-  local p: PlatformContext = { trailing = a[2], operation = c, root = ctx.root,
+  local p: PlatformContext = { operation = c, root = ctx.root,
     target = target, work = ctx.work, product = ctx.work .. "/product",
     contract = ctx.work .. "/contract", runtime = ctx.work .. "/runtime",
     local_diagnostics = ctx.work .. "/local-diagnostics",

@@ -76,7 +76,8 @@ local record Archive
     --- given. An entry that runs out of components is skipped; a
     --- negative count raises.
     strip_components?: integer
-    --- Asked with a path already stripped; false skips the entry.
+    --- Asked with a path already stripped; false skips the entry. Not
+    --- asked about a symlink that `links` leaves out.
     filter?: function(string): boolean
     --- "skip" (the default) or "create". Created symlinks are made
     --- last, after every other entry, and nothing is ever written
@@ -366,13 +367,13 @@ end
 -- extraction
 ------------------------------------------------------------------
 
---- False for a path [`RelativeName.parts`] refuses: absolute, a
+--- False for a path [`RelativeName.trouble`] refuses: absolute, a
 --- `\`-separated or drive/UNC path, one holding a NUL byte, or one with
 --- a `..` component -- the archive path itself, before `strip_prefix` or
 --- `strip_components` is applied, since each only removes leading
 --- components and cannot make an escaping path safe.
 local function safe_relative(path: string): boolean
-  return RelativeName.parts(path) ~= nil
+  return RelativeName.trouble(path) == nil
 end
 
 --- `path` split into its components, without empty or `.` ones.
@@ -730,7 +731,11 @@ local function extract_from(from: string | Archive.Reader, dest: string,
     if not safe_relative(entry.path) then
       return refuse_with("refusing an unsafe entry path: " .. entry.path)
     end
-    local stripped = apply_strip(entry.path, opts.strip_prefix, count)
+    -- A symlink that will not be made is passed over before its path is
+    -- worked on: no limit counts it.
+    local kind = entry.kind
+    local passed_over = kind == "symlink" and links_mode ~= "create"
+    local stripped = if passed_over then nil else apply_strip(entry.path, opts.strip_prefix, count) end
     -- A path with no empty or `.` components is its own
     -- destination-relative path, and is split into components only
     -- when its parent is not already known to be a real directory.
@@ -746,63 +751,58 @@ local function extract_from(from: string | Archive.Reader, dest: string,
       if #parts > 1 then parent = join(parts, #parts - 1) end
     end
     if rel ~= "" and stripped ~= nil and (opts.filter == nil or opts.filter(stripped)) then
-      local kind = entry.kind
-      local wanted = kind == "dir" or kind == "file" or
-        (kind == "symlink" and links_mode == "create")
-      if not wanted and kind ~= "symlink" then
+      if kind ~= "dir" and kind ~= "file" and kind ~= "symlink" then
         return refuse_with("cannot extract " .. entry.path .. ": unsupported entry kind '" ..
             kind .. "'")
       end
-      if wanted then
-        if entries_left ~= nil then
-          if entries_left <= 0 then
-            return refuse_with("more than " .. String.counted(assert(opts.max_entries), "entry", "entries") ..
-                " to extract")
-          end
-          entries_left = entries_left - 1
+      if entries_left ~= nil then
+        if entries_left <= 0 then
+          return refuse_with("more than " .. String.counted(assert(opts.max_entries), "entry", "entries") ..
+              " to extract")
         end
-        local dest_path = dest .. "/" .. rel
-        if kind == "symlink" then
-          local split = parts or components(rel)
-          parts = split
-          if not stays_inside(join(split, #split - 1), entry.linkpath) then
-            return refuse_with("refusing a symlink escaping the destination: " .. entry.path)
+        entries_left = entries_left - 1
+      end
+      local dest_path = dest .. "/" .. rel
+      if kind == "symlink" then
+        local split = parts or components(rel)
+        parts = split
+        if not stays_inside(join(split, #split - 1), entry.linkpath) then
+          return refuse_with("refusing a symlink escaping the destination: " .. entry.path)
+        end
+        local link: PendingLink = {
+          rel = rel, parts = parts, target = entry.linkpath, mtime = entry.mtime,
+        }
+        if pending[rel] == nil then pending_count = pending_count + 1 end
+        pending[rel] = link
+        pending_order[#pending_order + 1] = link
+      else
+        -- A later entry at a symlink's path replaces it.
+        if pending_count > 0 and pending[rel] ~= nil then
+          pending[rel] = nil
+          pending_count = pending_count - 1
+        end
+        -- With no symlink pending anywhere, a directory already
+        -- checked (and so every directory above it) needs no
+        -- second look.
+        if kind == "dir" then
+          if pending_count > 0 or real_dirs[rel] ~= true then
+            local split = parts or components(rel)
+            parts = split
+            local ok, dtrouble = ensure_dirs(split, #split, entry.path)
+            if not ok then return bail(dtrouble) end
           end
-          local link: PendingLink = {
-            rel = rel, parts = parts, target = entry.linkpath, mtime = entry.mtime,
-          }
-          if pending[rel] == nil then pending_count = pending_count + 1 end
-          pending[rel] = link
-          pending_order[#pending_order + 1] = link
+          dir_times[#dir_times + 1] = { path = dest_path, mtime = entry.mtime }
         else
-          -- A later entry at a symlink's path replaces it.
-          if pending_count > 0 and pending[rel] ~= nil then
-            pending[rel] = nil
-            pending_count = pending_count - 1
+          if parent ~= nil and (pending_count > 0 or real_dirs[parent] ~= true) then
+            local split = parts or components(rel)
+            parts = split
+            local ok, dtrouble = ensure_dirs(split, #split - 1, entry.path)
+            if not ok then return bail(dtrouble) end
           end
-          -- With no symlink pending anywhere, a directory already
-          -- checked (and so every directory above it) needs no
-          -- second look.
-          if kind == "dir" then
-            if pending_count > 0 or real_dirs[rel] ~= true then
-              local split = parts or components(rel)
-              parts = split
-              local ok, dtrouble = ensure_dirs(split, #split, entry.path)
-              if not ok then return bail(dtrouble) end
-            end
-            dir_times[#dir_times + 1] = { path = dest_path, mtime = entry.mtime }
-          else
-            if parent ~= nil and (pending_count > 0 or real_dirs[parent] ~= true) then
-              local split = parts or components(rel)
-              parts = split
-              local ok, dtrouble = ensure_dirs(split, #split - 1, entry.path)
-              if not ok then return bail(dtrouble) end
-            end
-            local fok, ftrouble = extract_file(dest_path, entry, rel)
-            if not fok then return bail(ftrouble) end
-          end
-          written[#written + 1] = rel
+          local fok, ftrouble = extract_file(dest_path, entry, rel)
+          if not fok then return bail(ftrouble) end
         end
+        written[#written + 1] = rel
       end
     end
   end

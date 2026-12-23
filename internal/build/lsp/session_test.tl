@@ -959,6 +959,35 @@ local function test_a_record_shape_is_resolved_as_a_build_does()
   assert(tally.whole_splices == 1, tostring(tally.whole_splices))
 end
 
+--- A template lowered above a call of [`Shape.record_of`] moves the call: the check is put in where the call then is, and
+--- every place is still the document's.
+local function test_a_record_shape_after_a_template_is_resolved_where_it_is()
+  local root = session_fixture.project()
+  local function text(value: string): string
+    return 'local Shape = require("cosmic.shape")\nlocal Template = require("cosmic.template")\n' ..
+      "local record R\n  n: integer\nend\n" ..
+      'local hello = Template.text("hello {{.name}}", { name = "x" }) local S = Shape.record_of("R") local keep: integer = ' ..
+      value .. "\nlocal r: R = assert(S:into({ n = 1 }))\nprint(hello, r.n, keep)\n"
+  end
+  local line = 'local hello = Template.text("hello {{.name}}", { name = "x" }) local S = Shape.record_of("R") local '
+  local good = served(root, { initialize(root), open(root, "main.tl", text("1")),
+    at(2, "textDocument/definition", root, "main.tl", 7, 19), at(3, "textDocument/definition", root, "main.tl", 5, #line + 1),
+    at(4, "textDocument/definition", root, "main.tl", 5, 35) })
+  assert(#nth(good, 1) == 0, messages_of(nth(good, 1)))
+  assert_located(defined(good, 2), root, "main.tl", 5, #line, #line + 4)
+  assert_located(defined(good, 3), root, "main.tl", 5, #line, #line + 4)
+  assert(defined(good, 4) == nil, "nothing is declared by the words of a template")
+  -- At the end of the name of the data, which a lowering writes right after.
+  local named = 'local Template = require("cosmic.template")\nlocal d = { name = "x" }\nprint(Template.text("{{.name}}", d))\n'
+  local ended = served(root, { initialize(root), open(root, "main.tl", named),
+    at(2, "textDocument/definition", root, "main.tl", 2, 34) })
+  assert_located(defined(ended, 2), root, "main.tl", 1, 6, 7)
+  local wrong = only(nth(served(root, { initialize(root), open(root, "main.tl", text('"x"')) }), 1))
+  local start, stop = edge(wrong, "start"), edge(wrong, "end")
+  assert(start.line == 5 and start.character == #line + #"keep: integer = " and stop.character == start.character + 3,
+    tostring(start.line) .. ":" .. tostring(start.character) .. " " .. wrong.message)
+end
+
 local function test_a_test_file_is_not_warned_of_its_tests()
   local root = session_fixture.project()
   local text = "local function test_it() assert(true) end\n"

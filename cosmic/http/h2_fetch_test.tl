@@ -3,6 +3,7 @@
 --- chose `h2` by ALPN.
 
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
@@ -15,6 +16,7 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 local HttpsFixture = require("internal.build.https_fixture")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
@@ -334,6 +336,8 @@ local function test_a_request_goes_through_a_proxy_by_connect_over_tls_and_in_th
         assert(got ~= nil, tostring(why))
         assert(got.body == "HTTP/2 node.a.test:8443", got.body)
       end))
+      -- The request's connection is kept, so its tunnel stays open.
+      proxy:cancel()
       assert(proxy:join())
       assert(asked:find("CONNECT node.a.test:8443 HTTP/1.1\r\n", 1, true) == 1, asked)
     end, if scheme == "https" then { "h2" } else nil end)
@@ -528,4 +532,478 @@ local function test_a_redirect_to_another_origin_fails_with_a_pin()
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(table.concat(seen, ", ") == "/", table.concat(seen, ", "))
+end
+
+--- Serves `handle` over HTTP/2 while `fn` runs with the base URL, and
+--- returns how many connections the requests came on.
+local function connections(handle: function(Server.Request): Server.Reply, fn: function(base: string), alpn?: {string}): integer
+  local peers: mut {string: boolean} = {}
+  local n = 0
+  local said = serving(function(req: Server.Request): Server.Reply
+    local peer = tostring(req.peer!.port)
+    if peers[peer] == nil then
+      peers[peer], n = true, n + 1
+    end
+    return handle(req)
+  end, fn, alpn)
+  assert(#said == 0, table.concat(said, "\n"))
+  return n
+end
+
+local function ok(_: Server.Request): Server.Reply
+  return { status = 200, body = "ok" }
+end
+
+local function test_requests_one_after_another_use_one_connection()
+  assert(connections(ok, function(base: string)
+    for i = 1, 5 do
+      local got = assert(Http.get(base .. "/" .. tostring(i), { timeout_ns = TIMEOUT, version = "2" }))
+      assert(got.body == "ok", got.body)
+    end
+    local post = assert(Http.request("POST", base .. "/", { timeout_ns = TIMEOUT, version = "2", body = ("x"):rep(200000) }))
+    assert(post.status == 200)
+  end) == 1)
+  local ca = TlsFixture.read("ca.pem")
+  assert(connections(ok, function(base: string)
+    for _ = 1, 3 do
+      assert(assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = ca })).body == "ok")
+    end
+  end, { "h2" }) == 1)
+end
+
+local function test_requests_at_one_time_share_a_connection()
+  local together, most = 0, 0
+  assert(connections(function(_: Server.Request): Server.Reply
+    together = together + 1
+    most = math.max(most, together)
+    local _, _ = Clock.sleep(Clock.ms(50))
+    together = together - 1
+    return { status = 200, body = "ok" }
+  end, function(base: string)
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 8 do
+      tasks[i] = Poll.spawn(function()
+        assert(assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" })).body == "ok")
+      end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+  end) == 1)
+  assert(most > 1, "no two were served at one time")
+end
+
+local function test_requests_with_other_options_share_no_connection()
+  assert(connections(ok, function(base: string)
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT }))
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+      return Net.connect(Net.tcp(host, port))
+    end }))
+  end) == 3)
+end
+
+local function test_requests_with_other_tls_options_share_no_connection()
+  local ca = TlsFixture.read("ca.pem")
+  local n = connections(ok, function(base: string)
+    for _ = 1, 2 do
+      assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = ca }))
+      assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = ca, classical = true }))
+      assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = ca, identity = TlsFixture.pair("a") }))
+      assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", ca = ca }))
+    end
+  end, { "h2" })
+  assert(n == 4, tostring(n))
+end
+
+--- The server answers none until all have come.
+local function test_requests_with_a_body_run_on_connections_of_their_own()
+  local come = 0
+  local n = connections(function(_: Server.Request): Server.Reply
+    come = come + 1
+    while come < 3 do assert(Clock.sleep(Clock.ms(1))) end
+    return { status = 200 }
+  end, function(base: string)
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 3 do
+      tasks[i] = Poll.spawn(function()
+        assert(Http.request("POST", base .. "/", { timeout_ns = TIMEOUT, version = "2", body = "x" }))
+      end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+  end)
+  assert(n == 3, tostring(n))
+end
+
+--- A coroutine of a task's own cannot wait: the connection is closed
+--- there, not kept, and the run ends.
+local function test_a_response_closes_in_a_coroutine_of_a_task()
+  local n = connections(ok, function(base: string)
+    for _ = 1, 2 do
+      local response = assert(Http.open(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+      assert(Clock.sleep(Clock.ms(20)))
+      local ran, why = coroutine.resume(coroutine.create(function() assert(response:close()) end))
+      assert(ran, tostring(why))
+    end
+  end)
+  assert(n == 2, tostring(n))
+end
+
+--- What is refused unsent, and a redirect's body, leave the connection
+--- to the next request.
+local function test_a_refused_request_and_a_redirect_keep_the_connection()
+  local n = connections(function(req: Server.Request): Server.Reply
+    if req.path == "/from" then
+      return { status = 302, headers = { ["Location"] = "/to" }, body = ("moved "):rep(1000) }
+    end
+    return { status = 200, body = "ok" }
+  end, function(base: string)
+    assert(assert(Http.get(base .. "/from", { timeout_ns = TIMEOUT, version = "2" })).body == "ok")
+    local got, why = Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", headers = { TE = "gzip" } })
+    assert(got == nil and why!.message:find("te is not", 1, true) ~= nil, tostring(why))
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+  end)
+  assert(n == 1, tostring(n))
+end
+
+--- The first response is closed, and the third request timed out, before
+--- its stream ended.
+local function test_a_connection_whose_stream_did_not_end_serves_no_later_request()
+  assert(connections(function(req: Server.Request): Server.Reply
+    if req.path == "/slow" then local _, _ = Clock.sleep(Clock.ms(300)) end
+    return { status = 200, body = if req.path == "/large" then ("x"):rep(8 << 20) else "ok" end }
+  end, function(base: string)
+    local opened = assert(Http.open(base .. "/large", { timeout_ns = TIMEOUT, version = "2" }))
+    assert(opened:close())
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+    local late, why = Http.get(base .. "/slow", { timeout_ns = Clock.ms(50), version = "2" })
+    assert(late == nil and why!.kind == "timeout", tostring(why))
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+  end) == 3)
+end
+
+--- A request's timeout ends its stream, not the ones beside it.
+local function test_a_timeout_leaves_the_other_requests_of_its_connection()
+  local n = connections(function(_: Server.Request): Server.Reply
+    local _, _ = Clock.sleep(Clock.ms(300))
+    return { status = 200, body = "ok" }
+  end, function(base: string)
+    local beside = ""
+    local task = Poll.spawn(function()
+      beside = assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" })).body
+    end)
+    local _, _ = Clock.sleep(Clock.ms(50))
+    local late, why = Http.get(base .. "/", { timeout_ns = Clock.ms(50), version = "2" })
+    assert(late == nil and why!.kind == "timeout", tostring(why))
+    assert(task:join())
+    assert(beside == "ok", beside)
+  end)
+  assert(n == 1, tostring(n))
+end
+
+local function test_a_body_read_to_its_end_stays_ended()
+  local _ = connections(ok, function(base: string)
+    local response <close> = assert(Http.open(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+    assert(assert(Stream.read_all(response)) == "ok")
+    for _ = 1, 2 do
+      assert(response:read() == false)
+    end
+  end)
+end
+
+--- Runs `fn` with an address where each connection is served by
+--- `serve`, given its number.
+local function peers(serve: function(conn: Net.Conn, n: integer), fn: function(base: string)): integer
+  local n = 0
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  Poll.run(function()
+    local accepting = Poll.spawn(function()
+      while true do
+        local conn, _ = listener:accept()
+        if conn == nil then return end
+        n = n + 1
+        local mine = n
+        local _ = Poll.spawn(function()
+          conn:set_timeout(TIMEOUT)
+          serve(conn, mine)
+          local _, _ = conn:close()
+        end)
+      end
+    end)
+    fn(("http://127.0.0.1:%d/"):format(listener.address.port!))
+    accepting:cancel()
+  end)
+  return n
+end
+
+--- The next frame, nil at the connection's end.
+local function received(frames: H2.Frames): H2.Frame?
+  local f, _ = frames:next()
+  return if f ~= nil and f ~= false then f else nil end
+end
+
+--- Reads the preface and frames up to `count` requests of no body, and
+--- answers each with a 200 of no body, whose HEADERS have `flags`
+--- (END_STREAM by default).
+local function answer_some(conn: Net.Conn, count: integer, flags?: integer): H2.Frames
+  local preface = ""
+  while #preface < #H2.PREFACE do
+    local more, why = conn:read(#H2.PREFACE - #preface)
+    if more == nil or more == false then error("no preface: " .. tostring(why)) end
+    preface = preface .. more
+  end
+  local frames = H2.frames(conn, 1 << 20)
+  assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" })))
+  local left = count
+  while left > 0 do
+    local f = assert(received(frames))
+    if f.type == H2.HEADERS then
+      left = left - 1
+      -- 0x88 is ":status 200" of HPACK's static table.
+      assert(conn:write(H2.frame({ type = H2.HEADERS, flags = (flags or H2.END_STREAM) | H2.END_HEADERS, stream = f.stream, payload = "\x88" })))
+    end
+  end
+  return frames
+end
+
+--- The server ends the kept connection: seen before the next request is
+--- sent, it goes on a new one.
+local function test_a_kept_connection_the_server_ended_gives_way_to_a_new_one()
+  local n = peers(function(conn: Net.Conn, _: integer)
+    local _ = answer_some(conn, 1)
+    assert(conn:write(H2.frame({ type = H2.GOAWAY, flags = 0, stream = 0, payload = string.pack(">I4I4", 1, 0) })))
+  end, function(base: string)
+    for _ = 1, 2 do
+      assert(assert(Http.get(base, { timeout_ns = TIMEOUT, version = "2" })).status == 200)
+      local _, _ = Clock.sleep(Clock.ms(30))
+    end
+  end)
+  assert(n == 2, tostring(n))
+end
+
+--- The server takes the second request and ends the connection: a GET
+--- goes again, a POST does not, but where a GOAWAY says that the server
+--- did not act on it.
+local function test_only_a_request_the_server_did_not_act_on_goes_again()
+  for _, case in ipairs({
+      { method = "GET", refuses = false, served = true },
+      { method = "POST", refuses = false, served = false },
+      { method = "POST", refuses = true, served = true },
+  }) do
+    local n = peers(function(conn: Net.Conn, n: integer)
+      local frames = answer_some(conn, 1)
+      if n == 1 then
+        while true do
+          local f = received(frames)
+          if f == nil or f.type == H2.HEADERS then break end
+        end
+        if case.refuses then
+          assert(conn:write(H2.frame({ type = H2.GOAWAY, flags = 0, stream = 0, payload = string.pack(">I4I4", 1, 0) })))
+        end
+      end
+    end, function(base: string)
+      local opts: Http.RequestOptions = { timeout_ns = TIMEOUT, version = "2" }
+      assert(Http.request(case.method, base, opts))
+      local got, why = Http.request(case.method, base, opts)
+      assert((got ~= nil) == case.served, case.method .. ": " .. tostring(why))
+    end)
+    assert(n == (if case.served then 2 else 1 end), case.method .. ": " .. tostring(n))
+  end
+end
+
+--- Outside a run each request has a run of its own, and the connection
+--- outlives the first.
+local function test_a_kept_connection_serves_a_later_run_and_holds_none()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local base = ("http://127.0.0.1:%d/"):format(listener.address.port!)
+  local taken: Net.Conn? = nil
+  local frames: H2.Frames? = nil
+  for round = 1, 2 do
+    Poll.run(function()
+      local server = Poll.spawn(function()
+        local conn = taken
+        if conn == nil then
+          conn = assert(listener:accept())
+          taken = conn
+          frames = answer_some(conn, 1)
+          return
+        end
+        while true do
+          local f = assert(received(assert(frames)))
+          if f.type == H2.HEADERS then
+            assert(f.stream == 3, tostring(f.stream))
+            assert(conn:write(H2.frame({ type = H2.HEADERS, flags = H2.END_STREAM | H2.END_HEADERS, stream = 3, payload = "\x88" })))
+            return
+          end
+        end
+      end)
+      local got, why = Http.get(base, { timeout_ns = TIMEOUT, version = "2" })
+      assert(got ~= nil and got.status == 200, tostring(round) .. ": " .. tostring(why))
+      assert(server:join())
+    end)
+  end
+  assert(assert(taken):close())
+end
+
+--- A task killed as it reads a body, and one that holds a response open:
+--- neither the kill nor the run fails.
+local function test_a_killed_task_lets_go_of_its_response()
+  for _, whole in ipairs({ true, false }) do
+    local n = peers(function(conn: Net.Conn, _: integer)
+      local frames = answer_some(conn, 1, 0)
+      while received(frames) ~= nil do end
+    end, function(base: string)
+      local opened = false
+      local task = Poll.spawn(function()
+        local response <close> = assert(Http.open(base, { timeout_ns = Clock.seconds(60), version = "2" }))
+        opened = true
+        if whole then local _, _ = Stream.read_all(response) end
+        local _, _ = Clock.sleep(Clock.seconds(60))
+      end)
+      while not opened do assert(Clock.sleep(Clock.ms(1))) end
+      assert(Clock.sleep(Clock.ms(5)))
+      task:kill()
+    end)
+    assert(n == 1, tostring(n))
+  end
+end
+
+--- The peer reads none of the body, so the client's writer waits in a
+--- write: a close in a coroutine that is no task ends it all the same,
+--- which the peer sees as its own writes fail.
+local function test_a_close_in_a_coroutine_ends_a_write_that_waits()
+  local gone = false
+  local _ = peers(function(conn: Net.Conn, _: integer)
+    local _ = answer_some(conn, 1, 0)
+    assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = string.pack(">I2I4", 4, 1 << 30) })))
+    assert(conn:write(H2.frame({ type = H2.WINDOW_UPDATE, flags = 0, stream = 0, payload = string.pack(">I4", 1 << 30) })))
+    for _ = 1, 500 do
+      assert(Clock.sleep(Clock.ms(10)))
+      if not conn:write(H2.frame({ type = H2.PING, flags = H2.ACK, stream = 0, payload = ("p"):rep(8) })) then
+        gone = true
+        return
+      end
+    end
+  end, function(base: string)
+    local response = assert(Http.open(base, { timeout_ns = Clock.seconds(60), version = "2", method = "POST", body = ("x"):rep(32 << 20) }))
+    assert(Clock.sleep(Clock.ms(50)))
+    local ran, why = coroutine.resume(coroutine.create(function() assert(response:close()) end))
+    assert(ran, tostring(why))
+  end)
+  assert(gone, "the connection stayed open")
+end
+
+--- The same over TLS on a dialed connection, whose own close waits for
+--- what it queued to go: a kill, and a close in a coroutine, wait for
+--- nothing.
+local function test_a_stalled_write_over_a_dialed_tls_connection_ends_at_once()
+  for _, killed in ipairs({ true, false }) do
+    local case = if killed then "killed" else "closed in a coroutine" end
+    local stacks = NetstackFixture.pair()
+    local certs = Tls.certs(Tls.static({ TlsFixture.pair("a") }), { alpn = { "h2" } })
+    local listener = assert(stacks.b:listen(443))
+    local gone = false
+    Poll.run(function()
+      local _ = Poll.spawn(function() stacks.a:run() end)
+      local _ = Poll.spawn(function() stacks.b:run() end)
+      local serving_it = Poll.spawn(function()
+        local conn = assert(listener:accept())
+        assert(conn:serve_tls(certs))
+        local _ = answer_some(conn, 1, 0)
+        assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = string.pack(">I2I4", 4, 1 << 30) })))
+        assert(conn:write(H2.frame({ type = H2.WINDOW_UPDATE, flags = 0, stream = 0, payload = string.pack(">I4", 1 << 30) })))
+        for _ = 1, 500 do
+          assert(Clock.sleep(Clock.ms(10)))
+          if not conn:write(H2.frame({ type = H2.PING, flags = H2.ACK, stream = 0, payload = ("p"):rep(8) })) then
+            gone = true
+            break
+          end
+        end
+        local _, _ = conn:abort()
+      end)
+      local held: Http.Response? = nil
+      local task = Poll.spawn(function()
+        local response <close> = assert(Http.open("https://localhost/", {
+          timeout_ns = Clock.seconds(60), version = "2", method = "POST", body = ("x"):rep(32 << 20),
+          roots = "none", ca = TlsFixture.read("ca.pem"),
+          dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
+            return stacks.a:dial("100.64.0.2", port, { timeout_ns = TIMEOUT })
+          end,
+        }))
+        held = response
+        local _, _ = Clock.sleep(Clock.seconds(60))
+      end)
+      while held == nil do assert(Clock.sleep(Clock.ms(1))) end
+      assert(Clock.sleep(Clock.ms(100)))
+      if killed then
+        task:kill()
+      else
+        local response = assert(held)
+        local ran, why = coroutine.resume(coroutine.create(function() assert(response:close()) end))
+        assert(ran, case .. ": " .. tostring(why))
+        task:cancel()
+      end
+      assert(serving_it:join())
+      stacks.a:close()
+      stacks.b:close()
+    end)
+    assert(gone, case .. ": the connection stayed open")
+  end
+end
+
+--- More at one time than the server takes streams of a connection, 100.
+local function test_requests_past_the_stream_limit_share_the_next_connection()
+  local n = connections(ok, function(base: string)
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 250 do
+      tasks[i] = Poll.spawn(function()
+        assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+      end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+  end)
+  assert(n <= 5, tostring(n))
+end
+
+--- One waits for the other's connection, then makes its own: both within
+--- its one limit.
+local function test_the_connect_limit_holds_for_a_wait_and_a_dial_together()
+  local time <close> = Testing.hold()
+  local dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+    local _, _ = Clock.sleep(Clock.seconds(60))
+    return nil, Failure.new("no answer")
+  end
+  Poll.run(function()
+    for _, late in ipairs({ 0, 200 }) do
+      local _ = Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(late)))
+        local began = time:passed()
+        local got, why = Http.get("http://peer.test/", { timeout_ns = TIMEOUT, connect_timeout_ns = Clock.ms(500), version = "2", dial = dial })
+        assert(got == nil and why!.kind == "timeout", tostring(why))
+        local took = time:passed() - began
+        assert(took == Clock.ms(500), tostring(took))
+      end)
+    end
+  end)
+end
+
+--- A killed request lets go of its connection, which ends with it.
+local function test_a_killed_request_holds_no_run()
+  local n = peers(function(conn: Net.Conn, _: integer)
+    local frames = answer_some(conn, 0)
+    while true do
+      if received(frames) == nil then return end
+    end
+  end, function(base: string)
+    local task = Poll.spawn(function()
+      local _, _ = Http.get(base, { timeout_ns = Clock.seconds(60), version = "2" })
+    end)
+    local _, _ = Clock.sleep(Clock.ms(50))
+    task:kill()
+  end)
+  assert(n == 1, tostring(n))
 end

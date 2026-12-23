@@ -262,14 +262,14 @@ it is closed. train.yml builds and lands the trains, from the pull requests
 that are ready and whose checks passed ([`ci/train.tl`]). a push to any other branch runs no CI: the checks above, run
 locally, are the branch's.
 
-a pull request runs three jobs. `check` runs `cosmic check` of what it
+a pull request runs four jobs. `check` runs `cosmic check` of what it
 changed, with the checks spanning files over the whole tree, the root
 caller's tests, and what of the change's tests the native suite does not say
 ([`ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
 with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
 regressions, and those tests of the checked core that load what the change changed.
-`linux-x86_64` runs the native suite, which stands on main's verdicts and
-so runs only the tests the change reaches. its last check is named `gate`,
+`linux-x86_64-1of2` and `linux-x86_64-2of2` run a half each of the native suite, which stands on main's verdicts and
+so runs only the tests the change reaches. each shows its own failures, whatever the other found. its last check is named `gate`,
 not `ci`, since these jobs are not enough to move main. a train takes a pull
 request that is ready once `gate` is green, so one that was reviewed before its push is
 opened ready; one still to be reviewed is opened with `--draft`. the trains comment on it only
@@ -292,8 +292,11 @@ its name. the second, once they passed, moves main to it: only where `ci`
 passed on that very commit, main did not move to anything else, and each pull request in it
 is open, no draft and still holds the commit that was tested, and never by force. where it refuses, it says why; build the train
 again. never push to main in any other way: GitHub does not stop an
-admin's push of an untested commit. the trains wait for one made by
-hand, but for the one it stands on, and the next closes its pull requests.
+admin's push of an untested commit. land it as soon as it passed and the train it
+stands on, if any, landed: the others wait for it some five minutes more, and one that
+lands first means that yours is to be built again. while its tests run no new train
+starts, but one that already runs beside it lands if it passes. the next train
+closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.

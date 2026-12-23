@@ -45,12 +45,6 @@ local record FormatCase
   ok: boolean
   ran: boolean
 end
-local record BoundaryCase
-  name: string
-  immediate: boolean
-  boundary: boolean
-  ran: boolean
-end
 local record NativeCase
   name: string
   broken: boolean
@@ -978,10 +972,8 @@ local function test_the_format_check_runs_unless_the_leg_skips_it(tmp: string)
   for _, case in ipairs(cases) do
     local fake = tmp .. "/format-" .. case.name
     local runner_temp = fake .. "-runner-temp"
-    local boundary = runner_temp .. "/cosmic-ci/platform/local-diagnostics/local-boundary"
     assert(Fs.mkdirs(fake .. "/o/bin"))
-    assert(Fs.mkdirs(boundary))
-    assert(Fs.write(boundary .. "/hashes.sha256", ""))
+    assert(Fs.mkdirs(runner_temp))
     assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
     assert(Fs.mkdirs(fake .. "/ci"))
     Fixture.write(fake .. "/o/bin/cosmic", FAKE_TOOL .. "exit 7\n", 493)
@@ -1016,44 +1008,6 @@ local function test_the_format_check_leaves_ci_to_the_trees_check(tmp: string)
   assert(assert(Fs.read(fake .. "/o/bin/cosmic.ran")) == "check .")
   local got, _ = Fs.read(fake .. "/o/bin/cosmic.ci")
   assert(got == nil, "ci/ was checked apart: " .. tostring(got))
-end
-
---- The format check keeps a native suite's boundary: where the suite
---- ran (its immediate snapshot is there) it runs only after the
---- boundary was checked. A job that ran no suite (ci.yml's `checked`,
---- on a light run) has neither snapshot, and the check runs.
-local function test_the_format_check_waits_on_a_suites_boundary_alone(tmp: string)
-  local base, project = command(tmp)
-  local cases: {BoundaryCase} = {
-    { name = "no-suite", immediate = false, boundary = false, ran = true },
-    { name = "suite-unbounded", immediate = true, boundary = false, ran = false },
-    { name = "suite-bounded", immediate = true, boundary = true, ran = true },
-  }
-  for _, case in ipairs(cases) do
-    local fake = tmp .. "/format-boundary-" .. case.name
-    local runner_temp = fake .. "-runner-temp"
-    local diagnostics = runner_temp .. "/cosmic-ci/platform/local-diagnostics"
-    assert(Fs.mkdirs(fake .. "/o/bin"))
-    assert(Fs.mkdirs(fake .. "/ci"))
-    assert(Fs.mkdirs(diagnostics))
-    local kept: mut {string} = {}
-    if case.immediate then kept[#kept + 1] = "local-immediate" end
-    if case.boundary then kept[#kept + 1] = "local-boundary" end
-    for _, snapshot in ipairs(kept) do
-      assert(Fs.mkdirs(diagnostics .. "/" .. snapshot))
-      assert(Fs.write(diagnostics .. "/" .. snapshot .. "/hashes.sha256", ""))
-    end
-    assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
-    Fixture.write(fake .. "/o/bin/cosmic", FAKE_TOOL .. "exit 0\n", 493)
-    local outcome = Fixture.call("format-boundary-" .. case.name, append(base, { "platform", "format" }),
-      project, tmp .. "/logs", context(fake, runner_temp, {
-        TARGET = "x86_64-linux-musl", COSMIC_CI_FORMAT = "run",
-      }))
-    assert(outcome.result.ok == case.ran, case.name .. ": the format phase answered " ..
-        tostring(outcome.result.ok))
-    local ran, _ = Fs.read(fake .. "/o/bin/cosmic.ran")
-    assert((ran ~= nil) == case.ran, case.name .. ": the check ran: " .. tostring(ran))
-  end
 end
 
 --- Every leg verifies its checked artifact (the manifest entry of its
@@ -1327,15 +1281,10 @@ local function test_the_native_suite_writes_its_row_and_a_lost_row_fails_nothing
     local err = Fixture.read(outcome.err)
     assert(outcome.result.ok, case.name .. ": the build phase failed: " .. err)
     if not case.broken then
-      -- The suite and its boundary run again by name on the same work directory, where the old boundary is gone until
-      -- its phase runs: it would vouch for the new suite's database.
-      local environment = context(fake, runner_temp, { TARGET = "x86_64-linux-musl", TMPDIR = tmp })
-      local boundary = runner_temp .. "/cosmic-ci/platform/local-diagnostics/local-boundary"
-      for _, phase in ipairs({ "local-boundary", "local-boundary", "local-suite" }) do
-        local again = Fixture.call("native-again", append(base, { "platform", phase }), project, tmp .. "/logs", environment)
-        assert(again.result.ok, phase .. " again: " .. Fixture.read(again.err))
-        assert(assert(Fs.status(boundary)).exists == (phase == "local-boundary"), phase .. ": the boundary's snapshot")
-      end
+      -- The suite runs again by name on the same work directory.
+      local again = Fixture.call("native-again", append(base, { "platform", "local-suite" }), project, tmp .. "/logs",
+        context(fake, runner_temp, { TARGET = "x86_64-linux-musl", TMPDIR = tmp }))
+      assert(again.result.ok, "local-suite again: " .. Fixture.read(again.err))
     end
     local db = assert(Sqlite.open(database))
     if case.broken then
@@ -1544,6 +1493,7 @@ local function test_the_portable_suite_stands_on_the_local_suites_verdicts(tmp: 
     assert(Fs.mkdirs(fake))
     assert(Fs.mkdirs(diagnostics))
     assert(Fs.mkdirs(fresh .. "/o"))
+    assert(Fs.mkdirs(work .. "/suite-cores"))
     assert(Fs.mkdirs(fresh .. "/ci/testdata/portable"))
     assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
     build_resolver(fresh)
@@ -1552,6 +1502,7 @@ local function test_the_portable_suite_stands_on_the_local_suites_verdicts(tmp: 
     local executable = diagnostics .. "/cosmic-portable"
     Fixture.write(executable, [[#!/bin/sh
 if [ "$1" = test ]; then printf '%s\n' "$*" > "$SEEN.words"; env > "$SEEN.env"; fi
+if [ "$1" = help ]; then ls -ld "$COSMIC_PORTABLE_CACHE" > "$SEEN.help"; exit "${HELP_STATUS:-0}"; fi
 exit 0
 ]], 493)
     assert(Fs.write(diagnostics .. "/portable-artifact.before.sha256",
@@ -1584,6 +1535,21 @@ exit 0
       case.event .. ": the portable suite's cores cache: " .. tostring(env["COSMIC_PORTABLE_CACHE"]))
     assert((env["COSMIC_TEST_NO_SHARED"] == "1") == case.shared,
       case.event .. ": COSMIC_TEST_NO_SHARED=" .. tostring(env["COSMIC_TEST_NO_SHARED"]))
+    -- After the suite, the artifact runs once on that cache made read-only, whose mode is then put back.
+    local help = assert(Fs.read(seen .. ".help"))
+    assert(help:find("^dr%-x%-%-%-%-%-%-") ~= nil, case.event .. ": the cache as the artifact ran on it: " .. help)
+    assert(assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff == 0x1c0, case.event .. ": the cache was left read-only")
+    -- Where it cannot run there, the phase fails with its status, and the mode is put back all the same.
+    local failed = Fixture.call("portable-read-only-" .. case.event, append(base, { "platform", "portable" }), project,
+      tmp .. "/logs", context(fake, runner_temp, {
+        TARGET = "x86_64-linux-musl", SEEN = seen, HELP_STATUS = "7",
+        COSMIC_CI_EVENT = case.event, COSMIC_CI_REQUIRE_SANDBOX = "1",
+        COSMIC_VERDICT_CACHE = runner_temp .. "/verdicts/verdicts.db",
+        XDG_CACHE_HOME = tmp .. "/cache",
+      }))
+    assert(failed.result.code == 7, case.event .. ": a failing read-only run gave " .. tostring(failed.result.code) ..
+        ": " .. Fixture.read(failed.err))
+    assert(assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff == 0x1c0, case.event .. ": a failure left the cache read-only")
   end
 end
 
@@ -1597,8 +1563,8 @@ local function test_the_self_boot_runs_unless_ci_skips_it()
   Test.raises(function() Orchestration.self_boot({ COSMIC_CI_SELF_BOOT = "Skip" }) end, "must be run or skip")
 end
 
---- A train's checked jobs each run a share of the checked suite (COSMIC_CI_CHECKED_SHARD, ci.yml's
---- `checked`), and every other run the whole suite, whose run alone checks the C functions.
+--- A train's checked jobs each run a share of the checked suite (COSMIC_CI_SHARD, ci.yml's
+--- `checked`), as a pull request's native jobs do of the native suite; every other run the whole suite, whose run alone checks the C functions.
 local function test_a_share_of_the_checked_suite_runs_only_its_share()
   local Orchestration = require("ci.orchestration")
   local words = { "cosmic", "test", "--census" }
@@ -1608,14 +1574,14 @@ local function test_a_share_of_the_checked_suite_runs_only_its_share()
   assert(#words == 3, "the share was added to the caller's words")
 end
 
---- A share of the checked suite writes the C functions its tests did not enter under the runner's temporary
---- directory, one file a share, for the `ci` gate's join; a whole run, which checks them itself, writes none.
+--- A share of a suite writes the C functions its tests did not enter under the runner's temporary
+--- directory, one file a share, for the gate's join; a whole run, which checks them itself, writes none.
 local function test_a_share_names_where_it_writes_what_it_did_not_enter()
   local Orchestration = require("ci.orchestration")
-  assert(Orchestration.checked_unentered("2/3", "/tmp/r") == "/tmp/r/checked-unentered/share-2.txt")
-  assert(Orchestration.checked_unentered(nil, "/tmp/r") == nil)
-  assert(Orchestration.checked_unentered("2/3", nil) == nil)
-  assert(Orchestration.checked_unentered("two", "/tmp/r") == nil)
+  assert(Orchestration.unentered("2/3", "/tmp/r") == "/tmp/r/unentered/share-2.txt")
+  assert(Orchestration.unentered(nil, "/tmp/r") == nil)
+  assert(Orchestration.unentered("2/3", nil) == nil)
+  assert(Orchestration.unentered("two", "/tmp/r") == nil)
 end
 
 --- The checked suite and the others alike ([`suite_run`]): the words are
@@ -1720,7 +1686,7 @@ local function test_a_listed_module_runs_where_it_would_stand(tmp: string)
 end
 
 --- The darwin suite is a phase of its own (`darwin-suite`, after
---- `local-boundary`), which on the macOS leg, where it stands on
+--- the native suite's), which on the macOS leg, where it stands on
 --- verdicts, runs the listed modules with a row of its own, "darwin",
 --- and fails where they fail. The scheduled run's native suite, `--all`,
 --- runs them already, as does a native suite where none stood (a core
@@ -1772,7 +1738,7 @@ local function test_the_darwin_suite_runs_on_the_macos_legs_gating_runs_alone(tm
       TMPDIR = tmp, COSMIC_CI_EVENT = case.event,
       COSMIC_CI_REQUIRE_SANDBOX = case.sandbox,
       COSMIC_CI_DECLARED_KEYS = if case.sandbox == "1" then "0" else "1" end })
-    for _, phase in ipairs({ "build", "local-boundary", "darwin-suite" }) do
+    for _, phase in ipairs({ "build", "darwin-suite" }) do
       local outcome = Fixture.call("darwin-" .. case.name .. "-" .. phase,
         append(base, { "platform", phase }), project, tmp .. "/logs", env)
       local err = Fixture.read(outcome.err)

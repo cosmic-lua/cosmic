@@ -382,7 +382,7 @@ your home are shown as `~`:
 $ cosmic agent policy
 programs: none run without --commands: the sandbox lets no file but cosmic's own run, whatever x the grants below give
 home: ~/.cache/cosmic/agent/home, kept between sessions, 0.0 KB (cosmic agent policy clear-home empties it)
-network: none
+network: none but a loopback of the command's own
 grants (r reads, w writes, x runs, c creates and removes):
   rx    /bin
   rw    /dev/null
@@ -426,7 +426,9 @@ What the default sandbox holds:
   list them, so `ps`, `pgrep` and `top` fail on macOS, even for its own
   children. The agent also moves its keys and tokens out of its own
   environment as it starts.
-- **Network.** There is none.
+- **Network.** There is none. On Linux a command may use a loopback of
+  its own, so a server can be started and tested. The host's services
+  are not on it.
 
 The kernel holds it. On Linux, a command runs in a root of its own,
 where what was not granted is not there, in its own pid namespace. On

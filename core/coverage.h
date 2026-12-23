@@ -35,6 +35,11 @@ void cosmic_coverage_install (lua_State *L);
  * behind [`cosmic.fuzz`] (core/store.c), and nothing else's. */
 int cosmic_open_budget (lua_State *L);
 
+/* Pushes the table of the raw [`internal.cosmic.steps`]: the count of the
+ * instructions and bytes one call takes, over the same hook. It only
+ * reports, so `require` returns it by its name (core/store.c). */
+int cosmic_open_steps (lua_State *L);
+
 /* `envp`, or, once processes this one starts are to report their C to a
  * test (`children`) or this process takes a profile (core/profile.h), a
  * new array of the same entries plus the names that tell them where:

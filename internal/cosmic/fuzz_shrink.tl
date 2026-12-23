@@ -29,8 +29,9 @@ local record Shrink
     --- Proposals settled without another predicate call.
     cached: integer
     improvements: integer
-    --- `budget` stops at the proposal cap; `exhausted` completes the
-    --- available passes, without claiming a globally minimal failure.
+    --- `budget` stops at the proposal cap and `time` where `expired` said
+    --- so; `exhausted` completes the available passes, without claiming a
+    --- globally minimal failure.
     reason: string
   end
 end
@@ -77,6 +78,7 @@ local record Search
   mut proposals: integer
   mut cached: integer
   mut improvements: integer
+  mut expired: boolean
 end
 
 --- The smallest failing draws found from `draws`, which must fail, and
@@ -85,11 +87,13 @@ end
 --- @param draws {Draw} Draws whose input fails
 --- @param fails Fails Whether a candidate's input still fails
 --- @param max_tries integer The most candidates to check
+--- @param expired function Whether the time to shrink in is over, asked
+--- before each check; a shrink given none has only `max_tries`
 --- @return Shrunk The simplest failing draws found, and how many
 --- candidates were checked
 function Shrink.shrink(draws: {Shrink.Draw}, fails: Shrink.Fails,
-                       max_tries: integer): Shrink.Shrunk
-  local search: Search = { best = draws, tries = 0, proposals = 0, cached = 0, improvements = 0 }
+                       max_tries: integer, expired?: function(): boolean): Shrink.Shrunk
+  local search: Search = { best = draws, tries = 0, proposals = 0, cached = 0, improvements = 0, expired = false }
   local seen: mut {string: boolean} = {}
   local settled: mut {integer: string} = {}
 
@@ -111,6 +115,11 @@ function Shrink.shrink(draws: {Shrink.Draw}, fails: Shrink.Fails,
     -- rejected cannot improve it later. Keep keys, not replay trees.
     if seen[name] == true then
       search.cached = search.cached + 1
+      return false
+    end
+    if expired ~= nil and expired() then
+      -- As if every proposal were spent, which ends each pass.
+      search.proposals, search.expired = max_tries, true
       return false
     end
     seen[name] = true
@@ -224,7 +233,7 @@ function Shrink.shrink(draws: {Shrink.Draw}, fails: Shrink.Fails,
   end
   return { draws = search.best, tries = search.tries, cached = search.cached,
     improvements = search.improvements,
-    reason = if search.proposals >= max_tries then "budget" else "exhausted" end }
+    reason = if search.expired then "time" elseif search.proposals >= max_tries then "budget" else "exhausted" end }
 end
 
 return Shrink

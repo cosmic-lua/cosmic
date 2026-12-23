@@ -2006,27 +2006,26 @@ local function test_cache_names_reach_both_jobs_before_their_restores()
   end
 end
 
---- A project-script proof may write build metadata. It must not run
---- between the native suite's snapshot and its delayed comparison.
-local function test_the_credential_proof_follows_the_native_database_boundary()
+--- A project-script proof may write build metadata, so it runs after the
+--- native suite.
+local function test_the_credential_proof_follows_the_native_suite()
   local jobs = ci_workflow().jobs
   local steps = job_of(jobs, "platform").steps
   local _, suite = step_running(steps, "cosmic-ci platform local-suite")
-  local _, boundary = step_running(steps, "cosmic-ci platform local-boundary")
   local compile, compiled = step_running(steps, "credentials-build.sh")
   local proof, proved = step_running(steps, "credentials-proof.sh")
   local wrapper = assert(Fs.read(SCRIPTS .. "/credentials-build.sh"))
   assert(wrapper:find('"$root/bin/zig" cc', 1, true) and
       wrapper:find('"$root/.github/scripts/credentials-probe.c"', 1, true),
     "credential proof wrapper does not compile the transition helper")
-  assert(suite < boundary and boundary < compiled and compiled < proved,
-    "credential proof setup or dispatch writes across the native database boundary")
+  assert(suite < compiled and compiled < proved,
+    "credential proof setup or dispatch runs before the native suite")
   assert(compile["if"] == "runner.os == 'Linux' && " .. SUITE_RUNS and proof["if"] == compile["if"],
     "credential proof must remain required on every Linux leg's suite but a pull request's")
   assert(proof.shell == "leg-shell --root {0}" and proof["continue-on-error"] == nil,
     "credential proof lost its privileged failure gate")
   local runner, ran = step_running(steps, "run-local-proof.sh")
-  assert(proved < ran, "local runner proof must follow the credential proof and database boundary")
+  assert(proved < ran, "local runner proof must follow the credential proof")
   assert(runner["if"] == compile["if"] and runner.shell == "leg-shell --root {0}" and
       runner["continue-on-error"] == nil, "local runner proof lost its required privileged Linux gate")
 end
@@ -2199,7 +2198,7 @@ end
 --- fails a download now and then; on a train each such failure fails
 --- every change in it. The first try has an `id` and `continue-on-error: true`. The
 --- second try has the same inputs, no `continue-on-error`, and runs `if:
---- steps.<id>.outcome == 'failure'`, so an artifact that is absent still
+--- steps.<id>.outcome == 'failure'` (after `!cancelled() && ` where the first runs whatever failed), so an artifact that is absent still
 --- fails the job. Between them a step with that `if` sleeps and removes
 --- what the first try may have left: its `path`, or for a `path` of
 --- $RUNNER_TEMP itself (which holds more than the download) exactly the
@@ -2212,7 +2211,7 @@ local function test_a_gating_download_is_tried_twice()
       local retried: mut {string: integer} = {}
       for i, step in ipairs(job.steps) do
         local where = file .. " " .. name .. " step " .. tostring(i) .. " " .. (step.name or "")
-        local first_id = (step["if"] or ""):match(RETRY_IF)
+        local first_id = (step["if"] or ""):gsub("^!cancelled%(%) && ", ""):match(RETRY_IF)
         if is_download(step) and first_id ~= nil then
           retries = retries + 1
           assert(step["continue-on-error"] ~= true, where .. ": a second try that tolerates failure passes where the artifact is absent")
@@ -2247,7 +2246,7 @@ local function test_a_gating_download_is_tried_twice()
   assert(retries > 0, "no retried download found: the test reads nothing")
 end
 
---- A pull request runs linux-x86_64's suite, `check` and `product`; a train a job for each part of a Linux leg it runs; a push to main `check` and
+--- A pull request runs linux-x86_64's suite in two halves, `check` and `product`; a train a job for each part of a Linux leg it runs; a push to main `check` and
 --- every Linux leg's suite; the daily scheduled run and a manual run of main all four. A leg has the same values whatever the
 --- run, every entry sets the same values, and alpine-x86_64,
 --- linux-x86_64's runner and target in the alpine image, is the only leg in
@@ -2257,7 +2256,7 @@ local function test_each_kind_of_run_has_its_legs()
   assert(spelled is string and spelled:match(PLATFORM_CHOICE) == Jobs.platform("pr"),
     "ci.yml spells a pull request's jobs otherwise than ci/jobs.tl")
   local pr, train, push, full = platform_legs("pr"), platform_legs("train"), platform_legs("push"), platform_legs("full")
-  assert(names_of(pr) == "check linux-x86_64 product", "a pull request's legs: " .. names_of(pr))
+  assert(names_of(pr) == "check linux-x86_64-1of2 linux-x86_64-2of2 product", "a pull request's legs: " .. names_of(pr))
   assert(names_of(train) == "alpine-x86_64 check linux-aarch64 linux-x86_64 product", "a train's legs: " .. names_of(train))
   -- The product's boot of its own tree (the self-driven fixture's) proves the next pin: the daily run and a manual run
   -- run it, a pull request and a train do not.
@@ -2273,10 +2272,19 @@ local function test_each_kind_of_run_has_its_legs()
       assert(job[key] == leg[key], "a train runs " .. name .. " on another host: " .. key)
     end
   end
-  -- A pull request's jobs are a train's.
+  -- A pull request's jobs are a train's, but for the share a half of the suite runs.
   for name, job in pairs(pr) do
+    local half = name:match("^linux%-x86_64%-(%d)of2$")
+    assert(job["shard"] == (if half == nil then "" else half .. "/2" end), name .. " runs the share " .. tostring(job["shard"]))
     for key, value in pairs(job) do
-      assert(assert(train[name])[key] == value, "a pull request runs " .. name .. " otherwise: " .. key)
+      assert(half ~= nil and (key == "name" or key == "shard") or
+          assert(train[if half == nil then name else "linux-x86_64" end])[key] == value,
+        "a pull request runs " .. name .. " otherwise: " .. key)
+    end
+  end
+  for _, legs in ipairs({ train, push, full }) do
+    for name, job in pairs(legs) do
+      assert(job["shard"] == "", name .. " runs a share of its suite")
     end
   end
   -- So are a push's, which fills the caches both restore. macOS's are the daily run's to save.
@@ -2310,7 +2318,7 @@ local function test_each_kind_of_run_has_its_legs()
   local dispatch = platform_legs("dispatch")
   assert(names_of(dispatch) == "alpine-x86_64 linux-aarch64 linux-x86_64", "a branch's manual run's legs: " .. names_of(dispatch))
   for name, leg in pairs(dispatch) do
-    for _, key in ipairs({ "name", "leg", "part", "runner", "target", "image" }) do
+    for _, key in ipairs({ "name", "leg", "part", "shard", "runner", "target", "image" }) do
       assert(leg[key] == assert(full[name])[key], "a branch's manual run runs " .. name .. " otherwise: " .. key)
     end
   end
@@ -2318,7 +2326,7 @@ local function test_each_kind_of_run_has_its_legs()
   local macos = object_of(inputs["macos"], "the macos input")
   assert(macos["type"] == "boolean" and macos["default"] == false,
     "a manual run cannot ask for macOS, or asks by default")
-  local keys <const>: {string} = { "name", "leg", "part", "runner", "target", "image" }
+  local keys <const>: {string} = { "name", "leg", "part", "shard", "runner", "target", "image" }
   for name, leg in pairs(full) do
     local count = 0
     for _ in pairs(leg) do
@@ -2381,7 +2389,7 @@ local function test_a_train_runs_each_part_in_a_job()
     ["steps.boot.outcome"] = "success", ["steps.assemble.outcome"] = "success",
   }
   local want <const>: {string: string} = {
-    suite = "boot local-suite local-boundary darwin-suite",
+    suite = "boot local-suite darwin-suite",
     product = "boot assemble fixtures",
     check = "boot format",
   }
@@ -2390,8 +2398,7 @@ local function test_a_train_runs_each_part_in_a_job()
     for _, step in ipairs(steps) do
       local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
       local condition = step["if"]
-      -- The portable boundary follows the portable suite wherever it ran (always()).
-      if phase ~= nil and phase ~= "portable-boundary" then
+      if phase ~= nil then
         local runs: Value = true
         if condition ~= nil then
           runs = evaluate("${{ " .. condition .. " }}", leg, "push", "refs/heads/train/1", named)
@@ -2441,8 +2448,6 @@ local function test_cis_tests_run_in_the_suites_alone()
   end
   assert(step_named(steps, "run release Cosmic's native suite")["if"] == SUITE_PART,
     "the native suite runs in `check` or `product`")
-  assert(step_named(steps, "verify the delayed native database boundary")["if"] == SUITE_PART,
-    "the boundary runs in `check` or `product`")
 end
 
 --- The terms `condition` ANDs at its top level, outside any parentheses.
@@ -2635,7 +2640,7 @@ local function test_a_train_refuses_its_own_refs_caches()
   local action, action_at = step_with_id(ci.steps, "driver")
   assert(recheck["if"] == ON_TRAIN and recheck["continue-on-error"] == nil and
       map_of(recheck.env)["GH_TOKEN"] == "${{ github.token }}" and
-      (recheck.run or ""):find("cosmic-ci ref-caches", 1, true) ~= nil and fetch["if"] == ON_TRAIN and
+      (recheck.run or ""):find("cosmic-ci ref-caches", 1, true) ~= nil and fetch["if"] == "github.event_name == 'pull_request' || " .. ON_TRAIN and
       (fetch.run or ""):find("cosmic-driver.sh", 1, true) ~= nil and fetch_at < recheck_at and recheck_at < passed_at and
       passed_at < action_at and action["if"] == FULL_RUNS,
     "the gate checks the train's ref's caches otherwise")
@@ -2773,8 +2778,7 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
     end
   end
   local env = map_of(checked.env)
-  assert(env["COSMIC_CI_CHECKED_SHARD"] == "${{ matrix.shard }}" and
-      env["COSMIC_CI_NARROWING_SHARD"] == "${{ matrix.shard }}" and env["COSMIC_WORKER"] == "${{ matrix.worker }}",
+  assert(env["COSMIC_CI_SHARD"] == "${{ matrix.shard }}" and env["COSMIC_WORKER"] == "${{ matrix.worker }}",
     "the share does not reach the suite, or a share keys its verdicts apart")
   assert(param(step_with_id(checked.steps, "verdicts"), "host") == "${{ matrix.worker }}",
     "a phase restores another phase's verdicts")
@@ -2985,7 +2989,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   end
 end
 
---- A pull request runs, in three jobs at once, linux-x86_64's native suite, the format check and root tests, and
+--- A pull request runs, in four jobs at once, linux-x86_64's native suite, the format check and root tests, and
 --- assemble and the regressions, as the train does, so a failure there shows before the change joins one. The format check covers the paths the
 --- pull request changed since its merge base with main (`cosmic check --changed`, every check spanning files over the
 --- whole tree), the markers held to that base. The suite stands on main's verdicts. No saved cache, and no other job.
@@ -2994,7 +2998,8 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   assert(ci["on"]["pull_request"] ~= nil, "a pull request runs nothing")
   local steps = job_of(ci.jobs, "platform").steps
   local want <const>: {string: string} = {
-    ["linux-x86_64"] = "boot local-suite local-boundary darwin-suite",
+    ["linux-x86_64-1of2"] = "boot local-suite darwin-suite",
+    ["linux-x86_64-2of2"] = "boot local-suite darwin-suite",
     check = "boot format changed-types changed-unsandboxed",
     product = "boot assemble fixtures changed-core",
   }
@@ -3007,7 +3012,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
     local ran: mut {string} = {}
     for _, step in ipairs(steps) do
       local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
-      if phase ~= nil and phase ~= "portable-boundary" then
+      if phase ~= nil then
         local runs: Value = true
         if step["if"] ~= nil then
           runs = evaluate("${{ " .. step["if"]! .. " }}", leg, "pull_request", "refs/pull/1/merge", named)
@@ -3050,22 +3055,29 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   end
 end
 
---- Each share of the checked suite uploads the C functions its tests did
---- not enter, and the `ci` gate joins the lists of a run that holds every
---- share (a train's that changes the core, a manual run's), so a function no
---- test enters fails the train, not the daily run alone, which
---- runs the suite whole.
-local function test_the_gate_joins_the_checked_shares_c_functions()
+--- Each share of a suite uploads the C functions its tests did
+--- not enter, and the gate joins the lists of a run that holds every
+--- share (a pull request's halves of the native suite; of the checked suite, a train's that changes the core and a
+--- manual run's), so a function no test enters fails that run, not the first that runs the suite whole. A red half
+--- hides none: its list and the join run whatever failed.
+local function test_the_gate_joins_the_shares_c_functions()
   local jobs = ci_workflow().jobs
+  local half = step_named(job_of(jobs, "platform").steps, "upload the C functions this half's tests did not enter")
+  assert(half["if"] == "!cancelled() && matrix.shard != '' && steps.release-suite.outcome != 'skipped'", tostring(half["if"]))
+  assert(map_of(job_of(jobs, "platform").env)["COSMIC_CI_SHARD"] == "${{ matrix.shard }}", "a half runs the whole suite")
   local upload = step_named(job_of(jobs, "checked").steps, "upload the C functions this share's tests did not enter")
   assert(upload["if"] == "matrix.phase == 'checked' && matrix.shard != ''", tostring(upload["if"]))
-  assert(with_of(upload)["name"] == "checked-unentered-${{ matrix.name }}", tostring(with_of(upload)["name"]))
+  assert(with_of(upload)["name"] == "unentered-${{ matrix.name }}", tostring(with_of(upload)["name"]))
   assert(with_of(upload)["overwrite"] == true, "a share's job run again cannot upload its list again")
+  for _, key in ipairs({ "name", "path", "overwrite", "retention-days" }) do
+    assert(with_of(half)[key] == with_of(upload)[key], "a half uploads its list otherwise: " .. key)
+  end
   local gate = job_of(jobs, "ci").steps
   local download = step_with_id(gate, "unentered-download")
-  assert(download["if"] == "needs.checked.result == 'success' && needs.jobs.outputs.join == 'run'", tostring(download["if"]))
-  assert(with_of(download)["pattern"] == "checked-unentered-*", tostring(with_of(download)["pattern"]))
-  local join = step_named(gate, "fail for a C function no checked share entered")
+  assert(download["if"] == "!cancelled() && (github.event_name == 'pull_request' || needs.checked.result == 'success' && needs.jobs.outputs.join == 'run')", tostring(download["if"]))
+  assert(with_of(download)["pattern"] == "unentered-*", tostring(with_of(download)["pattern"]))
+  local join = step_named(gate, "fail for a C function no share entered")
+  assert((join["if"] or ""):find("^!cancelled%(%) && ") ~= nil, "a red half hides the C functions no half entered")
   assert(tostring(join.run):find("cosmic-ci unentered-join", 1, true) ~= nil, tostring(join.run))
 end
 
