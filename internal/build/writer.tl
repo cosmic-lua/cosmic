@@ -1138,7 +1138,7 @@ local function project(handle: work.Handle,
       return false, tostring(unstubbed_trouble)
     end
     if #unstubbed > 0 then
-      return false, unstubbed[1]:text(1) .. ": the projection holds no stub of it (build/stub.tl)"
+      return false, unstubbed[1]:text(1) .. ": the projection holds no stub of it (internal/build/syntax_stub.tl)"
     end
   end
   local carried_main, main_trouble = db:run(

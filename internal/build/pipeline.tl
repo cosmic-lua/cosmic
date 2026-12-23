@@ -535,7 +535,7 @@ local function stub_trouble(m: Module, built: Pipeline.Built, result: Driver.Out
     return m.file .. ": its stub keeps every statement, so a project's checker " ..
       "would read and load all of it: a standard-library module must end by returning a " ..
       "name whose last top-level declaration spells its type (`local record M ... end`, " ..
-      "a local function, or `local m: M = ...`) (internal/build/stub.tl)"
+      "a local function, or `local m: M = ...`) (internal/build/syntax_stub.tl)"
   end
   local stubbed = built.stubbed or TreeProgram.build(built.index, built.globals, false, stubs_of(built), built.standard,
     TreeProgram.meant(built.index, built.project ~= true))
@@ -544,7 +544,7 @@ local function stub_trouble(m: Module, built: Pipeline.Built, result: Driver.Out
   local why = stub_verdict(made, built.build, result, stubbed)
   stubbed:retire(m.path)
   if why ~= "" then
-    return m.file .. ": the stub a project's checker reads in its place (internal/build/stub.tl) cannot stand for its source: " .. why
+    return m.file .. ": the stub a project's checker reads in its place (internal/build/syntax_stub.tl) cannot stand for its source: " .. why
   end
   return ""
 end

@@ -9,8 +9,8 @@
  * refuses a function whose annotation is missing a slot. A binding
  * cannot exist without its type, and the C surface cannot grow without
  * a diff in this file -- or in core/process.h, which declares, in the
- * same grammar, the calls only [`cosmic.child`], [`cosmic.proc`] and
- * [`internal.build.confine`] are handed, as the raw [`internal.cosmic.process`].
+ * same grammar, the raw [`internal.cosmic.process`], which only cosmic's
+ * own tree is handed (doc/design.md lists the modules that require it).
  *
  * Two shapes, and no third. An argument-shape error -- a degenerate
  * input no correct program passes -- raises. A failure a correct caller
