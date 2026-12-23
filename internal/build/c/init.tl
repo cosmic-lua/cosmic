@@ -146,7 +146,8 @@ local target_tells <const>: {string} = {
   "__amd64__", "__NR_", "COSMIC_TARGET",
 }
 --- The macros that tell a target of another system, or of another architecture, from the first: the analyzer, which
---- takes seconds over a large file, reads a file for such a target only where its text names one.
+--- takes seconds over a large file, reads a file for such a target only where its text names one. They do not tell a
+--- branch on a macro of a system header alone (`MSG_NOSIGNAL`).
 local system_tells <const>: {string} = { "__APPLE__", "__MACH__", "__linux__" }
 local machine_tells <const>: {string} = { "__aarch64__", "__arm64__", "__x86_64__", "__amd64__" }
 

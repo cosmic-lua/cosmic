@@ -80,8 +80,8 @@ local function test_no_cached_step_is_keyed_by_zigs_path()
     "zigCommand names no zig, or no pin")
 end
 
---- The closure check reads the C for the shipped targets. For zig's native target, on a glibc host, it read glibc's
---- headers, which no core is built with. Its run is cached, so the files of the closure are its inputs.
+--- The closure check reads the C for the shipped targets. For zig's native target, on a glibc host, it would read
+--- glibc's headers, which no core is built with. Its run is cached, so the files of the closure are its inputs.
 local function test_the_closure_check_reads_for_the_shipped_targets()
   local source = assert(Fs.read("build.zig"))
   local body = assert(source:match("\nfn closureChecks%((.-)\n}\n"))

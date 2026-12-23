@@ -11,8 +11,9 @@ because the core's calls take const-dropping casts by design.
 
 `cosmic check` runs clang's static analyzer over the same files, and
 fails on a finding. A file that names a macro of another system or
-architecture, such as `__APPLE__`, is also analyzed for the target that has
-it, so a finding in macOS code fails on Linux. `cosmic fix` does the same
+architecture, such as `__APPLE__`, or includes a header of the tree that
+does, is also analyzed for the target that has it. So a finding in macOS
+code fails on Linux. `cosmic fix` does the same
 for each file it is given. A pass is kept in the build directory, and a file
 whose inputs have not changed is not analyzed again. No build runs the
 analyzer.
