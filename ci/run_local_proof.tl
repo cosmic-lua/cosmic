@@ -46,6 +46,8 @@ local function prove(argv: {string}): integer
   local account = assert(Proc.user("daemon"))
   assert(account.uid ~= 0 and account.gid ~= 0)
   local scratch = assert(sys.mkdtemp("/tmp/cosmic-local-proof.XXXXXX"))
+  -- A leg's /tmp belongs to the runner's user, who could replace what is there: root's caches stand elsewhere.
+  local callers = assert(sys.mkdtemp("/root/cosmic-local-callers.XXXXXX"))
   local ok, why = pcall(function(): boolean
     assert(Fs.chmod(scratch, 0x1ed))
     local root, state = scratch .. "/source tree", scratch .. "/state space"
@@ -206,7 +208,6 @@ printf 'error: fixture phase\n'
     assert(assert(Fs.stat(booting .. "/zig-build")).uid == account.uid)
     -- A first candidate's driver gets a copy of root's compiles, its own. Where another user could change which file
     -- the path leads to, or has put a link on it, nothing is copied: that file would be one root alone may read.
-    local callers = scratch .. "/callers"
     local own = callers .. "/cosmic/build"
     assert(Fs.mkdirs(own, 0x1c0))
     do
@@ -219,7 +220,7 @@ printf 'error: fixture phase\n'
     good(run({ "build" }))
     local copied = assert(Fs.stat(scratch .. "/first/cache/cosmic/build/cache.db"))
     assert(copied.uid == account.uid and copied.gid == account.gid and copied.mode & 0x3f == 0)
-    local linked = scratch .. "/linked"
+    local linked = callers .. "/linked"
     assert(Fs.mkdirs(linked .. "/cosmic/build"))
     assert(Fs.symlink(own .. "/cache.db", linked .. "/cosmic/build/cache.db"))
     for number, case in ipairs({
@@ -252,12 +253,14 @@ printf 'error: fixture phase\n'
     return true
   end)
   local removed, trouble = Fs.remove_tree(scratch)
+  local cleared, uncleared = Fs.remove_tree(callers)
   assert(runtime_scratch() == initial_scratch, "runtime grant survived proof failure")
   local after = assert(Fs.stat(program))
   assert(after.uid == cached.uid and after.mode == cached.mode and after.ino == cached.ino and
       Hash.hex_sha256((assert(Fs.read(program)))) == cache_digest, "private runtime cache changed")
   if not ok then error(why) end
   assert(removed, trouble)
+  assert(cleared, uncleared)
   print("run-local: PASS (real credentials, physical ownership, snapshot, rerun and refusal)")
   return 0
 end
