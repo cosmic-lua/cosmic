@@ -57,7 +57,7 @@ local record ZigFetch
     download: function(url: string, path: string, opts: Http.DownloadOptions): Failure?
     sleep: function(ns: integer)
     now: function(): integer
-    say: function(line: string)
+    say?: function(line: string)
   end
 end
 
@@ -213,10 +213,9 @@ end
 --- each source, its last trouble and how long that attempt ran.
 function ZigFetch.fetch(urls: {string}, path: string, sha256: string,
                         via?: ZigFetch.Fetcher): boolean, string
-  local fetcher: ZigFetch.Fetcher = { download = http_download, sleep = real_sleep, now = Clock.monotonic_ns,
-    say = say_on_stderr }
+  local fetcher: ZigFetch.Fetcher = { download = http_download, sleep = real_sleep, now = Clock.monotonic_ns }
   if via ~= nil then fetcher = via end
-  local download, sleep, now, say = fetcher.download, fetcher.sleep, fetcher.now, fetcher.say
+  local download, sleep, now, say = fetcher.download, fetcher.sleep, fetcher.now, fetcher.say or say_on_stderr
   local deadline = now() + BUDGET_NS
   local last: mut {string:string} = {}
   local wrong: mut {string:boolean} = {}
@@ -302,6 +301,7 @@ local function unpack(work: string, version: string, host: string,
   if not ok then
     return nil, "download of " .. name .. " failed: " .. dtrouble
   end
+  say_on_stderr("unpacking " .. name)
   local written, xtrouble = Archive.extract(archive, work)
   if written == nil then
     return nil, archive .. ": " .. tostring(xtrouble)

@@ -4,12 +4,16 @@
 --- network: every download is a stand-in or comes from a scripted
 --- server.
 
+local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
+local Test = require("cosmic.test")
 local ZigFetch = require("internal.build.zig_fetch")
 local support = require("internal.build.test_support_fixture")
+
+Test.policy{ profiles = { "cosmic" } }
 
 local function test_a_failed_install_leaves_no_scratch_directory(tmp: string)
   local cache = tmp .. "/cache"
@@ -166,6 +170,23 @@ local function test_fetch_tells_of_each_download_as_it_starts_and_ends(tmp: stri
     "downloading http://two",
     "downloaded in 3 s",
   }, "\n"), table.concat(said, "\n"))
+end
+
+--- Those lines go to stderr: stdout is what internal/build/zig.tl takes for the trouble.
+local function test_fetch_tells_of_a_download_on_stderr_alone(tmp: string)
+  local started = Test.cosmic({ "-e", string.format([[
+local Fs = require("cosmic.fs")
+local ZigFetch = require("internal.build.zig_fetch")
+assert(ZigFetch.fetch({ "http://one" }, %q, "abc", {
+  download = function(_url, path, _opts) assert(Fs.write(path, "tarball")) return nil end,
+  sleep = function(_ns) end,
+  now = function() return 0 end,
+}))
+]], tmp .. "/z") }, { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.ok, result.stderr)
+  assert(result.stderr == "bin/zig: downloading http://one\nbin/zig: downloaded in 0 s\n", result.stderr)
+  assert(result.stdout == "", result.stdout)
 end
 
 local function test_fetch_moves_past_a_sha_mismatch_and_never_asks_that_source_again(tmp: string)
