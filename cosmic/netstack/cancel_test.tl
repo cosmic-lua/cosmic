@@ -1,4 +1,4 @@
---- A cancelled task's accept and receive on a stack fail though something
+--- A cancelled task's accept, receive and read on a stack fail though something
 --- is queued, which they leave, and a loop that always has something
 --- queued gives other tasks the turn to cancel it.
 
@@ -8,7 +8,7 @@ local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local Poll = require("cosmic.poll")
 
---- How many connections or datagrams are queued.
+--- How many connections, datagrams or bytes are queued.
 local QUEUED <const> = 20
 
 --- Something queued at a stack: `take` takes one, waiting for it, and
@@ -18,7 +18,7 @@ local record Queue
   put: function()
 end
 
---- Runs `body` with a listener's queue, then with a UDP socket's.
+--- Runs `body` with a listener's queue, then with a UDP socket's, then with a connection's bytes.
 local function each(body: function(q: Queue))
   Poll.run(function()
     local stacks: mut {string: Netstack.Stack} = {}
@@ -47,6 +47,18 @@ local function each(body: function(q: Queue))
         return true
       end,
       put = function() assert(sender:send("queued", Net.udp("100.64.0.2", 53))) end,
+    })
+    local server = assert(b:listen(81, { timeout_ns = Clock.seconds(5) }))
+    local writer = assert(a:dial("100.64.0.2", 81, { timeout_ns = Clock.seconds(5) }))
+    local reader = assert(server:accept())
+    body({
+      take = function(wait_ns?: integer): (true) | (nil, Failure)
+        reader:set_timeout(wait_ns or Clock.seconds(5))
+        local byte, why = reader:read(1)
+        if byte == nil then return nil, why end
+        return true
+      end,
+      put = function() assert(writer:write("q")) end,
     })
     a:close()
     b:close()
