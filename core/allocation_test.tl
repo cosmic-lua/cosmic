@@ -46,6 +46,7 @@ local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
 local Slots = require("cosmic.template.slots")
 local raw_html = require("internal.cosmic.html")
+local Hpack = require("cosmic.http.hpack")
 local Http = require("cosmic.http")
 -- The raw trust store, whose loading the roots walk refuses.
 local raw_x509 = require("internal.cosmic.x509")
@@ -1239,6 +1240,17 @@ local function test_html_leaves_nothing_whenever_an_allocation_fails()
   end)
   assert(ended > 0, "a safe value is an allocation")
   assert_c_heap(bytes, blocks, "escaping under refusal")
+end
+
+--- The Huffman code of header text is written into Lua's own buffer; a refusal as it grows raises, and leaves nothing.
+local function test_the_header_code_leaves_nothing_whenever_an_allocation_fails()
+  local text = ("a header's value "):rep(400)
+  local coded = Hpack.huffman_encode(text)
+  local ended = AllocationFixture.under_every_failure(function()
+    assert(Hpack.huffman_encode(text) == coded and Hpack.huffman_decode(coded) == text)
+    assert(Hpack.huffman_decode(coded .. "\xff\xff\xff\xff") == nil)
+  end)
+  assert(ended > 0, "a text past the inline buffer allocates")
 end
 
 --- `decode` holds a yyjson document and `encode` its output on the C
