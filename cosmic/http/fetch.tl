@@ -154,36 +154,21 @@ local class Body is Stream.Reader
   mut timer?: Poll.Task
   mut timed_out: boolean
   mut closed: boolean
-  --- The body's end was read, and the connection let go.
-  mut done: boolean
   skip?: function(Body, n: integer): (true) | (nil, Failure)
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if self.closed then return nil, Failure.new("http: the response is closed") end
-    if self.done then return false end
     local chunk, why = self.response:read(max_bytes)
-    if chunk == nil then return nil, self:cause(why) end
-    -- What the server has yet to read of the request's body would be lost
-    -- with the connection.
-    if chunk == false and self.response:early() then
-      local taken, lost = self.client:ping()
-      if not taken then return nil, self:cause(lost) end
+    if chunk == nil then
+      if self.timed_out then
+        return nil, Failure.timeout("http: the request took longer than opts.timeout_ns")
+      end
+      return nil, why
     end
     -- At the end the connection and the timer go, so a caller that does
     -- not close holds no task of the run open.
-    if chunk == false then
-      self.done = true
-      self:release()
-    end
+    if chunk == false then self:release() end
     return chunk
-  end
-
-  --- `why` a wait failed: the request's timeout, where that ended it.
-  function cause(self, why: Failure): Failure
-    if self.timed_out then
-      return Failure.timeout("http: the request took longer than opts.timeout_ns")
-    end
-    return why
   end
 
   --- Ends the timer and the connection; the body read so far stays.
@@ -698,7 +683,7 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failu
     client:close()
     return nil, refused
   end
-  local reader: Body = { response = response, client = client, timer = nil, timed_out = false, closed = false, done = false, skip = nil }
+  local reader: Body = { response = response, client = client, timer = nil, timed_out = false, closed = false, skip = nil }
   if deadline ~= nil then
     local left = Clock.left(deadline) or 0
     reader.timer = Poll.spawn(function()
