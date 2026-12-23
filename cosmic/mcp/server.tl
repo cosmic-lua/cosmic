@@ -1972,7 +1972,7 @@ local function streamed(self: State, message: wire.Message, req: HttpServer.Requ
   local expires = if grant ~= nil then grant.expires else nil end
   local body: EventReader = { notifier = notifier, flight = flight, queue = {}, head = 1, tail = 1, finished = false,
     latest = nil, answer = nil, task = nil, skip = nil,
-    ends_ns = if expires ~= nil then expires * 1000000000 else nil end }
+    ends_ns = if expires ~= nil then Clock.seconds(math.max(0, math.min(expires, math.maxinteger // 1000000000))) else nil end }
   flight.emit = function(text: string, lossy: boolean)
     if body.finished then return end
     if lossy then
@@ -2245,7 +2245,7 @@ local function listening(parsed: Flags.Parsed, at: string): (Listening) | (nil, 
     end
     authorize = McpServer.bearer(token)
   elseif anyone then
-    if not Net.is_loopback(address) then
+    if not Net.loopback(address) then
       return nil, Failure.new("--anyone serves every caller, so only on a loopback host, not " .. at)
     end
     authorize = McpServer.anyone

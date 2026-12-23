@@ -150,7 +150,7 @@ local function outside(name: string, integers: {integer}): string
   if low == nil or high == nil then
     return "true"
   end
-  if high - low + 1 == #integers then
+  if low + (#integers - 1) == high then
     if low == high then
       return name .. " ~= " .. literal(low)
     end

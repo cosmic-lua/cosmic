@@ -512,9 +512,9 @@ function shared_compiles.look_compressed(cache: shared_compiles.Cache, key: impo
   local row = rows[1]
   if row == nil then return nil, "" end
   local found: importer.Shared.Compressed = { path = key.path, sha256 = key.sha256, rules = key.rules, core = key.core,
-    gzip = if row:is_null(1) then nil else bytes_at(row, 1) end,
-    zstd = if row:is_null(2) then nil else bytes_at(row, 2) end }
-  if (not row:is_null(1) and found.gzip == nil) or (not row:is_null(2) and found.zstd == nil) or
+    gzip = if row:null(1) then nil else bytes_at(row, 1) end,
+    zstd = if row:null(2) then nil else bytes_at(row, 2) end }
+  if (not row:null(1) and found.gzip == nil) or (not row:null(2) and found.zstd == nil) or
       text_at(row, 3) ~= compressed_digest(found) then
     local _, _ = cache.db:run("DELETE FROM " .. compressed ..
         " WHERE path = ?1 AND sha256 = ?2 AND rules = ?3 AND core = ?4", where)

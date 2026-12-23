@@ -74,7 +74,7 @@ local function test_print_json_is_five_on_what_json_cannot_hold_and_on_a_lost_wr
 end
 
 local function test_standard_input_is_read_unless_it_is_a_terminal()
-  if Proc.is_tty(Fs.stdin) then
+  if Proc.tty(Fs.stdin) then
     local reader, why = bare.stdin()
     assert(reader == nil and why:find("is a terminal", 1, true) ~= nil, why)
     local text, text_why = bare.read_all(bare.stdin)

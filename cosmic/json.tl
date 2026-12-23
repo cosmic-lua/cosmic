@@ -1503,7 +1503,7 @@ function Json.get(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
       local position = step
       if position < 0 then position = last_position(t) + 1 + position end
       if position < 1 then
-        return refuse(("no element %d from the end at %s"):format(-step, at_pointer(reached)))
+        return refuse(("no element %s from the end at %s"):format(tostring(step):sub(2), at_pointer(reached)))
       end
       reached = reached .. "/" .. tostring(position - 1)
       at = t[position]
@@ -1602,7 +1602,7 @@ function Check.changed(at: any, steps: Json.Steps, i: integer, reached: string,
   local position = step
   if position < 0 then position = count + 1 + position end
   if position < 1 then
-    return refuse(("no element %d from the end at %s"):format(-step, at_pointer(reached)))
+    return refuse(("no element %s from the end at %s"):format(tostring(step):sub(2), at_pointer(reached)))
   end
   local here = reached .. "/" .. tostring(position - 1)
   local child = t[position]

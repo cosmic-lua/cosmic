@@ -802,6 +802,16 @@ local function test_a_function_two_targets_define_is_each_files_own(tmp: string)
   none(only(checked(tmp, sources, { "linux.c", "mac.c", "third.c" }), "single-file"))
 end
 
+--- The C the Wuffs compiler made, in a `_wuffs.h`, belongs to the one file that includes it, and no function of it is
+--- said to be shared.
+local function test_the_c_of_a_wuffs_parser_is_its_files_own(tmp: string)
+  local made: {string: string} = {
+    ["some_wuffs.h"] = "int made (int n);\nint made (int n) { return n + 1; }\n",
+    ["some.c"] = "#include \"some_wuffs.h\"\nint some (void) { return made(2); }\n",
+  }
+  none(only(checked(tmp, made, { "some.c" }), "single-file"))
+end
+
 --- With one file of two checked, what the other refers to is not
 --- known, and nothing is said.
 local function test_a_partial_check_says_nothing_of_sharing(tmp: string)

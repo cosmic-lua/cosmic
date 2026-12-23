@@ -181,8 +181,8 @@ local record Oidc
     --- `login_hint`, `hd`, ...). Those the flow sets itself are refused.
     params?: {string: string}
     --- The algorithms the ID token may be signed with: all of
-    --- [`Jose.Alg`]'s by default.
-    algs?: {Jose.Alg}
+    --- [`Jose.Algorithm`]'s by default.
+    algs?: {Jose.Algorithm}
     --- The provider's metadata, given where it serves no discovery:
     --- then nothing is discovered.
     provider?: Provider
