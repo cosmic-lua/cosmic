@@ -80,7 +80,7 @@ words>`, `uses <symbol>`, `sql '<statement>'`, `todos list <paths>`.
 Each checker finding not yet removed is held where it occurs by a trailing
 marker such as `-- checked: map_field` ([`doc/contributing.md`], "markers
 only fall"). A finding with no marker fails, and a new marker is refused.
-`bin/cosmic fix .` removes a stale marker: commit what it wrote. A guide's
+`bin/cosmic fix` removes the stale markers of the files it is given: commit what it wrote. A guide's
 code block and `ci/testdata` hold no markers, so a finding there fails.
 
 ## tests

@@ -386,6 +386,63 @@ local function test_input_nested_past_the_limit_is_refused_not_overflowed()
   assert(#ok.errors == 0, "150 levels are fine")
 end
 
+--- A fix that is a respelling moves no token: the text with each written in parses, and is as long as the source. Where a fix
+--- would move one, the error carries none.
+local function test_an_error_whose_fix_moves_no_token_carries_it()
+  local cases: {{string}} = {
+    { "local x: T | nil = 1", "local x: T?      = 1" },
+    { "local x: T? | nil", "local x: T?      " },
+    { "local x: {string: A.B|nil}", "local x: {string: A.B?   }" },
+    { "local x: {A<B | nil>}", "local x: {A<B?     >}" },
+    { "local x: T??", "local x: T? " },
+    { "local t = { 1; 2, 3; }", "local t = { 1, 2, 3, }" },
+    { "local f = function(a: integer,) end", "local f = function(a: integer ) end" },
+    { "global x = 1", "local  x = 1" },
+    { "local x = a != b and c!= d", "local x = a ~= b and c~= d" },
+    { "local x: functional | nil", "local x: functional?     " },
+    { "local x: nil | T" },
+    { "local x: A | B | nil" },
+    { "local x: T\n  | nil" },
+    { "local x: (function(): T) | nil", "local x: (function(): T)?     " },
+    { "local x = a ! = b" },
+  }
+  for _, case in ipairs(cases) do
+    local source, want = assert(case[1]), case[2]
+    local errors = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", "tl").errors
+    assert(#errors > 0, source .. " parses")
+    local text = source
+    local whole = true
+    for _, e in ipairs(errors) do
+      local repair = e.repair
+      if repair == nil then
+        whole = false
+      else
+        text = text:sub(1, repair.offset - 1) .. repair.text .. text:sub(repair.offset + #repair.text)
+      end
+    end
+    assert(whole == (want ~= nil), source .. ": " .. text)
+    if want ~= nil then
+      assert(text == want, source .. ": " .. text)
+      assert(#Parser.parse(Lexer.lex(text, "t.tl"), "t.tl", "tl").errors == 0, text .. " does not parse")
+    end
+  end
+end
+
+--- The form to write for a union with `nil` is one the grammar takes, whatever `?` its type has already.
+local function test_a_nil_union_of_an_optional_type_is_told_to_write_one_mark()
+  local errors = Parser.parse(Lexer.lex("local x: T?? | nil", "t.tl"), "t.tl", "tl").errors
+  assert(#errors == 2 and assert(errors[2]).code == "nil_union" and assert(errors[2]).fix == "write `T?`", assert(errors[2]).fix)
+end
+
+--- `!=` is one error, however it is spaced, and what follows it is read.
+local function test_a_not_equal_of_c_is_one_error()
+  for _, source in ipairs({ "if a != b then f() end", "return x == 1 or y ! = 2", "local z = -a != b + 1", "f() != 3",
+      "do f() != 3 end" }) do
+    local errors = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", "tl").errors
+    assert(#errors == 1 and assert(errors[1]).code == "stray_byte", source .. ": " .. tostring(#errors))
+  end
+end
+
 local function test_a_declaration_file_holds_only_what_the_draft_lists()
   local good: {string} = {
     "local x = require(\"m\")\nlocal type t = require(\"n\")\nlocal record R\nend\nreturn R",
