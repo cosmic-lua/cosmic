@@ -1094,6 +1094,9 @@ local class Lock
   end
 end
 
+--- Asks for both halves of `lock` on `path`, waiting up to `wait_ns` in all: "held", "busy", or "gone" where `path` is
+--- no longer the file asked for, as `cosmic cache clean` sets a build directory aside under its lock. Nil and why
+--- where it cannot be asked for.
 local function take(lock: Lock, path: string, wait_ns: integer): string?, string
   local started = Clock.monotonic_ns()
   local flocked, trouble, errno = sys.flock(lock.fd, "exclusive", Clock.ceil(wait_ns, MS))
@@ -1101,6 +1104,9 @@ local function take(lock: Lock, path: string, wait_ns: integer): string?, string
     if sys.errno_name(errno) == "ETIMEDOUT" then return "busy", "" end
     return nil, path .. ": " .. trouble
   end
+  local own, _ = sys.fstat(lock.fd)
+  local st, _ = sys.stat(path)
+  if own == nil or st == nil or own.dev ~= st.dev or own.ino ~= st.ino then return "gone", "" end
   local kind, kind_trouble = sys.flock_kind(lock.fd)
   if kind == nil then return nil, path .. ": " .. kind_trouble end
   if kind == "apart" then
@@ -1120,25 +1126,24 @@ local function take(lock: Lock, path: string, wait_ns: integer): string?, string
   return "held", ""
 end
 
---- Takes the boot's lock, or accepts a parent's handoff only when it
---- names the held descriptor's inode. One wait budget covers both halves.
---- Both are let go when the callback ends, including on an exception.
-function Zig.with_lock(output: string, environment: {string:string},
-                       run: function({string:string}): integer): integer
-  local out = output
-  local made, made_trouble = Fs.mkdirs(out)
+--- Runs `run` under the lock of the build directory `out`, as [`Zig.with_lock`] says; nil where that directory is gone
+--- once the lock is had, or was before it was asked for.
+local function under_lock(out: string, environment: {string:string},
+                          run: function({string:string}): integer): integer?
+  local made, made_trouble = Fs.mkdirs(out, 0x1c0)
   if not made then
     log:complain(out .. ": " .. tostring(made_trouble))
     return 1
   end
   local path = out .. lock_name
-  local fd, open_trouble = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x1a4)
+  local fd, open_trouble, open_errno = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x1a4)
   if fd == nil then
+    if open_errno == sys.ENOENT then return nil end
     log:complain(path .. ": " .. open_trouble)
     return 1
   end
   local descriptor: integer = fd
-  local function hold(lock: Lock): integer
+  local function hold(lock: Lock): integer?
     local taken, trouble = take(lock, path, 0)
     local handed = false
     if taken == "busy" then
@@ -1169,6 +1174,7 @@ function Zig.with_lock(output: string, environment: {string:string},
       log:complain(trouble)
       return 1
     end
+    if taken == "gone" then return nil end
     if not handed then
       local aside = out .. holder_name .. "." .. tostring(Proc.pid())
       local written, _ = Fs.write(aside, tostring(Proc.pid()) .. "\nrebuild\n")
@@ -1183,6 +1189,20 @@ function Zig.with_lock(output: string, environment: {string:string},
   end
   local lock <close>: Lock = { fd = fd, db = nil }
   return hold(lock)
+end
+
+--- Takes the boot's lock, or accepts a parent's handoff only when it
+--- names the held descriptor's inode. One wait budget covers both halves.
+--- Both are let go when the callback ends, including on an exception.
+--- A build directory that is gone once the wait ends is made again, and its lock asked for, three times in all.
+function Zig.with_lock(output: string, environment: {string:string},
+                       run: function({string:string}): integer): integer
+  for _ = 1, 3 do
+    local status = under_lock(output, environment, run)
+    if status ~= nil then return status end
+  end
+  log:complain(output .. ": the build directory goes away each time its lock is taken")
+  return 1
 end
 
 --- The exit status of a boot that ended where its stage refused the tree,

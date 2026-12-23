@@ -95,6 +95,19 @@ local function test_a_lock_that_cannot_be_opened_says_why(tmp: string)
   assert(trouble:find(tmp .. "/missing: ", 1, true), trouble)
 end
 
+--- A build directory that is gone when its lock is asked for is made again, private, and holds the lock. A claim, which
+--- is for a pass over directories that are there, makes none.
+local function test_a_directory_that_is_gone_is_made_again(tmp: string)
+  local root = tree(tmp)
+  local directory = support.build_dir(root)
+  assert(Fs.remove_tree(directory))
+  local claimed, trouble = rebuild_lock.claim(directory)
+  assert(claimed == nil and trouble == directory .. "/rebuild.lock: its directory is gone", trouble)
+  assert(rebuild_lock.take(root, 0) == "held")
+  rebuild_lock.release()
+  assert(assert(sys.stat(directory)).mode & 0xfff == 0x1c0)
+end
+
 --- A process that holds a checkout's lock takes it again at once, as a
 --- `cosmic test` run's guard does when it finds the tool stale and
 --- rebuilds it (internal.build.reboot's `serialize`): the run does not wait on
