@@ -210,17 +210,27 @@ local function named_at(text: string, filename: string, old: string): {string: i
   return out
 end
 
---- What [`refused_edits`] makes of the tree: the new text of each file it changes, by path from the root, and how many
---- places it renames.
+--- A line of a file the rename left as it was, and why.
+local record Left
+  file: string
+  line: integer
+  why: string
+end
+
+--- What [`refused_edits`] makes of the tree.
 local record Edited
+  --- The new text of each file it changes, by path from the root, and how many places it renames.
   texts: {string: string}
   places: integer
+  --- The lines it renames a place on, as `file:line`, and those it leaves.
+  lines: {string: boolean}
+  left: {Left}
 end
 
 --- Renames `old` to `new` at each key of a table literal, each write and each call of a method that the checker refuses,
 --- once the first edits are written, because `record` (`Invoice.Line`) has no field `old`: in each Teal file of the tree
 --- at `root` (its standing `own`) whose text names `old`. No row of `uses` gives these places as [`Rename.run`] reads
---- them. The files are checked over the build the run staged, with the texts as they now stand, and a file that is
+--- them. A read or call on a union is left: the name is that of its other members too. The files are checked over the build the run staged, with the texts as they now stand, and a file that is
 --- changed is checked again: of `p:old():old()` the checker refuses the first call alone until it is renamed.
 local function refused_edits(root: string, own: boolean, record: string, old: string, new: string):
     (Edited) | (nil, string)
@@ -237,7 +247,8 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
   local texts: mut {string: string} = {}
   local files: mut {string: string} = {}
   for _, source in ipairs(built.index.sources) do
-    if source.dialect == "tl" then
+    -- A template or a guide holds a module made from its text, which is not what the file holds.
+    if source.dialect == "tl" and source.filename:find("%.tl$") ~= nil then
       local text, _ = Fs.read(root .. "/" .. source.filename)
       if text ~= nil then
         -- The declaring file is replaced though it may not name `old` any more: the others are checked against it.
@@ -253,6 +264,8 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
   local owner = "`" .. record .. "`"
   local field = "`" .. old .. "`"
   local edited: mut {string: string} = {}
+  local lines: mut {string: boolean} = {}
+  local left: mut {Left} = {}
   local count = 0
   while #due > 0 do
     build:lower(due)
@@ -263,18 +276,39 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
       local splices: mut {Splice} = {}
       local names: {string: integer}? = nil
       if result == nil then continue end
+      -- The places of this file found so far, by offset: a place may be refused twice.
+      local met: mut {integer: boolean} = {}
       for _, problem in ipairs(result.errors) do
-        if problem.msg:find(owner, 1, true) ~= nil and problem.msg:find(field, 1, true) ~= nil then
-          local spans = names or named_at(text, file, old)
-          names = spans
-          local at = spans[tostring(problem.offset) .. ":" .. tostring(problem.length)]
-          -- A key of a table literal is where the error is.
-          if at == nil and text:find("^" .. old .. "%f[^%w_]", problem.offset) ~= nil then
-            at = problem.offset
+        local code, msg = tostring(problem.code), problem.msg
+        local at: integer? = nil
+        if msg:find(owner, 1, true) ~= nil and msg:find(field, 1, true) ~= nil then
+          if code == "literal_unknown" then
+            -- A key of a table literal is where the error is.
+            if text:find("^" .. old .. "%f[^%w_]", problem.offset) ~= nil then
+              at = problem.offset
+            end
+          elseif code == "field_unknown" then
+            local spans = names or named_at(text, file, old)
+            names = spans
+            at = spans[tostring(problem.offset) .. ":" .. tostring(problem.length)]
           end
-          if at ~= nil then
+        end
+        if at ~= nil and met[at] ~= true then
+          met[at] = true
+          if msg:find(", a member of `", 1, true) ~= nil then
+            -- A file checked again refuses it again.
+            local told = false
+            for _, one in ipairs(left) do
+              if one.file == file and one.line == problem.y then told = true end
+            end
+            if not told then
+              left[#left + 1] = { file = file, line = problem.y,
+                why = "the value may be " .. owner .. " or another type with ." .. old .. ": edit it by hand" }
+            end
+          else
             local splice: Splice = { offset = at, length = #old, text = new }
             splices[#splices + 1] = splice
+            lines[file .. ":" .. tostring(problem.y)] = true
           end
         end
       end
@@ -290,7 +324,7 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
     end
     due = again
   end
-  return { texts = edited, places = count }
+  return { texts = edited, places = count, lines = lines, left = left }
 end
 
 --- Renames `old` (as `cosmic uses` takes it) to `new` in the tree at `root` (its standing `own`), from the last build's
@@ -360,7 +394,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
   -- What a link to the member may write, before its last part: the module, the record, or an alias of the module.
   local rest = entry.symbol:sub(1, #entry.symbol - #last)
   local written: mut {string} = {}
-  local left: mut {string} = {}
+  local left: mut {Left} = {}
   local count = 0
   for _, file in ipairs(order) do
     local p = files[file]!
@@ -374,8 +408,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     local splices: mut {Splice} = {}
     local function tell(y: integer, why: string?)
       if why ~= nil then
-        local told = file .. ":" .. tostring(y) .. ": " .. why
-        left[#left + 1] = told
+        left[#left + 1] = { file = file, line = y, why = why }
       end
     end
     if p.declared > 0 and tokens ~= nil then
@@ -426,6 +459,17 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       voice.say("--rename: no keys, writes nor calls of a method looked for: " .. more_trouble)
     else
       count = count + more.places
+      -- The checker has told the places apart on a line it renamed one of.
+      local still: mut {Left} = {}
+      for _, one in ipairs(left) do
+        if more.lines[one.file .. ":" .. tostring(one.line)] ~= true then
+          still[#still + 1] = one
+        end
+      end
+      for _, one in ipairs(more.left) do
+        still[#still + 1] = one
+      end
+      left = still
       local more_files: mut {string} = {}
       for file in pairs(more.texts) do
         more_files[#more_files + 1] = file
@@ -442,14 +486,16 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       end
     end
   end
-  for _, why in ipairs(left) do
-    voice.say("--rename left " .. why)
+  local told: mut {string} = {}
+  for _, one in ipairs(left) do
+    told[#told + 1] = one.file .. ":" .. tostring(one.line) .. ": " .. one.why
+    voice.say("--rename left " .. told[#told]!)
   end
   voice.say("--rename " .. entry.module .. " " .. entry.symbol .. " to " .. new .. ": " ..
       String.counted(count, "place") .. " in " .. String.counted(#written, "file") ..
       (if #left > 0 then ", " .. String.counted(#left, "line") .. " left" else "" end) ..
       "; the build below names any place left, " .. clock.took(started))
-  return { module = entry.module, written = written, left = left, places = count }
+  return { module = entry.module, written = written, left = told, places = count }
 end
 
 return Rename

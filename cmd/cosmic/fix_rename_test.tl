@@ -81,15 +81,14 @@ local function test_a_field_is_renamed_at_its_keys_and_writes(tmp: string)
   assert(shop:find("function Shop.line(name: string", 1, true), shop)
 end
 
---- A method of a class is renamed in the class, in the links to it and at its calls: on `self`, on a value of another
---- module, on what a call of it gives, and past an argument that calls a method of the name on another class, which
+--- A method of a class is renamed in the class, in the links to it and at its calls in another module: on a value, on what a call of it gives, and past an argument that calls a method of the name on another class, which
 --- stays. The file of the class names the method nowhere else.
 local function test_a_method_of_a_class_is_renamed_at_its_calls(tmp: string)
   local project = project_in(tmp)
   assert(Fs.write(project .. "/pots.tl",
     "--- A pot: [`Pot:open`] lifts its lid.\nlocal class Pot\n  mut lid: boolean\n\n" ..
       "  --- Takes the lid off.\n  function open(self): Pot\n    self.lid = false\n    return self\n  end\n\n" ..
-      "  --- Puts it on where `lid` is true.\n  function put(self, lid: boolean): Pot\n    self:open().lid = lid\n" ..
+      "  --- Puts it on where `lid` is true.\n  function put(self, lid: boolean): Pot\n    self.lid = lid\n" ..
       "    return self\n  end\nend\n\n--- Kitchen things.\nlocal record Pots\n  type Pot = Pot\nend\n\nreturn Pots\n"))
   assert(Fs.write(project .. "/jars.tl",
     "--- A jar.\nlocal class Jar\n  full: boolean\n\n  --- Opens it.\n  function open(self): boolean\n" ..
@@ -104,10 +103,33 @@ local function test_a_method_of_a_class_is_renamed_at_its_calls(tmp: string)
   local pots = read(project .. "/pots.tl")
   assert(pots:find("function lift(self): Pot", 1, true), pots)
   assert(pots:find("A pot: [`Pot:lift`]", 1, true), pots)
-  assert(pots:find("self:lift().lid = lid", 1, true), pots)
   assert(read(project .. "/jars.tl"):find("function open(self): boolean", 1, true) ~= nil)
   local cook = read(project .. "/cook.tl")
   assert(cook:find("local _ = pot:lift():lift()\n  return pot:put(jar:open()):lift()", 1, true), cook)
+end
+
+--- A method is renamed on `self`, and a call on a value that may be of another class with a method of the name is left and
+--- told, as is a variable of the name that no longer fits where it is given.
+local function test_a_rename_of_a_method_leaves_a_union_and_a_variable_of_the_name(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/kitchen.tl",
+    "--- What opens.\nlocal interface Opens\n  open: function(o: Opens): boolean\nend\n\n" ..
+      "--- A pot.\nlocal class Pot\n  lid: boolean\n\n  --- Opens it.\n  function open(self): boolean\n    return self.lid\n  end\n\n" ..
+      "  --- Opens it twice.\n  function twice(self): boolean\n    return self:open() and self:open()\n  end\nend\n\n" ..
+      "--- A jar.\nlocal class Jar\n  lid: boolean\n\n  --- Opens it.\n  function open(self): boolean\n    return self.lid\n  end\n\n" ..
+      "  --- Lifts it.\n  function lift(self): boolean\n    return not self.lid\n  end\nend\n\n" ..
+      "--- Kitchen things.\nlocal record Kitchen\n  type Opens = Opens\n  type Pot = Pot\n  type Jar = Jar\nend\n\n" ..
+      "--- Opens either.\nfunction Kitchen.either(p: Pot | Jar): boolean\n  return p:open()\nend\n\n" ..
+      "--- Opens `it`.\nfunction Kitchen.use(it: Opens): boolean\n  return it:open()\nend\n\n" ..
+      "--- Uses `open`.\nfunction Kitchen.cook(open: Pot): boolean\n  return Kitchen.use(open)\nend\n\nreturn Kitchen\n"))
+  local result = cosmic(project, { "fix", "--rename", "Pot:open=lift" })
+  local said = result.stdout .. result.stderr
+  local kitchen = read(project .. "/kitchen.tl")
+  assert(kitchen:find("return self:lift() and self:lift()", 1, true), kitchen .. said)
+  assert(kitchen:find("function Kitchen.either(p: Pot | Jar): boolean\n  return p:open()", 1, true), kitchen)
+  assert(said:find("kitchen.tl:%d+: the value may be `Pot` or another type") ~= nil, said)
+  assert(kitchen:find("return Kitchen.use(open)", 1, true), kitchen)
+  assert(result.code ~= 0, said)
 end
 
 --- A rename that names no member, no new name, a keyword or a name its record has already, is refused before anything
