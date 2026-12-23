@@ -200,6 +200,23 @@ local function test_a_source_whose_policy_the_build_cannot_read_is_refused(tmp: 
   assert(not ok and why:find("profiles: no profile nobody", 1, true) ~= nil, why)
 end
 
+--- The place of a policy is kept whole, at the first token of its call, for one split over lines too.
+local function test_a_policys_place_is_kept(tmp: string)
+  local file = "t_test.tl"
+  local call = 'Test\n  .policy\n  { env = { "A" } }'
+  local source = 'local Test = require("cosmic.test")\n' .. call .. "\n"
+  local handle = assert(work.open(tmp))
+  assert(Derivation.insert(handle.db, "h", file, source, parsed(source, file), false))
+  local kept = assert(handle.db:rows("SELECT value FROM test_inputs WHERE field = 'place'"))
+  assert(#kept == 1)
+  local at = tostring((source:find(call, 1, true)))
+  assert(support.nth(kept, 1):text(1) == "2 1 " .. at .. " " .. tostring(#call), support.nth(kept, 1):text(1))
+  assert(work.close(handle))
+  local twice = source .. "Test.policy{}\n"
+  local found, why = Derivation.rows_of(parsed(twice, file), twice, file, false)
+  assert(found == nil and why:find("t_test.tl:5:1: test.policy: a module declares its policy once; line 2 did already", 1, true) ~= nil, why)
+end
+
 local function test_a_derived_source_keeps_its_symbols_at_the_lines_of_the_file_it_came_from_and_no_links()
   local source = table.concat({
     "-- line open 41",

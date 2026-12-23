@@ -7,8 +7,9 @@
   # prerelease.yml published (from a green full run of main) the
   # repository's latest release, so `releases/latest` follows main
   # weekly (ci/release_promote.tl). A release still being uploaded (a draft)
-  # is passed over, and where the newest release is already no
-  # prerelease, nothing is done. A manual run promotes the same one, or
+  # is passed over. The job fails where the release's commit is not in
+  # main's history or its tag names another commit; where the release passes
+  # and is already no prerelease, nothing is done. A manual run promotes the same one, or
   # with `dry_run` only says which.
   "on": {
     # 15:17 UTC: 07:17 Monday in America/Los_Angeles in winter (PST),

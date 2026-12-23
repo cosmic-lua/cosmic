@@ -1,0 +1,62 @@
+diff --git a/cosmic/tailnet/admin.tl b/cosmic/tailnet/admin.tl
+index 118ec4e5..d5bf427b 100644
+--- a/cosmic/tailnet/admin.tl
++++ b/cosmic/tailnet/admin.tl
+@@ -129,7 +129,8 @@ local record Admin
+     id: string
+     --- Its MagicDNS name: `wiki.example.ts.net`.
+     name: string
+-    --- Its machine name in the admin console.
++    --- The host name the device reports: `localhost` on iOS, so
++    --- [`cosmic.tailnet.admin.Device.name`] is the one to show.
+     hostname: string
+     --- Its tailnet addresses, IPv4 first.
+     addresses: {string}
+@@ -229,6 +230,9 @@ local record Admin
+     id: string
+     --- `not-approved`, `approved:auto` or `approved:manual`.
+     approval: string
++    --- Whether it serves the Service now: `ready` once it does; empty
++    --- where Tailscale does not say.
++    configured: string
+   end
+ end
+ 
+@@ -694,9 +698,11 @@ function Admin.service_hosts(client: Admin.Client, name: string): ({Admin.Servic
+   local out: mut {Admin.ServiceHost} = {}
+   for _, v in ipairs(Json.array_of(found["hosts"]) or {}) do
+     local host = Json.object_of(v) or {}
+-    local id = Json.string_of(host["stableNodeID"])
+-    if id == nil then return refuse("GET " .. path .. ": a host has no stableNodeID") end
+-    out[#out + 1] = { id = id, approval = Json.string_of(host["approvalLevel"]) or "" }
++    local id = Json.string_of(host["nodeId"])
++    if id == nil then return refuse("GET " .. path .. ": a host has no nodeId") end
++    out[#out + 1] = {
++      id = id, approval = Json.string_of(host["approvalLevel"]) or "", configured = Json.string_of(host["configured"]) or "",
++    }
+   end
+   return out
+ end
+diff --git a/cosmic/tailnet/admin_test.tl b/cosmic/tailnet/admin_test.tl
+index 9e7e3e15..4a09c520 100644
+--- a/cosmic/tailnet/admin_test.tl
++++ b/cosmic/tailnet/admin_test.tl
+@@ -182,7 +182,7 @@ local function test_services_are_defined_and_approved()
+   local client = fake({
+     { status = 200, body = stored },
+     { status = 200, body = '{"vipServices": [' .. stored .. ']}' },
+-    { status = 200, body = '{"hosts": [{"stableNodeID": "nMACK", "approvalLevel": "not-approved"}]}' },
++    { status = 200, body = '{"hosts": [{"nodeId": "nMACK", "approvalLevel": "not-approved", "configured": "ready"}]}' },
+     { status = 200, body = '{"approved": true, "autoApproved": false}' },
+   }, sent, true)
+   local service = assert(Admin.put_service(client, { name = "svc:hub-nts", ports = { "tcp:443" }, tags = { "tag:hub" },
+@@ -194,7 +194,8 @@ local function test_services_are_defined_and_approved()
+   local all = assert(Admin.services(client))
+   assert(#all == 1 and all[1]!.name == "svc:hub-nts")
+   local hosts = assert(Admin.service_hosts(client, "svc:hub-nts"))
+-  assert(#hosts == 1 and hosts[1]!.id == "nMACK" and hosts[1]!.approval == "not-approved")
++  assert(#hosts == 1 and hosts[1]!.id == "nMACK" and hosts[1]!.approval == "not-approved" and
++      hosts[1]!.configured == "ready")
+   assert(Admin.approve_service(client, "svc:hub-nts", "nMACK", true))
+   assert(sent[4]!.url == API .. "/tailnet/-/services/svc:hub-nts/device/nMACK/approved", sent[4]!.url)
+   -- `classical` reaches every request.
