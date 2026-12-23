@@ -55,8 +55,9 @@
 --- ([`Zig.snapshot`]): a source edited while zig compiles can land in one
 --- of a step's inputs and not another's (two links of one core, say),
 --- and the failure that follows names neither. When the snapshots differ
---- this says which files moved and exits 1, even when zig succeeded,
---- since what it wrote may mix the two versions. The child stays in this
+--- this says which files moved and builds again, even when zig succeeded,
+--- since what it wrote may mix the two versions, and gives up after three
+--- such builds ([`Zig.watched`]). The child stays in this
 --- terminal's process group, so a Ctrl-C reaches zig itself. This
 --- process catches SIGHUP, SIGINT and SIGTERM while zig runs, passes on one zig
 --- has not acted on, and waits for zig to exit before it ends as zig
@@ -92,6 +93,14 @@ local record Zig
     path: string
     pin: Pin
     host: string
+  end
+
+  --- How a watched build ended ([`Zig.watched`]).
+  record Watched
+    --- Its last run's exit status, 1 for a run that passed but raced an edit.
+    status: integer
+    --- Whether a source moved while its last run ran.
+    moved: boolean
   end
 
   PATCHED_TREE: string
@@ -656,8 +665,11 @@ function Zig.exec_status(number: integer): integer
   return 126
 end
 
---- The top-level files a build reads: CI's cache key names these.
+--- The files outside the trees below that a build reads: CI's cache key
+--- names some, and a boot reads the pinned release's name and fetcher.
 local watched_files: {string:boolean} = {
+  ["bin/cosmic-bootstrap"] = true,
+  ["ci/cosmic-driver.pin"] = true,
   ["bin/zig.pin"] = true,
   ["build.zig"] = true,
   ["build.zig.zon"] = true,
@@ -676,11 +688,11 @@ local watched_trees: {string:boolean} = {
 }
 
 --- Whether a walk of the root passes by `entry` (bare name `name`):
---- anything hidden, `o`, the checkout-local build directory older tools
---- wrote, and `ci/` and `eval/`, which this walk leaves out (this file
---- runs standalone and cannot require internal/build/identity.tl).
+--- anything hidden, `o` and `ci/o`, the build directories older tools
+--- wrote, and `eval/`, which no build reads (this file runs standalone and
+--- cannot require internal/build/identity.tl, whose rule this is).
 local function unwatched(entry: string, name: string, _kind: Fs.Kind): boolean
-  return name:sub(1, 1) == "." or entry == "o" or entry == "ci" or entry == "eval"
+  return name:sub(1, 1) == "." or entry == "o" or entry == "ci/o" or entry == "eval"
 end
 
 --- Whether a build reads the file at `path`, relative to the root:
@@ -895,25 +907,24 @@ end
 --- did not move as they were, so it costs what the edit did.
 local MOST_BUILDS <const> = 3
 
---- `build` between two snapshots of `root`: zig's own status, unless
---- a source moved while it ran, which runs it again, up to
---- [`MOST_BUILDS`] runs in all, and then says so and fails. A snapshot
+--- Runs `step`, a whole build of `root`, between two snapshots of it:
+--- the step's own status, and whether a source moved while its last run
+--- ran. One that did runs the step again, up to [`MOST_BUILDS`]
+--- runs in all, and then this says so and fails. A step that failed is
+--- run again too: it may have failed on a file half written, or on two
+--- that do not match, and where the edit is at fault the next run says
+--- so of the tree as it stands. One a signal ended is not. A snapshot
 --- that cannot be taken first leaves the build unwatched rather than
---- stopped. `command` makes the command line for each run, and `run` runs
---- it and returns its status ([`Zig.run`] in zig's own environment).
-function Zig.watched_build(root: string, command: function(): {string}?,
-                           run: function({string}): integer): integer
+--- stopped. A step that returns `idle`, where given, built nothing, so it
+--- raced nothing and is not run again.
+function Zig.watched(root: string, step: function(): integer, idle?: integer): Zig.Watched
   local runs = 0
   while true do
     runs = runs + 1
     local before, _ = Zig.snapshot(root)
-    local argv = command()
-    if argv == nil then
-      return 1
-    end
-    local status = run(argv)
-    if before == nil or status > 128 then
-      return status
+    local status = step()
+    if before == nil or status > 128 or status == idle then
+      return { status = status, moved = false }
     end
     local after, trouble = Zig.snapshot(root)
     local moved: {string}
@@ -923,15 +934,12 @@ function Zig.watched_build(root: string, command: function(): {string}?,
       moved = Zig.changed(before, after)
     end
     if #moved == 0 then
-      return status
+      return { status = status, moved = false }
     end
-    -- A build that failed is reported as it failed, not run again for
-    -- an edit that may be what it failed on.
-    local again = status == 0 and runs < MOST_BUILDS
+    local again = runs < MOST_BUILDS
     log:complain(Zig.race_report(moved, again))
     if not again then
-      if status == 0 then return 1 end
-      return status
+      return { status = if status == 0 then 1 else status end, moved = true }
     end
   end
 end
@@ -1205,20 +1213,33 @@ function Zig.stage_refused(output: string): boolean
 end
 
 --- What the exit status `status` of internal/build/seeded_boot.tl means
---- for the boot: 0 (booted) and [`Zig.refused_status`] where its stage
---- refused the tree (seeded_boot's `refused`, 3: zig would refuse it too)
---- end it; any other leaves it to zig, nil.
-function Zig.seeded_status(status: integer): integer?
+--- for the boot, `moved` saying whether a source moved while its last run
+--- ran ([`Zig.watched`]): 0 (booted) and [`Zig.refused_status`] where its
+--- stage refused the tree (seeded_boot's `refused`, 3: zig would refuse it
+--- too) end it, and so does 1 where a source kept moving, which a longer
+--- boot with zig would meet too; any other leaves it to zig, nil.
+function Zig.seeded_status(status: integer, moved: boolean): integer?
   if status == 0 then return 0 end
+  if moved then return 1 end
   if status == 3 then return Zig.refused_status end
   return nil
+end
+
+--- The status of internal/build/seeded_boot.tl where no release's core is the tree's: it built nothing.
+local unmatched_status <const> = 4
+
+--- What [`seeded`] shares with the function that boots under the lock.
+local record Race
+  --- Whether a source moved while the last run of the boot ran.
+  mut moved: boolean
 end
 
 --- Boots the tree at `root` on the core of a release whose C is the
 --- tree's, where `given` is a plain boot and there is such a release, with
 --- no zig (internal/build/seeded_boot.tl, which says what it did). It runs before a zig is looked for, so a boot it
 --- makes fetches none, and holds the build directory's lock as a build
---- does. Anything else leaves the boot to zig: a boot that is not plain,
+--- does. A source that moves while it runs runs it again, asking anew whether the tree's C is the release's
+--- ([`Zig.watched`]). Anything else leaves the boot to zig: a boot that is not plain,
 --- no such release, a step that failed. Returns the boot's exit status
 --- where it ends here: 0 where it booted, and [`Zig.refused_status`]
 --- where the tree's checker refused the tree, which a boot with zig, of
@@ -1240,15 +1261,20 @@ local function seeded(root: string, given: {string}): integer?
     environment[name] = value
   end
   local project = Zig.project_cache(output, environment)
+  local race: Race = { moved = false }
   local status = Zig.with_lock(output, environment, function(env: {string:string}): integer
-    -- A patch that fails is the zig build's to say, which patches again.
-    local manifest, _ = patch(root, project)
-    if manifest == nil then return 1 end
-    local result, _ = standalone(root, "internal/build/seeded_boot.tl", { root, output, manifest }, env)
-    if result == nil then return 1 end
-    return result.code or 1
+    local ended = Zig.watched(root, function(): integer
+      -- A patch that fails is the zig build's to say, which patches again.
+      local manifest, _ = patch(root, project)
+      if manifest == nil then return 1 end
+      local result, _ = standalone(root, "internal/build/seeded_boot.tl", { root, output, manifest }, env)
+      if result == nil then return 1 end
+      return Child.shell_status(result)
+    end, unmatched_status)
+    race.moved = ended.moved
+    return ended.status
   end)
-  return Zig.seeded_status(status)
+  return Zig.seeded_status(status, race.moved)
 end
 
 --- The whole entry point over `argv`, the words after this script's own
@@ -1343,11 +1369,13 @@ function Zig.enter(argv: {string}, script: string): integer
     local function build(env?: {string:string}): integer
       local whole, _ = Fs.absolute(program)
       local zig_env = Zig.build_environment(shared, whole or program, env or environment)
-      return Zig.watched_build(root, function(): {string}?
+      local built = Zig.watched(root, function(): integer
+        -- A mark left by an earlier stage would say this run's refused the tree when it never ran.
+        if Zig.boots(given) then local _, _ = Fs.remove(output .. refused_name) end
         local manifest, patch_trouble = patch(root, project)
         if manifest == nil then
           log:complain(patch_trouble)
-          return nil
+          return 1
         end
         local options: mut {string} = { "-Dpatched=" .. manifest,
           -- Keyed in zig's configuration cache as an option (build.zig
@@ -1372,17 +1400,14 @@ function Zig.enter(argv: {string}, script: string): integer
             given, Proc.cpu_count(), options)) do
           build_argv[#build_argv + 1] = a
         end
-        return build_argv
-      end, function(words: {string}): integer
-        return Zig.run(words, zig_env)
+        return Zig.run(build_argv, zig_env)
       end)
+      -- Nor is a refusal of a tree that has moved since one of the tree as it stands.
+      if built.moved and Zig.boots(given) then local _, _ = Fs.remove(output .. refused_name) end
+      return built.status
     end
     if Zig.boots(given) then
-      local booted = Zig.with_lock(output, environment, function(env: {string:string}): integer
-        -- A mark left by an earlier boot's stage would say this one's refused the tree when it never ran.
-        local _, _ = Fs.remove(output .. refused_name)
-        return build(env)
-      end)
+      local booted = Zig.with_lock(output, environment, build)
       if booted ~= 0 and Zig.stage_refused(output) then return Zig.refused_status end
       return booted
     end
