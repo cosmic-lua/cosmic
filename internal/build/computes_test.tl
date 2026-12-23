@@ -1,6 +1,7 @@
 --- Tests of [`internal.build.computes`]: what a module that says `--- @computes` may use, each case with the near miss that is
 --- let through, and that a build holds a module of a tree to it and a file checked alone.
 local Computes = require("internal.build.computes")
+local ComputesList = require("internal.build.computes_list")
 local ErrorRender = require("internal.build.error_render")
 local Fs = require("cosmic.fs")
 local type Module = require("internal.build.module")
@@ -21,7 +22,7 @@ local function told(source: string): {string}
   local out: mut {string} = {}
   for _, problem in ipairs(Computes.places(chunk, Scopes.build(chunk, "p.tl", {}), source, function(name: string): boolean
     return name:sub(1, 6) == "m.pure"
-  end)) do
+  end, {})) do
     out[#out + 1] = ErrorRender.line("p.tl", problem)
   end
   return out
@@ -50,9 +51,29 @@ local function test_a_require_names_a_module_that_only_computes()
   refused("local ok, M = pcall(require, \"m.pure\")\nreturn ok, M\n", 1, "`require` is used other than as")
 end
 
---- A type import loads nothing.
-local function test_a_type_import_names_any_module()
+--- A type import loads nothing where the name is used as a type alone, and is written as a require otherwise.
+local function test_a_type_import_names_any_module_while_it_is_used_as_a_type()
   accepted("local type Fs = require(\"m.fs\")\nlocal x: Fs.Dir? = nil\nreturn x\n")
+  refused("local type Fs = require(\"m.fs\")\nreturn Fs.read(\"x\")\n", 1, "`m.fs` may do more than compute")
+  refused("local type Fs = require(\"m.fs\")\nlocal x: Fs.Dir? = nil\nreturn x, Fs\n", 1, "`m.fs` may do more than compute")
+  refused("local type _ = require(\"m.fs\")\nreturn 1\n", 1, "`m.fs` may do more than compute")
+end
+
+--- `math` whole would hand out the function that seeds it, which reads the clock.
+local function test_the_seed_of_math_is_refused()
+  refused("return math.randomseed()\n", 1, "`math.randomseed` reads the clock")
+  refused("local m = math\nreturn m.randomseed()\n", 1, "`math` is used other than as")
+  refused("return math[\"randomseed\"]\n", 1, "`math` is used other than as")
+  accepted("return math.random(1, 6)\n")
+end
+
+--- A line that is nearly the tag is told, since it would hold the module to nothing without a word.
+local function test_a_line_that_is_nearly_the_tag_is_told()
+  for _, line in ipairs({ "--- @computes ", "---@computes", "-- @computes", "--- @compute" }) do
+    local found = told("--- A module.\n" .. line .. "\nprint(1)\n")
+    assert(#found == 1 and found[1]!:find("p.tl:2:1: this line is not `--- @computes`", 1, true) == 1, table.concat(found, "\n"))
+  end
+  assert(#told("--- What @computes means, in a sentence.\nprint(1)\n") == 0)
 end
 
 --- A schema is a class of [`cosmic.sqlite`], which no `require` of it says.
@@ -80,9 +101,9 @@ local function test_the_line_counts_in_the_comment_that_opens_the_module()
 end
 
 local function test_a_binding_is_known_by_name_and_any_other_module_by_what_it_says()
-  assert(Computes.says("internal.cosmic.html", nil) and not Computes.says("internal.cosmic.process", nil))
-  assert(not Computes.says("internal.cosmic.hash", nil) and not Computes.says("cosmic.sys", nil))
-  assert(Computes.says("m", "--- @computes\nreturn 1\n") and not Computes.says("m", "return 1\n"))
+  assert(ComputesList.says("internal.cosmic.html", nil) and not ComputesList.says("internal.cosmic.process", nil))
+  assert(not ComputesList.says("internal.cosmic.hash", nil) and not ComputesList.says("cosmic.sys", nil))
+  assert(ComputesList.says("m", "--- @computes\nreturn 1\n") and not ComputesList.says("m", "return 1\n"))
 end
 
 --- A module of a tree, as a build is given one.
@@ -105,6 +126,28 @@ local function test_a_build_holds_a_module_of_the_tree()
   assert(held ~= nil, tostring(held_why))
 end
 
+--- A method call of a record takes the function from the table of the record's module, which the compiler has the call reach
+--- with a `require` that the text does not hold: the module is asked, and one that the text does not name is refused.
+local function test_a_build_holds_the_method_calls_of_a_record()
+  local project = assert(Pipeline.alone())
+  local kinds = { ["a.tl"] = "module", ["b.tl"] = "module", ["c.tl"] = "module" }
+  local b = "local record B\n  n: integer\nend\nfunction B.of(b: B): integer\n  return b.n\nend\nreturn B\n"
+  local c = "--- @computes\nlocal type B = require(\"b\")\nlocal record C\n  type Held = B\nend\nreturn C\n"
+  local function why_of(a: string, held: string): string
+    local made, why = Pipeline.generate(module_of("a", "a.tl", a),
+      Pipeline.over({ { "a.tl", a }, { "b.tl", held }, { "c.tl", c } }, kinds, project))
+    return if made == nil then why else "" end
+  end
+  local own = "--- @computes\nlocal type B = require(\"b\")\nlocal record A\nend\nfunction A.of(n: integer): integer\n" ..
+    "  local b: B = { n = n }\n  return b:of()\nend\nreturn A\n"
+  assert(why_of(own, b):find("a.tl:7:", 1, true) ~= nil and why_of(own, b):find("`b` may do more than compute", 1, true) ~= nil,
+    why_of(own, b))
+  assert(why_of(own, "--- @computes\n" .. b) == "", why_of(own, "--- @computes\n" .. b))
+  local through = own:gsub("local type B = require%(\"b\"%)", "local type C = require(\"c\")"):gsub("b: B =", "b: C.Held =")
+  local far = why_of(through, "--- @computes\n" .. b)
+  assert(far:find("`of` is a function of `b`, which it does not require", 1, true) ~= nil, far)
+end
+
 --- A file run alone is held to it, by what the modules of the running binary say.
 local function test_a_file_checked_alone_is_held()
   local options = assert(Pipeline.alone())
@@ -124,7 +167,7 @@ end
 
 --- Each binding listed is one of the tree's, so that the list keeps no name of one that is gone.
 local function test_each_binding_listed_is_one_the_tree_declares()
-  for name in pairs(Computes.raw) do
+  for name in pairs(ComputesList.raw) do
     local file = name:gsub("%.", "/") .. ".d.tl"
     assert(Fs.status(file)!.exists, name .. " has no declaration, " .. file)
   end

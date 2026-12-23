@@ -2,15 +2,19 @@
 --- reader of untrusted bytes has no file, process or network to misuse.
 ---
 --- Such a module gives values for the values it is given. Its own code reaches no file, descriptor, process, network,
---- clock or environment, and builds no code. Two rules make it so, and each is of the module's own text:
+--- clock or environment, and builds no code. Three rules make it so, and each is of the module's own text:
 ---
 --- - It requires, each by `require("m")`, only modules that say `--- @computes` too, and the raw bindings of
----   [`Computes.raw`]. A type import (`local type M = require("m")`) loads nothing, and may name any module.
+---   [`ComputesList.raw`]. A type import (`local type M = require("m")`) may name any module where the name is used as a
+---   type alone, which loads nothing; used as a value it is a require.
+--- - It calls a method of a record (`r:text()`) only where the record's module is one it may require: a record's value
+---   holds no function, so the compiler has the call reach the module's table.
 --- - It uses only the globals of [`Computes.globals`]: `print`, `load`, `collectgarbage`, `package`, `_G`, `_ENV` and
----   whatever else a global names are refused.
+---   whatever else a global names are refused, and so is `math.randomseed`, which reads the clock.
 ---
 --- So the claim holds of every module it reaches, with no walk of the graph. It is a claim about code and not a wall:
 ---
+--- - `math.random` draws from a state that Lua seeds, as the program starts, from the time and an address.
 --- - A function or an object that a caller passes in does what the caller's code does.
 --- - A memory fault in the C below the module (a raw binding, Lua) is not contained by it. What a process may do is
 ---   held by a sandbox ([`cosmic.sandbox`]).
@@ -26,24 +30,16 @@ local Scopes = require("lang.scopes")
 local type SourceParse = require("internal.build.source_parse")
 
 local record Computes
-  --- The raw bindings of C that only compute, each read for it: nothing its functions call opens, reads or writes a
-  --- descriptor, starts a process, or asks the clock or the environment. The random salt that expat takes from the kernel
-  --- for its hash tables is the one thing any of them asks of the system. A binding is added when a module that only
-  --- computes needs it, by who has read its C. [`internal.cosmic.hash`] is not one: `feed_fd` reads a descriptor.
-  mut raw: {string: boolean}
-
   --- The globals such a module may use.
   mut globals: {string: boolean}
 
-  --- Whether the module `name` only computes, by what it says: `source` is its text, nil for a module that has none
-  --- here (a binding, whose declaration says nothing of it, or one nothing holds).
-  says: function(name: string, source: string?): boolean
-
   --- Each place where the module `chunk`, read from `text`, says `--- @computes` and does more, in source order. None
   --- where it does not say it; where a comment past the one that opens the module says it, which holds the module to
-  --- nothing, that comment. `computes` tells whether a module it requires only computes.
-  places: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, text: string, computes: function(name: string): boolean):
-    {SourceParse.Problem}
+  --- nothing, or one spells it another way, that comment. `computes` tells whether a module it requires only computes.
+  --- `receivers` gives the module that declares the record each method call of `chunk` takes, by the call's id, where that
+  --- is another module than `chunk` ([`Check.Checked`](lang.check)'s `receivers`).
+  places: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, text: string, computes: function(name: string): boolean,
+    receivers: {integer: string}): {SourceParse.Problem}
 end
 
 local tag_line <const> = AnalysisSchema.computes_tag()
@@ -58,30 +54,27 @@ local function set(names: {string}): {string: boolean}
   return out
 end
 
-Computes.raw = set({
-  "internal.cosmic.bigint", "internal.cosmic.compress", "internal.cosmic.csv", "internal.cosmic.errnos",
-  "internal.cosmic.html", "internal.cosmic.json", "internal.cosmic.protobuf", "internal.cosmic.regex", "internal.cosmic.text", "internal.cosmic.xml",
-})
-
 Computes.globals = set({
   "assert", "coroutine", "error", "getmetatable", "ipairs", "math", "must", "next", "pairs", "pcall", "rawequal", "rawget",
   "rawlen", "rawset", "select", "setmetatable", "string", "table", "tonumber", "tostring", "type", "utf8", "xpcall",
   "_VERSION",
 })
 
-function Computes.says(name: string, source: string?): boolean
-  return Computes.raw[name] == true or (source ~= nil and AnalysisSchema.declares_computes(source))
-end
-
---- The refusal of each comment of `chunk` that is the tag, in a module whose opening comment does not hold it.
+--- The refusal of each comment of `chunk` that is the tag, or is it but for its spelling (`---@computes`, a space after
+--- it, `@compute`), in a module whose opening comment does not hold it: read as no tag, it would hold the module to nothing
+--- without a word.
 local function misplaced(chunk: Ast.Chunk): {SourceParse.Problem}
   local out: mut {SourceParse.Problem} = {}
   for at = 1, #chunk.tokens.text do
     for _, comment in ipairs(chunk.tokens.comments[at] or {}) do
-      if comment.text:gsub("\r$", "") == tag_line then
+      local line = comment.text:gsub("\r$", "")
+      if line:find("^%-%-+%s*@computes?%s*$") ~= nil then
         out[#out + 1] = {
-          kind = "error", stage = "build", code = "more_than_computes", msg = tag .. " stands outside the comment that opens " ..
-            "the module, where it holds the module to nothing", fix = "move the line to the comment at the top of the file",
+          kind = "error", stage = "build", code = "more_than_computes",
+          msg = if line == tag_line then tag .. " stands outside the comment that opens the module, where it holds the " ..
+              "module to nothing" else "this line is not " .. tag .. ", so it holds the module to nothing" end,
+          fix = if line == tag_line then "move the line to the comment at the top of the file" else
+            "write " .. tag .. ", with nothing after it" end,
           y = comment.y, x = comment.x, offset = comment.offset, length = comment.length, removed = false,
         }
       end
@@ -91,8 +84,8 @@ local function misplaced(chunk: Ast.Chunk): {SourceParse.Problem}
 end
 
 function Computes.places(chunk: Ast.Chunk, scoped: Scopes.Scoped, text: string,
-                         computes: function(name: string): boolean): {SourceParse.Problem}
-  if text:find(tag_line, 1, true) == nil then
+                         computes: function(name: string): boolean, receivers: {integer: string}): {SourceParse.Problem}
+  if text:find("@compute", 1, true) == nil then
     return {}
   end
   if not AnalysisSchema.declares_computes(text) then
@@ -119,6 +112,13 @@ function Computes.places(chunk: Ast.Chunk, scoped: Scopes.Scoped, text: string,
       used[id] = name
     end
   end
+  -- The modules it requires, a type import's too: the ones the key of its compile holds the answer of.
+  local direct: mut {string: boolean} = {}
+  for _, one in ipairs(chunk.requires) do
+    direct[one.module] = true
+  end
+  -- The `math` of each `math.<name>`, which the field answers for.
+  local reached: mut {integer: boolean} = {}
   -- The callee of each `require("m")`, which the call answers for.
   local called: mut {integer: boolean} = {}
   Node.walk(chunk, function(node: Ast.Node)
@@ -134,12 +134,37 @@ function Computes.places(chunk: Ast.Chunk, scoped: Scopes.Scoped, text: string,
         -- A `local schema` requires cosmic.sqlite with no `require` written.
         required(node, "cosmic.sqlite")
       end
+    elseif node.kind == "Import" then
+      -- Written as a `require` but where the name is used as a type alone ([`Codegen`](lang.codegen)).
+      local v = scoped.vars[node.name.id]
+      if v == nil or #v.reads > 0 or #v.writes > 0 or #v.type_uses == 0 then
+        required(node, node.module)
+      end
+    elseif node.kind == "MethodCall" then
+      local home = receivers[node.id]
+      if home ~= nil then
+        if direct[home] == true then
+          required(node, home)
+        else
+          say(node, "`" .. node.name .. "` is a function of `" .. home .. "`, which it does not require", "require `" .. home ..
+              "`, where it only computes too, or take the value as a parameter of a type with the method")
+        end
+      end
+    elseif node.kind == "Field" and node.object.kind == "Name" and used[node.object.id] == "math" then
+      reached[node.object.id] = true
+      if node.name == "randomseed" then
+        say(node, "`math.randomseed` reads the clock", "take the random numbers, or the seed, as a parameter")
+      end
     elseif node.kind == "Name" then
       local name = used[node.id]
       if name == "require" then
         if called[node.id] ~= true then
           say(node, "`require` is used other than as `require(\"m\")`", "call it as `require(\"m\")`, with the name of a " ..
               "module that only computes")
+        end
+      elseif name == "math" then
+        if reached[node.id] ~= true then
+          say(node, "`math` is used other than as `math.<name>`", "name the function of it that is meant")
         end
       elseif name ~= nil and Computes.globals[name] ~= true then
         say(node, "`" .. name .. "` does more than compute", "return the value, or take the function that uses it as a " ..
