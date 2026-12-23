@@ -39,6 +39,9 @@ local record Types
     public: {integer: boolean}
     --- The index of the database that covers each module: the first that holds it.
     owners: {string: integer}
+    --- Which databases hold the last good rows of modules the tree's own lacks, by index: those a broken file kept
+    --- out of its last build. The links to those modules are there too, whichever file makes them.
+    kept?: {integer: boolean}
     --- How many places refer to a module/symbol pair, keyed by
     --- `use_key` -- computed on demand, once per command, by
     --- `effective_counts`, and cached here so several entries or
