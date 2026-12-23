@@ -291,7 +291,7 @@ function agent_fixture.kept(replies: {Json.Value}, messages?: {Json.Value}, mode
 end
 
 --- Whether `p` lets the agent's tools do each of `letters` at `path`, as
---- [`Sandbox.permits`] returns: r reads, w writes, c creates.
+--- [`Sandbox.permits`] returns: r reads, w writes, c creates, x runs.
 function agent_fixture.allows(p: Sandbox.Policy, path: string, letters: string): boolean, string
   local actions: {string: string} = { r = "read", w = "write", c = "create", x = "run" }
   for letter in letters:gmatch(".") do
