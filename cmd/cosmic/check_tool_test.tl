@@ -94,7 +94,8 @@ local function test_trusted_lists_what_a_file_rests_on(tmp: string)
   local listed = tool_fixture.cosmic(root, { "check", "--trusted", "user.tl" })
   assert(listed.code == 0 and listed.out:find("internal.cosmic.hash (the module, required by cosmic/hash.tl)\n", 1, true) ~= nil,
     listed.out .. listed.err)
-  assert(listed.err:find(" modules read: ", 1, true) ~= nil and listed.err:find("Lua's library", 1, true) ~= nil, listed.err)
+  assert(listed.err:find(" modules read: ", 1, true) ~= nil and listed.err:find("Lua's library", 1, true) ~= nil and
+      listed.err:match("C modules %([1-9]%d* in whole%)") ~= nil, listed.err)
   -- A member of a value that the library made is used by the file that reads it, which requires no declaration.
   local typed = tool_fixture.cosmic(root, { "check", "--trusted", "typed.tl" })
   assert(typed.code == 0 and typed.out:find(" cosmic.sys Stat.ctime (1 line, first typed.tl:4)\n", 1, true) ~= nil, typed.out .. typed.err)
@@ -103,6 +104,8 @@ local function test_trusted_lists_what_a_file_rests_on(tmp: string)
       marked.err:match(" marked findings %([1-9]%d* casts?%)") ~= nil, marked.err)
   local missing = tool_fixture.cosmic(root, { "check", "--trusted", "nowhere.tl" })
   assert(missing.code == 5 and missing.err:find("nowhere.tl: no module of the tree's build", 1, true) ~= nil, missing.err)
+  local declares = tool_fixture.cosmic(root, { "check", "--trusted", "nowhere.d.tl" })
+  assert(declares.code == 5 and declares.err:find("name a file that requires it", 1, true) ~= nil, declares.err)
   local broken = tmp .. "/broken"
   assert(Fs.mkdirs(broken))
   assert(Fs.write(broken .. "/wrong.tl", 'local n: integer = "text"\nreturn n\n'))

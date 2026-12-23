@@ -28,9 +28,10 @@
 --- findings that a marker holds in place (`-- checked: any_use`),
 --- `cast_refused` for a cast. The summary names the declarations of Lua's
 --- own library, which every file trusts. It builds the tree first, as
---- `uses` does. In a tree that is not cosmic's own it lists some
---- declarations that only the standard library uses by module: the
---- program does not record which members of them it uses.
+--- `uses` does. A module of declarations is listed in whole where a file
+--- that requires it has no use of a member recorded: one that takes only
+--- a type from it, and most of the standard library as a tree that is
+--- not cosmic's own sees it.
 ---
 --- `cosmic help fix` says which files a tree's check reads.
 --- @public

@@ -176,7 +176,7 @@ function trusted.reach(sources: {trusted.Source}, paths: {string}): trusted.Reac
       end
     end
     if not any then
-      return nil, path .. ": no module of the tree's build" .. (if path:sub(-5) == ".d.tl" then " (it declares, and has no code)" else "" end)
+      return nil, path .. ": no module of the tree's build" .. (if path:sub(-5) == ".d.tl" then " (a .d.tl file only declares: name a file that requires it)" else "" end)
     end
   end
   local by_name: mut {string: trusted.Declared} = {}
@@ -215,7 +215,8 @@ function trusted.reach(sources: {trusted.Source}, paths: {string}): trusted.Reac
     if edges == nil then return nil, tostring(edge_trouble) end
     for _, edge in ipairs(edges) do
       local required = edge:text(1)
-      -- What requires a module of declarations and has no use of it recorded rests on all of it, whatever other files use.
+      -- What requires a module of declarations and has no use of it recorded is taken to
+      -- rest on all of it, whatever other files use: so for each that another declaration requires, which has no code.
       local whole = required .. " "
       local to = holding[required]
       if to ~= nil and to.file == "" and by_name[whole] == nil and not names_module(uses[module] or {}, required) then
