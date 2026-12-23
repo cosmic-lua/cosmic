@@ -1,5 +1,6 @@
 --- A [`GithubApi.Client`] for tests, with no network: a function of the
---- test answers each request, and every request is kept to read back.
+--- test returns each response's body, and every request is kept to read
+--- back.
 --- Test support.
 local GithubApi = require("ci.github_api")
 

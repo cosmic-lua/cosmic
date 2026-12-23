@@ -1,5 +1,5 @@
---- Reads of a workflow step's environment that the steps share, and
---- the shape of a driver command that runs one.
+--- What the steps of the workflows share: reads of a step's environment,
+--- where its words go, and the shape of a driver command that runs one.
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Seams = require("ci.seams")

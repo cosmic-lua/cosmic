@@ -1,8 +1,8 @@
 --- [`CeilingsBase.ceilings_base`], which names the merge base of a run's
 --- commit with main for the format check, against a git that returns
 --- what a checkout's and origin's would, each call scripted; no test runs
---- the host's git, and the step asks the API nothing, which a fake API
---- that fails every call with a 500 holds it to.
+--- the host's git. The step is given no client of GitHub's API, so it asks
+--- the API nothing.
 local CeilingsBase = require("ci.ceilings_base")
 local ChangedPaths = require("ci.changed_paths")
 local StepFake = require("ci.step_fake")
@@ -84,9 +84,8 @@ local function grown_from_one(): mut {string: {string | boolean}}
 end
 
 --- A pull request for main names the main its merge commit was merged into, read from the checkout as it is: it
---- fetches nothing and asks the API nothing, so an API that responds with 500 ("this diff is temporarily unavailable due to
---- heavy server load") cannot fail it.
-local function test_a_pull_request_for_main_reads_its_base_from_the_checkout_and_asks_the_api_nothing()
+--- fetches nothing.
+local function test_a_pull_request_for_main_reads_its_base_from_the_checkout()
   local ran = step(PULL, { ["rev-list --parents -n 1 " .. SHA] = { SHA .. " " .. TIP .. " " .. HEAD .. "\n" } })
   assert(ran.code == 0 and ran.output == "sha=" .. TIP .. "\n", tostring(ran.code) .. ran.output .. ran.said)
   assert(#ran.git == 1 and #ran.sleeps == 0, table.concat(ran.git, "\n"))
@@ -94,7 +93,7 @@ local function test_a_pull_request_for_main_reads_its_base_from_the_checkout_and
 end
 
 --- A train's push fetches its commit's history down to main and holds the markers to the one commit of main it is cut
---- off at, and with no call of the API: not to the commit under its last one ([`ENTRY`]), another change of the train,
+--- off at, not to the commit under its last one ([`ENTRY`]), another change of the train,
 --- whose markers the commit already holds.
 local function test_a_train_holds_the_markers_to_the_commit_of_main_its_history_grew_from()
   local ran = step(TRAIN, grown_from_one())
