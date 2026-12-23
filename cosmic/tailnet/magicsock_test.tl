@@ -579,6 +579,37 @@ local function test_home_from_recent_rounds()
   end)
 end
 
+--- A region the map gives other servers, or that was gone from it for a
+--- while, is picked by what its new servers answer: neither the old ones'
+--- latency nor their frames count for them.
+local function test_redefined_region_starts_afresh()
+  Poll.run(function()
+    local ms = Clock.ms(1)
+    local function mapped(regions: {string: Json.Value}): DerpMap.Map
+      return assert(DerpMap.decode(Json.encode({ Regions = regions })!))
+    end
+    local first = { ["900"] = derp_fixture.region(900, 9, 9), ["901"] = derp_fixture.region(901, 9, 9) }
+    local other = { ["900"] = derp_fixture.region(900, 9, 9), ["901"] = derp_fixture.region(901, 10, 9) }
+    local without = { ["900"] = derp_fixture.region(900, 9, 9) }
+    for _, maps in ipairs({ { first }, { other }, { without, other }, { without, first } }) do
+      local sock = idle_socket({ 900, 901 })
+      sock:pick_home({ [900] = 40 * ms, [901] = 5 * ms }, now, now)
+      assert(sock:home_derp() == 901)
+      sock.derp_heard[901] = now
+      sock:set_home(900)
+      for _, regions in ipairs(maps) do
+        sock:set_derp_map(mapped(regions))
+      end
+      -- The old 5 ms alone would move home: 25 ms is not a third faster.
+      sock:pick_home({ [900] = 30 * ms, [901] = 25 * ms }, now, now)
+      local kept = maps[1] == first
+      assert(sock:home_derp() == (if kept then 901 else 900 end))
+      assert((sock.derp_heard[901] ~= nil) == kept)
+      sock:close()
+    end
+  end)
+end
+
 --- A peer sending to the home region reaches the socket only once it
 --- is connected there; with no region that can be home, there is no
 --- DERP to wait for.

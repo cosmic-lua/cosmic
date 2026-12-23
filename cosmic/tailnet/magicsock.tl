@@ -377,8 +377,9 @@ end
 local record Report
   --- When the round finished.
   at: integer
-  --- The latency of each region that answered.
-  latency: {integer: integer}
+  --- The latency of each region that answered and is still served by the
+  --- servers that did.
+  latency: mut {integer: integer}
 end
 
 --- The UDP socket of a family, and its port.
@@ -1292,7 +1293,7 @@ local class Socket
   --- one is a third faster and 10 ms faster than the old one's latency in
   --- this round; one that did not answer stays where a DERP frame came
   --- from it since the round started or in the last 8 seconds.
-  function pick_home(self, latency: {integer: integer}, started: integer, now: integer)
+  function pick_home(self, latency: mut {integer: integer}, started: integer, now: integer)
     local map = self.derp_map
     if map == nil then return end
     local regions = map.regions or {}
@@ -1707,21 +1708,33 @@ local class Socket
 
   --- Takes the DERP map of the last netmap, whole. Connections to
   --- regions the map no longer has, or gives other servers, are closed,
-  --- the home region's made anew (Go's derp-region-redefined), and a STUN
-  --- round starts, to pick a home.
+  --- the home region's made anew (Go's derp-region-redefined), what was
+  --- measured of them is forgotten, and a STUN round starts, to pick a
+  --- home.
   function set_derp_map(self, map: DerpMap.Map)
     local last = self.derp_map
     local before: {integer: DerpMap.Region} = if last ~= nil then last.regions or {} else {} end
     self.derp_map = map
     local regions = map.regions or {}
+    local function gone(id: integer): boolean
+      local old, new = before[id], regions[id]
+      return new == nil or (old ~= nil and old.nodes_text ~= new.nodes_text)
+    end
     -- Closed over a snapshot, and quietly, as [`rebind`] does.
     local queued = false
     for _, id in ipairs(sorted_keys(self.derps)) do
-      local old, new = before[id], regions[id]
-      if new == nil or (old ~= nil and old.nodes_text ~= new.nodes_text) then
+      if gone(id) then
         local c = self.derps[id]!
         if #c.queue > 0 then queued = true end
         self:close_conn(c, true)
+      end
+    end
+    for id in pairs(before) do
+      if gone(id) then
+        self.derp_heard[id] = nil
+        for _, report in ipairs(self.history) do
+          report.latency[id] = nil
+        end
       end
     end
     if self.home ~= 0 then
