@@ -121,7 +121,7 @@ local function test_the_words_of_a_comparison_are_not_enough()
   assert(truncated ~= nil and truncated:find("Truncated.", 1, true) ~= nil, tostring(truncated))
 end
 
---- Where functions word a failure alike, punctuation aside, each is named, the matched row's first, one with two such rows once,
+--- Where functions word a failure alike, punctuation aside, each is named, one with two such rows once,
 --- and past three their number is told.
 local function test_functions_that_share_a_message_are_each_named()
   local function from(module: string, symbol: string, line: integer, words?: string): Row

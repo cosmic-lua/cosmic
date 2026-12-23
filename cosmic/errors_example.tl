@@ -61,9 +61,8 @@ function Example.hint()
   local err = tostring(raised)
   local text = assert(Errors.hint(err))
   print(text)
-  assert(text == "'bump' is nil on that value: either it was made without its class, and so has none " ..
-      "of its methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
-      "or R declares 'bump' and does not define it (`function bump(self, ...)` inside the class)", text)
+  assert(text == "'bump' is nil on that value: code the checker did not check made it without its class; " ..
+      "make it as a table literal typed as the class that has the method (`local v: R = { ... }`)", text)
   assert(Errors.guidance(err) == "cosmic: hint: " .. text .. "\n")
   assert(Errors.hint("nothing whatever like any message") == nil)
   assert(Errors.hint("wrapped: x.tl:3: attempt to call a nil value (method 'bump'): retried") == nil)

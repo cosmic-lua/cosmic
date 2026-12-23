@@ -169,9 +169,8 @@ local function test_a_missing_method_is_told_the_class()
   local text = table.concat(lines, "\n")
   assert(text ==
       "test: FAIL  kv_example basic_usage: kv_example:9: attempt to call a nil value (method 'set')\n" ..
-      "  hint: 'set' is nil on that value: either it was made without its class, and so has none " ..
-      "of its methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
-      "or R declares 'set' and does not define it (`function set(self, ...)` inside the class)\n" ..
+      "  hint: 'set' is nil on that value: code the checker did not check made it without its class; " ..
+      "make it as a table literal typed as the class that has the method (`local v: R = { ... }`)\n" ..
       "  its directory is kept: /tmp/x\n" ..
       "  rerun: cosmic test kv_example.tl:basic_usage", text)
   lines = test_report.failures({ { message = "a test_b: a:1: attempt to call a nil value (field 'x')" } }, "")

@@ -151,9 +151,8 @@ local function place(symbol: string, file: string, line: integer): string
   return symbol .. " (" .. file .. ")"
 end
 
---- The words of a row message, in order, lowercased: what two rows that
---- word a failure alike share whatever punctuation their literals open or
---- end with.
+--- The words of a row message, in order, lowercased: the same for two rows
+--- that word a failure alike, whatever their punctuation.
 local function wording(message: string): string
   local words: mut {string} = {}
   for word in message:gmatch("[%w]+") do
@@ -164,12 +163,10 @@ end
 
 --- The functions of the rows without guidance of their own that word a
 --- failure as the row message `message` does, each once, as `place` names
---- them: the matched row's own (`symbol`, `file`, `line`), then the rest
---- in the catalog's order. `within` is the end of the query's WHERE, which
---- reads `values` from slot 2 on.
-local function alike(handle: Sqlite.Handle, message: string, symbol: string, file: string, line: integer,
-                     within: string, values: {Sqlite.Value}): {string}
-  local named: mut {string} = { place(symbol, file, line) }
+--- them, in the catalog's order. `within` is the end of the query's WHERE,
+--- which reads `values` from slot 2 on.
+local function alike(handle: Sqlite.Handle, message: string, within: string, values: {Sqlite.Value}): {string}
+  local named: mut {string} = {}
   local query = catalog_query(message, true)
   if query == nil then
     return named
@@ -185,7 +182,7 @@ local function alike(handle: Sqlite.Handle, message: string, symbol: string, fil
       "WHERE catalog_fts MATCH ?1 AND catalog.text IS NULL" .. within .. " ORDER BY catalog.id",
     asked)
   local wanted = wording(message)
-  local seen: mut {string:boolean} = { [file .. "\0" .. symbol] = true }
+  local seen: mut {string:boolean} = {}
   for _, row in ipairs(rows or {}) do
     local key = row:text(3) .. "\0" .. row:text(2)
     if seen[key] ~= true and wording(row:text(1)) == wanted then
@@ -223,8 +220,8 @@ end
 --- its own gets one line, naming its function and `cosmic docs`: the
 --- function's whole doc comment describes its use, not this failure, and
 --- would bury the message. Where functions word a failure alike, that line
---- names three of them and how many more there are, and no `cosmic docs`. A message Lua itself wrote
---- (`attempt to ...`, `module '...' not found`, `bad argument #n to ...`),
+--- names the first three at most and counts the rest, with no `cosmic docs`.
+--- A message Lua itself wrote (`attempt to ...`, `module '...' not found`, `bad argument #n to ...`),
 --- or the core's `must` (`e!` of a nil `e`), has none: the catalog is for the messages cosmic's own code raises.
 --- [`Errors.guidance`] asks each database the store holds in turn. A program run from its source
 --- (`cosmic cmd/spam/main.tl`) is guided by the rows of the modules it would carry built alone, as the built program
@@ -292,7 +289,7 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   end
   local head = place(symbol, file, row:integer(5))
   if not has_text then
-    local named = alike(handle, row:text(2), symbol, file, row:integer(5), carried, values)
+    local named = alike(handle, row:text(2), carried, values)
     if #named < 2 then
       return "cosmic: from " .. head .. "; cosmic docs " .. symbol .. "\n"
     end
@@ -307,20 +304,18 @@ end
 --- message's first line must end with Lua's words, so one that only
 --- quotes them (`wrapped: x.tl:3: attempt ...: more`) earns nothing.
 ---
---- `attempt to call a nil value (method 'set')`, in a Teal program the
---- checker passed, calls a method the value's type declares and the
---- value lacks. Either the value was made without its class: only a table
---- literal typed as the class gets its methods. Or R declares `set` (an interface's method, a function-typed
---- field) and nothing defines it. The message tells the two apart by nothing, so both are named.
+--- `attempt to call a nil value (method 'set')` calls a method the value
+--- lacks. The checker refuses each way to write that in Teal, so the value
+--- comes from code it did not check, and only a table literal typed as the
+--- class gets the class's methods.
 function Errors.hint(message: string): string?
   local method = message:match("^[^\n]*attempt to call a nil value %(method '([%a_][%w_]*)'%)\n") or
     message:match("^[^\n]*attempt to call a nil value %(method '([%a_][%w_]*)'%)$")
   if method == nil then
     return nil
   end
-  return "'" .. method .. "' is nil on that value: either it was made without its class, and so has none " ..
-    "of its methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
-    "or R declares '" .. method .. "' and does not define it (`function " .. method .. "(self, ...)` inside the class)"
+  return "'" .. method .. "' is nil on that value: code the checker did not check made it without its class; " ..
+    "make it as a table literal typed as the class that has the method (`local v: R = { ... }`)"
 end
 
 --- What cosmic says beneath an uncaught error's `message`, one
