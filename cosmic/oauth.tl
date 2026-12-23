@@ -59,7 +59,8 @@ local record Oauth
     max_bytes?: integer
     --- Sends the request: [`Http.request`] when nil.
     request?: Request
-    --- [`Http.Options.classical`].
+    --- Whether to take a TLS key exchange with no hybrid ML-KEM, as
+    --- [`Http.Options.classical`] says. False by default.
     classical?: boolean
   end
 
