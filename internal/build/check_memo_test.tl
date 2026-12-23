@@ -484,6 +484,32 @@ local function test_a_salt_moves_with_the_code_each_module_loads(tmp: string)
   assert(unnamed ~= declared and unnamed ~= salt(), "a tool that cannot name the code gave a salt that matches")
 end
 
+--- A salt of a projection moves with the source of each module its modules reach, however far and round a circle, and
+--- with the version, and not with a module they do not reach. A table that cannot be read gives none.
+local function test_a_closure_salt_moves_with_each_module_reached()
+  local db = assert(Sqlite.memory())
+  assert(db:exec("CREATE TABLE modules (path TEXT PRIMARY KEY, source_hash BLOB NOT NULL) WITHOUT ROWID; " ..
+      "CREATE TABLE imports (path TEXT NOT NULL, requires TEXT NOT NULL, PRIMARY KEY (path, requires)) WITHOUT ROWID; " ..
+      "INSERT INTO modules VALUES ('a', X'01'), ('b', X'02'), ('c', X'03'), ('apart', X'04'); " ..
+      "INSERT INTO imports VALUES ('a', 'b'), ('b', 'a'), ('b', 'c'), ('b', 'declared'), ('apart', 'a')"))
+  local function salt(version?: string): string
+    return (assert(check_memo.closure_salt(db, { "a" }, version or "v")))
+  end
+  local base = salt()
+  assert(base == salt() and base ~= salt("w"))
+  assert(db:exec("UPDATE modules SET source_hash = X'05' WHERE path = 'apart'"))
+  assert(salt() == base, "a module that is not reached moved the salt")
+  assert(db:exec("UPDATE modules SET source_hash = X'05' WHERE path = 'c'"))
+  assert(salt() ~= base, "an edit to a module reached through another left the salt as it was")
+  assert(db:exec("DROP TABLE modules"))
+  local none, why = check_memo.closure_salt(db, { "a" }, "v")
+  assert(none == nil and why:find("reading the modules: ", 1, true) == 1, why)
+  assert(db:exec("DROP TABLE imports"))
+  none, why = check_memo.closure_salt(db, { "a" }, "v")
+  assert(none == nil and why:find("reading the imports: ", 1, true) == 1, why)
+  assert(db:close())
+end
+
 --- Turns buffered writes off as it closes, so that a test that fails leaves them off.
 local class Unbuffering
   function __close(self)
