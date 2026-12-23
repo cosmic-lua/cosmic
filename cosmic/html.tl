@@ -41,6 +41,7 @@
 --- accidental values, not deliberate ones.
 ---
 --- The escapers are for UTF-8 documents.
+--- @computes
 
 -- The raw module behind every function here lives under the reserved
 -- `internal.cosmic.` namespace -- see cosmic/store.tl for why this

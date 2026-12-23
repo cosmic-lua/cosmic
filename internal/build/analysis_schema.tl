@@ -410,6 +410,19 @@ function analysis_schema.declares_public(text: string): boolean
   return holds_line(text, public_tag)
 end
 
+local computes_tag <const> = "--- @computes"
+
+--- The line a module holds to say that it only computes, which a build holds it to ([`internal.build.computes`]). Like
+--- [`analysis_schema.public_tag`], a line of the module's doc block that the docs leave out.
+function analysis_schema.computes_tag(): string
+  return computes_tag
+end
+
+--- Whether the source of a module holds [`analysis_schema.computes_tag`] as a line of its own.
+function analysis_schema.declares_computes(text: string): boolean
+  return holds_line(text, computes_tag)
+end
+
 --- Whether `path`, below the root, is test support: a file of the top-level `test/` directory, which no module that is
 --- no test may require, as it may no test, since the tool carries neither ([`internal.build.positions`]). It is a layout contract
 --- like `*_test.tl`, the same in every project.

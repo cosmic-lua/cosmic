@@ -1952,6 +1952,17 @@ two more rules hold in every project:
   doc block that opens it holds the line `--- @public`. that is how
   [`cosmic.http.server`] and many others are open.
 
+a module says in the same way, with the line `--- @computes`, that it
+only computes. it then requires only modules that say it too and an
+audited list of the C bindings, and uses no global that reaches a file,
+a process or the loader. each module answers for its own text, so the
+claim holds of all that it reaches, and [`cosmic.html`], [`cosmic.url`],
+[`cosmic.cbor`], [`cosmic.dns`] and the other readers of untrusted
+bytes are held to it. the claim is about code. a function that a caller
+passes in does what the caller's code does, and a memory fault in the C
+below is not contained: only a sandbox holds what a process may do.
+the rule is in [`internal.build.computes`].
+
 test support is a file of the top-level `test/` directory. in
 cosmic's own tree, a test or test support may be required only by a
 test or test support, since the tool carries neither. a module of the

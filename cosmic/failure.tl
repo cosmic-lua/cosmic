@@ -15,6 +15,7 @@
 --- `tostring` gives the text a person reads, `path: message`, and so do
 --- `print`, `error` and `assert` with a failure nothing catches. `..`
 --- takes strings alone: write `tostring(why)` where text is wanted.
+--- @computes
 
 local errnos = require("internal.cosmic.errnos")
 

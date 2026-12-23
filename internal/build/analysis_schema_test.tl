@@ -176,6 +176,14 @@ local function test_the_public_line_is_read_on_a_line_of_its_own()
   assert(not analysis_schema.declares_public("--- @kind binding\n"))
 end
 
+--- The `--- @computes` line is read as the public line is.
+local function test_the_computes_line_is_read_as_the_public_one_is()
+  assert(analysis_schema.declares_computes("--- A module.\n--- @public\n--- @computes\nlocal x = 1\n"))
+  assert(analysis_schema.declares_computes("--- @computes\r\n"))
+  assert(not analysis_schema.declares_computes("local x = 1\n--- @computes\n"))
+  assert(not analysis_schema.declares_computes("--- It says `--- @computes`.\n"))
+end
+
 --- Test support is a file of the top-level `test/` directory, whatever its name; a `test/` further down is not.
 local function test_support_is_the_top_level_test_directory()
   assert(analysis_schema.is_support("test/portable/tool.tl"))

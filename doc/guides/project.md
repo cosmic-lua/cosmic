@@ -636,6 +636,53 @@ test: 2 tests passed
 store.query  The words a search matches in a note.
 ```
 
+## a module that only computes
+
+A module that reads bytes from outside has no use for a file, a process
+or the network. The line `--- @computes`, in the comment that opens the
+module, says so, and the build holds the module to it: each module it
+requires says the line too, as [`cosmic.html`] and [`cosmic.cbor`] do,
+and it uses no `print`, `load` or other global that does more than
+compute. The docs leave the line out.
+
+```teal
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
+
+assert(Fs.write(tmp .. "/note.tl", table.concat({
+  "--- The title of a note.",
+  "--- @computes",
+  "local Fs = require(\"cosmic.fs\")",
+  "local record Note",
+  "end",
+  "--- The first line of the note at `path`.",
+  "function Note.title(path: string): string?",
+  "  local text = Fs.read(path)",
+  "  return if text == nil then nil else text:match(\"[^\\n]*\") end",
+  "end",
+  "return Note",
+}, "\n") .. "\n"))
+local relaunch = assert(Proc.relaunch())
+local argv = { table.unpack(relaunch.argv) }
+argv[#argv + 1] = "check"
+argv[#argv + 1] = "note.tl"
+local said = assert(Child.run(argv, { fds = relaunch.fds, cwd = tmp,
+  stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120) }))
+print(((said.stdout or "") .. (said.stderr or "")):match("note.tl:[^\n]*"))
+```
+
+```output
+?
+```
+
+The cure is a `Note.title(text)`, with the read left to the caller. The
+line is a claim about the module's own code. A function that a caller
+passes in does what the caller's code does, and a memory fault in the C
+below is not contained: hold a process that you do not trust with
+[`cosmic.sandbox`].
+
 ## discarding a failure on purpose
 
 A call that returns `nil, why` or `false, why` must be handled: `cosmic

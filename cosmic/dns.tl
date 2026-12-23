@@ -25,6 +25,7 @@
 ---
 --- [`Dns.encode`] writes every name in full, with no compression, so a message it writes may be longer than the
 --- one that was read.
+--- @computes
 
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")

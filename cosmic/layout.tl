@@ -51,6 +51,9 @@ local record Layout
   --- place, and `--- @public` does not open it. The build refuses a
   --- require that breaks this, and `cosmic docs` marks such a module
   --- in its list, "(private to store/sql/)" or "(internal to app/)".
+  --- A module says in the same place, with the line `--- @computes`,
+  --- that it only computes: it requires only modules that say it too,
+  --- and uses no global that does more, such as `print` or `load`.
   --- Split a module that grows into such a package rather than into
   --- flat files of one prefix: doc/guides/project.md ("a package")
   --- shows one. `cosmic.*` is the standard library's, never a project's,

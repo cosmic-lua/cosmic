@@ -242,11 +242,12 @@ local function todo_comments(run: {Lexer.Comment}): {integer:boolean}
   return skipped
 end
 
---- Whether the comment `c` is a line only the build reads: the one that names the kind of a declaration or the one that
---- opens a module ([`internal.build.analysis_schema`]'s `kind_tags` and `public_tag`), whatever its line end.
+--- Whether the comment `c` is a line only the build reads: the one that names the kind of a declaration, opens a module or
+--- says that it only computes ([`internal.build.analysis_schema`]'s `kind_tags`, `public_tag` and `computes_tag`), whatever its
+--- line end.
 local function is_build_tag(c: Lexer.Comment): boolean
   local line = c.text:gsub("\r$", "")
-  if line == AnalysisSchema.public_tag() then return true end
+  if line == AnalysisSchema.public_tag() or line == AnalysisSchema.computes_tag() then return true end
   for _, tag in ipairs(AnalysisSchema.kind_tags()) do
     if line == tag then return true end
   end
@@ -256,8 +257,7 @@ end
 --- The body of each comment in `run` that is documentation: the `---` lines when the run has any, so a `--` note
 --- beside them stays out of the doc text, and every line of a run of `--` alone, which documents a script or a
 --- module. A `TODO:` comment, with the lines that carry it on, is never documentation, and the blank line it leaves
---- beside another is dropped with it; nor are the lines that name the kind of a declaration or open a module
---- ([`internal.build.analysis_schema`]'s `kind_tags` and `public_tag`), which are for the build.
+--- beside another is dropped with it; nor are the lines only the build reads ([`is_build_tag`]).
 local function doc_bodies(run: {Lexer.Comment}): {string}
   local any = false
   for _, c in ipairs(run) do

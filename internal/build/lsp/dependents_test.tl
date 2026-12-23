@@ -97,6 +97,23 @@ local function test_a_change_of_the_public_line_checks_the_dependents_again()
   assert(told_main(ran) == refused .. "[]" .. refused, told_main(ran))
 end
 
+--- So does the line that says a module only computes, which one that says it too asks of each module it requires.
+local function test_a_change_of_the_computes_line_checks_the_dependents_again()
+  local root = project()
+  local more = "--- A count.\n\n" .. integer
+  assert(Fs.write(root .. "/helper.tl", more))
+  local main = '--- @computes\nlocal helper = require("helper")\nlocal n: integer = helper.twice(2)\nreturn n\n'
+  local ran = served_between(root, {
+    { initialize(root), open(root, "helper.tl", more), open(root, "main.tl", main) },
+    { change(root, "helper.tl", "--- @computes\n\n" .. integer) },
+    { change(root, "helper.tl", more) },
+  }, function(_after: integer) end)
+  assert(ran.dependents == 2, tostring(ran.dependents))
+  local told = told_main(ran)
+  local refused = "[this module says `--- @computes`, and `helper` may do more than compute"
+  assert(told:sub(1, #refused) == refused and told:find("][][" .. refused:sub(2), 1, true) ~= nil, told)
+end
+
 --- In cosmic's own tree a marker that comes to a declaration or goes checks the dependents again, which are told of its error
 --- where no marker holds it; a marker of a body checks none.
 local function test_a_change_of_a_marker_of_a_declaration_checks_the_dependents_again()

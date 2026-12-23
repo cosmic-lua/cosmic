@@ -2,6 +2,7 @@
 --- the encoding of the elements of a key, a certificate signing request
 --- and a certificate, a reader of a certificate's or a key's elements,
 --- and PEM (RFC 7468) around them.
+--- @computes
 
 local Codec = require("cosmic.codec")
 
