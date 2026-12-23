@@ -289,12 +289,14 @@ are two headers in the same grammar:
 - [`core/syscalls.h`] for the public table, [`cosmic.sys`].
 - [`core/process.h`] for the raw process table,
   [`internal.cosmic.process`]: the calls that start, feed and reap a
-  child. only cosmic's own tree may require it. in the standard library,
+  child, hold a process to a sandbox, watch signals, look up accounts
+  and relaunch. only cosmic's own tree may require it. in the standard library,
   [`cosmic.child`], [`cosmic.proc`], [`cosmic.poll`], [`cosmic.signal`],
   [`cosmic.sandbox`] and [`cosmic.http.h1`] do. in internal/build, what
   starts, holds or runs a test's worker does, with
-  [`internal/build/compile_fanout.tl`],
-  [`internal/build/sandbox_probe.tl`] and the tests themselves.
+  [`internal/build/compile_fanout.tl`] and
+  [`internal/build/sandbox_probe.tl`]. so do tests, their fixtures and
+  their fakes.
 
 the annotation grammar is LuaCATS: `---@param`, `---@return`,
 `---@class`, `---@field`. the cosmopolitan fork's `definitions.lua`
@@ -508,7 +510,7 @@ input to the build, never to the runtime. one database holds:
   and `chunk(X)`, which reads the bytecode, however it is stored.
 - **stubs**: the tool's alone, one per standard-library module. a stub
   is the module's source with every function body left out, and every
-  other token it keeps where it was (build.stub), raw-deflated. a
+  other token it keeps where it was (internal.build.syntax_stub), raw-deflated. a
   module that returns a record it declares keeps only the statements
   that record's type names. so code and requires that only bodies read
   are left out too. a project's checker reads a module's stub in place
@@ -1723,9 +1725,9 @@ for the corporate-proxy case, without making per-machine trust the
 default.
 
 signatures come from AWS-LC. [`cosmic.key`] is the Teal face of them, and
-the raw [`internal.cosmic.sign`] table holds the bindings. an Ed25519 or RSA
-key is read once, into an opaque value that signs from then on. for
-Ed25519 that value holds the seed and its public key together, and no
+the raw [`internal.cosmic.sign`] table holds the bindings. an Ed25519, RSA
+or ML-DSA key is read once, into an opaque value that signs from then on.
+for Ed25519 that value holds the seed and its public key together, and no
 binding takes a public key to sign with: two signatures of one message
 under one seed and two public keys give the secret away.
 

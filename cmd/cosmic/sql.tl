@@ -704,7 +704,7 @@ local function read_inputs(files: {string}, parsed: Flags.Parsed, lead: integer)
         input.raw = true
       elseif name == "--as" then
         if dataset.about(value) == nil then
-          return nil, "dataset: no format " .. value .. " (known: " .. table.concat(dataset.names(), ", ") .. ")"
+          return nil, "dataset: no format " .. bare.shown(value) .. " (known: " .. table.concat(dataset.names(), ", ") .. ")"
         end
         input.format = value
       else
@@ -713,7 +713,7 @@ local function read_inputs(files: {string}, parsed: Flags.Parsed, lead: integer)
           local query, _ = Json.query(value)
           local why = if query ~= nil then "--at names one value, and `*` and `..` can match many"
             else tostring(refused) end
-          return nil, "--at " .. value .. ": " .. (why:gsub("^json: ", ""))
+          return nil, "--at " .. bare.shown(value) .. ": " .. (why:gsub("^json: ", ""))
         end
         input.at = steps
       end

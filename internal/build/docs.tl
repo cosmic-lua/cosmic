@@ -99,9 +99,36 @@ local function tell_unread_code(path: string, trouble: string)
       "and answering from this tool's own databases")
 end
 
+--- The database of a project's documentation at `path`, open, or nil where it cannot be read or other code than this
+--- process's wrote it, which is said once. `project` is the project it belongs to, where that is known.
+local function project_database(path: string, project: string?): Sqlite.Handle?
+  -- The project's own build is best effort: one that cannot be opened
+  -- or read (a directory, a file that is not a database, one a build
+  -- is rewriting) is left out, so help and docs still read from the
+  -- binary's own databases rather than failing on a stale output.
+  local own, _ = Sqlite.open(path)
+  if own == nil then return nil end
+  local readable, _ = Doc.documented(own)
+  if readable ~= nil then
+    -- One written by other code than this process runs is left out
+    -- too, said once: what that code wrote may mean other than this
+    -- code takes it to.
+    local other, other_trouble = require("internal.build.writer").other_code(own, require("internal.build.rebuild").compiled_by())
+    if other == nil and other_trouble == "" then return own end
+    if other ~= nil then
+      tell_other_code(path, other, project)
+    else
+      tell_unread_code(path, other_trouble)
+    end
+  end
+  local _, _ = own:close()
+  return nil
+end
+
 --- The databases a lookup reads, in order: the project's own
---- `cosmic.db` when there is one, then every database the store
---- searches. A module found in an earlier one hides the same module in
+--- `cosmic.db` when there is one, with the rows kept of the modules
+--- its last build has no rows of ([`internal.build.left_rows`]), then every
+--- database the store searches. A module found in an earlier one hides the same module in
 --- a later one, so a project's build is responsible for its own
 --- modules and the binary for the standard library. The project's own
 --- is left out where other code than this process's wrote it
@@ -133,36 +160,16 @@ function docs.databases(store?: {Sqlite.Handle}, at?: string, known?: docs.Known
     assert(standing ~= nil, tree_trouble)
     own_tree = standing.own
   end
-  local own_path = build_paths.under(directory or "/nonexistent").projection
-  local own_exists = false
   if directory ~= nil then
-    local exists = assert(Fs.status(own_path)).exists
-    own_exists = exists
-  end
-  if own_exists then
-    -- The project's own build is best effort: one that cannot be opened
-    -- or read (a directory, a file that is not a database, one a build
-    -- is rewriting) is left out, so help and docs still read from the
-    -- binary's own databases rather than failing on a stale output.
-    local own, _ = Sqlite.open(own_path)
-    if own ~= nil then
-      local readable, _ = Doc.documented(own)
-      -- One written by other code than this process runs is left out
-      -- too, said once: what that code wrote may mean other than this
-      -- code takes it to.
-      if readable ~= nil then
-        local other, other_trouble = require("internal.build.writer").other_code(own, require("internal.build.rebuild").compiled_by())
-        if other ~= nil then tell_other_code(own_path, other, project) end
-        if other == nil and other_trouble ~= "" then tell_unread_code(own_path, other_trouble) end
-        if other ~= nil or other_trouble ~= "" then readable = nil end
-      end
-      if readable == nil then
-        local _, _ = own:close()
-      else
-        out[#out + 1] = own
-        public[#public + 1] = false
-        opened[#opened + 1] = own
-      end
+    local layout = build_paths.under(directory)
+    -- The modules the last build has no rows of come after it, which hides those it holds.
+    for _, path in ipairs({ layout.projection, layout.left }) do
+      local own = if assert(Fs.status(path)).exists then project_database(path, project) else nil end
+      -- Where the projection is not read, neither is what is kept beside it, which the same code wrote.
+      if own == nil then break end
+      out[#out + 1] = own
+      public[#public + 1] = false
+      opened[#opened + 1] = own
     end
   end
   -- Outside cosmic's own tree the store's databases are public sources:

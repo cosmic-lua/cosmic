@@ -755,9 +755,12 @@ local function test_a_method_that_is_no_string_raises()
     { timeout_ns = Clock.seconds(60), version = "1.1" }, { timeout_ns = Clock.seconds(60), version = "2" },
   }
   for _, given in ipairs(versions) do
-    local ok, why = pcall(function() local _, _ = Http.request(number, url, given) end)
-    assert(not ok and tostring(why):find("http_test:%d+: http: the method must be a string") ~= nil, tostring(why))
-    ok, why = pcall(function()
+    -- A checked run (`cosmic test --check-types`) refuses it at the typed parameter first.
+    if not Test.mode().types_checked then
+      local ran, said = pcall(function() local _, _ = Http.request(number, url, given) end)
+      assert(not ran and tostring(said):find("http_test:%d+: http: the method must be a string") ~= nil, tostring(said))
+    end
+    local ok, why = pcall(function()
       local _, _ = Http.request("PUT", url, { ...given, body = number })
     end)
     assert(not ok and tostring(why):find("http_test:%d+: http: opts.body must be a string") ~= nil, tostring(why))

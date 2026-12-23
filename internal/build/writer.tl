@@ -27,6 +27,7 @@ local Store = require("cosmic.store")
 local identity = require("internal.build.identity")
 local type importer = require("internal.build.importer")
 local bom = require("internal.build.bom")
+local LeftRows = require("internal.build.left_rows")
 local link_index = require("internal.build.link_index")
 local onecrl = require("internal.build.onecrl")
 local roots = require("internal.build.roots")
@@ -271,7 +272,7 @@ local insert_examples =
   "WHERE x.module IS NOT NULL " ..
   "ORDER BY x.module, x.file, e.line"
 
---- The stub (build.stub) of each planned `cosmic.*` module, in
+--- The stub ([`internal.build.syntax_stub`]) of each planned `cosmic.*` module, in
 --- cosmic's own tree, where the planned modules are its standard library;
 --- a project's `cosmic.*` module, were it to have one, is no binary's.
 --- [`internal.build.pipeline`]'s `generate` has held each to its source's type.
@@ -1074,7 +1075,7 @@ local function project(handle: work.Handle,
   -- pin's, a tool file, so `boot_hash`, which the signature covers,
   -- moves when one does. It also carries its standard
   -- library's stubs (`insert_stubs`): a stub is a function of its
-  -- module's source, which the module's key holds, and of build.stub,
+  -- module's source, which the module's key holds, and of internal.build.syntax_stub,
   -- which the compiler's identity in `meta` holds. The places of those
   -- sources (`insert_places`, `insert_members`) are a function of the source and of
   -- internal.build.syntax_places and internal.build.syntax_members, the code of the tool, which `boot_hash` holds.
@@ -1138,7 +1139,7 @@ local function project(handle: work.Handle,
       return false, tostring(unstubbed_trouble)
     end
     if #unstubbed > 0 then
-      return false, unstubbed[1]:text(1) .. ": the projection holds no stub of it (build/stub.tl)"
+      return false, unstubbed[1]:text(1) .. ": the projection holds no stub of it (internal/build/syntax_stub.tl)"
     end
   end
   local carried_main, main_trouble = db:run(
@@ -1353,6 +1354,15 @@ local function reuse(handle: work.Handle, out_path: string, aside: string, resul
   return true, ""
 end
 
+--- Takes the project's rebuild lock for a write of `out`, waiting for it unless `reader` ([`writer.write_result`])
+--- asks, and returns whether this call took it: false where `out` is outside the build directory, or the lock is held
+--- by this run already. Nil where it could not be taken, with "" where another run holds it and `reader` waits for none.
+local function hold_lock(handle: work.Handle, out: string, reader: string?): boolean?, string
+  if not Fs.within(out, build_paths.resolve(handle.root).directory) then return false, "" end
+  if reader ~= nil then return rebuild_lock.try_hold(handle.root, "write", reader) end
+  return rebuild_lock.hold(handle.root, "write", out)
+end
+
 --- Writes an already-compiled result into a fresh host-independent database
 --- and leaves it at `out`, unless the file there already is that projection.
 --- The attached in-memory projection is filled before the working transaction
@@ -1381,6 +1391,11 @@ function writer.write_result(handle: work.Handle, out: string,
   last_signed = ""
   last_links = ""
   local db = handle.db
+  -- The modules a build refused or left out have no rows in what it writes; those a tree's own projection lacks are
+  -- kept beside it ([`internal.build.left_rows`]).
+  local partial = #result.left_out > 0 or #result.refused > 0
+  local layout = build_paths.under(handle.dir)
+  local is_projection = out == layout.projection
   if not handle.inside then
     local begun, begin_trouble = work.begin(handle)
     if not begun then return false, begin_trouble end
@@ -1409,6 +1424,16 @@ function writer.write_result(handle: work.Handle, out: string,
     if not committed then return false, commit_trouble end
     last_signed = signature
     last_links = pending.digest
+    if is_projection and not partial then
+      LeftRows.drop(layout)
+    elseif is_projection and LeftRows.outdated(db, layout) then
+      -- A module left out is in no signature, so its file may be gone while the projection stands.
+      local took, _ = hold_lock(handle, out, reader)
+      if took ~= nil then
+        local _, _ = LeftRows.again(db, layout)
+        if took then rebuild_lock.release() end
+      end
+    end
     return true, ""
   end
   -- What the projection holds less the rows that name the core, for a write by the tree's own writer: a C-only edit
@@ -1475,30 +1500,23 @@ function writer.write_result(handle: work.Handle, out: string,
   -- above, so a holder waiting for that database is not waited on in
   -- turn. A reader takes it only where it is free: the run holding it
   -- writes a projection of its own.
-  local took = false
-  local directory = build_paths.resolve(handle.root).directory
-  if Fs.within(out, directory) then
-    local taken, lock_trouble: boolean?, string
-    if reader ~= nil then
-      taken, lock_trouble = rebuild_lock.try_hold(handle.root, "write", reader)
-      if taken == nil and lock_trouble == "" then
-        local _, _ = db:exec("DETACH out")
-        reader_held = true
-        return true, ""
-      end
-    else
-      taken, lock_trouble = rebuild_lock.hold(handle.root, "write", out)
+  local took, lock_trouble = hold_lock(handle, out, reader)
+  if took == nil then
+    local _, _ = db:exec("DETACH out")
+    if reader ~= nil and lock_trouble == "" then
+      reader_held = true
+      return true, ""
     end
-    if taken == nil then
-      local _, _ = db:exec("DETACH out")
-      return false, lock_trouble
-    end
-    took = taken
+    return false, lock_trouble
   end
   local _, _ = Fs.remove(out .. ".building")
   local ok, trouble = true, ""
   if reusing then
     ok, trouble = reuse(handle, out, out .. ".reusing", result, signature, by, code_signature)
+  end
+  -- Kept only for what reads the documentation, so a failure costs the modules left out their pages, not the write.
+  if ok and partial and is_projection then
+    local _, _ = LeftRows.keep(db, layout)
   end
   if ok then
     local vacuumed, vacuum_why = db:run("VACUUM out INTO ?1", { text(out .. ".building") })
@@ -1517,6 +1535,7 @@ function writer.write_result(handle: work.Handle, out: string,
   if ok and reusing then
     ok, trouble = rebase(handle, standing, signature)
   end
+  if ok and is_projection and not partial then LeftRows.drop(layout) end
   if took then
     rebuild_lock.release()
   end
