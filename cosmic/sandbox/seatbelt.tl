@@ -635,6 +635,11 @@ function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, da
       local reached = PlantedLink.walk(from_base(at), roots)
       if reached.refused ~= "" then return reached.refused end
       walked = reached.real
+      if walked == nil then
+        -- Not there when it was walked: one there by now was not judged.
+        local now, trouble = sys.realpath(from_base(at))
+        return if now == nil then trouble else "it was not there when it was walked" end
+      end
     end
     local real = walked
     if real == nil then
