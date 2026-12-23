@@ -724,8 +724,9 @@ docker run --security-opt systempaths=unconfined \
 ```
 
 - `cosmic` must be where that user may run it, so not beneath `/root`.
-- On a bind mount, `chown` changes the host's files. Leave it out, and
-  start as the user who owns them.
+- On a bind mount, `chown` changes the host's files. Then leave `/repo`
+  out of it, and use the ids of the checkout's owner, where that is not
+  root, in the `chown` of `/home/agent` and in `setpriv`.
 - `seccomp=unconfined` drops all of Docker's profile. Its default with
   only `unshare`, `mount`, `umount2`, `mount_setattr`, `open_tree`,
   `move_mount` and `pivot_root` added is enough, and better:
@@ -734,7 +735,8 @@ docker run --security-opt systempaths=unconfined \
   `--security-opt apparmor=PROFILE`: Docker's profile with `mount`,
   `umount`, `pivot_root` and `userns` allowed, as
   [`.github/scripts/leg-container.sh`] loads. Where the host's
-  `kernel.apparmor_restrict_unprivileged_userns` is 1, set it to 0.
+  `kernel.apparmor_restrict_unprivileged_userns` is 1, set it to 0,
+  which lifts that restriction for every program on the host.
 
 Start the agent as an ordinary user there, not as root. As root, its
 commands still run as another user, who can use what only root may (the
