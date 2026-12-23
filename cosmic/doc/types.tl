@@ -1,6 +1,5 @@
 --- The records [`cosmic.doc`] answers with: a view, its entries, lookups, examples, answers and uses. [`cosmic.doc`]
 --- names each of them ([`Doc.View`] is this module's [`View`]); they are declared here so its parts share them.
---- @public
 
 local Sqlite = require("cosmic.sqlite")
 local alias_members = require("internal.cosmic.alias_members")
@@ -199,7 +198,8 @@ local record Types
     --- The first sentence of its documentation; "" when it has none.
     text: string
     --- Who alone may require it: "private to rules/returns/" for a module of a closed directory, "internal to
-    --- app/" for one an `internal` directory scopes, "" for one any module may. [`cosmic.doc.index`] leaves it "": only
+    --- app/" for one an `internal` directory scopes, "for this tree alone" for one that says `--- @tree`, "" for one any
+    --- module may. [`cosmic.doc.index`] leaves it "": only
     --- the list of every module judges it, by the view's `marks`.
     closed: string
   end

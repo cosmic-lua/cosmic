@@ -862,12 +862,15 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
     ["rules/returns/init.tl"] = source("--- Returns.", "local record R", "end", "return R"),
     ["rules/returns/paths.tl"] = source("--- Paths.", "local record P", "end", "return P"),
     ["rules/returns/open.tl"] = source("--- Open.", "--- @public", "local record O", "end", "return O"),
+    ["rules/returns/tree.tl"] = source("--- Tree.", "--- @tree", "local record T", "end", "return T"),
     ["rules/returns/bare.tl"] = source("local x = 1", "return x"),
     ["rules/returns/deep/init.tl"] = source("--- Deep.", "local record D", "end", "return D"),
     ["rules/returns/deep/leaf.tl"] = source("--- Leaf.", "local record E", "end", "return E"),
     ["returns_paths.tl"] = source("--- Flat.", "local record F", "end", "return F"),
     ["lib/part.tl"] = source("--- A part.", "local record L", "end", "return L"),
     ["app/internal/store.tl"] = source("--- A store.", "local record S", "end", "return S"),
+    ["app/internal/deep/init.tl"] = source("--- Deep inside.", "local record D", "end", "return D"),
+    ["app/internal/deep/tree.tl"] = source("--- A tree inside.", "--- @tree", "local record T", "end", "return T"),
     ["doc/guides/notes.md"] = "# notes\n\nA guide.\n",
     ["cosmic/web/init.tl"] = source("--- The web.", "local record W", "end", "return W"),
     ["cosmic/web/secret.tl"] = source("--- Secrets.", "local record S", "end", "return S"),
@@ -876,6 +879,7 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
     ["cosmic/http/init.tl"] = source("--- HTTP.", "local record H", "end", "return H"),
     ["cosmic/http/wire.tl"] = source("--- The wire.", "local record W", "end", "return W"),
     ["cosmic/http/server.tl"] = source("--- A server.", "--- @public", "local record S", "end", "return S"),
+    ["cosmic/http/shared.tl"] = source("--- Shared.", "--- @tree", "local record S", "end", "return S"),
   })
   local both = assert(docs.view({ db, library }, { false, true }))
   local lines = assert(Doc.answer(both, {})).lines
@@ -886,6 +890,8 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
   end
   local all = table.concat(shown, "\n")
   assert(all == table.concat({
+    "app.internal.deep  (internal to app/) Deep inside.",
+    "app.internal.deep.tree  (internal to app/) A tree inside.",
     "app.internal.store  (internal to app/) A store.",
     "cosmic.web  The web.",
     "cosmic.web.secret  (private to cosmic/web/) Secrets.",
@@ -898,6 +904,7 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
     "rules.returns.deep.leaf  (private to rules/returns/deep/) Leaf.",
     "rules.returns.open  Open.",
     "rules.returns.paths  (private to rules/returns/) Paths.",
+    "rules.returns.tree  (for this tree alone) Tree.",
     "cosmic.http  HTTP.",
     "cosmic.http.server  A server.",
   }, "\n"), all)
@@ -917,7 +924,7 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
     end
     -- The library keeps its own closed directories as a project does: the binary covers no module of one
     -- that does not say `--- @public`.
-    assert(object["module"] ~= "cosmic.http.wire", line)
+    assert(object["module"] ~= "cosmic.http.wire" and object["module"] ~= "cosmic.http.shared", line)
   end
   assert(marked == 4, tostring(marked))
   for _, summary in ipairs((assert(Doc.index(both)))) do

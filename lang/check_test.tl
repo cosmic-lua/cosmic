@@ -240,6 +240,13 @@ local CASES <const>: {Case} = {
       "or discard them on purpose: `local _, _ = f()`",
   },
   {
+    code = "value_unused", at = { line = 2, column = 1 },
+    source = "local s = \"a\"\ns:upper()\nprint(s)\n",
+    msg = "`s:upper()` only answers a value and changes nothing, so as a statement it does nothing",
+    fix = "use the value (`local v = s:upper()`), delete the statement, or drop the value on purpose, where the call is " ..
+      "made to raise: `local _ = s:upper()`",
+  },
+  {
     -- A failure told by `nil` is raised by `!`, whose value may be false.
     code = "failure_ignored", at = { line = 2, column = 1 },
     source = "local f: function(): (boolean, integer) | (nil, string) = function() return true, 1 end\nf()\n",
@@ -2564,6 +2571,26 @@ local function test_a_call_of_math_given_numbers_leaves_a_fill_loop_a_fill_loop(
   expect_codes(head .. "for i = 1, #u do\n  u[i] = #string.upper(\"a\")\nend\n", "")
 end
 
+local function test_a_statement_that_only_computes_a_value_is_refused()
+  local head = "local s = \"a\"\nlocal n = 2.5\nlocal xs: mut {string} = { s }\n"
+  for _, call in ipairs({ "s:upper()", "s:gsub(\"a\", \"b\")", "string.format(\"%s\", s)", "math.max(n, 1.0)", "tostring(n)",
+      "table.concat(xs)", "ipairs(xs)", "type(xs)" }) do
+    expect_codes(head .. call .. "\nprint(n)\n", "value_unused")
+  end
+  -- one that raises, prints or writes a table does something, and a value dropped on purpose passes
+  -- as does one given what a call that does something answers
+  head = head .. "local function step(): integer\n  return 1\nend\n"
+  for _, call in ipairs({ "assert(n > 1)", "print(s)", "table.insert(xs, s)", "table.sort(xs)", "table.remove(xs)", "local _ = s:upper()", "tostring(table.remove(xs))",
+      "math.max(step(), 1)", "table.remove(xs)!:upper()", "type(step())",
+      "type(xs[1]!)" }) do
+    expect_codes(head .. call .. "\nprint(n)\n", "")
+  end
+  -- one that may run code of the program: `__tostring` of a class, a function given to `gsub`
+  expect_codes("local class C\n  function __tostring(self): string\n    return \"c\"\n  end\nend\nlocal c: C = {}\ntostring(c)\n" ..
+      "print(c)\n", "")
+  expect_codes(head .. "s:gsub(\"a\", function(m: string): string\n  print(m)\n  return m\nend)\nprint(n)\n", "")
+end
+
 local function test_no_metamethod_runs_in_the_body_of_a_fill_loop_while_three_refusals_stand()
   -- the loop rule reads no code but calls, iterators and `__close`: relax one of these and it must be revisited
   local declared = Programs.run("local class C\n  function __add(self)\n  end\nend\n")
@@ -3156,6 +3183,38 @@ local function test_a_generic_for_closes_only_a_fourth_value_it_can_see_and_take
         "  return function(): (true, integer) return true, 1 end\nend\nfor a, b, c, d in more() do\n  print(a, b, c, d)\nend\n"),
   }
   assert(table.concat(said, " | ") == " | arity | iterator_extra |  |  |  |  | iterator_variables", table.concat(said, " | "))
+end
+
+--- Lua calls the iterator with the state and the last first value: each is held to a parameter, nil where the loop names none.
+local function test_a_generic_for_holds_what_it_passes_its_iterator_to_the_parameters()
+  local count = "local function count(n: integer, i: integer): integer?\n  return if i < n then i + 1 else nil end\nend\n"
+  local texts = "local function texts(_state?: string, last?: string): integer?\n  return if last == nil then 1 else nil end\nend\n"
+  local rest = "local function rest(...: integer): integer?\n  local _ = ...\n  return nil\nend\n"
+  local function loop(over: string): string
+    return "for x in " .. over .. " do\n  print(x)\nend\n"
+  end
+  for source in { count .. loop("count, 3, 0"),
+      loop("coroutine.wrap(function() coroutine.yield(1) end)"), loop("(\"a b\"):gmatch(\"%a\")") } do
+    assert(codes_of(source) == "", codes_of(source) .. " in\n" .. source)
+  end
+  for source, msg in pairs({
+      ["local function bad(s: string, last: string): integer?\n  return if s == last then nil else 1 end\nend\n" ..
+          loop("bad, \"a\", 2")] = "as the first value of the iterator",
+      [count .. loop("count")] = "the iterator takes `integer` as its first argument, and this `for` names no state",
+      [count .. loop("count, 3")] = "the iterator takes `integer` as its second argument, and this `for` names no first control value",
+      [rest .. loop("rest")] = "the iterator takes `integer` as its first argument",
+      [texts .. loop("texts")] = "the iterator answers `integer` first, which a `for` passes back to it",
+  }) do
+    local r = Programs.run(source)
+    assert(#r.before == 0 and #r.errors == 1 and Array.at(r.errors, 1).msg:find(msg, 1, true) ~= nil,
+      Programs.codes(r) .. " in\n" .. source)
+  end
+  -- The fix names a type that takes the value the loop names too, and says nothing of a parameter the program may not own.
+  local step = "local function step(_s: string, last: string): integer?\n  return if last == \"b\" then nil else 1 end\nend\n"
+  local named = Array.at(Programs.run(step .. loop("step, \"a\", \"b\"")).errors, 1).fix
+  assert(named:find("declare its second parameter `integer | string`", 1, true) ~= nil, named)
+  local other = Array.at(Programs.run(step .. "local again = step\n" .. loop("again, \"a\", \"b\"")).errors, 1).fix
+  assert(other:find("declare", 1, true) == nil, other)
 end
 
 --- An iterator that ends after two values, and a function that returns it with `values` after it.

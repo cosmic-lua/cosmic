@@ -15,6 +15,9 @@ end
 
 local VERSION <const> = "2026-10-21"
 local BETAS <const> = "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-01-12"
+--- What a request asks for besides, where the API is to drop thinking bound to other instructions, tools or messages than
+--- it is sent with. Claude 5.6 refuses such a request otherwise (platform.claude.com, preserved-thinking/prefix-checks).
+local BINDING <const> = "thinking-binding-controls-2026-08-01"
 
 --- The conversation as the Messages API takes it: each message's role and content alone, so what another provider
 --- keeps on a message (OpenRouter's `reasoning_details`) is left out.
@@ -39,7 +42,9 @@ local function body(input: Provider.Input): {string: Json.Value}
     tools = input.tools,
     messages = Json.array(messages_of(input.messages)),
     stream = input.stream,
-    thinking = { type = "adaptive" },
+    thinking = if input.drops_thinking == true
+      then { type = "adaptive", block_binding = { prefix_mismatch_behavior = "drop_block" } }
+      else { type = "adaptive" } end,
     output_config = { effort = input.effort },
     cache_control = { type = "ephemeral" },
     -- Each model falls back to another on the server where it refuses
@@ -66,13 +71,14 @@ local function body(input: Provider.Input): {string: Json.Value}
   return out
 end
 
-local function headers(signed: {string: string}): {string: string}
+local function headers(signed: {string: string}, drops_thinking: boolean): {string: string}
   local h: mut {string: string} = { ["content-type"] = "application/json", ["anthropic-version"] = VERSION }
   for k, v in pairs(signed) do
     h[k] = v
   end
   local more = signed["anthropic-beta"]
-  h["anthropic-beta"] = if more ~= nil then BETAS .. "," .. more else BETAS end
+  local betas = if drops_thinking then BETAS .. "," .. BINDING else BETAS end
+  h["anthropic-beta"] = if more ~= nil then betas .. "," .. more else betas end
   return h
 end
 
