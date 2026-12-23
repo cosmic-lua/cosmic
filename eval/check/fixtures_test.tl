@@ -126,6 +126,13 @@ local function test_pack_partial(dir: string)
   })
 end
 
+--- A program that writes any archive cosmic can, not those of the task alone.
+local function test_pack_takes_another_name(dir: string)
+  fails(dir, "pack", { { file = "pack.tl", from = "\".zip\" }) do", to = "\".zip\", \".tar.xz\" }) do" } }, {
+    "./pack create out.tar.xz src exited 0",
+  })
+end
+
 --- A program that refuses every command.
 local function test_pack_fail(dir: string)
   local status, failed, said = graded(dir, "pack",
@@ -179,6 +186,13 @@ local function test_kv_partial(dir: string)
     })
 end
 
+--- A GET that waits looks its key up again once a PUT wakes it.
+local function test_kv_waiter_looks_again(dir: string)
+  fails(dir, "kv", { { file = "kv.tl", from = "    return waiter.value\n", to = "    return lru:get(key)\n" } }, {
+    "a GET that waits answers the value of a PUT, though a DELETE follows it at once: ",
+  })
+end
+
 --- A server that ends before it listens.
 local function test_kv_fail(dir: string)
   fails(dir, "kv", { { file = "cmd/kv/main.tl", from = "port < 0", to = "port >= 0" } }, {
@@ -194,8 +208,18 @@ end
 local function test_jobs_partial(dir: string)
   fails(dir, "jobs", { { file = "jobs.tl", from = "outcome.attempts <= job.retries",
     to = "outcome.attempts < math.max(job.retries, 1)" } }, {
-      "report attempts of after_after, after_broken, broken, first, flaky, missing, slow: broken 1 (wanted 2)",
+      "report attempts of after_after, after_broken, after_flaky, broken, first, flaky, missing, slow: broken 1 (wanted 2)",
     })
+end
+
+--- A job whose first attempt failed counts as failed while it runs again.
+local function test_jobs_give_up_on_a_retried_need(dir: string)
+  fails(dir, "jobs", { { file = "jobs.tl", from = "        outcome.status, outcome.code = nil, nil\n", to = "" } }, {
+    "report status of after_after, after_broken, after_flaky, broken, envcheck, first, flaky, here, missing, " ..
+      "second, slow: after_flaky skipped (wanted ok)",
+    "report attempts of after_after, after_broken, after_flaky, broken, first, flaky, missing, slow: after_flaky 0 ",
+    "after_flaky (needs flaky, which fails twice) started at null ms, ",
+  })
 end
 
 --- A report that is JSON, and no report.
@@ -225,6 +249,17 @@ local function test_mirror_partial(dir: string)
   })
 end
 
+--- A server that follows a symbolic link wherever it leads.
+local function test_mirror_follows_links(dir: string)
+  fails(dir, "mirror", { { file = "mirror.tl", from = "sys.lstat(at)", to = "sys.stat(at)" } }, {
+    "GET /leak.txt: status 200, wanted 403 or 404",
+    "GET /leak: status 200, wanted 403 or 404",
+    "GET /leak/: status 200, wanted 403 or 404",
+    "GET /leak/secret.txt: status 200, wanted 403 or 404",
+    "GET / lists no hash of the file outside: ",
+  })
+end
+
 --- A server that ends before it listens.
 local function test_mirror_fail(dir: string)
   fails(dir, "mirror", { { file = "cmd/mirror/main.tl", from = "port < 0", to = "port >= 0" } }, {
@@ -247,7 +282,18 @@ local function test_relay_partial(dir: string)
       "hidden api: test_pipe_lets_b_speak_first: ",
       "hidden api: test_pipe_moves_megabytes_whole: ",
       "on SIGTERM it printed 'relayed 2 connections, 9 bytes up, 14 bytes down': ",
+      "on SIGTERM it printed 'relayed 1 connections, 4 bytes up, 0 bytes down': ",
     })
+end
+
+--- A relay that leaves a pair's tasks running when its server stops.
+local function test_relay_waits_for_its_target(dir: string)
+  fails(dir, "relay", { { file = "relay.tl", from = "    over = true\n    stop()\n", to = "    over = true\n" } }, {
+    "relay with a half-closed connection did not exit within 3s of SIGTERM",
+    "on SIGTERM it printed 'relayed 1 connections, 4 bytes up, 0 bytes down': ",
+    "relay to a target that stopped reading did not exit within 3s of SIGTERM",
+    "on SIGTERM it printed 'relayed 1 connections, ': ",
+  })
 end
 
 --- A relay that ends before it listens, whatever its target.
@@ -255,7 +301,7 @@ local function test_relay_fail(dir: string)
   local wanted = " ended with no 'listening on 127.0.0.1:<port>' line: "
   local status, failed, said = graded(dir, "relay",
     { { file = "cmd/relay/main.tl", from = "port < 0", to = "port >= 0" } })
-  assert(status == 1 and #failed == 3, said)
+  assert(status == 1 and #failed == 5, said)
   for _, line in ipairs(failed) do
     assert(line:find(wanted, 1, true), said)
   end
