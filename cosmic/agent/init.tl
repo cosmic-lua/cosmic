@@ -493,6 +493,9 @@ local record Agent
     --- Whether the last request was refused as one that does not fit the model's context is, however few tokens it
     --- counts for here.
     mut refused: boolean
+    --- The most tokens a reply may be for the rest of the turn, once a request was refused as one the credit left does
+    --- not pay for in whole (HTTP 402); nil where none was.
+    mut affordable?: integer
     --- The most each turn may spend ([`Agent.Budget`]); nil for no limit.
     mut budget?: Budget
 
@@ -1102,6 +1105,7 @@ local function input_of(s: Agent.Session, upto?: integer, cut?: integer): Provid
   elseif cut ~= nil then
     most = SUMMARY_TOKENS
   end
+  most = math.min(most, s.affordable or most)
   return { model = s.model, effort = s.effort, system = s.system, where = s.where,
     tools = Tools.definitions(s.tools, s.commands), messages = sent,
     max_tokens = most,
@@ -1543,7 +1547,7 @@ local function nearly_spent(s: Agent.Session, spent: Spent): string?
     "you have."
 end
 
---- How many times a turn may send a refused request again only because the model is now known to take less.
+--- How many times a turn may send a refused request again only to ask for a shorter reply.
 local SHORTER_MOST <const> = 3
 
 --- Runs the loop from where `s` is, until the model ends its turn, or
@@ -1608,6 +1612,24 @@ local function learn_refused(s: Agent.Session, r: Sessions.Request, reads: integ
   if context >= (s.context or math.maxinteger) then return false end
   -- The next turn asks the API again where none is named.
   s.context, s.context_of = context, if named ~= nil then model_of(s) else nil end
+  return true
+end
+
+--- The most tokens a reply may be once the provider refused to serve a longer one on the credit left, which it counts at
+--- the price of a whole reply: most replies are far shorter.
+local CHEAP_TOKENS <const> = 8000
+--- The least a reply is asked for on the credit left: with fewer, a turn gets nowhere.
+local LEAST_CHEAP <const> = 1000
+
+--- Has `s` ask for shorter replies this turn, once `r` was refused as one the credit left does not pay for: as many
+--- tokens as the refusal says it does (`You requested up to 32000 tokens, but can only afford 6174`), of
+--- [`CHEAP_TOKENS`]. Whether that is fewer than `r` asked for.
+local function learn_afford(s: Agent.Session, r: Sessions.Request): boolean
+  if r.status ~= 402 then return false end
+  local named = (r.reply or ""):match("can only afford (%d+)")
+  local most = math.min(CHEAP_TOKENS, (if named ~= nil then math.tointeger(tonumber(named)) else nil end) or CHEAP_TOKENS)
+  if most < LEAST_CHEAP or most >= r.max_tokens then return false end
+  s.affordable = most
   return true
 end
 
@@ -1715,6 +1737,7 @@ local function loop(s: Agent.Session): boolean, string
   local shorter = 0
   -- Whether the last request was sent once more, as its reply failed before any piece of it came.
   local sent_again = false
+  s.affordable = nil
   learn_context(s)
   learn_read(s)
   while true do
@@ -1772,6 +1795,12 @@ local function loop(s: Agent.Session): boolean, string
           local _, _ = keep_request(s, request)
           continue
         end
+      end
+      -- One refused for the credit left cost nothing either, and a shorter reply may be paid for.
+      if summary_over == nil and shorter < SHORTER_MOST and not stopped(s) and learn_afford(s, request) then
+        shorter = shorter + 1
+        local _, _ = keep_request(s, request)
+        continue
       end
     end
     spend(spent, request)
@@ -2097,6 +2126,7 @@ local class AgentSession is Agent.Session
   mut holds_audio: boolean
   mut summary_failures: integer
   mut refused: boolean
+  mut affordable?: integer
   mut budget?: Agent.Budget
 
   function prompt(self, text: string, attachments?: {Attachment.Item}): boolean, string
@@ -2173,7 +2203,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
     sent_ns = nil, read = nil, read_to = nil, context = nil, context_of = nil,
-    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false,
+    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false, affordable = nil,
     budget = options.budget,
   }
   return agent
