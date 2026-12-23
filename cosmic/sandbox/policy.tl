@@ -54,8 +54,9 @@ local record rules
     --- (a truncation that opens no descriptor to write, as truncate(2)
     --- does, needs Landlock ABI 3, and is refused below it and under
     --- `nest`), `x` runs files, `c` creates and removes what is in a
-    --- directory (never the path itself, unless a grant of `c` above it
-    --- does, so on a file it gives nothing), `u` connects to
+    --- directory, never the path itself, so on a file it gives nothing
+    --- (beneath another grant of `c`, Linux holds the path only under
+    --- `isolate` file), `u` connects to
     --- the unix socket at the path (Landlock ABI 9; below it only under
     --- `isolate` file, and only where no grant is a directory or a socket
     --- not granted `u`, since nothing else tells the granted socket from

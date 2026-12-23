@@ -212,8 +212,7 @@ end
 --- that directory, nor the policy's own `tmp`, nor a granted file is
 --- removed, moved or replaced. Were one, the program could leave a link at
 --- its name, which the next start of the policy would resolve, and grant
---- what the link names. As on Linux, where Landlock asks `c` of the
---- directory that holds a name. Every script that was let is reported.
+--- what the link names. Every script that was let is reported.
 local function test_what_is_granted_is_not_removed_moved_or_replaced(tmp: string)
   SeatbeltFixture.macos_only()
   local real = assert(sys.realpath(tmp))
@@ -242,11 +241,13 @@ local function test_what_is_granted_is_not_removed_moved_or_replaced(tmp: string
     file = 'echo written > "$1" && cat "$1" > "$2/copy"',
   }
   local let: mut {string} = {}
-  for _, what in ipairs({ "dir", "tmp", "file" }) do
+  for _, what in ipairs({ "dir", "nested", "tmp", "file" }) do
     local kind = if what == "file" then "file" else "dir" end
     for i, script in ipairs(scripts[kind]!) do
       local place = real .. "/" .. what .. "-" .. tostring(i)
-      local work, second, secret = place .. "/work", place .. "/second", place .. "/secret"
+      local work, secret = place .. "/work", real .. "/secret"
+      -- Beneath another grant of `c`, "$1.aside" is granted as well.
+      local second = if what == "nested" then place else place .. "/second" end
       assert(Fs.mkdirs(second))
       assert(Fs.mkdirs(secret))
       if kind == "file" then assert(Fs.write(work, "kept\n")) else assert(Fs.mkdirs(work)) end
@@ -269,23 +270,6 @@ local function refusal(policy: Sandbox.Policy): string
   local child, why = Child.start({ CAT }, { timeout_ns = Child.FOREVER, policy = policy })
   assert(child == nil, "the start was not refused")
   return tostring(why)
-end
-
---- A granted directory beneath another grant of `c` is that grant's to
---- replace, as on Linux; a link left at its name that leads out of the
---- grant above fails the next start.
-local function test_a_granted_directory_beneath_another_grant_is_that_grants(tmp: string)
-  SeatbeltFixture.macos_only()
-  local above = assert(sys.realpath(tmp)) .. "/above"
-  local work, secret = above .. "/work", tmp .. "/secret"
-  assert(Fs.mkdirs(work))
-  assert(Fs.mkdirs(secret))
-  local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
-    { path = above, letters = "rwc" }, { path = work, letters = "rwc" } } }
-  local result = run({ SH, "-c", 'cd / && mv "$1" "$1.aside" && ln -s "$2" "$1"', "sh", work, secret }, policy)
-  expect(result.ok, result)
-  local why = refusal(policy)
-  assert(why:find("leads out of a grant that gives w or c", 1, true) ~= nil, why)
 end
 
 local function test_what_seatbelt_cannot_hold_fails_the_start_with_its_own_refusal(tmp: string)

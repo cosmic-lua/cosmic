@@ -440,18 +440,10 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     parameters[name] = grant.path
     allow(text, fattr, grant.letters, '(' .. (if directories[grant.path] == true then "subpath" else "literal" end) ..
         ' (param "' .. name .. '"))', serves ~= nil and grant.path ~= runs)
-    if grant.letters:find("c", 1, true) ~= nil then
-      -- One beneath another grant of `c` is that grant's to remove, as on
-      -- Linux: a link left at its name is refused by the next start where it
-      -- leads out of the grant above ([`Seatbelt.resolve`]).
-      local above = false
-      for _, other in ipairs(rules.paths(merged)) do
-        if other.path ~= grant.path and rules.within(grant.path, other.path) and other.letters:find("c", 1, true) ~= nil then
-          above = true
-        end
-      end
-      if not above then pin(text, name) end
-    end
+    -- One beneath another grant of `c` too, as a mount point of Linux's
+    -- `isolate` file is held: a caller that resolves its grants' links
+    -- itself hides from [`Seatbelt.resolve`] one left at the name.
+    if grant.letters:find("c", 1, true) ~= nil then pin(text, name) end
   end
   local tmp: string?
   if setup.tmp == true then

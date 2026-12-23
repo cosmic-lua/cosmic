@@ -64,13 +64,13 @@ local function pinned(out: Seatbelt.Profile): string
 end
 
 --- `subpath` matches the directory itself, so a grant of `c` pins it, and
---- the policy's `tmp` too; not one beneath another grant of `c`, which that
---- grant gives as on Linux, nor one that gives no `c`.
+--- the policy's `tmp` too, and one beneath another grant of `c`; not one that
+--- gives no `c`.
 local function test_a_directory_granted_c_is_itself_pinned()
   local paths: {string:Seatbelt.Path} = { a = { path = "/a", directory = true }, ab = { path = "/ab", directory = true },
     ["a/b"] = { path = "/a/b", directory = true }, d = { path = "/d", directory = true } }
   assert(pinned(compile({ grants = { { path = "a", letters = "rwc" }, { path = "a/b", letters = "rwxc" },
-    { path = "ab", letters = "c" }, { path = "d", letters = "rw" } }, setup = { tmp = true } }, paths)) == "/a /ab TMP")
+    { path = "ab", letters = "c" }, { path = "d", letters = "rw" } }, setup = { tmp = true } }, paths)) == "/a /a/b /ab TMP")
   assert(pinned(compile({ grants = { { path = "a", letters = "rw" }, { path = "a/b", letters = "rwc" } } }, paths)) == "/a/b")
 end
 
