@@ -643,8 +643,6 @@ end
 --- runners vary, compiles it again; zig names no way to choose the
 --- model. Debug's maker logs at debug level, so a build prints zig's
 --- `debug:` lines (a configuration cache hit, say) on standard error.
---- It is 89 MB, so CI's prune drops it before a save
---- (ci/zig_prune.tl).
 function Zig.build_environment(shared: string, program: string,
                                environment: {string:string}): {string:string}
   local out: mut {string:string} = {}
