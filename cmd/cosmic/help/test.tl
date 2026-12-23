@@ -119,6 +119,7 @@ local command: Flags.Command = {
     { line = "--bench --against ~/old/cosmic tally_test.tl", about = "compare one file's benches with an old cosmic" },
     { line = "--bench --against main cosmic/json_test.tl", about = "in cosmic's tree, compare with the commit main" },
     { line = "--mutate cosmic/acme.tl", about = "list the refusals of a module that no test catches" },
+    { line = "--mutate cosmic/acme.tl --old 'n + 1' --new 'n'", about = "say whether a test catches one edit" },
   },
   spec = {
     ["--all"] = { about = "run every test, whatever verdict stands for it (COSMIC_TEST_ALL=1); " ..
@@ -177,6 +178,9 @@ local command: Flags.Command = {
         "place and puts it back. A comment line `-- mutation: redundant: <why>` or `-- mutation: race: <why>` " ..
         "above a refusal accepts its survival. Fails (status 1) where a refusal survives unaccepted, or an " ..
         "accepted one is caught" },
+    ["--old"] = { value = "text", about = "with --mutate: in place of its refusals, try the file with this text, " ..
+        "which it holds exactly once, replaced by that of --new, and say whether a test caught it" },
+    ["--new"] = { value = "text", about = "with --mutate and --old: the text to put there" },
     ["--jobs"] = { value = "n", integer = { min = 1 }, about = "run n tests at once; by default one for each " ..
         "processor and one more" },
     ["--min"] = { value = "pct", about = "fail the run, as a failing test does (status 1), when the " ..
