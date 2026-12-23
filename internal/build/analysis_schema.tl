@@ -426,6 +426,21 @@ function analysis_schema.declares_computes(text: string): boolean
   return holds_line(text, computes_tag)
 end
 
+local tree_tag <const> = "--- @tree"
+
+--- The line a module of a closed directory holds to open itself to its own tree alone: any module of the tree may
+--- require it, but it is not one of the public modules a binary records, so no user of the program is shown it and no
+--- project may require it. The docs leave it out as they do [`analysis_schema.public_tag`].
+function analysis_schema.tree_tag(): string
+  return tree_tag
+end
+
+--- Whether the source of a module opens it to every module of its own tree, by [`analysis_schema.public_tag`] or by
+--- [`analysis_schema.tree_tag`].
+function analysis_schema.declares_open(text: string): boolean
+  return holds_line(text, public_tag) or holds_line(text, tree_tag)
+end
+
 --- Whether `path`, below the root, is test support: a file of the top-level `test/` directory, which no module that is
 --- no test may require, as it may no test, since the tool carries neither ([`internal.build.positions`]). It is a layout contract
 --- like `*_test.tl`, the same in every project.

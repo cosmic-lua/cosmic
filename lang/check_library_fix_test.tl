@@ -10,10 +10,11 @@ Test.policy{
 
 --- A module of a library: a record of options, a function that takes them and a union with a record of the library.
 local LIBRARY <const> = "local record Box\n  record Options\n    limit: integer\n    name: string?\n  end\n" ..
-  "  record Plain\n    limit: integer\n  end\n  run: function(argv: {string}, options: Options): integer\n" ..
+  "  record Listed\n    names: {string}\n  end\n  record Plain\n    limit: integer\n  end\n  run: function(argv: {string}, options: Options): integer\n" ..
   "  plain: function(options: Plain): integer\n  vary: function(m: mut {string: string | integer})\n" ..
+  "  list: function(): mut {string: string}\n  keyed: function(m: {string: string})\n  class Item\n    limit: integer\n  end\n" ..
   "  record Left\n    kind: \"left\"\n    stop: function(Left)\n  end\n" ..
-  "  record Right\n    kind: \"right\"\n    stop: function(Right)\n  end\nend\nBox.run, Box.plain, Box.vary = error()\nreturn Box\n"
+  "  record Right\n    kind: \"right\"\n    stop: function(Right)\n  end\nend\nBox.run, Box.plain, Box.vary, Box.list, Box.keyed = error()\nreturn Box\n"
 
 --- The message and the fix of the one error of `source`, checked as `module` with `LIBRARY` as the module `library`.
 local function told(source: string, library?: string, module?: string): string, string
@@ -129,6 +130,8 @@ local function test_a_field_a_library_holds_fixed_or_typed_is_not_to_be_declared
   assert(has(given, "pass a value of type `integer`") and not has(given, "declar"), given)
   local _, made = told(options .. "local o: Box.Options = { limit = 1, name = nil }\no.limit = 2\n", "cosmic.box")
   assert(has(made, "make a new `Box.Options`") and not has(made, "declare"), made)
+  local _, listed = told(options .. "local function f(b: Box.Listed)\n  b.names[1] = \"a\"\nend\nprint(f)\n", "cosmic.box")
+  assert(has(listed, "write a copy that you make") and not has(listed, "declare"), listed)
   -- a program's own record is its to edit
   local _, own = told("local record R\n  n: integer\nend\nlocal r: R = { n = 1 }\nr.n = 2\n")
   assert(has(own, "declare `mut n: integer` in `R`, or make a new `R`"), own)
@@ -152,4 +155,36 @@ local function test_an_argument_a_library_function_refuses_is_what_changes()
   -- a function of the program's own takes what its declaration says
   local _, own = told("local function f(a: integer): integer\n  return a\nend\nprint(f(\"x\"))\n")
   assert(has(own, "or change the declaration to `string`"), own)
+end
+
+--- The call through a local, the parts of a literal, a write, a comparison, and what an interface asks for: the declaration
+--- of each is the library's too.
+local function test_no_other_path_tells_a_program_to_edit_a_library()
+  local head = "local Box = require(\"cosmic.box\")\n"
+  local item = "local function f(a: Box.Item, b: Box.Item): boolean\n  return "
+  local named = "local interface Named\n  title: string\nend\n"
+  for source, fix in pairs({
+      ["local run = Box.run\nprint(run())\n"] = "pass the missing argument 1, `{string}`",
+      ["local run = Box.plain\nprint(run(3))\n"] = "pass a value of type `Box.Plain`",
+      ["print(Box.run({ \"a\", 3 }, { limit = 1, name = nil }))\n"] = "pass a value of type `string`",
+      ["local list: {Box.Plain} = { { limit = \"x\" } }\nprint(list)\n"] = "pass a value of type `integer`",
+      [item .. "a < b\nend\nprint(f)\n"] = "compare a field of each that is a number or a string",
+      ["local run, take = Box.run, Box.plain\nprint(run)\nprint((take)(3))\n"] = "pass a value of type `Box.Plain`",
+      ["local take, run = Box.plain, Box.run\nlocal again = take\nprint(run)\nprint(again(3))\n"] = "pass a value of type `Box.Plain`",
+      ["Box.keyed({ a = 3 })\n"] = "pass a value of type `string`",
+      ["local function take(l: mut {string})\n  l[#l + 1] = \"b\"\nend\nlocal xs: {string} = { \"a\" }\ntake(assert(xs))\n"] =
+        "declare `assert(xs)` `mut {string}` where it is made or received",
+      ["local xs: mut {integer} = table.pack(1, \"a\")\nprint(xs)\n"] = "copy what it holds into a collection of your own",
+      ["for x in string.upper, 3 do\n  print(x)\nend\n"] = "pass a value of type `string`",
+      [named .. "local function f(p: Box.Plain): Named\n  return p\nend\nprint(f)\n"] = "pass a value of your own that has it: " ..
+        "a program adds no field to what a library declares",
+      [named .. "local function show<T is Named>(x: T): string\n  return x.title\nend\n" ..
+          "local function f(p: Box.Plain): string\n  return show(p)\nend\nprint(f)\n"] = "pass a type that has the fields of `Named`",
+      ["Box.vary(Box.list())\n"] = "copy what it holds into a collection of your own, declared `mut {string: ",
+      ["local function take(xs: mut {string | integer})\n  xs[#xs + 1] = 1\nend\ntake(table.pack(\"a\"))\n"] =
+        "copy what it holds into a collection of your own, declared `mut {integer | string}`; or, if `take` does not change it, ",
+  }) do
+    local _, got = told(head .. source, "cosmic.box")
+    assert(got:sub(1, #fix) == fix and not has(got, "change the declaration"), source .. got)
+  end
 end

@@ -68,6 +68,7 @@ local Child = require("cosmic.child")
 local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Errors = require("cosmic.errors")
 local Failure = require("cosmic.failure")
@@ -1606,23 +1607,25 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
   local ended = false
   local read_trouble = ""
   -- One line is written at a time, whole: shielded, so a request cancelled mid-write does not tear its line.
+  -- One whose write failed, or whose task was killed within it, may have gone in part: no line follows it.
   local output = Poll.lock("mcp: another line is being written")
   local function send(text: string)
     if not output:acquire() then return end
-    if failure ~= nil then
-      output:release()
-      return
-    end
     local trouble: Failure? = nil
+    local _release <close> = Defer.new(function()
+      if trouble ~= nil then
+        failure = trouble
+        wake:notify_all()
+      end
+      output:release()
+    end)
+    if failure ~= nil then return end
+    -- What a kill, or a raise of the writer, leaves standing.
+    trouble = Failure.new("mcp: a line to the client was cut off as it was written, so no line can follow it")
     Poll.shielded(function()
       local wrote, why = writer:write(text .. "\n")
-      if not wrote then trouble = why end
+      trouble = if wrote then nil else Failure.new("mcp: " .. tostring(why)) end
     end)
-    output:release()
-    if trouble ~= nil then
-      failure = Failure.new("mcp: " .. tostring(trouble))
-      wake:notify_all()
-    end
   end
   local function start(entry: Entry)
     if entry.counted then count = count + 1 end
@@ -1702,6 +1705,16 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
       wake:notify_all()
     end
   end)
+  -- However the serving ends, a kill of this task included. Where the client is gone, so are its subscriptions: what
+  -- runs then is one of them.
+  local _ended <close> = Defer.new(function()
+    reader:cancel()
+    for _, entry in pairs(running) do
+      entry.flight.cancelled = true
+      local task = entry.task
+      if task ~= nil then task:cancel() end
+    end
+  end)
   while failure == nil do
     launch()
     if #inbox > 0 then
@@ -1715,21 +1728,7 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
     end
   end
   local failed = failure
-  if failed ~= nil then
-    reader:cancel()
-    for _, entry in pairs(running) do
-      entry.flight.cancelled = true
-      local task = entry.task
-      if task ~= nil then task:cancel() end
-    end
-    return nil, failed
-  end
-  -- The client is gone, so are its subscriptions: what runs now is one of them.
-  for _, entry in pairs(running) do
-    entry.flight.cancelled = true
-    local task = entry.task
-    if task ~= nil then task:cancel() end
-  end
+  if failed ~= nil then return nil, failed end
   if read_trouble ~= "" and read_trouble ~= Poll.CANCELLED then
     return nil, Failure.new("mcp: " .. read_trouble)
   end

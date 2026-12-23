@@ -36,6 +36,7 @@ local record Operands
   ORDERED: {string: boolean}
   UNDECLARED_RETURN_FIX: string
   UNDECLARED_CALL_FIX: string
+  COMPARE_PARTS: string
 end
 
 local ARITHMETIC <const>: {string: boolean} = { ["+"] = true, ["-"] = true, ["*"] = true, ["%"] = true, ["//"] = true }
@@ -50,10 +51,15 @@ Operands.BITWISE = BITWISE
 local ORDERED <const>: {string: boolean} = { ["<"] = true, [">"] = true, ["<="] = true, [">="] = true }
 Operands.ORDERED = ORDERED
 
---- Reports that the operand `node`, of type `t`, is not what `op` takes.
+--- The fix for a class of a library, to which a program adds no comparison.
+Operands.COMPARE_PARTS = "compare a field of each that is a number or a string"
+
 --- The fix for the class `class` held against `Ordered`: the comparison methods it does not declare.
 function Operands.compare_fix(ctx: Ctx, class: Type): string
   local shown = show(ctx, class)
+  if class.tag == "named" and Naming.fixed(ctx, class.decl.module) then
+    return Operands.COMPARE_PARTS
+  end
   local lt = Types.declares_method(class, "__lt")
   local le = Types.declares_method(class, "__le")
   local missing = if lt then "__le" elseif le then "__lt" else nil end
@@ -65,6 +71,7 @@ function Operands.compare_fix(ctx: Ctx, class: Type): string
     "): boolean` in " .. tq(ctx, class) .. ", or pass numbers or strings"
 end
 
+--- Reports that the operand `node`, of type `t`, is not what `op` takes.
 function Operands.bad_operand(ctx: Ctx, node: Ast.Node, t: Type, op: string, takes: string, fix: string)
   local s = subject(ctx, node)
   if t.tag == "any" then
@@ -325,7 +332,17 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
   elseif all_text(t) then
     fix = "write the test: `" .. text_of(ctx, node) .. " ~= \"\"`" .. narrowed
   elseif tag == "integer" or tag == "number" then
-    fix = "write the test: `" .. text_of(ctx, node) .. " ~= 0`" .. narrowed
+    local at = peel(node)
+    local kind = at.kind
+    if (at.kind == "Binary" and at.op ~= "and" and at.op ~= "or") or kind == "Unary" or kind == "Integer" or kind == "Float" then
+      -- What an operator gives is never nil in any declaration, so the test asks whether it is 0.
+      fix = "write the test: `" .. text_of(ctx, node) .. " ~= 0`"
+    elseif narrowed ~= "" then
+      fix = "remove the condition: " .. s .. " is not nil here, and 0 is true in Lua"
+    else
+      fix = "remove the condition: " .. s .. " is never nil, and 0 is true in Lua" .. (if kind == "Name" or kind == "Field" then
+        "; where it may be nil, declare it `" .. show(ctx, t) .. "?` and write the test `" .. text_of(ctx, node) .. " ~= nil`" else "" end)
+    end
   end
   report(ctx, "condition_type", node, s .. " is " .. tq(ctx, t) .. ", which is no boolean or optional, so it is no condition",
     fix, { show(ctx, t) })

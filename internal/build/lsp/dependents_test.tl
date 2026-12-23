@@ -93,7 +93,7 @@ local function test_a_change_of_the_public_line_checks_the_dependents_again()
   }, function(_after: integer) end)
   assert(ran.dependents == 2, tostring(ran.dependents))
   local refused = "[lib.priv.helper is private to lib/priv/; only a file inside it may import it (its entry is " ..
-    "lib/priv/init.tl), or the module can say `--- @public`]"
+    "lib/priv/init.tl), or the module can say `--- @public`, or `--- @tree` to be open to this tree's modules alone]"
   assert(told_main(ran) == refused .. "[]" .. refused, told_main(ran))
 end
 

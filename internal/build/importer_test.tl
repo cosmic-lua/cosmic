@@ -899,6 +899,17 @@ local function test_a_stage_of_the_module_itself_is_no_other_module()
   assert(importer_fixture.compile_fixture((assert(write_fixture("stage-of-its-init", { ["site/own/init.tl"] = text })))))
 end
 
+--- A template that fills as its module loads cannot name a stage of that module: the stage would load the module again,
+--- and overflow the stack.
+local function test_a_stage_of_the_module_itself_used_as_it_loads_is_refused()
+  local text = "local Template = require(\"cosmic.template\")\nlocal record Own\nend\n" ..
+    "function Own.up(s: string): string\n  return s:upper()\nend\n" ..
+    "local title = Template.text(\"{{.s | site.own.up}}\", { s = \"a\" })\nprint(title)\nreturn Own\n"
+  local _, why = importer_fixture.compile_fixture((assert(write_fixture("stage-at-load", { ["site/own.tl"] = text }))))
+  assert(why:find("site/own.tl:7:37:", 1, true) ~= nil and
+      why:find("this stage is a function of this module, which is not loaded yet", 1, true) ~= nil, why)
+end
+
 --- Mutually recursive declaration types are valid input to the checker. A
 --- cache key closes over the graph without rejecting that cycle itself.
 local function test_declaration_dependency_keys_allow_cycles()
@@ -1623,11 +1634,11 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
   local fresh = hashes()
   -- As a tool names the code by what it carries ([`internal.build.work`]'s `links_finder`), so a boot's rows stand for it.
   local carried = assert(CodeHash.identity({ names = { "internal.build.c_tokens", "internal.build.link_files" },
-    source = function(name: string): string?, string
+    hash = CodeHash.of(function(name: string): string?, string
       local path = name:gsub("%.", "/")
       local source = assert(Fs.read(root .. "/" .. path .. ".tl"))
       return source, ""
-    end }))
+    end) }))
   assert(fresh[3] == carried, "a boot names the code that finds links otherwise than a tool that carries it")
   -- Staged and not parsed, as a boot finds links: an edit to link_files names the whole tree, so an edit to what it
   -- requires before any parse moves the name again.

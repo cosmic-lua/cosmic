@@ -618,8 +618,11 @@ function TableLiterals.wrong_shape(ctx: Ctx, item: Ast.Node, got: string, want: 
 end
 
 --- Checks the values `vals` of the positional items `exps` against `element`: each, the `T...` a last item ends in,
---- and the lists of a last item that returns several (which are no values).
-function TableLiterals.check_elements(ctx: Ctx, exps: {Ast.Exp}, vals: Values, element: Type, of: string)
+--- and the lists of a last item that returns several (which are no values). `module` declares what
+--- wants them, "" where it is not known.
+function TableLiterals.check_elements(ctx: Ctx, exps: {Ast.Exp}, vals: Values, element: Type, of: string,
+                                      module: string)
+  ctx.wanted_by = module
   for i, t in ipairs(vals.types) do
     local _ = expect(ctx, exps[math.min(i, #exps)], t, element, " as an element of " .. of) -- checked: index_may_be_nil
   end
@@ -627,6 +630,7 @@ function TableLiterals.check_elements(ctx: Ctx, exps: {Ast.Exp}, vals: Values, e
   if tail ~= nil and tail.tag ~= "invalid" then
     local _ = expect(ctx, exps[#exps], tail, element, " as an element of " .. of) -- checked: index_may_be_nil
   end
+  ctx.wanted_by = ""
   if several ~= nil and last ~= nil then
     local _ = first_value(ctx, last, several)
   end
@@ -647,28 +651,43 @@ function TableLiterals.literal_array(ctx: Ctx, e: Ast.Table, want: Types.Array):
     return ctx.invalid
   end
   local exps = TableLiterals.positional_values(e.items)
-  TableLiterals.check_elements(ctx, exps, values_of(ctx, exps, nil, want.element), want.element, tq(ctx, want))
+  local module = ctx.given_by[e.id] or ""
+  for _, value in ipairs(exps) do
+    Naming.wants(ctx, module, value)
+  end
+  TableLiterals.check_elements(ctx, exps, values_of(ctx, exps, nil, want.element), want.element, tq(ctx, want), module)
   return ctx.store:array(want.element, true)
 end
 
 --- A literal checked against a map type.
 function TableLiterals.literal_map(ctx: Ctx, e: Ast.Table, want: Types.Map): Type
   local store = ctx.store
+  local module = ctx.given_by[e.id] or ""
   for _, item in ipairs(e.items) do
     if (item.kind == "Positional") then
       TableLiterals.wrong_shape(ctx, item, "positional", want, "write `[key] = value` or `name = value` items")
       TableLiterals.items_unshaped(ctx, e.items)
       return ctx.invalid
     elseif (item.kind == "Named") then
+      Naming.wants(ctx, module, item.value)
       local k = string_value(ctx, item, item.name, want.key)
+      ctx.wanted_by = module
       local _ = expect(ctx, item, k, want.key, " as a key of " .. tq(ctx, want))
+      ctx.wanted_by = ""
       local v = ctx.walk.expr(ctx, item.value, want.value)
+      ctx.wanted_by = module
       local _ = expect(ctx, item.value, v, want.value, " as a value of " .. tq(ctx, want))
+      ctx.wanted_by = ""
     elseif (item.kind == "Keyed") then
+      Naming.wants(ctx, module, item.value)
       local k = ctx.walk.expr(ctx, item.key, want.key)
+      ctx.wanted_by = module
       local _ = expect(ctx, item.key, k, want.key, " as a key of " .. tq(ctx, want))
+      ctx.wanted_by = ""
       local v = ctx.walk.expr(ctx, item.value, want.value)
+      ctx.wanted_by = module
       local _ = expect(ctx, item.value, v, want.value, " as a value of " .. tq(ctx, want))
+      ctx.wanted_by = ""
     end
   end
   return store:map(want.key, want.value, true)
@@ -792,6 +811,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
       elseif value ~= nil then
         given[name] = true
         local want = put_in(ctx, n, field.type)
+        Naming.wants(ctx, n.decl.module, value)
         local v = ctx.walk.expr(ctx, value, want)
         -- A field of the language's `metatable` declared `any` (`__index`, `__newindex`) is read by Lua alone, which
         -- takes any value there, as a parameter declared `any` does.
@@ -822,7 +842,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     local exps = TableLiterals.positional_values(e.items)
     if #exps > 0 then
       local element = put_in(ctx, n, array_part)
-      TableLiterals.check_elements(ctx, exps, values_of(ctx, exps, nil, element), element, owner)
+      TableLiterals.check_elements(ctx, exps, values_of(ctx, exps, nil, element), element, owner, n.decl.module)
     end
   end
   local missing: mut {string} = {}

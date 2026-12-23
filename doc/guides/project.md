@@ -630,7 +630,7 @@ print(listed())
 
 ```output
 test: 2 tests passed
-report.tl: store.query is private to store/; only a file inside it may import it (its entry is store/init.tl), or the module can say `--- @public`
+report.tl: store.query is private to store/; only a file inside it may import it (its entry is store/init.tl), or the module can say `--- @public`, or `--- @tree` to be open to this tree's modules alone
 store.query  (private to store/) The words a search matches in a note.
 test: 2 tests passed
 store.query  The words a search matches in a note.

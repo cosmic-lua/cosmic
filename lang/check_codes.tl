@@ -78,6 +78,8 @@ local record Codes
     "alternatives_as_value"
     -- a call with several return lists, as a statement that drops which one it returned
     "failure_ignored"
+    -- a call of the library that does nothing but answer a value, as a statement that drops it
+    "value_unused"
     -- a type the value of a `match` may have that no arm takes
     "match_missing"
     -- a `match` arm no value reaches
@@ -474,6 +476,13 @@ Codes.catalog = {
       "`local _, _ = <call>`",
   },
   {
+    code = "value_unused", rule = "a statement does something",
+    why = "a function of the library that only computes a value changes nothing it is given (`s:upper()` answers a new " ..
+      "string and leaves `s` as it was), so a call of it as a statement does nothing, and its value was meant to be used",
+    fix = "use the value (`s = s:upper()`, `local up = s:upper()`), delete the statement, or drop the value on purpose where the call " ..
+      "is made to raise (`local _ = s:rep(n)`)",
+  },
+  {
     code = "match_missing", rule = "a `match` takes every value",
     why = "the arms of a `match` cover the types the value may have exactly, so exhaustiveness is checked in one place " ..
       "and a case left out is found where the `match` is written and not when the program meets it",
@@ -510,7 +519,8 @@ Codes.catalog = {
       "argument of `assert` is held to the same for an optional that may hold a boolean (`boolean?`, an optional union " ..
       "with `boolean` in it, an optional of a type parameter): `assert` raises for " ..
       "false as for nil, so one meant to say the value is there raises where it is there and false",
-    fix = "write the test: `s ~= \"\"` for a string, `n ~= 0` for a number, `x ~= nil` or `x == true` for the rest; " ..
+    fix = "write the test: `s ~= \"\"` for a string, `x ~= nil` or `x == true` for an optional; a number is always true, 0 " ..
+      "too, so remove the condition, or declare the number `number?` where it may be nil and write `n ~= nil`; " ..
       "in an `assert`, `assert(x ~= nil)` says the value is there and `assert(x == true)` that it is true, and either " ..
       "leaves `x` not nil after it; `must(x)` takes the value of an optional of a type parameter, raising at nil alone",
   },

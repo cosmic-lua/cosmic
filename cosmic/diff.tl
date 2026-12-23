@@ -505,28 +505,94 @@ function Diff.reverse(hunks: {Diff.Hunk}): {Diff.Hunk}
   return out
 end
 
---- The name in a `---` or `+++` line: the text up to a tab, `/dev/null` as nil, with `strip` leading components
---- dropped.
-local function patch_name(rest: string, strip: integer): string?
+--- What [`Diff.parse`] says of a name it cannot read.
+local MALFORMED <const> = "a quoted file name is malformed: it has no closing quote, or an escape git does not write"
+
+--- The byte each letter after a backslash stands for in a quoted name.
+local QUOTED <const>: {string:string} = {
+  a = "\a", b = "\b", t = "\t", n = "\n", v = "\v", f = "\f", r = "\r", ['"'] = '"', ["\\"] = "\\",
+}
+
+--- A name read out of its double quotes, and the text after them.
+local record Unquoted
+  name: string
+  after: string
+end
+
+--- The name in a header line; nil for `/dev/null`.
+local record HeaderName
+  name?: string
+end
+
+--- The two names of a `diff --git` line, as they stand in it.
+local record NamePair
+  old: string
+  new: string
+end
+
+--- The name in the double quotes `rest` starts with, as git quotes one with unusual bytes (escapes as in C, a byte in
+--- three octal digits), and what follows them. Nil for one that is not closed, or that has another escape or a zero
+--- byte.
+local function unquoted(rest: string): Unquoted?
+  local out: mut {string} = {}
+  local at = 2
+  while true do
+    local special = rest:find('["\\]', at)
+    if special == nil then return nil end
+    out[#out + 1] = rest:sub(at, special - 1)
+    if rest:sub(special, special) == '"' then
+      return { name = table.concat(out), after = rest:sub(special + 1) }
+    end
+    local octal = rest:match("^[0-3][0-7][0-7]", special + 1)
+    local byte = QUOTED[rest:sub(special + 1, special + 1)]
+    if octal ~= nil then byte = string.char(math.tointeger(tonumber(octal, 8) or 0) or 0) end
+    if byte == nil or byte == "\0" then return nil end
+    out[#out + 1] = byte
+    at = special + (if octal ~= nil then 4 else 2 end)
+  end
+end
+
+--- The name a header line has in `rest`, with `strip` leading components dropped: in double quotes, or the text up to a
+--- tab. Nil where the quotes are malformed.
+local function patch_name(rest: string, strip: integer): HeaderName?
   local name = rest:match("^([^\t]*)") or rest
-  if name == "/dev/null" then return nil end
+  if rest:sub(1, 1) == '"' then
+    local read = unquoted(rest)
+    if read == nil or not (read.after == "" or read.after:sub(1, 1) == "\t") then return nil end
+    name = read.name
+  elseif name == "/dev/null" then
+    return {}
+  end
   for _ = 1, strip do
     local cut = name:find("/", 1, true)
     if cut == nil then break end
     name = name:sub(cut + 1)
   end
-  return name
+  return { name = name }
 end
 
---- Whether a name is quoted, as git quotes a name with unusual bytes: not supported.
-local function quoted(rest: string): boolean
-  return rest:sub(1, 1) == "\"" or rest:find(" \"", 1, true) ~= nil
+--- The two names in `rest` of a `diff --git` line: nil where nothing tells where the first ends.
+local function name_pair(rest: string): NamePair?
+  if rest:sub(1, 1) == '"' then
+    local read = unquoted(rest)
+    if read == nil or read.after:sub(1, 1) ~= " " then return nil end
+    return { old = rest:sub(1, #rest - #read.after), new = read.after:sub(2) }
+  end
+  -- git quotes a name that holds a quote, so the first quote starts the second name.
+  local first, second = rest:match('^(.-) (".*)$')
+  if first ~= nil and second ~= nil then return { old = first, new = second } end
+  -- With no quotes and equal halves the middle space splits them, else the ---/+++ lines name the files.
+  local half = (#rest - 1) // 2
+  if #rest % 2 == 1 and half > 0 and rest:sub(half + 1, half + 1) == " " then
+    return { old = rest:sub(1, half), new = rest:sub(half + 2) }
+  end
+  return nil
 end
 
 --- The patch in `text`: one [`Diff.Entry`] for each `---`/`+++` pair or `diff --git` header, in order. Reads
 --- unified diff and git's extended headers (new and deleted files, renames, copies, modes). Text between files,
---- such as a commit message, is skipped. A hunk that does not match its counts, a binary patch, and a quoted file
---- name fail. `opts` is [`Diff.ParseOptions`].
+--- such as a commit message, is skipped. A hunk that does not match its counts, a binary patch, and a file name
+--- in malformed quotes fail. `opts` is [`Diff.ParseOptions`].
 ---
 ---     local files = assert(Diff.parse("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-x\n+y\n", { strip = 1 }))
 ---     -- files[1].new_name == "f", files[1].hunks[1].lines: "-x", "+y"
@@ -566,24 +632,23 @@ function Diff.parse(text: string, opts?: Diff.ParseOptions): ({Diff.Entry}) | (n
     local line = head(at)
     if line:sub(1, 11) == "diff --git " then
       local d = start()
-      -- `diff --git a/x b/x`: with equal halves the middle space splits them, else the ---/+++ lines name the files.
       local rest = line:sub(12)
-      if quoted(rest) then return nil, Failure.at("a quoted file name is not supported", at) end
-      local half = (#rest - 1) // 2
-      if #rest % 2 == 1 and rest:sub(half + 1, half + 1) == " " and rest:sub(1, half) ~= "" then
-        d.old_name, d.new_name = patch_name(rest:sub(1, half), strip), patch_name(rest:sub(half + 2), strip)
+      local pair = name_pair(rest)
+      if pair ~= nil then
+        local old, new = patch_name(pair.old, strip), patch_name(pair.new, strip)
+        if old == nil or new == nil then return nil, Failure.at(MALFORMED, at) end
+        d.old_name, d.new_name = old.name, new.name
+      elseif rest:sub(1, 1) == '"' then
+        return nil, Failure.at(MALFORMED, at)
       end
       at = at + 1
     elseif line:sub(1, 4) == "--- " and at < #lines and head(at + 1):sub(1, 4) == "+++ " then
       local d = current
       if d == nil or #d.hunks > 0 then d = start() end
-      if quoted(line:sub(5)) then
-        return nil, Failure.at("a quoted file name is not supported", at)
-      end
-      if quoted(head(at + 1):sub(5)) then
-        return nil, Failure.at("a quoted file name is not supported", at + 1)
-      end
-      local old, new = patch_name(line:sub(5), strip), patch_name(head(at + 1):sub(5), strip)
+      local old_read, new_read = patch_name(line:sub(5), strip), patch_name(head(at + 1):sub(5), strip)
+      if old_read == nil then return nil, Failure.at(MALFORMED, at) end
+      if new_read == nil then return nil, Failure.at(MALFORMED, at + 1) end
+      local old, new = old_read.name, new_read.name
       d.old_name, d.new_name = old, new
       if old == nil and new ~= nil then
         d.kind = "create"
@@ -666,14 +731,13 @@ function Diff.parse(text: string, opts?: Diff.ParseOptions): ({Diff.Entry}) | (n
         for _, key in ipairs({ "rename from", "rename to", "copy from", "copy to" }) do
           local name = line:match("^" .. key .. " (.+)$")
           if name ~= nil then
-            if quoted(name) then
-              return nil, Failure.at("a quoted file name is not supported", at)
-            end
+            local read = patch_name(name, keep)
+            if read == nil then return nil, Failure.at(MALFORMED, at) end
             d.kind = if key:sub(1, 1) == "r" then "rename" else "copy" end
             if key:sub(-4) == "from" then
-              d.old_name = patch_name(name, keep)
+              d.old_name = read.name
             else
-              d.new_name = patch_name(name, keep)
+              d.new_name = read.name
             end
           end
         end

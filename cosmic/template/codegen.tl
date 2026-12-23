@@ -177,6 +177,8 @@ local record Gen
   mut dots: integer
   --- How many slots have a local of their own (`s1`).
   mut slots: integer
+  --- Whether the function being written adds a piece to its list.
+  mut listed: boolean
   --- What `$` names.
   mut root: Dot
   --- The template's variables in scope, by name without the `$`.
@@ -363,10 +365,9 @@ local function new_dot(g: Gen): Dot
 end
 
 --- The condition that `expr` holds in a template: it is not nil, not false and not empty (`""`, or a table with no
---- key), as [`html.filled`] says.
+--- key), as [`Slots.filled`] says.
 local function filled(g: Gen, expr: string): string
-  local holder = if g.mode == "html" then slots_alias(g) else value_alias(g, "cosmic.html") end
-  return holder .. ".filled(" .. expr .. ")"
+  return slots_alias(g) .. ".filled(" .. expr .. ")"
 end
 
 --- Writes an `if` or a `with`, or a `range`.
@@ -565,6 +566,7 @@ emit = function(g: Gen, body: {types.Node}, dot: Dot)
       block(g, node, dot)
       at = at + 1
     else
+      g.listed = true
       to_line(g, node.line)
       if length == 1 and node.kind == "interp" then
         put(g, slot_statement(g, node.ctx, value(g, assert(node.pipeline), dot), APPEND))
@@ -582,14 +584,17 @@ emit = function(g: Gen, body: {types.Node}, dot: Dot)
 end
 
 --- Writes `body` as all a function makes, and returns what starts the function, which is [`PIECES`] or nothing, and the
---- expression of its text: a body that is one piece is joined where it is returned, with no list.
+--- expression of its text: a body that is one piece is joined where it is returned, with no list, and one of blocks that
+--- hold neither text nor a slot makes none.
 local function whole(g: Gen, body: {types.Node}, dot: Dot): string, string
   local length, _ = run_length(body, 1)
   if length == #body then
     local text = joined(g, body, dot, 1, #body)
     return "", text
   end
+  g.listed = false
   emit(g, body, dot)
+  if not g.listed then return "", quote("") end
   return " " .. PIECES, "table.concat(parts)"
 end
 
@@ -604,7 +609,7 @@ local function helper(g: Gen, ctx: types.Slot): string
 end
 
 --- Adds to `head` what a stage (`_one`) and a tested value (`_sure`) go through, where the template has one: in an
---- `html` template the functions of [`cosmic.template.slots`], and in a `text` one, which does not require it, its own.
+--- `html` template the functions of [`cosmic.template.slots`], and in a `text` one its own.
 local function value_helpers(g: Gen, head: mut {string})
   if g.staged then
     local one = if g.mode == "html" then "local _one = " .. slots_alias(g) .. ".one" else
@@ -675,7 +680,7 @@ end
 function Codegen.generate(template: types.Template): string
   local g: Gen = { pieces = {}, patched = {}, line = template.line, started = false, mode = template.mode,
     imports = { order = {}, alias_of = {}, taken = {}, as_value = {} }, html = "", helpers = {}, staged = false,
-    tested = false, dots = 0, slots = 0, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
+    tested = false, dots = 0, slots = 0, listed = false, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
   -- A template with defines is a record of functions, declared first,
   -- which each function may call, itself too: a local function may call
   -- only those made before it.
@@ -760,7 +765,7 @@ end
 function Codegen.inline(template: types.Template): string
   local g: Gen = { pieces = {}, patched = {}, line = 1, started = false, mode = template.mode,
     imports = { order = {}, alias_of = {}, taken = {}, as_value = {} }, html = "", helpers = {}, staged = false,
-    tested = false, dots = 0, slots = 0, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
+    tested = false, dots = 0, slots = 0, listed = false, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
   if template.mode == "html" then
     -- Slots name its types alone: `fill` makes the text the SafeHtml.
     g.html = alias_for(g, "cosmic.html")

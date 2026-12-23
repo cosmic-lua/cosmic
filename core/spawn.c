@@ -2031,7 +2031,7 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, struct spawn_
     int stage = number >> STAGE_SHIFT;
     number &= (1 << STAGE_SHIFT) - 1;
     if (stage != 0) {
-      char message[PATH_MAX + 512];
+      char message[PATH_MAX + 1024];
       staged_message(stage, number, idmap_path[0] != '\0' ? idmap_path : NULL,
                      message, sizeof message);
       lua_pushnil(L);

@@ -272,6 +272,19 @@ function Ip.loopback4(host: string): boolean
   return octets ~= nil and octets[1] == 127
 end
 
+--- Whether `host` is an unspecified address (`0.0.0.0`, `::`,
+--- `::ffff:0.0.0.0`) in any spelling [`Ip.address`] reads: a connect to
+--- one goes to the loopback, so a rule that keeps a host off this machine
+--- asks this beside [`Url.loopback`].
+function Ip.unspecified(host: string): boolean
+  local bytes = Ip.address(host)
+  if bytes == nil then return false end
+  for _, byte in ipairs(Ip.unmapped(bytes)) do
+    if byte ~= 0 then return false end
+  end
+  return true
+end
+
 --- Whether `host` is a loopback address in any spelling [`Ip.address`]
 --- reads: 127/8, ::1 (`0:0:0:0:0:0:0:1` too), or 127/8 mapped into IPv6
 --- (`::ffff:127.0.0.1`, `::ffff:7f00:1`). A name (`localhost`) is none.

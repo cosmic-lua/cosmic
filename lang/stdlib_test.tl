@@ -55,6 +55,11 @@ local function test_a_move_of_elements_the_array_has_to_the_start_or_the_end_of_
   moves("local t = table\nt.move(xs, 1, #xs, 1, ys)\n", "")
 end
 
+local function test_a_statement_that_moves_on_the_generator_of_random_numbers_stands()
+  assert(Programs.codes(run("math.randomseed(1)\nmath.random()\ntostring(math.random(3))\nselect(\"#\", print(1))\nprint(1)\n")) == "")
+  assert(Programs.codes(run("math.floor(2.5)\nprint(1)\n")) == "value_unused")
+end
+
 local function test_a_range_of_a_global_array_is_held_as_one_of_a_local_is()
   local head = "local function takes(...: string)\nend\n"
   assert(Programs.codes(run(head .. "takes(table.unpack(arg, 1, #arg))\ntakes(table.unpack(arg, 2, math.min(3, #arg)))\n")) == "")
@@ -543,6 +548,14 @@ local function test_table_sort_without_a_comparator_takes_numbers_and_strings_on
   assert(#bad.errors == 1 and bad.errors[1].code == "overload_none", Programs.codes(bad))
   local refusal = assert(bad.errors[1], "the refusal of the sort")
   assert(refusal.fix:find("pass a comparator", 1, true) ~= nil, refusal.fix)
+  -- A list that only its missing `mut` keeps from being sorted or added to is what is refused.
+  for _, call in ipairs({ "table.sort(xs)", "table.sort(xs, function(a: string, b: string): boolean return a > b end)",
+      "table.insert(xs, \"c\")", "table.insert(xs, 1, \"c\")" }) do
+    local view = run("local xs: {string} = { \"b\", \"a\" }\n" .. call .. "\n")
+    local e = assert(view.errors[1], call)
+    assert(#view.errors == 1 and e.code == "overload_none", Programs.codes(view))
+    assert(e.fix:find("declare `xs` `mut {string}`", 1, true) == 1 and e.fix:find("comparator", 1, true) == nil, e.fix)
+  end
 end
 
 local function test_the_declaration_files_have_no_error_of_their_own()
