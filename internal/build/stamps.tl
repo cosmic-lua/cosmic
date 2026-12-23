@@ -40,6 +40,11 @@ local record stamps
   --- out. A process with no database, a boot, runs the code of the tree
   --- it is writing. False and why where `db` cannot be written.
   fill: function(db: Sqlite.Handle, running?: Sqlite.Handle): boolean, string
+
+  --- [`stamps.fill`] for a caller that knows this process runs the code `db` carries: a tool that writes its own tree's
+  --- database again ([`internal.build.reboot`]). The two may still record other names of the stamping code, since the tool that wrote
+  --- the running one named it, by an older definition of that identity.
+  fill_own: function(db: Sqlite.Handle): boolean, string
 end
 
 --- Whether `db` carries this module, the code that works out its stamps.
@@ -148,17 +153,27 @@ local function worked(db: Sqlite.Handle): mut {string:string}
   return out
 end
 
+--- Takes every stamp out of `db`; false and why where it cannot.
+local function cleared(db: Sqlite.Handle): boolean, string
+  local done, trouble = db:run("DELETE FROM meta WHERE key LIKE 'stamp!_%' ESCAPE '!'", {})
+  if not done then return false, tostring(trouble) end
+  return true, ""
+end
+
 function stamps.fill(db: Sqlite.Handle, running?: Sqlite.Handle): boolean, string
-  local cleared, clear_trouble = db:run("DELETE FROM meta WHERE key LIKE 'stamp!_%' ESCAPE '!'", {})
-  if not cleared then return false, tostring(clear_trouble) end
   local binary = running
   if binary == nil then
     local databases = Store.databases()
     binary = databases[#databases]
   end
-  if not carries_stamper(db) or (binary ~= nil and not same_code(db, binary)) then
-    return true, ""
-  end
+  if binary ~= nil and not same_code(db, binary) then return cleared(db) end
+  return stamps.fill_own(db)
+end
+
+function stamps.fill_own(db: Sqlite.Handle): boolean, string
+  local clear, clear_trouble = cleared(db)
+  if not clear then return false, clear_trouble end
+  if not carries_stamper(db) then return true, "" end
   local content, content_trouble = Stamp.content(db)
   if content == nil then return false, content_trouble end
   local rows = worked(db)
