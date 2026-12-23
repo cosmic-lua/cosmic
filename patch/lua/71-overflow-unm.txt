@@ -1,0 +1,7 @@
+file: src/lvm.c
+note: An experiment, not to land (todo lang-integer-overflow-raises). Unary minus.
+--- find
+          setivalue(s2v(ra), intop(-, 0, ib));
+--- replace
+          setivalue(s2v(ra), l_subi(L, 0, ib));
+--- end

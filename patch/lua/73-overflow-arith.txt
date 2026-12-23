@@ -1,0 +1,12 @@
+file: src/lobject.c
+note: An experiment, not to land (todo lang-integer-overflow-raises). lua_arith's operations, which arithmetic on strings also takes.
+--- find
+    case LUA_OPADD: return intop(+, v1, v2);
+--- replace
+    case LUA_OPADD: {
+      lua_Integer r;
+      if (l_unlikely(__builtin_add_overflow(v1, v2, &r)))
+        luaG_overflow(L, "+", v1, v2);
+      return r;
+    }
+--- end

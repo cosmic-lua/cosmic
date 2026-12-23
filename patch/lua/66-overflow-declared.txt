@@ -1,0 +1,9 @@
+file: src/ldebug.h
+note: An experiment, not to land (todo lang-integer-overflow-raises). An integer result that does not fit in 64 bits raises. The functions are cold, so that the instruction's own path is an add and a jump not taken.
+--- find
+LUAI_FUNC l_noret luaG_runerror (lua_State *L, const char *fmt, ...);
+--- replace
+LUAI_FUNC l_noret luaG_runerror (lua_State *L, const char *fmt, ...);
+LUAI_FUNC __attribute__((cold, noinline)) l_noret luaG_overflow (lua_State *L, const char *op,
+                                       lua_Integer a, lua_Integer b);
+--- end

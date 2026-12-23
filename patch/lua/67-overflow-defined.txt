@@ -1,0 +1,14 @@
+file: src/ldebug.c
+note: An experiment, not to land (todo lang-integer-overflow-raises). The error names both operands.
+--- find
+l_noret luaG_runerror (lua_State *L, const char *fmt, ...) {
+--- replace
+l_noret luaG_overflow (lua_State *L, const char *op, lua_Integer a,
+                       lua_Integer b) {
+  luaG_runerror(L, "integer overflow in %I %s %I", (LUAI_UACINT)a, op,
+                (LUAI_UACINT)b);
+}
+
+
+l_noret luaG_runerror (lua_State *L, const char *fmt, ...) {
+--- end

@@ -1,0 +1,9 @@
+file: src/lvm.c
+note: An experiment, not to land (todo lang-integer-overflow-raises). Floor division by -1 of the least integer.
+--- find
+    return intop(-, 0, m);   /* n==-1; avoid overflow with 0x80000...//-1 */
+--- replace
+    if (m == LUA_MININTEGER)
+      luaG_overflow(L, "//", m, n);
+    return intop(-, 0, m);   /* n==-1 */
+--- end

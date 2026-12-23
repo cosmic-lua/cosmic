@@ -1,0 +1,10 @@
+file: src/lvm.c
+note: An experiment, not to land (todo lang-integer-overflow-raises). The add, subtract and multiply instructions and unary minus.
+--- find
+#define l_subi(L,a,b)	intop(-, a, b)
+--- replace
+#define l_subi(L,a,b)	__extension__ ({ lua_Integer r_; \
+  if (l_unlikely(__builtin_sub_overflow(a, (lua_Integer)(b), &r_))) { \
+    savestate(L, ci); luaG_overflow(L, "-", a, b); } \
+  r_; })
+--- end

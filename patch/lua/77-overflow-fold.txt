@@ -1,0 +1,29 @@
+file: src/lcode.c
+note: An experiment, not to land (todo lang-integer-overflow-raises). An operation that overflows is not folded, so it raises where it runs.
+--- find
+    case LUA_OPDIV: case LUA_OPIDIV: case LUA_OPMOD:  /* division by 0 */
+      return (nvalue(v2) != 0);
+--- replace
+    case LUA_OPIDIV:  /* division by 0, or an overflow */
+      if (ttisinteger(v1) && ttisinteger(v2) &&
+          ivalue(v1) == LUA_MININTEGER && ivalue(v2) == -1)
+        return 0;
+      return (nvalue(v2) != 0);
+    case LUA_OPDIV: case LUA_OPMOD:  /* division by 0 */
+      return (nvalue(v2) != 0);
+    case LUA_OPADD: case LUA_OPSUB: case LUA_OPMUL: case LUA_OPUNM: {
+      lua_Integer r;
+      if (!ttisinteger(v1) || !ttisinteger(v2))
+        return 1;
+      switch (op) {
+        case LUA_OPADD:
+          return !__builtin_add_overflow(ivalue(v1), ivalue(v2), &r);
+        case LUA_OPSUB:
+          return !__builtin_sub_overflow(ivalue(v1), ivalue(v2), &r);
+        case LUA_OPMUL:
+          return !__builtin_mul_overflow(ivalue(v1), ivalue(v2), &r);
+        default:
+          return ivalue(v1) != LUA_MININTEGER;
+      }
+    }
+--- end
