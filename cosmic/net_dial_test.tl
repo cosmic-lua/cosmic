@@ -86,7 +86,7 @@ local function test_every_address_failing_names_each_in_the_order_tried()
   assert(closed:close())
   local conn, why = Net.dial("dial.example.test", port,
     { addresses = { "::1", "127.0.0.1" }, timeout_ns = Clock.seconds(20) })
-  assert(conn == nil and why.kind == "other", tostring(why))
+  assert(conn == nil and why.kind == "system" and why.errno == sys.ECONNREFUSED, tostring(why))
   local p = tostring(port)
   local prefix = "dial.example.test:" .. p .. ": ::1: "
   local suffix = "; 127.0.0.1: Connection refused"

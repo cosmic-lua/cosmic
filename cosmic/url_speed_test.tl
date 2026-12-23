@@ -1,5 +1,5 @@
---- The speed of [`Url.resolve`] on a path of many dot segments, held to a ratio and never to a clock: four times the
---- `../` costs about four times the time. Dot segments are taken out in one forward scan; a copy of the rest of the path
+--- The speed of [`Url.resolve`] on a path of many dot segments, held to a count of its work and never to a clock: four times the
+--- `../` costs about four times as much. Dot segments are taken out in one forward scan; a copy of the rest of the path
 --- at each step, as before, cost sixteen times, so a server that resolves a client's URL could be slowed by a long one.
 local Speed = require("lang.speed")
 local Test = require("cosmic.test")
@@ -16,8 +16,8 @@ local function resolve(n: integer): function()
 end
 
 local function test_resolve_takes_dot_segments_out_in_linear_time()
-  local ok, why = Speed.within(resolve(2500), resolve(10000), 8)
-  assert(ok, "four times the dot segments cost more than eight times the time: " .. why)
+  local ok, why = Speed.within(resolve(2500), resolve(10000), 6)
+  assert(ok, "four times the dot segments cost more than six times as much: " .. why)
 end
 
 --- A long path of segments each taken out again, and of `./`, resolves to the reference alone.

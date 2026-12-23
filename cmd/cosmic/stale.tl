@@ -10,13 +10,19 @@ local log = logger.log
 local record stale
 end
 
---- Whether this is a `cosmic lsp` handed the session of the process it replaced ([`handoff.given`]). Nothing is to refuse
---- it as it starts, a lean tool's own build ([`reboot.lean_exit`]) included, since that would end the editor's session: it
---- holds itself to its checkout before the first message it was handed ([`internal.build.lsp`]'s `reentry`), and where that
---- fails it says so and serves on.
+--- Whether this is a `cosmic lsp` handed the session of the process it replaced ([`handoff.given`]), or one that took the
+--- place of a listener ([`handoff.listener`]). Nothing is to refuse
+--- it as it starts, a lean tool's own build ([`reboot.lean_exit`]) included, since that would end the editor's session, or leave its editors
+--- nothing to connect to: it holds itself to its checkout before the first message it was handed ([`internal.build.lsp`]'s
+--- `reentry`), or before it listens, and where that fails it says so and serves on.
 function stale.goes_on(argv: {string}): boolean
-  return argv[1] == "lsp" and require("cosmic.env").read("COSMIC_LSP_HANDOFF") ~= nil and
-    require("internal.build.lsp.handoff").given() ~= nil
+  if argv[1] ~= "lsp" then return false end
+  local Env = require("cosmic.env")
+  if Env.read("COSMIC_LSP_HANDOFF") == nil and Env.read("COSMIC_LSP_LISTENER") == nil then
+    return false
+  end
+  local handoff = require("internal.build.lsp.handoff")
+  return handoff.given() ~= nil or handoff.listener() ~= nil
 end
 
 --- [`reboot.stale_exit`] for a verb run in the working directory. It loads
@@ -28,7 +34,7 @@ end
 --- checkout's build directory, is held to none in a project. So `help`'s
 --- index, and the `fresh` verbs whose own modules do not require
 --- internal.build.reboot, start without it there. A tool that goes on with an
---- editor's session is not checked here ([`stale.goes_on`]).
+--- editor's session, or for a listener, is not checked here ([`stale.goes_on`]).
 function stale.exit(argv: {string}, reads: boolean): integer?
   if stale.goes_on(argv) then return nil end
   local Fs = require("cosmic.fs")

@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "lua.h"
 
@@ -31,6 +32,10 @@ bool cosmic_surface_set_inert (lua_State *L, int idx);
  * LUA_GCCOUNT counts, and the buffers and external strings it does not
  * (a luaL_Buffer's box, luaL_pushresult's string). */
 size_t cosmic_surface_allocated (void);
+
+/* The bytes the state's allocator has given Lua since the state was made:
+ * the whole of each block made or made larger. It never falls. */
+int64_t cosmic_surface_given (void);
 
 /* Closes a state cosmic_surface_open made, and frees the big blocks its
  * allocator kept for reuse. */
