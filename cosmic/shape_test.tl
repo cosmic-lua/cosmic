@@ -98,15 +98,15 @@ local function present_or<T>(v: T?, err: string): T
 end
 
 --- `value` checked against the spec is refused with `want`.
-local function fails<T>(value: any, spec: Shape.Spec<T>, want: string)
+local function fails<T is Some>(value: any, spec: Shape.Spec<T>, want: string)
   local v, err = Shape.into(value, spec)
   assert(v == nil, "expected a failure: " .. want)
-  assert(err == want, ("wanted %q, got %q"):format(want, err))
+  assert(tostring(err) == want, ("wanted %q, got %q"):format(want, tostring(err)))
 end
 
 local function test_a_record_answers_a_copy_of_the_fields_it_names()
   local decoded: {string: any} = { host = "localhost", port = 8080, extra = { 1, 2 } } -- checked: any_use*3
-  local s = present_or(Shape.into(decoded, SERVER.spec))
+  local s = assert(Shape.into(decoded, SERVER.spec))
   assert(s.host == "localhost" and s.port == 8080 and s.tls == nil)
   assert(assert(Json.encode_any(s)) == '{"host":"localhost","port":8080}', "a field the spec does not name was kept")
   assert(not rawequal(s, decoded), "into answered the table it was given")
@@ -157,22 +157,22 @@ local function test_a_list_reports_its_first_miss_in_index_order()
 end
 
 local function test_integer_takes_a_whole_float_and_nothing_else()
-  local v = present_or(Shape.into(8080.0, Shape.integer))
+  local v = assert(Shape.into(8080.0, Shape.integer))
   assert(math.type(v) == "integer" and v == 8080)
   fails(1.5, Shape.integer, "$: want integer, got 1.5")
   fails(2.0 ^ 63, Shape.integer, "$: want integer, got " .. tostring(2.0 ^ 63))
   fails(0 / 0, Shape.integer, "$: want integer, got " .. tostring(0 / 0))
   fails("1", Shape.integer, "$: want integer, got string")
   fails("1", Shape.number, "$: want number, got string")
-  local f = present_or(Shape.into(1.5, Shape.number))
+  local f = assert(Shape.into(1.5, Shape.number))
   assert(f == 1.5)
 end
 
 local function test_a_list_is_keyed_from_one()
   local strings = Shape.list(Shape.string)
-  local l = present_or(Shape.into({ "a", "b" }, strings))
+  local l = assert(Shape.into({ "a", "b" }, strings))
   assert(#l == 2 and l[2] == "b")
-  local empty = present_or(Shape.into({}, strings)) -- checked: literal_needs_type
+  local empty = assert(Shape.into({}, strings)) -- checked: literal_needs_type
   assert(#empty == 0)
   fails({ [1] = "a", [3] = "c" }, strings, "$[1]: missing")
   fails({ [2] = "b" }, strings, "$[0]: missing")
@@ -187,10 +187,10 @@ local function test_a_list_answers_a_json_array()
   local integers = Shape.list(Shape.integer)
   local got2, why2 = Json.decode("[]")
   assert(got2 ~= nil, tostring(why2))
-  local from_json = present_or(Shape.into(present_or(got2, tostring(why2)), integers))
+  local from_json = assert(Shape.into(present_or(got2, tostring(why2)), integers))
   assert(Json.is_array(from_json))
   assert((assert(Json.encode(from_json))) == "[]")
-  local from_lua = present_or(Shape.into({}, integers)) -- checked: literal_needs_type
+  local from_lua = assert(Shape.into({}, integers)) -- checked: literal_needs_type
   assert((assert(Json.encode(from_lua))) == "[]")
 end
 
@@ -209,7 +209,7 @@ end
 -- field that key was probably meant to be, and whatever its value.
 local function test_a_strict_record_refuses_a_key_it_does_not_name()
   local strict = SERVER:strict()
-  local s = present_or(Shape.into({ host = "h", port = 1, tls = Json.null }, strict.spec))
+  local s = assert(Shape.into({ host = "h", port = 1, tls = Json.null }, strict.spec))
   assert(s.host == "h" and s.port == 1 and s.tls == nil)
   fails({ host = "h", prot = 1 }, strict.spec, "$.prot: unknown key")
   fails({ host = "h", port = 1, zz = 1, ["a key"] = 1 }, strict.spec, '$[\"a key\"]: unknown key') -- checked: literal_shape
@@ -227,7 +227,7 @@ local function test_a_strict_record_refuses_a_key_it_does_not_name()
 end
 
 local function test_a_map_refuses_a_key_that_is_not_a_string()
-  local m = present_or(Shape.into({ a = 1, b = 2.0 }, Shape.map(Shape.integer)))
+  local m = assert(Shape.into({ a = 1, b = 2.0 }, Shape.map(Shape.integer)))
   assert(m.a == 1 and math.type(m.b) == "integer") -- checked: map_field*2
   fails({ a = 1, [2] = 2 }, Shape.map(Shape.integer), "$: want map, got the integer key 2") -- checked: literal_shape
 end
@@ -239,7 +239,7 @@ local function test_json_null_is_a_missing_value()
   local keep: Json.DecodeOptions = { null_value = Json.null }
   local got6, why6 = Json.decode(text, keep)
   assert(got6 ~= nil, tostring(why6))
-  local s = present_or(Shape.into(present_or(got6, tostring(why6)), SERVER.spec))
+  local s = assert(Shape.into(present_or(got6, tostring(why6)), SERVER.spec))
   assert(s.tls == nil)
   local got7, why7 = Json.decode('{"host": null, "port": 1}', keep)
   assert(got7 ~= nil, tostring(why7))
@@ -249,20 +249,20 @@ local function test_json_null_is_a_missing_value()
   local sparse = Shape.sparse_list(Shape.optional(Shape.integer))
   local got8, why8 = Json.decode("[1, null, 3]", keep)
   assert(got8 ~= nil, tostring(why8))
-  local l = present_or(Shape.into(present_or(got8, tostring(why8)), sparse))
+  local l = assert(Shape.into(present_or(got8, tostring(why8)), sparse))
   assert(l[1] == 1 and l[2] == nil and l[3] == 3)
   -- Decoded without a stand-in, the null leaves a hole, which is the
   -- same missing element.
   local got9, why9 = Json.decode("[1, null, 3]")
   assert(got9 ~= nil, tostring(why9))
-  local holed = present_or(Shape.into(present_or(got9, tostring(why9)), sparse))
+  local holed = assert(Shape.into(present_or(got9, tostring(why9)), sparse))
   assert(holed[3] == 3)
   local got10, why10 = Json.decode("[1, null, 3]")
   assert(got10 ~= nil, tostring(why10))
   fails(present_or(got10, tostring(why10)), Shape.list(Shape.integer), "$[1]: missing")
   -- A sparse list of optional elements is walked by its keys, never by
   -- counting up to the highest one.
-  local far = present_or(Shape.into({ [1 << 40] = 7 }, sparse))
+  local far = assert(Shape.into({ [1 << 40] = 7 }, sparse))
   assert(far[1 << 40] == 7)
 end
 
@@ -271,7 +271,7 @@ end
 local function test_json_numbers_meet_integer()
   local got11, why11 = Json.decode("8080.0")
   assert(got11 ~= nil, tostring(why11))
-  local port = present_or(Shape.into(present_or(got11, tostring(why11)), Shape.integer))
+  local port = assert(Shape.into(present_or(got11, tostring(why11)), Shape.integer))
   assert(math.type(port) == "integer" and port == 8080)
   local got12, why12 = Json.decode("18446744073709551615", { big_numbers = true })
   assert(got12 ~= nil, tostring(why12))
@@ -285,13 +285,13 @@ local function test_a_checked_payload_re_encodes_without_its_extras()
   local text = '{"port": 8080, "host": "h", "debug": {"x": 1}}'
   local got13, why13 = Json.decode(text)
   assert(got13 ~= nil, tostring(why13))
-  local s = present_or(Shape.into(present_or(got13, tostring(why13)), SERVER.spec))
+  local s = assert(Shape.into(present_or(got13, tostring(why13)), SERVER.spec))
   assert((assert(Json.encode_any(s))) == '{"host":"h","port":8080}')
 end
 
 local function test_one_of_admits_only_its_values()
   local level = Shape.one_of("debug", "info")
-  local v = present_or(Shape.into("info", level))
+  local v = assert(Shape.into("info", level))
   assert(v == "info")
   fails("warn", level, '$: want one of "debug", "info", got "warn"')
   fails({}, level, '$: want one of "debug", "info", got table') -- checked: literal_needs_type
@@ -306,9 +306,10 @@ local function test_any_passes_the_value_through()
   -- a field of `any` may be missing, as `any` holds nil
   local missing, why = Shape.into({}, Shape.record_of("Tagged").spec) -- checked: literal_needs_type
   assert(missing ~= nil, why)
-  local anything = present_or(Shape.into(t, Shape.any))
-  assert(rawequal(anything, t))
-  fails(nil, Shape.any, "$: missing")
+  local fits, anything = Shape.any.check(t)
+  assert(fits and rawequal(anything, t))
+  local given, miss = Shape.any.check(nil)
+  assert(not given and miss.message == "missing")
 end
 
 local function test_a_failure_names_its_path_from_the_root()
@@ -355,7 +356,9 @@ end
 
 local function test_a_key_that_is_not_an_identifier_is_quoted_in_the_path()
   local spec = Shape.record_of("Odd").spec
-  assert(select(2, Shape.into({}, spec)) == '$["1st"]: missing') -- checked: literal_needs_type
+  local nothing: {string: any} = {}
+  local _, first = Shape.into(nothing, spec)
+  assert(tostring(first) == '$["1st"]: missing', first)
   local function bad(key: string, want: string)
     local text = '{"1st": "x", "_ok9": "x", "a b": "x", "a-b": "x"}'
     local escaped = key:gsub("%p", "%%%0")
@@ -452,7 +455,7 @@ local function test_a_hole_is_a_missing_element_in_every_table_that_has_one()
   local got21, why21 = Json.decode("[1, null, null, 4, null]")
   assert(got21 ~= nil, tostring(why21))
   local decoded = present_or(got21, tostring(why21))
-  local l = present_or(Shape.into(decoded, optional))
+  local l = assert(Shape.into(decoded, optional))
   assert(l[1] == 1 and l[2] == nil and l[4] == 4)
   fails(decoded, required, "$[1]: missing")
   -- Keys 1, 3 and 5, with 3 a border of the table.
@@ -460,10 +463,10 @@ local function test_a_hole_is_a_missing_element_in_every_table_that_has_one()
   gappy[2] = nil
   gappy[5] = 5
   fails(gappy, required, "$[1]: missing")
-  local g = present_or(Shape.into(gappy, optional))
+  local g = assert(Shape.into(gappy, optional))
   assert(g[1] == 1 and g[3] == 3 and g[5] == 5)
   -- A marked array with one far index is walked by its keys.
-  local far = present_or(Shape.into(Json.array({ [1 << 40] = 7 } as {any}), optional)) -- checked: cast_refused
+  local far = assert(Shape.into(Json.array({ [1 << 40] = 7 } as {any}), optional)) -- checked: cast_refused
   assert(far[1 << 40] == 7)
   fails(Json.array({ [1 << 40] = 7 } as {any}), required, "$[0]: missing") -- checked: cast_refused
 end
@@ -485,7 +488,7 @@ local function test_a_marked_array_with_a_stray_key_is_refused()
 end
 
 local function test_decode_into_answers_a_record_from_text()
-  local s = present_or(Shape.decode_into('{"host": "h", "port": 80, "extra": 1}', SERVER.spec))
+  local s = assert(Shape.decode_into('{"host": "h", "port": 80, "extra": 1}', SERVER.spec))
   assert(s.host == "h" and s.port == 80 and s.tls == nil)
 end
 
@@ -493,39 +496,41 @@ local function test_decode_into_names_a_decode_error_as_json_does()
   local text = '{"host": '
   local _, want = Json.decode(text)
   local s, err = Shape.decode_into(text, SERVER.spec)
-  assert(s == nil and err ~= "" and err == tostring(want), err)
+  assert(s == nil and tostring(err) == tostring(want), tostring(err))
 end
 
 local function test_decode_into_names_the_path_of_a_shape_failure()
   local s, err = Shape.decode_into('{"host": "h", "port": "x"}', SERVER.spec)
   assert(s == nil)
-  assert(err == "$.port: want integer, got string", err)
+  assert(tostring(err) == "$.port: want integer, got string", err)
 end
 
 local function test_decode_into_forwards_the_decode_options()
   local text = "{host: 'h', /* why */ port: 1,}"
   local plain, err = Shape.decode_into(text, SERVER.spec)
-  assert(plain == nil and err ~= "")
-  local s = present_or(Shape.decode_into(text, SERVER.spec, { json5 = true }))
+  assert(plain == nil and tostring(err):find("line 1", 1, true) ~= nil, tostring(err))
+  local s = assert(Shape.decode_into(text, SERVER.spec, { json5 = true }))
   assert(s.host == "h" and s.port == 1)
   -- null_value cannot tell: `into` treats the sentinel as missing too.
   local list = Shape.list(Shape.list(Shape.integer))
   local deep, derr = Shape.decode_into("[[1]]", list, { max_depth = 1 })
-  assert(deep == nil and derr ~= "" and derr:sub(1, 1) ~= "$", derr)
-  local ok = present_or(Shape.decode_into("[[1]]", list, { max_depth = 2 }))
+  assert(deep == nil and derr.message:sub(1, 1) ~= "$", tostring(derr))
+  local ok = assert(Shape.decode_into("[[1]]", list, { max_depth = 2 }))
   assert(assert(ok[1])[1] == 1)
 end
 
 local function test_decode_into_null_text_is_nothing_to_check()
   local s, err = Shape.decode_into("null", SERVER.spec)
-  assert(s == nil and err == "$: missing", err)
-  local o, oerr = Shape.decode_into("null", Shape.optional(SERVER.spec))
-  assert(o == nil and oerr == "", oerr)
+  assert(s == nil and tostring(err) == "$: missing", err)
+  -- An optional shape takes it, and its `check` says so: `into` answers nil for a failure alone, and refuses the
+  -- shape when it is compiled (lang/check_generics_test.tl).
+  local fits, found = Shape.optional(SERVER.spec).check(Json.null)
+  assert(fits and found == nil)
 end
 
 -- What the types refuse: a list whose elements may be missing is no array, and a spec says the type of its result.
 local function test_a_list_of_optional_elements_is_a_map_in_the_type()
-  local slots = present_or(Shape.into({ 1, 2 }, Shape.sparse_list(Shape.optional(Shape.integer))))
+  local slots = assert(Shape.into({ 1, 2 }, Shape.sparse_list(Shape.optional(Shape.integer))))
   local first: integer? = slots[1]
   assert(first == 1)
 end
@@ -568,16 +573,17 @@ local function test_a_spec_written_by_hand_composes_by_its_check()
   }
   assert(Shape.into("x", text) == "x")
   local _, why = Shape.into(5, text)
-  assert(why == "$: a string, by hand", why)
+  assert(tostring(why) == "$: a string, by hand", why)
   local _, trouble = Shape.decode_into("5", text)
-  assert(trouble == "$: a string, by hand", trouble)
-  local list = present_or(Shape.into({ "a", "b" }, Shape.list(text)))
+  assert(tostring(trouble) == "$: a string, by hand", trouble)
+  local list = assert(Shape.into({ "a", "b" }, Shape.list(text)))
   assert(#list == 2 and list[2] == "b")
   local got23, why23 = Json.decode("[\"a\", 2]")
   assert(got23 ~= nil, tostring(why23))
   fails(present_or(got23, tostring(why23)), Shape.list(text), "$[1]: a string, by hand")
   fails({ k = 1 }, Shape.map(text), "$.k: a string, by hand")
-  assert(Shape.into(Json.null, Shape.optional(text)) == nil)
+  local fits, none = Shape.optional(text).check(Json.null)
+  assert(fits and none == nil)
   fails({ [1] = "a", [3] = "c" }, Shape.list(text), "$[1]: missing")
   -- a record written by hand is checked by a check written by hand, whatever it is named
   local honest: Shape.Spec<Server> = {
@@ -593,7 +599,7 @@ local function test_a_spec_written_by_hand_composes_by_its_check()
     strict = SERVER.strict, lenient = SERVER.lenient,
   }
   local _, said = forged:into({ host = "h" })
-  assert(said == "Server: $: no server is a Server here", said)
+  assert(tostring(said) == "Server: $: no server is a Server here", said)
   -- the specs the module makes are composed, strict ones included, and `strict` returns the same spec each time
   assert(SERVER:strict() == SERVER:strict() and SERVER:strict():strict() == SERVER:strict())
 end
@@ -619,7 +625,7 @@ local function test_a_miss_holds_its_code_and_its_steps()
   }
   for _ = 1, 2 do
     local _, why = Shape.into({ k = { "x" } }, Shape.map(Shape.list(never)))
-    assert(why == "$.k[0]: no", why)
+    assert(tostring(why) == "$.k[0]: no", why)
   end
   local fits, none = Shape.optional(spec).check(nil)
   assert(fits and none == nil, "an optional spec reads a missing value as nothing")
@@ -633,8 +639,8 @@ local function test_a_lenient_record_passes_over_what_does_not_fit()
   local untidy = present_or(decoded, tostring(decode_why))
   -- The plain record refuses it at the first field that does not fit.
   local _, why = ARTIST:into(untidy)
-  assert(why == "Artist: $.aliases[1]: want string, got integer", why)
-  local a = present_or(ARTIST:lenient():into(untidy))
+  assert(tostring(why) == "Artist: $.aliases[1]: want string, got integer", why)
+  local a = assert(ARTIST:lenient():into(untidy))
   assert(a.name == "Jeff Mills" and a.score == nil and a.area == nil)
   -- An element that does not fit is dropped, one of a record whose required field does not fit too, and an optional
   -- field of a kept element that does not fit reads as nil.
@@ -652,17 +658,17 @@ end
 local function test_a_lenient_record_still_fails_on_a_required_field()
   local lenient = ARTIST:lenient()
   local _, missing = lenient:into({ aliases = Json.array() })
-  assert(missing == "Artist: $.name: missing", missing)
+  assert(tostring(missing) == "Artist: $.name: missing", missing)
   local _, wrong = lenient:into({ name = 3, aliases = Json.array() })
-  assert(wrong == "Artist: $.name: want string, got integer", wrong)
+  assert(tostring(wrong) == "Artist: $.name: want string, got integer", wrong)
   -- A required list that is no list at all fails: only what is in it is passed over.
   local _, flat = lenient:into({ name = "n", aliases = "a" })
-  assert(flat == "Artist: $.aliases: want list, got string", flat)
+  assert(tostring(flat) == "Artist: $.aliases: want list, got string", flat)
   local _, none = lenient:into("text")
-  assert(none == "Artist: $: want record, got string", none)
+  assert(tostring(none) == "Artist: $: want record, got string", none)
   -- An empty list stays one.
   local decoded, decode_why = Json.decode('{"name": "n", "aliases": [7]}')
-  local empty = present_or(lenient:into(present_or(decoded, tostring(decode_why))))
+  local empty = assert(lenient:into(present_or(decoded, tostring(decode_why))))
   local text, _ = Json.encode(empty.aliases)
   assert(#empty.aliases == 0 and text == "[]")
 end
@@ -693,7 +699,7 @@ end
 local FAULTY <const> = Shape.record_of("Faulty")
 
 --- What `misses` finds in `value`, each as its path and code.
-local function misses_of<T>(value: any, typed: Shape.Typed<T>): string
+local function misses_of<T is Some>(value: any, typed: Shape.Typed<T>): string
   local out: mut {string} = {}
   for _, miss in ipairs(typed.spec.misses!(value)) do
     local parts: mut {string} = {}

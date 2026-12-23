@@ -75,7 +75,7 @@ local function test_a_root_caller_s_policy_with_no_namespace_drops_to_a_pool_use
       cwd = at.work, stdout = "capture", stderr = "stdout" })
   if result == nil then
     if why.message:find("own /proc", 1, true) == nil and ChildPolicy.unsandboxable(tostring(why)) then
-      Test.skip(tostring(why))
+      Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
       return
     end
     error("the start was refused: " .. tostring(why))
@@ -155,7 +155,8 @@ local function test_a_root_caller_s_concurrent_sandboxes_run_as_different_users(
     local handle, why = Child.start({ at.probe, "uid-then-sleep", "300" },
       { timeout_ns = Child.FOREVER, policy = policy, cwd = at.work, stdout = "capture", stderr = "stdout" })
     if handle == nil then
-      Test.skip(tostring(why))
+      assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
+      Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
       return
     end
     running[i] = handle
@@ -282,7 +283,7 @@ local function test_a_root_caller_s_closed_grant_where_nothing_is_idmapped_fails
   -- A host that refuses the namespaces, or the mounts, says that first.
   local why = failure.message
   if why:find("an idmapped mount of", 1, true) == nil and ChildPolicy.unsandboxable(why) then
-    Test.skip(why)
+    Test.skip(why, ChildPolicy.need(why))
     return
   end
   assert(why:find("an idmapped mount of " .. file .. " was refused", 1, true) ~= nil and

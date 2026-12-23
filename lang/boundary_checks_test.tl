@@ -100,6 +100,62 @@ local function test_two_parameters_of_one_name_are_not_passed_on()
   assert(checks[row.id] == 'if __cosmic_tc and __cosmic_mt(x) ~= "integer" then __cosmic_tc(2, "p;t.tl:1;h;x=integer", x) end', tostring(checks[row.id]))
 end
 
+--- The statement that checks the parameters of the function `owner` of `source`, the module `t`, or "" where it has none.
+local function statement_of(source: string, owner: string, modules?: {string: string}): string
+  local run = Programs.run(source, modules)
+  assert(Programs.codes(run) == "", Programs.codes(run))
+  local checks = BoundaryChecks.of(run.result.boundaries, "t.tl", run.scoped, "t", run.chunk).functions
+  for _, row in ipairs(run.result.boundaries) do
+    if row.role == "parameter" and row.owner == owner then
+      return checks[row.id] or ""
+    end
+  end
+  return ""
+end
+
+local function test_a_parameter_of_a_class_of_the_module_is_held_to_its_metatable()
+  local source = table.concat({
+    "local class A",
+    "  n: integer",
+    "end",
+    "local class B",
+    "  s: string",
+    "end",
+    "local type Either = A | B",
+    "local function one(a: A, n: integer) end",
+    "local function some(e?: Either) end",
+    "local function mixed(a: A | string) end",
+    "",
+  }, "\n")
+  local one = statement_of(source, "one")
+  assert(one == 'if __cosmic_tc and @a ~= A then __cosmic_tc(2, "p;t.tl:8;one;a=class A", a) end ' ..
+      'if __cosmic_tc and __cosmic_mt(n) ~= "integer" then __cosmic_tc(2, "p;t.tl:8;one;n=integer", n) end', one)
+  local some = statement_of(source, "some")
+  assert(some == 'if __cosmic_tc and e ~= nil and @e ~= A and @e ~= B then ' ..
+      '__cosmic_tc(2, "p;t.tl:9;some;e=class A|class B|nil", e) end', some)
+  -- A type that admits another kind of value is checked by the kinds alone.
+  local mixed = statement_of(source, "mixed")
+  assert(mixed:find("@", 1, true) == nil and mixed:find("a=string|table", 1, true) ~= nil, mixed)
+end
+
+--- The check names the class, so a class the code cannot name there is checked as a table.
+local function test_a_parameter_of_a_class_the_function_cannot_name_is_held_to_a_table()
+  local want = '__cosmic_ty(c) ~= "table"'
+  local other = statement_of("local M = require(\"m\")\nlocal function f(c: M.C) end\n", "f",
+    { m = "local class C\n  n: integer\nend\nlocal record M\n  type C = C\nend\nreturn M\n" })
+  assert(other:find(want, 1, true) ~= nil and other:find("@", 1, true) == nil, other)
+  local above = statement_of("local function f(c: C) end\nlocal class C\n  n: integer\nend\n", "f")
+  assert(above:find(want, 1, true) ~= nil and above:find("@", 1, true) == nil, above)
+  local hidden = statement_of("local class _C\n  n: integer\nend\nlocal function f(_C: _C) end\n", "f")
+  assert(hidden:find('__cosmic_ty(_C) ~= "table"', 1, true) ~= nil and hidden:find("@", 1, true) == nil, hidden)
+  local own = statement_of("local class self\n  n: integer\nend\nlocal function f(x: self, self: self) end\n", "f")
+  assert(own:find("@", 1, true) == nil and own:find('__cosmic_ty(x) ~= "table"', 1, true) ~= nil, own)
+  local stored = statement_of("local schema S [[CREATE TABLE t (id INTEGER PRIMARY KEY)]]\nlocal function f(c: S) end\n", "f")
+  assert(stored:find("@", 1, true) == nil and stored ~= "", stored)
+  local inner = statement_of("do\n  local class C\n    n: integer\n  end\n  local function f(c: C) end\nend\n", "f")
+  assert(inner:find(want, 1, true) ~= nil and inner:find("@", 1, true) == nil, inner)
+end
+
 local function test_a_boundary_row_is_kept_once_whatever_the_number_of_passes()
   local source = table.concat({
     "local function outer(a: integer)",

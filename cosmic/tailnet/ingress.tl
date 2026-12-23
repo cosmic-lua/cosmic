@@ -24,6 +24,16 @@ local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Url = require("cosmic.url")
+local Waits = require("internal.cosmic.waits")
+
+--- Asked each time before accept takes what is queued: one that finds
+--- something there never waits, where a cancel is otherwise seen, and
+--- one whose wait has ended may be cancelled before it goes on.
+local task_cancelled = assert(Waits.cancelled, "tailnet: cosmic.poll sets cancelled as it loads")
+
+--- Called before accept takes anything: a loop that always has
+--- something queued never waits, so no other task could run to cancel it.
+local give_way = assert(Waits.give_way, "tailnet: cosmic.poll sets give_way as it loads")
 
 --- How long a peer has to send its request.
 local REQUEST_NS <const> = Clock.seconds(10)
@@ -66,11 +76,15 @@ local class FunnelListener is Net.Acceptor
 
   --- The next connection, waiting as long as `wait_ns` (nil for the
   --- listener's own limit), the wait for the node to come up included.
+  --- A cancelled task's call fails "cancelled" even where a connection
+  --- is there to take, and leaves it to the next call.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "tailnet", "wait_ns", 2)
     local limit = wait_ns or self.limit
+    give_way()
     local deadline: integer? = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
     while true do
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if not self.open then return nil, Failure.closed("tailnet: the listener is closed") end
       if #self.queue > 0 then return table.remove(self.queue, 1)! end
       local failure = self.failure

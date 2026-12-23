@@ -2356,6 +2356,17 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
   assert(then_closed == true, "a read empties the list")
 end
 
+--- `epoll_end` closes a number none of whose closes is noted. macOS has no epoll, so there a pipe's end stands for the
+--- instance, as this is what enters the call on that platform.
+local function test_epoll_end_closes_a_number_with_no_close_noted()
+  local ends = assert(sys.pipe())
+  local _ = process.epoll_closed(-1)
+  assert(process.epoll_end(ends.writer), "no close of the number is noted")
+  assert(sys.read(ends.reader, 1) == "", "the write end is closed")
+  assert(sys.close(ends.reader))
+  local _ = process.epoll_closed(-1)
+end
+
 --- An instance is the caller's to close until its number is closed or made another file's, another instance's too:
 --- `epoll_closed` says so as it reads, and `epoll_end` leaves such a number alone. `epoll_end`'s own close is not told
 --- of, so the next instance on the number is the caller's.

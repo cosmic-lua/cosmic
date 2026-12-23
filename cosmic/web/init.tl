@@ -137,9 +137,9 @@ local record Web
   --- Responds to input that fails a typed route's specs.
   type InvalidHandler = Types.InvalidHandler
   --- A typed route's body slot.
-  type Body<B> = Types.Body<B>
+  type Body<B is Some> = Types.Body<B>
   --- A typed route's three slots.
-  type Input<P,Q,B> = Types.Input<P,Q,B>
+  type Input<P is Some, Q is Some, B is Some> = Types.Input<P,Q,B>
   --- An app driven in-process.
   type TestClient = Testing.Client
   --- A client of an app served on the loopback.
@@ -234,16 +234,16 @@ local record Web
   --- The body slot of a typed route that reads none.
   no_body: Types.Body<Types.None>
   --- A JSON body slot: see [`Typed.json_body`].
-  json_body: function<B>(t: Shape.Typed<B>): Types.Body<B>
+  json_body: function<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   --- An urlencoded form body slot: see [`Typed.form_body`].
-  form_body: function<B>(t: Shape.Typed<B>): Types.Body<B>
+  form_body: function<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   --- A multipart/form-data body slot: see [`Typed.multipart_body`].
-  multipart_body: function<B>(t: Shape.Typed<B>): Types.Body<B>
+  multipart_body: function<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   --- The path, query and body specs of a typed route: see [`Typed.input`].
-  input: function<P,Q,B>(path: Shape.Typed<P>, query: Shape.Typed<Q>,
+  input: function<P is Some, Q is Some, B is Some>(path: Shape.Typed<P>, query: Shape.Typed<Q>,
       body: Types.Body<B>): Types.Input<P,Q,B>
   --- A handler that reads typed input before it runs, for a route to take: see [`Typed.typed`].
-  typed: function<P,Q,B>(input: Types.Input<P,Q,B>,
+  typed: function<P is Some, Q is Some, B is Some>(input: Types.Input<P,Q,B>,
       fn: function(Types.Request, P, Q, B): Types.Response): Types.TypedHandler
 
   --- Middleware writing one line per request: see [`Stack.access_log`].

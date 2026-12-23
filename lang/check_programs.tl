@@ -209,7 +209,7 @@ do
     insert: function<A>(mut {A}, integer, A)
     insert: function<A>(mut {A}, A)
     concat: function({string}, p2?: string): string
-    unpack: function<A>({A}): A...
+    unpack: function<A>({A}, p2?: integer, p3?: integer): A?...
     remove: function<A>(mut {A}, p2?: integer): A?
     sort: function<A is Ordered>(mut {A}, ? function(A, A): boolean)
     sort: function<A>(mut {A}, function(A, A): boolean)

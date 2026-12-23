@@ -524,6 +524,8 @@ local exempt <const>: {string:string} = {
     "and no value cannot start a program, so a command line has no use for it",
   database = "--database, --modules and --closure each name the database, and set it only once " ..
     "it is sealed or resolved (test_database_sets_the_policys_database)",
+  mark = "only Sandbox.end_marked, which has no verb, ends what a mark finds; the program that " ..
+    "keeps the mark sets it",
 }
 
 --- The options that set no field of the policy by themselves: the descriptors handed over and the

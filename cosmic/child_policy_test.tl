@@ -177,8 +177,10 @@ local function test_the_environment_is_the_policys_alone(tmp: string)
   assert(passed ~= nil, "the test has no TMPDIR to pass through")
   local hidden: string?
   for name in pairs(sys.environ()) do
-    -- PWD aside: a macOS start sets it where the policy names none.
-    if name ~= "TMPDIR" and name ~= "PWD" and hidden == nil then
+    -- PWD aside: a macOS start sets it where the policy names none. So too the profiler's and the coverage's own, which
+    -- the core adds to every child's environment that sets none (core/coverage.c's cosmic_coverage_environment).
+    if name ~= "TMPDIR" and name ~= "PWD" and name:find("^COSMIC_PROFILE") == nil and
+        name:find("^COSMIC_COVERAGE") == nil and hidden == nil then
       hidden = name
     end
   end

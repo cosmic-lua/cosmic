@@ -262,7 +262,7 @@ local function test_a_prefix_naming_too_many_tags_is_refused()
   end
   undone(run({ "--commit", "1234567" }, { refs(table.unpack(many)) }), "11 tags are of commits starting with 1234567")
   -- Ten are each asked for, none with a release.
-  local ten: mut {string} = { refs(table.unpack(many, 1, 10)) }
+  local ten: mut {string} = { refs(table.unpack(many, 1, #many - 1)) }
   for _ = 2, 11 do
     ten[#ten + 1] = reply("404 Not Found", "{}")
   end

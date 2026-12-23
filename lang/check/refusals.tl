@@ -184,12 +184,41 @@ local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
     "read into a wrong value"
 end
 
+--- Whether `e` is a name, or a field of one.
+local function rooted(e: Ast.Exp): boolean
+  local at = peel(e)
+  return at.kind == "Name" or (at.kind == "Field" and rooted(at.object))
+end
+
+--- The fix for the call `e` of `table.unpack` whose range may reach past the array ([`Calls.unpacked`]): the call with
+--- the range held inside where its text shows one, and the form of such a call where it does not. Nil for any other call.
+function Refusals.range_fix(ctx: Ctx, e: Ast.Node): string?
+  local call = peel(e)
+  local range = ctx.ranged[call.id]
+  if range == nil or call.kind ~= "Call" then
+    return nil
+  end
+  local xs, from, to = call.args[1], call.args[2], call.args[3]
+  local held = "`table.unpack(xs, math.max(i, 1), math.min(j, #xs))`, with the array in a local `xs` and each key in a local of its own"
+  if xs ~= nil and from ~= nil and range.plain and rooted(xs) and not (range.starts and range.ends) then
+    local list = text_of(ctx, xs)
+    held = "`table.unpack(" .. list .. ", " .. (if range.starts then text_of(ctx, from) else "math.max(" .. text_of(ctx, from) .. ", 1)" end) ..
+      (if to == nil then "" elseif range.ends then ", " .. text_of(ctx, to) else ", math.min(" .. text_of(ctx, to) .. ", #" .. list .. ")" end) .. ")`"
+  end
+  return "a key outside the array reads nil, so hold the range inside it: " .. held ..
+    "; for one value, test it or take it with `!` after the call, and for a fixed number of them, take each into a local and test it"
+end
+
 --- The fix for a value of type `t` that may be nil: test it, or take it with `!`, which raises at nil alone (a `false`
 --- passes).
 function Refusals.nil_fix(ctx: Ctx, node: Ast.Node, t: Type): string
   local e = peel(node)
   if (e.kind == "Nil") then
     return "`nil` is always nil, so no test helps: write the value meant in its place"
+  end
+  local ranged = Refusals.range_fix(ctx, e)
+  if ranged ~= nil then
+    return ranged
   end
   if (e.kind == "Call") or (e.kind == "MethodCall") then
     local call = subject(ctx, e)

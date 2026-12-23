@@ -273,11 +273,14 @@ end
 -- by the identity its own code takes (`internal.build.reboot`'s `into`), which is
 -- what the tool it writes carries, so each stage settles once. Keyed by
 -- the carried name instead, the settled tool would be unsettled still,
--- and refuse (exit 3).
+-- and refuse (exit 3). The edit widens the stamping code's identity
+-- (`stamper`) too: the settling tool carries the older name of its own
+-- stamping code, and stamps all the same (internal.build.stamps' `fill_own`).
 local function test_a_redefined_compiler_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "identity", "internal/build/identity.tl", function(source: string): string
-    local roots = TreeMarkers.compiler_roots_last
-    return at_marker(source, roots, roots.line .. " \"internal.build.clock\",")
+    local roots, stamper = TreeMarkers.compiler_roots_last, TreeMarkers.stamper_walk
+    local widened = at_marker(source, roots, roots.line .. " \"internal.build.clock\",")
+    return at_marker(widened, stamper, "    return reach({ \"internal.build.stamps\", \"internal.build.todos\" }, requires)")
   end, "builds", "edited")
 end
 

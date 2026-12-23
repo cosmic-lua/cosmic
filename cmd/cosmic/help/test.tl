@@ -96,8 +96,8 @@
 --- The tree is the working directory, with one exception. When no build
 --- of the working directory has written its projection (cosmic.db in its
 --- build directory, as `run` names it), and an ancestor below the home
---- directory has one whose build staged the working directory, the tree
---- is that ancestor. Then the tree is named on stderr, and paths are read
+--- directory has one whose build read Teal or Markdown in the working
+--- directory or beneath it, the tree is that ancestor. Then the tree is named on stderr, and paths are read
 --- from the working directory. COSMIC_TREE=<dir> names the tree outright,
 --- with `.` for the working directory.
 --- @public

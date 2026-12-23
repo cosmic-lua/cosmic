@@ -1,8 +1,9 @@
 --- The checks of the tree over who reads what: every reader of the compiler's identity named, every reader of a meta
 --- row a key leaves out named in internal/build/meta_keys.tl, the build directory
---- spelled by its module alone, every familiar command finding what stands in for it, `package` read by the files
---- that may, text loaded only where allowed.
+--- spelled by its module alone, every shared cache one that `cosmic cache` lists, every familiar command finding what
+--- stands in for it, `package` read by the files that may, text loaded only where allowed.
 
+local cache_places = require("internal.build.cache_places")
 local key_parts = require("internal.build.key_parts")
 local meta_keys = require("internal.build.meta_keys")
 local docs = require("internal.build.docs")
@@ -488,6 +489,90 @@ function tree_readers.descriptor_senders(file: string, text: string, files?: {st
         out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses `sendfds`, which only the files " ..
           "internal/build/tree_checks/readers.tl's `senders` names may: macOS shuts a socket sent and closed before the " ..
           "receiver took it; send one with `internal.cosmic.handoff`'s `pass`, which holds it"
+      end
+    end
+  end
+  return out
+end
+
+--- The files that may ask for a shared cache by a name that is no literal, each with the functions of its own that pass
+--- one on, whose second argument is then the name: `location` is called from other files too.
+local cache_passers: {string: {string}} = {
+  ["internal/build/shared_sqlite.tl"] = { "location" },
+  ["internal/build/zig.tl"] = { "located", "named" },
+  ["internal/build/zig_caches.tl"] = { "located" },
+  -- It asks for each name of its own lists.
+  ["internal/build/cache_places.tl"] = {},
+}
+
+--- Each place in `text`, that of the file `file` of the tree, that gives a shared cache ([`Fs.cache_dir`]) a name which
+--- `known` (by default [`cache_places.known`]) does not hold, or a name that is no literal where `passers` (by default
+--- [`cache_passers`]) does not name the file, or that takes `cache_dir` as a value, as
+--- `<file>:<line>: ...`. It is for a new cache that nobody listed, and does not see every way round it: a passer under
+--- another name, a file that `passers` names, a path joined by hand. A test and an example are exempt.
+function tree_readers.cache_names(file: string, text: string, known?: {string}, passers?: {string: {string}}): {string}
+  local out: mut {string} = {}
+  local passed = passers or cache_passers
+  if file:match("_test%.tl$") ~= nil or file:match("_example%.tl$") ~= nil then return out end
+  local own = passed[file]
+  if not holds_word(text, "cache_dir") and own == nil and text:find("shared_sqlite.location", 1, true) == nil then
+    return out
+  end
+  local listed: mut {string: boolean} = {}
+  for _, name in ipairs(known or cache_places.known()) do
+    listed[name] = true
+  end
+  local tokens = Lexer.lex(text, file).tokens
+  local words, kinds = tokens.text, tokens.kind
+  local function refuse(at: integer, why: string)
+    out[#out + 1] = file .. ":" .. tostring(tokens.y[at]) .. ": " .. why
+  end
+  --- Judges the name that token `at` begins, for the call at token `call`.
+  local function judge(call: integer, at: integer)
+    local after = words[at + 1]
+    if kinds[at] == "string" and (after == "," or after == ")") then
+      local name = (words[at] or ""):sub(2, -2)
+      if listed[name] ~= true then
+        refuse(call, "makes the shared cache " .. name .. ", which `cosmic cache` does not know; add it to `shared` or " ..
+            "`kept` in internal/build/cache_places.tl")
+      end
+    elseif own == nil then
+      refuse(call, "asks for a shared cache by a name that is no literal, so whether `cosmic cache` knows it cannot be " ..
+          "told; write the name there")
+    end
+  end
+  local aliased = false
+  for i, word in ipairs(words) do
+    if kinds[i] == "identifier" then
+      local owner = if words[i - 1] == "." then words[i - 2] else nil end
+      local before = if owner ~= nil then words[i - 3] else words[i - 1] end
+      local called = words[i + 1] == "(" and before ~= "function"
+      if word == "cache_dir" then
+        -- Another function of the name takes no argument and is no field; `cache_dir = Fs.cache_dir` keeps the name.
+        if called and words[i + 2] ~= ")" then
+          judge(i, i + 2)
+        elseif owner ~= nil and before == "=" and words[i - 4] == "cache_dir" then
+          aliased = true
+        elseif (owner ~= nil or aliased) and words[i + 1] ~= "(" then
+          refuse(i, "takes `cache_dir` as a value, so the names it is given cannot be told; call it")
+        end
+      elseif called then
+        local passes = word == "location" and owner == "shared_sqlite"
+        for _, name in ipairs(own or {}) do
+          passes = passes or (name == word and owner == nil)
+        end
+        if passes then
+          local at, depth = i + 2, 0
+          while words[at] ~= nil and (depth > 0 or words[at] ~= ",") do
+            if words[at] == "(" then
+              depth = depth + 1
+            elseif words[at] == ")" then
+              depth = depth - 1
+            end
+            at = at + 1
+          end
+          judge(i, at + 1)
+        end
       end
     end
   end

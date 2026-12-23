@@ -23,10 +23,11 @@ local record Waits
   mut owned?: function(fd: integer, events: integer, timeout_ns: integer?): boolean, string
   --- Gives the run's other tasks a turn where the calling task has held
   --- the thread a while: called by what waits only where it has nothing
-  --- to do (a read of a socket whose bytes are here already), so a peer
-  --- that never lets it wait cannot keep the others from running. It
-  --- returns at once anywhere [`parks`] is false, and fails for nothing: a
-  --- cancel is the next wait's or read's to report.
+  --- to do (a read of a socket whose bytes are here already, a write there is
+  --- room for, an accept or a receive of what is queued), so a peer that
+  --- never lets it wait cannot keep the others from running. It returns
+  --- at once anywhere [`parks`] is false, and fails for nothing: a cancel
+  --- is for a wait to report, or for what asks [`cancelled`].
   mut give_way?: function()
   --- Whether the calling task is cancelled, outside a [`Poll.shielded`] call:
   --- asked by what may never wait, and so never fail as a wait does. One

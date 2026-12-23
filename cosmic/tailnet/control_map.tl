@@ -26,8 +26,8 @@
 --- Nothing here does I/O: [`cosmic.tailnet.control`] reads the
 --- responses off the wire and hands each to a session. The control
 --- server is trusted to describe the tailnet, but a value of the wrong
---- type (in its DERP map too), a key that does not parse, or a node
---- with no ID fails the response rather than raise. A peer with no node key is kept, as Go
+--- type (in its DERP map too), a key or an address that does not parse,
+--- or a node with no ID fails the response rather than raise. A peer with no node key is kept, as Go
 --- keeps it, but left out of [`ControlMap.NetMap`]'s `peers` until a
 --- change gives it one: WireGuard has no way to reach it.
 --- @public
@@ -36,27 +36,17 @@ local Clock = require("cosmic.clock")
 local DerpMap = require("cosmic.tailnet.derp_map")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local Packet = require("cosmic.netstack.packet")
 local Shape = require("cosmic.shape")
 local TailKey = require("cosmic.tailnet.key")
 local Time = require("cosmic.time")
+local type TsNode = require("cosmic.tailscale.node")
 
 --- The address a node's legacy `DERP` field names its home region by:
 --- `127.3.3.40:<region>`.
 local DERP_MAGIC_IP <const> = "127.3.3.40"
 
 local record ControlMap
-  --- A user, as control describes them.
-  record UserProfile
-    --- The user's ID in the tailnet.
-    id: integer
-    --- The name they log in as, `alice@example.com`.
-    login_name: string
-    --- The name to show for them.
-    display_name: string
-    --- Where their picture is; "" for none.
-    profile_pic_url: string
-  end
-
   --- A node of the tailnet: the self node or a peer. Keys are their 32
   --- raw bytes, as [`cosmic.key`]'s `Key.public("x25519", bytes)` and
   --- the WireGuard and DERP modules take them; [`TailKey.public_text`]
@@ -85,6 +75,10 @@ local record ControlMap
     mut disco_key: string
     --- Its tailnet addresses, as prefixes: `100.64.0.1/32`, `fd7a:115c:a1e0::1/128`.
     addresses: {string}
+    --- Those addresses alone, `100.64.0.1`, in the same order.
+    ips: {string}
+    --- The bytes of each of `ips`, 4 or 16.
+    ip_bytes: {string}
     --- The prefixes it may send from and be sent to: its addresses and
     --- any routes it serves. Where control sends none, its addresses,
     --- as Go reads it.
@@ -132,7 +126,7 @@ local record ControlMap
     --- highest ID alone, as Go keeps.
     peers: {ControlMap.Node}
     --- The profiles of the users the self node and the peers name, by ID.
-    user_profiles: {integer: ControlMap.UserProfile}
+    user_profiles: {integer: TsNode.User}
     --- The DERP map, each that control sent over the last: nil until
     --- control sends one, and the same table until it sends another.
     derp_map?: DerpMap.Map
@@ -292,7 +286,7 @@ local function node_of(v: Json.Value, where: string, keyless: boolean): (Control
   local o, why = object_at(v, where)
   if o == nil then return nil, why end
   local w, bad = NODE:into(o)
-  if w == nil then return nil, refuse(where .. ": " .. bad) end
+  if w == nil then return nil, refuse(where .. ": " .. tostring(bad)) end
   local key, why2 = key_of("node", w.Key, where .. ".Key")
   if key == nil then return nil, why2 end
   if key == "" and not keyless then return nil, refuse(where .. " has no Key") end
@@ -313,6 +307,17 @@ local function node_of(v: Json.Value, where: string, keyless: boolean): (Control
     cap_map = merged
   end
   local addresses = w.Addresses or {}
+  local ips: mut {string} = {}
+  local ip_bytes: mut {string} = {}
+  for at, prefix in ipairs(addresses) do
+    local ip = prefix:gsub("/%d+$", "")
+    local bytes = Packet.address(ip)
+    if bytes == nil then
+      return nil, refuse(("%s.Addresses[%d] is no address: %s"):format(where, at, prefix))
+    end
+    ips[at] = ip
+    ip_bytes[at] = bytes
+  end
   local allowed = w.AllowedIPs or addresses
   if w.UnsignedPeerAPIOnly == true and not same_list(allowed, addresses) then
     allowed = addresses
@@ -321,8 +326,8 @@ local function node_of(v: Json.Value, where: string, keyless: boolean): (Control
   if home == 0 then home = legacy_derp(w.DERP or "") end
   return {
     id = w.ID, stable_id = w.StableID or "", name = w.Name or "", user = w.User or 0, sharer = w.Sharer or 0, key = key,
-    key_expiry = w.KeyExpiry or "", machine = machine, disco_key = disco, addresses = addresses, allowed_ips = allowed,
-    endpoints = w.Endpoints or {}, home_derp = home, hostname = Json.string_of(hostinfo["Hostname"]) or "",
+    key_expiry = w.KeyExpiry or "", machine = machine, disco_key = disco, addresses = addresses, ips = ips, ip_bytes = ip_bytes,
+    allowed_ips = allowed, endpoints = w.Endpoints or {}, home_derp = home, hostname = Json.string_of(hostinfo["Hostname"]) or "",
     hostinfo = hostinfo, online = w.Online, last_seen = w.LastSeen or "", tags = w.Tags or {},
     primary_routes = w.PrimaryRoutes or {}, cap = w.Cap or 0, cap_map = cap_map,
     machine_authorized = w.MachineAuthorized == true, expired = w.Expired == true,
@@ -335,7 +340,7 @@ local function copy(n: ControlMap.Node): ControlMap.Node
   return {
     id = n.id, stable_id = n.stable_id, name = n.name, user = n.user, sharer = n.sharer, key = n.key,
     key_expiry = n.key_expiry, machine = n.machine, disco_key = n.disco_key, addresses = n.addresses,
-    allowed_ips = n.allowed_ips, endpoints = n.endpoints, home_derp = n.home_derp, hostname = n.hostname,
+    ips = n.ips, ip_bytes = n.ip_bytes, allowed_ips = n.allowed_ips, endpoints = n.endpoints, home_derp = n.home_derp, hostname = n.hostname,
     hostinfo = n.hostinfo, online = n.online, last_seen = n.last_seen, tags = n.tags,
     primary_routes = n.primary_routes, cap = n.cap, cap_map = n.cap_map, machine_authorized = n.machine_authorized,
     expired = n.expired, is_wireguard_only = n.is_wireguard_only,
@@ -419,7 +424,7 @@ local record State
   machine_key: string
   mut self?: ControlMap.Node
   mut peers: {integer: ControlMap.Node}
-  mut profiles: {integer: ControlMap.UserProfile}
+  mut profiles: {integer: TsNode.User}
   mut derp_map?: DerpMap.Map
   mut domain: string
   mut dns?: {string: Json.Value}
@@ -445,7 +450,7 @@ local function netmap_of(s: State, control_time: string): ControlMap.NetMap
     if peer.key ~= "" and winner[peer.key] == id then peers[#peers + 1] = peer end
   end
   local self = assert(s.self)
-  local profiles: mut {integer: ControlMap.UserProfile} = {}
+  local profiles: mut {integer: TsNode.User} = {}
   local function add(user: integer)
     local p = s.profiles[user]
     if p ~= nil then profiles[user] = p end
@@ -477,7 +482,7 @@ end
 --- kept, so a response that fails part way changes nothing.
 local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | false) | (nil, Failure)
   local w, bad = RESPONSE:into(r)
-  if w == nil then return nil, refuse(bad) end
+  if w == nil then return nil, refuse(tostring(bad)) end
   if w.KeepAlive == true then return false end
   local self = s.self
   local node_value = r["Node"]
@@ -534,7 +539,7 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
       local o, why6 = object_at(v, where)
       if o == nil then return nil, why6 end
       local patch, bad2 = PATCH:into(o)
-      if patch == nil then return nil, refuse(where .. ": " .. bad2) end
+      if patch == nil then return nil, refuse(where .. ": " .. tostring(bad2)) end
       local peer = next_peers[patch.NodeID]
       if peer ~= nil then
         local out, why7 = patched(peer, patch, o, where)
@@ -548,10 +553,11 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
   local profiles = s.profiles
   local listed = w.UserProfiles
   if listed ~= nil then
-    local next_profiles: mut {integer: ControlMap.UserProfile} = shallow(profiles)
+    local next_profiles: mut {integer: TsNode.User} = shallow(profiles)
     for _, p in ipairs(listed) do
       next_profiles[p.ID] = {
-        id = p.ID, login_name = p.LoginName or "", display_name = p.DisplayName or "", profile_pic_url = p.ProfilePicURL or "",
+        id = p.ID, login_name = p.LoginName or "", display_name = p.DisplayName or "",
+        picture_url = if (p.ProfilePicURL or "") ~= "" then p.ProfilePicURL else nil end,
       }
     end
     profiles = next_profiles
