@@ -392,8 +392,9 @@ end
 ---
 --- `read`, where given, is called with the working database once the tree is built and before another run may write it:
 --- what a compile kept beside its module is read there, since a build by another run beside this one replaces the plan.
+--- `refused_files`, where given, takes the files that the build refused.
 function tree_build.projection(root: string, standing: tree_standing.Standing,
-                               read?: function(db: work_schema.Database)): Build?, string
+                               read?: function(db: work_schema.Database), refused_files?: mut {string}): Build?, string
   local handle, open_trouble = work.open(root, nil, "fix")
   if handle == nil then
     return nil, open_trouble
@@ -423,6 +424,11 @@ function tree_build.projection(root: string, standing: tree_standing.Standing,
   end
   local refused = result.refused
   if #refused > 0 then
+    if refused_files ~= nil then
+      for _, line in ipairs(refused) do
+        refused_files[#refused_files + 1] = line:match("^([^:\n]+)") or line
+      end
+    end
     local _, _ = work.close(handle)
     return nil, "the tree does not build:\n" .. refusals.text(refused, result.refusal_roots or {})
   end
