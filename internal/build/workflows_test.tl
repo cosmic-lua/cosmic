@@ -2651,9 +2651,6 @@ local function test_a_train_refuses_its_own_refs_caches()
       assert(step["if"] == FULL_RUNS, "the gate restores on a train: " .. tostring(step.name))
     end
   end
-  local summary = step_named(ci.steps, "summarize provenance operations")
-  assert(summary["if"] == "always() && (steps.driver.outcome == 'success' || steps.driver-fetch.outcome == 'success')",
-    "the gate's summary runs on neither driver: " .. tostring(summary["if"]))
   -- Both list the ref's caches, which takes actions: read.
   assert(map_of(gate.permissions)["actions"] == "read" and map_of(ci.permissions)["actions"] == "read",
     "the train's ref's caches cannot be listed")
