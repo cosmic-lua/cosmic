@@ -86,19 +86,19 @@ function Operators.disjoint_fix(ctx: Ctx, node: Ast.Binary, left: Type, right: T
   return "compare values of one type, or remove the test"
 end
 
---- The integer an integer literal or its negation (`-1`) writes, else nil.
+--- The integer an integer literal or its negation (`-1`) writes, else nil, as for the negation of the least integer.
 function Operators.literal_integer(e: Ast.Node): integer?
   local at = peel(e)
   if (at.kind == "Integer") then return at.value end
   if (at.kind == "Unary") and at.op == "-" then
     local inner = peel(at.operand)
-    if (inner.kind == "Integer") then return -inner.value end
+    if (inner.kind == "Integer") and inner.value ~= math.mininteger then return -inner.value end
   end
   return nil
 end
 
 --- The bounds of `s:sub(i, j)` when both are literals of one sign (`sub(1, 19)`, `sub(-3)`), else 0, 0 (never a bound
---- of one sign).
+--- of one sign), as for one past 2^53, where the arithmetic on it may not fit.
 function Operators.literal_range(e: Ast.Node): integer, integer
   local at = peel(e)
   if not ((at.kind == "MethodCall") and at.name == "sub") or #at.args < 1 or #at.args > 2 then
@@ -107,6 +107,8 @@ function Operators.literal_range(e: Ast.Node): integer, integer
   local i = Operators.literal_integer(assert(at.args[1]))
   local j = if #at.args == 2 then Operators.literal_integer(assert(at.args[2])) else -1 end
   if i == nil or j == nil or (i > 0) ~= (j > 0) or i == 0 or j == 0 then return 0, 0 end
+  local most <const> = 1 << 53
+  if i > most or i < -most or j > most or j < -most then return 0, 0 end
   return i, j
 end
 

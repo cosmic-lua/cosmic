@@ -74,7 +74,8 @@ local type Pair = raw_tls.Pair
 local record Leaf
   --- The DNS names among its Subject Alternative Names.
   names: {string}
-  --- When it becomes valid, in [`Clock.now_ns`]'s nanoseconds.
+  --- When it becomes valid, in [`Clock.now_ns`]'s nanoseconds: 0 for a
+  --- date before 1970, and the last second they hold (in 2262) for one after it.
   not_before_ns: integer
   --- When it stops being valid, the same.
   not_after_ns: integer
@@ -145,11 +146,17 @@ local RETRY_MOST_NS <const> = Clock.hours(1)
 --- clock again, which can jump while the process sleeps.
 local WAIT_MOST_NS <const> = Clock.hours(1)
 
+--- `seconds` after the epoch in nanoseconds, held to what an integer holds and to 1970: a certificate's date is one of any
+--- year up to 9999, and 9999 itself says that it does not end (RFC 5280 section 4.1.2.5).
+local function moment(seconds: integer): integer
+  return math.max(0, math.min(seconds, math.maxinteger // NS)) * NS
+end
+
 --- What the first certificate of the PEM chain `pem` says of itself.
 local function leaf_of(pem: string): Leaf?, string
   local leaf, why = raw.leaf(pem)
   if leaf == nil then return nil, why end
-  return { names = leaf.names, not_before_ns = leaf.not_before * NS, not_after_ns = leaf.not_after * NS }, ""
+  return { names = leaf.names, not_before_ns = moment(leaf.not_before), not_after_ns = moment(leaf.not_after) }, ""
 end
 
 --- The pairs a server presents, from a source, kept current: see
@@ -360,7 +367,8 @@ local record Peer
   uris: {string}
   --- The email addresses among them.
   emails: {string}
-  --- When it becomes valid, in [`Clock.now_ns`]'s nanoseconds.
+  --- When it becomes valid, in [`Clock.now_ns`]'s nanoseconds: 0 for a
+  --- date before 1970, and the last second they hold (in 2262) for one after it.
   not_before_ns: integer
   --- When it stops being valid, the same.
   not_after_ns: integer
@@ -441,7 +449,7 @@ local function peer_of(raw_peer: raw_tls.Peer): Peer
   return {
     subject = raw_peer.subject, issuer = raw_peer.issuer, serial = raw_peer.serial,
     names = raw_peer.names, addresses = raw_peer.addresses, uris = raw_peer.uris, emails = raw_peer.emails,
-    not_before_ns = raw_peer.not_before * NS, not_after_ns = raw_peer.not_after * NS,
+    not_before_ns = moment(raw_peer.not_before), not_after_ns = moment(raw_peer.not_after),
     verified = raw_peer.verified, der = raw_peer.der, sha256 = Hash.hex_sha256(raw_peer.der),
     pin = "sha256//" .. Codec.base64(Hash.sha256(raw_peer.public_key)),
   }

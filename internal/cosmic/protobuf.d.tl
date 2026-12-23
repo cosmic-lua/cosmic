@@ -1,5 +1,5 @@
 -- The Protocol Buffers wire format at the Lua boundary, as the core
--- reads it through nanopb: the bytes are indexed once, and each field is
+-- reads it: the bytes are indexed once, and each field is
 -- found by its number and type.
 --- @kind binding
 

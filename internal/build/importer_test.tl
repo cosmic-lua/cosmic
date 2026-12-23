@@ -176,14 +176,6 @@ local function traced_cache(): importer.Shared, SharedTrace
     assert(trace.finished == 0, "cache used after finish")
   end
   local shared: importer.Shared = {
-    analyzers = function(_hashes: {string}): {string}
-      active()
-      return {}
-    end,
-    requires = function(_analyzer: string, _hashes: {string}): {string:{string}}
-      active()
-      return {}
-    end,
     parse = function(_analyzer: string, _hash: string, _mapped: boolean): importer.Shared.Parse?
       active()
       return nil
@@ -214,7 +206,8 @@ end
 local function test_compile_consumes_shared_cache_on_success_and_failure()
   for _, failing in ipairs({ false, true }) do
     local root = assert(write_fixture("cache-compile", {
-      ["a.tl"] = valued(1),
+      -- A root of the analyzer: a tree that holds none of it shares no parse.
+      ["internal/build/doctest.tl"] = valued(1),
       ["z.tl"] = if failing then "local value: string = 1\nreturn value\n" else
         valued(2) end,
     }))
@@ -224,7 +217,7 @@ local function test_compile_consumes_shared_cache_on_success_and_failure()
     local result, trouble = importer.compile(handle, "cache-lifetime", false, shared)
     assert(trace.finished == 1, "compile did not finish its cache exactly once")
     assert(trace.offered == 2, "derive did not offer both sources")
-    assert(trace.flushed[1] == "a", "a successful compile was lost before finishing")
+    assert(trace.flushed[1] == "internal.build.doctest", "a successful compile was lost before finishing")
     if failing then
       assert(result ~= nil, trouble)
       assert(#result.refused == 1 and result.refused[1]:find("z.tl", 1, true) ~= nil, table.concat(result.refused, "\n"))
@@ -251,6 +244,8 @@ end
 local function test_self_compile_consumes_cache_after_identity_selection()
   for _, phase in ipairs({ "success", "record", "select" }) do
     local root = assert(write_fixture("cache-identity", {
+      -- A root of the analyzer: a tree that holds none of it shares no parse.
+      ["internal/build/parse_derive.tl"] = valued(1),
       ["internal/build/importer.tl"] = "local record Stub end\nreturn Stub\n",
       ["internal/build/pipeline.tl"] = "local fs = require(\"cosmic.fs\")\nlocal record Pipeline\nend\nlocal pipeline: Pipeline = {}\nlocal _ = fs\nreturn pipeline\n",
       ["core/empty.h"] = "",
@@ -267,7 +262,7 @@ local function test_self_compile_consumes_cache_after_identity_selection()
       function(recorded: identity.Identities): string?,
       string
         selected.value = true
-        assert(trace.finished == 0 and trace.offered == 2,
+        assert(trace.finished == 0 and trace.offered == 3,
           "identity selected before derivation completed")
         local rows = assert(handle.db:rows(
           "SELECT value FROM meta WHERE key = 'compiler'"))
@@ -284,13 +279,13 @@ local function test_self_compile_consumes_cache_after_identity_selection()
       local moded = GrammarMode.tool(chosen)
       local c1, c2 = code_identity.coded(chosen), assert(code_identity.coded_of(chosen, handle.db))
       local c3, c4 = code_identity.coded(moded), assert(code_identity.coded_of(moded, handle.db))
-      assert(result.parses.parsed == 2, tostring(result.parses.parsed))
+      assert(result.parses.parsed == 3, tostring(result.parses.parsed))
       assert(result.tool == c1 or result.tool == c2 or result.tool == c3 or result.tool == c4,
         result.tool .. " not in " .. c1 .. " " .. c2 .. " " .. c3 .. " " .. c4)
-      assert(trace.offered == 2 and #trace.flushed == 2)
+      assert(trace.offered == 3 and #trace.flushed == 3)
     else
       assert(result == nil and trouble:find("refused", 1, true) ~= nil, trouble)
-      assert(trace.offered == 2 and #trace.flushed == 0)
+      assert(trace.offered == 3 and #trace.flushed == 0)
     end
     assert(work.close(handle))
   end
@@ -1407,21 +1402,21 @@ local function test_compiler_identity_is_the_same_on_a_fresh_database()
   local fresh = compiler_identity()
   local warm = compiler_identity()
   assert(warm == fresh, "a second open of the same tree moved the compiler identity")
-  -- With a lexer named, the code hashes are kept: the next takes each from `code_hashes`, and with them gone, lexes
+  -- With a lexer named, the code hashes are kept: the next takes each from `lexed_code`, and with them gone, lexes
   -- each again, alike.
-  local lexed_by = identity.lexed_by
-  identity.lexed_by = function(): string? return "a test's lexer" end
+  local lexed_by = CodeHash.lexed_by
+  CodeHash.lexed_by = function(): string? return "a test's lexer" end
   assert(compiler_identity() == fresh, "keeping the code hashes moved the compiler identity")
   assert(compiler_identity() == fresh, "the code hashes kept moved the compiler identity")
   local cache = assert(work.open(root))
-  local kept = assert(cache.db:rows("SELECT count(*) FROM code_hashes"))
+  local kept = assert(cache.db:rows("SELECT count(*) FROM lexed_code"))
   assert(Array.at(kept, 1):integer(1) ~= 0, "the identity kept no module's code hash")
   -- A kept hash is taken in place of the lexer's: one set wrong moves the identity, which a lex of each again mends.
-  assert(cache.db:exec("UPDATE code_hashes SET code_hash = 'wrong'"))
+  assert(cache.db:exec("UPDATE lexed_code SET code_hash = 'wrong'"))
   work.close(cache)
   assert(compiler_identity() ~= fresh, "the code hashes kept were not taken")
   cache = assert(work.open(root))
-  assert(cache.db:exec("DELETE FROM code_hashes"))
+  assert(cache.db:exec("DELETE FROM lexed_code"))
   work.close(cache)
   assert(compiler_identity() == fresh, "lexing again moved the compiler identity")
   -- The edits below run with the cache, so a hash it keeps for a source is never taken for another's.
@@ -1437,7 +1432,7 @@ local function test_compiler_identity_is_the_same_on_a_fresh_database()
     "local record helper\nend\nlocal _ = \"edited\"\nreturn helper\n"))
   assert(compiler_identity() ~= fresh,
     "an edit to the code of a module the compiler requires did not move its identity")
-  identity.lexed_by = lexed_by
+  CodeHash.lexed_by = lexed_by
 end
 
 --- The writer identity is every module [`internal.build.writer`] reaches, the
@@ -1522,14 +1517,14 @@ local function test_writer_identity_follows_the_writer_closure()
 end
 
 --- A lexer's key is of the image hash and the internal.build.code_text bytecode both, and there is none where either is
---- missing (identity.lexed_by is then nil), so no cached code hash is taken under a key that names no lexer.
+--- missing (CodeHash.lexed_by is then nil), so no cached code hash is taken under a key that names no lexer.
 local function test_the_lexer_key_is_nil_without_the_image_hash_or_the_code_text()
-  assert(identity.lexer_key(nil, "bytecode") == nil)
-  assert(identity.lexer_key("image", nil) == nil)
-  assert(identity.lexer_key(nil, nil) == nil)
-  local key = assert(identity.lexer_key("image", "bytecode"))
-  assert(key:sub(1, 6) == "image " and key ~= identity.lexer_key("image", "other bytecode") and
-      key ~= identity.lexer_key("other image", "bytecode"), key)
+  assert(CodeHash.lexer_key(nil, "bytecode") == nil)
+  assert(CodeHash.lexer_key("image", nil) == nil)
+  assert(CodeHash.lexer_key(nil, nil) == nil)
+  local key = assert(CodeHash.lexer_key("image", "bytecode"))
+  assert(key:sub(1, 6) == "image " and key ~= CodeHash.lexer_key("image", "other bytecode") and
+      key ~= CodeHash.lexer_key("other image", "bytecode"), key)
 end
 
 --- The stamping code's identity is internal.build.stamps and every module it reaches, each by its code text: an edit to a
@@ -1640,8 +1635,8 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
       return source, ""
     end) }))
   assert(fresh[3] == carried, "a boot names the code that finds links otherwise than a tool that carries it")
-  -- Staged and not parsed, as a boot finds links: an edit to link_files names the whole tree, so an edit to what it
-  -- requires before any parse moves the name again.
+  -- Staged and not parsed, as a boot finds links: an edit to link_files moves the name, and one to what it requires
+  -- moves it again.
   local function staged_only(): string
     local handle = assert(work.open(root))
     assert(work.stage(handle, { own = true }))
@@ -1653,7 +1648,7 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
     "local c_tokens = require(\"internal.build.c_tokens\")\nlocal record link_files\nend\n" ..
       "link_files.c_tokens = c_tokens\nlink_files.x = 1\nreturn link_files\n"))
   local unparsed = staged_only()
-  assert(unparsed ~= fresh[3] and unparsed:find("unparsed ", 1, true) == 1, unparsed)
+  assert(unparsed ~= fresh[3], "an edit to internal.build.link_files before any parse kept the name")
   assert(Fs.write(root .. "/internal/build/c_tokens.tl", "local record c_tokens\nend\nc_tokens.y = 2\nreturn c_tokens\n"))
   assert(staged_only() ~= unparsed, "an edit to internal.build.c_tokens before any parse kept the name")
   assert(Fs.write(root .. "/internal/build/c_tokens.tl", "local record c_tokens\nend\nreturn c_tokens\n"))
@@ -1686,14 +1681,14 @@ local function test_code_hashes_drop_the_rows_of_sources_no_longer_staged()
   end
   assert(Fs.write(root .. "/vendor/lua/PIN", "version 1"))
   assert(Fs.write(root .. "/internal/build/stamps.tl", "local record stamps\nend\nreturn stamps\n"))
-  local lexed_by = identity.lexed_by
-  identity.lexed_by = function(): string? return "a test's lexer" end
+  local lexed_by = CodeHash.lexed_by
+  CodeHash.lexed_by = function(): string? return "a test's lexer" end
   local function stale_rows(): integer
     local handle = assert(work.open(root))
     assert(work.stage(handle, { own = true }))
     assert(importer.derive(handle))
     assert(identity.record_identities(handle.db))
-    local rows = assert(handle.db:rows("SELECT count(*) FROM code_hashes WHERE source_hash NOT LIKE 'seed %' " ..
+    local rows = assert(handle.db:rows("SELECT count(*) FROM lexed_code WHERE source_hash NOT LIKE 'seed %' " ..
         "AND source_hash NOT IN (SELECT source_hash FROM inputs)"))
     work.close(handle)
     return Array.at(rows, 1):integer(1)
@@ -1705,10 +1700,10 @@ local function test_code_hashes_drop_the_rows_of_sources_no_longer_staged()
     local left = stale_rows()
     assert(left == 0, "edit " .. tostring(i) .. " left " .. tostring(left) .. " code hashes of sources gone")
   end
-  identity.lexed_by = lexed_by
+  CodeHash.lexed_by = lexed_by
 end
 
---- A fingerprint takes each seed file by its code text, kept in `code_hashes` by the hash of its bytes: a second
+--- A fingerprint takes each seed file by its code text, kept in `lexed_code` by the hash of its bytes: a second
 --- fingerprint of the same tree lexes no seed file, taking each hash from there (one set wrong moves the image
 --- fingerprint), and with them gone lexes each again, alike.
 local function test_a_second_fingerprint_takes_the_seed_files_code_hashes_from_the_cache(tmp: string)
@@ -1717,8 +1712,8 @@ local function test_a_second_fingerprint_takes_the_seed_files_code_hashes_from_t
   end
   assert(Fs.write(tmp .. "/internal/build/seed.txt", "lang/seeded.tl\n"))
   assert(Fs.write(tmp .. "/lang/seeded.tl", "local seeded = 1\nreturn seeded\n"))
-  local lexed_by = identity.lexed_by
-  identity.lexed_by = function(): string? return "a test's lexer" end
+  local lexed_by = CodeHash.lexed_by
+  CodeHash.lexed_by = function(): string? return "a test's lexer" end
   local function image(change?: string): string
     local handle = assert(work.open(tmp))
     assert(work.stage(handle, { own = true }))
@@ -1729,11 +1724,11 @@ local function test_a_second_fingerprint_takes_the_seed_files_code_hashes_from_t
   end
   local first = image()
   assert(image() == first, "a second fingerprint of the same tree moved the image fingerprint")
-  assert(image("UPDATE code_hashes SET code_hash = 'wrong' WHERE source_hash LIKE 'seed %'") ~= first,
+  assert(image("UPDATE lexed_code SET code_hash = 'wrong' WHERE source_hash LIKE 'seed %'") ~= first,
     "the second fingerprint lexed a seed file whose code hash was kept")
-  assert(image("DELETE FROM code_hashes WHERE source_hash LIKE 'seed %'") == first,
+  assert(image("DELETE FROM lexed_code WHERE source_hash LIKE 'seed %'") == first,
     "lexing the seed files again moved the image fingerprint")
-  identity.lexed_by = lexed_by
+  CodeHash.lexed_by = lexed_by
 end
 
 --- The Lua a module compiles to keeps the line numbers of the Teal it
@@ -2445,7 +2440,6 @@ local function test_the_compiler_modules_are_closed_under_require()
     ["internal.build.parse_derive"] = "the parse, keyed by the analyzer's identity, of which it is a root (`CodeWalk.analyzer_roots`), " ..
       "and held in every compile's key by the code that reads (`code_identity.coded`), not by the compiler's identity",
     ["internal.build.reads.analyzer"] = "a declaration of what text this module reads, which a test's store follows; no code",
-    ["internal.build.reads.receivers"] = "a declaration of what text this module reads, which a test's store follows; no code",
   }
   assert(covered["internal.build.importer"] ~= true, "cache coordination and diagnostics entered compiler identity")
   local used: mut {string:boolean} = {}
@@ -2534,7 +2528,6 @@ local function test_the_writer_modules_are_closed_under_require()
     ["internal.build.code_identity"] = "names the code that reads, which only the compile's key holds",
     ["internal.build.error_catalog"] = "writes the catalog of the checker's codes, held by the compile's key through the code that reads",
     ["internal.build.reads.analyzer"] = "a declaration of what text a module reads, which a test's store follows; no code",
-    ["internal.build.reads.receivers"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.links"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.pipeline"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.todo_scan"] = "fills the TODO tables, which no projection carries",

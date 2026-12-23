@@ -13,10 +13,10 @@ local text_of = FailureFixture.text_of
 local function test_check_holds_letters_to_the_canonical_order_only_when_exact()
   local grant: Sandbox.Policy = { grants = { { path = "a", letters = "xr" } } }
   assert(Sandbox.check(grant).ok)
-  local verdict = Sandbox.check(grant, true)
+  local verdict = Sandbox.check(grant, { exact = true })
   local ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("^sandbox: %$%.grants%[0%]%.letters: ") ~= nil and why:find('"rx"', 1, true) ~= nil, why)
-  assert(Sandbox.check({ grants = { { path = "a", letters = "rx" } } }, true).ok)
+  assert(Sandbox.check({ grants = { { path = "a", letters = "rx" } } }, { exact = true }).ok)
   verdict = Sandbox.check({ grants = { { connect = "nope" } } })
   local bad, trouble = verdict.ok, verdict.why
   assert(not bad and trouble:find("$.grants[0].connect", 1, true) ~= nil, trouble)
@@ -130,7 +130,7 @@ local function test_check_refuses_a_cap_that_leaves_more_than_r_or_rx()
   local up, up_why = verdict.ok, verdict.why
   assert(not up and tostring(up_why):find("..", 1, true) ~= nil, tostring(up_why))
   assert(not Sandbox.check({ grants = { { at_most = "", letters = "r" } } }).ok)
-  assert(not Sandbox.check({ grants = { { at_most = "xr", letters = "xr" } } }, true).ok)
+  assert(not Sandbox.check({ grants = { { at_most = "xr", letters = "xr" } } }, { exact = true }).ok)
   assert(Sandbox.check({ grants = { { at_most = "xr", letters = "xr" } } }).ok)
 end
 
@@ -221,6 +221,9 @@ local function test_maps_id_is_whether_a_map_holds_the_id()
   assert(Sandbox.maps_id("0 100000 1\n1000 1000 1\n", 1000))
   assert(not Sandbox.maps_id("0 100000 65536\n", 70000))
   assert(not Sandbox.maps_id("", 1))
+  assert(Sandbox.maps_id("5 0 9223372036854775807\n", 1000))
+  local none, _ = Sandbox.user_id("9223372036854775807 0 5\n", "0 0 5", 1)
+  assert(none == nil, "a range past the last integer maps no id")
 end
 
 local function test_merge_refuses_two_values_for_one_variable_without_saying_them()

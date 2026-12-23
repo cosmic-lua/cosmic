@@ -11,6 +11,7 @@ local CsvFixture = require("internal.build.csv_fixture")
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Csv = require("cosmic.csv")
+local CsvFile = require("cosmic.csv.file")
 local Fuzz = require("cosmic.fuzz")
 
 local DELIMITERS <const> = { ",", "\t", ";", "|", "\xa7" }
@@ -461,7 +462,7 @@ local function fuzz_each_row_is_at_the_line_its_record_was_written_on(): Fuzz.Ta
   })
 end
 
---- Text for [`Csv.load`], read as text or from a file, with one of the
+--- Text for [`CsvFile.load`], read as text or from a file, with one of the
 --- delimiters: some padded so
 --- what follows lands where a file is read past the core's window of
 --- 64 KiB (core/csv.c).
@@ -475,7 +476,7 @@ local function gen_load(src: Fuzz.Source): string
   return Fuzz.pack({ if src:int(0, 1) == 0 then "text" else "path" end, text, Array.at(fields, 1) })
 end
 
---- What [`Csv.load`] copies with `raw` is what [`Csv.table`] reads, row for
+--- What [`CsvFile.load`] copies with `raw` is what [`Csv.table`] reads, row for
 --- row and cell for cell, and it refuses what `table` refuses, for the same
 --- reason. Text holding a NUL, which SQL text cannot, it refuses.
 local function fuzz_load_reads_what_table_reads(tmp: string): Fuzz.Target
@@ -493,7 +494,7 @@ local function fuzz_load_reads_what_table_reads(tmp: string): Fuzz.Target
       local how, text = Array.at(fields, 1), Array.at(fields, 2)
       -- An input kept before inputs held a delimiter reads with a comma.
       local delimiter = fields[3] or ","
-      local source: Csv.Source = { raw = true, delimiter = delimiter }
+      local source: CsvFile.Source = { raw = true, delimiter = delimiter }
       if how == "text" then
         source.text = text
       else
@@ -501,7 +502,7 @@ local function fuzz_load_reads_what_table_reads(tmp: string): Fuzz.Target
         source.path = path
       end
       local made, refused = Csv.table(text, { delimiter = delimiter })
-      local loaded, why = Csv.load(db, "loaded", source)
+      local loaded, why = CsvFile.load(db, "loaded", source)
       local copied = loaded and loaded.count
       local cells: Sqlite.Rows = {}
       if copied ~= nil then

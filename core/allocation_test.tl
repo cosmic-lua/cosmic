@@ -38,6 +38,7 @@ local raw_cipher = require("internal.cosmic.cipher")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Csv = require("cosmic.csv")
+local CsvFile = require("cosmic.csv.file")
 local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -45,6 +46,7 @@ local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
 local Slots = require("cosmic.template.slots")
 local raw_html = require("internal.cosmic.html")
+local Hpack = require("cosmic.http.hpack")
 local Http = require("cosmic.http")
 -- The raw trust store, whose loading the roots walk refuses.
 local raw_x509 = require("internal.cosmic.x509")
@@ -763,9 +765,9 @@ local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
     local db = assert(Sqlite.memory())
-    assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == 2)
+    assert(assert(CsvFile.load(db, "t", { path = path, raw = true })).count == 2)
     assert(assert(db:one("SELECT b FROM t")):text(1) == 'x "y"')
-    assert(assert(Csv.load(db, "u", { text = text, raw = true })).count == 2)
+    assert(assert(CsvFile.load(db, "u", { text = text, raw = true })).count == 2)
     assert(db:close())
     assert(Csv.encode(assert(Csv.decode(text))) == text and #assert(Csv.table(text)).rows == 2)
   end)
@@ -780,10 +782,10 @@ local function test_a_load_that_raises_leaves_no_text_and_no_savepoint(tmp: stri
   assert(Fs.write(path, text))
   local db = assert(Sqlite.memory())
   local count = 0
-  local sources: {Csv.Source} = { { text = text }, { path = path } }
+  local sources: {CsvFile.Source} = { { text = text }, { path = path } }
   for _, source in ipairs(sources) do
     -- Made here, since a refusal outside pcall would end the test.
-    local function loads() local _, _ = Csv.load(db, "t", source) end
+    local function loads() local _, _ = CsvFile.load(db, "t", source) end
     for _, once in ipairs({ true, false }) do
       local after, refused = 0, 0
       repeat
@@ -1020,7 +1022,7 @@ local function test_hash_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "HMAC hashing under refusal")
 end
 
---- nanopb reads from the bytes it is given and allocates nothing. A message is one userdata that holds its
+--- A read of the bytes allocates nothing. A message is one userdata that holds its
 --- fields, and each value a binding returns is a string or a table of Lua's own, so a refusal of any raises and leaves no C memory.
 local function test_protobuf_leaves_nothing_whenever_an_allocation_fails()
   local inner = assert(Protobuf.writer():string(1, "a"):int(2, 7):encode())
@@ -1238,6 +1240,17 @@ local function test_html_leaves_nothing_whenever_an_allocation_fails()
   end)
   assert(ended > 0, "a safe value is an allocation")
   assert_c_heap(bytes, blocks, "escaping under refusal")
+end
+
+--- The Huffman code of header text is written into Lua's own buffer; a refusal as it grows raises, and leaves nothing.
+local function test_the_header_code_leaves_nothing_whenever_an_allocation_fails()
+  local text = ("a header's value "):rep(400)
+  local coded = Hpack.huffman_encode(text)
+  local ended = AllocationFixture.under_every_failure(function()
+    assert(Hpack.huffman_encode(text) == coded and Hpack.huffman_decode(coded) == text)
+    assert(Hpack.huffman_decode(coded .. "\xff\xff\xff\xff") == nil)
+  end)
+  assert(ended > 0, "a text past the inline buffer allocates")
 end
 
 --- `decode` holds a yyjson document and `encode` its output on the C

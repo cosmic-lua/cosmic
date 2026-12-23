@@ -1405,7 +1405,7 @@ local function same_layout<K is Key, V>(t: {K: V}): boolean, string
   -- An object of more keys than the core sorts on the stack.
   if count > 64 and got == "object" then Fuzz.label("many string keys") end
   for _, gaps in ipairs({ false, true }) do
-    local m = Json.members(t, gaps)
+    local m = Json.members(t, { gaps = gaps })
     local layout, keys, extent = reference_classify(t, true, gaps)
     if m.layout ~= layout or m.extent ~= extent or #m.keys ~= #keys then
       return false, ("members(gaps=%s) %s %d keys extent %d, the reference %s %d keys extent %d"):format(

@@ -279,7 +279,7 @@ local function cells_of(db: Sqlite.Handle, columns: {string}): string
   return table.concat(out, "\n")
 end
 
---- A csv or tsv that `load_text` copies through [`Csv.load`] is the
+--- A csv or tsv that `load_text` copies through [`CsvFile.load`] is the
 --- table `read` and `load` make of it, cell for cell, with the same
 --- columns and renamings; and what one refuses the other
 --- refuses with the same words.

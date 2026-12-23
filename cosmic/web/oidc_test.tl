@@ -179,7 +179,7 @@ local record Extra
   keep_claims?: {string}
   provider_logout?: string
   max_age?: integer
-  algs?: {Jose.Alg}
+  algs?: {Jose.Algorithm}
   store?: Session.Store
 end
 

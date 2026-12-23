@@ -48,6 +48,12 @@ local record bigint
   secret_mul: function(a: string, b: string): string
   -- a + b in one byte more than the longer of a and b.
   secret_add: function(a: string, b: string): string
+
+  -- The three below are of Lua integers, not byte strings: the low 64
+  -- bits of the result, as two's complement.
+  wrapping_add: function(a: integer, b: integer): integer
+  wrapping_sub: function(a: integer, b: integer): integer
+  wrapping_mul: function(a: integer, b: integer): integer
 end
 
 return bigint

@@ -465,6 +465,13 @@ local function test_a_name_with_odd_bytes_is_served_by_its_escaped_url(tmp: stri
   assert(Web.test_client(app):get(url).body == "spaced")
 end
 
+local function test_a_file_dated_past_2262_is_served(tmp: string)
+  assert(Fs.write(tmp .. "/a.txt", "dated"))
+  assert(Fs.set_mtime(tmp .. "/a.txt", 10413792000))
+  local res = client_of({ source = Assets.directory(tmp) }):get("/static/a.txt")
+  assert(res.status == 200 and res.headers["last-modified"] == "Fri, 11 Apr 2262 23:47:16 GMT", res.headers["last-modified"])
+end
+
 local function test_the_directory_source_sends_last_modified_and_honors_if_modified_since(tmp: string)
   assert(Fs.write(tmp .. "/a.txt", "dated"))
   local mtime = 1700000000

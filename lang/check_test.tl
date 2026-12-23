@@ -2633,6 +2633,12 @@ local function counted(loop: string): string
   return codes_of(LOOPED .. loop)
 end
 
+--- A range at the ends of the integers is told of by no finding, for the arithmetic on it does not fit.
+local function test_a_range_of_a_huge_bound_is_not_compared_with_a_string()
+  expect_codes("local s = \"abc\"\nprint(s:sub(-0x8000000000000000) == \"x\")\n", "")
+  expect_codes("local s = \"abc\"\nprint(s:sub(9223372036854775807, 9223372036854775807) == \"xy\")\n", "")
+end
+
 local function test_the_hint_of_an_index_read_names_the_loop_and_the_checked_read_and_steers_from_a_default()
   local function fix_of(source: string, code: string): string
     local r = Programs.run(source)
@@ -2858,6 +2864,7 @@ local function test_a_read_at_the_index_of_a_counted_loop_stays_optional_where_t
   stays("for i = 1, #ys do\n  total = xs[i]\nend\n")
   stays("for i = 1, 3 do\n  total = xs[i]\nend\n")
   stays("for i = 1, #xs do\n  total = xs[i + 1]\nend\n")
+  stays("for i = 2, #xs do\n  total = xs[i + 9223372036854775807]\nend\n")
   stays("for i = 1, #xs do\n  total = xs[#xs]\nend\n")
   stays("for i = 1, #xs do\n  for j = 1, #ys do\n    total = xs[j]\n  end\nend\n")
   stays("for i = 1, #h.items do\n  total = h.items[i]\nend\n")
@@ -3626,7 +3633,7 @@ local function test_a_json_value_refusal_names_what_to_take_instead()
   local source = "local function decode(t: string): (true, integer) | (false, string) return true, 1 end\n" ..
     "local Json = { decode = decode }\nlocal text = \"{}\"\nlocal v = Json.decode(text) + 1\nprint(v)\n"
   local fix = error_of(source, "alternatives_as_value").fix
-  assert(has(fix, "`Json.decode_object(text)!`") and has(fix, "`Json.read_object(path)!`") and
+  assert(has(fix, "`Json.decode_object(text)!`") and has(fix, "`JsonFile.read_object(path)!`") and
       has(fix, "`Json.string_of(v)`") and has(fix, "`Shape.decode_into(text, spec)`"), fix)
   -- another call is told none of it
   assert(not has(error_of("local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nlocal x = f() + 1\n",

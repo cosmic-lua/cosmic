@@ -40,6 +40,7 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
 local bare = require("internal.build.bare")
 local fresh_tool = require("internal.build.fresh_tool")
 local handoff = require("internal.build.lsp.handoff")
@@ -110,6 +111,8 @@ local record Open
   mut server?: Net.Server
   --- Where it listens, once it does: the port the system chose for a port 0 among them.
   mut addresses?: {Net.Address}
+  --- Set where an address was in use, and nothing was told of it.
+  mut taken?: string
   --- Set where it stops for the tool to be replaced: the files the tool is older than ([`lsp.Holding`]'s `outdated`).
   mut outdated?: string
 end
@@ -127,6 +130,14 @@ local RETRY_NS <const> = Clock.seconds(120)
 --- How long a connection has to end once the server stops, after its
 --- close: a session in a check ends the check first.
 local GRACE_NS <const> = Clock.seconds(5)
+
+--- How long a listener that starts again waits for the addresses it had. On macOS the connections it ended hold its port
+--- for 30 s more (TIME_WAIT), or longer where an editor does not close its end, and [`Net.listen`] takes no such port
+--- there. A signal meanwhile ends the process, as it does while the tool is rebuilt.
+local AGAIN_NS <const> = Clock.seconds(70)
+
+--- How long it waits between two tries.
+local TRY_NS <const> = Clock.ms(200)
 
 --- Serves each editor that connects at `listeners`, a session of its own
 --- below `root` each, until SIGHUP, SIGINT or SIGTERM, or until a message that stages the tree finds the tool `outdated`.
@@ -173,7 +184,7 @@ local function listen(root: string, listeners: {Net.Address}, outdated: function
       open.server, open.addresses = server, addresses
       for _, address in ipairs(addresses) do
         bare.err("cosmic: lsp: listening at " .. named(address))
-        if not Net.is_loopback(address) then
+        if not Net.loopback(address) then
           bare.err("cosmic: lsp: warning: " .. named(address) .. " is reached from beyond this " ..
               "host, and any client there reads the files below the root it names, unasked " ..
               "who it is")
@@ -194,7 +205,11 @@ local function listen(root: string, listeners: {Net.Address}, outdated: function
     end,
   })
   if not ok then
-    bare.err("cosmic: lsp: " .. tostring(trouble))
+    if sys.errno_name(trouble.errno) == "EADDRINUSE" then
+      open.taken = tostring(trouble)
+    else
+      bare.err("cosmic: lsp: " .. tostring(trouble))
+    end
     return bare.undone, open
   end
   return bare.ok, open
@@ -204,14 +219,17 @@ end
 --- its checkout, the server stops, every connection with it, and only then is the tool rebuilt and entered: a rebuild runs
 --- in no session's task, and the socket files are gone for the successor to make. The successor is given the addresses
 --- listened at, a port the system chose among them. Where the process was not replaced, it listens at them again, and is
---- held by the same files again only after [`RETRY_NS`]. Nothing holds the addresses while the tool is rebuilt: where another
---- program took one, the listener ends as one that cannot listen.
+--- held by the same files again only after [`RETRY_NS`]. Nothing holds the addresses while the tool is rebuilt: where one is
+--- still in use after [`AGAIN_NS`], as where another program took it, the listener ends as one that cannot listen.
 --- @param replaced_for the files the listener was replaced for whose place this one takes: a tool still older than those
 ---   very files after its rebuild is not replaced for them at once again
 function lsp.listening(root: string, listeners: {Net.Address}, holding: lsp.Holding, replaced_for?: string): integer
   local tried: Tried? = nil
   if replaced_for ~= nil then tried = { digest = replaced_for, at_ns = Clock.monotonic_ns() } end
   local at = listeners
+  --- Until when an address in use is tried again: only where a listener was there before.
+  local until_ns = if replaced_for ~= nil then Clock.monotonic_ns() + AGAIN_NS else 0 end
+  local waiting = false
   while true do
     local code, left = listen(root, at, function(): string?
       local digest = holding.outdated()
@@ -221,15 +239,26 @@ function lsp.listening(root: string, listeners: {Net.Address}, holding: lsp.Hold
       end
       return digest
     end)
-    local digest = left.outdated
-    if digest == nil or code ~= bare.ok then return code end
-    at = left.addresses or at
-    local argv: mut {string} = { "lsp" }
-    for _, address in ipairs(at) do
-      argv[#argv + 1] = (if address.kind == "unix" then "--socket=" else "--listen=" end) .. named(address)
+    local taken, digest = left.taken, left.outdated
+    if taken ~= nil and Clock.monotonic_ns() < until_ns then
+      if not waiting then bare.err("cosmic: lsp: " .. taken .. ": waiting for it to be free") end
+      waiting = true
+      local _, _ = Clock.sleep(TRY_NS)
+    elseif taken ~= nil then
+      bare.err("cosmic: lsp: " .. taken)
+      return code
+    elseif digest == nil or code ~= bare.ok then
+      return code
+    else
+      at = left.addresses or at
+      local argv: mut {string} = { "lsp" }
+      for _, address in ipairs(at) do
+        argv[#argv + 1] = (if address.kind == "unix" then "--socket=" else "--listen=" end) .. named(address)
+      end
+      holding.replace(argv, digest)
+      tried = { digest = digest, at_ns = Clock.monotonic_ns() }
+      until_ns, waiting = Clock.monotonic_ns() + AGAIN_NS, false
     end
-    holding.replace(argv, digest)
-    tried = { digest = digest, at_ns = Clock.monotonic_ns() }
   end
 end
 

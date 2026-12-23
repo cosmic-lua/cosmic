@@ -131,7 +131,7 @@ local function include_dirs(root: string, cwd: string): {string}
       "core", "vendor/lua/src", "vendor/sqlite", "vendor/miniz",
       "vendor/aws-lc/include", "vendor/aws-lc", "vendor/wuffs/release/c", "vendor/cares/include",
       "vendor/yyjson/src", "vendor/zstd/lib", "vendor/expat/lib",
-      "vendor/nanopb", "vendor/sha1dc", "vendor/mimalloc/include",
+      "vendor/sha1dc", "vendor/mimalloc/include",
   }) do
     out[#out + 1] = prefix .. dir
   end

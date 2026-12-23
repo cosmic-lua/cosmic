@@ -39,6 +39,7 @@
 --- Code generator, whose algorithm it follows, given the text as one
 --- byte segment at the same level, without raising the level, and with
 --- the same mask or none named.
+--- @computes
 
 local raw_xml = require("internal.cosmic.xml")
 local Failure = require("cosmic.failure")
@@ -572,14 +573,14 @@ local function interleave(data: Bytes, version: integer, s: Shape): Bytes
 end
 
 -- Qr.encode, its failure in words.
-local function encode_text(text: string, options?: Qr.Options): Qr.Code?, string
-  local level: Qr.Level = (options and options.level) or "M"
+local function encode_text(text: string, opts?: Qr.Options): Qr.Code?, string
+  local level: Qr.Level = (opts and opts.level) or "M"
   local s = shape(level)
-  local mask = options and options.mask
+  local mask = opts and opts.mask
   if mask ~= nil and (math.type(mask) ~= "integer" or mask < 0 or mask > 7) then
     error("qr: a mask is 0 to 7, not " .. tostring(mask), 3)
   end
-  local max_version = (options and options.max_version) or 40
+  local max_version = (opts and opts.max_version) or 40
   if math.type(max_version) ~= "integer" or max_version < 1 or max_version > 40 then
     error("qr: a version is 1 to 40, not " .. tostring(max_version), 3)
   end
@@ -641,8 +642,8 @@ end
 
 --- The QR code of `text`'s bytes, or nil and a Failure where no
 --- allowed version holds them at the level.
-function Qr.encode(text: string, options?: Qr.Options): (Qr.Code) | (nil, Failure)
-  local value, why = encode_text(text, options)
+function Qr.encode(text: string, opts?: Qr.Options): (Qr.Code) | (nil, Failure)
+  local value, why = encode_text(text, opts)
   if value == nil then return nil, Failure.new(why) end
   return value
 end
@@ -686,10 +687,10 @@ local UNPAINT <const> = "\27[0m"
 --- Without `invert`, the characters show the light modules, for a dark
 --- terminal ([`Qr.TextOptions`] says which to choose); with `color`,
 --- they show the dark modules on a ground the escapes paint.
-function Qr.text(code: Qr.Code, options?: Qr.TextOptions): string
-  local quiet = bounded(options and options.quiet, 4, 0, 16, "a quiet zone")
-  local color = options ~= nil and options.color == true
-  local invert = color or (options ~= nil and options.invert == true)
+function Qr.text(code: Qr.Code, opts?: Qr.TextOptions): string
+  local quiet = bounded(opts and opts.quiet, 4, 0, 16, "a quiet zone")
+  local color = opts ~= nil and opts.color == true
+  local invert = color or (opts ~= nil and opts.invert == true)
   local before = if color then PAINT else "" end
   local after = if color then UNPAINT else "" end
   local side = Qr.size(code, quiet)
@@ -699,7 +700,7 @@ function Qr.text(code: Qr.Code, options?: Qr.TextOptions): string
     return Qr.dark(code, x - quiet, y - quiet) == invert
   end
   local lines: mut {string} = {}
-  if options ~= nil and options.ascii == true then
+  if opts ~= nil and opts.ascii == true then
     for y = 0, side - 1 do
       local line: mut {string} = {}
       for x = 0, side - 1 do
@@ -724,12 +725,12 @@ end
 --- reader can take and scales without blurring. The dark modules are one
 --- path, a rectangle for each run of them in a row, drawn with crisp
 --- edges. Each paint and the title are escaped for where they go.
-function Qr.svg(code: Qr.Code, options?: Qr.SvgOptions): string
-  local quiet = bounded(options and options.quiet, 4, 0, 16, "a quiet zone")
-  local scale = bounded(options and options.scale, 8, 1, 1000, "a scale")
-  local dark = (options and options.dark) or "#000"
-  local light = (options and options.light) or "#fff"
-  local title = options and options.title
+function Qr.svg(code: Qr.Code, opts?: Qr.SvgOptions): string
+  local quiet = bounded(opts and opts.quiet, 4, 0, 16, "a quiet zone")
+  local scale = bounded(opts and opts.scale, 8, 1, 1000, "a scale")
+  local dark = (opts and opts.dark) or "#000"
+  local light = (opts and opts.light) or "#fff"
+  local title = opts and opts.title
   local side = Qr.size(code, quiet)
   local path: mut {string} = {}
   for y = 0, code.size - 1 do
@@ -1293,7 +1294,7 @@ local function svg_rows(svg: string): {{boolean}}?, string
   for whole, xs, ys, ns, back in d:gmatch("(M(%d+),(%d+)h(%d+)v1h%-(%d+)z)") do
     covered = covered + #whole
     local x, y, n = math.tointeger(tonumber(xs)), math.tointeger(tonumber(ys)), math.tointeger(tonumber(ns))
-    if x == nil or y == nil or n == nil or ns ~= back or y >= side or x + n > side then
+    if x == nil or y == nil or n == nil or ns ~= back or y >= side or n > side - x then
       return nil, "qr: the SVG's path holds " .. whole .. ", which is no run of modules inside it"
     end
     for i = x, x + n - 1 do
