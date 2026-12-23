@@ -95,7 +95,10 @@ parts of a policy that a running process can take on. `cosmic run` and
   or host by that.
 - **`nest` gives up Landlock.** the program's own root alone holds its
   paths. the start refuses to hand it a socket that can still connect or
-  send to a new address.
+  send to a new address, or a directory, file or device it could open again
+  for more than it was opened for (a terminal opened with O_PATH, a
+  read-only file). it may still open the other end of a pipe it is handed
+  (the `TODO:` on `reopened_for_more` in [`core/sandbox_rules.c`]).
 - **abstract socket names are shared.** a program with no network
   namespace may bind a free one before a host service does.
 - **an older kernel holds less.** below Landlock ABI 10 the seccomp
