@@ -1300,7 +1300,7 @@ int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsig
  * grant `i`: where it is the file of a grant other than `i`, or that
  * grant's path, `way` is beneath that grant, the innermost so far, and
  * held once any on the way writes. A link is bound to the innermost, and
- * so to all it is beneath: were it bound to the first, a grant swapped
+ * so to each whose directory is above it: were it bound to the first, a grant swapped
  * for a link to a directory above would be met there, and would vouch
  * for another grant's link to that same directory. */
 static void meet (struct grant_way *way, const struct grant_set *set, int i, const struct stat *st,
@@ -2118,8 +2118,8 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
                  paths[i], refused, paths[above]);
       else if (number == ELOOP && above >= 0 && refused[0] != '\0')
         snprintf(message, room,
-                 "grant %s: reached through link %s, which leads out of grant %s and is not the system's "
-                 "(root's, in a directory only root writes), so a program an earlier sandbox held may have "
+                 "grant %s: reached through link %s, which leads out of grant %s and is not known to be the system's "
+                 "(root's, in a directory only root writes, beneath no grant of c), so a program an earlier sandbox held may have "
                  "put it there; grant the real path",
                  paths[i], refused, paths[above]);
       else if (number == ESTALE)
