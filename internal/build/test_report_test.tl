@@ -83,12 +83,12 @@ end
 local function test_summaries_keep_the_figures_ci_reads_in_order()
   assert(test_report.passed({ total = 9, modules = 3, ran = 4, cached = 5,
     skipped = 1, every = 2, shared = 3 }, "7 ms; sandboxed") ==
-      "9 tests passed in 3 modules; 4 ran, 5 stood, 1 skipped (this host could not check it), " ..
+      "8 tests passed in 3 modules; 3 ran, 5 stood, 1 skipped (this host could not check it), " ..
       "2 run every time (no key holds them), 3 of them on another checkout's verdict, " ..
       "7 ms; sandboxed")
   assert(test_report.passed({ total = 9, modules = 3, ran = 4, cached = 3,
     skipped = 1, na = 2, every = 0, shared = 0 }, "7 ms") ==
-      "9 tests passed in 3 modules; 4 ran, 3 stood, 1 skipped (this host could not check it), " ..
+      "6 tests passed in 3 modules; 3 ran, 3 stood, 1 skipped (this host could not check it), " ..
       "2 n/a (this platform has none of what they check), 7 ms")
   local nas = table.concat(test_report.nas({ "core.z test_b: requires proc: none", "core.a test_x: requires proc: none",
     "core.z test_a: requires proc: none", "odd" }), "\n")
@@ -124,8 +124,8 @@ local function test_a_run_where_every_test_stood_says_why_none_ran()
   assert(test_report.passed({ total = 1, modules = 1, ran = 0, cached = 1, skipped = 0, every = 0, shared = 0 }, "7 ms") ==
       "1 test passed in 1 module; 0 ran, 1 stood, none ran, as nothing the test that stood is keyed on " ..
       "changed since its verdict (--all runs it), 7 ms")
-  assert(test_report.passed({ total = 5, modules = 1, ran = 0, cached = 4, skipped = 1, every = 0, shared = 4 }, "7 ms") ==
-      "5 tests passed in 1 module; 0 ran, 4 stood, 1 skipped (this host could not check it), 4 of them on " ..
+  assert(test_report.passed({ total = 4, modules = 1, ran = 0, cached = 4, skipped = 0, every = 0, shared = 4 }, "7 ms") ==
+      "4 tests passed in 1 module; 0 ran, 4 stood, 4 of them on " ..
       "another checkout's verdict, none ran, as nothing the tests that stood are keyed on changed since their " ..
       "verdicts (--all runs them), 7 ms")
   -- A run where some ran, or none stood, says nothing of it.
@@ -133,6 +133,21 @@ local function test_a_run_where_every_test_stood_says_why_none_ran()
     "7 ms"):find("keyed on", 1, true))
   assert(not test_report.passed({ total = 0, modules = 0, ran = 0, cached = 0, skipped = 0, every = 0, shared = 0 },
     "7 ms"):find("keyed on", 1, true))
+end
+
+--- Where none that ran was more than skipped and some stood, the summary says why none ran.
+local function test_skips_beside_tests_that_stood_say_why_none_ran()
+  local line = test_report.passed({ total = 5, modules = 1, ran = 1, cached = 4, skipped = 1, every = 0, shared = 0 },
+    "7 ms")
+  assert(line:find("0 ran, 4 stood, 1 skipped (this host could not check it), none ran, as nothing", 1, true) ~= nil,
+    line)
+end
+
+--- A test this host skipped is no pass and did not run: a run of skips alone passed none.
+local function test_a_run_of_skips_alone_passed_none()
+  local line = test_report.passed({ total = 38, modules = 1, ran = 38, cached = 0, skipped = 38, every = 0,
+    shared = 0 }, "7 ms")
+  assert(line == "0 tests passed in 1 module; 0 ran, 0 stood, 38 skipped (this host could not check them), 7 ms", line)
 end
 
 --- The coverage line and a floor's failure print one figure the same way:

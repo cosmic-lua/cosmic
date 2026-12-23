@@ -725,22 +725,24 @@ function test_report.time(spent: test_report.Spent): string
 end
 
 --- A passing run's summary, after `test: `: an outcome a reader sees
---- at a glance, then the figures. A figure the summary adds goes after
+--- at a glance, then the figures. A test this host skipped, or has
+--- nothing to check with, is neither a pass nor one that ran: it is
+--- counted apart. A figure the summary adds goes after
 --- `stood`: CI's driver reads the figures before it by their places
 --- (ci/suite_output.tl). A run where none ran and some stood
 --- says why, and how to run them, last of the figures.
 function test_report.passed(counts: test_report.Passed, elapsed: string): string
   local unchecked, na = counts.unchecked or 0, counts.na or 0
-  return plural.count(counts.total, "test") .. " passed in " ..
+  return plural.count(counts.total - counts.skipped - na, "test") .. " passed in " ..
     plural.count(counts.modules, "module") .. "; " ..
-    tostring(counts.ran) .. " ran, " .. tostring(counts.cached) .. " stood, " ..
+    tostring(counts.ran - counts.skipped) .. " ran, " .. tostring(counts.cached) .. " stood, " ..
     (if counts.skipped > 0 then (tostring(counts.skipped) .. " skipped (this host could not check " ..
       (if counts.skipped == 1 then "it" else "them" end) .. "), ") else "" end) ..
     (if unchecked > 0 then (tostring(unchecked) .. " made no call to assert, ") else "" end) ..
     (if na > 0 then (tostring(na) .. " n/a (this platform has none of what they check), ") else "" end) ..
     (if counts.every > 0 then (tostring(counts.every) .. " run every time (no key holds them), ") else "" end) ..
     (if counts.shared > 0 then (tostring(counts.shared) .. " of them on another checkout's verdict, ") else "" end) ..
-    (if counts.ran == 0 and counts.cached > 0 then (if counts.cached == 1 then
+    (if counts.ran == counts.skipped and counts.cached > 0 then (if counts.cached == 1 then
       "none ran, as nothing the test that stood is keyed on changed since its verdict (--all runs it), " else
       "none ran, as nothing the tests that stood are keyed on changed since their verdicts (--all runs them), " end)
       else "" end) ..
