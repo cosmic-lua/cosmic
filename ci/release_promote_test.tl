@@ -25,6 +25,8 @@ local record Answers
   history?: string
   --- The committer date of any commit; the day of the tag that names it where nil.
   date?: string
+  --- The commit any tag points at; the one its name gives where nil.
+  tagged?: string
 end
 
 --- A client whose `send` returns `releases` for the list of releases and
@@ -54,6 +56,11 @@ local function fake(releases: string, answers?: Answers): GithubApi.Client, Fake
           return { status = 404, headers = {}, body = '{"message":"Not Found"}' }, ""
         end
         return { status = 200, headers = {}, body = '{"status":"' .. (history or "ahead") .. '"}' }, ""
+      end
+      local tag = path:match("^/git/ref/tags/(.+)$")
+      if tag ~= nil then
+        return { status = 200, headers = {}, body = '{"ref":"refs/tags/' .. tag .. '","object":{"type":"commit","sha":"' ..
+            (given.tagged or tag:sub(-40)) .. '"}}' }, ""
       end
       local commit = path:match("^/commits/(%x+)$")
       if commit ~= nil then
@@ -105,11 +112,11 @@ local function test_the_newest_prerelease_is_promoted()
     release(2, tag, true, "2026-12-05T10:00:00Z")), { latest = '{"tag_name":"' .. tag .. '"}' })
   local said = ReleasePromote.promote(context(client))
   assert(said == tag .. " is promoted: it is the latest release", said)
-  assert(seen.calls[5] == "PATCH /releases/2", table.concat(seen.calls, "|"))
-  local body = seen.bodies[5]!
+  assert(seen.calls[6] == "PATCH /releases/2", table.concat(seen.calls, "|"))
+  local body = seen.bodies[6]!
   assert(body:find('"prerelease":false', 1, true), body)
   assert(body:find('"make_latest":"true"', 1, true), body)
-  assert(seen.calls[6] == "GET /releases/latest", table.concat(seen.calls, "|"))
+  assert(seen.calls[7] == "GET /releases/latest", table.concat(seen.calls, "|"))
 end
 
 --- The weekly case: last week's promoted release is older than the
@@ -121,7 +128,7 @@ local function test_a_newer_prerelease_than_the_promoted_one_is_promoted()
     release(1, "20261205-" .. older_sha, false, "2026-12-05T10:00:00Z")), { latest = '{"tag_name":"' .. tag .. '"}' })
   local said = ReleasePromote.promote(context(client))
   assert(said == tag .. " is promoted: it is the latest release", said)
-  assert(seen.calls[5] == "PATCH /releases/2", table.concat(seen.calls, "|"))
+  assert(seen.calls[6] == "PATCH /releases/2", table.concat(seen.calls, "|"))
 end
 
 --- A required asset named twice or missing, or an asset not yet uploaded, is no release `publish` finished.
@@ -157,7 +164,7 @@ local function test_an_already_promoted_release_is_left_alone()
     release(2, tag, false, "2026-12-05T10:00:00Z")))
   local said = ReleasePromote.promote(context(client))
   assert(said:find("no prerelease: nothing to do", 1, true), said)
-  assert(#seen.calls == 4, table.concat(seen.calls, "|"))
+  assert(#seen.calls == 5, table.concat(seen.calls, "|"))
 end
 
 --- With no candidate, nothing is edited: a draft, one with an asset not
@@ -185,7 +192,7 @@ local function test_the_newest_is_by_day_then_publication()
   local said = ReleasePromote.promote(context(client, true))
   assert(said:find("20261205-" .. newer_sha, 1, true), said)
   assert(said:find("would promote", 1, true), said)
-  assert(#seen.calls == 4, "a dry run edited: " .. table.concat(seen.calls, "|"))
+  assert(#seen.calls == 5, "a dry run edited: " .. table.concat(seen.calls, "|"))
 end
 
 --- A refused edit, or a latest release that is not the one promoted,
@@ -202,8 +209,8 @@ local function test_a_refused_or_unseen_promotion_fails()
   ok, why = pcall(ReleasePromote.promote, context(other))
   assert(not ok, "an unseen promotion passed")
   assert(tostring(why):find("the latest release is 20261204-", 1, true), tostring(why))
-  -- The list, main, the comparison, the commit and the edit, then three reads of the latest release.
-  assert(#other_seen.calls == 8 and other_seen.calls[8] == "GET /releases/latest", table.concat(other_seen.calls, "|"))
+  -- The list, main, the comparison, the commit, the tag and the edit, then three reads of the latest release.
+  assert(#other_seen.calls == 9 and other_seen.calls[9] == "GET /releases/latest", table.concat(other_seen.calls, "|"))
   assert(ReleasePromote.command({ "extra" }, context(other)) == 1)
 end
 
@@ -236,9 +243,20 @@ end
 --- newest.
 local function test_a_tag_of_another_day_than_its_commit_is_refused()
   local client, seen = fake(list(release(2, "20991231-" .. older_sha, true, "2026-12-05T10:00:00Z")),
-    { date = "2026-12-04T23:59:59Z" })
+    { latest = '{"tag_name":"20991231-' .. older_sha .. '"}', date = "2026-12-04T23:59:59Z" })
   local ok, why = pcall(ReleasePromote.promote, context(client))
   assert(not ok and tostring(why):find("is named 20261204-" .. older_sha, 1, true) ~= nil, tostring(why))
+  assert(not table.concat(seen.calls, "|"):find("PATCH", 1, true), table.concat(seen.calls, "|"))
+end
+
+--- A tag that points at another commit than its name gives is refused,
+--- whatever that other one is.
+local function test_a_tag_that_points_elsewhere_is_refused()
+  local tag = "20261205-" .. newer_sha
+  local client, seen = fake(list(release(2, tag, true, "2026-12-05T10:00:00Z")),
+    { latest = '{"tag_name":"' .. tag .. '"}', tagged = older_sha })
+  local ok, why = pcall(ReleasePromote.promote, context(client))
+  assert(not ok and tostring(why):find("its tag points at " .. older_sha, 1, true) ~= nil, tostring(why))
   assert(not table.concat(seen.calls, "|"):find("PATCH", 1, true), table.concat(seen.calls, "|"))
 end
 

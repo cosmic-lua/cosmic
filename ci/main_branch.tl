@@ -1,6 +1,6 @@
 --- What GitHub's API says of the branch main of a repository, for the
---- commands that publish or promote a release: only a commit of its
---- history may become one.
+--- commands that publish or promote a release: each takes only a commit in
+--- main's history.
 local GithubApi = require("ci.github_api")
 local Shape = require("cosmic.shape")
 
@@ -29,8 +29,9 @@ local function is_commit(text: string): boolean
 end
 
 --- The commit the branch main names in `repository`, where `sha` is it
---- or one of its ancestors; raises otherwise, naming `named`, and where
---- GitHub does not answer or holds no commit `sha`. The branch is read
+--- or one of its ancestors; raises otherwise, naming `named`, the thing
+--- whose commit `sha` is, and where GitHub does not answer or holds no
+--- commit `sha`. The branch is read
 --- from `branches/main`, which no tag can answer, and compared by its
 --- commit, so a tag or a branch named main off main's history is refused.
 function MainBranch.holding(client: GithubApi.Client, repository: string, sha: string, named: string): string

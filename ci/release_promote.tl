@@ -17,16 +17,16 @@
 --- candidate is the one of the latest day, and of a day's the one
 --- published last. Where it is a prerelease, it is edited to no longer be
 --- one and to be the latest release, and `releases/latest` is read back to
---- check it is. Where it is no prerelease, an earlier promotion made it
---- one, and nothing is done. Where there is no candidate, nothing is done.
+--- check it is. Where it is no prerelease, it was promoted before, and
+--- nothing is done. Where there is no candidate, nothing is done.
 ---
---- Whoever may write a release can give it such a tag, so the newest
---- candidate is held to its commit first: the commit must be in the
---- history of the branch main ([`MainBranch.holding`]), and the tag the
---- name `publish` gives that commit, its own day included. One whose
---- commit is off main, or is one GitHub no longer holds, fails the job,
---- promoted already or not and in a dry run too, and no older release is
---- promoted in its place.
+--- Whoever may write a release can give it such a tag, so before all
+--- that the newest candidate is held to the commit in its tag's name:
+--- main's history must hold it ([`MainBranch.holding`]), the tag must be
+--- the name `publish` gives it, its own day included, and the tag's ref
+--- must point at it. A candidate that fails one of these, or whose commit
+--- GitHub no longer holds, fails the job, promoted already or not and in
+--- a dry run too, and no older release is promoted in its place.
 ---
 --- With DRY_RUN=true it says what it would promote and edits nothing.
 ---
@@ -48,7 +48,7 @@ local record ReleasePromote
     repository: string
     --- Whether to say what would be promoted and edit nothing.
     dry_run: boolean
-    --- Waits between reads of `releases/latest`, in nanoseconds;
+    --- Waits between reads of `releases/latest`, or of a tag not found, in nanoseconds;
     --- [`Clock.sleep`] where nil. A test passes one that returns at once.
     sleep?: function(ns: integer)
   end
@@ -134,6 +134,8 @@ function ReleasePromote.promote(c: ReleasePromote.Context): string
   MainBranch.holding(c.client, c.repository, commit, "release " .. tag)
   local named = Prerelease.release_name(c.client, c.repository, commit)
   assert(named == tag, "release " .. tag .. ": the release of its commit is named " .. named)
+  local tagged = Prerelease.tagged(c.client, c.repository, tag, c.sleep)
+  assert(tagged == commit, "release " .. tag .. ": its tag points at " .. tagged .. ", another commit")
   if not release.prerelease then
     return tag .. " is the newest release and no prerelease: nothing to do"
   end
