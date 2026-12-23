@@ -182,7 +182,8 @@ can sandbox no test (macOS, or a Linux that refuses namespaces) nothing holds
 a test to what it declares, and every test runs on a new candidate. A `build`
 starts the zig cache again after a boot that was cut off or failed (a tree the
 compiler refuses is no such failure), and past 4 GB.
-`COSMIC_CI_EVENT= ci/run-local` runs every test. On four cores TIMES.
+`COSMIC_CI_EVENT= ci/run-local` runs every test. On four cores a first run took
+55 minutes, and the next, after an edit of `ci/`, 20.
 
 `ci/run-local build self-rebuild` runs only the self-rebuild regression
 ([`fixtures/self_rebuild_test.tl`]: a rename or unlink under a running tool,
