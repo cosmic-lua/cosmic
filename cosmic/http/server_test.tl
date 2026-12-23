@@ -14,6 +14,7 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local Connection = require("internal.cosmic.connection")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -1131,6 +1132,95 @@ local function test_a_body_slower_than_body_ns_is_answered_408()
     assert(ended(p))
   end, { body_ns = Clock.ms(200), timeout_ns = Clock.seconds(2) })
   assert(read_failed, "the handler's read did not fail")
+end
+
+--- A connection that reads `text`, then times out in words of its own, and keeps what is written.
+local class Tunnel is Connection.Carrier
+  mut text: string
+  mut written: string
+  skip?: function(Tunnel, n: integer): (true) | (nil, Failure)
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    local text = self.text
+    if text == "" then return nil, Failure.timeout("the tunnel gave nothing in time") end
+    self.text = ""
+    return text
+  end
+
+  function write(self, data: string): (true) | (nil, Failure)
+    self.written = self.written .. data
+    return true
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return true
+  end
+
+  function shutdown(self, _: Stream.Shutdown): boolean, string
+    return true, ""
+  end
+
+  function set_timeout(self, _: integer?)
+  end
+
+  function peer(self): Net.Address?, string
+    return nil, "a tunnel has no peer"
+  end
+
+  function address(self): Net.Address?, string
+    return nil, "a tunnel has no address"
+  end
+
+  function peer_user(self): (integer) | (nil, Failure)
+    return nil, Failure.new("a tunnel has no peer")
+  end
+
+  function gone(self): boolean
+    return false
+  end
+
+  function wait_gone(self, _?: integer): (true) | (nil, Failure)
+    return nil, Failure.new("a tunnel has no peer to wait for")
+  end
+end
+
+--- An acceptor of one connection, which then waits for another until its task is cancelled.
+local class Once is Net.Acceptor
+  address: Net.Address
+  mut conn?: Net.Conn
+
+  function accept(self, _wait_ns?: integer): (Net.Conn) | (nil, Failure)
+    local conn = self.conn
+    self.conn = nil
+    while conn == nil do
+      if not Clock.sleep(Clock.seconds(1)) then return nil, Failure.cancelled() end
+    end
+    return conn
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A read that timed out gets 408 whatever its failure says: a connection that is no socket has words of its own.
+local function test_a_timeout_in_other_words_is_answered_408()
+  for _, text in ipairs({ "PUT / HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nab", "PUT / HTTP/1.1\r\nHo" }) do
+    local tunnel: Tunnel = { text = text, written = "", skip = nil }
+    local once: Once = { address = Net.tcp("127.0.0.1", 1), conn = Connection.over(tunnel) }
+    local troubles = assert(Server.serving({ handle = echo, listening = { once } }, function(_: Net.Address)
+      local until_ns = Clock.monotonic_ns() + Clock.seconds(5)
+      while tunnel.written == "" and Clock.monotonic_ns() < until_ns do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+    end))
+    assert(#troubles == 0, troubles[1])
+    assert(tunnel.written:find("^HTTP/1%.1 408 ") ~= nil, tunnel.written)
+  end
 end
 
 --- A handler that reads its body again after body_ns has passed gets a
