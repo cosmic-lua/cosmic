@@ -367,14 +367,15 @@ end
 
 local function test_a_field_of_the_empty_name_is_no_tag()
   -- The code generator names a table by its tag, and "" there says the value may be any table.
-  refused("local enum K \"k\" end\nlocal enum L \"l\" end\nlocal record A\n  [\"\"]: K\n  a: integer\nend\n" ..
-      "local record B\n  [\"\"]: L\n  b: integer\nend\nlocal function f(v: A | B): boolean\n  return v is A\nend\n",
-    "is_on_record", "")
-  local none = Programs.run("local record A\n  [\"\"]: integer\nend\nlocal record B\n  b: integer\nend\nlocal type Either = A | B\n")
-  assert(table.concat(none.before, " ") == "untagged_union", table.concat(none.before, " "))
+  local head = "local enum K \"k\" end\nlocal enum L \"l\" end\n"
+  for _, types in ipairs({ { "integer", "integer" }, { "K", "L" } }) do
+    local none = Programs.run(head .. "local record A\n  [\"\"]: " .. types[1]! .. "\nend\nlocal record B\n  [\"\"]: " .. types[2]! ..
+        "\nend\nlocal type Either = A | B\n")
+    assert(table.concat(none.before, " ") == "untagged_union", table.concat(none.before, " "))
+  end
   -- the next field that tells the record does, wherever `[""]` is declared
-  for _, fields in ipairs({ "  [\"\"]: integer\n  a: integer\n", "  a: integer\n  [\"\"]: integer\n" }) do
-    stands("local record A\n" .. fields .. "end\nlocal record B\n  b: integer\nend\nlocal function f(v: A | B): boolean\n  return v is A\nend\n" ..
-        "local b: B = { b = 1 }\nprint(f(b))\n", "false", "")
+  for _, fields in ipairs({ "  [\"\"]: K\n  a: integer\n", "  a: integer\n  [\"\"]: K\n" }) do
+    stands(head .. "local record A\n" .. fields .. "end\nlocal record B\n  [\"\"]: L\n  b: integer\nend\nlocal function f(v: A | B): boolean\n  return v is A\nend\n" ..
+        "local b: B = { [\"\"] = \"l\", b = 1 }\nprint(f(b))\n", "false", "")
   end
 end
