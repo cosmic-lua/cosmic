@@ -1,9 +1,9 @@
 --- `cosmic test --mutate <file>`: which refusals of a module no test catches. A refusal is an arm of an `if` statement
 --- (its `if` or an `elseif`) whose body is one statement that refuses: `return nil, ...`, `return false`, `error(...)`,
---- or a return of a call whose name says so (`refuse`, `refusal`, `fail`, `problem`, `challenge`, `deny`). For each, the
---- run writes the module with the condition turned off (`if (COND) and false then`), runs the tests chosen for the
---- module with `--bail`, and puts the file back. A refusal is caught when a test fails, and survives when every test
---- passes.
+--- or a return of a call whose name says so (`refuse`, `refusal`, `fail`, `problem`, `challenge`, `deny`). The run
+--- writes the module with the condition of one or several turned off (`if (COND) and false then`), and runs the tests
+--- chosen for the module on it. A refusal is caught when a test fails with it alone turned off, which is told at once,
+--- and survives when every test passes, which is told once the last stage has run.
 ---
 --- The tests are chosen in stages ([`mutate.chosen`]), and a mutant runs the next stage only where the one before let it
 --- through: the test modules that import the module themselves; those whose names share a word with its name; and the
@@ -21,6 +21,10 @@
 --- mutant that no test of a stage reached is let through without a run. The lines are those of one run, so a test that
 --- reaches the refusal only in some runs can be missed.
 ---
+--- Where several refusals reach a stage, it runs once with all of them turned off, to the end. A test that passes then
+--- judges none of them, so only the tests that failed run after it, on each mutant alone. A test that fails with one
+--- refusal off and passes with another off as well is missed; the mutant named alone (`<file>:<line>`) runs it.
+---
 --- A mutant can lose a narrowing the lines after it need (`if x == nil then return nil, why end` before `x.field`), so
 --- the checker refuses it. In cosmic's own tree the run then marks each finding it was told of
 --- ([`internal.build.markers`]) and builds it again, so such a mutant runs with the nil it let through; a project's
@@ -31,7 +35,7 @@
 --- system call reaches it. Such a refusal that survives is told as accepted, with its reason; one that a test catches
 --- is told too, since its comment is then wrong.
 ---
---- The file is written in place, in the tree the run is in, and put back after each mutant, and at the end of the run
+--- The file is written in place, in the tree the run is in, and put back at the end of the run
 --- whatever ends it but a kill. A run that was killed while the file held a mutant leaves a record in the build
 --- directory, and the next `--mutate` run puts that file back first, where it still holds the mutant. An edit of the
 --- file ends the run; no other file is watched, so leave the tree alone while it goes.
@@ -235,9 +239,31 @@ function mutate.sites(text: string): {mutate.Site}
   return out
 end
 
---- `text` with the refusal at `site` turned off: its condition `(COND) and false`.
-function mutate.mutant(text: string, site: mutate.Site): string
-  return text:sub(1, site.from - 1) .. "(" .. text:sub(site.from, site.to) .. ") and false" .. text:sub(site.to + 1)
+--- `text` with the refusals at `sites` turned off: the condition of each `(COND) and false`.
+function mutate.mutant(text: string, sites: {mutate.Site}): string
+  local before: mut {integer: string} = {}
+  local places: mut {integer} = {}
+  local function put(at: integer, words: string)
+    local there = before[at]
+    if there == nil then places[#places + 1] = at end
+    before[at] = (there or "") .. words
+  end
+  for _, site in ipairs(sites) do
+    put(site.to + 1, ") and false")
+  end
+  for _, site in ipairs(sites) do
+    put(site.from, "(")
+  end
+  table.sort(places)
+  local out: mut {string} = {}
+  local from = 1
+  for _, at in ipairs(places) do
+    out[#out + 1] = text:sub(from, at - 1)
+    out[#out + 1] = before[at] or ""
+    from = at
+  end
+  out[#out + 1] = text:sub(from)
+  return table.concat(out)
 end
 
 --- The stage of a marker, by the words a refusal names its findings' place with.
@@ -283,6 +309,15 @@ function mutate.marked(text: string, file: string, output: string): string?
   return joined
 end
 
+--- Whether the checker refused the tree that `ran` was to test.
+function mutate.refused(ran: mutate.Ran): boolean
+  if ran.ok or ran.timed_out or ran.output:find("^test: FAIL") ~= nil or
+      ran.output:find("\ntest: FAIL", 1, true) ~= nil then
+    return false
+  end
+  return ran.output:find("[^\n]*%([%w_]+%): [^\n]*") ~= nil and ran.output:find("refused", 1, true) ~= nil
+end
+
 --- The verdict of a run of `site`'s mutant: a failing test catches it, a pass lets it survive.
 function mutate.judged(site: mutate.Site, ran: mutate.Ran): mutate.Verdict
   local failed = ran.output:match("\n(test: FAIL[^\n]*)") or ran.output:match("^(test: FAIL[^\n]*)")
@@ -296,8 +331,7 @@ function mutate.judged(site: mutate.Site, ran: mutate.Ran): mutate.Verdict
     return { site = site, kind = "survived", detail = trimmed(site.text) }
   end
   if ran.timed_out then return { site = site, kind = "timed out", detail = "" } end
-  local refused = ran.output:match("[^\n]*%(([%w_]+)%): [^\n]*") ~= nil and ran.output:find("refused", 1, true) ~= nil
-  if refused then
+  if mutate.refused(ran) then
     local first = ran.output:match("[^\n]*:%d+:%d+: [^\n]*%([%w_]+%)[^\n]*") or ""
     return { site = site, kind = "not compiled", detail = first }
   end
@@ -471,11 +505,13 @@ local function recover(root: string, record: string): boolean, string
   return true, ""
 end
 
---- `env` without the marks a reboot entered this process with ([`internal.build.reboot`]'s `marker`), and without the
---- portable startup test's handshake: a child that inherits the marks takes itself for a rebuilt tool and refuses as
---- still stale to rebuild for its mutant, and one that inherits the handshake waits for a signal no one sends. No child
---- goes on to the checked core ([`test_checked`]).
+--- `env` without the marks a reboot entered this process with ([`internal.build.reboot`]'s `marker`), without the
+--- portable startup test's handshake, and without COSMIC_TEST_BAIL: a child that inherits the marks takes itself for a
+--- rebuilt tool and refuses as still stale to rebuild for its mutant; one that inherits the handshake waits for a signal
+--- no one sends; and one that stops at its first failure does not tell each test that fails. No child goes on to the
+--- checked core ([`test_checked`]).
 local DROPPED <const>: {string: boolean} = {
+  COSMIC_TEST_BAIL = true,
   COSMIC_REBOOTED = true, COSMIC_REBOOTED_TOOL = true,
   COSMIC_PORTABLE_STARTUP_TEST_READY = true, COSMIC_PORTABLE_STARTUP_TEST_GO = true,
 }
@@ -576,6 +612,87 @@ function mutate.failed_modules(output: string): {string: boolean}
   return out
 end
 
+--- The dotted path a run names the test module or guide in `file` by: `a/b_test.tl` is a.b_test, and the guide
+--- `doc/guides/x.md` doc.guides.x.
+local function dotted(file: string): string
+  return (file:gsub("%.%a+$", ""):gsub("/", "."))
+end
+
+--- Those of the selectors `tests` whose tests failed in the run that ended as `ran`, each file among them as its failed
+--- tests; nil where the run does not tell each test that failed: one cut short, or one whose failures are of the tree.
+function mutate.failed_tests(tests: {string}, ran: mutate.Ran): {string}?
+  if ran.ok then return {} end
+  if ran.timed_out or ran.output:find("\ntest: ERROR", 1, true) ~= nil then return nil end
+  local files: mut {string: string} = {}
+  for _, selector in ipairs(tests) do
+    local file = selector:match("^(.+%.%a+):") or selector
+    files[dotted(file)] = file
+  end
+  local failed: mut {string: boolean} = {}
+  local any = false
+  for line in ran.output:gmatch("[^\n]+") do
+    local said = line:match("^test: FAIL%s+(.*)$")
+    if said ~= nil then
+      local module, rest = said:match("^([^%s:]+)(.*)$")
+      local file = if module ~= nil then files[module] else nil end
+      if file == nil then return nil end
+      local name = (rest or ""):match("^ ([%a_][%w_]*):")
+      failed[if name ~= nil then TestReached.selector(file, name) else file end] = true
+      any = true
+    end
+  end
+  if not any then return nil end
+  local out: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  local function add(selector: string)
+    if seen[selector] ~= true then out[#out + 1] = selector end
+    seen[selector] = true
+  end
+  local names: mut {string} = {}
+  for selector in pairs(failed) do
+    names[#names + 1] = selector
+  end
+  table.sort(names)
+  for _, selector in ipairs(tests) do
+    local file = selector:match("^(.+%.%a+):") or selector
+    -- A module that did not load failed each of its tests.
+    if failed[selector] == true or failed[file] == true then
+      add(selector)
+    elseif file == selector then
+      for _, name in ipairs(names) do
+        if name:sub(1, #file + 1) == file .. ":" then add(name) end
+      end
+    end
+  end
+  return out
+end
+
+--- Those of the selectors `failed` that `tests` choose too, a file standing for its tests in either.
+function mutate.both(tests: {string}, failed: {string}): {string}
+  local chosen: mut {string: boolean} = {}
+  for _, selector in ipairs(tests) do
+    chosen[selector] = true
+  end
+  local out: mut {string} = {}
+  local taken: mut {string: boolean} = {}
+  for _, selector in ipairs(failed) do
+    local file = selector:match("^(.+%.%a+):") or selector
+    if chosen[selector] == true or chosen[file] == true then
+      out[#out + 1] = selector
+      taken[selector] = true
+    end
+  end
+  for _, selector in ipairs(tests) do
+    local file = selector:match("^(.+%.%a+):")
+    if file ~= nil and taken[selector] ~= true then
+      for _, whole in ipairs(failed) do
+        if whole == file then out[#out + 1] = selector end
+      end
+    end
+  end
+  return out
+end
+
 --- Runs `stage`, `at` in `stages`, on the file as it is until it passes, each time without the modules whose tests
 --- failed, so that no failure the file as it is has is taken for a mutant's; false and why where the stage cannot judge
 --- a mutant.
@@ -602,8 +719,7 @@ local function prove(options: mutate.Options, path: string, record: string, orig
     local failed = mutate.failed_modules(base.output)
     local kept: mut {string} = {}
     for _, file in ipairs(stage.tests) do
-      -- A test module's name is its path: `a/b_test.tl` is a.b_test, and the guide `doc/guides/x.md` doc.guides.x.
-      if failed[(file:gsub("%.%a+$", ""):gsub("/", "."))] ~= true then kept[#kept + 1] = file end
+      if failed[dotted(file)] ~= true then kept[#kept + 1] = file end
     end
     if base.timed_out then
       stages.unproven = true
@@ -615,7 +731,7 @@ local function prove(options: mutate.Options, path: string, record: string, orig
         base.output:sub(-2000)
     end
     for _, file in ipairs(stage.tests) do
-      if failed[(file:gsub("%.%a+$", ""):gsub("/", "."))] == true then
+      if failed[dotted(file)] == true then
         log:complain("test: --mutate: " .. file .. " fails on " .. options.file ..
             " as it is, so it judges no mutant and is left out")
       end
@@ -626,93 +742,181 @@ local function prove(options: mutate.Options, path: string, record: string, orig
   return true, ""
 end
 
---- Writes the mutant of `site`, runs the stages on it until one does not let it through, and puts `original` back,
---- whatever the run did. A stage no mutant reached yet is first run on `original`. Each text it writes is added to
---- `written`, and to the record before the file, so a kill while the file holds a mutant leaves a record that names it.
-local function try(options: mutate.Options, path: string, record: string, original: string, site: mutate.Site,
-                   stages: Stages, written: mut {string}): mutate.Verdict?, string
-  local text = mutate.mutant(original, site)
-  local verdict: mutate.Verdict? = nil
-  local trouble = ""
-  local mode = mode_of(path)
+--- A refusal no test caught yet.
+local record Pending
+  site: mutate.Site
+  --- The file with it alone turned off, with the markers the build asked for so far.
+  mut text: string
+  --- The tests of the stage under way that may catch it.
+  mut tests: {string}
+  --- Whether a run of tests judged it.
+  mut judged: boolean
+end
+
+--- The tests of the refusals `group`, each once.
+local function tests_of(group: {Pending}): {string}
+  local out: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  for _, one in ipairs(group) do
+    for _, selector in ipairs(one.tests) do
+      if seen[selector] ~= true then
+        seen[selector] = true
+        out[#out + 1] = selector
+      end
+    end
+  end
+  return out
+end
+
+--- What a run works on: its options, the file and its text, and the texts it wrote there.
+local record Work
+  options: mutate.Options
+  path: string
+  --- Where it keeps what puts the file back ([`recover`]).
+  record: string
+  original: string
+  mode?: integer
+  stages: Stages
+  written: mut {string}
+end
+
+--- What the tests did on a mutant, and the text they ran on.
+local record Tried
+  ran: mutate.Ran
+  text: string
+end
+
+--- Writes `text`, a mutant, runs `tests` on it, to the first that fails with `bail`, and returns what the run did and the
+--- text it ran, which holds the markers a refused build asked for. The text is added to `written`, and to the record
+--- before the file, so a kill while the file holds a mutant leaves a record that names it. Nil and why where the run
+--- cannot go on.
+local function run_mutant(work: Work, text: string, tests: {string}, bail: boolean): Tried?, string
+  local options, written = work.options, work.written
+  local now = text
   local rounds = 0
-  local judged_by_test = false
-  local at = 1
   while true do
-    local stage = stages.list[at]
-    if stage == nil then break end
-    if not stage.proven then
-      local put, put_why = put_back(path, options.file, original, written)
-      if not put then return nil, put_why end
-      -- The file holds no mutant while the stage is proven, so a kill there leaves nothing to put back.
-      local _, _ = Fs.remove(record)
-      local proven, why = prove(options, path, record, original, stages, stage, at)
-      if not proven then
-        verdict, trouble = nil, why
-        break
-      end
-    end
-    if #stage.tests == 0 then
-      at = at + 1
-      continue
-    end
-    -- A test that did not take the refusal's arm does the same on its mutant, so it is not run.
-    local reached = stage.reached
-    local tests = if reached ~= nil then TestReached.of_lines(reached, site.first, site.last, stage.tests) else stage.tests end
-    if #tests == 0 then
-      if verdict == nil then
-        verdict = mutate.judged(site, { ok = true, timed_out = false, output = "" })
-      end
-      at = at + 1
-      continue
-    end
-    if not ours(path, original, written) then return nil, changed(options.file) end
-    if written[#written] ~= text then written[#written + 1] = text end
+    if not ours(work.path, work.original, written) then return nil, changed(options.file) end
+    if written[#written] ~= now then written[#written + 1] = now end
     local mutants: mut {Json.Value} = {}
     for _, kept_text in ipairs(written) do
       mutants[#mutants + 1] = kept_text
     end
-    local kept: {string: Json.Value} = { path = options.file, original = original, mutants = Json.array(mutants) }
-    local wrote_record, record_why = Fs.write(record, Json.encode(kept)!)
+    local kept: {string: Json.Value} = { path = options.file, original = work.original, mutants = Json.array(mutants) }
+    local wrote_record, record_why = Fs.write(work.record, Json.encode(kept)!)
     if not wrote_record then return nil, tostring(record_why) end
-    local wrote, why = Fs.write(path, text, mode)
+    local wrote, why = Fs.write(work.path, now, work.mode)
     if not wrote then return nil, tostring(why) end
-    judged_by_test = true
-    local ran, ran_trouble = run_tests(options, stages.tool, tests, true)
-    if ran == nil then
-      verdict, trouble = nil, ran_trouble
-      break
-    end
+    local ran, ran_trouble = run_tests(options, work.stages.tool, tests, bail)
+    if ran == nil then return nil, ran_trouble end
     -- A file that no longer holds the mutant, even one put back as it was, was not what the tests judged.
-    local held, _ = Fs.read(path)
-    if held ~= text then return nil, changed(options.file) end
-    verdict = mutate.judged(site, ran)
-    if verdict.kind == "not compiled" then
-      rounds = rounds + 1
-      local again = if rounds < MARK_ROUNDS then mutate.marked(text, options.file, ran.output) else nil end
-      if again == nil then break end
-      text = again
-    elseif verdict.kind == "survived" or verdict.kind == "accepted" then
-      at = at + 1
-    else
-      break
+    local held, _ = Fs.read(work.path)
+    if held ~= now then return nil, changed(options.file) end
+    rounds = rounds + 1
+    local again = if rounds < MARK_ROUNDS and mutate.refused(ran) then mutate.marked(now, options.file, ran.output) else nil end
+    if again == nil then return { ran = ran, text = now }, "" end
+    now = again
+  end
+end
+
+--- Runs the stage `at` on the refusals `pending`, tells each that a test caught, or that no test could judge, to `tell`,
+--- and returns the others. False and why where the run cannot go on.
+local function run_stage(work: Work, at: integer, pending: {Pending}, guard: Signal.Guard,
+                         tell: function(mutate.Verdict)): {Pending}?, string
+  local options, stages = work.options, work.stages
+  local stage = assert(stages.list[at])
+  if not stage.proven then
+    local put, put_why = put_back(work.path, options.file, work.original, work.written)
+    if not put then return nil, put_why end
+    -- The file holds no mutant while the stage is proven, so a kill there leaves nothing to put back.
+    local _, _ = Fs.remove(work.record)
+    local proven, why = prove(options, work.path, work.record, work.original, stages, stage, at)
+    if not proven then return nil, why end
+  end
+  local reached = stage.reached
+  local reaching: mut {Pending} = {}
+  for _, one in ipairs(pending) do
+    -- A test that did not take the refusal's arm does the same on its mutant, so it is not run.
+    one.tests = if reached ~= nil then TestReached.of_lines(reached, one.site.first, one.site.last, stage.tests) else stage.tests end
+    if #one.tests > 0 then reaching[#reaching + 1] = one end
+  end
+  local caught: mut {Pending: boolean} = {}
+  local function run_alone(one: Pending): boolean, string
+    if guard:cancelled() ~= 0 then
+      return false, "stopped by signal " .. tostring(guard:cancelled())
+    end
+    local tried, trouble = run_mutant(work, one.text, one.tests, true)
+    if tried == nil then return false, trouble end
+    one.judged, one.text = true, tried.text
+    local verdict = mutate.judged(one.site, tried.ran)
+    if verdict.kind ~= "survived" and verdict.kind ~= "accepted" then
+      caught[one] = true
+      tell(verdict)
+    end
+    return true, ""
+  end
+  local suspects: {Pending} = reaching
+  if #reaching > 1 then
+    local _, _ = logger.summary("test", "--mutate: " .. plural.count(#reaching, "refusal") .. " off at once, stage " ..
+        tostring(at) .. " of " .. tostring(#stages.list))
+    local sites: mut {mutate.Site} = {}
+    for i, one in ipairs(reaching) do
+      sites[i] = one.site
+    end
+    local tried, trouble = run_mutant(work, mutate.mutant(work.original, sites), tests_of(reaching), false)
+    if tried == nil then return nil, trouble end
+    local failed = mutate.failed_tests(tests_of(reaching), tried.ran)
+    if failed ~= nil then
+      local left: mut {Pending} = {}
+      for _, one in ipairs(reaching) do
+        one.judged = true
+        one.tests = mutate.both(one.tests, failed)
+        if #one.tests > 0 then left[#left + 1] = one end
+      end
+      suspects = left
     end
   end
-  local put, put_why = put_back(path, options.file, original, written)
-  if not put then
-    stages.unproven = false
-    return nil, put_why
+  for _, one in ipairs(suspects) do
+    local went, why = run_alone(one)
+    if not went then return nil, why end
   end
-  local _, _ = Fs.remove(record)
-  if verdict == nil then
-    if trouble ~= "" then return nil, trouble end
-    stages.unproven = true
-    return nil, "no test is left to judge " .. options.file
+  local left: mut {Pending} = {}
+  for _, one in ipairs(pending) do
+    if caught[one] ~= true then left[#left + 1] = one end
   end
-  if verdict.kind == "survived" and not judged_by_test then
-    return { site = site, kind = "survived", detail = verdict.detail .. " (no test run reached it)" }, ""
+  return left, ""
+end
+
+--- Runs the stages on the refusals `sites` and tells the verdict of each to `tell`, a caught one as it is caught and one
+--- that every stage let through at the end. False and why where the run cannot go on.
+local function run_stages(work: Work, sites: {mutate.Site}, guard: Signal.Guard, tell: function(mutate.Verdict)): boolean, string
+  local first: mut {Pending} = {}
+  for _, site in ipairs(sites) do
+    first[#first + 1] = { site = site, text = mutate.mutant(work.original, { site }), tests = {}, judged = false }
   end
-  return verdict, ""
+  local pending: {Pending} = first
+  local judges = false
+  for at, stage in ipairs(work.stages.list) do
+    if #pending == 0 then break end
+    if guard:cancelled() ~= 0 then
+      return false, "stopped by signal " .. tostring(guard:cancelled())
+    end
+    local left, why = run_stage(work, at, pending, guard, tell)
+    if left == nil then return false, why end
+    pending = left
+    judges = judges or #stage.tests > 0
+  end
+  if not judges then
+    work.stages.unproven = true
+    return false, "no test is left to judge " .. work.options.file
+  end
+  for _, one in ipairs(pending) do
+    local verdict = mutate.judged(one.site, { ok = true, timed_out = false, output = "" })
+    if verdict.kind == "survived" and not one.judged then
+      verdict = { site = one.site, kind = "survived", detail = verdict.detail .. " (no test run reached it)" }
+    end
+    tell(verdict)
+  end
+  return true, ""
 end
 
 --- The kinds that pass a run: every other is a refusal no test was shown to catch, or a reason a test shows wrong.
@@ -828,17 +1032,17 @@ function mutate.run(options: mutate.Options): integer
     local _, _ = logger.summary("test", "--mutate: " .. plural.count(#chosen, "refusal") .. " of " .. options.file ..
         ", each against " .. table.concat(sizes, ", then ") .. " of the tests chosen, until one catches it")
     local counts: mut {string: integer} = {}
-    for i, site in ipairs(chosen) do
-      if guard:cancelled() ~= 0 then
-        error("stopped by signal " .. tostring(guard:cancelled()), 0)
-      end
-      local verdict, trouble = try(options, path, record, original, site, stages, written)
-      if verdict == nil then error(trouble, 0) end
+    local done = 0
+    local work: Work = { options = options, path = path, record = record, original = original, mode = mode_of(path),
+      stages = stages, written = written }
+    local went, trouble = run_stages(work, chosen, guard, function(verdict: mutate.Verdict)
       counts[verdict.kind] = (counts[verdict.kind] or 0) + 1
       if PASSES[verdict.kind] ~= true then code = 1 end
       logger.log:say(mutate.line(options.file, verdict))
-      local _, _ = logger.summary("test", "--mutate: " .. tostring(i) .. " of " .. tostring(#chosen) .. " done")
-    end
+      done = done + 1
+      local _, _ = logger.summary("test", "--mutate: " .. tostring(done) .. " of " .. tostring(#chosen) .. " done")
+    end)
+    if not went then error(trouble, 0) end
     local parts: mut {string} = {}
     for _, kind in ipairs({ "caught", "survived", "accepted", "marked but caught", "not compiled", "timed out", "error" }) do
       if counts[kind] ~= nil then parts[#parts + 1] = tostring(counts[kind]) .. " " .. kind end
@@ -859,8 +1063,7 @@ function mutate.run(options: mutate.Options): integer
       code = 5
     end
   end
-  -- The file is put back by `try` after each mutant; a raise between the write and that leaves it to this. Where it
-  -- cannot be, the record stays for the next run.
+  -- The file holds the last mutant. Where it cannot be put back, the record stays for the next run.
   local put, put_why = put_back(path, options.file, original, written)
   if put then
     local _, _ = Fs.remove(record)

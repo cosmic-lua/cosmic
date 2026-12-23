@@ -788,7 +788,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     -- The calls of [`Shape.record_of`] are resolved in the text the checker reads, and the module is read again with them.
     local spliced, spec_trouble = TreeProgram.splice(build, named, m.file)
     if spliced == nil then
-      return nil, plainly(m, spec_trouble)
+      return nil, { compiler = false, told = { spec_trouble } }
     end
   end
   build:lower({ named })
@@ -1329,7 +1329,7 @@ function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Option
     -- The calls of [`Shape.record_of`] are resolved in the text the checker reads, as the tree's compile does.
     local spliced, spec_trouble = TreeProgram.splice(build, assert(entry[3]), assert(entry[1]))
     if spliced == nil then
-      refused[i] = Pipeline.refused({ { file = assert(entry[1]), text = spec_trouble } })
+      refused[i] = Pipeline.refused({ spec_trouble })
     else
       lowered[#lowered + 1] = assert(entry[3])
     end
@@ -1378,7 +1378,7 @@ function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: bo
     local build = b.build
     local spliced, spec_trouble = TreeProgram.splice(build, "lone", file)
     if spliced == nil then
-      return Pipeline.refused({ { file = file, text = spec_trouble } })
+      return Pipeline.refused({ spec_trouble })
     end
     build:lower({ "lone" })
     return alone_of(build, "lone", file, options, declared_return)

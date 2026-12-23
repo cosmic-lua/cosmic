@@ -28,7 +28,8 @@
       ],
     },
     # One commit: boot it as its leg does (ci.yml's `platform`), and run the
-    # modules that failed. Its name and annotations are what ci/find.tl reads.
+    # modules that failed, on the checked core or a checked run where the
+    # leg is a checked suite's (`worker`). Its name and annotations are what ci/find.tl reads.
     at: {
       needs: ["choose"],
       name: "${{ matrix.name }}",
@@ -40,9 +41,10 @@
       "runs-on": "${{ matrix.runner }}",
       # packages: to pull the leg's image from GHCR.
       permissions: {contents: "read", packages: "read"},
-      "timeout-minutes": 25,
+      # The checked core too, built cold where its C changed, then named_timeout_ns (ci/orchestration.tl).
+      "timeout-minutes": 35,
       env: {
-        COSMIC_WORKER: "${{ matrix.leg }}",
+        COSMIC_WORKER: "${{ matrix.worker }}",
         TARGET: "${{ matrix.target }}",
         COSMIC_CI_REQUIRE_SANDBOX: "1",
         COSMIC_CI_DECLARED_KEYS: "0",

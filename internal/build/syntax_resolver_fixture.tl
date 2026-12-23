@@ -1,6 +1,8 @@
 --- A small project as the tests of the resolvers build one ([`internal.build.syntax_shape_specs`],
 --- [`internal.build.syntax_protobuf_specs`]). Test support.
 local Driver = require("internal.build.driver")
+local ErrorRender = require("internal.build.error_render")
+local type RecordCalls = require("internal.build.syntax_record_calls")
 local Array = require("cosmic.array")
 local Programs = require("lang.check_programs")
 
@@ -28,6 +30,12 @@ function syntax_resolver_fixture.build_of(files: {string: string}, standard: {st
   build:provide(Driver.files(index))
   build:provide(Driver.stubs(standard))
   return build
+end
+
+--- The refusal of `found`, of the module `main.tl`, as the build prints it: "" where nothing was refused.
+function syntax_resolver_fixture.said(found: RecordCalls.Found): string
+  local refusal = found.refusal
+  return if refusal ~= nil then ErrorRender.line("main.tl", refusal) else "" end
 end
 
 return syntax_resolver_fixture

@@ -3,7 +3,7 @@
 --- each `return` of a declared list checks its values ([`lang.boundary_checks`]), and the tool's worker runs the tests with the hook that records a value of another kind
 --- ([`internal.build.test_worker`]'s `install_checks`). A violation is reported at the line of the caller in the summary and in the working
 --- database's `type_violations`, as kind "parameter" (a value returned, at the `return`, as kind "return", and a field
---- written, at the write, as kind "field"), and fails nothing, since the project declares it outside cosmic/ (a parameter declared there
+--- written, at the write, as kind "field", and a typed local, as kind "local"), and fails nothing, since the project declares it outside cosmic/ (a parameter declared there
 --- fails the test, [`internal.build.boundary_hook_test`]); a correct call reports nothing.
 ---
 --- The project is compiled by the tool the test starts, in the new mode.
@@ -41,7 +41,9 @@ local LIB <const> = table.concat({
   "local function boxed(n: integer): Box",
   "  local box: Box = { count = 0 }",
   "  box.count = n",
-  "  return box",
+  "  local kept, other: integer, integer = box.count, 1",
+  "  local most = math.max(box.count, other)",
+  "  return if most == kept then box else { count = 0 } end",
   "end",
   "",
   "local function apply(f: function(string): string): string",
@@ -78,7 +80,8 @@ local LIB <const> = table.concat({
 
 --- The tests of the project: sound calls pass; a call that sends an integer for the string and a float for the integer is
 --- one row each at the line of the call, and the functions run on: `half` of the float returns a float, one more row, at
---- its `return`; `boxed` of a float is two more, one at the chunk that calls it and one at the write to the field; and
+--- its `return`; `boxed` of a float is four more, one at the chunk that calls it, one at the write to the field, one at the
+--- local that declares its type and one at the local that takes what `math.max` returns; and
 --- `apply` calls the function literal it is given, whose parameter takes its type from `apply`'s, with an integer, one
 --- more row at the chunk that calls it; `owned` of a table that is no instance of the class it declares is one. The calls
 --- are made by chunks of Lua text, which a
@@ -130,7 +133,7 @@ local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_cal
   local checked, text = invoke(root, tmp, { "--check-types" })
   assert(checked.ok, text)
   assert(text:find("test: 2 tests passed in ", 1, true) ~= nil, text)
-  assert(text:find("run-time types: 7 violations, 7 distinct, at 7 places", 1, true) ~= nil, text)
+  assert(text:find("run-time types: 9 violations, 9 distinct, at 9 places", 1, true) ~= nil, text)
 
   local rows = violations(root)
   local seen: mut {string} = {}
@@ -141,9 +144,11 @@ local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_cal
     "parameter | apply_sender:1 | parameter s of function (boundary_test.tl:18) | string | integer | 1",
     "parameter | boundary_test.tl:11 | parameter name of take (lib.tl:1) | string | integer | 1",
     "parameter | boundary_test.tl:13 | parameter n of half (lib.tl:5) | integer | float | 1",
-    "parameter | boundary_test.tl:17 | parameter own of owned (lib.tl:32) | class Own|nil | table | 1",
+    "parameter | boundary_test.tl:17 | parameter own of owned (lib.tl:34) | class Own|nil | table | 1",
     "parameter | boxed_sender:1 | parameter n of boxed (lib.tl:17) | integer | float | 1",
     "field | lib.tl:19 | field Box.count | integer | float | 1",
+    "local | lib.tl:20 | local kept | integer | float | 1",
+    "local | lib.tl:21 | local most | integer | float | 1",
     "return | lib.tl:6 | return value 1 of half | integer | float | 1",
   }
   assert(#seen == #want, table.concat(seen, "\n"))

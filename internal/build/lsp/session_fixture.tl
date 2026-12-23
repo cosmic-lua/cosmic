@@ -304,13 +304,13 @@ end
 --- stream, sends back, `between` called after each batch but the last,
 --- reading docs from `store` when given.
 function session_fixture.served_between(root: string, batches: {{string}},
-                                        between: function(after: integer), store?: {Sqlite.Handle}): Ran
+                                        between: function(after: integer), store?: {Sqlite.Handle}, carried?: string): Ran
   local framed: mut {string} = {}
   for _, messages in ipairs(batches) do
     framed[#framed + 1] = session_fixture.framed(messages)
   end
   local reader: Batches = { batches = framed, following = 1, rest = "", between = between }
-  local serving = begin(root, store)
+  local serving = begin(root, store, carried)
   return ran_of(serving, serve(serving, reader), {})
 end
 

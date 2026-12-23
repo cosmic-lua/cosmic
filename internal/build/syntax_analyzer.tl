@@ -15,6 +15,7 @@
 --- - A source cannot jump (`goto`), so a policy is never refused for a jump past its call.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ast = require("lang.ast")
+local BuildCodes = require("internal.build.build_codes")
 local TestNames = require("internal.build.test_names")
 local Lexer = require("lang.lexer")
 local Lexical = require("internal.build.syntax_scopes")
@@ -23,6 +24,7 @@ local Node = require("internal.build.syntax_node")
 local PolicyRules = require("internal.build.policy_rules")
 local TestPolicy = require("internal.cosmic.test_policy")
 local Scopes = require("lang.scopes")
+local SourceParse = require("internal.build.source_parse")
 local String = require("cosmic.string")
 local TodoScan = require("internal.build.todo_scan")
 
@@ -107,8 +109,9 @@ local record Analyzer
   end
 
   --- The facts of `chunk`, the tree of `source` named `name`, whose names `scoped` resolved ([`Node.scope`]): nil and
-  --- why where its `policy` declaration is one the build cannot read.
-  analysis_of: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: string, name: string): Analysis?, string
+  --- the refusal where its `policy` declaration is one the build cannot read.
+  analysis_of: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: string,
+                        name: string): (Analysis) | (nil, SourceParse.Problem)
 
   --- The facts of the text `source`, a file named `name`; nil and why where it does not parse or its policy is
   --- refused.
@@ -1663,19 +1666,24 @@ local function policy_data(chunk: Ast.Chunk, node: Ast.Table): PolicyRules.Polic
     store_text = store_text, timeout = timeout }, ""
 end
 
---- The chunk's `Test.policy { ... }` (see [`cosmic.test`]), read as data, never run: nil and "" when there is none,
---- and nil and why, naming the line, for one the build cannot read so. The call is a statement at the chunk's top
+--- What to do for a policy whose table the build does not take.
+local POLICY_FIX <const> = "correct the policy: `cosmic docs Test.Policy` lists its fields and what each takes"
+
+--- The chunk's `Test.policy { ... }` (see [`cosmic.test`]), read as data, never run: empty when there is none, and
+--- nil and the refusal, at the call, for one the build cannot read so. The call is a statement at the chunk's top
 --- level, once, on a name a top-level `local` binds `require("cosmic.test")` to, with one table literal: `policy`
 --- reached any other way -- inside a function, under another name, handed a value computed -- is refused. The policy
 --- is held to the rules its own fields are ([`Test.needs_of`]'s), and read as the declaration it stands for.
-local function inputs_of(chunk: Ast.Chunk, name: string): PolicyRules.Declared?, string
+local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, SourceParse.Problem)
   local tokens = chunk.tokens
   --- The line a call's arguments start on: where a call is placed.
   local function args_line(call: Ast.Call): integer
     return token_at(tokens, Node.base(call.callee).last + 1).y
   end
-  local function at(line: integer): string
-    return name .. ":" .. tostring(line) .. ": test.policy: "
+  --- The refusal of the policy for `why`, at the tokens of `node`.
+  local function refusal(node: Ast.Node, why: string, fix: string): SourceParse.Problem
+    local base = Node.base(node)
+    return BuildCodes.problem("policy_unread", tokens, base.first, base.last, "test.policy: " .. why, fix)
   end
   local names: mut {string: boolean} = {}
   local found: Ast.Call? = nil
@@ -1692,8 +1700,8 @@ local function inputs_of(chunk: Ast.Chunk, name: string): PolicyRules.Declared?,
       local call = stat.call
       if (call.kind == "Call") and names_policy(call.callee, names) then
         if found ~= nil then
-          return nil, at(args_line(call)) .. "a module declares its policy once; line " .. tostring(found_line) ..
-            " did already"
+          return nil, refusal(call, "a module declares its policy once; line " .. tostring(found_line) .. " did already",
+            "put both in one call")
         end
         found = call
         found_line = args_line(call)
@@ -1709,27 +1717,35 @@ local function inputs_of(chunk: Ast.Chunk, name: string): PolicyRules.Declared?,
     end
   end)
   if elsewhere[1] ~= nil then
-    return nil, at(token_at(tokens, Node.base(nth(elsewhere, 1)).last).y) .. "call it as a statement at the module's top level, " ..
-      "on the name the module binds require(\"cosmic.test\") to, and nowhere else"
+    return nil, refusal(nth(elsewhere, 1), "used other than as the one statement the build reads",
+      "call it as a statement at the module's top level, on the name the module binds require(\"cosmic.test\") to, and nowhere else")
   end
   if found == nil then
-    return nil, ""
+    return {}
   end
-  local hand_a_table = at(found_line) .. "hand it one table written out as a literal: Test.policy { grants = { ... } }"
+  local declares = found
+  local function by_hand(): SourceParse.Problem
+    return refusal(declares, "takes one table, which the build reads",
+      "hand it one table written out as a literal: Test.policy { grants = { ... } }")
+  end
+  --- The refusal of what the table says.
+  local function refused_for(why: string): SourceParse.Problem
+    return refusal(declares, why, POLICY_FIX)
+  end
   if #found.args ~= 1 then
-    return nil, hand_a_table
+    return nil, by_hand()
   end
   local value = assert(found.args[1], "one argument was counted")
   if not ((value.kind == "Table")) then
-    return nil, hand_a_table
+    return nil, by_hand()
   end
   local data, why = policy_data(chunk, value)
   if data == nil then
-    return nil, at(found_line) .. why
+    return nil, refused_for(why)
   end
   local declared, trouble = PolicyRules.declared(data, found_line)
   if declared == nil then
-    return nil, at(found_line) .. trouble
+    return nil, refused_for(trouble)
   end
   local ready: PolicyRules.Declared = declared
   local function refused_in(field: string, list: {string}): string
@@ -1752,9 +1768,9 @@ local function inputs_of(chunk: Ast.Chunk, name: string): PolicyRules.Declared?,
     refused = refused_in("network", ready.network)
   end
   if refused ~= "" then
-    return nil, at(found_line) .. refused
+    return nil, refused_for(refused)
   end
-  return ready, ""
+  return { ready }
 end
 
 --- What a chunk's own statement list says: its `test_*` functions, in order, whether it ends in a `return`, the name
@@ -1857,12 +1873,12 @@ local function template_docs(chunk: Ast.Chunk, lines: {string}): mut {Entry}
 end
 
 function Analyzer.analysis_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: string,
-                              name: string): Analyzer.Analysis?, string
+                              name: string): (Analyzer.Analysis) | (nil, SourceParse.Problem)
   local facts = facts_of(chunk)
   local references, bindings = references_of(chunk, scoped)
-  local declared, inputs_trouble = inputs_of(chunk, name)
-  if inputs_trouble ~= "" then
-    return nil, inputs_trouble
+  local declared, refused = inputs_of(chunk)
+  if declared == nil then
+    return nil, refused
   end
   local lines = lines_of(source)
   local marks = new_marks()
@@ -1887,10 +1903,10 @@ function Analyzer.analysis_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: s
       signature = module_signature, text = "", line = 1 })
   end
   return {
-    tests = facts.tests, inputs = declared, has_top_level_return = facts.has_return, export = export,
+    tests = facts.tests, inputs = declared[1], has_top_level_return = facts.has_return, export = export,
     catalog = catalog_of(chunk, scoped, docs, name:match("_test%.tl$") ~= nil or name:match("_fixture%.tl$") ~= nil), docs = docs,
     examples = examples_of(chunk, scoped, lines), references = references, bound = bound_of(bindings),
-  }, ""
+  }
 end
 
 function Analyzer.analyze(source: string, name: string): Analyzer.Analysis?, string
@@ -1898,7 +1914,11 @@ function Analyzer.analyze(source: string, name: string): Analyzer.Analysis?, str
   if chunk == nil then
     return nil, trouble
   end
-  return Analyzer.analysis_of(chunk, Node.scope(chunk, name), source, name)
+  local analysis, refused = Analyzer.analysis_of(chunk, Node.scope(chunk, name), source, name)
+  if analysis == nil then
+    return nil, SourceParse.line(name, refused)
+  end
+  return analysis, ""
 end
 
 return Analyzer

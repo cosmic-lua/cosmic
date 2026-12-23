@@ -105,7 +105,7 @@ local function test_a_module_without_a_call_to_resolve_is_left_as_it_is_and_one_
   }, {})))
   assert(#assert(TreeProgram.splice(build, "a", "a.tl")) == 0 and #assert(TreeProgram.splice(build, "b", "b.tl")) == 0)
   local lacking, why = TreeProgram.splice(build, "nowhere", "nowhere.tl")
-  assert(lacking == nil and why:find("nowhere.tl", 1, true) ~= nil, tostring(why))
+  assert(lacking == nil and why!.text:find("nowhere.tl", 1, true) ~= nil and why!.problem == nil, why!.text)
   assert(build:parsed("a") ~= nil and not assert(build:parsed("a")).broken)
 end
 
@@ -139,7 +139,7 @@ local function test_a_splice_lowers_what_the_module_requires_once()
   assert(build:retired("cosmic.shape") and build:retired("lib.box") and build.timing.lowerings == 2)
   local program = build.program
   local done, why = TreeProgram.splice(build, "main", "main.tl")
-  assert(done ~= nil, why)
+  if done == nil then error(why.text) end
   assert(#done == 1)
   local read = assert(build:parsed("main"))
   assert(read.text:find("record_of(\"lib.box.Lid\", ", 1, true) ~= nil, read.text)

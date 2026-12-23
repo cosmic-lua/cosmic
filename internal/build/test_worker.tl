@@ -518,7 +518,7 @@ end
 local LIBRARY <const> = "cosmic/"
 local INTERNALS <const> = "internal/cosmic/"
 --- What the raise names a violation of, by the kind of its check.
-local VIOLATED <const>: {string: string} = { p = "parameter", r = "return value", f = "field" }
+local VIOLATED <const>: {string: string} = { p = "parameter", r = "return value", f = "field", l = "local" }
 
 -- The violation `note` last met, which the hook reads after it, since `note` runs under a `pcall`.
 local record Latest
@@ -546,23 +546,21 @@ local function parse_check(text: string): Check
   if spec_kind == nil or spec_at == nil then lua_error("a check of no place") end
   local check: Check = { kind = spec_kind, at = spec_at, name = "", n = 0, labels = {},
     declared = {}, kinds = {}, integral = {}, members = {}, memo = {} }
-  if check.kind ~= "p" and check.kind ~= "r" and check.kind ~= "f" then
+  if check.kind ~= "p" and check.kind ~= "r" and check.kind ~= "f" and check.kind ~= "l" then
     error("a check of no kind")
   end
   -- What is left of `fields` after the kind, the place and any name is one field for each position.
   lua_remove(fields, 1)
   lua_remove(fields, 1)
-  if check.kind == "p" or check.kind == "f" or check.kind == "r" then
-    local name = fields[1]
-    if name == nil then lua_error("a check of no name") end
-    check.name = name
-    lua_remove(fields, 1)
-  end
+  local name = fields[1]
+  if name == nil then lua_error("a check of no name") end
+  check.name = name
+  lua_remove(fields, 1)
   for index, field in lua_ipairs(fields) do
     local label, declared = field, field
-    if check.kind == "p" then
+    if check.kind == "p" or check.kind == "l" then
       local parameter, kinds_text = lua_match(field, "^([^=]*)=(.*)$")
-      if parameter == nil or kinds_text == nil then lua_error("a parameter of no kinds") end
+      if parameter == nil or kinds_text == nil then lua_error("a name of no kinds") end
       label, declared = parameter, kinds_text
     elseif check.kind == "r" then
       label = "return value " .. tostring(index)
@@ -678,10 +676,12 @@ local function note(check: Check, index: integer, value: any, absent: boolean)
     target = "parameter " .. label .. " of " .. check.name .. " (" .. check.at .. ")"
   elseif check.kind == "r" then
     target = label .. " of " .. check.name
+  elseif check.kind == "l" then
+    target = "local " .. label
   else
     target = "field " .. check.name
   end
-  local met: worker.Violation = { kind = if check.kind == "p" then "parameter" elseif check.kind == "r" then "return" else "field" end,
+  local met: worker.Violation = { kind = if check.kind == "p" then "parameter" elseif check.kind == "r" then "return" elseif check.kind == "l" then "local" else "field" end,
     at = at, target = target, declared = declared, actual = actual, count = 1 }
   keep(sites, at, met)
   latest.met = met
@@ -799,7 +799,7 @@ local function hook(_: integer, text: string, ...: any): any...
         -- Reachable only when recording runs out of memory; the row keeps the verdict out, which fails safe.
         if not noted then note_unreadable("a violation it could not record", check.at) end
         local met = latest.met
-        -- A parameter declared under cosmic/ or internal/cosmic/, or a return value or a field written in its library code (not a test,
+        -- A parameter declared under cosmic/ or internal/cosmic/, or a return value, a field written or a local in its library code (not a test,
         -- which writes a wrong value on purpose to see it refused), that meets a kind its declaration refuses ends the
         -- call, at the first one: either the code or the declaration is wrong, and both are fixed.
         if noted and (lua_sub(check.at, 1, #LIBRARY) == LIBRARY or lua_sub(check.at, 1, #INTERNALS) == INTERNALS) and

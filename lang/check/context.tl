@@ -57,6 +57,7 @@ local enum Role
   "parameter"
   "return"
   "field"
+  "local"
 end
 
 --- A value that crosses a typed boundary of the program, for a run that checks it at the boundary
@@ -70,8 +71,8 @@ end
 local record Boundary
   id: integer
   role: Role
-  --- The name of the parameter (`""` for a return value, `R.f` for a field), and its position among the function's
-  --- parameters, the values of the `return` or the targets of the assignment, from 1.
+  --- The name of the parameter (`""` for a return value, `R.f` for a field) or the local, and its position among the
+  --- function's parameters, the values of the `return`, the targets of the assignment or the locals of the statement, from 1.
   name: string
   param: integer
   --- The function as the program calls it (`f`, `R.m`, `C.m`, or `function` for one with no name).
@@ -81,7 +82,7 @@ local record Boundary
   --- it is what the position wants of every list the function answers with that many values.
   type: Type
   optional: boolean
-  --- The offset and the line of the first token of the function, the `return` or the assignment.
+  --- The offset and the line of the first token of the function, the `return`, the assignment or the `local`.
   at: integer
   y: integer
 end
@@ -391,6 +392,9 @@ local record Ctx
   mut member_node: Ast.Node?
   --- The call argument being checked: [`Naming.report`] gives it to the error it files.
   mut argument: Codes.Argument?
+  --- The module of the declaration that wants the value being checked, where that value is a field of a literal or a
+  --- receiver and not an `argument`; "" for any other.
+  mut wanted_by: string
   --- Added to the fix of an error reported now: what a call spilling values into later parameters did ([`Calls.spill_note`]).
   mut spill: string?
   --- The loops being walked, innermost last.

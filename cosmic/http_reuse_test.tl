@@ -8,6 +8,7 @@ local Http = require("cosmic.http")
 local Server = require("cosmic.http.server")
 local Test = require("cosmic.test")
 local HttpsFixture = require("internal.build.https_fixture")
+local Testing = require("cosmic.clock.testing")
 local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
@@ -42,6 +43,7 @@ end
 --- drops as it goes, so it takes one only within seconds of the last
 --- response, and a new one after.
 local function test_a_post_takes_no_connection_long_idle()
+  local _time <close> = Testing.hold()
   serving(function(base: string)
     local function posted(): string
       return assert(Http.request("POST", base, { timeout_ns = Clock.seconds(20), roots = "none",

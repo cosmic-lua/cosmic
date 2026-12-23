@@ -10,7 +10,7 @@ local ParseDerive = require("internal.build.parse_derive")
 local Scopes = require("lang.scopes")
 local RecordCalls = require("internal.build.syntax_record_calls")
 local RecordSplices = require("internal.build.syntax_record_splices")
-local type SourceParse = require("internal.build.source_parse")
+local SourceParse = require("internal.build.source_parse")
 local SyntaxNode = require("internal.build.syntax_node")
 local positions = require("internal.build.positions")
 local gen_syscalls = require("internal.build.gen_syscalls")
@@ -143,23 +143,24 @@ end
 --- with the text resolved. Answers the splices made, the last in the source first, none where the text has no such
 --- call. The build tells the module's errors at their places in the file ([`SourceParse.Source.steps`]).
 --- Nil and why where a call cannot be resolved.
-function TreeProgram.splice(build: Driver.Build, module: string, file: string): {RecordCalls.Splice}?, string
+function TreeProgram.splice(build: Driver.Build, module: string, file: string): ({RecordCalls.Splice}) | (nil, Driver.Told)
   local read = build:parsed(module)
   if read == nil then
-    return nil, file .. ": the new checker's build has no module " .. module
+    return nil, { file = file, text = file .. ": the new checker's build has no module " .. module }
   end
   if not RecordSplices.mentions(read.text) then
-    return {}, ""
+    return {}
   end
   -- The calls are read of the module lowered as it stands, which the build then forgets for the text resolved, with
   -- the modules that require it (a cycle). The others it requires stay lowered, unless the replacement begins a new
   -- program.
   local found = RecordSplices.splices(build, module, file, read.text)
-  if found.refusal ~= "" then
-    return nil, found.refusal
+  local refusal = found.refusal
+  if refusal ~= nil then
+    return nil, { text = SourceParse.line(file, refusal), file = file, problem = refusal }
   end
   if #found.splices == 0 then
-    return {}, ""
+    return {}
   end
   local resolved = RecordCalls.spliced(read.text, found.splices)
   local steps: mut {SourceParse.Step} = { { text = read.text, splices = RecordCalls.pieces(found.splices) } }
@@ -170,9 +171,9 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
     steps[#steps + 1] = step
   end
   if build:replace(module, resolved, nil, steps) == nil then
-    return nil, file .. ": the new checker's build lost the module " .. module
+    return nil, { file = file, text = file .. ": the new checker's build lost the module " .. module }
   end
-  return found.splices, ""
+  return found.splices
 end
 
 --- The modules each file requires, with the text they were read from. One entry per file, replaced when its text changes.

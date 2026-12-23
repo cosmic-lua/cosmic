@@ -1,3 +1,4 @@
+/* The module store (store.h): the databases that `require` reads. */
 #define _POSIX_C_SOURCE 200809L /* unsetenv */
 
 #include "store.h"

@@ -1,3 +1,4 @@
+/* The sweep of the reserved COSMIC_PORTABLE_* names from the environment. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "environment.h"

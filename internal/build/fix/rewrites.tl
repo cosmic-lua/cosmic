@@ -67,7 +67,7 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
     end
     local spliced, splice_trouble = TreeProgram.splice(build, module, file)
     if spliced == nil then
-      notes[#notes + 1] = "no rewrites of " .. file .. ": " .. splice_trouble
+      notes[#notes + 1] = "no rewrites of " .. file .. ": " .. splice_trouble.text
     end
     build:lower({ module })
     return build:result(module, true)

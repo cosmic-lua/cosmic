@@ -9,6 +9,7 @@ local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Route = require("internal.cosmic.relay_route")
+local Testing = require("cosmic.clock.testing")
 local type Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local raw = require("internal.cosmic.socket")
@@ -193,6 +194,7 @@ end
 --- relay end though none of them is answered, and takes the next request
 --- once one is.
 local function test_a_starter_at_its_most_requests_sees_a_slot_and_the_end()
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local pair = assert(raw.pair())
     local starter, relay = assert(pair[1]), assert(pair[2])
@@ -242,7 +244,7 @@ local function test_a_starter_at_its_most_requests_sees_a_slot_and_the_end()
     assert(Clock.sleep(Clock.ms(1100)))
     assert(not serving:has_ended(), "the serving ended while its relay lives")
     assert(relay:close())
-    assert(serving:join(Clock.seconds(30)))
+    assert(serving:join(Clock.seconds(2)))
     release:notify_all()
     -- An ask unanswered waits until its deadline: its relay would be gone.
     for _, task in ipairs(asks) do
@@ -334,6 +336,7 @@ end
 --- A routed connection outlives the dial's timeout: the time a dial was
 --- given holds the connecting alone, not each later read.
 local function test_a_routed_connection_idles_past_the_dial_timeout()
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local listener, server = echo_server()
     local channel = assert(raw.pair())
@@ -349,7 +352,7 @@ local function test_a_routed_connection_idles_past_the_dial_timeout()
     assert(exactly(conn, 4) == "late")
     local _, _ = conn:close()
     assert(relay:close())
-    assert(serving:join(Clock.seconds(30)))
+    assert(serving:join(Clock.seconds(2)))
     assert(starter:close())
     server:cancel()
     assert(listener:close())
@@ -403,6 +406,7 @@ end
 --- client sends nothing, is not half-closed; a connection with none either
 --- way is closed.
 local function test_a_one_way_transfer_outlives_the_idle_time()
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local ended_after = -1
@@ -430,13 +434,16 @@ local function test_a_one_way_transfer_outlives_the_idle_time()
     end)
     local conn = Connection.new(assert(Route.ask(relay:fd(), "db", 5432, Clock.seconds(5))), Clock.seconds(20))
     assert(exactly(conn, 40) == ("."):rep(40))
+    local idle_since = Clock.monotonic_ns()
     local last = conn:read()
     assert(last == false, "an idle connection is closed")
+    local idle = Clock.monotonic_ns() - idle_since
+    assert(idle >= Clock.ms(1400) and idle < Clock.seconds(4), "closed after " .. tostring(idle // Clock.ms(1)) .. " ms")
     assert(server:join())
     assert(ended_after == 40, "the client's side was ended after " .. tostring(ended_after) .. " of 40")
     local _, _ = conn:close()
     assert(relay:close())
-    assert(serving:join(Clock.seconds(30)))
+    assert(serving:join(Clock.seconds(2)))
     assert(starter:close())
     assert(listener:close())
   end)

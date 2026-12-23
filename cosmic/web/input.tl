@@ -329,16 +329,14 @@ local function shown(name: string): string
 end
 
 --- The status and code a failed read of a multipart body has: the
---- parser's own reasons are the client's malformed body, any other is the
---- body source's (see [`read_failed`]).
-local function multipart_failed(why: Failure, limit: integer): Types.Invalid
+--- parser's own refusal is the client's malformed body; one the body's
+--- source gave (`of_source`) is that source's (see [`read_failed`]).
+local function multipart_failed(why: Failure, limit: integer, of_source: boolean): Types.Invalid
   if why == OVER_LIMIT then
     return stop(413, "body", "", "too_large", ("the body is over the limit, max_bytes = %d"):format(limit))
   end
-  if why.message:find("^multipart: ") then
-    return stop(400, "body", "", "malformed", tostring(why))
-  end
-  return read_failed(why)
+  if of_source then return read_failed(why) end
+  return stop(400, "body", "", "malformed", tostring(why))
 end
 
 --- The charset a part's Content-Type names, lowercase; "" for none.
@@ -346,22 +344,34 @@ local function part_charset(content_type: string): string
   return content_type:lower():match(";%s*charset%s*=%s*\"?([^\";%s]*)") or ""
 end
 
+--- What a Reader that counts ([`counted`]) has done so far.
+local record Passed
+  --- The bytes it passed.
+  mut bytes: integer
+  --- What it failed with, once it has.
+  mut failure?: Failure
+end
+
 --- A Reader over `source` that fails with [`OVER_LIMIT`] when it would pass
---- `limit` bytes, and the count of the bytes it passed so far.
-local function counted(source: Stream.Reader, limit: integer): Stream.Reader, function(): integer
-  local passed: integer = 0
+--- `limit` bytes, and what it passed so far.
+local function counted(source: Stream.Reader, limit: integer): Stream.Reader, Passed
+  local passed: Passed = { bytes = 0 }
+  local function failed(why: Failure): nil, Failure
+    passed.failure = why
+    return nil, why
+  end
   local reader: Stream.Reader = { -- checked: literal_shape
     read = function(_self: Stream.Reader, max?: integer): (string | false) | (nil, Failure)
-      local chunk, why = source:read(math.min(max or CHUNK, limit + 1 - passed))
-      if chunk == nil then return nil, why end
+      local chunk, why = source:read(math.min(max or CHUNK, limit + 1 - passed.bytes))
+      if chunk == nil then return failed(why) end
       if chunk == false then return false end
-      passed = passed + #chunk
-      if passed > limit then return nil, OVER_LIMIT end
+      passed.bytes = passed.bytes + #chunk
+      if passed.bytes > limit then return failed(OVER_LIMIT) end
       return chunk
     end,
     close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
   }
-  return reader, function(): integer return passed end
+  return reader, passed
 end
 
 --- The file an upload is being written to, where the closer of a killed
@@ -454,7 +464,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   end)
   -- The body is spent from here, whatever the outcome: a later reader of
   -- the bytes is told so, not given an empty body.
-  local source, total = counted(req.raw.body, limit)
+  local source, passed = counted(req.raw.body, limit)
   if req.body_text == nil then
     req.body_failure = Failure.new("http: the multipart body was already read")
   end
@@ -466,13 +476,14 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   -- same where the source failed (its limit, a timeout), and that they
   -- are read already where the parser refused them.
   local function read_stopped(why: Failure): Types.Parsed<Input.Multipart>
-    if req.body_text == nil and not why.message:find("^multipart: ") then
+    local of_source = why == passed.failure
+    if req.body_text == nil and of_source then
       -- The limit is this read's, which the caller may have set, not the server's.
       req.body_failure = if why == OVER_LIMIT then
         Failure.coded(("http: the multipart body was over the limit, max_bytes = %d"):format(limit), 413)
         else why end
     end
-    return stop_with(multipart_failed(why, limit))
+    return stop_with(multipart_failed(why, limit, of_source))
   end
   local function storage_failed(why: string): Types.Parsed<Input.Multipart>
     m:discard()
@@ -595,7 +606,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   end
   local _, _ = reader:close()
   settled = true
-  m.size = total()
+  m.size = passed.bytes
   if #spooled.kept > 0 or spooled.made ~= nil then
     -- The app closes a request's bodies when the handler has returned, or
     -- once a reply that streams a Reader is written: the files go with
