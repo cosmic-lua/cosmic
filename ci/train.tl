@@ -1510,7 +1510,9 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
   train_of(suspects, if whole then c.most else (#suspects + 1) // 2 end, again, base, under)
   -- With no other train to test, the other half goes at once.
   if under == nil then train_of(suspects, c.most, again, MAIN) end
-  if made == 0 and #going == 0 and by_hand == "" then said[#said + 1] = "no pull request can board: no train" end
+  if made == 0 and #going == 0 and by_hand == "" then
+    said[#said + 1] = "no pull request can board: no train"
+  end
   return table.concat(said, "\n")
 end
 
