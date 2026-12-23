@@ -474,7 +474,7 @@ local function test_a_terminal_that_is_not_stdins_fails_the_start_at_the_termina
   end
 end
 
---- An xcrun shim of /usr/bin (git here) cannot run under a profile, so a
+--- An xcrun shim of /usr/bin (git here) needs more than a start grants, so a
 --- start runs the tool it would run in its place, argv as given: the
 --- host's git, of the developer directory xcode-select chose, runs under
 --- the "system" profile and a grant to read that directory. A DEVELOPER_DIR of the caller's own steers no
@@ -672,7 +672,7 @@ local function test_a_shell_runs_xcrun_shims_the_policy_grants(tmp: string)
   if sys.stat(agreed) ~= nil then grants[#grants + 1] = { path = agreed, letters = "r" } end
   local result = assert(Child.run({ SH, "-c", "git --version && python3 -c 'print(1)' && make" }, { cwd = work,
     policy = { grants = grants, setup = { set_env = { PATH = "/usr/bin:/bin", HOME = work }, tmp = true } },
-    stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(30) }))
+    stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(25) }))
   expect(result.ok and (result.stdout or ""):find("^git version [^\n]*\n1\nbuilt\n$") ~= nil, result)
 end
 

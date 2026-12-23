@@ -3583,8 +3583,8 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     if real == nil then return nil, trouble! end
     path = real
   end
-  -- An xcrun shim of /usr/bin (git, python3, make, ...) cannot run under a
-  -- profile ([`Rules.loaders`]): the start runs the developer directory's
+  -- An xcrun shim of /usr/bin (git, python3, make, ...) needs more than
+  -- a start grants ([`Rules.loaders`]): the start runs the developer directory's
   -- tool the shim would run in its place, with the SDKROOT xcrun would set,
   -- argv as given; a script whose interpreter is a shim, the tool with the
   -- script ahead of its arguments.

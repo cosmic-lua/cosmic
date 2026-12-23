@@ -885,10 +885,10 @@ end
 --- nil where `env` names SDKROOT already or neither is there.
 ---
 --- A start under a policy starts the tool with that SDKROOT, argv as
---- given, as the shim runs under no such grants as a start makes
---- ([`Sandbox.loaders`]). The start grants the tool alone: what else of the developer directory it
---- reads (git's libexec, python3's framework, clang's SDK) is the
---- policy's to grant. A script whose `#!` line names a shim, or names
+--- given, as the shim needs more than a start grants
+--- ([`Sandbox.loaders`]). The start grants the tool alone: what else of
+--- the developer directory it reads (git's libexec, python3's framework,
+--- clang's SDK) is the policy's to grant. A script whose `#!` line names a shim, or names
 --- /usr/bin/env and a name it finds a shim for, starts that shim's tool
 --- with the script ([`XcrunStart`]'s `argv`), where env searches an
 --- absolute PATH. xcrun itself, TOOLCHAINS, env with flags (`-S`) or
@@ -900,8 +900,9 @@ end
 --- part of: /Library/Developer/CommandLineTools, or the whole Xcode .app
 --- (xcodebuild loads frameworks beside its Developer directory) with `r`
 --- to /Library/Preferences/com.apple.dt.Xcode.plist, which says that the
---- license was agreed to. Without `tmp` each shim looks its tool up again,
---- which takes seconds.
+--- license was agreed to. Without `tmp`, cc has no directory for its
+--- temporary files and fails, and each shim of an Xcode runs xcodebuild
+--- again to find its tool, which takes seconds.
 ---
 ---     print(Sandbox.xcrun_start("/bin/sh")) -- nil
 function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}): Sandbox.XcrunStart?
