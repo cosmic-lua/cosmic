@@ -559,6 +559,7 @@ stays. These orders need none:
 - `*`, `/`, `//` and `%` under `+` and `-`, and `^` in other arithmetic: `a + b * c ^ 2`
 - a chain of `+` and `-`, or of one of `*`, `..`, `and`, `or`, `&`, `|` and `~`: `a - b + c`
 - a sign, `#` or `~` before one operand: `-a * b`, `#xs + 1`
+- a `not` before an `is`, which is read first, or before another `not`: `not v is string`
 
 So `(p and q) or r`, `(a * b) / c`, `-(a ^ b)` and `(not p) == q` are written with theirs. So is a chain of `/`, `//`,
 `%`, `^`, `<<` or `>>`, where the grouping changes the result: `(a / b) / c`. A chunk of `cosmic -e` is held to none of
