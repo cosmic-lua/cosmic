@@ -838,7 +838,8 @@ local function test_a_call_that_asks_after_a_process_is_held_to_the_process_itse
     call("sched_setattr", "EPERM", 0),
     call("madvise", "allow", 0, 4096, 4), call("madvise", "allow", 0, 4096, 8),
     call("madvise", "EPERM", 0, 4096, 9), call("madvise", "EPERM", 0, 4096, 100),
-    call("madvise", "EPERM", 0, 4096, 101), call("madvise", "EPERM", 0, 4096, 12),
+    call("madvise", "allow", 0, 4096, 102), call("madvise", "allow", 0, 4096, 103),
+    call("madvise", "EPERM", 0, 4096, 101), call("madvise", "EPERM", 0, 4096, 104), call("madvise", "EPERM", 0, 4096, 12),
     call("sched_setscheduler", "EPERM", 1), call("get_robust_list", "EPERM", 1),
     -- prlimit64 reads: a pid of its own, and no new limit.
     call("prlimit64", "allow", 0, 7, 0, 0x7000), call("prlimit64", "allow", pid, 7, 0, 0x7000),

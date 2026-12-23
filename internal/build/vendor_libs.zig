@@ -919,9 +919,12 @@ pub fn vendorLibraries(
     // (where the guard is at most a quarter of the page) and checks the
     // first 16 bytes after the size asked for, which the canary at the
     // block's end does not cover. Against level 4 on x86_64: the suite
-    // no slower, allocation micro-benches 0-7%. Each guard splits a
-    // mapping, so a heap of gigabytes of small blocks nears Linux's
-    // vm.max_map_count; a guard that cannot be made is skipped, not
+    // no slower, allocation micro-benches 0-7%. A guard is set in the
+    // page tables on Linux 6.13 and later
+    // (patch/mimalloc/02-guard-pages-split-no-mapping.txt). An older
+    // kernel's splits a mapping, so there a heap of about 2 GB of small
+    // blocks reaches vm.max_map_count, and every mmap and child start
+    // fails with ENOMEM. A guard that cannot be made is skipped, not
     // fatal. A macOS core keeps the system's malloc, which returns
     // memory already; the archive is compiled for it and never linked.
     //
