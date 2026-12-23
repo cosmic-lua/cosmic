@@ -396,6 +396,33 @@ local function test_a_matching_branch_makes_up_for_one_that_ran_out_of_levels()
   assert(not ok and assert(why).message:find("nested past 64", 1, true) ~= nil)
 end
 
+--- The first member to fail by the order of the names is the one reported: where the schema names them all, or not all, or
+--- far more than there are, or refuses the rest.
+local function test_the_first_failure_of_an_object_does_not_change()
+  local named: mut {string} = {}
+  local held: mut {string} = {}
+  for i = 1, 40 do
+    named[#named + 1] = ('"m%02d":{"type":"integer"}'):format(41 - i)
+    held[#held + 1] = ('"m%02d":%s'):format(i * 7 % 41, if i * 7 % 41 < 5 then "1" else '"x"' end)
+  end
+  local properties = '"properties":{' .. table.concat(named, ",") .. "}"
+  local all = "{" .. table.concat(held, ",")
+  local cases: {{string}} = {
+    { "{" .. properties .. "}", all .. "}", "/m05" },
+    { "{" .. properties .. "}", all .. ',"a":1}', "/m05" },
+    { "{" .. properties .. "}", '{"m09":"x","m07":"x"}', "/m07" },
+    { "{" .. properties .. ',"additionalProperties":false}', all .. "}", "/m05" },
+    { "{" .. properties .. ',"additionalProperties":false}', all .. ',"m04a":1}', "/m04a" },
+    { "{" .. properties .. ',"additionalProperties":{"type":"null"}}', all .. ',"m05a":1}', "/m05" },
+  }
+  for i, case in ipairs(cases) do
+    local ok, why = schema_of(case[1]!):check(decoded(case[2]!))
+    assert(not ok and assert(why).path == case[3], tostring(i) .. ": " .. tostring(why))
+  end
+  local refused, bad = JsonSchema.compile(decoded('{"properties":{"d":1,"c":1,"b":1,"a":1,"e":1}}'))
+  assert(refused == nil and assert(bad).path == "/properties/a", tostring(bad))
+end
+
 --- Every check of an object reads all its names, so they count as steps: two branches that hold one another double the
 --- checks of a wide object at each level above it.
 local function test_the_names_of_a_wide_object_count_as_steps()
