@@ -13,6 +13,7 @@ local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local Testing = require("cosmic.clock.testing")
 local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 
@@ -337,6 +338,7 @@ local function test_a_later_https_request_reuses_its_connection()
 end
 
 local function test_a_kept_connection_the_server_closed_is_dialed_again()
+  local _time <close> = Testing.hold()
   local asked: mut {string} = {}
   local ports: mut {integer} = {}
   served({
@@ -475,6 +477,7 @@ local function test_a_finished_response_left_open_lets_the_run_end()
 end
 
 local function test_a_timeout_is_not_hidden_by_a_kept_connection_given_up()
+  local _time <close> = Testing.hold()
   local current: Netstack.Stack? = nil
   local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
     return assert(current):dial("100.64.1.2", port, { timeout_ns = Clock.seconds(10) })
@@ -955,6 +958,7 @@ end
 --- A refusal cut short over TLS, which ends with a word of its own, is no
 --- whole answer: the failure says what cut it.
 local function test_a_refusal_cut_short_over_tls_fails()
+  local _time <close> = Testing.hold()
   local stalled: Stalled = { first = true, asked = false, skip = nil }
   served_at_loopback(true, function(_: Server.Request): Server.Reply
     return { status = 403, body = stalled }

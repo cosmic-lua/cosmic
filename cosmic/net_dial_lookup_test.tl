@@ -7,6 +7,7 @@ local Dns = require("cosmic.dns")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
+local Testing = require("cosmic.clock.testing")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
@@ -119,10 +120,12 @@ end
 
 --- So they are at the dial's own deadline, the other lookup still open.
 local function test_a_dial_refused_everywhere_says_so_at_its_deadline()
+  local time <close> = Testing.hold()
   with_server({ after_ns = 0, rcode = 0, address = "127.0.0.1" }, SILENT, function(resolve: Net.ResolveOptions)
     local listener, port = live()
     assert(listener:close())
     local conn, why = Net.dial("dial.example.test", port, { resolve = resolve, timeout_ns = Clock.seconds(3) })
+    assert(time:passed() >= Clock.seconds(3) and time:passed() < Clock.seconds(4), tostring(time:passed()))
     assert(conn == nil and why.kind == "other" and
         why.message == "dial.example.test:" .. tostring(port) .. ": 127.0.0.1: Connection refused", tostring(why))
   end)
@@ -131,6 +134,7 @@ end
 --- A handshake dropped at the only address found is the dial's failure,
 --- whether the other family has no address or never answers.
 local function test_a_handshake_dropped_with_no_address_left_is_the_failure()
+  local time <close> = Testing.hold()
   for _, six in ipairs({ { after_ns = Clock.ms(200), rcode = 0 }, SILENT }) do
     with_server({ after_ns = 0, rcode = 0, address = "127.0.0.1" }, six, function(resolve: Net.ResolveOptions)
       local listener, port = live()
@@ -148,6 +152,7 @@ local function test_a_handshake_dropped_with_no_address_left_is_the_failure()
           why.message:find("; $") == nil and why.message:find(Poll.TIMEOUT, 1, true) == nil, why.message)
     end)
   end
+  assert(time:passed() < Clock.seconds(5), tostring(time:passed()))
 end
 
 --- A cancel ends a dial that has only its lookup to wait for, and so does
