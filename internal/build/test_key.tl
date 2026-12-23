@@ -20,7 +20,7 @@
 ---
 --- Held alone, its requires are not walked: what it reaches beyond the
 --- modules the harness holds is outside internal/build/harness_epoch.tl's `library`
---- rule (the TODO at `key_roots`).
+--- rule (`key_own` says why).
 
 local type Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -373,12 +373,10 @@ local harness_own <const>: {string} = { "internal.build.test_sandbox", "internal
 --- are not walked, and none of those decides a grant: cosmic.sandbox.seatbelt
 --- compiles a profile only on macOS, where no worker is sandboxed, so it
 --- is not held (internal/build/harness_epoch_test.tl's `unheld_split` says so too).
--- TODO: move the translation of a worker's policy into spawn's
--- options into internal.build.confine, which the harness holds already, and
--- drop cosmic.child from here and from internal/build/harness_epoch.tl's
--- `library`, once cosmic.child's `start` takes spawn's sandbox as it is
--- (the TODO above its `raw.spawn` call, which would offer the rest of
--- it): today only cosmic.child reaches spawn for the runner.
+---
+--- cosmic.child is held, not a translation of the runner's own in
+--- internal.build.confine: that would be a second copy of the code that
+--- holds a child, to keep as strict as the first.
 local harness_alone <const>: {string} = { "cosmic.child", "cosmic.child.hold", "cosmic.sandbox",
   "cosmic.sandbox.policy" }
 
@@ -401,12 +399,10 @@ local harness_alone <const>: {string} = { "cosmic.child", "cosmic.child.hold", "
 --- holds the harness's digest ([`Harness`]'s `digest`), and a fix to any
 --- of it moves them all. The epoch (internal/build/harness_epoch.tl) stays for
 --- what no module's code says.
--- TODO: walk internal.build.test_key as `key_roots` are, so what it requires is
--- held and bound by internal/build/harness_epoch.tl's `library` rule, once it takes
--- what it needs of internal.build.importer, internal.build.closure_store, internal.build.schema,
--- cosmic.store and cosmic.clock from the modules the harness holds or
--- from raw bindings: held alone, as internal.build.test was whole, what it requires
--- beyond [`key_code`] is outside the rule.
+---
+--- internal.build.test_key and internal.build.stamp are held alone, not walked as `key_roots`
+--- are: their requires reach the compiler and the checker, through internal.build.importer
+--- among others, so an edit to either would run every test again.
 local key_roots <const>: {string} = { "internal.build.declared_key", "internal.build.shared_verdicts",
   "internal.build.host_requires", "internal.build.lua_tail" }
 local key_own <const>: {string} = { "internal.build.test_key", "internal.build.stamp" }
@@ -1311,9 +1307,6 @@ end
 -- None stands where o/bin holds any other program, which its key would hold by its rest alone.
 -- A process that cannot tell what it read (core/coverage.c) is a read of every module: another program (`sh`, `git`),
 -- one killed, one its sandbox keeps from the directory of the reports.
---
--- TODO: carry the parts in the launcher's seed ([`declared_key.launcher_seed`]), as the program's identity is, so that a
--- run a test starts digests none and every run can take account of reads. It waits on nothing.
 
 --- How long a row of `observed_passes` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
@@ -3812,13 +3805,11 @@ end
 --- build directory's cosmic.db ([`given_store`]), and runs the core on the sealed
 --- database of its closure ([`sealed_for`]); nothing keeps it from the
 --- program's own file, which only a sandbox hides.
---- TODO: hand that store on to what the test starts, once a cosmic
---- run can be told which store to read in place of its tree's
---- projection (a variable cmd.cosmic.tree_root reads): today a process
---- the test starts, which a sandbox would give the closure store in
---- place of the projection, reads the whole projection, which its key holds
---- only by the closure store's bytes; a Linux leg's sandbox
---- enforces what macOS trusts.
+---
+--- A process the test starts, which a sandbox would give the closure
+--- store in place of the projection, reads the whole projection here,
+--- which its key holds only by the closure store's bytes: a Linux leg's
+--- sandbox enforces what macOS trusts.
 local function place_unsandboxed(s: Starting): Prepared?
   local rec, job, scratch = s.rec, s.job, s.scratch
   local store, store_trouble = given_store(rec, job.m)
