@@ -118,3 +118,17 @@ local function test_trusted_lists_what_a_file_rests_on(tmp: string)
     assert(refused.code == 2 and refused.err:find("--trusted takes the files to read", 1, true) ~= nil, refused.err)
   end
 end
+
+--- A refusal repeats a file's name and its source, and shows neither to the terminal as a control sequence, nor does
+--- the hint that a file run alone belongs to a project.
+local function test_a_refusal_escapes_a_hostile_name_and_source(tmp: string)
+  local hostile = "\27]0;PWNED\7"
+  local root = tmp .. "/hostile"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/b.tl", "return {}\n"))
+  local name = "a" .. hostile .. ".tl"
+  assert(Fs.write(root .. "/" .. name, 'local b = require("b")\nprint(b)\n'))
+  local ran = tool_fixture.cosmic(root, { "--standalone", name })
+  assert(ran.code ~= 0 and ran.err:find("PWNED.* belongs to a project") ~= nil, ran.err)
+  assert((ran.out .. ran.err):find("[\27\7]") == nil, ("%q"):format(ran.err))
+end

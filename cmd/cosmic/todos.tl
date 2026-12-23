@@ -16,6 +16,7 @@ local reboot = require("internal.build.reboot")
 local todos = require("internal.build.todos")
 local todo_scan = require("internal.build.todo_scan")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local TerminalText = require("internal.build.terminal_text")
 local log = logger.log
 
 local record verb
@@ -300,7 +301,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   local files: mut {string:boolean} = {}
   local file_count = 0
   for _, todo in ipairs(listed) do
-    log:say(todos.render(todo))
+    log:say(TerminalText.lines(todos.render(todo)))
     if files[todo.file] ~= true then
       files[todo.file] = true
       file_count = file_count + 1

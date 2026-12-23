@@ -129,6 +129,12 @@ local function test_a_directory_that_cannot_be_read_may_hold_the_other_name(tmp:
   -- The cap holds the directory: a file of many names granted beside it may be one of its own.
   local shut_cap: Sandbox.Grant = { at_most = base .. "/work", letters = "r" }
   local capped = unreached({ grants = { { path = base, letters = "rwc" }, shut_cap } })
+  -- One whose names may be read, but not what each is, may hold it as well.
+  assert(sys.chmod(shut, 448))
+  assert(Fs.write(shut .. "/other", "other"))
+  assert(sys.chmod(shut, 256))
+  local listed = unreached({ grants = { above, work, cap } })
+  assert(sys.chmod(shut, 0))
   -- With a name in neither, it may.
   assert(sys.link(base .. "/config", base .. "/data/apart"))
   local apart = unreached({ grants = { { path = base .. "/data/.git", letters = "rwc" },
@@ -139,6 +145,7 @@ local function test_a_directory_that_cannot_be_read_may_hold_the_other_name(tmp:
   assert(sys.chmod(shut, 448)) -- 0700
   assert(plain == "" and lone == "", plain .. lone)
   assert(granted:find(shut .. ", which cannot be read", 1, true) ~= nil, granted)
+  assert(listed == granted, listed)
   assert(apart:find("a cap holds " .. shut .. ", which cannot be read", 1, true) ~= nil, apart)
   -- Both names of the file lie in the grant, so none is left to lie in the cap.
   assert(capped == "", capped)

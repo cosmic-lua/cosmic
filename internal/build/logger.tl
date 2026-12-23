@@ -5,6 +5,7 @@
 
 local Fs = require("cosmic.fs")
 local Log = require("cosmic.log")
+local TerminalText = require("internal.build.terminal_text")
 
 --- The lines `log:say` was given while they are held ([`logger.hold`]), or nil where they are written.
 local record Holding
@@ -30,7 +31,9 @@ local class Held
 end
 
 local record logger
-  --- The logger, whose complaints carry "cosmic".
+  --- The logger, whose complaints carry "cosmic", with what a terminal would act on in them escaped
+  --- ([`TerminalText.lines`]): a complaint repeats what a file or its name said. `say` writes a line as it is, since a
+  --- verb's stdout may be data; a caller whose line repeats hostile text escapes it first.
   mut log: Log.Logger
   --- The descriptor `log:say` writes to: stdout, unless the verb sets it to stderr because its stdout is data
   --- another program reads (`cosmic test --list`), which it then writes itself.
@@ -42,6 +45,9 @@ local record logger
 end
 
 logger.said_to = Fs.stdout
+
+--- The logger of a program, which writes a line as it is.
+local raw <const> = Log.new("cosmic")
 
 logger.log = {
   name = "cosmic",
@@ -55,7 +61,9 @@ logger.log = {
     if not wrote then return false, tostring(why) end
     return true, ""
   end,
-  complain = Log.new("cosmic").complain,
+  complain = function(self: Log.Logger, line: string): boolean, string
+    return raw.complain(self, TerminalText.lines(line))
+  end,
 }
 
 --- Holds what `log:say` writes until the `<close>` local of the result ends, which writes it to stderr: a run that
@@ -78,7 +86,7 @@ end
 --- took (`fix: 3 Teal files, 0 fixed, 12 ms`), or why it found nothing.
 --- False and why when the write fails, as [`Log.Logger.say`] returns.
 function logger.summary(verb: string, detail: string): boolean, string
-  local wrote, why = Fs.put(Fs.stderr, verb .. ": " .. detail .. "\n")
+  local wrote, why = Fs.put(Fs.stderr, verb .. ": " .. TerminalText.lines(detail) .. "\n")
   if not wrote then return false, tostring(why) end
   return true, ""
 end

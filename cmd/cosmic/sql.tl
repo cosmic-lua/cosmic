@@ -50,6 +50,7 @@ local dataset = require("internal.build.dataset")
 local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local work = require("internal.build.work")
+local TerminalText = require("internal.build.terminal_text")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
 local _ = require("internal.build.reads.all")
 
@@ -1109,7 +1110,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   local started = Clock.monotonic_ns()
   local to = output or standard
   local function complain(line: string)
-    to.err("cosmic: sql: " .. line)
+    to.err("cosmic: sql: " .. TerminalText.lines(line))
   end
   local function summarize(detail: string)
     to.summary(detail .. ", " .. clock.took(started))
