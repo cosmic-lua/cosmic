@@ -84,6 +84,15 @@ local function test_a_place_after_a_template_and_a_completed_call_keeps_its_colu
   end
 end
 
+local function test_a_call_refused_after_a_template_is_told_at_its_column()
+  local line = 'local s = Template.text("{{.a}}", { a = "x" }) local I = Shape.record_of("Missing")'
+  local made = checked(HEAD .. 'local Shape = require("cosmic.shape")\n' .. line .. "\nreturn s, I\n")
+  local wanted = "t.tl:3:" .. tostring((assert(line:find("Shape.record_of", 1, true)))) .. ": Shape.record_of(\"Missing\"): "
+  local told = table.concat(made.lines, "\n")
+  assert(made.code == nil and told:find(wanted, 1, true) ~= nil and told:find("(call_not_completed): name a record", 1, true) ~= nil,
+    wanted .. "\n" .. told)
+end
+
 local function test_a_literal_alone_is_its_text_and_a_slot_in_it_is_refused()
   local plain = checked(HEAD .. 'return Template.text("3 files")\n')
   local got = run(plain)

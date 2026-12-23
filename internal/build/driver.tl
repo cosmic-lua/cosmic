@@ -69,9 +69,6 @@ local record Driver
 
   --- A line that refuses a module, and what it tells: an error or a warning, how many errors a line has
   --- ([`Ceilings.Count`]), or neither, where another part of the build words it.
-  --
-  -- TODO: give a problem to the refusals of [`TreeProgram.splice`] (a call of [`Shape.record_of`]), which name a place in their
-  -- text alone (`file:line:`), once the resolvers of the calls return the place, the code and the fix of each.
   record Told
     --- The line as a build prints it.
     text: string

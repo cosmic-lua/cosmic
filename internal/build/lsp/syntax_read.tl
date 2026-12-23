@@ -9,6 +9,7 @@ local Globals = require("internal.build.syntax_globals")
 local Lexer = require("lang.lexer")
 local Node = require("internal.build.syntax_node")
 local Pipeline = require("internal.build.pipeline")
+local RecordCalls = require("internal.build.syntax_record_calls")
 local RecordSplices = require("internal.build.syntax_record_splices")
 local ShapeSpecs = require("internal.build.syntax_shape_specs")
 local Sqlite = require("cosmic.sqlite")
@@ -67,7 +68,7 @@ end
 --- reading. `count` is called when the text has a call of [`Shape.record_of`], to tell the session how many it found whole. With
 --- `recovered`, the calls of a text that does not parse are found too.
 function syntax_read.splices(build: Driver.Build, name: string, text: string, path: string,
-                             count: function(), recovered?: boolean): ShapeSpecs.Found
+                             count: function(), recovered?: boolean): RecordCalls.Found
   if text:find("record_of(", 1, true) ~= nil then count() end
   return RecordSplices.splices(build, path, name, text, recovered)
 end
@@ -200,7 +201,7 @@ end
 --- The refusals `told` tells, one each. One of the checker's is at the place the checker gave it, with the span at fault, the
 --- second place, and whether it is a warning or a hint; any other is where its words place it ([`plan.refusal_of`]). A line
 --- that counts errors is left out: a list of the errors in an editor, each at its place, has no use for it.
-local function refusals_of(told: {Driver.Told}): {Refusal}
+function syntax_read.refusals_of(told: {Driver.Told}): {Refusal}
   local out: mut {Refusal} = {}
   for _, line in ipairs(told) do
     local problem = line.problem
@@ -228,7 +229,7 @@ end
 local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Built,
                             hints?: function(): {Sqlite.Handle}, {boolean}): plan.Compiled
   if not AnalysisSchema.is_declaration(compiled.kind) then
-    return { refusals = refusals_of(Pipeline.review(compiled, pipeline, hints)) }
+    return { refusals = syntax_read.refusals_of(Pipeline.review(compiled, pipeline, hints)) }
   end
   local build = pipeline.build
   build:lower({ compiled.path })
@@ -245,7 +246,7 @@ local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Buil
       told[#told + 1] = { text = ErrorRender.line(compiled.file, warning), file = compiled.file, problem = warning }
     end
   end
-  return { refusals = refusals_of(told) }
+  return { refusals = syntax_read.refusals_of(told) }
 end
 
 --- [`generated_of`] and what the modules `sites` (the document's `require`s) are refused for ([`broken`]), where `listed` says
