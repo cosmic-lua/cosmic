@@ -1,8 +1,8 @@
 --- A git repository read and written in place, with no `git` program
 --- and no libgit2: the object store (loose objects and packs, deltas
---- resolved), refs (loose and packed), the index, and enough of the
---- write side to stage files and commit them, as `git add` and
---- `git commit` do.
+--- resolved), refs (loose and packed), the index, and the write side:
+--- files staged and committed, branches made, merged and rebased, and
+--- linked worktrees.
 ---
 ---     local Git = require("cosmic.git")
 ---     local repo = assert(Git.open("."))
@@ -12,9 +12,9 @@
 --- What it refuses rather than gets wrong: SHA-256 repositories, the
 --- reftable ref store, a split or sparse index, and any repository
 --- extension it does not know. Every object it reads is hashed and
---- checked against the name it was asked for. `push` sends commits to
---- a remote over smart HTTP, as `git push` does; fetch, merge and
---- checkout are not here.
+--- checked against the name it was asked for. [`Repo.push`] and
+--- [`Repo.fetch`] reach a remote over smart HTTP. It makes no repository:
+--- `git init`, `git clone` and a checkout of another branch are not here.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
