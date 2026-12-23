@@ -1267,8 +1267,7 @@ local function run_writer(c: Connection)
       local ok, why: (true)?, Failure? = true, nil
       local at, n = 1, 1
       while ok and at <= #data do
-        local whole = #loaded == 0 or #data <= most
-        local piece = if whole then data else data:sub(at, at + most - 1) end
+        local piece = if #loaded == 0 then data else data:sub(at, at + most - 1) end
         local began = Clock.monotonic_ns()
         ok, why = c.writer:write(piece)
         if #loaded > 0 and #piece >= PIECE then
