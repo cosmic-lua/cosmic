@@ -92,6 +92,8 @@ while not assert(Fs.status(top .. "/../stop")).exists do
     if name:find("^cosmic%-root%-") ~= nil then
       -- The start opens it right after it makes it, and does not find one moved before that.
       assert(Clock.sleep(200000))
+      -- Written first: a start may fail of the move before the next line runs.
+      assert(Fs.write(top .. "/../moving", ""))
       local ok, _ = sys.rename(top .. "/" .. name, top .. "/moved-" .. tostring(moved + 1))
       if ok then
         moved = moved + 1
@@ -109,7 +111,7 @@ end
     assert(runs < 100, "no start's directory was moved")
     local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--grant", tmp .. ":r", "--", program, "--version" }, top)
     if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then Test.skip(ran.err) end
-    assert(ran.code == 0 or Fs.read(tmp .. "/moved") ~= nil, tostring(ran.code) .. ran.err)
+    assert(ran.code == 0 or Fs.read(tmp .. "/moving") ~= nil, tostring(ran.code) .. ran.err)
   end
   assert(Fs.write(tmp .. "/stop", ""))
   assert(child:wait())
