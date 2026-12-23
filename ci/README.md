@@ -361,8 +361,10 @@ The other workflows, by job, run:
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `report` ([`ci/report.tl`]), `failed` ([`ci/failed.tl`]: what
+[`ci/hand_over.tl`]: hand_over.tl
 the jobs of a red run said failed, and which tests main's newest full run
-failed too) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
+failed too), `hand-over` ([`ci/hand_over.tl`]: check a branch, push it and open
+its pull request) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
 `check-islands` ([`ci/islands.tl`]).
 
 ## the workflow

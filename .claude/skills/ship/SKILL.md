@@ -27,11 +27,12 @@ default and is dropped from what to change.
    fresh context and the prompt below. Fix every BLOCKING finding and each cheap, plainly right nit;
    say in the PR description why any are left. Review again after a
    large fix.
-4. Take the TODO list from `bin/cosmic todos` (again after merging a
-   moved main), push, and open the PR as a draft.
-5. Once the branch's run is green, mark the PR ready (`gh pr ready`),
-   which hands it to a train ([`doc/contributing.md`], "merge"). Never
-   merge it by the button or auto-merge.
+4. Take the TODO list from `bin/cosmic todos`, write the PR's description to a
+   file, and run `bin/cosmic ci/driver.tl hand-over --title ... --body FILE`
+   in the background: it merges main, checks and tests the branch, pushes it and opens the PR
+   ready, so a train takes it once its checks are green ([`doc/contributing.md`], "merge").
+   With `no-automerge`, make it a draft at once (`gh pr ready --undo`).
+5. Never merge it by the button or auto-merge.
    On a failure, find the cause and fix it; never skip or disable a test
    to get green.
    Once merged, clean up the worktree and branch.
