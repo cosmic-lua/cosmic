@@ -29,7 +29,8 @@ end
 --- What an expression may name by the key it stands under, as GitHub's
 --- docs say ("Contexts reference", "Context availability"): contexts, and
 --- the functions that only some keys take, which end in `()`. A key with
---- no row takes no expression.
+--- no row is one where no file here has an expression, whether GitHub takes
+--- one there or not: the first that does adds the key's row.
 local STATUS <const> = " always() cancelled() success() failure()"
 local IN_JOB <const> = "github needs strategy matrix vars inputs"
 local IN_STEP <const> = IN_JOB .. " job runner env steps"
@@ -77,7 +78,11 @@ local ACTION_STEP_KEYS <const>: {string: Names} = {
   ["working-directory"] = OF_ACTION_STEP,
   ["if"] = names(IN_ACTION .. " hashfiles()" .. STATUS),
 }
-local ACTION_KEYS <const>: {string: Names} = { outputs = names(IN_ACTION) }
+local ACTION_KEYS <const>: {string: Names} = {
+  -- An input's default.
+  inputs = names("github strategy matrix job runner hashfiles()"),
+  outputs = names(IN_ACTION),
+}
 
 --- The functions every key that takes an expression takes.
 local FUNCTIONS <const> = names("contains() startswith() endswith() format() join() tojson() fromjson() case()")
@@ -88,7 +93,7 @@ local LITERALS <const> = names("true false null")
 --- `*` stands for each name it starts.
 local INPUTS <const>: {string: Names} = {
   ["actions/attest-build-provenance"] = names("subject-path subject-digest subject-name subject-checksums " ..
-      "push-to-registry show-summary github-token"),
+      "predicate-type predicate predicate-path push-to-registry create-storage-record show-summary github-token"),
   ["actions/cache/restore"] = names("path key restore-keys enableCrossOsArchive fail-on-cache-miss lookup-only"),
   ["actions/cache/save"] = names("path key upload-chunk-size enableCrossOsArchive"),
   ["actions/checkout"] = names("repository ref token ssh-key ssh-known-hosts ssh-strict ssh-user persist-credentials " ..
@@ -110,8 +115,9 @@ local record Reference
   path: {string}
 end
 
---- The names `text`, the inside of a `${{ }}`, reads. Text that is no
---- expression raises, a string in `"` among it.
+--- The names `text`, the inside of a `${{ }}`, reads. Text with a
+--- character that no expression has, such as a string's `"`, raises; the
+--- order of what it holds is not checked.
 local function references(text: string): {Reference}
   local out: mut {Reference} = {}
   local at = 1
@@ -155,6 +161,26 @@ local function strings_in(value: Json.Value?, out: mut {string})
   end
 end
 
+--- The inside of each `${{ }}` in `text`, and `text` without them, which
+--- keeps a `${{` that nothing closes. A `}}` in a string closes nothing.
+local function split(text: string): ({string}, string)
+  local inside: mut {string} = {}
+  local rest, at = "", 1
+  while true do
+    local open = text:find("${{", at, true)
+    if open == nil then break end
+    local to = open + 3
+    while to <= #text and text:sub(to, to + 1) ~= "}}" do
+      to = if text:sub(to, to) == "'" then (text:find("'", to + 1, true) or #text) + 1 else to + 1 end
+    end
+    if to > #text then break end
+    inside[#inside + 1] = text:sub(open + 3, to - 1)
+    rest = rest .. text:sub(at, open - 1)
+    at = to + 2
+  end
+  return inside, rest .. text:sub(at)
+end
+
 --- What an expression can name where it stands.
 local record Scope
   --- The inputs the workflow or action declares.
@@ -188,16 +214,15 @@ local function hold(where: string, key: string, value: Json.Value?, allowed: Nam
   local texts: mut {string} = {}
   strings_in(value, texts)
   for _, text in ipairs(texts) do
-    local expressions: mut {string} = {}
-    local rest = text:gsub("%${{(.-)}}", function(expression: string): string
-      expressions[#expressions + 1] = expression
-      return ""
-    end)
+    local expressions, rest = split(text)
     if rest:find("${{", 1, true) ~= nil then
       found[#found + 1] = where .. "'s " .. key .. " opens a `${{` it does not close"
+    elseif key == "if" and #expressions == 0 then
+      -- An `if` is one expression without them.
+      expressions = { text }
+    elseif key == "if" and rest:find("%S") ~= nil then
+      found[#found + 1] = where .. "'s if has text outside its `${{ }}`, which makes it always true: write one expression"
     end
-    -- An `if` is one expression without them.
-    if key == "if" and #expressions == 0 then expressions[1] = text end
     for _, expression in ipairs(expressions) do
       local ok, read = pcall(references, expression)
       if not ok then
@@ -207,7 +232,9 @@ local function hold(where: string, key: string, value: Json.Value?, allowed: Nam
         for _, reference in ipairs(read) do
           local name, path = reference.name, reference.path
           local wrong = ""
-          if (allowed or {})[name] ~= true and (allowed == nil or FUNCTIONS[name] ~= true) then
+          if allowed == nil then
+            wrong = "this test has no row for the key: add what GitHub's docs give there"
+          elseif allowed[name] ~= true and FUNCTIONS[name] ~= true then
             wrong = "GitHub does not give it there"
           elseif name == "steps" then
             wrong = missing(path, scope.steps, names("outcome conclusion"))
@@ -226,8 +253,8 @@ local function hold(where: string, key: string, value: Json.Value?, allowed: Nam
   end
 end
 
---- The file a local action's `uses` names, read; nil where there is none,
---- which internal/build/workflows_test.tl refuses.
+--- The file of the local action a `uses` names, read; nil where there is
+--- none, which internal/build/workflows_test.tl refuses.
 local type Local = function(uses: string): Object?
 
 local function keys_of(value: Json.Value?): Names
@@ -351,32 +378,34 @@ local function read(path: string): Object
 end
 
 local function local_action(uses: string): Object?
-  local path = uses:gsub("^%./", "") .. "/action.yml"
-  if not assert(Fs.status(path)).exists then return nil end
-  return read(path)
+  for _, name in ipairs({ "/action.yml", "/action.yaml" }) do
+    local path = uses:gsub("^%./", "") .. name
+    if assert(Fs.status(path)).exists then return read(path) end
+  end
+  return nil
 end
 
 local function test_every_expression_and_input_is_one_github_knows()
   local found: mut {string} = {}
-  local count = 0
+  local workflows, actions = 0, 0
   for _, name in ipairs((assert(Fs.list(WORKFLOWS)))) do
     local path = WORKFLOWS .. "/" .. name
-    count = count + 1
+    workflows = workflows + 1
     for _, problem in ipairs(workflow_problems(path, read(path), local_action)) do
       found[#found + 1] = problem
     end
   end
   for _, relative in ipairs((assert(Fs.walk(ACTIONS)))) do
-    if String.ends_with(relative, "/action.yml") then
+    if relative:match("/action%.ya?ml$") ~= nil then
       local path = ACTIONS .. "/" .. relative
-      count = count + 1
+      actions = actions + 1
       for _, problem in ipairs(action_problems(path, read(path), local_action)) do
         found[#found + 1] = problem
       end
     end
   end
   assert(#found == 0, table.concat(found, "\n"))
-  assert(count >= 10, "only " .. tostring(count) .. " workflows and actions read")
+  assert(workflows > 0 and actions > 0, "no workflow or no action read")
 end
 
 --- The actions of the synthetic workflows below.
@@ -401,7 +430,7 @@ local function test_a_name_github_does_not_give_is_refused()
     { [=["if": "matrix.leg == 'a'", steps: []]=], "w job j's if reads matrix.leg: GitHub does not give it there" },
     { [=[name: "${{ hashFiles('a') }}", steps: []]=], "w job j's name reads hashfiles(): GitHub does not give it there" },
     { [=["timeout-minutes": "${{ always() }}", steps: []]=], "w job j's timeout-minutes reads always(): GitHub does not give it there" },
-    { [=[permissions: "${{ github.actor }}", steps: []]=], "w job j's permissions reads github.actor: GitHub does not give it there" },
+    { [=[permissions: "${{ github.actor }}", steps: []]=], "w job j's permissions reads github.actor: this test has no row for the key" },
     { steps:format([=["if": "secrets.A != ''"]=]), "w job j step 3's if reads secrets.A: GitHub does not give it there" },
     { steps:format([=[run: "${{ gihub.sha }}"]=]), "w job j step 3's run reads gihub.sha: GitHub does not give it there" },
     -- What a step, a job and an input are called.
@@ -415,6 +444,7 @@ local function test_a_name_github_does_not_give_is_refused()
     { [=[outputs: { a: "${{ steps.gone.outputs.a }}" }, steps: []]=], "w job j's outputs reads steps.gone.outputs.a: none has that id there" },
     -- What is no expression.
     { steps:format([=[run: "${{ github.sha "]=]), "w job j step 3's run opens a `${{` it does not close" },
+    { steps:format([=["if": "${{ always() }} && steps.one.outcome == 'x'"]=]), "w job j step 3's if has text outside its `${{ }}`" },
     { steps:format([=["if": "github.ref == \"main\""]=]), "GitHub reads no expression from `\"main\"`" },
     -- What an action is passed.
     { steps:format([=[uses: "./a", with: { leg: "l", shel: "sh" }]=]), "w job j step 3 passes shel, which ./a does not declare" },
@@ -431,6 +461,18 @@ local function test_a_name_github_does_not_give_is_refused()
   assert(table.concat(gone, "\n") == "w job j needs gone, which is no job", table.concat(gone, "\n"))
 end
 
+--- The keys of the workflow itself, which start before any runner has.
+local function test_a_workflows_own_keys_are_held()
+  local function problems(text: string): string
+    return table.concat(workflow_problems("w", assert(Json.decode_object(text, READ)), synthetic_action), "\n")
+  end
+  assert(problems([=[{ env: { A: "${{ github.sha }} ${{ secrets.A }}" }, concurrency: { group: "${{ github.ref }}" } }]=]) == "")
+  local got = problems([=[{ env: { A: "${{ runner.temp }}" }, concurrency: { group: "${{ secrets.A }}" }, name: "${{ github.ref }}" }]=])
+  assert(got == "w's concurrency reads secrets.A: GitHub does not give it there\n" ..
+      "w's env reads runner.temp: GitHub does not give it there\n" ..
+      "w's name reads github.ref: this test has no row for the key: add what GitHub's docs give there", got)
+end
+
 local function test_a_name_github_gives_is_taken()
   for _, job in ipairs({
       [=[env: { A: "${{ secrets.A }}" }, "if": "!cancelled() && needs.first.result == 'success'", steps: []]=],
@@ -438,6 +480,7 @@ local function test_a_name_github_gives_is_taken()
       [=[strategy: { matrix: { a: "${{ fromJSON(needs.first.outputs.sha) }}" } }, steps: []]=],
       [=[steps: [ { id: "one", uses: "./a", with: { leg: "l" } }, { "if": "always() && Steps.one.outputs.key != 'it''s' && inputs['seed'] >= 2",
       run: "${{ hashFiles('a}') }} ${{ toJSON(steps) }} ${{ github.event.commits[0].id }} ${{ github['ref'] }}" } ]]=],
+      [=[steps: [ { run: "a ${{ fromJSON('{\"a\":{\"b\":1}}').a.b }} b ${{ format('{{{0}}}', github.sha) }}" } ]]=],
       [=[steps: [ { uses: "actions/create-github-app-token@1", with: { "permission-contents": "write" } } ]]=],
   }) do
     assert(problems_of(job) == "", job .. "\nwas refused for:\n" .. problems_of(job))
@@ -449,7 +492,7 @@ local function test_an_action_is_held_as_a_job_is()
   local function problems(action: string): string
     return table.concat(action_problems("a", assert(Json.decode_object(action, READ)), synthetic_action), "\n")
   end
-  assert(problems([=[{ inputs: { leg: {} }, outputs: { a: { value: "${{ steps.one.outputs.a }}" } },
+  assert(problems([=[{ inputs: { leg: {}, token: { default: "${{ github.token }}" } }, outputs: { a: { value: "${{ steps.one.outputs.a }}" } },
     runs: { steps: [ { id: "one", shell: "${{ inputs.leg }}", run: "${{ runner.temp }}" } ] } }]=]) == "")
   local got = problems([=[{ outputs: { a: { value: "${{ steps.gone.outputs.a }}" } },
     runs: { steps: [ { run: "${{ secrets.A }} ${{ needs.a.result }}", "if": "inputs.a" } ] } }]=])
