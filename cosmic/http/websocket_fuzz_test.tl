@@ -3,8 +3,11 @@
 --- and never raises; and what one end sends, the other reads. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs
 --- (cosmic/fuzz.tl).
 
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fuzz = require("cosmic.fuzz")
+local HeldClock = require("cosmic.clock.testing")
+local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local WebSocket = require("cosmic.http.websocket")
@@ -21,6 +24,10 @@ local class Peer is Stream.Duplex
   mut quiet: boolean
   mut wrote: string
   mut closed: boolean
+  --- The timeout set last, what each write found it to be, and what runs within a write, as another task would.
+  mut limit?: integer
+  limits: mut {integer}
+  mut meanwhile?: function()
 
   function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
     assert(not self.closed, "a read of a closed stream")
@@ -44,10 +51,14 @@ local class Peer is Stream.Duplex
   function write(self, data: string): (true) | (nil, Failure)
     assert(not self.closed, "a write to a closed stream")
     self.wrote = self.wrote .. data
+    table.insert(self.limits, self.limit or 0)
+    local meanwhile = self.meanwhile
+    if meanwhile ~= nil then meanwhile() end
     return true
   end
 
-  function set_timeout(self, _wait_ns: integer?)
+  function set_timeout(self, wait_ns: integer?)
+    self.limit = wait_ns
   end
 
   function shutdown(self, _how: Stream.Shutdown): boolean, string
@@ -65,7 +76,8 @@ local class Peer is Stream.Duplex
 end
 
 local function peer(text: string, cuts: {integer}): Peer
-  return { text = text, cuts = cuts, reads = 0, given = 0, before = 0, quiet = false, wrote = "", closed = false, skip = nil }
+  return { text = text, cuts = cuts, reads = 0, given = 0, before = 0, quiet = false, wrote = "", closed = false, limit = nil, limits = {},
+    meanwhile = nil, skip = nil }
 end
 
 --- `data` with each byte xored with the key's at its place, the slow and plain way.
@@ -184,8 +196,7 @@ local function plain(text: string, from_client: boolean, max: integer): Told
   end
 end
 
---- The frames a socket wrote, but its own pings, which hold nothing and ask whether a quiet peer is there. Raises for
---- bytes that are no whole frames.
+--- The frames a socket wrote. Raises for bytes that are no whole frames.
 local function frames_of(wrote: string, from_client: boolean): {string}
   local out: mut {string} = {}
   local at = 1
@@ -193,9 +204,7 @@ local function frames_of(wrote: string, from_client: boolean): {string}
     local frame, past = plain_frame(wrote, at, from_client, math.maxinteger)
     assert(frame ~= nil, "the socket wrote no whole frame")
     assert(frame.fin, "the socket wrote a fragment")
-    if frame.opcode ~= 9 or frame.payload ~= "" then
-      table.insert(out, line("frame", frame.opcode, frame.payload))
-    end
+    table.insert(out, line("frame", frame.opcode, frame.payload))
     at = past
   end
   return out
@@ -211,15 +220,27 @@ local function differs(what: string, got: {string}, want: {string}): string
   return ""
 end
 
---- Whether a socket at the end `side` reads `text`, cut by `cuts`, as the plain reading does.
-local function reads_as_plain(side: WebSocket.End, text: string, max: integer, cuts: {integer}): boolean, string
+--- The next message or the end, with receives that have no time to wait where `hurried`: each gives up at a read that
+--- times out, and the next goes on from there.
+local function received(ws: WebSocket.Socket, hurried: boolean): (WebSocket.Message) | (nil, Failure)
+  while true do
+    local message, why = ws:receive(if hurried then 0 else nil end)
+    if message ~= nil then return message end
+    if why.kind ~= "timeout" or ws.ended ~= nil then return nil, why end
+    Fuzz.label("gave up and went on")
+  end
+end
+
+--- Whether a socket at the end `side` reads `text`, cut by `cuts`, as the plain reading does, its receives
+--- `hurried` or not.
+local function reads_as_plain(side: WebSocket.End, text: string, max: integer, cuts: {integer}, hurried: boolean): boolean, string
   local from_client = side == "server"
   local want = plain(text, from_client, max)
   local stream = peer(text, cuts)
   local ws = WebSocket.over(stream, side, { max_message_bytes = max })
   local heard: mut {string} = {}
   while true do
-    local message, why = ws:receive()
+    local message, why = received(ws, hurried)
     local n = #heard + 1
     table.insert(heard, if message ~= nil then line(message.kind, message.code, message.data)
       else "failed " .. tostring(why.code) end)
@@ -340,11 +361,121 @@ local function test_over_takes_a_stream_whose_handshake_is_done()
   end, "max_message_bytes")
 end
 
+--- A receive with no time to wait takes a message that has come in many reads, and no more than a message's worth of
+--- frames that are none.
+local function test_a_receive_out_of_time_reads_what_has_come_and_no_flood()
+  local data = ("x"):rep(200000)
+  local ws = WebSocket.over(peer("\x82\x7F" .. string.pack(">I8", #data) .. data, { 65536 }), "client")
+  assert(assert(ws:receive(0)).data == data)
+  local flood = peer(("\x8A\0"):rep(10000), { 2 })
+  ws = WebSocket.over(flood, "client", { max_message_bytes = 100 })
+  local none, why = ws:receive(0)
+  assert(none == nil and why.kind == "timeout" and ws.ended == nil, tostring(why))
+  assert(flood.given == 100, tostring(flood.given))
+end
+
+--- A receive that gives up at once while another task sends leaves the rest of the frame its own time.
+local function test_a_short_receive_leaves_a_send_its_time()
+  local stream = peer("", { 0 })
+  local ws = WebSocket.over(stream, "client", { timeout_ns = 1000 })
+  stream.meanwhile = function()
+    local none, why = ws:receive(0)
+    assert(none == nil and why.kind == "timeout" and ws.ended == nil, tostring(why))
+    -- The next read times out as this one did.
+    stream.quiet = false
+  end
+  assert(ws:send("hello"))
+  assert(#stream.limits == 2 and stream.limits[1] == 1000 and stream.limits[2] == 1000)
+end
+
+--- A ping read while another task's frame is being written is answered after it, by a later receive.
+local function test_a_ping_waits_for_a_write_no_longer_than_its_receive()
+  local stream = peer("\x89\x82\0\0\0\0hi", { 8 })
+  local ws = WebSocket.over(stream, "server")
+  stream.meanwhile = function()
+    stream.meanwhile = nil
+    local none, why = ws:receive(0)
+    assert(none == nil and why.kind == "timeout" and ws.ended == nil, tostring(why))
+  end
+  Poll.run(function()
+    assert(ws:send("a"))
+    local _, why = ws:receive()
+    assert(why ~= nil and why.code == 1006, tostring(why))
+  end)
+  assert(stream.wrote == "\x81\1a\x8A\2hi", stream.wrote)
+end
+
+--- An answer to a ping that a close got ahead of is dropped, and the peer's own close still heard.
+local function test_a_close_ahead_of_a_pong_leaves_the_peers_close_to_hear()
+  local _time <close> = HeldClock.hold()
+  local stream = peer("\x89\x80\0\0\0\0\x88\x80\0\0\0\0", { 6 })
+  local ws = WebSocket.over(stream, "server")
+  stream.meanwhile = function()
+    stream.meanwhile = nil
+    assert(Clock.sleep(Clock.ms(10)))
+  end
+  local kind = ""
+  Poll.run(function()
+    local closing = Poll.spawn(function()
+      assert(ws:send("a"))
+      assert(ws:close())
+    end)
+    -- Within the write of what it sends.
+    assert(Clock.sleep(Clock.ms(1)))
+    local message, why = ws:receive()
+    kind = if message ~= nil then message.kind else tostring(why) end
+    assert(closing:join())
+  end)
+  assert(kind == "close", kind)
+end
+
+--- The answer to the peer's close goes before the sends that wait their turn, which fail.
+local function test_the_peers_close_is_answered_before_waiting_sends()
+  local _time <close> = HeldClock.hold()
+  local stream = peer("\x88\x80\0\0\0\0", { 6 })
+  local ws = WebSocket.over(stream, "server")
+  stream.meanwhile = function()
+    stream.meanwhile = nil
+    assert(Clock.sleep(Clock.ms(10)))
+  end
+  local refused = 0
+  Poll.run(function()
+    local sending: mut {Poll.Task} = {}
+    for i, data in ipairs({ "a", "b", "c" }) do
+      sending[i] = Poll.spawn(function()
+        if (ws:send(data)) == nil then refused = refused + 1 end
+      end)
+    end
+    assert(Clock.sleep(Clock.ms(1)))
+    assert(assert(ws:receive()).kind == "close")
+    for _, task in ipairs(sending) do
+      assert(task:join())
+    end
+  end)
+  assert(refused == 2 and stream.wrote == "\x81\1a\x88\0", stream.wrote)
+end
+
+--- A length near the largest integer is past every limit.
+local function test_no_limit_takes_a_length_no_string_has()
+  local ws = WebSocket.over(peer("\x82\x7F" .. string.pack(">i8", math.maxinteger), { 10 }), "client",
+    { max_message_bytes = math.maxinteger })
+  local _, why = ws:receive()
+  assert(why ~= nil and why.code == 1009, tostring(why))
+end
+
+--- A closed socket says so, though no peer ended it.
+local function test_a_socket_closed_here_has_ended()
+  local stream = peer("", { 0 })
+  local ws = WebSocket.over(stream, "client", { timeout_ns = 1 })
+  local ok, why = ws:close()
+  assert(ok == nil and why.kind == "timeout" and ws.ended ~= nil and stream.closed, tostring(why))
+end
+
 local function fuzz_a_socket_reads_any_peer_as_a_plain_reading_does(): Fuzz.Target
   return Fuzz.target({
     name = "websocket frames cut anywhere",
     requires = { "text", "binary", "fragments joined", "a pong", "closed", "failed 1002", "failed 1006", "failed 1007",
-      "failed 1009" },
+      "failed 1009", "gave up and went on" },
     gen = function(src: Fuzz.Source): string
       local side = Fuzz.pick(src, { "server", "client" })
       return Fuzz.pack({ side, Fuzz.pick(src, { "50", "100000", "8", "8" }), draw_cuts(src),
@@ -355,9 +486,13 @@ local function fuzz_a_socket_reads_any_peer_as_a_plain_reading_does(): Fuzz.Targ
       local side: WebSocket.End = if fields[1] == "client" then "client" else "server" end
       local max = assert(math.tointeger(tonumber(fields[2])))
       local text = fields[4]!
-      for _, cuts in ipairs({ cuts_of(fields[3]!), { 1 }, { #text + 1 } }) do
-        local ok, why = reads_as_plain(side, text, max, cuts)
-        if not ok then return false, ("cut by %s: %s"):format(table.concat(cuts, ","), why) end
+      for _, cuts in ipairs({ cuts_of(fields[3]!), { 0 }, { #text + 1 } }) do
+        for _, hurried in ipairs({ false, true }) do
+          local ok, why = reads_as_plain(side, text, max, cuts, hurried)
+          if not ok then
+            return false, ("cut by %s%s: %s"):format(table.concat(cuts, ","), if hurried then ", hurried" else "" end, why)
+          end
+        end
       end
       return true, ""
     end,
