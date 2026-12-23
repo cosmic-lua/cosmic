@@ -101,19 +101,17 @@ end
 
 --- Ends the running test as skipped ([`Test.skip`]) where the process
 --- cannot make a unix socket in `dir` ([`unix_socket.refusal`]); returns
---- where it can. A module that declares no `loopback` is refused by its own
---- policy and not by the host, so its test fails, and the run names what to declare: a
---- skip would leave it unrun on every host, with no run that says so. Like every helper that skips for its test, it relies on
+--- where it can. Where a TCP listener is refused too, it is for
+--- want of a `loopback` in the module's own policy: a host that refuses one skips a module that declares it before a worker
+--- starts. So the test fails, with the reason: a skip would leave it unrun on every host. Like every helper that skips for its test, it relies on
 --- [`Test.skip`] raising under a runner, so nothing after it runs there; run
 --- outside a runner it returns and the test goes on, which is unsupported.
 --- @param dir a directory the process may make a socket file in
 function unix_socket.skip_if_refused(dir: string)
-  if listens(dir).refused and listens_inet().refused then
-    -- The run adds the declaration to write, as to any test refused so ([`internal.build.test_report`]'s `loopback_hint`).
-    error("the worker cannot make a unix socket: " .. sys.errno_message(sys.EPERM), 2)
-  end
   local why = unix_socket.refusal(dir)
-  if why ~= nil then Test.skip(why) end
+  if why == nil then return end
+  if listens_inet().refused then error(why, 2) end
+  Test.skip(why)
 end
 
 return unix_socket

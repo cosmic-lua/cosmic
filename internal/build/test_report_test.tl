@@ -373,11 +373,18 @@ local function test_a_failure_names_the_relative_paths_it_could_not_start()
     test_report.run_hint("bin/tool", true))
 end
 
---- A refusal names the loopback declaration, and any other failure does not.
-local function test_a_refusal_names_the_loopback_declaration()
-  local said = test_report.loopback_hint("x_test:3: 127.0.0.1:0: Operation not permitted")
-  assert(said:find('declare Test.policy { loopback = { "127.0.0.1" } }', 1, true) ~= nil, said)
-  assert(test_report.loopback_hint("x_test:3: 127.0.0.1:0: Connection refused") == "")
+--- A refusal names each declaration that may lift it and the module lacks, and any other failure names none.
+local function test_a_refusal_names_the_declarations_the_module_lacks()
+  local refused = "x_test:3: 127.0.0.1:0: Operation not permitted"
+  local loopback, setid = 'loopback = { "127.0.0.1" }', 'grants = { { calls = "setid" } }'
+  local both = test_report.refusal_hint(refused, false, false)
+  assert(both:find(loopback, 1, true) ~= nil and both:find(setid, 1, true) ~= nil, both)
+  local bits = test_report.refusal_hint(refused, true, false)
+  assert(bits:find(loopback, 1, true) == nil and bits:find(setid, 1, true) ~= nil, bits)
+  local socket = test_report.refusal_hint(refused, false, true)
+  assert(socket:find(loopback, 1, true) ~= nil and socket:find(setid, 1, true) == nil, socket)
+  assert(test_report.refusal_hint(refused, true, true) == "")
+  assert(test_report.refusal_hint("x_test:3: 127.0.0.1:0: Connection refused", false, false) == "")
 end
 
 --- A file in a directory is told the directory's grant too, for a test that reads more of it.

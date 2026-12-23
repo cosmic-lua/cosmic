@@ -624,8 +624,8 @@ local function in_sandbox(effective: test_inputs.Effective, path: string): boole
   return false
 end
 
---- What the failure `message` of a sandboxed test gains for a socket its module declared no loopback address for
---- ([`test_report.loopback_hint`]), and for a file of the
+--- What the failure `message` of a sandboxed test gains for a refusal its module's
+--- policy may lift ([`test_report.refusal_hint`]), and for a file of the
 --- tree it says was not found: where the file is in the tree and the
 --- sandbox lacks it, because the module did not declare it, the grant to
 --- declare (one line each, led by a newline). A run that is not sandboxed
@@ -663,10 +663,8 @@ local function grant_note(rec: Recording, job: Job, message: string): string
       lines[#lines + 1] = "\n  " .. test_report.run_hint(path, in_sandbox(effective, path))
     end
   end
-  if next(effective.network) == nil then
-    local hint = test_report.loopback_hint(message)
-    if hint ~= "" then lines[#lines + 1] = "\n  " .. hint end
-  end
+  local refused = test_report.refusal_hint(message, next(effective.network) ~= nil, effective.setid == true)
+  if refused ~= "" then lines[#lines + 1] = "\n  " .. refused end
   return table.concat(lines)
 end
 

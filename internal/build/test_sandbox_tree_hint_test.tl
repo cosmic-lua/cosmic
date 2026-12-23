@@ -112,8 +112,8 @@ end
   assert(not text:find("FAIL  suite.undeclared_test test_granted", 1, true), text)
   -- A socket is told the declaration of a loopback address.
   local listened = failure("test_listen")
-  assert(listened:find("\n  this test's module declares no loopback address, so its sandbox refuses every socket: if the " ..
-      "test needs one, declare Test.policy { loopback = { \"127.0.0.1\" } }", 1, true), listened)
+  assert(listened:find("\n  this test's sandbox refuses what its module's Test.policy does not declare: for an inet " ..
+      "socket, or a unix socket at a path, loopback = { \"127.0.0.1\" }", 1, true), listened)
   -- A tree file declared `r` and started is told the `rx` grant.
   local run = failure("test_run")
   assert(run:find("\n  suite/run.sh is in this test's sandbox to read, not to run: grant it in Test.policy " ..
