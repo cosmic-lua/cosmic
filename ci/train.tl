@@ -68,7 +68,8 @@
 ---   head of it, it stays open for the rest, and main is merged into its branch.
 ---
 --- At most two trains go at once, beside one that failed: one of the pull requests that are no
---- suspects, and one of a half of the suspects. The second is built on top of
+--- suspects, and one of a half of the suspects or, where there are none, of others that
+--- became ready since, or that the first had no room for. The second is built on top of
 --- the first, so that both can land: it is left alone until the first landed,
 --- and dropped where that one did not. Where there is no first, or its first
 --- attempt failed, the suspects go on main, and so does their other half
@@ -76,7 +77,7 @@
 ---
 --- One that failed holds nobody back while its jobs run again, its change at fault is
 --- looked for, or main alone is tested: a train of the others goes on main beside it,
---- unless one made by hand stands on it and it may still pass.
+--- unless one of others or one made by hand stands on it, and it may still pass.
 --- Whichever passes first lands, and the other is built again. Where that one failed too,
 --- main may be at fault, and the others wait.
 ---
@@ -97,7 +98,7 @@
 --- rights of who runs it: `train/hand-<numbers>-<time>`, held to the same
 --- rules. It stands on the train that runs, but for one of suspects, if that one passed, or is in its
 --- first attempt and none of its jobs named a test that failed. While its run goes on, the action builds no
---- train, but one of suspects beside one on a train of the action's: another could overtake it. One the action built before and
+--- train beside it: another could overtake it. One the action built before and
 --- that passes lands, for its pull requests may be many: the one made by hand is then built again. Once it passed, it
 --- goes before that one too, but only [`LANDED_WITHIN`] of when it could land, since the App may not land it and whoever may can be away.
 --- One older than [`HAND_WITHIN`], or that failed, holds up nothing.
@@ -1436,9 +1437,9 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
         local stands: Standing = { state = "", more = "", from = "" }
         -- One the API fails for keeps no other off.
         local called, trouble = pcall(function()
-          -- A train of others goes already, so only suspects can board: a step runs whenever any run of ci ends, and
-          -- GitHub's API answers a job's token some 1000 times an hour.
-          if below ~= nil and not pull.draft and pull.locked ~= true and
+          -- A train of others goes already, and none can stand on it, so only suspects can board: a step runs whenever
+          -- any run of ci ends, and GitHub's API answers a job's token some 1000 times an hour.
+          if below ~= nil and not below.sound and not pull.draft and pull.locked ~= true and
               standing(c, pull.number, pull.head.sha).state ~= "suspect" then
             why = ANOTHER
           else
@@ -1481,7 +1482,17 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
 
   --- Pushes a train of at most `most` of `group` on `base`; the commit it stands at, nil for none.
   local function train_of(group: {PullItem}, most: integer, share: TrainSuites.Share, base: string, under?: string): string?
-    if counted(going) + made >= AT_ONCE or #group == 0 or by_hand ~= "" then return nil end
+    local untried = false
+    for _, pull in ipairs(group) do
+      untried = untried or tried[pull.number] ~= true
+    end
+    if counted(going) + made >= AT_ONCE or not untried or by_hand ~= "" then return nil end
+    -- Beside one made by hand on the same train, one of the two would be built again.
+    if under ~= nil then by_hand = by_hand_first(c, base) end
+    if by_hand ~= "" then
+      said[#said + 1] = by_hand .. " goes first: no train on " .. (under or "")
+      return nil
+    end
     git(c, { "checkout", "--quiet", "--detach", "--force", base })
     local on: mut {string} = {}
     local numbers: mut {integer} = {}
@@ -1501,6 +1512,7 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
     if #on == 0 then return nil end
     -- One made by hand may have been pushed while this was built. One of the two would overtake the other.
     by_hand = by_hand_first(c)
+    if by_hand == "" and under ~= nil then by_hand = by_hand_first(c, base) end
     if by_hand ~= "" then
       local line = by_hand .. " goes first: no train of " .. table.concat(on, ", ")
       said[#said + 1] = line
@@ -1527,6 +1539,10 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
   else
     local sha = train_of(others, c.most, following, MAIN)
     if sha ~= nil then base, under = sha, "train/" .. c.name end
+  end
+  -- The others go on top as well, but for a place that suspects take: what holds those holds more.
+  if under ~= nil and #suspects == 0 then
+    train_of(others, c.most, TrainSuites.after(following), base, under)
   end
   -- The tests that failed are in the share the failed train ran.
   local again: TrainSuites.Share = { number = if suspects_share.number ~= 0 then suspects_share.number else following.number end,
