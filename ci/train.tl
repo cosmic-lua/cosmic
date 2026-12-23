@@ -44,7 +44,7 @@
 ---   moved), unless one of its pull requests was closed or made a draft since, or its
 ---   branch no longer holds the tested commit: then the train is dropped, and built again.
 ---   A push on top of that commit stops nothing: what was tested lands;
---- - one of several that failed twice in a native suite's tests, or does not build, has the change at
+--- - one of several that failed twice in a suite's tests, or does not build, has the change at
 ---   fault looked for: main and each of its commits run those tests, or only build, all at once
 ---   (ci/find.tl). A change they fail with, and passed before, is put off, with
 ---   a comment that says what failed, and the others board the next train.

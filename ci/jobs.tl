@@ -53,12 +53,13 @@ local function part_of(leg: Leg, part: string): string
     if part == "all" or part == "suite" then leg.name else part end, leg.name, part, leg.runner, leg.target, leg.image)
 end
 
---- The entry of a job of the leg `name` in find.yml's matrix (ci/find.tl), as JSON: its name is `job`, and it tests `sha`.
+--- The entry of a job of the leg `name` in find.yml's matrix (ci/find.tl), as JSON: its name is `job`, and it tests
+--- `sha`. A checked suite's leg is a worker of its own on linux-x86_64's host, as in ci.yml's `checked`.
 function Jobs.at(name: string, job: string, sha: string): string
   for _, leg in ipairs({ X86_64, AARCH64, ALPINE_X86_64 }) do
-    if leg.name == name then
-      return ('{"name": "%s", "sha": "%s", "leg": "%s", "runner": "%s", "target": "%s", "image": "%s"}'):format(
-        job, sha, leg.name, leg.runner, leg.target, leg.image)
+    if leg.name == name:gsub("%-checked.*$", "") then
+      return ('{"name": "%s", "sha": "%s", "leg": "%s", "worker": "%s", "runner": "%s", "target": "%s", "image": "%s"}'):format(
+        job, sha, leg.name, name, leg.runner, leg.target, leg.image)
     end
   end
   error("no Linux leg " .. name)

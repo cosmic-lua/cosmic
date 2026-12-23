@@ -921,6 +921,14 @@ local function test_a_failed_train_asks_which_change_did_it()
   local made = assert(w.ran[assert(at(w.ran, "commit --no-verify --quiet --allow-empty"))])
   assert(made:sub(-#ASKED) == ASKED, made)
   assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/find/5-1: " .. TO .. "HEAD:refs/heads/find/5-1") ~= nil and #w.api == 0)
+  -- One of a checked suite is searched for as well, with no run of main alone first.
+  w = search({}, 2)
+  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  w.get["git/matching-refs/heads/find/5-1"] = "[]"
+  w.get["git/matching-refs/heads/find/"] = "[]"
+  said = step(w)
+  assert(said:find("train/run-5-1 failed: find/5-1 tests each of its changes", 1, true) == 1, said)
+  assert(assert(w.ran[assert(at(w.ran, "commit --no-verify --quiet --allow-empty"))]):find("\nLeg: linux-x86_64-checked\n", 1, true) ~= nil)
   for status, says in pairs({ ["in_progress"] = "are tested in the run 6: in_progress", [""] = "find/5-1 has no run yet" }) do
     w = search({}, 2)
     w.get[SEARCH_RUN] = if status == "" then '{"workflow_runs":[]}'
@@ -1193,9 +1201,9 @@ local function main_alone(w: World, share: string, status: string, conclusion: s
     status, if conclusion == "" then "null" else '"' .. conclusion .. '"' end, attempt)
 end
 
---- One that fails alone, and several that fail in the checked suites alone,
---- wait for a run of main alone, of the same share; several that fail
---- elsewhere are halved with none.
+--- One that fails alone, and several that fail in the checked suites alone
+--- and name no test to search for, wait for a run of main alone, of the same
+--- share; several that fail elsewhere are halved with none.
 local function test_main_is_tested_alone_before_one_is_blamed()
   local cases: {{members: {integer}, job: string, alone: boolean}} = {
     { members = { 1 }, job = "linux-x86_64", alone = true },
@@ -1207,7 +1215,7 @@ local function test_main_is_tested_alone_before_one_is_blamed()
     local w = world()
     open(w, case.members)
     train(w, case.members, "completed", "failure", 2)
-    failed_job(w, 3, 8, case.job, { if case.alone then "test: FAIL  a.b_test test_c: a.b_test:1: no" else "error: no" end })
+    failed_job(w, 3, 8, case.job, { if case.alone then "test: FAIL  a.b_test: no such module" else "error: no" end })
     local said = step(w)
     local where = "case " .. tostring(i) .. ": " .. said
     if case.alone then
@@ -1275,9 +1283,9 @@ local function test_a_broken_main_puts_nobody_off()
   open(w, { 1, 2, 3 })
   w.get["issues/2/comments?per_page=100"] = "[" .. own(8, "x") .. "]"
   train(w, { 1, 2 }, "completed", "failure", 2)
-  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: took 3 s" })
+  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test: took 3 s" })
   main_alone(w, "2/4", "completed", "failure", 1)
-  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: took 4 s", "test: FAIL  a.b_test test_d: no" })
+  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test: took 4 s", "test: FAIL  a.b_test test_d: no" })
   w.git["log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share: 2/4 " .. MAIN] =
     "ff\nQuote\n\nChecked-share: 2/4\n\nWhy.\n\nLanded-from: #6 at 66\n\0\n01d\nFix 5 (#5)\n\nChecked-share: 2/4 wide\nLanded-from: #5 at 55\n\0\n"
   w.git["log --max-count=50 --format=%s 01d.." .. MAIN] = "Break it (#7)\n"
@@ -1442,9 +1450,9 @@ local function test_only_the_head_that_failed_is_held()
   w.get[listed] = assert(w.get[listed]):gsub('"number":2,', '"number":2,"locked":true,')
   train(w, { 1, 2, 3 }, "completed", "failure", 2)
   w.git["log -1 --format=%B c1"] = "Fix (#1)\n\nLanded-from: #1 at 0de\n"
-  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test: no such module" })
   main_alone(w, "2/4", "completed", "failure", 1)
-  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test: no such module" })
   w.git["log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share: 2/4 " .. MAIN] = ""
   step(w)
   local held: mut {string} = {}
@@ -2134,7 +2142,7 @@ local function test_one_that_failed_outlives_main()
     local w = world()
     open(w, { 1, 2 })
     train(w, { 1, 2 }, status, if status == "completed" then "failure" else "" end, 2)
-    failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+    failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test: no such module" })
     w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
     main_alone(w, "2/4", "completed", "success", 1)
     local said = step(w)

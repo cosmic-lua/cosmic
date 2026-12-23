@@ -474,8 +474,9 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   that a test fails with, and passes before, is put off, and the
   others ride the next train together. Where it names none, a first failure's
   jobs run again. Where that cancelled the first run, and the second fails other
-  tests, those are looked for in the same way, once. After that, and for a
-  test that only a checked suite fails, the train is halved instead.
+  tests, those are looked for in the same way, once. After that the train is
+  halved instead. A test that only a checked suite fails is run as that suite
+  runs it.
   At most two trains go at once ([`ci/train.tl`]). Where one is halved, the pull requests
   that were not on it ride one train, and a half of its own another, on top of
   that one; with no other to land, both halves go, each on main.

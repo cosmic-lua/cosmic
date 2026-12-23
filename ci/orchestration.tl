@@ -1876,6 +1876,7 @@ end
 --- Some tests, as the native suite would run them: those COSMIC_CI_TEST_WORDS gives ([`Orchestration.given_words`],
 --- tests.yml's), or else the modules COSMIC_CI_NAMED_TESTS names ([`Orchestration.named_words`]): find.yml's, at one
 --- commit of a train (ci/find.tl). A module this commit does not hold yet fails nothing here. With neither set, it raises.
+--- Where the worker is a checked suite's, they run as that one runs them: on the checked core, built here, or on a checked run.
 local function phase_named_suite(p: PlatformContext): integer
   local c = p.operation
   local text, modules = named("COSMIC_CI_TEST_WORDS"), named("COSMIC_CI_NAMED_TESTS")
@@ -1887,15 +1888,25 @@ local function phase_named_suite(p: PlatformContext): integer
     local _, _ = Fs.put(Fs.stderr, "named suite: this commit holds none of the modules\n")
     return 0
   end
-  local argv: mut {string} = { BuildPaths.directory(p.root) .. "/bin/cosmic" }
-  for _, word in ipairs(words) do
+  local core, types = c.worker == "linux-x86_64-checked", c.worker == "linux-x86_64-checked-narrowing"
+  if core then
+    local built = checked(c, "checked build", { p.root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
+    if built ~= 0 then return built end
+  end
+  local argv: mut {string} = { BuildPaths.directory(p.root) .. (if core then "/sanitized" else "" end) .. "/bin/cosmic" }
+  for at, word in ipairs(words) do
     argv[#argv + 1] = word
+    if at == 1 and types then argv[#argv + 1] = "--check-types" end
   end
   mkdir(p.local_diagnostics)
   local timeout = if modules == nil then given_timeout_ns else named_timeout_ns end
-  local run = Orchestration.suite_run(Orchestration.suite_env("local", p.work, Env.all()))
+  local values = if core then { COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_TIMEOUT = checked_suite_test_timeout_s }
+    elseif types then Maps.with(Orchestration.suite_env("local", p.work, Env.all()), { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s })
+    else Orchestration.suite_env("local", p.work, Env.all()) end
+  local env = Orchestration.suite_run(values).env
   return logged(c, "named suite", argv, p.local_diagnostics .. "/named-test.out", p.local_diagnostics .. "/named-test.err",
-    timeout, c.root, Orchestration.deadlined(run.env, timeout, suite_margin_ns))
+    timeout, c.root, Orchestration.deadlined(if types then release_promises(env) else env end, timeout,
+      if core or types then checked_margin_ns else suite_margin_ns end))
 end
 
 --- The tests `pick` takes ([`ci.changed_tests`]) of the paths COSMIC_CI_FORMAT_CHANGED lists, over the projection of the
