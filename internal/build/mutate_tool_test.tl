@@ -5,6 +5,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local JsonFile = require("cosmic.json.file")
 local Test = require("cosmic.test")
 local build_paths = require("internal.build.paths")
 
@@ -282,7 +283,7 @@ local function test_an_edit_over_a_mutant_is_kept_with_the_original(tmp: string)
   assert(ran.result.code == 5 and ran.out == "", ran.out .. ran.err)
   assert(assert(Fs.read(root .. "/suite/gate.tl")):find("-- an edit\n", 1, true) ~= nil, "the edit was written over")
   local record = assert(ran.err:match("; (%S+/mutate%-pending%.json) holds it as it was before the run"), ran.err)
-  local fields = Json.read_object(record)!
+  local fields = JsonFile.read_object(record)!
   assert(Json.string_of(fields["original"]) == GATE, "the record does not hold the original")
 end
 

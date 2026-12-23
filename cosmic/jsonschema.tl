@@ -50,6 +50,7 @@
 --- Json.null`. Decoded without it, a member that is `null` is absent, and is checked so, as the code that reads the
 --- value then sees it.
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
