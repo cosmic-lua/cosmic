@@ -725,10 +725,10 @@ local function execute(argv: {string}, program: string): integer
             if lines >= 20 then break end
           end
         end
-        local stopped = reader:failure()
-        -- The pinned release answers "" where this tree answers nil.
-        if stopped ~= nil and tostring(stopped) ~= "" then
-          say("log diagnostics stopped: " .. tostring(stopped))
+        -- The pinned release answers "" for none, and this tree nil.
+        local stopped = tostring(reader:failure())
+        if stopped ~= "" and stopped ~= "nil" then
+          say("log diagnostics stopped: " .. stopped)
         end
         local _, _ = reading:close()
       else

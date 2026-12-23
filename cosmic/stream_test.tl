@@ -1048,12 +1048,13 @@ end
 
 --- A Reader's failure ends the lines with it, after the ones before.
 local function test_lines_stop_at_a_reader_failure()
+  local boom = Failure.new("boom", "disk")
   local inner = Stream.from_string("a\nb")
   local r: Stream.Reader = { -- checked: literal_shape
     read = function(_self: Stream.Reader, max_bytes?: integer): (string | false) | (nil, Failure)
       local chunk, trouble = inner:read(max_bytes)
       if chunk == nil then return nil, trouble end
-      if chunk == false then return nil, Failure.new("boom") end
+      if chunk == false then return nil, boom end
       return chunk
     end,
     close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
@@ -1064,7 +1065,10 @@ local function test_lines_stop_at_a_reader_failure()
     seen[#seen + 1] = line
   end
   assert(#seen == 1 and seen[1] == "a", table.concat(seen, "|"))
-  assert(tostring(lines:failure()) == "boom", lines:failure())
+  -- The Reader's own failure, its path kept, and from `rest` too.
+  assert(lines:failure() == boom, lines:failure())
+  local _, trouble = lines:rest():read()
+  assert(trouble == boom, trouble)
 end
 
 --- A Reader whose read returns its chunks in turn, an empty one as a
@@ -1217,7 +1221,7 @@ local function test_rest_after_a_failure_answers_the_failure()
   local rest = lines:rest()
   for _ = 1, 2 do
     local chunk, trouble = rest:read()
-    assert(chunk == nil and tostring(trouble) == tostring(why), trouble)
+    assert(chunk == nil and trouble == why, trouble)
   end
 end
 
