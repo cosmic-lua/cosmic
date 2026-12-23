@@ -193,7 +193,7 @@ local DEFAULT_EVENT_BYTES <const> = 65536
 local DEFAULT_IDLE_NS <const> = Clock.seconds(3600)
 local LAST_EVENT_ID_BYTES <const> = 1024
 
-local HEARTBEAT <const> = ": ping\n\n"
+local HEARTBEAT <const> = HttpSse.format({ comment = "ping" })
 
 --- An event named `name` whose data is the markup `body`; typed
 --- [`Html.SafeHtml`] so a handler cannot send an unescaped string as
@@ -433,7 +433,7 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
   if full ~= nil then return refused(source, full) end
   local retry_ms = given.retry_ms or DEFAULT_RETRY_MS
   local first: mut {string} = {}
-  if retry_ms > 0 then first[1] = ("retry: %d\n\n"):format(retry_ms) end
+  if retry_ms > 0 then first[1] = HttpSse.format({ retry = retry_ms }) end
   local initial: {Sse.Event} = given.initial or {}
   for _, ev in ipairs(initial) do
     local ok, text = pcall(HttpSse.format, ev)
