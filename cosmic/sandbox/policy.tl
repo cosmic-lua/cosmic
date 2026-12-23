@@ -2211,12 +2211,14 @@ end
 
 --- A directory or file a grant writes: its path, the mount that is on, the
 --- path the grant shows it by (`shown`), and the mount that writes it there
---- where it is one's source (`by`).
+--- where it is one's source (`by`), with the point of a mount that hides it,
+--- or a part of it, from every name (`hidden_at`).
 local record Root
   path: string
   mount: Mount?
   shown: string
   by?: Mount
+  hidden_at?: string
 end
 
 --- Where a write at `path`, on `mount`, changes the mount's sources in
@@ -2235,6 +2237,41 @@ local function written_at(path: string, mount: Mount): {string}
     end
   end
   return if kept then out else mount.written end
+end
+
+--- What `mount` writes in place where it writes `source` ([`written_at`]),
+--- shown at `shown`. A FUSE server follows names, so its source is what the
+--- name leads to now. Any other mount writes the directory it was mounted
+--- from, whatever a mount beneath that, or its own, now shows by the name:
+--- the source is then on the mount that holds that directory, and
+--- `hidden_at` names what hides it or a part of it. A mount of the very
+--- directory it lies on hides nothing, and is read as well.
+local function roots_of(source: string, shown: string, mount: Mount, by_point: {string:Mount}, mounts: {Mount}): {Root}
+  if mount.kind:sub(1, 4) == "fuse" then
+    return { { path = source, mount = mount_at(source, by_point), shown = shown, by = mount } }
+  end
+  local top = source
+  for _, written in ipairs(mount.written) do
+    if within(source, written) then top = written end
+  end
+  local holds = mount_at(top, by_point)
+  while holds ~= nil and holds.dev == mount.dev and holds.point ~= "/" do
+    holds = mount_at(Fs.dirname(holds.point), by_point)
+  end
+  if holds == nil then return {} end
+  local out: mut {Root} = {}
+  local hidden_at: string? = nil
+  for _, each in ipairs(mounts) do
+    if within(each.point, top) and each ~= holds and (within(each.point, source) or within(source, each.point)) then
+      if each.dev ~= holds.dev or each.root ~= joined(holds.root, tail_of(each.point, holds.point)) then
+        hidden_at = each.point
+      elseif each.point ~= source and within(each.point, source) then
+        out[#out + 1] = { path = each.point, mount = each, shown = shown, by = mount }
+      end
+    end
+  end
+  out[#out + 1] = { path = source, mount = holds, shown = shown, by = mount, hidden_at = hidden_at }
+  return out
 end
 
 --- Why a grant that writes files (`w`, which every cap leaves out) reaches
@@ -2284,7 +2321,6 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
   -- The directories each such grant writes, each with the mount it is on: its own, the mounts beneath it, and the
   -- host's paths those write in place. The file systems they are on are the only ones that matter.
   local under_grants = mounts_beneath(over_reals, mounts)
-  local in_place: mut {string} = {}
   local roots: mut {mut {Root}} = {}
   local written_on: mut {string:boolean} = {}
   for _, real in ipairs(over_reals) do
@@ -2298,11 +2334,12 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       own[#own + 1] = { path = path, mount = mount, shown = path }
       written_on[mount.dev] = true
       for _, source in ipairs(written_at(path, mount)) do
-        local source_mount = mount_at(source, by_point)
-        if source_mount ~= nil then
-          own[#own + 1] = { path = source, mount = source_mount, shown = path, by = mount }
-          in_place[#in_place + 1] = source
-          written_on[source_mount.dev] = true
+        for _, root in ipairs(roots_of(source, path, mount, by_point, mounts)) do
+          local on = root.mount
+          if on ~= nil then
+            own[#own + 1] = root
+            written_on[on.dev] = true
+          end
         end
       end
     end
@@ -2312,7 +2349,6 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
     end
     roots[#roots + 1] = own
   end
-  local under_places = mounts_beneath(in_place, mounts)
   -- Where each cap's files are: at its own path, and where a grant shows another directory there (`from`).
   local cap_paths: mut {string} = {}
   local held: mut {string} = {}
@@ -2450,20 +2486,20 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       if mount ~= nil and outside[mount.dev] == nil and shut_on[mount.dev] == nil then
         return nil
       end
-      -- What a mount beneath a source hides is written through the grant, and is read by no name.
-      local parts: {Mount}? = if by ~= nil then under_places[root] else nil end
-      for _, under in ipairs(parts or {}) do
+      local hidden_at = at_root.hidden_at
+      if hidden_at ~= nil and mount ~= nil then
         local left_out = false
         for _, held_there in ipairs(hidden) do
-          if within(under.point, held_there) then left_out = true end
+          if within(hidden_at, held_there) or within(root, held_there) then left_out = true end
         end
-        if not left_out and mount ~= nil then
+        if not left_out then
           local first = outside[mount.dev]
-          local held_file = if first ~= nil then first.path else shut_on[mount.dev]! end
-          return "grant \"" .. grant.path .. "\" writes " .. root .. ", whose part beneath the mount at " ..
-            under.point .. " cannot be read and may hold another name of a file a cap holds, in " .. held_file ..
-            ": a cap meets a grant by name, not by file; grant no overlay of a directory with a mount beneath it, " ..
-            "make the capped file a copy, or give the grant no w"
+          return "grant \"" .. grant.path .. "\" writes " .. root .. ", which the mount at " .. hidden_at ..
+            " hides, or a part of it, so it cannot be read, and " .. (if first ~= nil
+              then first.path .. ", which a cap holds with fewer letters, has another name that may lie there"
+              else "a cap holds " .. shut_on[mount.dev]! .. ", which cannot be read either" end) ..
+            ": a cap meets a grant by name, not by file; unmount " .. hidden_at .. ", make the capped file a copy, " ..
+            "or give the grant no w"
         end
       end
       local found = names_beneath(root, mount, if #hidden == 0 then points else skipped_names(by_point, hidden) end)

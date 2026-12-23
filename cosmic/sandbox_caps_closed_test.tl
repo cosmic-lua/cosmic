@@ -113,45 +113,72 @@ test_child.register("overlay", function(args: {string}): integer
   return 0
 end)
 
---- The same with an overlay mounted within its own upper directory, at
---- `args[1]/up/at`: what the fake says of a grant of it with a cap of
---- `linked`, and with one of `alone`.
-test_child.register("within", function(args: {string}): integer
-  local base, fake = args[1]!, args[2]!
-  local why = overlaid(base, "up", "up/at")
+--- What hides a part of an overlay's upper directory `args[1]/up`, by the
+--- name in `args[3]`: the overlay itself, mounted within it (`within`) or on
+--- it (`on`); a file system beneath it (`beneath`); or a bind of a directory on
+--- itself, which hides nothing (`same`). Prints what the fake says of a grant
+--- of the path `args[5]` with a cap of `args[4]`, or `skip=<why>`. MS_BIND 0x1000.
+test_child.register("hidden", function(args: {string}): integer
+  local base, fake, case = args[1]!, args[2]!, args[3]!
+  local at = if case == "within" then "up/at" elseif case == "on" then "up" else "shown" end
+  local why = overlaid(base, "up", at)
+  if why == "" and (case == "beneath" or case == "same") then
+    local over = base .. "/up/at"
+    local bind = case == "same"
+    local mounted, trouble = testing.mount(if bind then over else "tmpfs" end, over,
+      if bind then nil else "tmpfs" end, if bind then 0x1000 else 0 end)
+    if not mounted then why = tostring(trouble) end
+  end
   if why ~= "" then
     print("skip=" .. why)
     return 0
   end
-  print(asked(fake, { base .. "/linked", "--", base .. "/up/at" }))
-  print(asked(fake, { base .. "/alone", "--", base .. "/up/at" }))
+  print(asked(fake, { base .. "/" .. args[4]!, "--", base .. "/" .. args[5]! }))
   return 0
 end)
 
---- A grant of an overlay mounted within its own upper directory writes what
---- the mount hides there, which is read by no name: it is refused where a
+--- A grant of an overlay writes the directory it was mounted from, and what
+--- a mount hides of that is read by no name: the grant is refused where a
 --- capped file has a name that is not found.
 local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refused(tmp: string)
   searchable.open(tmp)
   local base = assert(sys.realpath(tmp))
   local fake = assert(Fake.build(base .. "/fake", "internal.build.caps_closed_fake"))
-  for _, dir in ipairs({ "up/at", "low", "work", "linked", "alone" }) do
+  for _, dir in ipairs({ "up/at/deep", "up/clear", "low", "work", "shown", "linked", "alone", "apart" }) do
     assert(Fs.mkdirs(base .. "/" .. dir))
     searchable.open(base .. "/" .. dir)
   end
   assert(Fs.write(base .. "/linked/file", "kept"))
-  assert(sys.link(base .. "/linked/file", base .. "/up/at/other"))
+  assert(sys.link(base .. "/linked/file", base .. "/up/at/deep/other"))
   assert(Fs.write(base .. "/alone/file", "kept"))
-  local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_closed_test", "within", { base, fake }),
-    { timeout_ns = Clock.seconds(40), stdout = "capture", stderr = "stdout" })
-  local result = assert(Child.run(started.argv, started.options))
-  local out = result.stdout or ""
-  assert(result.code == 0, tostring(result.code) .. ": " .. out)
-  local skip = out:match("skip=([^\n]*)")
-  if skip ~= nil then Test.skip(skip, "root") end
-  assert(out:find("writes " .. base .. "/up, whose part beneath the mount at " .. base .. "/up/at cannot be read", 1,
-    true) ~= nil, out)
-  assert(out:find("\nheld\n", 1, true) ~= nil, out)
+  assert(sys.link(base .. "/alone/file", base .. "/apart/file"))
+  -- A case, its cap, its grant, and what is said: "" that the cap is held.
+  local hides = ", which the mount at " .. base .. "/up"
+  local cases: {{string}} = {
+    { "within", "linked", "up/at", hides .. "/at hides" },
+    { "within", "linked", "up/at/at", hides .. "/at hides" },
+    { "within", "linked", "up/at/at/deep", hides .. "/at hides" },
+    { "within", "linked", "up/at/clear", "" },
+    { "on", "linked", "up", hides .. " hides" },
+    { "beneath", "linked", "shown", hides .. "/at hides" },
+    { "beneath", "linked", "shown/at/deep", hides .. "/at hides" },
+    { "beneath", "linked", "shown/clear", "" },
+    { "same", "linked", "shown", "another name of " .. base .. "/linked/file" },
+    { "same", "linked", "shown/at/deep", "another name of " .. base .. "/linked/file" },
+    { "same", "alone", "shown", "" },
+  }
+  for _, each in ipairs(cases) do
+    local case, cap, grant, says = each[1]!, each[2]!, each[3]!, each[4]!
+    local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_closed_test", "hidden",
+      { base, fake, case, cap, grant }), { timeout_ns = Clock.seconds(40), stdout = "capture", stderr = "stdout" })
+    local result = assert(Child.run(started.argv, started.options))
+    local out = result.stdout or ""
+    local told = case .. ", grant " .. grant .. ": " .. out
+    assert(result.code == 0, told)
+    local skip = out:match("skip=([^\n]*)")
+    if skip ~= nil then Test.skip(skip, "root") end
+    assert(if says == "" then out:gsub("%s+", "") == "held" else out:find(says, 1, true) ~= nil end, told)
+  end
 end
 
 --- A grant of an overlay writes its upper directory, where a cap holds a
