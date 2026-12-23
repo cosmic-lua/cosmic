@@ -531,10 +531,7 @@ end
 local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
   if opts.dial ~= nil or opts.via ~= nil or opts.script ~= nil then return nil, "" end
   local host = hop.parts.host
-  -- Its last label a number, in either spelling; most names end in none.
-  if host:find("[%xxX]%.?$") ~= nil and (host:find("^%d+%.?$") ~= nil or host:find("%.%d+%.?$") ~= nil or
-      host:find("^0[xX]%x*%.?$") ~= nil or host:find("%.0[xX]%x*%.?$") ~= nil) and
-      host:find(":", 1, true) == nil and Ip.address(host) == nil then
+  if Ip.partial(host) then
     return nil, ("http: the URL's host %q is no name, and no address in full, as 127.0.0.1"):format(host)
   end
   return Proxy.of(hop.parts.scheme, hop.parts.host)

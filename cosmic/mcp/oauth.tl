@@ -42,8 +42,9 @@
 ---
 --- Security: every URL of the flow must be https, or http to a loopback
 --- address; one on this machine (a loopback or unspecified address,
---- `localhost` or a name under it) only where the endpoint is on it too, so
---- a remote server cannot name this machine's services to the client.
+--- `localhost` or a name under it) only where the endpoint is on it too.
+--- The host is read, not looked up: a name that resolves to this machine,
+--- its own name, and an address of its network interfaces are not caught.
 --- The access token is sent only to the endpoint, and the refresh token
 --- only to the token endpoint of the issuer that gave it; no redirect is
 --- followed. The listener for the redirect responds to a request at another
@@ -146,8 +147,8 @@ local CALLBACK <const> = "/callback"
 
 local clip <const> = Oauth.clip
 
---- Whether `host` leads to this machine: a loopback address, `localhost` or a name under it, or an unspecified
---- address (`0.0.0.0`, `::`), which a connect takes for the loopback.
+--- Whether `host` says that it is this machine: a loopback address, `localhost` or a name under it, or an
+--- unspecified address (`0.0.0.0`, `::`), which a connect takes for the loopback.
 local function on_this_machine(host: string): boolean
   if Url.loopback(host, true) then return true end
   local bytes = Ip.address(host)
@@ -158,14 +159,18 @@ local function on_this_machine(host: string): boolean
   return true
 end
 
---- `text`'s parts where it is a URL the flow may use: https, or http for a loopback address, and one on this
---- machine only where `local_ok` (the endpoint is itself on it, so a remote server cannot aim the client at this machine); no user, no
---- fragment.
+--- `text`'s parts where it is a URL the flow may use: https, or http to a loopback address; no number that is no
+--- address in full, as a browser would read it as one; on this machine only where `local_ok` (the endpoint is too);
+--- no user, no fragment.
 local function secure(text: string, what: string, local_ok: boolean): (Url.Parts) | (nil, Failure)
   local parts, why = Url.parse(text)
   if parts == nil then return nil, Failure.new("mcp: oauth: " .. what .. ": " .. why.message) end
   if not Url.secure(parts) then
     return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) .. " is not https")
+  end
+  if Ip.partial(parts.host) then
+    return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) ..
+        " has a host that is no name, and no address in full, as 127.0.0.1")
   end
   if on_this_machine(parts.host) and not local_ok then
     return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) ..
