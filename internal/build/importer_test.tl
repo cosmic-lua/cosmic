@@ -2356,10 +2356,7 @@ end
 ---
 --- The walk here reads the running binary's `imports`
 --- ([`Store.requires`]), where [`identity.compiler_identity`] reads the working
---- database's `requires`, which has rows for a declaration's source
---- (`.d.tl`) too. The two reach the same modules while no module of the
---- identity has a declaration of its own but build.compiler, which
---- requires nothing.
+--- database's `requires`; internal/build/code_hash_test.tl holds the two to the same edges.
 local function test_the_compiler_modules_are_closed_under_require()
   local modules = assert(identity.compiler_modules(Store.requires))
   local covered: mut {string:boolean} = {}

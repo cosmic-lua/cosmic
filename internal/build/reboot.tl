@@ -639,7 +639,14 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   local carried_path = layout.carried
   -- Required here: working the stamps out takes the harness's and the
   -- importer's code, which a start that rebuilds nothing never loads.
-  local stamping = if lean then nil else require("internal.build.stamps").fill end
+  -- A settling tool that carries the tree's code stamps by that, not by the name of its stamping code, which the stale
+  -- tool that wrote it may have taken by an older definition.
+  local stamping: (function(db: Sqlite.Handle): boolean, string)? = nil
+  if learned.code then
+    stamping = require("internal.build.stamps").fill_own
+  elseif not lean then
+    stamping = require("internal.build.stamps").fill
+  end
   local carried, carry_trouble = writer.carried(database_path, carried_path, stamping)
   if lean then
     local _, _ = Fs.remove(database_path)
