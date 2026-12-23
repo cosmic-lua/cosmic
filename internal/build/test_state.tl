@@ -498,6 +498,9 @@ local record test_state
     --- ([`internal.build.dispatch_sites`]). Nil until then; empty in a core without
     --- native coverage, which names no function.
     mut dispatched?: {dispatch_sites.Reach}
+    --- The text of the core's C as the run started ([`internal.build.c_functions`]'s `texts`), by path. Nil in a tree
+    --- whose tests are not held to it.
+    c_texts?: {string: string}
     --- Every module of the tree, by path, sorted: what a worker refuses a
     --- `require` of outside its closure ([`internal.build.test_worker`]).
     tree_names: mut {string}

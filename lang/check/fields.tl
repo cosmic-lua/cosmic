@@ -89,6 +89,51 @@ function Fields.member_types(ctx: Ctx, t: Named, name: string): {Member}?
 end
 local member_types = Fields.member_types
 
+--- The field `name` that the body of `decl` declares.
+function Fields.declared(decl: Decl, name: string): Types.Field?
+  local body = decl.body
+  if body == nil then return nil end
+  for _, f in ipairs(body.fields) do
+    if f.name == name then return f end
+  end
+  return nil
+end
+
+--- Reports a read of the field `name` of `t` where that is a declaration used as a value, to which no statement of its
+--- module gives the field: it may be nil. Returns whether it is one.
+function Fields.never_given(ctx: Ctx, node: Ast.Node, t: Named, name: string): boolean
+  local decl: Decl = t.decl
+  local absent = (ctx.program.absent[decl] or {})[name]
+  if not t.value or absent == nil or (absent == false and decl.module == ctx.input.module) then
+    return false
+  end
+  local owner = quoted(Types.decl_name(decl))
+  local field = Fields.declared(decl, name)
+  local table_entry = if ctx.module_table ~= nil then ctx.lowered.entries[ctx.module_table] else nil end
+  local place = decl.name .. "." .. name
+  local is_fn = field ~= nil and field.type.tag == "fn"
+  local fix = if is_fn then "define it with `function " .. place .. "(...)`" else "give it one with `" .. place .. " = ...`" end
+  local own = decl.module:match("^[^@]*") or decl.module
+  if own ~= ctx.input.module then
+    fix = fix .. " in the module " .. quoted(own)
+  elseif decl.module ~= own then
+    fix = fix .. " above its first read"
+  elseif field ~= nil and not is_fn and field.mut ~= true and (table_entry == nil or table_entry.decl ~= decl) then
+    fix = "declare it `mut` and " .. fix .. ", or make it a local"
+  end
+  if decl.module == own then
+    fix = fix .. ", in a statement that is not in a block or a function" ..
+      (if absent == false then " and has no `return` above it" else "" end)
+  end
+  if field ~= nil then
+    fix = fix .. "; or, where it has no value yet as the module loads, declare it `" .. name .. ": " ..
+      (if is_fn then "(" .. show(ctx, field.type) .. ")?" else show(ctx, field.type) .. "?" end) .. "`"
+  end
+  report(ctx, "field_unknown", node, owner .. " declares " .. quoted(name) .. ", and no statement of its module gives " ..
+      quoted(place) .. " a value as it loads, so it may be nil", fix, { show(ctx, t) })
+  return true
+end
+
 function Fields.field_unknown(ctx: Ctx, node: Ast.Node, t: Type, name: string)
   if (t.tag == "named") and t.value and (ctx.program.absent[t.decl] or {})[name] == true then
     -- The function is a field every value holds, filled where the value is made: the table of the functions has none.
@@ -196,19 +241,37 @@ end
 local field_unknown = Fields.field_unknown
 
 --- How a message names the static `name` of `decl` that a statement of the module has yet to give, and that statement:
---- a `function R.m(...)`, or an `M.f = v` that gives the module's table a value (`inits_module` in [`lang.check`]).
+--- a `function R.m(...)`, or an `R.f = v`.
 function Fields.static_words(ctx: Ctx, decl: Decl, name: string): string, string
   local owner = decl.name .. "." .. name
-  local binding = ctx.module_table
-  if binding ~= nil and ctx.given[name] == true then
-    local entry = ctx.lowered.entries[binding]
-    if entry ~= nil and entry.decl == decl then
-      return "the value " .. quoted(owner), quoted(owner .. " = ...")
-    end
+  if (ctx.given[decl] or {})[name] == true then
+    return "the value " .. quoted(owner), quoted(owner .. " = ...")
   end
   return "the function " .. quoted(owner), "`function " .. owner .. "(...)`"
 end
 local static_words = Fields.static_words
+
+--- Notes that `node` reads the field `name` of the table of `t`'s declaration: a read that runs as the module loads, before
+--- the statement that gives the field, is reported, and one in a function is kept for the calls that reach it.
+function Fields.read_of_table(ctx: Ctx, node: Ast.Node, t: Named, name: string)
+  local decl = t.decl
+  local waiting = ctx.pending[decl]
+  if waiting ~= nil and waiting[name] == true then
+    if ctx.within == 0 then
+      -- The module's own code that runs as it loads reads the static before the statement that defines it has run.
+      local what, statement = static_words(ctx, decl, name)
+      report(ctx, "static_before_definition", node, subject(ctx, node) .. " reads " .. what ..
+          " before the statement that defines it has run",
+        "move the statement " .. statement .. " above this use, or use it in a function that runs after the module has " ..
+          "loaded", { show(ctx, t) })
+    else
+      LoadOrder.read(ctx.load, ctx.within, { decl = decl, name = name, first = base_of(node).first })
+    end
+  end
+  if ctx.load.waiting > 0 then
+    LoadOrder.mention(ctx.load, ctx.within, node, LoadOrder.of_static(decl, name, quoted(Types.decl_name(decl) .. "." .. name)))
+  end
+end
 
 --- The type of the field or method `name` of the value of type `t`, reported where it has none. `node` is the
 --- expression that reads it; it holds the overloads of the field in `ctx.cands` when it has several.
@@ -227,22 +290,8 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
       local index = members_index(ctx, decl, false)
       receiving = if index ~= nil then index.receiving[name] else nil end
     end
-    local waiting = ctx.pending[decl]
-    local as_declared = t.value or decl.kind == "class" or decl.kind == "interface" or receiving ~= nil
-    if waiting ~= nil and waiting[name] == true and as_declared then
-      if ctx.within == 0 then
-        -- The module's own code that runs as it loads reads the static before the statement that defines it has run.
-        local what, statement = static_words(ctx, decl, name)
-        report(ctx, "static_before_definition", node, subject(ctx, node) .. " reads " .. what ..
-            " before the statement that defines it has run",
-          "move the statement " .. statement .. " above this use, or use it in a function that runs after the module has " ..
-            "loaded", { show(ctx, t) })
-      else
-        LoadOrder.read(ctx.load, ctx.within, { decl = decl, name = name, first = base_of(node).first })
-      end
-    end
-    if as_declared and ctx.load.waiting > 0 then
-      LoadOrder.mention(ctx.load, ctx.within, node, LoadOrder.of_static(decl, name, quoted(Types.decl_name(decl) .. "." .. name)))
+    if t.value or decl.kind == "class" or decl.kind == "interface" or receiving ~= nil then
+      Fields.read_of_table(ctx, node, t, name)
     end
     local list = member_types(ctx, t, name)
     if receiving ~= nil then
@@ -251,6 +300,9 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
     end
     if list == nil then
       field_unknown(ctx, node, t, name)
+      return ctx.invalid
+    end
+    if Fields.never_given(ctx, node, t, name) then
       return ctx.invalid
     end
     local first = assert(list[1])

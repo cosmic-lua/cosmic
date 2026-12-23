@@ -956,8 +956,8 @@ end
 --- the check reads the functions of, and COSMIC_TEST_DISPATCH_CHECK stands in for the tree being
 --- cosmic's own. Returns what the run printed, which may say a test failed. The test is skipped
 --- where no worker could be sandboxed, and where the core compiles no kernel for a processor feature
---- (aarch64, whose core/vector.c has none to select).
-local function run_held_to_the_processor_check(tmp: string, modules: {string:string}): string
+--- (aarch64, whose core/vector.c has none to select). The workers of an `open` run are not sandboxed.
+local function run_held_to_the_processor_check(tmp: string, modules: {string:string}, open?: boolean): string
   if assert(sys.uname()).machine ~= "x86_64" then
     Test.skip("core/vector.c compiles its kernels for a processor feature on x86_64 alone")
   end
@@ -973,8 +973,9 @@ local function run_held_to_the_processor_check(tmp: string, modules: {string:str
     env[name] = value
   end
   env["COSMIC_TEST_DISPATCH_CHECK"] = "1"
+  if open == true then env["COSMIC_TEST_SANDBOX"] = "0" end
   local text = run(root, tmp .. "/held.out", env, nil, true)
-  skip_if_unsandboxed(text)
+  if open ~= true then skip_if_unsandboxed(text) end
   return text
 end
 
@@ -1037,6 +1038,27 @@ end
   assert(text:find("FAIL  suite.loading_test test_found_at_load", 1, true) ~= nil, text)
   assert(text:find("core/vector.c:", 1, true) ~= nil, text)
   assert(text:find("1 of 1 test failed", 1, true) ~= nil, text)
+end
+
+--- The lines a test hit are held to the C as it was when the run started: a file edited while the tests run, here by
+--- the test that runs the kernel, has its functions on other lines, and the hits would be of none of them.
+local function test_a_c_file_edited_while_the_tests_run_moves_no_hit(tmp: string)
+  local text = run_held_to_the_processor_check(tmp, {
+    ["editing_test.tl"] = [[
+local Fs = require("cosmic.fs")
+]] .. SEARCH .. [[
+
+local function test_searches()
+  assert(search() == 1)
+  local path = "]] .. tmp .. [[/root/core/vector.c"
+  local source = assert(Fs.read(path))
+  assert(Fs.write(path, string.rep("\n", 5000) .. source))
+end
+]],
+  }, true)
+  assert(text:find("FAIL  suite.editing_test test_searches", 1, true) ~= nil, text)
+  assert(text:find("core/vector.c:", 1, true) ~= nil, text)
+  assert(assert(Fs.read(tmp .. "/root/core/vector.c")):sub(1, 5000) == string.rep("\n", 5000), "no edit was made")
 end
 
 --- A checked run (`--check-types`) stands on verdicts of its own and on none of an unchecked

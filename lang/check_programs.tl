@@ -276,6 +276,12 @@ do
 end
 ]]
 
+--- The dialect of a module that a program requires, whose text is `source`: a declaration file where it declares the
+--- bindings of C (`--- @kind binding`), or a module.
+local function dialect_of(source: string): Ast.Dialect
+  return if source:find("--- @kind binding", 1, true) ~= nil then "decl" else "tl" end
+end
+
 --- Lowers `source` as the module `module` of `program`.
 --- `parsed` is the parse of `source` where the caller has it already. A module named as a program's main
 --- (`cmd.<name>.main`), or `lone`, is an entry point ([`Declarations.Input.entry`]), as a build marks a file it runs.
@@ -352,7 +358,7 @@ function Programs.runner(): function(source: string, module?: string, modules?: 
     local sources = modules or {}
     local required: mut {string: Programs.Run} = {}
     for _, name in ipairs(sorted_names(sources)) do
-      required[name] = lower(program, name, assert(sources[name]), "tl", globals)
+      required[name] = lower(program, name, assert(sources[name]), dialect_of(assert(sources[name])), globals)
     end
     return lower(program, module or "t", source, "tl", globals, required)
   end
@@ -404,7 +410,7 @@ function Programs.run(source: string, modules?: {string: string}, declared?: {st
   local required: mut {string: Programs.Run} = {}
   for _, name in ipairs(sorted_names(sources)) do
     names[#names + 1] = name
-    required[name] = lower(program, name, assert(sources[name]), "tl", globals)
+    required[name] = lower(program, name, assert(sources[name]), dialect_of(assert(sources[name])), globals)
   end
   names[#names + 1] = "t"
   local ran = lower(program, "t", source, "tl", globals, required)
@@ -440,7 +446,7 @@ function Programs.session(prelude: string, stdlib: string, external?: {string}):
   return function(source: string, module?: string, modules?: {string: string}): Programs.Run
     local sources = modules or {}
     for _, name in ipairs(sorted_names(sources)) do
-      local _ = lower(program, name, assert(sources[name]), "tl", globals)
+      local _ = lower(program, name, assert(sources[name]), dialect_of(assert(sources[name])), globals)
     end
     return lower(program, module or "t", source, "tl", globals)
   end

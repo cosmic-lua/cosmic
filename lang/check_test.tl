@@ -642,7 +642,7 @@ local CASES <const>: {Case} = {
     source = "local Sqlite = require(\"cosmic.sqlite\")\nlocal schema S \"CREATE TABLE t (x\"\nprint(Sqlite, S)\n",
     modules = { ["cosmic.sqlite"] = "local record Handle\n  run: function(Handle, string, ?{integer}): boolean\n  rows: function(Handle, string): boolean\nend\n" ..
         "local record Schema\n  ddl: string\nend\nlocal record Options\n  schema?: Schema\nend\nlocal record Sqlite\n" ..
-        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nreturn Sqlite\n" },
+        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nSqlite.memory = error()\nreturn Sqlite\n" },
     msg = "SQLite refuses the DDL of the schema `S`: incomplete input", fix = "write DDL that SQLite runs, and that creates the tables alone",
   },
   {
@@ -651,7 +651,7 @@ local CASES <const>: {Case} = {
       "local db = Sqlite.memory({ schema = S })\nprint(db:rows(\"SELECT y FROM t\"))\n",
     modules = { ["cosmic.sqlite"] = "local record Handle\n  run: function(Handle, string, ?{integer}): boolean\n  rows: function(Handle, string): boolean\nend\n" ..
         "local record Schema\n  ddl: string\nend\nlocal record Options\n  schema?: Schema\nend\nlocal record Sqlite\n" ..
-        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nreturn Sqlite\n" },
+        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nSqlite.memory = error()\nreturn Sqlite\n" },
     msg = "`db` is a handle of the schema `S`, and SQLite refuses this SQL against it: no such column: y",
     fix = "name only the tables and columns the schema creates, in SQL that SQLite reads",
   },
@@ -661,7 +661,7 @@ local CASES <const>: {Case} = {
       "local db = Sqlite.memory({ schema = S })\nprint(db:run(\"INSERT INTO t VALUES (?1)\", { 1, 2 }))\n",
     modules = { ["cosmic.sqlite"] = "local record Handle\n  run: function(Handle, string, ?{integer}): boolean\n  rows: function(Handle, string): boolean\nend\n" ..
         "local record Schema\n  ddl: string\nend\nlocal record Options\n  schema?: Schema\nend\nlocal record Sqlite\n" ..
-        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nreturn Sqlite\n" },
+        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nSqlite.memory = error()\nreturn Sqlite\n" },
     msg = "the SQL binds 1 value, and 2 are given", fix = "give 1 value, one for each parameter, in order",
   },
   {
@@ -671,7 +671,7 @@ local CASES <const>: {Case} = {
     modules = { ["cosmic.sqlite"] = "local record Row\n  text: function(Row, integer): string\nend\nlocal record Handle\n" ..
         "  one: function(Handle, string): Row\nend\nlocal record Schema\n  ddl: string\nend\nlocal record Options\n" ..
         "  schema?: Schema\nend\nlocal record Sqlite\n  schema: function(string): Schema\n  memory: function(?Options): Handle\n" ..
-        "end\nreturn Sqlite\n" },
+        "end\nSqlite.memory = error()\nreturn Sqlite\n" },
     msg = "column 1 is t.x, declared INTEGER in a STRICT table, so `text` raises on each of its cells", fix = "read it with `integer(1)`",
   },
   {
@@ -1109,7 +1109,7 @@ local w: integer = M.count
 }
 
 local MODULES <const>: {string: string} = {
-  m = "local record M\n  count: integer\nend\nfunction M.f(a: integer): integer\n  return a\nend\nreturn M\n",
+  m = "local record M\n  count: integer\nend\nfunction M.f(a: integer): integer\n  return a\nend\nM.count = 1\nreturn M\n",
 }
 
 --- The first error of `source` with `code`; fails, printing what `source` reported, when it has none.
@@ -1376,7 +1376,7 @@ end
 local up = ("a"):upper()
 local count = m.count
 local pick = m.f(1)
-]], { m = "local record M\n  count: integer\nend\nfunction M.f(a: integer): integer\n  return a\nend\nreturn M\n" })
+]], { m = "local record M\n  count: integer\nend\nfunction M.f(a: integer): integer\n  return a\nend\nM.count = 1\nreturn M\n" })
   assert(#r.before == 0 and #r.errors == 0, Programs.codes(r) .. (r.errors[1] ~= nil and r.errors[1].msg or "")) -- checked: and_ternary
   local got = shown(r, { "item", "rest", "first", "i", "j", "k", "x", "up", "count", "pick" })
   local want: {string: string} = {
@@ -3345,7 +3345,7 @@ local function test_a_local_that_started_as_an_integer_is_told_to_start_as_a_flo
   assert(has(fix_of("local function f(): integer\n  return 1\nend\nlocal t = f()\nt = t + 1.5\nlocal _ = t\n"), "math.tointeger"))
 end
 
-local TIME <const> = "local record Time\n  interface CivilFields\n    year: integer\n  end\n  from_civil: function(c: CivilFields): integer\nend\nreturn Time\n"
+local TIME <const> = "local record Time\n  interface CivilFields\n    year: integer\n  end\n  from_civil: function(c: CivilFields): integer\nend\nTime.from_civil = error()\nreturn Time\n"
 
 local function test_a_table_literal_for_an_interface_with_library_advice_is_told_it()
   local use = "local Time = require(\"cosmic.time\")\nlocal t = Time.from_civil({ year = 2026 })\nlocal _ = t\n"

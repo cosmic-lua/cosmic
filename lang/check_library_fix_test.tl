@@ -13,7 +13,7 @@ local LIBRARY <const> = "local record Box\n  record Options\n    limit: integer\
   "  record Plain\n    limit: integer\n  end\n  run: function(argv: {string}, options: Options): integer\n" ..
   "  plain: function(options: Plain): integer\n  vary: function(m: mut {string: string | integer})\n" ..
   "  record Left\n    kind: \"left\"\n    stop: function(Left)\n  end\n" ..
-  "  record Right\n    kind: \"right\"\n    stop: function(Right)\n  end\nend\nreturn Box\n"
+  "  record Right\n    kind: \"right\"\n    stop: function(Right)\n  end\nend\nBox.run, Box.plain, Box.vary = error()\nreturn Box\n"
 
 --- The message and the fix of the one error of `source`, checked as `module` with `LIBRARY` as the module `library`.
 local function told(source: string, library?: string, module?: string): string, string

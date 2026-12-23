@@ -1766,26 +1766,29 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
   return vals
 end
 
---- Notes the fields of the module's table that the statement `s` of the chunk gives, once its values are evaluated: a read
+--- The record whose table the target `R.f` of a statement of the chunk gives the field `f`, where `f` is a field it declares
+--- that is never nil; nil for any other target.
+local function given_to(ctx: Ctx, target: Ast.Field): Decl?
+  local object = target.object
+  local binding = if (object.kind == "Name") then object.binding else nil end
+  local entry = if binding ~= nil then ctx.lowered.entries[binding] else nil end
+  local decl = if entry ~= nil then entry.decl else nil end
+  local field = if decl ~= nil then Fields.declared(decl, target.name) else nil end
+  return if field ~= nil and not nilable(field.type) then decl else nil end
+end
+
+--- Notes the fields of a record's table that the statement `s` of the chunk gives, once its values are evaluated: a read
 --- of one as the module loads is no longer before the statement that gives it.
 local function given_by(ctx: Ctx, s: Ast.Assign)
-  if ctx.top[s.id] ~= true then
+  if ctx.top[s.id] ~= true or ctx.load.waiting == 0 then
     return
   end
   for _, target in ipairs(s.targets) do
-    if (target.kind == "Field") then
-      local object = target.object
-      if (object.kind == "Name") and object.binding ~= nil and object.binding == ctx.module_table then
-        local base = name_value(ctx, object)
-        local waiting: mut {string: boolean}? = nil
-        if (base.tag == "named") then
-          waiting = ctx.pending[base.decl]
-        end
-        if waiting ~= nil and waiting[target.name] == true then
-          ctx.load.waiting = ctx.load.waiting - 1
-          waiting[target.name] = nil
-        end
-      end
+    local decl = if (target.kind == "Field") then given_to(ctx, target) else nil end
+    local waiting = if decl ~= nil then ctx.pending[decl] else nil end
+    if waiting ~= nil and (target.kind == "Field") and waiting[target.name] == true then
+      ctx.load.waiting = ctx.load.waiting - 1
+      waiting[target.name] = nil
     end
   end
 end
@@ -3033,42 +3036,21 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       end
     end
   end
-  -- A statement `M.f = v` of the chunk gives the module's table its field as a function statement does.
-  local table_entry: Declarations.Entry? = nil
-  if ctx.module_table ~= nil then
-    table_entry = lowered.entries[ctx.module_table]
-  end
-  local table_decl: Decl? = nil
-  if table_entry ~= nil then
-    table_decl = table_entry.decl
-  end
-  -- Only a fixed field: a `mut` one may be given first in a block or a function, which no statement of the chunk waits on.
-  local fixed: mut {string: boolean} = {}
-  local body: Types.Body? = nil
-  if table_decl ~= nil then
-    body = table_decl.body
-  end
-  if body ~= nil then
-    for _, f in ipairs(body.fields) do
-      fixed[f.name] = f.mut ~= true
-    end
-  end
+  -- A statement `R.f = v` of the chunk gives the declaration's table its field as a function statement does.
   for _, top in ipairs(input.chunk.body.stats) do
-    if table_decl ~= nil and (top.kind == "Assign") then
+    if (top.kind == "Assign") then
       for _, target in ipairs(top.targets) do
-        local object: Ast.Exp? = nil
-        if (target.kind == "Field") then
-          object = target.object
-        end
-        if object ~= nil and (object.kind == "Name") and object.binding ~= nil and object.binding == ctx.module_table and
-            (target.kind == "Field") and fixed[target.name] == true then
-          local names = ctx.pending[table_decl] or {}
+        local decl = if (target.kind == "Field") then given_to(ctx, target) else nil end
+        if decl ~= nil and (target.kind == "Field") then
+          local names = ctx.pending[decl] or {}
           if names[target.name] ~= true then
             ctx.load.waiting = ctx.load.waiting + 1
-            ctx.given[target.name] = true
+            local given = ctx.given[decl] or {}
+            given[target.name] = true
+            ctx.given[decl] = given
           end
           names[target.name] = true
-          ctx.pending[table_decl] = names
+          ctx.pending[decl] = names
         end
       end
     end

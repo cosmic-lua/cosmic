@@ -22,8 +22,11 @@ local record McpModule
   record Made
     --- The name a snippet requires: "mcp." and the server's name.
     module: string
-    --- The Teal the checker reads of the module: its records and functions, with no code.
+    --- The Teal of the module: its records and functions, with no code.
     teal: string
+    --- What the checker reads of the module: the same, with a statement that gives it each function. The checker refuses a
+    --- call of a function that no statement gives.
+    checked: string
     --- Each function of the module, in the order the server listed its tool.
     functions: {Function}
   end
@@ -254,7 +257,13 @@ function McpModule.made(server: string, tools: {{string: Json.Value}}): McpModul
     end
   end
   local teal = module_of(server, local_name, table.concat(records.lines) .. table.concat(functions))
-  return { module = "mcp." .. server, teal = teal, functions = made }
+  local given: mut {string} = {}
+  for i, fn in ipairs(made) do
+    given[i] = local_name .. "." .. fn.name .. " = error()\n"
+  end
+  local ending = "return " .. local_name .. "\n"
+  return { module = "mcp." .. server, teal = teal, functions = made,
+    checked = teal:sub(1, -#ending - 1) .. table.concat(given) .. ending }
 end
 
 --- `value` as `schema` says to send it: each list it holds where the schema names an array marked one

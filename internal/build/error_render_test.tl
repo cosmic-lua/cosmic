@@ -253,7 +253,7 @@ local function test_a_value_refused_by_a_parameter_points_at_the_example_whoever
   assert(library:find("(not_assignable): ", 1, true) ~= nil and library:sub(-#POINTER) == POINTER, library)
   -- a function of another module of the project
   local other = first_line("local W = require(\"w\")\nprint(W.f(\"s\"))\n",
-    { w = "local record W\n  f: function(a: integer): integer\nend\nreturn W\n" })
+    { w = "local record W\n  f: function(a: integer): integer\nend\nW.f = error()\nreturn W\n" })
   assert(other:find("(not_assignable): ", 1, true) ~= nil and other:sub(-#POINTER) == POINTER, other)
 end
 
