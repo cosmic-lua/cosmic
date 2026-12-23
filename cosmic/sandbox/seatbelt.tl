@@ -198,8 +198,8 @@ local PATTERN_LEAST <const> = 32
 --- the system's compiler takes longer than in proportion to its length.
 local PATTERN_BYTES <const> = 4096
 
---- The numbers of every System V IPC call (sys/syscall.h), which no version
---- of macOS changes: semsys, msgsys, shmsys, semctl, semget, semop; msgctl,
+--- The numbers of every System V IPC call (sys/syscall.h), which are
+--- the same in every version of macOS so far: semsys, msgsys, shmsys, semctl, semget, semop; msgctl,
 --- msgget, msgsnd, msgrcv; shmat, shmctl, shmdt, shmget; msgsnd_nocancel and
 --- msgrcv_nocancel. By number, since a name one macOS does not know would fail
 --- every start there.
@@ -379,9 +379,10 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   --     proc_pidinfo). listpids names no target, so a held program lists
   --     no process, its own children included (`children` fails).
   --   syscall-unix: denied for System V IPC, as Linux's filter does without
-  --     `nest`. `(deny default)` refuses to open what another program made,
-  --     but not to make: a held program made shared memory and semaphores,
-  --     which stay when it ends, until the host has no more to give.
+  --     `nest`. `(deny default)` and `(deny ipc-sysv*)` refuse to use an object,
+  --     but not to make one. On macOS 15 (2026-12-23) a held program made
+  --     shared memory, semaphores and message queues, which stay when it
+  --     ends, and took all 32 segments of shared memory the host has.
   local text: mut {string} = { "(version 1)", "(deny default)",
     "(allow file-read-metadata)", '(allow file-read-data (literal (param "ROOT")))',
     "(allow sysctl-read)", '(deny sysctl-read (sysctl-name-prefix "kern.proc"))',

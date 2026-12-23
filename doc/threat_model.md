@@ -35,7 +35,8 @@ that this host cannot hold fails the start.
 - **paths**: it reads, writes, creates and executes files only at the
   granted paths. Landlock holds this on Linux, and Seatbelt on macOS.
 - **system calls**: a seccomp filter on Linux allows a fixed list and
-  refuses the rest. `calls` grants add to it.
+  refuses the rest. `calls` grants add to it. Seatbelt on macOS refuses
+  the calls of System V IPC.
 - **network**: it has none without a grant. a `connect` grant opens the
   hosts and ports it names through a relay. where the relay resolves the
   name itself, it refuses a private, loopback or metadata address that
@@ -127,6 +128,9 @@ parts of a policy that a running process can take on. `cosmic run` and
   `limits.processes` are refused. so is a root caller.
 - **a process may outlive the sandbox.** one that leaves its group is
   not ended with the program. Seatbelt still holds it.
+- **no System V IPC**, whatever is granted: a program that needs it, as
+  PostgreSQL does, does not run held. an object would outlive the program,
+  and the host has few to give.
 - **the relay's port is open to the host.** it listens on the host's
   loopback, and a token keeps other users out. a process of the same
   user can read the token.

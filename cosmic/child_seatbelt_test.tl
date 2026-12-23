@@ -18,6 +18,7 @@ local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
+local testing = require("internal.cosmic.testing")
 -- The main of the fake a case starts, in this test's closure.
 local _ = require("internal.build.seatbelt_fake")
 
@@ -679,22 +680,34 @@ local function test_a_held_program_starts_no_setuid_program_and_no_job(tmp: stri
   expect(plain.ok, plain)
 end
 
+--- What the fake's "sysv" case said it made, removed: how many of the three
+--- kinds of System V object there were.
+local function removed_sysv(said: string): integer
+  local count = 0
+  for kind, id in said:gmatch("(%a+)=made (%d+)") do
+    assert(testing.sysv_remove(kind, assert(math.tointeger(tonumber(id)))))
+    count = count + 1
+  end
+  return count
+end
+
 --- A held program makes no System V shared memory, semaphore or message
---- queue: nothing removes one when the program ends, so it would pass data
---- to a later program and use up what the host has.
+--- queue: nothing removes one when the program ends, and the host has few to
+--- give (32 segments of shared memory), so it could leave none for others.
 local function test_a_held_program_makes_no_system_v_object(tmp: string)
   SeatbeltFixture.macos_only()
   local program = assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake"))))
   local held = run({ program, "sysv" }, { grants = { { profile = "system" }, { profile = "programs" },
     { path = program, letters = "rx" } } })
   local said = held.stdout or ""
+  expect(removed_sysv(said) == 0, held)
   for _, kind in ipairs({ "shm", "sem", "msg" }) do
     expect(held.ok and said:find(kind .. "=fail errno=" .. tostring(sys.EPERM) .. " ", 1, true) ~= nil, held)
   end
-  -- The same calls succeed in a program held to nothing.
+  -- A program held to nothing makes each.
   local plain = assert(Child.run({ program, "sysv" }, { stdout = "capture", stderr = "capture", stdin = "null",
     timeout_ns = Clock.seconds(5) }))
-  expect(plain.stdout == "shm=ok\nsem=ok\nmsg=ok\n", plain)
+  expect(removed_sysv(plain.stdout or "") == 3, plain)
 end
 
 --- Elsewhere a mark is made, and ending what it finds is refused: a run's

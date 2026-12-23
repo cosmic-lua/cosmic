@@ -118,11 +118,16 @@ local cases: {string:function({string}): integer} = {
   datagram = datagram,
   listen = listen,
   resolve = resolve,
-  -- Says for each kind of System V object whether it makes one.
+  -- Says for each kind of System V object `<kind>=made <id>`, which the test
+  -- removes, or why it could not make one.
   sysv = function(_: {string}): integer
     for _, kind in ipairs({ "shm", "sem", "msg" }) do
-      local made, why, errno = testing.sysv_make(kind)
-      say(kind, made, why, errno)
+      local id, why, errno = testing.sysv_make(kind)
+      if id ~= nil then
+        local _ = Steps.print(kind .. "=made " .. tostring(id))
+      else
+        say(kind, false, why, errno)
+      end
     end
     return 0
   end,
