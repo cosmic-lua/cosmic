@@ -165,7 +165,8 @@ last line is `run-local: exit <status>`; a log without it is of a run cut
 off. While it runs, a run keeps `running` in its state, which it removes
 however it ends; a run killed outright (SIGKILL, out of memory, a container
 restarted under it) leaves it, and the next run says why the last did not
-end.
+end. A run holds its state to its end, so a second run on the same state is
+refused, and names the process of the first.
 
 What a run reached stands for the next run of the same checkout, though its candidate
 is a fresh one. The state keeps the candidates' compiles, their zig cache
@@ -229,8 +230,8 @@ as `$COSMIC_CI_LOCAL_USER` (default `$SUDO_USER` under sudo, else `daemon`;
 an account whose user or group is an overflow id, 65534 as `nobody`'s or
 65535, is refused, as a sandbox refuses it for its user), after handing it the state directory; the
 checkout stays root's and must be readable by that user. Where that user cannot read the zig seed (`/root` is
-private), run-local copies the seed into the state directory for it, so the build
-stays warm.
+private), run-local copies the seed to a directory of the run's own for it, so the build
+stays warm; not where another user than root could change what the seed's path leads to, or it is a link.
 
 ## runner users
 

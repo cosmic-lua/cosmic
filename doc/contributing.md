@@ -295,7 +295,9 @@ again. never push to main in any other way: GitHub does not stop an
 admin's push of an untested commit. land it as soon as it passed and the train it
 stands on, if any, landed: the others wait for it some five minutes more, and one that
 lands first means that yours is to be built again. while its tests run no new train
-starts, but one that already runs beside it lands if it passes. the next train
+starts, but one that already runs beside it lands if it passes. where it fails, the train action runs its failed jobs
+again once, as soon as the train it stands on, if any, landed, unless one test failed in two jobs, the tree does not build or a pull request in it was pushed to since;
+cancel that run to let others go before it ends. the next train
 closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks

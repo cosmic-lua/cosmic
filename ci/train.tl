@@ -101,7 +101,8 @@
 --- train beside it: another could overtake it. One the action built before and
 --- that passes lands, for its pull requests may be many: the one made by hand is then built again. Once it passed, it
 --- goes before that one too, but only [`LANDED_WITHIN`] of when it could land, since the App may not land it and whoever may can be away.
---- One older than [`HAND_WITHIN`], or that failed, holds up nothing.
+--- One that failed its first attempt has its failed jobs run again by the action once it stands on main alone, as one of its own has, and goes first
+--- meanwhile, unless one of its pull requests was pushed to since. One older than [`HAND_WITHIN`], or that failed for good, holds up nothing.
 --- One of suspects on main, or one that failed and runs again, still may land
 --- before the train it stands on landed. The action then closes its pull requests.
 ---
@@ -689,8 +690,9 @@ local function epoch_kept(c: Train.Context, range: {string}, tree: string): stri
     "and run `bin/cosmic test internal/build/harness_epoch_test.tl`, which prints a fresh value."
 end
 
---- Why `members` may not land as they were tested, "" where they may.
-local function changed(c: Train.Context, members: {Member}): string
+--- Why `members` may not land as they were tested, "" where they may. With `failed`, their train failed: what was
+--- pushed on top of one since may be its fix, so that one is not waited for either.
+local function changed(c: Train.Context, members: {Member}, failed?: boolean): string
   for _, member in ipairs(members) do
     local which = "#" .. tostring(member.number)
     local pull = assert(PULL:decode_into((assert(GithubApi.get(c.client, path_of(c, "pulls/" .. tostring(member.number)))))))
@@ -699,6 +701,7 @@ local function changed(c: Train.Context, members: {Member}): string
     end
     -- What was tested lands without what was pushed on top of it since, which stays for a later train.
     if pull.head.sha ~= member.head then
+      if failed == true then return which .. " was pushed to since" end
       git(c, { "fetch", "--no-tags", "origin", pull.head.sha })
       if not c.git({ "merge-base", "--is-ancestor", member.head, pull.head.sha }).ok then
         return which .. " no longer holds the commit that was tested"
@@ -1378,7 +1381,8 @@ end
 --- for none: one that may still land, and has not waited [`LANDED_WITHIN`] for that. The action deletes one that main
 --- holds, or that no longer stands on main. With `on`, the one that stands on
 --- that commit, of a train of the action's: it waits for that one, however long ago it passed.
---- With `passed`, one whose run is not over goes before nothing.
+--- With `passed`, one whose run is not over goes before nothing. One that failed goes on where the action has
+--- its failed jobs run again, once, as those of its own trains: whoever made it need not be there.
 local function by_hand_first(c: Train.Context, on?: string, passed?: boolean): string
   local first = ""
   for _, train in ipairs(trains(c, "hand")) do
@@ -1398,11 +1402,19 @@ local function by_hand_first(c: Train.Context, on?: string, passed?: boolean): s
           (if on == nil then unnamed_in(train.name, members) == nil else c.git({ "merge-base", "--is-ancestor", on, train.sha }).ok end) then
         local run = run_of(c, train.name, train.sha)
         local ahead = passed ~= true
+        local again = false
         if run ~= nil and run.status == "completed" then
+          -- A cancelled one was given up.
+          again = ahead and on == nil and c.push_token ~= "" and run.conclusion == "failure" and run.run_attempt == 1
           ahead = run.conclusion == "success" and (on ~= nil or not sits(c, run))
         end
-        if ahead and changed(c, members) == "" then
-          first = train.name
+        local failed = again or run ~= nil and run.run_attempt > 1 and run.conclusion ~= "success"
+        if (ahead or again) and changed(c, members, failed) == "" then
+          if again and run ~= nil then
+            local jobs = FailedJobs.of(c.client, c.repository, run.id)
+            again = not jobs.unbuilt and not fails_again(jobs) and ran_again(c, run)
+          end
+          if ahead or again then first = train.name end
         end
       end
     end
@@ -1864,7 +1876,7 @@ end
 --- there is one in its first attempt of which no job named a test that failed, and pushes it.
 local function built_by_hand(c: Train.Context, numbers: {integer}): string
   local first = by_hand_first(c)
-  assert(first == "", first .. " goes first: land it, or wait until it is over")
+  assert(first == "", first .. " goes first: land it, cancel its run, or wait until it is over")
   local base, stands_on = MAIN, ""
   local seen: mut {string:boolean} = {}
   for _, each in ipairs(met(c)) do
@@ -2034,11 +2046,12 @@ function Train.step(c: Train.Context): string
       pushed(c, ":refs/heads/" .. search.name, "refs/heads/" .. search.name .. ":" .. search.sha)
     end
   end
+  -- Also where no train is built: one that failed has its jobs run again.
+  local first = by_hand_first(c)
   if counted(going) >= AT_ONCE then return table.concat(said, "\n") end
   -- Read again: a train takes a while to take apart.
   local left = close_landed(c, open_pulls(c))
   main_alone(c, going)
-  local first = by_hand_first(c)
   if first ~= "" then
     said[#said + 1] = first .. " goes first: no train"
   else
