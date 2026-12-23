@@ -33,9 +33,8 @@ conflict with the parent's squash.
    worktree's commits.
 4. `bin/zig build boot` there: the host's core, taken from a release
    where the tree's C is the pinned release's
-   ([`internal/build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, `pin`
-   asks the network nothing, and `newest` also tries the newest release), and the
-   tree, which is all the loop below runs. Copying an existing cosmic
+   ([`internal/build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, and
+   `pin` asks the network nothing), and the tree, which is all the loop below runs. Copying an existing cosmic
    executable is not a substitute. That tool carries the host's core
    alone; `cosmic build` of a portable program (`--host` needs none) runs
    `bin/zig build boot -Dboot-cores=all` itself, once, and goes on (with
