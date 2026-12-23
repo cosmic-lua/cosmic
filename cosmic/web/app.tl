@@ -337,7 +337,7 @@ local DEV_OFF <const> = "unset COSMIC_WEB_DEV (1 turns development mode on), " .
 --- It returns once the server stops: SIGHUP, SIGINT or SIGTERM stops it, as
 --- `server:stop()` does. It returns nil and a [`Failure`] when:
 ---
---- - the lifespan returns nil and why;
+--- - the lifespan returns nil and a Failure;
 --- - an address cannot be listened at, or the first load of the
 ---   certificate fails for good;
 --- - the app is in development mode ([`Dev.app`]) and a listener is beyond
@@ -377,7 +377,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   local tailnet = opts.tailnet
   -- Through the daemon's Serve: what files its configuration once the
   -- listener is open, and what removes the socket after (`unplace`).
-  local put_up: (function(): Tailscale.Serving?, string)? = nil
+  local put_up: (function(): (Tailscale.Serving) | (nil, Failure))? = nil
   local unplace: function()? = nil
   local socket: string? = nil
   -- Refuses to serve, removing what Serve's socket left first.
@@ -447,8 +447,8 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   local function start(): (true) | (nil, Failure)
     if lifespan == nil then return true end
     local cleanup, why = lifespan(app)
-    if cleanup == nil and why ~= nil and why ~= "" then return nil, Failure.new(why) end -- checked: compare_disjoint
-    served.shutdown = cleanup
+    if cleanup == nil then return nil, why end
+    if cleanup ~= false then served.shutdown = cleanup end
     return true
   end
   -- The matched route's own limit; nil, the server's, for any other
@@ -472,7 +472,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     return route.body_limit
   end
   local filed: Tailscale.Serving? = nil
-  local refusal = ""
+  local refusal: Failure? = nil
   local on_ready = opts.on_ready
   local function ready(addresses: {Net.Address}, server: Net.Server)
     if put_up ~= nil then
@@ -555,7 +555,8 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   if failure ~= nil then return nil, failure end
   -- A configuration the daemon refused stops the server, which then
   -- returns as a stopped one does.
-  if refusal ~= "" then return nil, Failure.new(refusal) end
+  local refused = refusal
+  if refused ~= nil then return nil, refused end
   return true
 end
 

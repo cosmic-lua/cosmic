@@ -558,12 +558,12 @@ local record Types
     --- Called once before the listeners open, in a task of the server's
     --- event loop, so it may wait on [`cosmic.poll`] (an HTTP fetch, a
     --- child); returns the function that cleans up after the server
-    --- stops, or nil for none. Nil and why stops [`Web.serve`] before it
+    --- stops, or false for none. Nil and a Failure stops [`Web.serve`] before it
     --- listens. A task it spawns (a sweep on a timer) must end once the
     --- app stops, by `app:on_stop` or `app:stopping()`: the server's
     --- run, and so [`Web.serve`], waits for it, and the cleanup runs
     --- only after.
-    lifespan?: function(app: App): Shutdown?, string
+    lifespan?: function(app: App): (Shutdown | false) | (nil, Failure)
     --- Responds to a fault with a page holding its message and stack
     --- (false by default, never taken from the environment): it
     --- exposes source paths and values.
