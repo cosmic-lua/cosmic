@@ -7,6 +7,7 @@
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Json = require("cosmic.json")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
@@ -100,7 +101,8 @@ local record Testing
 
     --- One request over the connection; nil and a Failure when the server's reply
     --- cannot be read. One that times out or is cancelled while its body
-    --- goes out closes the connection.
+    --- goes out closes the connection. Raises on a request no client may
+    --- write, as one with a line break in a header: [`raw`] sends it.
     request: function(self: Loopback, method: string, path: string,
         opts?: Types.TestOptions): (Types.TestResponse) | (nil, Failure)
     --- A GET.
@@ -236,17 +238,13 @@ end
 --- A response from `lines`, header lines as `{name, value}` in order.
 local function response_of(status: integer, lines: {HeaderLine}, body: string): Response
   local headers: mut {string:string} = {}
-  local by_name: mut {string:{string}} = {}
+  local by_name: mut {string: mut {string}} = {}
   for _, line in ipairs(lines) do
     local name = line.name:lower()
-    local held = headers[name]
-    if held == nil then
-      headers[name] = line.value
-    else
-      headers[name] = held .. ", " .. line.value
-    end
-    by_name[name] = by_name[name] or {}
-    table.insert(by_name[name], line.value) -- checked: overload_none -- untyped: call
+    local held = by_name[name] or {}
+    held[#held + 1] = line.value
+    by_name[name] = held
+    headers[name] = Fields.join(name, held)
   end
   local response: Answered = { status = status, headers = headers, lines = by_name, body = body,
     ok = status >= 200 and status < 300, stream = nil, redirect_location = nil }
@@ -716,12 +714,15 @@ local function loopback_request(self: Testing.Loopback, method: string, path: st
                                 opts?: Options): (Response) | (nil, Failure)
   local prepared = prepare(method, path, opts or {})
   prepared.headers["host"] = self.host
-  local head: mut {string} = { ("%s %s HTTP/1.1"):format(method, prepared.target) }
-  for _, name in ipairs(sorted_names(prepared.headers)) do
-    local value = prepared.headers[name]
-    if value ~= nil then head[#head + 1] = name .. ": " .. value end
+  -- `prepare` gives the Content-Length where one is due, so an empty body adds none.
+  local bytes, why = Message.format_request({
+    method = method, target = prepared.target, headers = prepared.headers,
+    body = if prepared.body ~= "" then prepared.body else nil end,
+  })
+  if bytes == nil then
+    error("web: with_server: " .. tostring(why) .. "; send a request no client may send with `raw`", 2)
   end
-  return loopback_raw(self, table.concat(head, "\r\n") .. "\r\n\r\n" .. prepared.body, method)
+  return loopback_raw(self, bytes, method)
 end
 
 local function loopback_verb(method: string): function(Testing.Loopback, string, p3?: Options): (Response) | (nil, Failure)

@@ -48,7 +48,9 @@
 ---   [`pinned_zig`], which reads the zig pin and cache this module cannot):
 ---   where it is not installed a check falls back to bin/zig, which a
 ---   sandboxed worker cannot start or let fetch;
---- - `root`: the run's user is root;
+--- - `root`: a test's worker is root: the run's user is, and its workers run
+---   unsandboxed, since a root run that sandboxes them starts each as a user of
+---   its own;
 --- - `processors`: the run has more than one processor ([`Proc.cpu_count`]),
 ---   so a copy of the process may be forked ([`internal.build.compile_fanout`]); a test
 ---   of the copies skips naming it ([`Test.skip`]'s `need`), and a leg that
@@ -210,7 +212,8 @@ local record host_requires
     --- its own in its own network namespace: then `loopback` is present
     --- (`worker`) without probing this process's namespace, which a
     --- sandboxed runner itself may sit in without loopback up. Nil or
-    --- false keeps the direct probe of this process.
+    --- false keeps the direct probe of this process. Such a worker is never
+    --- root, so `root` is absent.
     sandboxed_workers?: boolean
     --- Whether a worker can run sandboxed here: the runner's own
     --- [`internal.build.test_sandbox_probe`]'s `available` result. Without it `sandbox` is
@@ -697,9 +700,14 @@ local table_of: {string:Entry} = {
       return present(argument)
     end },
   root = {
-    probe = function(_: string, _: host_requires.Host): Found
-      if getuid() == 0 then return present("root") end
-      return absent("the run's user is " .. tostring(getuid()) .. ", not root")
+    probe = function(_: string, host: host_requires.Host): Found
+      if getuid() ~= 0 then
+        return absent("the run's user is " .. tostring(getuid()) .. ", not root")
+      end
+      if host.context.sandboxed_workers == true then
+        return absent("a root run sandboxes its workers as users of their own: run it with COSMIC_TEST_SANDBOX=0")
+      end
+      return present("root")
     end },
   path = {
     probe = function(argument: string, _: host_requires.Host): Found

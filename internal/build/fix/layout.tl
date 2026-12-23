@@ -64,6 +64,7 @@ local Continuation = require("internal.build.fix.continuation")
 local Equiv = require("internal.build.fix.equiv")
 local Lexer = require("lang.lexer")
 local Markers = require("internal.build.markers")
+local Nodes = require("internal.build.fix.nodes")
 local Parser = require("lang.parser")
 local Roles = require("internal.build.fix.roles")
 local Trivia = require("internal.build.fix.trivia")
@@ -559,18 +560,17 @@ function Layout.of(source: string, name: string, dialect?: Ast.Dialect): string?
     return nil, string.format("%s:%d:%d: %s", name, first.y, first.x, first.msg)
   end
   local stream = Trivia.of(source, lexed.tokens)
-  local roled = Roles.of(parsed.chunk)
-  local levels = Blocks.of(parsed.chunk)
-  local plan = Continuation.of(parsed.chunk)
+  local listed = Nodes.of(parsed.chunk)
+  local roled = Roles.of(listed)
+  local levels = Blocks.of(listed)
+  local plan = Continuation.of(listed)
   local placed = without_semicolons(with_commas(with_operators(stream, plan), plan), function(): {integer: boolean}
-    return Equiv.documented(parsed.chunk)
+    return Equiv.documented(listed)
   end)
-  local breaks = Breaks.of(parsed.chunk)
+  local breaks = Breaks.of(listed)
   local held: mut {integer: boolean} = {}
-  if Markers.mentions(source) then
-    for _, mark in ipairs(Markers.read(source, name).marks) do
-      held[mark.line] = true
-    end
+  for _, mark in ipairs(Markers.read(source, name, lexed.tokens).marks) do
+    held[mark.line] = true
   end
   return laid_out(source, placed, stream.shebang, lexed.tokens, roled, Continuation.start(plan, levels), breaks, held), ""
 end

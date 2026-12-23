@@ -54,16 +54,19 @@ function hover.new(root: string, tree: source.View, store: {Sqlite.Handle}?,
     view = nil, view_trouble = nil }
 end
 
---- The device and inode of the projection of the build the stage found,
---- or "" where there is none.
+--- The device and inode of the projection of the build the stage found, and of the rows kept beside it where there
+--- are any, or "" where there is no projection.
 local function projection_of(d: Docs): string
   local where = d.tree.where
   if where == nil then return "" end
   local directory = where.directory
   if directory == nil then return "" end
-  local st, _ = Fs.stat(build_paths.under(directory).projection)
+  local layout = build_paths.under(directory)
+  local st, _ = Fs.stat(layout.projection)
   if st == nil then return "" end
-  return tostring(st.dev) .. ":" .. tostring(st.ino)
+  local left, _ = Fs.stat(layout.left)
+  return tostring(st.dev) .. ":" .. tostring(st.ino) ..
+    (if left == nil then "" else ":" .. tostring(left.dev) .. ":" .. tostring(left.ino) end)
 end
 
 --- Lets go of the databases the docs opened, and of the view of them.
@@ -77,7 +80,7 @@ local function closed(d: Docs)
   d.sources, d.view, d.view_trouble = nil, nil, nil
 end
 
---- The docs databases, opened again where the projection's path names
+--- The docs databases, opened again where the path of one of them names
 --- another file than the one they read: a build wrote it again.
 function hover.sources(d: Docs): docs.Sources
   local sources = d.sources

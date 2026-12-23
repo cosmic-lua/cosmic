@@ -52,7 +52,9 @@
 --- secret, to keep where only this user reads it.
 --- @public
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
@@ -62,6 +64,8 @@ local Net = require("cosmic.net")
 local Oauth = require("cosmic.oauth")
 local Poll = require("cosmic.poll")
 local Url = require("cosmic.url")
+local process = require("internal.cosmic.process")
+local Waits = require("internal.cosmic.waits")
 local wire = require("cosmic.mcp.wire")
 
 local record McpOAuth
@@ -334,59 +338,130 @@ local function request_of(conn: Net.Conn): Message.Request?
   return read.request
 end
 
---- The code of the redirect to `listener` that carries `state`, taken before `deadline_ns`. A request at another
---- path, or with another state (a page that guesses the port), gets a response and the wait goes on; the
---- redirect with this state ends it, its `iss` checked against `server`.
+--- What [`callback`] waits for: the code of the redirect, or why there is none.
+local record SignIn
+  mut code?: string
+  mut trouble?: Failure
+end
+
+--- Responds to the one request `conn` sends, and puts in `got` what it settles. A request at another path, or with
+--- another state (a page that guesses the port), settles nothing; the redirect with this `state` does, its `iss`
+--- checked against `server`. Whether it settled it.
+local function receive(conn: Net.Conn, state: string, server: Issuer, got: SignIn): boolean
+  local request = request_of(conn)
+  local target = if request ~= nil then request.target else "" end
+  local path, query_text = target:match("^([^?]*)%??(.*)$")
+  local query: Url.Query? = nil
+  if request ~= nil and request.method == "GET" and path == CALLBACK then
+    local decoded, _ = Url.decode_query(query_text or "")
+    query = decoded
+  end
+  if query == nil then
+    reply(conn, 404, "Not found.\n")
+    return false
+  end
+  if not Hash.equal(Url.query_first(query, "state") or "", state) then
+    reply(conn, 400, "This is not the sign-in this program waits for.\n")
+    return false
+  end
+  -- The first redirect settles it, before its response is written, which lets others run.
+  if got.code ~= nil or got.trouble ~= nil then
+    reply(conn, 400, "The sign-in has come back already.\n")
+    return false
+  end
+  local iss = Url.query_first(query, "iss")
+  if (iss == nil and server.iss_required) or (iss ~= nil and iss ~= server.issuer) then
+    got.trouble = Failure.new("mcp: oauth: the redirect's iss is not " .. Json.quote(server.issuer))
+    reply(conn, 400, "The sign-in came from another authorization server.\n")
+    return true
+  end
+  local err = Url.query_first(query, "error")
+  if err ~= nil then
+    local said = Url.query_first(query, "error_description")
+    got.trouble = Failure.new("mcp: oauth: the authorization server refused: " .. Oauth.refusal(err, said))
+    reply(conn, 400, "The sign-in was refused.\n")
+    return true
+  end
+  local code = Url.query_first(query, "code")
+  if code == nil or code == "" then
+    got.trouble = Failure.new("mcp: oauth: the redirect has no code")
+    reply(conn, 400, "The sign-in came back with no code.\n")
+    return true
+  end
+  got.code = code
+  reply(conn, 200, "Signed in. You may close this window.\n")
+  return true
+end
+
+--- The most connections to the listener read at once: a browser opens a few. One more ends the oldest.
+local READ_MOST <const> = 32
+
+--- How long a wait in a run of [`callback`]'s own goes on before it asks whether a [`Signal.guard`] caught a signal.
+local SIGNAL_SLICE_NS <const> = Clock.ms(100)
+
+--- The code of the redirect to `listener` that carries `state`, taken before `deadline_ns`. Each connection is read in
+--- a task of its own, so that one a browser opens ahead and leaves silent holds no other back; where the caller is in
+--- a run but cannot let other tasks go on (under a C call, in a coroutine of its own), one after another. Closes
+--- `listener`.
 local function callback(listener: Net.Listener, deadline_ns: integer, state: string, server: Issuer):
     (string) | (nil, Failure)
-  while true do
-    local left = deadline_ns - Clock.monotonic_ns()
-    if left <= 0 then return nil, Failure.timeout("mcp: oauth: no sign-in came back in time") end
-    -- A connection accepted takes the listener's limit for each of its reads.
-    listener:set_timeout(if left < HEAD_NS then left else HEAD_NS end)
-    local conn, why = listener:accept(left)
-    if conn == nil then
-      if why.kind == "cancelled" then
-        return nil, Failure.cancelled("mcp: oauth: the sign-in was cancelled")
+  local _closed <close> = listener
+  local got: SignIn = {}
+  -- No signal a guard caught ends a wait in a run, where it ends one that holds the thread.
+  local own_run = assert(Waits.run)() == 0
+  local in_turn = not own_run and not assert(Waits.parks)()
+  local why: Failure? = nil
+  Poll.within(function()
+    local reading: mut {Poll.Task} = {}
+    -- However the wait ends: a silent connection would hold the run for its 5 s. Not killed, which a task that is being
+    -- killed cannot do.
+    local _ended <close> = Defer.new(function()
+      for _, task in ipairs(reading) do
+        task:cancel()
       end
-      if why.kind == "timeout" then
-        return nil, Failure.timeout("mcp: oauth: no sign-in came back in time")
+    end)
+    while why == nil do
+      local left = deadline_ns - Clock.monotonic_ns()
+      if left <= 0 then
+        why = Failure.timeout("mcp: oauth: no sign-in came back in time")
+        break
       end
-      return nil, Failure.new("mcp: oauth: waiting for the sign-in: " .. tostring(why))
+      if own_run and process.child_signal_caught() then
+        why = Failure.cancelled("mcp: oauth: the sign-in was cancelled")
+        break
+      end
+      -- A connection accepted takes the listener's limit for each of its reads.
+      listener:set_timeout(math.min(left, HEAD_NS))
+      local conn, refused = listener:accept(if own_run then math.min(left, SIGNAL_SLICE_NS) else left end)
+      if conn == nil then
+        if refused.kind == "cancelled" then
+          why = Failure.cancelled("mcp: oauth: the sign-in was cancelled")
+        elseif refused.kind ~= "timeout" then
+          why = Failure.new("mcp: oauth: waiting for the sign-in: " .. tostring(refused))
+        end
+      elseif in_turn then
+        local held <close> = conn
+        if receive(held, state, server, got) then break end
+      else
+        local reader = Poll.spawn(function()
+          local held <close> = conn
+          -- Closing the listener ends the wait above.
+          if receive(held, state, server, got) then local _, _ = listener:close() end
+        end)
+        reading[#reading + 1] = reader
+        -- The reader takes what has come before another connection is accepted, so the one ended below has sent no
+        -- whole request.
+        local waited, _ = Clock.sleep(0)
+        if not waited then why = Failure.cancelled("mcp: oauth: the sign-in was cancelled") end
+        for i = #reading, 1, -1 do
+          if Array.at(reading, i):has_ended() then table.remove(reading, i) end
+        end
+        if #reading > READ_MOST then table.remove(reading, 1)!:cancel() end
+      end
     end
-    local request = request_of(conn)
-    local target = if request ~= nil then request.target else "" end
-    local path, query_text = target:match("^([^?]*)%??(.*)$")
-    local query: Url.Query? = nil
-    if request ~= nil and request.method == "GET" and path == CALLBACK then
-      local decoded, _ = Url.decode_query(query_text or "")
-      query = decoded
-    end
-    if query == nil then
-      reply(conn, 404, "Not found.\n")
-    elseif not Hash.equal(Url.query_first(query, "state") or "", state) then
-      reply(conn, 400, "This is not the sign-in this program waits for.\n")
-    else
-      local iss = Url.query_first(query, "iss")
-      if (iss == nil and server.iss_required) or (iss ~= nil and iss ~= server.issuer) then
-        reply(conn, 400, "The sign-in came from another authorization server.\n")
-        return nil, Failure.new("mcp: oauth: the redirect's iss is not " .. Json.quote(server.issuer))
-      end
-      local err = Url.query_first(query, "error")
-      if err ~= nil then
-        reply(conn, 400, "The sign-in was refused.\n")
-        local said = Url.query_first(query, "error_description")
-        return nil, Failure.new("mcp: oauth: the authorization server refused: " .. Oauth.refusal(err, said))
-      end
-      local code = Url.query_first(query, "code")
-      if code == nil or code == "" then
-        reply(conn, 400, "The sign-in came back with no code.\n")
-        return nil, Failure.new("mcp: oauth: the redirect has no code")
-      end
-      reply(conn, 200, "Signed in. You may close this window.\n")
-      return code
-    end
-  end
+  end)
+  if got.code ~= nil then return got.code! end
+  return nil, got.trouble or why or Failure.new("mcp: oauth: the sign-in ended with no answer")
 end
 
 --- The scopes in `a` and then those in `b`, each once.
@@ -460,7 +535,6 @@ local function sign_in(opts: McpOAuth.Options, endpoint: string, resource: strin
     return nil, owhy
   end
   local code, cwhy = callback(listener, Clock.monotonic_ns() + (opts.wait_ns or WAIT_NS), state, server)
-  local _, _ = listener:close()
   if code == nil then return nil, cwhy end
   local got, twhy = token_request(server, {
     { name = "grant_type", value = "authorization_code" },

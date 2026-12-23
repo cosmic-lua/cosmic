@@ -2,8 +2,8 @@
 --- or of standard input for `-` or no file. The line is
 --- `<hex>  <name>`, as `sha256sum` prints it, on every platform. Each
 --- input, a file or standard input, is read a chunk at a time, so its
---- size does not change the memory used. `--json` prints an array of
---- `{path, algorithm, digest}` instead of the lines.
+--- size does not change the memory used. `--json` prints an object a line,
+--- `{path, algorithm, digest}`, for `cosmic json --lines`.
 ---
 --- `-a` (`--algorithm`) names one of the algorithms [`cosmic.hash`] has:
 --- `sha512` (the default), `sha384`, `sha256`, `sha224`, `sha3-224`,
@@ -27,8 +27,8 @@
 --- with its name escaped as above. `--quiet` prints only the failures.
 ---
 --- - BSD lines (`SHA256 (file) = hex`) and one-space separators are
----   malformed. A malformed line makes the exit 5, even when every
----   entry is OK. (GNU only warns, without `--strict`.)
+---   malformed. A malformed line makes the exit 5 when no digest is
+---   wrong. (GNU only warns, without `--strict`.)
 --- - A CRLF sums file leaves the CR in each name.
 --- - Each listed path is opened as given. A path that is not a regular
 ---   file is `FAILED open or read`. A sums file you do not trust can
@@ -91,7 +91,7 @@ local command: Flags.Command = {
       usage = "[options] [file|-]... | check [options] <sums|->",
       about = "print the digest of each file, or of standard input",
       spec = shared({
-        ["--json"] = { about = "print an array of {path, algorithm, digest}" },
+        ["--json"] = { about = "print a JSON object per input, one a line: {path, algorithm, digest}" },
         ["--check"] = { moved = "`cosmic hash check <sums>` checks a sums file" },
       }),
     },

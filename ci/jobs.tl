@@ -12,7 +12,7 @@
 --- - `products=`, how many whole legs' products the gate compares.
 ---
 --- A train's share of the checked suites is ci/train_suites.tl's. A pull
---- request runs no `jobs`, which it would wait for: its two jobs are
+--- request runs no `jobs`, which it would wait for: its three jobs are
 --- [`Jobs.platform`]'s `pr`, which ci.yml spells
 --- (internal/build/workflows_test.tl compares them).
 local ChangedPaths = require("ci.changed_paths")
@@ -46,7 +46,8 @@ local MACOS <const>: Leg = { name = "macos-aarch64", runner = "macos-15", target
 --- caches, its verdicts, COSMIC_WORKER), `part` what of the leg it runs:
 --- `all`, `suite` (the native suite, its boundary, the sandbox probe and the
 --- credential proofs), `check` (the format check and the root caller's
---- tests) or `product` (assemble and the regressions).
+--- tests) or `product` (assemble and the regressions, and a pull request's
+--- `changed-core`).
 local function part_of(leg: Leg, part: string): string
   return ('{"name": "%s", "leg": "%s", "part": "%s", "runner": "%s", "target": "%s", "image": "%s"}'):format(
     if part == "all" or part == "suite" then leg.name else part end, leg.name, part, leg.runner, leg.target, leg.image)
@@ -78,7 +79,7 @@ function Jobs.platform(kind: string): string
     assert(kind == "pr" or kind == "train" or kind == "push", "no kind of run " .. kind)
     jobs[#jobs + 1] = part_of(X86_64, "suite")
     jobs[#jobs + 1] = part_of(X86_64, "check")
-    if kind == "train" then jobs[#jobs + 1] = part_of(X86_64, "product") end
+    if kind ~= "push" then jobs[#jobs + 1] = part_of(X86_64, "product") end
     if kind ~= "pr" then
       jobs[#jobs + 1] = part_of(AARCH64, "suite")
       jobs[#jobs + 1] = part_of(ALPINE_X86_64, "suite")

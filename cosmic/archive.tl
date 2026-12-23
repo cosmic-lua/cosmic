@@ -651,10 +651,10 @@ local function extract_from(from: string | Archive.Reader, dest: string,
       local _, _ = w:abort()
       return nil, Failure.system(sys.EISDIR, held_dir)
     end
+    local _, _ = w:set_mtime(entry.mtime)
     local ok, wtrouble = w:close()
     if not ok then return nil, wtrouble end
     tally = tally + size
-    local _, _ = Fs.set_mtime(dest_path, entry.mtime)
     return true
   end
 

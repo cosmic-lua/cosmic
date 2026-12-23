@@ -159,6 +159,14 @@ local function rig_of(extra?: Extra): Rig
         local who = Web.who(req).oidc
         return Web.text(if who ~= nil then who.subject else "nobody" end)
       end),
+      Web.get("/members", function(_: Web.Request): Web.Response return Web.text("in") end,
+        { middleware = { Web.require_login() } }),
+      Web.post("/members", function(_: Web.Request): Web.Response return Web.text("in") end,
+        { middleware = { Web.require_login() } }),
+      Web.get("/staff", function(_: Web.Request): Web.Response return Web.text("in") end,
+        { middleware = { Web.require_login("oidc") } }),
+      Web.get("/keyed", function(_: Web.Request): Web.Response return Web.text("in") end,
+        { middleware = { Web.require_login("passkey") } }),
     },
     middleware = {
       Session.middleware{
@@ -455,13 +463,52 @@ local function test_a_handle_past_64_bytes_raises()
     "passkeys: the user function answered the account's name as its handle")
 end
 
+--- A route that requires a login takes one with a passkey, for as long as it counts, as it takes a provider's; one
+--- that names whose login it takes no other's.
+local function test_a_required_login_may_be_a_passkeys()
+  local rig = rig_of({ max_age = 60 })
+  local client, key = browser(rig.app), key_new()
+  local json = { headers = { accept = "application/json" } }
+  assert(client:get("/members", json).status == 401)
+  local page = client:get("/members", { headers = { accept = "text/html" } })
+  assert(page.redirect_location == "/auth/login?next=%2Fmembers", page.redirect_location)
+  assert(register(client, key, "ada").status == 201)
+  assert(client:get("/members").status == 200)
+  rig.time.now = rig.time.now + 60
+  assert(client:get("/members", json).status == 401)
+  assert(client:post("/oidc").status == 204 and client:get("/members").status == 200)
+  assert(client:get("/staff").status == 200)
+  local html = { headers = { accept = "text/html" } }
+  assert(client:get("/keyed", html).status == 401)
+  local other = browser(rig.app)
+  assert(other:post("/members", html).status == 401)
+  assert(register(other, key_new(), "grace").status == 201)
+  assert(other:get("/keyed").status == 200)
+  assert(other:get("/staff", html).redirect_location == "/auth/login?next=%2Fstaff")
+end
+
+--- With passkeys alone there is no login path to send a page to.
+local function test_a_required_login_with_no_provider_is_a_401()
+  local app = Web.app{
+    routes = { Web.get("/", function(_: Web.Request): Web.Response return Web.text("in") end) },
+    middleware = {
+      Session.middleware{ store = SessionCookie.store{ keys = { Secret.generate() } } },
+      Web.passkeys{ rp_id = RP, rp_name = "Example", origin = ORIGIN,
+        store = assert(Web.passkey_store((assert(Sqlite.memory())))),
+        user = function(_: Web.Request): Web.PasskeyUser? return nil end },
+      Web.require_login(),
+    },
+  }
+  assert(browser(app):get("/", { headers = { accept = "text/html" } }).status == 401)
+end
+
 local function test_a_challenge_lapses()
   local rig = rig_of()
   local key = key_new()
   assert(register(browser(rig.app), key, "ada").status == 201)
   local client = browser(rig.app)
   local challenge = challenge_of(post(client, "/login/begin"))
-  rig.time.now = rig.time.now + 331
+  rig.time.now = rig.time.now + 330
   local res = post(client, "/login/finish", assertion(key, "handle-ada", challenge))
   assert(res.status == 400, res.body)
 end
