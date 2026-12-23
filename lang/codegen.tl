@@ -50,10 +50,10 @@
 ---
 --- [`generate`] needs the names the scope builder ([`lang.scopes`]) resolved:
 --- a `local record R` is written as `local R = {}` only where `R` is read
---- as a value, and an `is` of a local enum or alias writes the Lua type it
---- stands for. It reads nothing of other modules itself: what an `is` of an
---- imported type tests is what the caller passes ([`Codegen.Inputs`]'s `enums`,
---- `kinds` and `tags`), and without them it is a test for a table.
+--- as a value. What an `is` tests is what the caller passes
+--- ([`Codegen.Inputs`]'s `types` and `tags`), and without them it is a test for
+--- a table. A class is tested by the local of its name, so the checker refuses
+--- a test of one this module does not declare (`class_scope`).
 ---
 --- The generator keeps its state in a table of its own, so it is not
 --- re-entrant: it runs one generation at a time, as the one thread of a cosmic
