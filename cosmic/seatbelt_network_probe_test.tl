@@ -386,27 +386,43 @@ local function listens(program: string, text: string, port: integer): string
     ", child said " .. brief(ended.text) .. " (code " .. tostring(ended.code) .. ")"
 end
 
+--- [`listens`] under the profile `text_of` makes for a free loopback port. Each
+--- child has a port of its own: where the child that listens is the first to
+--- close a connection, macOS refuses its port to the next listener ("Address in
+--- use") until TIME_WAIT ends (core/socket.h).
+local function listens_on_its_own_port(program: string, text_of: function(port: integer): string): string
+  local probe = assert(listener("127.0.0.1", 0))
+  local port = port_of(probe.address)
+  assert(probe:close())
+  return listens(program, text_of(port), port)
+end
+
 local function test_a_port_rule_and_binding(tmp: string)
   SeatbeltFixture.macos_only()
   local program = fake(tmp)
   local report = new_report()
-  local probe = assert(listener("127.0.0.1", 0))
-  local port = port_of(probe.address)
-  local _, _ = probe:close()
-  local control = listens(program, profile({ "(version 1)", "(allow default)" }, {}), port)
+  --- What a child that listens is let do by the rule for its port and `more`.
+  local function under(more: {string}): string
+    return listens_on_its_own_port(program, function(port: integer): string
+      return profile(BASE, { Array.at(Array.at(forms(port), 1).lines, 1), table.unpack(more) })
+    end)
+  end
+  local control = listens_on_its_own_port(program, function(_port: integer): string
+    return profile({ "(version 1)", "(allow default)" }, {})
+  end)
   report[#report + 1] = "allow default: " .. control
-  local rule = Array.at(forms(port), 1).lines
-  local only = listens(program, profile(BASE, rule), port)
+  local only = under({})
   report[#report + 1] = "port rule alone: " .. only
-  local bound = listens(program, profile(BASE, { Array.at(rule, 1), "(allow network-bind (local ip \"localhost:*\"))" }), port)
+  local bound = under({ "(allow network-bind (local ip \"localhost:*\"))" })
   report[#report + 1] = "port rule and network-bind: " .. bound
-  local inbound = listens(program, profile(BASE, { Array.at(rule, 1), "(allow network-bind (local ip \"localhost:*\"))",
-    "(allow network-inbound (local ip \"localhost:*\"))" }), port)
+  local inbound = under({ "(allow network-bind (local ip \"localhost:*\"))",
+    "(allow network-inbound (local ip \"localhost:*\"))" })
   report[#report + 1] = "port rule, network-bind and network-inbound: " .. inbound
   assert(control:find("^connectable"), "the fake does not listen even with no profile to hold it\n" ..
       table.concat(report, "\n"))
-  assert(only:find("^not connectable"), "a port rule alone let a child listen\n" .. table.concat(report, "\n"))
-  assert(bound:find("^not connectable"), "network-bind alone let a child listen\n" .. table.concat(report, "\n"))
+  -- Denied, not kept from the port by something else.
+  assert(only:find("^not connectable") and only:find("not permitted", 1, true), "a port rule alone let a child listen, or it failed otherwise\n" .. table.concat(report, "\n"))
+  assert(bound:find("^not connectable") and bound:find("not permitted", 1, true), "network-bind alone let a child listen, or it failed otherwise\n" .. table.concat(report, "\n"))
   assert(inbound:find("^connectable"), "network-bind and network-inbound did not let a child listen\n" ..
       table.concat(report, "\n"))
   conclude(report)
