@@ -31,13 +31,9 @@
 --- (see `own`): a translation unit's system and vendored headers are most
 --- of its dump and none of them is checked here.
 ---
---- TODO: read `-Xclang -ast-dump=json` instead, through `cosmic.json`
---- and [`cosmic.shape`]: [`Json.decode`] with a raised `max_depth`,
---- since clang's trees nest deeper than its default 64,
---- after checking the memory a whole translation unit's dump takes. The
---- JSON form names every field rather than leaving it to this module to
---- read a line's text, and clang keeps it stable where the text form is
---- only meant for people to read.
+--- The text dump and not `-ast-dump=json`: the JSON names each field, but gives a position only as far as it differs too,
+--- and it is 12 to 18 times the size (core/json.c's is 109 MB against 6 MB, core/vector.c's 245 MB against 20 MB) and
+--- takes clang two to three times as long to print, before any of it is read.
 
 local String = require("cosmic.string")
 
@@ -232,6 +228,22 @@ local function moved(at: Cursor, dump: string, kind_end: integer, stop: integer)
   end
 end
 
+--- Where the text starts, the address and the first column of the line in `dump` whose kind ends at `kind_end`, for a
+--- line whose every position is a column alone: most are, and they leave the cursor where it is. 0 for any other line,
+--- which `header` reads.
+local function columns(dump: string, kind_end: integer): integer, string, string
+  local id, col, past = dump:match("^ (0x%x+) <col:(%d+), col:%d+> ()", kind_end)
+  if id == nil then
+    id, col, past = dump:match("^ (0x%x+) <col:(%d+)> ()", kind_end)
+  end
+  if id == nil or col == nil or past == nil then return 0, "", "" end
+  if dump:byte(past) == 39 then return past, id, col end -- a type's quote
+  -- A declaration's name, placed on the same line.
+  local named = dump:match("^col:%d+ ()", past)
+  if named == nil then return 0, "", "" end
+  return named, id, col
+end
+
 --- The declarations of this tree's own C in `dump`, a translation unit's
 --- text dump, each with its whole subtree. A file under `root`, when it
 --- is given, is named relative to it, as a compile from the root names it.
@@ -244,58 +256,57 @@ function tree.parse(dump: string, root?: string): {tree.Node}
   local keeping = false
   local size = #dump
   local pos = 1
+  -- Where the next position that names a line is, at or after the last place it was asked from.
+  local moves_at = 0
   while pos <= size do
     local stop = dump:find("\n", pos, true) or size + 1
     local from = pos
     pos = stop + 1
     if stop > from then
-      -- The prefix, the bars, spaces and backticks that nest the line
-      -- and the `-` ending them, is everything up to the line's first `-`.
-      local first = from
       local lead = dump:byte(from)
-      if lead == 124 or lead == 32 or lead == 96 then
-        local dash = dump:find("-", from, true)
-        if dash ~= nil and dash < stop then first = dash + 1 end
-      end
-      local depth = (first - from) // 2
-      -- A line of a dropped declaration only has to move the cursor, and
-      -- most move it nowhere: those whose range and name are `col:` alone,
-      -- or a range of columns and a type.
-      local kind_end = 0
-      local quiet = false
-      if depth >= 2 and not keeping then
-        kind_end = dump:find("%s", first) or stop
-        local _, range_end = dump:find("^ 0x%x+ <col:%d+, col:%d+>", kind_end)
-        if range_end == nil then _, range_end = dump:find("^ 0x%x+ <col:%d+>", kind_end) end
-        if range_end ~= nil then
-          quiet = dump:find("^ col:%d+%f[^%d:]", range_end + 1) ~= nil or
-            dump:byte(range_end + 2) == 39
+      local nested = lead == 124 or lead == 32 or lead == 96
+      if not keeping and nested and dump:byte(from + 1) ~= 45 then
+        -- A line of a dropped declaration only has to move the cursor. A position that moves it holds a line and a
+        -- column, `:4:12`, and most lines have none: the next one in the dump is found once for all the lines before it.
+        if moves_at < from then moves_at = dump:find(":%d+:%d", from) or size + 1 end
+        if moves_at < stop then
+          local dash = dump:find("-", from, true) or stop
+          if dash < stop then moved(at, dump, dump:find("%s", dash) or stop, stop) end
         end
-      end
-      if depth >= 2 and not keeping then
-        if not quiet then moved(at, dump, kind_end, stop) end
       else
-        kind_end = dump:find("%s", first) or stop
-        local kind = dump:sub(first, kind_end - 1)
-        local rest = dump:sub(kind_end, stop - 1)
-        local head = header(at, rest)
-        if depth == 1 then
-          keeping = own(head.file)
+        -- The prefix, the bars, spaces and backticks that nest the line
+        -- and the `-` ending them, is everything up to the line's first `-`.
+        local first = from
+        if nested then
+          local dash = dump:find("-", from, true)
+          if dash ~= nil and dash < stop then first = dash + 1 end
         end
-        if depth >= 1 and keeping then
-          local parent = open[depth - 1]
-          local node: tree.Node = {
-            kind = kind, id = head.id, file = head.file, line = head.line, col = head.col,
-            text = rest:sub(head.text_at), children = {}, parent = parent,
+        local depth = (first - from) // 2
+        local kind_end = dump:find("%s", first) or stop
+        local text_at, id, col = columns(dump, kind_end)
+        local node: tree.Node
+        if text_at > 0 then
+          node = {
+            kind = dump:sub(first, kind_end - 1), id = id, file = at.file, line = at.line,
+            col = math.tointeger(tonumber(col)), text = dump:sub(text_at, stop - 1), children = {},
           }
-          if depth == 1 then
-            node.parent = nil
-            out[#out + 1] = node
-          elseif parent ~= nil then
-            parent.children[#parent.children + 1] = node
-          end
-          open[depth] = node
+        else
+          local rest = dump:sub(kind_end, stop - 1)
+          local head = header(at, rest)
+          node = {
+            kind = dump:sub(first, kind_end - 1), id = head.id, file = head.file, line = head.line, col = head.col,
+            text = rest:sub(head.text_at), children = {},
+          }
         end
+        if depth == 1 then
+          keeping = own(node.file)
+          if keeping then out[#out + 1] = node end
+        elseif depth > 1 then
+          local parent = open[depth - 1]
+          node.parent = parent
+          if parent ~= nil then parent.children[#parent.children + 1] = node end
+        end
+        open[depth] = node
       end
     end
   end
