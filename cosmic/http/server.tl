@@ -434,7 +434,8 @@ local function spec_error(field: string, wanted: string): never
 end
 
 --- Raises, naming the field, where `spec` is no [`Server.ServeSpec`]; an
---- address [`Net.serve`] checks itself. `serving` where it is
+--- address [`Net.serve`] checks itself. Raises in a task too, where no
+--- server can run. `serving` where it is
 --- [`Server.serving`]'s, which sets the fields of an [`Ends`] itself.
 local function checked_spec(spec: any, serving: boolean)
   if not spec is {any: any} then error("http: serve takes a spec table", 3) end -- declared: key_type
@@ -493,6 +494,13 @@ local function checked_spec(spec: any, serving: boolean)
   end
   for _, field in ipairs({ "timeout_ns", "grace_ns", "idle_ns", "head_ns", "body_ns" }) do
     Poll.checked_ns(spec[field], "http", "spec." .. field, 3) -- checked: any_use
+  end
+  if Poll.in_task() then
+    local fix = if serving then "call serving outside any Poll.run and make them in the function it is given" else
+      "call serve outside any Poll.run and make them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with " ..
+        "`server:stop()`" end
+    error("http: " .. (if serving then "serving" else "serve" end) .. " runs a Poll.run of its own, and cannot be called " ..
+        "in a task of another: to send it requests from the same program, " .. fix, 3)
   end
 end
 
@@ -1509,14 +1517,8 @@ local function serve_conn(s: Serving, conn: Net.Conn)
 end
 
 --- Serves `spec`, checked, with `ends` in place of its own fields of those
---- names, as [`Server.serve`] says: called by what the program calls, at
---- whose caller it raises.
+--- names, as [`Server.serve`] says.
 local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Failure)
-  if Poll.in_task() then
-    error("http: serve runs a Poll.run of its own, and cannot be called in a task of another: to send it requests " ..
-        "from the same program, call serve outside any Poll.run and make them in a task that `spec.on_ready` spawns " ..
-        "(`Poll.spawn`), ending with `server:stop()`", 3)
-  end
   local listeners = ends.listeners or {}
   local limits = spec.limits or {}
   local compress = spec.compress

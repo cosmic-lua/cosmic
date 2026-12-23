@@ -691,20 +691,22 @@ end
 --- at the caller of [`Server.serve`] and of [`Server.serving`] alike.
 local function test_serving_in_a_task_says_how_to_reach_the_server_from_one_program()
   Poll.run(function()
-    Test.raises(function()
+    local of_serve = Test.raises(function()
       local _, _ = Server.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, handle = function(_: Server.Request): Server.Reply
         return { status = 200, body = "ok" }
       end }
     end, "make them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with `server:stop()`")
-    Test.raises(function()
+    local of_serving = Test.raises(function()
       local _, _ = Server.serving({ handle = echo }, function(_: Net.Address) end)
-    end,
-      "cosmic.http.server_test:")
+    end, "make them in the function it is given")
+    for _, why in ipairs({ of_serve, of_serving }) do
+      assert(why:find("^cosmic%.http%.server_test:") ~= nil, why)
+    end
   end)
 end
 
---- [`Server.serving`] refuses the fields it sets itself, which a server would otherwise not be told are left out, and
---- serves by every other one: `listen`, which only the listener reads, is checked as [`Server.serve`]'s is.
+--- [`Server.serving`] refuses the fields it sets itself, and serves by every other: a bad `listen` reaches the
+--- listener, which refuses it.
 local function test_serving_refuses_the_fields_it_sets_and_takes_the_rest()
   local function run(spec: Server.ServeSpec)
     local _, _ = Server.serving(spec, function(_: Net.Address) end)
