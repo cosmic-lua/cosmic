@@ -1981,7 +1981,8 @@ static int vector_nearest (lua_State *L) {
 }
 
 /* vector_kernel(name?): the int8 dot product in use, "generic",
- * "avx512_vnni" or "avx_vnni"; given a name, switches to it and returns
+ * "avx512_vnni" or "avx_vnni", which opening [`internal.cosmic.vector`]
+ * chooses ("generic" until then); given a name, switches to it and returns
  * it. Raises on a name this CPU cannot run. It is a member of
  * [`internal.cosmic.testing`], for tests that compare the kernels: a
  * corpus's `search` returns the same under each. */
