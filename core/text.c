@@ -1249,7 +1249,7 @@ static int text_slices (lua_State *L) {
  * starts with `GNU.sparse.` is "" at that start. A record that says a
  * length it cannot have ends the records, and one with no `=` is passed
  * over. One pass, which makes nothing for a record: a body of a megabyte
- * can hold a quarter of a million of them. */
+ * can hold half a million of them. */
 static const char *const pax_keys[] = {"path", "linkpath", "size", "mtime", "uid", "gid"};
 #define PAX_KEYS (sizeof pax_keys / sizeof *pax_keys)
 static const char pax_sparse[] = "GNU.sparse.";
@@ -1278,7 +1278,8 @@ static int text_pax_fields (lua_State *L) {
     if (equals == NULL) continue;
     size_t key_length = (size_t)(equals - key);
     size_t value_length = rest - key_length - 1;
-    /* The record's last byte is a newline. */
+    /* The record's last byte should be a newline, and is no part of the
+     * value whatever it is. */
     if (value_length > 0) value_length--;
     if (key_length >= sizeof pax_sparse - 1 &&
         memcmp(key, pax_sparse, sizeof pax_sparse - 1) == 0) {
