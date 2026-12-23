@@ -16,6 +16,7 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 local HttpsFixture = require("internal.build.https_fixture")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
@@ -892,6 +893,64 @@ local function test_a_close_in_a_coroutine_ends_a_write_that_waits()
     assert(ran, tostring(why))
   end)
   assert(gone, "the connection stayed open")
+end
+
+--- The same over TLS on a dialed connection, whose own close waits for
+--- what it queued to go: a kill, and a close in a coroutine, wait for
+--- nothing.
+local function test_a_stalled_write_over_a_dialed_tls_connection_ends_at_once()
+  for _, killed in ipairs({ true, false }) do
+    local case = if killed then "killed" else "closed in a coroutine" end
+    local stacks = NetstackFixture.pair()
+    local certs = Tls.certs(Tls.static({ TlsFixture.pair("a") }), { alpn = { "h2" } })
+    local listener = assert(stacks.b:listen(443))
+    local gone = false
+    Poll.run(function()
+      local _ = Poll.spawn(function() stacks.a:run() end)
+      local _ = Poll.spawn(function() stacks.b:run() end)
+      local serving_it = Poll.spawn(function()
+        local conn = assert(listener:accept())
+        assert(conn:serve_tls(certs))
+        local _ = answer_some(conn, 1, 0)
+        assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = string.pack(">I2I4", 4, 1 << 30) })))
+        assert(conn:write(H2.frame({ type = H2.WINDOW_UPDATE, flags = 0, stream = 0, payload = string.pack(">I4", 1 << 30) })))
+        for _ = 1, 500 do
+          assert(Clock.sleep(Clock.ms(10)))
+          if not conn:write(H2.frame({ type = H2.PING, flags = H2.ACK, stream = 0, payload = ("p"):rep(8) })) then
+            gone = true
+            break
+          end
+        end
+        local _, _ = conn:abort()
+      end)
+      local held: Http.Response? = nil
+      local task = Poll.spawn(function()
+        local response <close> = assert(Http.open("https://localhost/", {
+          timeout_ns = Clock.seconds(60), version = "2", method = "POST", body = ("x"):rep(32 << 20),
+          roots = "none", ca = TlsFixture.read("ca.pem"),
+          dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
+            return stacks.a:dial("100.64.0.2", port, { timeout_ns = TIMEOUT })
+          end,
+        }))
+        held = response
+        local _, _ = Clock.sleep(Clock.seconds(60))
+      end)
+      while held == nil do assert(Clock.sleep(Clock.ms(1))) end
+      assert(Clock.sleep(Clock.ms(100)))
+      if killed then
+        task:kill()
+      else
+        local response = assert(held)
+        local ran, why = coroutine.resume(coroutine.create(function() assert(response:close()) end))
+        assert(ran, case .. ": " .. tostring(why))
+        task:cancel()
+      end
+      assert(serving_it:join())
+      stacks.a:close()
+      stacks.b:close()
+    end)
+    assert(gone, case .. ": the connection stayed open")
+  end
 end
 
 --- More at one time than the server takes streams of a connection, 100.

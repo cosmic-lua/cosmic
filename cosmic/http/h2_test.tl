@@ -829,6 +829,59 @@ local function test_frames_read_back_as_written()
   assert(none == nil and tostring(short):find("inside a frame", 1, true) ~= nil)
 end
 
+--- A task killed as it holds a client: the kill does not fail, and the
+--- server sees the connection end.
+local function test_a_killed_task_closes_its_client()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  Poll.run(function()
+    local held = false
+    local task = Poll.spawn(function()
+      local conn = assert(Net.connect(listener.address))
+      local client <close> = H2.client(conn, conn)
+      held = client:usable()
+      local _, _ = Clock.sleep(Clock.seconds(60))
+    end)
+    local conn <close> = assert(listener:accept())
+    conn:set_timeout(Clock.seconds(10))
+    while not held do assert(Clock.sleep(Clock.ms(1))) end
+    task:kill()
+    while true do
+      local chunk, why = conn:read(4096)
+      assert(chunk ~= nil, tostring(why))
+      if chunk == false then break end
+    end
+  end)
+end
+
+--- Draining what came long ago is no word from the server.
+local function test_heard_is_when_a_frame_came_not_when_its_data_is_read()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  Poll.run(function()
+    local serving = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" })))
+      assert(conn:write(H2.frame({ type = H2.HEADERS, flags = H2.END_HEADERS, stream = 1, payload = "\x88" })))
+      assert(conn:write(H2.frame({ type = H2.DATA, flags = 0, stream = 1, payload = "old" })))
+      while true do
+        local chunk, _ = conn:read(4096)
+        if chunk == nil or chunk == false then return end
+      end
+    end)
+    local conn = assert(Net.connect(listener.address))
+    local client <close> = H2.client(conn, conn)
+    local made = client:heard_ns()
+    local response = assert(client:request({ method = "GET", path = "/", authority = "a.test" }))
+    assert(Clock.sleep(Clock.ms(50)))
+    local before = client:heard_ns()
+    assert(before > made)
+    local old, why = response:read()
+    assert(old == "old", tostring(why))
+    assert(client:heard_ns() == before)
+    client:close()
+    assert(serving:join())
+  end)
+end
+
 --- A connection that times out a read sends PING, and goes on while the
 --- server echoes it; a server that echoes nothing ends the connection.
 local function test_a_quiet_connection_is_kept_by_ping()

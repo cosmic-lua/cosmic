@@ -51,7 +51,11 @@ local Meter = require("cosmic.http.meter")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
+local Waits = require("internal.cosmic.waits")
 local wire = require("cosmic.http.wire")
+
+-- Set as cosmic.poll loads.
+local parks <const> = assert(Waits.parks)
 
 local record H2
   --- One frame: its type, flags, stream and payload as sent, padding
@@ -487,8 +491,14 @@ local class Connection is h2_connection.Role<H2.Exchange>
     -- Joined though the connection had failed: a writer still in a write
     -- to a stalled transport is cancelled here, not left to the run.
     local writer = self.writer_task
-    if writer ~= nil and Poll.in_task() then
-      local done, _ = writer:join(CLOSE_WAIT_NS)
+    if writer ~= nil then
+      -- No join can go on in a killed task's handler, nor in a coroutine
+      -- that is no task.
+      local done = false
+      if parks() then
+        local joined, _ = writer:join(CLOSE_WAIT_NS)
+        done = joined == true
+      end
       if not done then writer:cancel() end
     end
     -- A paused client has no writer task to close them.
@@ -498,14 +508,13 @@ local class Connection is h2_connection.Role<H2.Exchange>
     end
   end
 
-  --- Ends the connection at once, sending no GOAWAY and waiting for
-  --- nothing: for a `<close>` handler of a killed task, which cannot wait.
+  --- Ends the client at once, sending no GOAWAY and waiting for nothing:
+  --- for a `<close>` handler of a killed task, which cannot wait. The
+  --- transport is the caller's to end, since its `close` may wait.
   function abort_connection(self)
     Steps.fail_connection(self, Failure.new("h2: the client is closed"))
     local writer = self.writer_task
     if writer ~= nil then writer:cancel() end
-    local _, _ = self.writer:close()
-    local _, _ = self.reader:close()
   end
 
   --- Ends the client's tasks and keeps the connection open, so that the
@@ -629,6 +638,12 @@ local class Connection is h2_connection.Role<H2.Exchange>
   function free(self): boolean
     local core = self.core
     return self:usable() and self.active < (if core.greeted then core.peer_streams else 100 end)
+  end
+
+  --- When the server's last frame was read, or the client made, on the
+  --- clock of [`Clock.monotonic_ns`].
+  function heard_ns(self): integer
+    return self.core.heard_ns
   end
 
   function __close(self)

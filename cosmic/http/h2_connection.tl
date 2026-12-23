@@ -111,6 +111,8 @@ local record h2_connection
     mut room: Poll.Notifier
     --- Whether the peer's first frame, its SETTINGS, has come.
     mut greeted: boolean
+    --- When the peer's last frame was read, or the connection made.
+    mut heard_ns: integer
     --- Whether [`h2_connection.read`] is to return, the connection still
     --- open and no frame lost.
     mut stopping: boolean
@@ -199,7 +201,7 @@ function h2_connection.new<X is h2_connection.Exchange>(serving: boolean, max_li
     streams = {}, peer_window = h2_rules.START_WINDOW, peer_frame_size = START_FRAME_SIZE, peer_streams = math.maxinteger,
     flow = { send_window = h2_rules.START_WINDOW, receive_window = window, unacked = 0 },
     window = window, stream_window = stream_window, queue = {}, queued = 0,
-    wake_writer = Poll.notifier(), room = Poll.notifier(), greeted = false, stopping = false, failed = nil,
+    wake_writer = Poll.notifier(), room = Poll.notifier(), greeted = false, heard_ns = Clock.monotonic_ns(), stopping = false, failed = nil,
     block_stream = 0, block_parts = {}, block_size = 0, block_ends = false,
     tokens = BUDGET_MOST, tokens_at = Clock.monotonic_ns(), owed = 0,
   }
@@ -546,7 +548,7 @@ function h2_connection.read<X is h2_connection.Exchange>(c: h2_connection.Core<X
     elseif not c.greeted and (f.type ~= SETTINGS or f.flags & ACK ~= 0) then
       role:break_off(PROTOCOL_ERROR, "the " .. peer .. "'s first frame is not its SETTINGS")
     else
-      c.greeted, quiet = true, false
+      c.greeted, c.heard_ns, quiet = true, Clock.monotonic_ns(), false
       local trouble = on_frame(c, role, f)
       if trouble ~= nil then role:break_off(trouble.code, trouble.words) end
     end

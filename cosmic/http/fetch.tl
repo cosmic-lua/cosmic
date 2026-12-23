@@ -432,8 +432,6 @@ local record Shared
   --- Whether each stream so far ended as it should: a connection of
   --- which one did not, dead perhaps, is given to no more requests.
   mut sound: boolean
-  --- When it was made, or a request last read from it.
-  mut heard: integer
 end
 
 --- An HTTP/2 connection being made, which others of the same use wait
@@ -668,13 +666,19 @@ local function strike<T>(list: mut {T}, one: T)
   end
 end
 
---- Ends the client of a task killed as it pauses or closes it.
+--- Ends the connection of `held` at once: it waits for nothing.
+local function cut(held: Shared)
+  held.client:abort_connection()
+  local _, _ = held.conn:abort()
+end
+
+--- Cuts the connection of a task killed as it pauses or closes it.
 local class Ending
-  mut client?: H2.Client
+  mut held?: Shared
 
   function __close(self)
-    local client = self.client
-    if client ~= nil then client:abort_connection() end
+    local held = self.held
+    if held ~= nil then cut(held) end
   end
 end
 
@@ -702,16 +706,16 @@ local class Lease
     -- In a killed task's handler, or a coroutine that is no task, no wait
     -- for the client's own tasks can go on.
     if not parks() then
-      client:abort_connection()
+      cut(held)
       return
     end
-    local ending <close>: Ending = { client = client }
+    local ending <close>: Ending = { held = held }
     if held.sound and client:pause() then
       keep(held.conn, held.use, if held.use.dial ~= nil then held.run else nil end, nil, client)
     else
       client:close()
     end
-    ending.client = nil
+    ending.held = nil
   end
 
   --- Lets go of it as the request's task is killed, waiting for nothing.
@@ -721,7 +725,7 @@ local class Lease
     local held = self.held
     held.users, held.sound = held.users - 1, false
     strike(shared, held)
-    if held.users == 0 then held.client:abort_connection() end
+    if held.users == 0 then cut(held) end
   end
 end
 
@@ -757,7 +761,7 @@ end
 local function joined(use: Use, within: integer, alone: boolean): Lease?
   local run, now = this_run(), Clock.monotonic_ns()
   for _, held in ipairs(shared) do
-    if not alone and held.run == run and now - held.heard <= within and held.client:free() and same_use(held.use, use) then
+    if not alone and held.run == run and now - held.client:heard_ns() <= within and held.client:free() and same_use(held.use, use) then
       return lease_of(held)
     end
   end
@@ -766,7 +770,7 @@ local function joined(use: Use, within: integer, alone: boolean): Lease?
   if kept == nil or client == nil then return nil end
   kept.conn:set_timeout(nil)
   client:resume()
-  local held: Shared = { client = client, conn = kept.conn, use = use, run = run, users = 0, sound = true, heard = kept.since }
+  local held: Shared = { client = client, conn = kept.conn, use = use, run = run, users = 0, sound = true }
   shared[#shared + 1] = held
   return lease_of(held)
 end
@@ -791,7 +795,7 @@ local function begun(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, use: U
   conn:set_timeout(nil)
   -- Loaded here, so that a request with `dial` does not load HTTP/2.
   local client = require("cosmic.http.h2").client(conn, conn)
-  local held: Shared = { client = client, conn = conn, use = use, run = run, users = 0, sound = true, heard = Clock.monotonic_ns() }
+  local held: Shared = { client = client, conn = conn, use = use, run = run, users = 0, sound = true }
   shared[#shared + 1] = held
   opening.made = true
   return lease_of(held)
@@ -833,7 +837,6 @@ local class Body is Stream.Reader
       end
       return nil, why
     end
-    self.lease.held.heard = Clock.monotonic_ns()
     -- At the end the connection and the timer go, so a caller that does
     -- not close holds no task of the run open.
     if chunk == false then
@@ -881,7 +884,6 @@ local function asked_on(lease: Lease, request: H2.Request, again: boolean): H2.R
     lease:done(false)
     return nil, why, resend
   end
-  lease.held.heard = Clock.monotonic_ns()
   return response, nil, false
 end
 
