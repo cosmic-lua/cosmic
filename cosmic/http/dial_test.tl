@@ -1045,6 +1045,31 @@ end
 
 --- Stacks no task runs any more keep their connections open and quiet:
 --- a later run must not take one for a good one.
+local function test_a_kept_connection_closes_when_its_run_ends()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local taken: Net.Conn? = nil
+  Poll.run(function()
+    local server = Poll.spawn(function()
+      local conn = assert(listener:accept())
+      taken = conn
+      local _ = asked_of(conn)
+      assert(conn:write(reply("200 OK", "", "ok")))
+    end)
+    local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(5), dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+      return Net.connect(listener.address)
+    end }))
+    assert(got.body == "ok")
+    assert(server:join())
+    local kept = assert(taken)
+    kept:set_timeout(Clock.ms(20))
+    local early, why = kept:read()
+    assert(early == nil and why!.kind == "timeout", "the connection was not kept")
+  end)
+  local conn <close> = assert(taken)
+  conn:set_timeout(Clock.seconds(5))
+  assert(conn:read() == false)
+end
+
 local function test_a_connection_of_an_ended_run_is_not_used_though_it_looks_open()
   local asked = 0
   local current: Netstack.Stack? = nil
