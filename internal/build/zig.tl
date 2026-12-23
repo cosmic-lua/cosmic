@@ -1201,7 +1201,7 @@ function Zig.with_lock(output: string, environment: {string:string},
     local status = under_lock(output, environment, run)
     if status ~= nil then return status end
   end
-  log:complain(output .. ": the build directory goes away each time its lock is taken")
+  log:complain(output .. ": the lock taken is not the one in the build directory, three times in a row; run the command again")
   return 1
 end
 

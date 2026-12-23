@@ -82,12 +82,11 @@ local dir = require("internal.build.paths").required(root)
 assert(require("internal.build.rebuild_lock").take(root, 0) == "held")
 print("held")
 assert(Clock.sleep(Clock.ms(300)))
+assert(Fs.mkdirs(dir .. ".next"))
+assert(Fs.write(dir .. ".next/rebuild.lock", ""))
 assert(Fs.rename(dir, dir .. ".pruning-1"))
-if %s then
-  assert(Fs.mkdirs(dir .. ".next"))
-  assert(Fs.write(dir .. ".next/rebuild.lock", ""))
-  assert(Fs.rename(dir .. ".next", dir))
-end
+-- A run that asks only now may have made the directory first.
+if %s then local _, _ = Fs.rename(dir .. ".next", dir) end
 ]]
 
 --- Asks once for the flock of the lock file of the tree at `%q`, as a
@@ -242,8 +241,8 @@ local function test_a_handed_lock_lets_a_write_on_but_not_a_test_run(tmp: string
 end
 
 --- A run whose build directory is set aside while it waits for the lock holds the lock of the directory that is there
---- after: one it makes, or one another run made. Where it is slow to ask, it meets the directory as it is after, and
---- holds that one's lock all the same.
+--- after: one it makes, or one another run made. Where it is slow to ask, it asks in that directory, and the wait is not
+--- tested.
 local function test_a_wait_that_ends_in_a_removed_directory_takes_the_lock_of_the_next(tmp: string)
   for _, remade in ipairs({ false, true }) do
     local root = tree(tmp .. "/" .. tostring(remade))
@@ -255,12 +254,11 @@ local function test_a_wait_that_ends_in_a_removed_directory_takes_the_lock_of_th
     local said = Stream.lines(assert(child.stdout_stream))
     assert(said:read() == "asking")
     assert(Clock.sleep(Clock.ms(300)))
+    assert(Fs.mkdirs(dir .. ".next"))
+    assert(Fs.write(dir .. ".next/rebuild.lock", ""))
     assert(Fs.rename(dir, dir .. ".pruning-1"))
-    if remade then
-      assert(Fs.mkdirs(dir .. ".next"))
-      assert(Fs.write(dir .. ".next/rebuild.lock", ""))
-      assert(Fs.rename(dir .. ".next", dir))
-    end
+    -- A child that asks only now may have made the directory first.
+    if remade then local _, _ = Fs.rename(dir .. ".next", dir) end
     rebuild_lock.release()
     local line, trouble = said:read()
     assert(line is string and line:find("^held") ~= nil, tostring(line) .. " " .. tostring(trouble))

@@ -95,7 +95,7 @@ local function test_a_lock_that_cannot_be_opened_says_why(tmp: string)
   assert(trouble:find(tmp .. "/missing: ", 1, true), trouble)
 end
 
---- A build directory that is gone when its lock is asked for is made again, private, and holds the lock. A claim, which
+--- A build directory that is gone when its lock is asked for is made again, private, and locked. A claim, which
 --- is for a pass over directories that are there, makes none.
 local function test_a_directory_that_is_gone_is_made_again(tmp: string)
   local root = tree(tmp)
