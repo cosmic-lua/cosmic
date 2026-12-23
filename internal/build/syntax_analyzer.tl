@@ -247,7 +247,9 @@ end
 --- line end.
 local function is_build_tag(c: Lexer.Comment): boolean
   local line = c.text:gsub("\r$", "")
-  if line == AnalysisSchema.public_tag() or line == AnalysisSchema.computes_tag() then return true end
+  if line == AnalysisSchema.public_tag() or line == AnalysisSchema.computes_tag() then
+    return true
+  end
   for _, tag in ipairs(AnalysisSchema.kind_tags()) do
     if line == tag then return true end
   end

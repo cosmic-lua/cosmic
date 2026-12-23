@@ -645,40 +645,20 @@ requires says the line too, as [`cosmic.html`] and [`cosmic.cbor`] do,
 and it uses no `print`, `load` or other global that does more than
 compute. The docs leave the line out.
 
-```teal
-local Child = require("cosmic.child")
-local Clock = require("cosmic.clock")
+```text
+--- The title of a note.
+--- @computes
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
-
-assert(Fs.write(tmp .. "/note.tl", table.concat({
-  "--- The title of a note.",
-  "--- @computes",
-  "local Fs = require(\"cosmic.fs\")",
-  "local record Note",
-  "end",
-  "--- The first line of the note at `path`.",
-  "function Note.title(path: string): string?",
-  "  local text = Fs.read(path)",
-  "  return if text == nil then nil else text:match(\"[^\\n]*\") end",
-  "end",
-  "return Note",
-}, "\n") .. "\n"))
-local relaunch = assert(Proc.relaunch())
-local argv = { table.unpack(relaunch.argv) }
-argv[#argv + 1] = "check"
-argv[#argv + 1] = "note.tl"
-local said = assert(Child.run(argv, { fds = relaunch.fds, cwd = tmp,
-  stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120) }))
-print(((said.stdout or "") .. (said.stderr or "")):match("note.tl:[^\n]*"))
 ```
 
-```output
-?
+```text
+note.tl:3:12: this module says `--- @computes`, and `cosmic.fs` may do
+more than compute (more_than_computes): take what it gives as a
+parameter, or move the code that needs it to a module of its own; ...
 ```
 
-The cure is a `Note.title(text)`, with the read left to the caller. The
-line is a claim about the module's own code. A function that a caller
+The cure here is a function that takes the text, with the read left to
+the caller. The line is a claim about the module's own code. A function that a caller
 passes in does what the caller's code does, and a memory fault in the C
 below is not contained: hold a process that you do not trust with
 [`cosmic.sandbox`].
@@ -726,10 +706,13 @@ item as given to `any` itself, and its items need no common type: `Json.encode_a
 arguments, a nested literal's shape), and an item that may be nil is still refused (`array_of_optional`), except
 one typed `any`. A literal of mixed items given to `any` anywhere else is `any_use`, as any other value is.
 
+[`cosmic.cbor`]: ../../cosmic/cbor.tl
 [`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.failure`]: ../../cosmic/failure.tl
 [`cosmic.flags`]: ../../cosmic/flags.tl
+[`cosmic.html`]: ../../cosmic/html.tl
 [`cosmic.log`]: ../../cosmic/log.tl
+[`cosmic.sandbox`]: ../../cosmic/sandbox/init.tl
 [`cosmic.template`]: ../../cosmic/template/init.tl
 [`Flags.Command`]: ../../cosmic/flags.tl
 [`Flags.dispatch`]: ../../cosmic/flags.tl

@@ -32,8 +32,14 @@
 --- What is refused, naming `line N, column M` (both from 1; a column
 --- counts characters): text that is not well-formed XML, a run of text
 --- past `max_text`, an encoding
---- other than the four above, and an entity whose expansion grows past
---- expat's amplification limits. No external entity or DTD is ever read:
+--- other than the four above, an entity whose expansion grows past
+--- expat's amplification limits, and a small text that repeats itself into
+--- large events: a long namespace name is in the name of every element
+--- under it, a DTD's default attributes in every element of their type, and
+--- an entity's elements at every reference. Names and attributes may come
+--- to 8 MiB in all events, or 100 times the text read so far, and there may
+--- be 65,536 events, or one for each byte read. An attribute counts for 32
+--- bytes beside its name and value. No external entity or DTD is ever read:
 --- a reference to an external entity in content is skipped, and so is
 --- one to an entity a document with an external DTD leaves undeclared,
 --- as XML allows a parser that reads no DTD; one in an attribute value

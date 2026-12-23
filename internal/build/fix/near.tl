@@ -23,7 +23,9 @@
 --- Either is dropped when the function's own documentation already
 --- names the other, qualified ([`Proc.find`]) or as code (`` `find` ``).
 
+local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
+local link_text = require("internal.cosmic.link_text")
 local symbols = require("internal.cosmic.symbols")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): the docs, examples, uses or links of the database it is handed.
 local _ = require("internal.build.reads.all")
@@ -88,6 +90,10 @@ local SIMILAR = 0.75
 --- The fewest words of its own a doc comment needs to be compared.
 local MIN_WORDS = 6
 
+--- The most words the library's docs are searched for in place of being read whole: past some hundreds the search is
+--- the slower of the two.
+local MOST_WORDS <const> = 256
+
 --- The commands and C calls a function may be named for and a library
 --- function stand in for. A name must be one of these to be taken as
 --- what another function stands in for: documentation backticks
@@ -120,12 +126,16 @@ for word in ("the and for with that this when not from are was its into " ..
 end
 
 --- A doc comment's distinct words of three letters or more, lowercased,
---- without the commonest, and how many there are.
+--- without the commonest, and how many there are. A part of a longer word
+--- (`rd` of `3rd`, `caf` of `café`) is none, so that `docs_fts`
+--- ([`internal.build.schema`]), which splits no such word, finds each. Any
+--- byte outside ASCII counts as a letter here, so a word that touches a
+--- dash or a quote mark of that kind is none either.
 local function words(text: string): {string: boolean}, integer
   local set: mut {string: boolean} = {}
   local count = 0
-  for word in text:lower():gmatch("[%a_][%w_]*") do
-    if #word > 2 and STOP[word] ~= true and set[word] ~= true then
+  for word in text:lower():gmatch("%f[%w_\128-\255]([%a_][%w_]*)%f[^%w_\128-\255]") do
+    if #word > 2 and STOP[word] ~= true and set[word] ~= true and word:find("%w") ~= nil then
       set[word] = true
       count = count + 1
     end
@@ -215,6 +225,36 @@ function near.index(known: {near.Known}): near.Index
     using = using, sets = sets, qualified = qualified, coded = coded, comparable = comparable }
 end
 
+--- How many of a doc comment's `count` words are looked up to find every
+--- one documented in nearly the same words. Such a one shares at least
+--- `need` of the words, so it shares one of any `count - need + 1` of
+--- them. `need` is one fewer than the share asks, so that a share rounded
+--- up in floating point drops no pair at the threshold.
+local function looked_up(count: integer): integer
+  local need = math.max(1, math.ceil(SIMILAR * count) - 1)
+  return count - need + 1
+end
+
+--- The words of `set`, the one the fewest functions use first, by `uses`.
+local function rarest_first(set: {string: boolean}, uses: function(word: string): integer): {string}
+  local out: mut {string} = {}
+  for word in pairs(set) do
+    out[#out + 1] = word
+  end
+  table.sort(out, function(a: string, b: string): boolean
+    local x, y = uses(a), uses(b)
+    if x ~= y then return x < y end
+    return a < b
+  end)
+  return out
+end
+
+--- Whether `mine` is named for a command: what stands in for it may share
+--- no word with it, so it is compared with every function.
+local function command_named(mine: near.Candidate): boolean
+  return COMMANDS[last_name(mine.source_symbol)] == true and mine.method ~= true
+end
+
 --- The notes for `candidates`, declared in `module`, against `known`.
 --- Each is one line, `line: message`, in the candidates' order.
 ---
@@ -239,21 +279,11 @@ function near.notes(module: string, candidates: {near.Candidate},
     local shared: mut {integer: integer} = {}
     local order: mut {integer} = {}
     if my_count >= MIN_WORDS then
-      -- A function documented in nearly the same words shares at least `need` of these words, so it shares one of
-      -- any `my_count - need + 1` of them: only the rarest that many are looked up, and the words of each function
-      -- met that way are counted whole. `need` is one fewer than the share asks, so that a share rounded up in floating
-      -- point drops no pair at the threshold.
-      local need = math.max(1, math.ceil(SIMILAR * my_count) - 1)
-      local mine_words: mut {string} = {}
-      for word in pairs(my_words) do
-        mine_words[#mine_words + 1] = word
-      end
-      table.sort(mine_words, function(a: string, b: string): boolean
-        local x, y = #(using[a] or {}), #(using[b] or {})
-        if x ~= y then return x < y end
-        return a < b
+      -- The words of each function met by one of the rarest are counted whole.
+      local mine_words = rarest_first(my_words, function(word: string): integer
+        return #(using[word] or {})
       end)
-      for i = 1, my_count - need + 1 do
+      for i = 1, looked_up(my_count) do
         for _, index in ipairs(using[mine_words[i] or ""] or {}) do
           if shared[index] == nil then
             local theirs = assert(sets[index], "every function that uses a word has its words")
@@ -267,7 +297,7 @@ function near.notes(module: string, candidates: {near.Candidate},
         end
       end
     end
-    local commands = COMMANDS[name] == true and mine.method ~= true and
+    local commands = command_named(mine) and
       (named_all[name] or 0) - ((if named_in ~= nil then named_in[name] else nil end) or 0) == 0
     -- A pair that shares no words can only be noted as a command's
     -- stand-in, so only then is every library function looked at.
@@ -310,13 +340,56 @@ function near.notes(module: string, candidates: {near.Candidate},
   return out
 end
 
+--- The words one of which every function that `candidates` can be noted
+--- for uses in its doc comment: the rarest of each candidate's, by
+--- `databases`' `docs_words`. Nil where only the whole library
+--- tells: a candidate is named for a command, the words are more than
+--- [`MOST_WORDS`], or a database lists no words.
+local function sought(candidates: {near.Candidate}, databases: {Sqlite.Handle}): {string}?
+  local out: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  for _, mine in ipairs(candidates) do
+    if command_named(mine) then return nil end
+    local set, count = words(mine.text)
+    if count >= MIN_WORDS then
+      local list: mut {string} = {}
+      for word in pairs(set) do
+        list[#list + 1] = word
+      end
+      local uses: mut {string: integer} = {}
+      for _, db in ipairs(databases) do
+        local rows, _ = db:rows("SELECT word, rows FROM docs_words WHERE word IN carray(?1)", { { texts = list } })
+        if rows == nil then return nil end
+        for _, row in ipairs(rows) do
+          uses[row:text(1)] = (uses[row:text(1)] or 0) + row:integer(2)
+        end
+      end
+      local rarest = rarest_first(set, function(word: string): integer return uses[word] or 0 end)
+      for i = 1, looked_up(count) do
+        local word = assert(rarest[i], "no more words are looked up than there are")
+        if seen[word] ~= true then
+          seen[word] = true
+          out[#out + 1] = word
+        end
+      end
+      if #out > MOST_WORDS then return nil end
+    end
+  end
+  return out
+end
+
 --- Every exported public standard-library symbol `databases` document,
 --- each once: the first database to cover a module is the one taken
 --- for it. A database built before the `docs` table existed gives
---- nothing.
-function near.known(databases: {Sqlite.Handle}): {near.Known}?, string
+--- nothing. Given `candidates`, those symbols alone that [`near.notes`]
+--- of them can read, found by the words they share where that is quicker.
+function near.known(databases: {Sqlite.Handle}, candidates?: {near.Candidate}): {near.Known}?, string
   local out: mut {near.Known} = {}
+  local wanted = if candidates ~= nil then sought(candidates, databases) else nil end
+  if wanted ~= nil and #wanted == 0 then return out, "" end
   local owner: mut {string: integer} = {}
+  -- The databases that hold docs, in order.
+  local read: mut {Sqlite.Handle} = {}
   for index, db in ipairs(databases) do
     -- The table, or the view that stands in for one a test's store withholds: the query of that fails.
     local tables, tables_trouble = db:rows(
@@ -326,9 +399,18 @@ function near.known(databases: {Sqlite.Handle}): {near.Known}?, string
     end
     local rows: Sqlite.Rows = {}
     if #tables > 0 then
-      local found, trouble = db:rows(
-        "SELECT module, symbol, source_symbol, signature, text, kind FROM docs " ..
-          "WHERE exported = 1 AND symbol <> '' ORDER BY module, id")
+      local found, trouble: Sqlite.Rows?, Failure?
+      if wanted ~= nil then
+        -- A word is of letters, digits and `_` alone, so it needs no escape in its quotes.
+        found, trouble = db:rows(
+          "SELECT module, symbol, source_symbol, signature, text, kind FROM docs WHERE exported = 1 AND symbol <> '' " ..
+            "AND id IN (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?1) ORDER BY module, id",
+          { { text = "text : (\"" .. table.concat(wanted, "\" OR \"") .. "\")" } })
+      else
+        found, trouble = db:rows(
+          "SELECT module, symbol, source_symbol, signature, text, kind FROM docs " ..
+            "WHERE exported = 1 AND symbol <> '' ORDER BY module, id")
+      end
       if found == nil then
         return nil, tostring(trouble)
       end
@@ -337,13 +419,27 @@ function near.known(databases: {Sqlite.Handle}): {near.Known}?, string
     for _, row in ipairs(rows) do
       local module = row:text(1)
       if symbols.is_library_module(module) and module:sub(-8) ~= "_example" then
+        if wanted ~= nil and owner[module] == nil then
+          -- A database before this one may cover the module with no row of it found.
+          for _, before in ipairs(read) do
+            local covered, trouble = before:rows(
+              "SELECT 1 FROM docs WHERE module = ?1 AND exported = 1 AND symbol <> '' LIMIT 1", { { text = module } })
+            if covered == nil then return nil, tostring(trouble) end
+            if #covered > 0 then
+              owner[module] = 0
+              break
+            end
+          end
+        end
         owner[module] = owner[module] or index
         if owner[module] == index then
-          out[#out + 1] = { module = module, symbol = row:text(2),
-            source_symbol = row:text(3), signature = row:text(4), text = row:text(5), kind = row:text(6) }
+          -- Less the `@entry` lines, which `docs_fts` leaves out.
+          out[#out + 1] = { module = module, symbol = row:text(2), source_symbol = row:text(3),
+            signature = row:text(4), text = link_text.untagged(row:text(5)), kind = row:text(6) }
         end
       end
     end
+    if #tables > 0 then read[#read + 1] = db end
   end
   return out, ""
 end

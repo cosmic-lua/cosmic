@@ -2157,6 +2157,7 @@ with the status `proposed`.
 
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/lexer.c`]: ../core/lexer.c
+[`cosmic.cbor`]: ../cosmic/cbor.tl
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
@@ -2199,6 +2200,7 @@ with the status `proposed`.
 [`Fs.status`]: ../cosmic/fs.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
+[`internal.build.computes`]: ../internal/build/computes.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
