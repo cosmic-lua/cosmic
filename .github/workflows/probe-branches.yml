@@ -1,0 +1,54 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "probe branches",
+
+  # Each day, deletes the branches `claude/probe-*` that were last pushed
+  # over a day ago, and no other (ci/probe_branches.tl). A thread pushes one
+  # to try a workflow on a hosted runner; the cloud session it runs in may
+  # not delete a branch.
+  "on": {
+    schedule: [
+      {cron: "23 5 * * *"},
+    ],
+    workflow_dispatch: {},
+  },
+
+  permissions: {contents: "read"},
+
+  jobs: {
+    sweep: {
+      # Main's copy alone holds the write token: a manual run of another
+      # branch would run that branch's ci/ with it.
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
+      # To delete a branch; nothing else.
+      permissions: {contents: "write"},
+      concurrency: {group: "probe-branches", "cancel-in-progress": false},
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 10,
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {
+            "sparse-checkout": "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
+            "sparse-checkout-cone-mode": false,
+            "persist-credentials": false,
+          },
+        },
+        {
+          name: "bootstrap the pinned CI driver",
+          uses: "./.github/actions/cosmic-driver",
+        },
+        {
+          name: "delete the probe branches over a day old",
+          "working-directory": "ci",
+          env: {
+            GH_TOKEN: "${{ github.token }}",
+            REPOSITORY: "${{ github.repository }}",
+          },
+          run: "cosmic-ci probe-branches",
+        },
+      ],
+    },
+  },
+}
