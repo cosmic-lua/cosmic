@@ -30,8 +30,8 @@ Test.policy{
 
 --- Runs `cosmic <words>` in `dir` ([`cmd.cosmic.sandbox_tool_fixture`]'s `sealing`). Skips the test, where the host refused the
 --- sandbox the start asked for.
-local function cosmic(dir: string, words: {string}): fixture.Ran
-  local ran = fixture.sealing(dir, words)
+local function cosmic(dir: string, words: {string}, tmpdir?: string): fixture.Ran
+  local ran = fixture.sealing(dir, words, tmpdir)
   if ran.code == 125 and (ran.err:find("Landlock", 1, true) or ran.err:find("seccomp", 1, true) or
       ran.err:find("not implemented", 1, true)) ~= nil then
     Test.skip(ran.err)
@@ -221,6 +221,37 @@ end
   assert(#kept == 1 and Fs.read(top .. "/kept/" .. kept[1]! .. "/file") == "kept", "the run removed what the link named")
 end
 
+--- The program's file is found where the program moved it, and a file the program put in its place is not removed.
+--- No `isolate` file, whose bind of the file holds its name.
+local function test_a_moved_program_file_is_removed_and_not_its_stand_in(tmp: string)
+  if sys.geteuid() == 0 then
+    Test.skip("a root caller's program runs as another user, which may not move the file")
+  end
+  assert(Fs.write(tmp .. "/run.tl", [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+return function(args: {string}): integer
+  local top = args[1]!
+  for _, found in ipairs(assert(Fs.list(top))) do
+    if found:find("^sandbox%-") ~= nil then
+      assert(sys.rename(top .. "/" .. found .. "/program.db", top .. "/moved"))
+      assert(sys.rename(top .. "/other", top .. "/" .. found .. "/program.db"))
+    end
+  end
+  print("moved")
+  return 0
+end
+]]))
+  local top = assert(sys.realpath(tmp)) .. "/top"
+  assert(Fs.mkdirs(top))
+  assert(Fs.write(top .. "/other", "kept"))
+  local ran = cosmic(tmp, { "sandbox", "--promise=fattr", "--cwd", tmp, "--grant",
+    tmp .. ":r", "--grant", top .. ":rwc", "--closure", "--", (assert(Proc.executable())), "run.tl", top }, top)
+  assert(ran.code == 0 and ran.out == "moved\n", tostring(ran.code) .. ran.out .. ran.err)
+  local left = assert(Fs.list(top))
+  assert(#left == 1 and Fs.read(top .. "/" .. left[1]! .. "/program.db") == "kept", table.concat(left, " "))
+end
+
 --- What a root caller's program moves into its directory is not removed with it: root would remove what the program
 --- itself could not. Its own file goes, though the program shut the directory.
 local function test_what_a_program_moves_into_its_directory_stays(tmp: string)
@@ -258,6 +289,7 @@ end
 
 --- A run leaves nothing in a TMPDIR it may write and search, but not read.
 local function test_a_tmpdir_that_cannot_be_read_is_left_empty(tmp: string)
+  if sys.geteuid() == 0 then Test.skip("root reads every directory") end
   assert(Fs.write(tmp .. "/run.tl", "print('ran')\n"))
   searchable.share(tmp .. "/run.tl")
   assert(Fs.mkdirs(tmp .. "/drop"))
@@ -272,7 +304,7 @@ end
 local function test_a_closed_descriptor_is_not_one_of_the_runs_own(tmp: string)
   assert(Fs.write(tmp .. "/run.tl", "print('ran')\n"))
   searchable.share(tmp .. "/run.tl")
-  for number = 4, 9 do
+  for number = 3, 9 do
     local ran = cosmic(tmp, { "sandbox", "--fd", tostring(number), "--closure", "--", (assert(Proc.executable())), "run.tl" })
     assert(ran.code == 125 and ran.err:find("--fd " .. tostring(number) .. ": ", 1, true) ~= nil,
       tostring(number) .. ": " .. tostring(ran.code) .. ran.out .. ran.err)
