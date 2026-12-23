@@ -817,7 +817,12 @@ local function written_names(chunk: Ast.Chunk, var: Scopes.Var): {string}?
   for _, p in ipairs(found.params) do
     local binding = p.name
     if not p.variadic then
-      if binding ~= nil then names[#names + 1] = binding.name else names[#names + 1] = "" end
+      -- The parameter being typed has no name yet.
+      if binding ~= nil and binding.name ~= PLACEHOLDER then
+        names[#names + 1] = binding.name
+      else
+        names[#names + 1] = ""
+      end
     end
   end
   return names

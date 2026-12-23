@@ -517,11 +517,17 @@ local function test_nothing_is_offered_where_a_word_goes_on_from_a_number()
   assert(offered(base, POINT .. 'local _ = 1|\n', { "p", "print" }) == "")
 end
 
-local function test_the_name_a_declaration_is_being_given_is_not_offered()
+local function test_the_name_being_typed_is_no_part_of_what_is_offered()
   local base = POINT .. 'local _ = p\n'
-  for _, typed in ipairs({ 'function Point.|', 'function Point.C|', 'local function |', 'local function f(|', 'local C|',
-      'function Point.|()\nend', 'local record R\n  C|\nend' }) do
-    assert(offered(base, POINT .. typed .. '\n', { "COSMIC_COMPLETION_HERE" }) == "", typed)
+  -- The last two are of a parameter being typed, which the function's own item gives a place to in a call.
+  for _, typed in ipairs({ 'function Point.|', 'function Point.C|', 'local function |', 'local C|',
+      'function Point.|()\nend', 'local record R\n  C|\nend', 'local function foo(|',
+      'local function foo(a: integer, |)\nend' }) do
+    local root = session_fixture.project()
+    local text, line, character = marked(POINT .. typed .. '\n')
+    local ran = served(root, { initialize(root, SNIPPETS), open(root, "main.tl", base),
+      change(root, "main.tl", text), ask(2, root, "main.tl", line, character) })
+    assert(answer(ran, 2):find("COSMIC_COMPLETION_HERE", 1, true) == nil, typed .. answer(ran, 2))
   end
 end
 

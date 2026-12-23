@@ -631,6 +631,7 @@ local function test_a_probe_of_a_broken_text_is_made_again_when_a_module_it_requ
     assert(stat.kind == "Local")
     return Types.display(assert(reading.outcome.types[assert(stat.values[1]).id]))
   end
+  assert(#check.diagnose(checker, main, "utf-16") > 0)
   assert(typed() == "integer", typed())
   local epoch = checker.epoch
   check.probe(checker, main, main.text .. " ")

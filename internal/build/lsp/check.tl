@@ -581,7 +581,7 @@ local function checked_of(checker: Checker, document: Document): Checked
   local parse: SourceParse.Reading = if kept ~= nil and kept.text == text then kept else { text = text, parsed = Node.parsed(text, document.name) } end
   if document.probe == true then
     local probed = program_with(checker, document, path, kind, text, parse)
-    -- A call no record is found for is left as it is written.
+    -- Where one call is refused, none is completed, and what they return has no type of its own.
     local found = syntax_read.splices(probed.build, document.name, text, path, function() end, true)
     local splices = if found.refusal == "" then found.splices else none end
     local spliced = syntax_read.applied(text, splices)
