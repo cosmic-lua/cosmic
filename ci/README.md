@@ -225,10 +225,10 @@ unsandboxed.
 
 CI runs the driver unprivileged, and as root a permission a fixture expects
 to be refused may be granted. So invoked as root, run-local runs the driver
-as `$COSMIC_CI_LOCAL_USER` (default `$SUDO_USER` under sudo, else `nobody`)
-through `setpriv` or `runuser`, after handing it the state directory; the
-checkout stays root's and must be readable by that user. Where neither tool
-exists (macOS) it warns and runs as root. Where that user cannot read the zig seed (`/root` is
+as `$COSMIC_CI_LOCAL_USER` (default `$SUDO_USER` under sudo, else `daemon`;
+an account whose user or group is an overflow id, 65534 as `nobody`'s or
+65535, is refused, as a sandbox refuses it for its user), after handing it the state directory; the
+checkout stays root's and must be readable by that user. Where that user cannot read the zig seed (`/root` is
 private), run-local copies the seed into the state directory for it, so the build
 stays warm.
 
