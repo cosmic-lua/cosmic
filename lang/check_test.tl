@@ -3411,7 +3411,7 @@ local function test_a_json_value_refusal_names_what_to_take_instead()
   local source = "local function decode(t: string): (true, integer) | (false, string) return true, 1 end\n" ..
     "local Json = { decode = decode }\nlocal text = \"{}\"\nlocal v = Json.decode(text) + 1\nprint(v)\n"
   local fix = error_of(source, "alternatives_as_value").fix
-  assert(has(fix, "`Json.decode_object(text)!`") and has(fix, "`Json.read_object(path)!`") and
+  assert(has(fix, "`Json.decode_object(text)!`") and has(fix, "`JsonFile.read_object(path)!`") and
       has(fix, "`Json.string_of(v)`") and has(fix, "`Shape.decode_into(text, spec)`"), fix)
   -- another call is told none of it
   assert(not has(error_of("local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nlocal x = f() + 1\n",

@@ -62,7 +62,7 @@
 --- empty); one with no header, or that is not UTF-8, is refused.
 ---
 --- [`dataset.load_text`], which `cosmic sql` loads with, makes the
---- same table from a csv or tsv by copying it through [`Csv.load`], in C:
+--- same table from a csv or tsv by copying it through [`CsvFile.load`], in C:
 --- about 3 times faster than a row at a time here.
 ---
 --- The formats are a table kept here, one entry each -- a name, the
@@ -71,6 +71,7 @@
 --- and by extension with no other change.
 
 local Csv = require("cosmic.csv")
+local CsvFile = require("cosmic.csv.file")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Json = require("cosmic.json")
@@ -127,7 +128,7 @@ local record dataset
     --- A column that is not its key as written, to that key: see the
     --- module comment. Absent for a column named as its key.
     renamed: {string:string}
-    --- Whether [`dataset.load_text`] copied it through [`Csv.load`].
+    --- Whether [`dataset.load_text`] copied it through [`CsvFile.load`].
     copied?: boolean
   end
 
@@ -523,12 +524,12 @@ end
 local DELIMITERS <const>: {string:string} = { csv = ",", tsv = "\t" }
 
 --- `text`, a csv or tsv, copied into the table `name` through
---- [`Csv.load`], which reads it in C, from `path` when it is a regular file
+--- [`CsvFile.load`], which reads it in C, from `path` when it is a regular file
 --- of `text`'s size, and else from `text`, of which SQLite holds a copy
 --- while it loads. Nil and why for anything `load` refuses.
 local function copied(handle: Sqlite.Handle, name: string, format: string, text: string,
                       raw: boolean, path: string?): dataset.Table?, string
-  local source: Csv.Source = { raw = raw, delimiter = DELIMITERS[format] }
+  local source: CsvFile.Source = { raw = raw, delimiter = DELIMITERS[format] }
   -- A path that cannot be inspected is read from `text`, as a pipe is.
   local st: sys.Stat? = nil
   if path ~= nil then
@@ -540,7 +541,7 @@ local function copied(handle: Sqlite.Handle, name: string, format: string, text:
   else
     source.text = text
   end
-  local loaded, why = Csv.load(handle, name, source)
+  local loaded, why = CsvFile.load(handle, name, source)
   if loaded == nil then
     return nil, tostring(why)
   end
@@ -562,11 +563,11 @@ end
 
 --- The table `name` on `handle` made from `text` in the format `format`,
 --- as [`dataset.read`] and [`dataset.load`] make it, with `opts`. A csv or
---- tsv is copied through [`Csv.load`], which reads it in C, about 3 times
+--- tsv is copied through [`CsvFile.load`], which reads it in C, about 3 times
 --- faster on a million rows than reading it here a row at a time: its
 --- columns and cells are `load`'s. When the copy refuses it, it is
 --- read here, so the table, or the reason there is none, is the one `read`
---- and `load` give: a NUL byte, which [`Csv.load`] refuses, kept as text,
+--- and `load` give: a NUL byte, which [`CsvFile.load`] refuses, kept as text,
 --- and text that is not UTF-8 refused. `path` is the file `text` was read
 --- from, unchanged since, which the copy then reads itself.
 function dataset.load_text(handle: Sqlite.Handle, name: string, format: string, text: string,

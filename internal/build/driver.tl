@@ -802,7 +802,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   end
 
   --- The fix for a name that is not declared where it names a module of cosmic as a program binds it (`Csv`:
-  --- [`cosmic.csv`]): the line to write, so the next try needs no lookup; nil where it names none. A module is one that
+  --- [`cosmic.csv`], and `CsvFile`: [`cosmic.csv.file`]): the line to write, so the next try needs no lookup; nil where it names none. A module is one that
   --- `options.meant` names for `cosmic.<name>`, spelled so: the binary's docs, read once and never raising, which leave
   --- out the tools' own modules. A name in lower case is a variable more often than a module, so only a capital's counts.
   local function undeclared_module(result: Driver.Outcome, offset: integer): string?
@@ -815,9 +815,11 @@ function Driver.new(options: Driver.Options): Driver.Build
       return nil
     end
     local module = "cosmic." .. name:lower()
-    for _, found in ipairs(ending(module, result.source.filename)) do
-      if found:sub(1, #module + 4) == "`" .. module .. "` (" then
-        return module
+    for _, spelled in ipairs({ module, "cosmic." .. name:gsub("(%l)(%u)", "%1.%2"):lower() }) do
+      for _, found in ipairs(ending(spelled, result.source.filename)) do
+        if found:sub(1, #spelled + 4) == "`" .. spelled .. "` (" then
+          return spelled
+        end
       end
     end
     return nil
