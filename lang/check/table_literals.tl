@@ -754,11 +754,11 @@ function TableLiterals.fields_of(ctx: Ctx, decl: Types.Decl): {Types.Field}
   return out
 end
 
---- A literal checked against a record or a class, or one refused as an interface's, whose items are held to the
---- interface all the same (no field of it is missing, and no item is refused for its shape again): each field given once and none the declaration lacks, every field
+--- A literal checked against a record or a class: each field given once and none the declaration lacks, every field
 --- that is not omittable given (a class names every field), each value checked against its field. A literal of a
 --- class of this module is noted for the code generator, which writes the class literal; the table of a class of
---- another module is out of reach, so it is refused.
+--- another module is out of reach, so it is refused. A literal the caller refused as an interface's comes here too,
+--- for what its items are wrong about: no field of it is missing, and no item is refused for its shape again.
 function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
   local body = n.decl.body
   local index = members_index(ctx, n.decl, false)
