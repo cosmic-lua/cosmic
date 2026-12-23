@@ -319,7 +319,7 @@ local function test_a_login_under_way_lapses()
   local p = provider_new()
   local client = browser(app_of(p))
   local state = start(client, p)
-  p.now = p.now + 601
+  p.now = p.now + 600
   assert(callback(client, state).status == 400)
 end
 
@@ -537,6 +537,26 @@ local function test_a_fifth_login_drops_the_oldest()
   assert(callback(client, first).status == 400)
   p.nonce = second_nonce
   assert(callback(client, second).status == 303)
+end
+
+--- However long the pages that logins go back to, the session's cookie holds the newest: the oldest go for them.
+local function test_logins_with_a_long_next_fit_the_cookie()
+  for _, char in ipairs({ "a", '"' }) do
+    -- 1023 bytes as JSON are past what a login keeps.
+    local goes_to = if char == '"' then "/" else "/" .. char:rep(511) end
+    local p = provider_new()
+    local client = browser(app_of(p))
+    local first, last = "", ""
+    local page = "/" .. char:rep(511)
+    for i = 1, 6 do
+      last = start(client, p, page)
+      if i == 1 then first = last end
+      p.now = p.now + 1
+    end
+    assert(callback(client, first).status == 400)
+    local res = callback(client, last)
+    assert(res.status == 303 and Url.unescape(res.redirect_location or "") == goes_to, res.redirect_location)
+  end
 end
 
 local function test_a_long_next_goes_home()

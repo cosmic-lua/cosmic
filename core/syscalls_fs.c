@@ -1642,13 +1642,27 @@ static struct timespec time_or_omit (lua_State *L, int index) {
   return at;
 }
 
-COSMIC_SYSCALL(utimensat, 5) {
-  const char *path = cosmic_path(L, 1);
+/* Arguments 2 to 5 as the access and the modification time, one of which
+ * must be given. */
+static void two_times (lua_State *L, struct timespec times[2]) {
   luaL_argcheck(L, !lua_isnoneornil(L, 2) || !lua_isnoneornil(L, 4), 2,
                 "neither an access nor a modification time");
-  struct timespec times[2];
   times[0] = time_or_omit(L, 2);
   times[1] = time_or_omit(L, 4);
+}
+
+COSMIC_SYSCALL(futimens, 5) {
+  int fd = cosmic_checkfd(L, 1);
+  struct timespec times[2];
+  two_times(L, times);
+  if (futimens(fd, times) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
+COSMIC_SYSCALL(utimensat, 5) {
+  const char *path = cosmic_path(L, 1);
+  struct timespec times[2];
+  two_times(L, times);
   if (path == NULL) return cosmic_fail_effect(L, EINVAL);
   /* Not followed, as the call is not: on Linux /proc/<pid>/fd/<n> is a
    * link, whose own times are the ones set, so this refuses only a name
