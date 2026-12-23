@@ -74,6 +74,7 @@ local function test_a_big_number_is_a_number()
       { schema = '{"multipleOf":9223372036854775807}', value = number("27670116110564327421"), ok = true },
       { schema = '{"multipleOf":9223372036854775807}', value = number("27670116110564327422"), ok = false },
       { schema = '{"multipleOf":9223372036854775807}', value = number("18446744073709551615"), ok = false },
+      { schema = '{"multipleOf":3}', value = number("0.0e-9223372036854775808"), ok = true },
       { schema = '{"multipleOf":1250}', value = number("1e999999999999999999999"), ok = true },
       { schema = '{"multipleOf":7}', value = number("35000e-3"), ok = true },
       { schema = '{"multipleOf":7}', value = number("14e30"), ok = true },

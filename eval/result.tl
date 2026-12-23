@@ -266,10 +266,12 @@ local USAGE <const> = "usage: eval/result <arena> [--grade-exit N] [--grade-log 
   "[--commit C] [--max-turns N] [--timeout S]"
 
 --- The harness commit: HEAD of the repository `repo` is in, read by
---- cosmic.git (GIT_DIR and the like are not read); nil where there is
---- none or HEAD names no commit yet.
+--- cosmic.git; nil where there is none or HEAD names no commit yet. The
+--- wrapper script unsets `GIT_DIR` and the like first.
 function Result.git_head(repo: string): string?
-  local opened, _ = Git.open(repo, true)
+  -- TODO: pass { plain = true } once ci/cosmic-driver.pin names a release with Git.OpenOptions, and drop the
+  -- wrapper's unset.
+  local opened, _ = Git.open(repo)
   if opened == nil then return nil end
   local head, _ = opened:head()
   if head == nil or head == false then return nil end

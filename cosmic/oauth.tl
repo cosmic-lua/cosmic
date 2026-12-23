@@ -94,7 +94,8 @@ local record Oauth
     --- type is refused.
     token_type?: string
     --- Seconds the access token lasts, from the reply: nil where it
-    --- does not say, or says a number that is not a whole one above 0.
+    --- does not say, or says a number that is not a whole one above 0,
+    --- and 2^32 (136 years) where it says more.
     expires_in?: integer
     --- The refresh token, where the reply gave one.
     refresh_token?: string
@@ -111,6 +112,9 @@ end
 --- The most bytes of a document [`Oauth.document`] takes, and of a token
 --- endpoint's reply [`Oauth.post`] takes by default.
 local MAX_BYTES <const> = 64 * 1024
+--- The longest life of a token, in seconds: a time now and this one, in
+--- nanoseconds, add up to an integer.
+local LONGEST_LIFE <const> = 1 << 32
 
 local refuse <const> = Failure.refuser("oauth")
 
@@ -236,7 +240,7 @@ function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
   end
   local function positive(name: string): integer?
     local n = Json.integer_of(object[name])
-    if n ~= nil and n > 0 then return n end
+    if n ~= nil and n > 0 then return math.min(n, LONGEST_LIFE) end
     return nil
   end
   local scopes: {string}? = nil

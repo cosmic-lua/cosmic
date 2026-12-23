@@ -25,7 +25,8 @@ local function gen_value(src: Fuzz.Source, depth: integer): Plist.Value
   if kind == 1 then
     return Plist.boolean(src:int(0, 1) == 1)
   elseif kind == 2 then
-    return Plist.integer(Fuzz.pick(src, INTEGERS), src:int(0, 3) == 0)
+    local integer = if src:int(0, 3) == 0 then Plist.unsigned else Plist.integer end
+    return integer(Fuzz.pick(src, INTEGERS))
   elseif kind == 3 then
     return Plist.real(Fuzz.pick(src, REALS))
   elseif kind == 4 or kind == 5 then

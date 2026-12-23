@@ -51,9 +51,8 @@ local plans = require("internal.build.plans")
 local derivation = require("internal.build.derivation")
 local type work_schema = require("internal.build.work_schema")
 local type Database = work_schema.Database
--- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): analyzer, receivers.
+-- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): analyzer.
 local _ = require("internal.build.reads.analyzer")
-local _ = require("internal.build.reads.receivers")
 
 local type Module = plans.Module
 local type Source = derivation.Source
@@ -520,41 +519,6 @@ local function forget_stale_analysis(handle: work.Handle): boolean?, string
     return nil, record_trouble
   end
   return true, ""
-end
-
---- The identity of the code that finds the record-field uses and judges the discipline beside the checker
---- ([`internal.build.syntax_receivers`], [`internal.build.syntax_contracts`]), by their code text: a boot names them by the tree's
---- source, a built tool by the source it carries.
-local function receivers_identity(db: Database): string?, string
-  local read = if Store.booting() then CodeHash.staged(db) else CodeHash.carried(Store.source, Store.withheld) end
-  return CodeHash.identity({ names = CodeWalk.receivers_modules, whole = true, hash = CodeHash.of(read.source) })
-end
-
---- Forgets every compile, and the record-field uses found with it, when the code that finds those uses has changed since:
---- a compile whose key stands is never checked again, so a `typed_refs` row is only as right as the readers that ran
---- beside the checker.
-local function forget_stale_receivers(db: Database): boolean, string
-  local identity, identity_trouble = receivers_identity(db)
-  if identity == nil then
-    return false, identity_trouble
-  end
-  local last, last_trouble = db:rows("SELECT value FROM meta WHERE key = 'receivers'")
-  if last == nil then
-    return false, tostring(last_trouble)
-  end
-  local recorded = last[1]
-  if recorded ~= nil and recorded:text(1) == identity then
-    return true, ""
-  end
-  for _, statement in ipairs({ "DELETE FROM compiled", "DELETE FROM typed_refs", "DELETE FROM stale_marks" }) do
-    local ok, trouble = db:exec(statement)
-    if not ok then
-      return false, tostring(trouble)
-    end
-  end
-  local answered, answer_why = db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('receivers', ?1)", { text(identity) })
-  if not answered then return false, tostring(answer_why) end
-  return answered, ""
 end
 
 --- What a boot names its analyzer ([`running_analyzer`]) with `guessed`,
@@ -1955,10 +1919,6 @@ local function compile_all(c: Compiling): boolean, string
   local cleared, clear_trouble = db:exec("DELETE FROM plan")
   if not cleared then
     return false, tostring(clear_trouble)
-  end
-  local forgotten, forget_trouble = forget_stale_receivers(db)
-  if not forgotten then
-    return false, forget_trouble
   end
   local cache, prepare_trouble = prepare_cache(handle)
   if cache == nil then

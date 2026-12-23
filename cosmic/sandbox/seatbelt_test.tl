@@ -475,6 +475,16 @@ local function test_a_grant_through_a_link_planted_in_a_grant_is_refused(tmp: st
   assert(sys.symlink("inside", proj .. "/within"))
   assert(sys.symlink("../secret", proj .. "/up"))
   assert(sys.symlink(proj, tmp .. "/above"))
+  -- One above it that names one within, by a whole path and a relative one.
+  assert(sys.symlink(proj .. "/tools", tmp .. "/own"))
+  assert(sys.symlink("proj/up", tmp .. "/own2"))
+  assert(sys.symlink("above/../proj/within", tmp .. "/kept"))
+  -- Stays within, and is climbed out of from where it leads.
+  assert(sys.symlink(".", proj .. "/self"))
+  -- Past the root, which is its own parent.
+  local up = ("../"):rep(64)
+  assert(sys.symlink(up .. ".." .. assert(sys.realpath(proj)) .. "/inside", proj .. "/past"))
+  assert(sys.symlink(up .. "../.." .. assert(sys.realpath(proj)) .. "/inside", proj .. "/past2"))
   -- To a directory above the link: a grant of it holds the link too.
   assert(sys.symlink(tmp, proj .. "/over"))
   assert(sys.symlink("..", proj .. "/over2"))
@@ -495,6 +505,10 @@ local function test_a_grant_through_a_link_planted_in_a_grant_is_refused(tmp: st
       grants({ path = proj, letters = "rw" }, { path = proj .. "/up/x", letters = "r" }),
       grants({ path = tmp .. "/above", letters = "rw" }, { path = tmp .. "/above/tools", letters = "r" }),
       grants({ path = proj, letters = "r" }, { path = proj .. "/tools", letters = "r" }),
+      grants({ path = proj, letters = "rw" }, { path = tmp .. "/own", letters = "r" }),
+      grants({ path = proj, letters = "rw" }, { path = tmp .. "/own2/x", letters = "rw" }),
+      grants({ path = proj, letters = "rw" }, { at_most = tmp .. "/own", letters = "r" }),
+      grants({ path = proj, letters = "rw" }, { path = proj .. "/self/../secret", letters = "r" }),
       grants({ path = proj, letters = "rw" }, { at_most = proj .. "/tools", letters = "r" }),
       grants({ path = proj, letters = "rwc" }, { path = proj .. "/over", letters = "rwc" }),
       grants({ path = proj, letters = "r" }, { path = proj .. "/over", letters = "r" }),
@@ -510,6 +524,11 @@ local function test_a_grant_through_a_link_planted_in_a_grant_is_refused(tmp: st
   for _, policy in ipairs({
       grants({ path = proj, letters = "rw" }, { path = proj .. "/within/x", letters = "r" }),
       grants({ path = tmp .. "/above", letters = "rw" }),
+      grants({ path = proj, letters = "rw" }, { path = tmp .. "/kept/x", letters = "r" }),
+      grants({ path = proj, letters = "rw" }, { path = proj .. "/inside/../../secret", letters = "r" }),
+      grants({ path = proj, letters = "rw" }, { path = proj .. "/within/../inside/x", letters = "r" }),
+      grants({ path = proj, letters = "rw" }, { path = proj .. "/past/x", letters = "r" },
+          { path = proj .. "/past2/x", letters = "r" }),
       grants({ path = proj .. "/tools", letters = "r" }),
   }) do
     local why = resolved(policy)

@@ -11,6 +11,7 @@ local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
 local embed = require("internal.build.embed")
 local sys = require("cosmic.sys")
+local Number = require("cosmic.number")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
@@ -50,7 +51,8 @@ end
 
 --- Values a field of the trailer or manifest is most likely mishandled at.
 local function interesting(src: Fuzz.Source, near: integer): integer
-  return Fuzz.pick(src, { 0, 1, near - 1, near, near + 1, near + 4096, near * 2,
+  return Fuzz.pick(src, { 0, 1, Number.wrapping_sub(near, 1), near, Number.wrapping_add(near, 1),
+    Number.wrapping_add(near, 4096), near << 1,
     0x7fffffffffffffff, -1, math.mininteger, 0xffffffff, 0x100000000 })
 end
 

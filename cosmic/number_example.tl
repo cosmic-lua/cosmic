@@ -17,4 +17,13 @@ function Example.integer()
   assert(none == nil and refused.message:find('"e" at 2', 1, true) ~= nil)
 end
 
+--- The 64-bit FNV-1a hash is defined by a product that wraps.
+function Example.wrapping_mul()
+  local hash = 0xcbf29ce484222325
+  for at = 1, #"cosmic" do
+    hash = Number.wrapping_mul(hash ~ (("cosmic"):byte(at) or 0), 0x100000001b3)
+  end
+  print(("%016x"):format(hash))
+end
+
 return Example

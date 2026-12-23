@@ -292,7 +292,7 @@ end
 --- Whether `token` stops working within `margin` seconds of `now`: one that never expires never does.
 function GithubDevice.stale(token: GithubDevice.Token, now?: integer, margin?: integer): boolean
   if token.expires_at == nil then return false end
-  return token.expires_at - (margin or 300) <= (now or now_s())
+  return token.expires_at <= 0 or token.expires_at - (margin or 300) <= (now or now_s())
 end
 
 --- `token` as one line of JSON, to keep; [`GithubDevice.decode`] reads it back.

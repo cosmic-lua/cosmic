@@ -90,7 +90,7 @@ end
 --- back as it. An integer past a signed 64 bits is its bits, marked `unsigned`.
 function Example.kinds()
   local value = Plist.array({ Plist.string("caf\u{E9}"), Plist.data("\xCA\xFE"), Plist.integer(1), Plist.real(1),
-    Plist.integer(-1, true) })
+    Plist.unsigned(-1) })
   local xml = assert(Plist.encode(value, { form = "xml" }))
   assert(xml:find("<string>caf\u{E9}</string>", 1, true) ~= nil and xml:find("yv4=", 1, true) ~= nil)
   assert(xml:find("<integer>1</integer>", 1, true) ~= nil and xml:find("<real>1.0</real>", 1, true) ~= nil)
