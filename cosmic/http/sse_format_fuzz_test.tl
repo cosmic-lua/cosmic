@@ -1,9 +1,9 @@
---- Fuzz property for [`Sse.format_event`], whose input is data a program
+--- Fuzz property for [`Sse.format`], whose input is data a program
 --- takes from users: whatever the fields hold, the output is one event at
 --- most, carrying the fields given and none that were not.
 
 local Fuzz = require("cosmic.fuzz")
-local Sse = require("cosmic.web.sse")
+local Sse = require("cosmic.http.sse")
 
 --- Pieces that make a line ending, a field name or a blank line out of a field.
 local PIECES <const>: {string} = {
@@ -56,9 +56,9 @@ local function carried(value: string): boolean
   return not value:find("[\r\n%z]")
 end
 
-local function fuzz_format_event_makes_one_event_with_the_fields_given_and_no_other(): Fuzz.Target
+local function fuzz_format_makes_one_event_with_the_fields_given_and_no_other(): Fuzz.Target
   return Fuzz.target({
-    name = "sse format_event",
+    name = "sse format",
     gen = gen_event,
     requires = { "formatted", "refused", "injection attempt" },
     shares = { formatted = 0.3, refused = 0.05 },
@@ -74,7 +74,7 @@ local function fuzz_format_event_makes_one_event_with_the_fields_given_and_no_ot
       local ev_event, ev_id = ev.event, ev.id
       local expect_refusal = (retry ~= nil and retry < 0) or
         (ev_event ~= nil and not carried(ev_event)) or (ev_id ~= nil and not carried(ev_id))
-      local ok, out = pcall(Sse.format_event, ev)
+      local ok, out = pcall(Sse.format, ev)
       if not ok then
         if not expect_refusal then return false, "refused a valid event: " .. tostring(out) end
         Fuzz.label("refused")

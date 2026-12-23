@@ -85,6 +85,7 @@ local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
+local Sse = require("cosmic.http.sse")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
@@ -1908,16 +1909,16 @@ local class EventReader is Stream.Reader
       if queued ~= nil then
         self.queue[self.head] = nil
         self.head = self.head + 1
-        return "event: message\ndata: " .. queued .. "\n\n"
+        return Sse.format({ event = "message", data = queued })
       end
       if latest ~= nil then
         self.latest = nil
-        return "event: message\ndata: " .. latest .. "\n\n"
+        return Sse.format({ event = "message", data = latest })
       end
       if final ~= nil then
         self.answer = nil
         self.finished = true
-        return "event: message\ndata: " .. final .. "\n\n"
+        return Sse.format({ event = "message", data = final })
       end
       if self.finished then return false end
       -- A client that leaves has the server close the stream, which wakes this wait.

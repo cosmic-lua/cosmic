@@ -9,14 +9,10 @@ local Web = require("cosmic.web")
 
 local Example = {} -- checked: literal_needs_type
 
---- An event written for the wire: a data line for every line of the text,
---- so text from a user cannot start a field or end the event.
-function Example.format_event()
-  local wire = Sse.format_event({ event = "note", id = "7", data = "line one\nevent: forged" })
-  print(wire)
-  assert(wire == "event: note\nid: 7\ndata: line one\ndata: event: forged\n\n")
+--- An event of escaped markup, for htmx's `sse-swap="order-added"`.
+function Example.html()
   local row = Sse.html("order-added", Html.escape("<tr>17</tr>"))
-  assert(Sse.format_event(row) == "event: order-added\ndata: &lt;tr&gt;17&lt;/tr&gt;\n\n")
+  assert(row.event == "order-added" and row.data == "&lt;tr&gt;17&lt;/tr&gt;")
 end
 
 --- A hub streaming a topic to a page: the route subscribes, resuming after
