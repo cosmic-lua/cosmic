@@ -1189,6 +1189,28 @@ local function test_an_undone_move_leaves_what_another_extraction_added(tmp: str
   assert(assert(Fs.read(dest .. "/b/x.txt")) == "theirs")
 end
 
+--- A replaced file that can be neither replaced nor put back is kept in the stage, which the complaint names.
+local function test_a_file_that_cannot_be_put_back_is_kept(tmp: string)
+  local bytes = assert(Fs.read(make_tar(tmp .. "/k.tar", { file_member("f.txt", "new") })))
+  local dest = tmp .. "/dest"
+  assert(Fs.mkdirs(dest))
+  assert(Fs.write(dest .. "/f.txt", "precious"))
+  local real = Fs.rename
+  fs_fields.rename = function(from: string, to: string): (true) | (nil, Failure)
+    if to == dest .. "/f.txt" then return nil, Failure.new("injected failure", from) end
+    return real(from, to)
+  end
+  local result: bare_fixture.Ran?
+  local ok, why = pcall(function()
+    result = run({ "extract", "--force", "-", "-C", dest }, bytes)
+  end)
+  fs_fields.rename = real
+  assert(ok, tostring(why))
+  local ran = assert(result)
+  local stage = assert(ran.err:match("and ([^ ]*/%.cosmic%-extract%-%w+)"), ran.err)
+  assert(ran.code == 5 and assert(Fs.read(stage .. "/aside/1")) == "precious", ran.err)
+end
+
 --- A destination that is there and takes nothing is refused, not tried for ever.
 local function test_a_destination_that_takes_no_directory_is_refused(tmp: string)
   local bytes = assert(Fs.read(make_tar(tmp .. "/g.tar", SAMPLE)))

@@ -426,7 +426,8 @@ end
 --- Takes what a failed move put in place at new paths (`moved`) out of
 --- `dest`: the paths of `written` at or under one of them, and their
 --- directories. A directory that also holds what another extraction put
---- there stays, with that. Returns whether all else went.
+--- there stays, with that; an empty one goes, though another may count on
+--- it. Returns whether all else went.
 local function take_out(dest: string, moved: {string: boolean}, written: {string}): boolean
   local ours: mut {string: boolean} = {}
   for _, name in ipairs(written) do
@@ -475,6 +476,8 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
                            plan: function(string, mut {Step}): Outcome?, why_of: function(string): string): Moved
   local done = 0
   local trouble: Outcome?
+  -- False once a file put aside could not be put back: the caller then keeps the stage, which holds it.
+  local whole = true
   while done < #steps do
     local slot = done + 1
     local step = assert(steps[slot], "a slot up to #steps holds a step")
@@ -508,7 +511,10 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
       end
       if not moved then
         trouble = fail(bare.undone, why_of(tostring(why)))
-        if step.replace then local _, _ = Fs.rename(step.backup, target) end
+        if step.replace then
+          local restored, _ = Fs.rename(step.backup, target)
+          whole = restored == true
+        end
         break
       end
     end
@@ -520,7 +526,7 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
     local step = assert(steps[slot], "a step was made for each slot done")
     if not step.keep and not step.replace then moved[step.rel] = true end
   end
-  local whole = take_out(dest, moved, written)
+  whole = take_out(dest, moved, written) and whole
   for slot = 1, done do
     local step = assert(steps[slot], "a step was made for each slot done")
     if step.replace then
