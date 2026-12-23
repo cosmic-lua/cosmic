@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs tasks in cosmic's own tree at one commit or more, and says what each solved one costs: see eval/tree.tl,
+# which this runs with bin/cosmic from the repository root. `--prepare` asks no model.
+#
+#   eval/tree --arm NAME=COMMIT [--arm NAME=COMMIT ...] --out DIR (--prepare | --round-usd N) [--model [NAME=]M] ...
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+exec "$root/bin/cosmic" eval/tree.tl "$@"
