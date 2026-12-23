@@ -13,8 +13,8 @@
 ---   rewrites of the errors that have one fix with the meaning kept: a
 ---   number or boolean in `..` becomes `tostring(x)`, and a `boolean?`
 ---   condition `x == true`. It tells each one, and builds again.
---- - Where a file it is named does not parse, and each of its syntax
----   errors has one fix that only respells the text, it writes them:
+--- - Where a file does not parse, and each of its syntax errors has one
+---   fix that only respells the text, it writes them:
 ---   `!=` becomes `~=`, and `T | nil` becomes `T?`. It tells each one.
 --- - It puts parentheses around each `assert(...)` that the type checker
 ---   says passes on more values than its place can take.

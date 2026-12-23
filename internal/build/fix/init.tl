@@ -4,7 +4,7 @@
 --- verb checks of a file: that it parses, that its links resolve ([`internal.build.syntax_links`]) and that no function of it
 --- repeats one the standard library has ([`internal.build.fix.near`], read off its doc comments by [`internal.build.syntax_analyzer`]). It
 --- lays Teal out with [`internal.build.fix.format`]: a file it refuses (a syntax error, a layout that is not the same file or not a
---- fixed point) is never written, and is told with its reason. A file it is named whose every syntax error has a fix that is a
+--- fixed point) is never written, and is told with its reason. A file whose every syntax error has a fix that is a
 --- respelling ([`Parser.Repair`]) is written with those fixes.
 ---
 --- The verb takes paths to narrow it, defaults to the whole tree in the working directory, and writes what it fixes,
@@ -1862,7 +1862,7 @@ local function mended_syntax(file: string, source: string): string?, {string}
         "` " .. (if becomes == "" then "deleted" else "-> `" .. becomes .. "`" end)
     end
   end
-  return SourceParse.repaired(given, parsed), told
+  return SourceParse.repaired(given, parsed, true), told
 end
 
 function fix.read_teal(given: fix.TealGiven): fix.TealRead
@@ -1952,21 +1952,21 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     else
       parsed = parsed + 1
       local whole = SyntaxNode.parsed(source, file)
-      -- A file named whose every syntax error has a fix that is a respelling ([`Parser.Repair`]) is read, and written, with
-      -- them, as [`make_rewrites`] writes the checker's; a run over the whole tree leaves both to a run that names the files.
+      -- A file whose every syntax error has a fix that is a respelling ([`Parser.Repair`]) is read, and written, with them. A
+      -- run over the whole of cosmic's own tree leaves them to a run that names the files, as [`make_rewrites`] does.
       local mended: string? = nil
       local mends: {string} = {}
       if #whole.errors > 0 and not checking and not picked.whole and not core_teal(file) then
         mended, mends = mended_syntax(file, source)
       end
+      local told: mut {string} = {}
+      for _, e in ipairs(whole.errors) do
+        told[#told + 1] = SyntaxNode.error_line(file, e)
+      end
+      local refusal = table.concat(told, "\n")
       if mended ~= nil then whole = SyntaxNode.parsed(mended, file) end
       local chunk = whole.chunk
       if #whole.errors > 0 then
-        local told: mut {string} = {}
-        for _, e in ipairs(whole.errors) do
-          told[#told + 1] = SyntaxNode.error_line(file, e)
-        end
-        local refusal = table.concat(told, "\n")
         failures[#failures + 1] = refusal
       else
         local done: fix.Laid = if core_teal(file) then { state = "laid", text = source, chunk = chunk, why = "" }
@@ -1984,7 +1984,8 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
             end
           end
         elseif done.state ~= "laid" then
-          failures[#failures + 1] = done.why
+          -- The syntax errors of a file that could not be written with their fixes are still its errors.
+          failures[#failures + 1] = if mended ~= nil then refusal .. "\n" .. done.why else done.why end
         end
         chunk = done.chunk
         local text = done.text

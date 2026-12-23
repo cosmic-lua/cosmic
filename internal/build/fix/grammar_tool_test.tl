@@ -77,7 +77,7 @@ local function test_a_fix_writes_the_fixes_of_syntax_errors_that_are_respellings
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
   local old = "local record Room\n  name: string | nil\nend\n\nlocal class Pet\n  name: string\n\n" ..
-    "  function called(self, room: Room): string\n    if room.name != nil then return self.name end\n    return \"\"\n  end\nend\n\nreturn Pet\n"
+    "  function called(self, room: Room, _a: integer | nil, _b: string | nil): string\n    if room.name != nil then return self.name end\n    return \"\"\n  end\nend\n\nreturn Pet\n"
   assert(Fs.write(root .. "/pet.tl", old))
   local checked, said = fix_new(root, true)
   assert(not checked.ok and said:find("(nil_union)", 1, true) ~= nil, said)
@@ -92,7 +92,7 @@ local function test_a_fix_writes_the_fixes_of_syntax_errors_that_are_respellings
   local now = assert(Fs.read(root .. "/pet.tl"))
   assert(fixed.ok and out:find("fixed  pet.tl", 1, true) ~= nil, out)
   assert(now == "local record Room\n  name: string?\nend\n\nlocal class Pet\n  name: string\n\n" ..
-      "  function called(self, room: Room): string\n    if room.name ~= nil then return self.name end\n    return \"\"\n  end\nend\n\nreturn Pet\n", now)
+      "  function called(self, room: Room, _a: integer?, _b: string?): string\n    if room.name ~= nil then return self.name end\n    return \"\"\n  end\nend\n\nreturn Pet\n", now)
 end
 
 --- A module with a function the links below name.
