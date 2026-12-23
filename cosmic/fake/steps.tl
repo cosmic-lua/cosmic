@@ -204,6 +204,13 @@ function Steps.rename(from: string, to: string): integer?
   return nil
 end
 
+--- Makes a link to `target` at `path`.
+function Steps.symlink(target: string, path: string): integer?
+  local ok, trouble = sys.symlink(target, path)
+  if not ok then return Steps.fail(path, trouble) end
+  return nil
+end
+
 --- Removes the file `path`.
 function Steps.remove(path: string): integer?
   local ok, trouble = sys.unlink(path)

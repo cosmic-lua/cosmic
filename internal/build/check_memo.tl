@@ -299,7 +299,7 @@ end
 local function mend(path: string, why: string)
   local said = shared_sqlite.mend(path, why)
   if said == "" then return end
-  local _, _ = log:complain("check: shared results: " .. why .. said .. "; checking without them")
+  log:complain("check: shared results: " .. why .. said .. "; checking without them")
 end
 
 function check_memo.share(path: string?, sharing?: check_memo.Sharing): boolean, string
