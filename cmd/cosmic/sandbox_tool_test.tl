@@ -221,6 +221,136 @@ local function test_fd_refuses_a_file_open_for_appending(tmp: string)
     tostring(ran.code) .. ran.err)
 end
 
+--- What `cosmic sandbox` of this program running `chunk` gives, its standard streams `fds` ([0] and [1]).
+local function piped(tmp: string, chunk: string, stdin: integer | Child.Stdin, stdout: integer): Child.Result
+  searchable.open(tmp)
+  local started = Test.cosmic({ "sandbox", "--cwd", "/", "--", assert(Proc.executable()), "-e", chunk },
+    { cwd = tmp, stdin = stdin, stdout = stdout, stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local err = result.stderr or ""
+  if result.code == 125 and ChildPolicy.unsandboxable(err) then Test.skip(err) end
+  return result
+end
+
+--- What `fd` holds, read to its end, which is closed.
+local function rest(fd: integer): string
+  local parts: mut {string} = {}
+  while true do
+    local data = assert(sys.read(fd, 65536))
+    if data == "" then break end
+    parts[#parts + 1] = data
+  end
+  local _, _ = sys.close(fd)
+  return table.concat(parts)
+end
+
+--- A pipe that others share is not the program's: it can neither take what they wrote to its output nor write to the
+--- readers of its input, by its descriptors' names in /proc.
+local function test_a_shared_pipe_is_closed_at_its_other_end(tmp: string)
+  local input = assert(sys.pipe())
+  local output = assert(sys.pipe())
+  assert(sys.write(output.writer, "SECRET\n"))
+  local ran = piped(tmp, [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+local out, _ = sys.open("/proc/self/fd/1", sys.O_RDONLY | sys.O_NONBLOCK)
+if out ~= nil then
+  local taken, _ = sys.read(out, 100)
+  assert(taken == nil or taken == "", "took " .. tostring(taken))
+end
+local into, _ = sys.open("/proc/self/fd/0", sys.O_WRONLY | sys.O_NONBLOCK)
+if into ~= nil then local _, _ = sys.write(into, "INJECTED\n") end
+assert(Fs.put(Fs.stdout, "mine\n"))
+]], input.reader, output.writer)
+  local _, _ = sys.close(output.writer)
+  local _, _ = sys.close(input.writer)
+  local said = rest(output.reader)
+  assert(ran.code == 0 and said == "SECRET\nmine\n", tostring(ran.code) .. ": " .. said .. tostring(ran.stderr))
+  local injected = rest(input.reader)
+  assert(injected == "", injected)
+end
+
+--- More than a pipe holds passes through both relayed pipes whole, whoever is slow.
+local function test_a_stream_passes_whole_through_relayed_pipes(tmp: string)
+  searchable.open(tmp)
+  local line = string.rep("0123456789abcdef", 64) .. "\n"
+  local text = string.rep(line, 1024)
+  local started = Test.cosmic({ "sandbox", "--system", "--", "cat" },
+    { cwd = tmp, input = text, stdout = "capture", stderr = "capture", capture_limit = 2 * #text,
+      timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local err = result.stderr or ""
+  if result.code == 125 and ChildPolicy.unsandboxable(err) then Test.skip(err) end
+  assert(result.code == 0 and result.stdout == text, tostring(result.code) .. ": " .. tostring(#(result.stdout or "")) .. err)
+end
+
+--- A run whose program has ended, its output in a pipe that nobody reads, still ends at its limit and by a signal.
+local function test_a_stalled_reader_does_not_hold_a_run_past_its_limit(tmp: string)
+  searchable.open(tmp)
+  -- More than the reader's pipe holds, and less than that and the program's own together.
+  local script = "head -c 100000 /dev/zero"
+  local output = assert(sys.pipe())
+  local started = Test.cosmic({ "sandbox", "--system", "--programs", "--timeout", "1", "--", "sh", "-c", script },
+    { cwd = tmp, stdin = "null", stdout = output.writer, stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local late = assert(Child.run(started.argv, started.options))
+  local err = late.stderr or ""
+  if late.code == 125 and ChildPolicy.unsandboxable(err) then Test.skip(err) end
+  assert(late.code == 124, tostring(late.code) .. err)
+  local unlimited = Test.cosmic({ "sandbox", "--system", "--programs", "--", "sh", "-c", script },
+    { cwd = tmp, stdin = "null", stdout = output.writer, stderr = "null", timeout_ns = Clock.seconds(60) })
+  local run <close> = assert(Child.start(unlimited.argv, unlimited.options))
+  assert(Clock.sleep(Clock.ms(500)))
+  assert(not assert(run:try_wait()).finished)
+  assert(sys.kill(run.pid, sys.SIGTERM))
+  local ended = assert(run:wait())
+  assert(ended.signal == sys.SIGTERM, tostring(ended.code))
+  local _, _ = sys.close(output.writer)
+  local _, _ = sys.close(output.reader)
+end
+
+--- Programs that share a pipe keep their lines whole, each relayed by a run of its own.
+local function test_lines_of_runs_that_share_a_pipe_stay_whole(tmp: string)
+  searchable.open(tmp)
+  local each <const> = 20000
+  local output = assert(sys.pipe())
+  local runs: mut {Child.Handle} = {}
+  for _, letter in ipairs({ "a", "b" }) do
+    -- The shell writes each line with a call of its own.
+    local script = "i=0; while [ $i -lt " .. tostring(each) .. " ]; do echo " .. letter:rep(98) .. "; i=$((i+1)); done"
+    local started = Test.cosmic({ "sandbox", "--system", "--programs", "--", "sh", "-c", script },
+      { cwd = tmp, stdin = "null", stdout = output.writer, stderr = "null", timeout_ns = Clock.seconds(60) })
+    runs[#runs + 1] = assert(Child.start(started.argv, started.options))
+  end
+  local _, _ = sys.close(output.writer)
+  -- A slow start, which fills the pipe: only a full one splits what is written.
+  assert(Clock.sleep(Clock.ms(300)))
+  local text = rest(output.reader)
+  local count = 0
+  for line in text:gmatch("[^\n]*\n") do
+    count = count + 1
+    assert(line == ("a"):rep(98) .. "\n" or line == ("b"):rep(98) .. "\n", line)
+  end
+  for _, run in ipairs(runs) do
+    if assert(run:wait()).code == 125 then Test.skip("no sandbox here") end
+  end
+  assert(count == 2 * each, tostring(count))
+end
+
+--- A program whose reader has gone ends as it would on the reader's own pipe, and nothing is said of it.
+local function test_a_reader_that_has_gone_ends_the_program(tmp: string)
+  local output = assert(sys.pipe())
+  local _, _ = sys.close(output.reader)
+  local ran = piped(tmp, [[
+local Fs = require("cosmic.fs")
+while true do
+  local wrote, _ = Fs.put(Fs.stdout, string.rep("y", 4096))
+  if not wrote then require("cosmic.proc").exit(7) end
+end
+]], "null", output.writer)
+  local _, _ = sys.close(output.writer)
+  assert((ran.code == 7 or ran.code == 128 + sys.SIGPIPE) and ran.stderr == "", tostring(ran.code) .. tostring(ran.stderr))
+end
+
 local function test_cwd_starts_the_program_there_and_relative_paths_are_its(tmp: string)
   searchable.open(tmp)
   assert(Fs.mkdirs(tmp .. "/work"))
