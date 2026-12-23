@@ -267,9 +267,11 @@ regressions, and those tests of the checked core that load what the change chang
 so runs only the tests the change reaches. its last check is named `gate`,
 not `ci`, since these jobs are not enough to move main. once it is green
 and reviewed, mark the pull request ready (`gh pr ready`): that hands it to
-the next train, so keep it a draft until then. a comment on it says which
-train it is on, and where one puts it off, and why; push a fix, and it boards
-again. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects or the change at fault in it is looked for, and the others board the next. do not merge it by the button, and do not turn auto-merge
+the next train, so keep it a draft until then. the trains comment on it only
+where one failed or could not take it, or main was merged into it, and the
+comment says why. where it puts the head off, push a fix, and it boards
+again. joining a train and landing leave no comment: the train's commit names the
+pull request, and the action closes it once main holds it. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects or the change at fault in it is looked for, and the others board the next. do not merge it by the button, and do not turn auto-merge
 on. start a next PR that depends on this one only once it has landed.
 
 a change under .github/workflows/ is put off with a comment, since the App that
