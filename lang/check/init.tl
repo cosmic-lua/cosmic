@@ -2261,7 +2261,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     if list or walking.tag == "named" or Context.is_text(walking) then
       report(ctx, if walking.tag == "named" and not Context.is_text(walking) then "record_as_map" else "not_assignable" end, walked, subject(ctx, walked) .. " is " ..
           tq(ctx, over) .. ", and `next` walks a map",
-        if list then "walk an array with `for i, v in ipairs(" .. text_of(ctx, walked) .. ") do`" ..
+        (if nilable(over) then "test it for nil first, and " else "" end) .. if list then "walk an array with `for i, v in ipairs(" .. text_of(ctx, walked) .. ") do`" ..
             (if walking.tag == "named" then ", and read the named fields by name" else "" end)
           elseif Context.is_text(walking) then "give `next` a map"
           else "read its fields by name, or keep the values in a map `{string: T}`" end, { show(ctx, over) })

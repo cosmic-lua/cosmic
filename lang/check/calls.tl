@@ -1928,17 +1928,19 @@ function Calls.of_callback(ctx: Ctx, given: Ast.Exp?, list: {Type}): {Type}
         taken = taken + 1
       end
     end
-  elseif at.kind == "Name" or at.kind == "Field" then
+  elseif at.kind == "String" or at.kind == "Table" or at.kind == "Binary" then
+    return list
+  else
     -- Read ahead of the call, quiet: the call's own check of the argument reports what it finds.
-    ctx.quiet = ctx.quiet + 1
-    local held = ctx.walk.expr(ctx, at, nil)
-    ctx.quiet = ctx.quiet - 1
-    if held.tag ~= "fn" then
+    local read: mut {Type} = {}
+    Unfilled.quietly(ctx, function()
+      read[1] = ctx.walk.expr(ctx, given, nil)
+    end)
+    local held = read[1]
+    if held == nil or held.tag ~= "fn" then
       return list
     end
     taken, variadic = #held.params, held.rest ~= nil
-  else
-    return list
   end
   for _, each in ipairs(list) do
     local third = if each.tag == "fn" then each.params[3] else nil end
