@@ -45,7 +45,7 @@ end
 --- GitHub's answer for release 7, with `assets` as its JSON list.
 local function release(assets: string, status?: integer): GithubApi.Reply
   return GithubApiFake.reply('{"id":7,"upload_url":"https://uploads.test/repos/o/r/releases/7/assets{?name,label}",' ..
-    '"assets":[' .. assets .. "]}", status)
+      '"assets":[' .. assets .. "]}", status)
 end
 
 local MADE <const> = release("", 201)
@@ -80,8 +80,8 @@ end
 --- A published copy that lacks a tarball the pin names, or holds other bytes, fails: it cannot be mended.
 local function test_a_published_copy_that_is_not_the_pins_fails(tmp: string)
   for assets, want in pairs({ [LINUX] = "holds nothing as zig-aarch64-macos-0.17.1.tar.xz",
-    [(LINUX:gsub("a+\"}$", 'c"}'))] = "holds sha256:c as zig-x86_64-linux-0.17.1.tar.xz",
-    ['{"name":"zig-x86_64-linux-0.17.1.tar.xz","digest":null}'] = "holds no digest as zig-x86_64-linux" }) do
+      [(LINUX:gsub("a+\"}$", 'c"}'))] = "holds sha256:c as zig-x86_64-linux-0.17.1.tar.xz",
+      ['{"name":"zig-x86_64-linux-0.17.1.tar.xz","digest":null}'] = "holds no digest as zig-x86_64-linux" }) do
     local log: mut {string} = {}
     local ok, why = pcall(ZigCopy.publish, context(tmp, log, { ["GET /releases/tags/zig-0.17.1"] = release(assets) }))
     assert(not ok and tostring(why):find(want, 1, true) ~= nil, tostring(why))
@@ -103,7 +103,9 @@ local function test_a_failed_download_makes_no_release(tmp: string)
   local log: mut {string} = {}
   local base = context(tmp, log, { ["POST /releases"] = MADE })
   local ok, why = pcall(ZigCopy.publish, { client = base.client, repository = base.repository, pin = base.pin,
-    temp = base.temp, download = function(_url: string, _path: string, _sha256: string): string return "sha256 mismatch" end })
+    temp = base.temp, download = function(_url: string, _path: string, _sha256: string): string
+      return "sha256 mismatch"
+    end })
   assert(not ok and tostring(why):find("x86_64-linux-0.17.1.tar.xz: sha256 mismatch", 1, true) ~= nil, tostring(why))
   assert(#log == 1, table.concat(log, "\n"))
 end
@@ -134,8 +136,8 @@ end
 --- bin/zig.pin in another shape is refused.
 local function test_a_pin_of_another_shape_is_refused()
   for text, want in pairs({ [""] = "names no tarball", ["version 0.17.1\n"] = "names no tarball",
-    ["x86_64-linux " .. a .. "\n"] = "does not start with", ["version ../1\n"] = "does not start with",
-    ["version 0.17.1\nx86_64-linux abc\n"] = "a line is not" }) do
+      ["x86_64-linux " .. a .. "\n"] = "does not start with", ["version ../1\n"] = "does not start with",
+      ["version 0.17.1\nx86_64-linux abc\n"] = "a line is not" }) do
     local ok, why = pcall(ZigCopy.read_pin, text)
     assert(not ok and tostring(why):find(want, 1, true) ~= nil, tostring(why))
   end
