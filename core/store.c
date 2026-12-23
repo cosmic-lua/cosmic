@@ -643,6 +643,9 @@ static int close_load_span (lua_State *L) {
  * loader (Store.closure's lookups, a test worker's gate) opens none. */
 static int profiled_loader (lua_State *L) {
   int given = lua_gettop(L);
+  /* A program's own module is given its words, however many: a copy of
+   * them, the chunk, and what stands under them here. */
+  luaL_checkstack(L, given + LUA_MINSTACK, "too many arguments to load a module with");
   int64_t *token = (int64_t *)lua_newuserdatauv(L, sizeof *token, 0);
   *token = 0;
   if (luaL_newmetatable(L, "cosmic.store.load_span")) {
