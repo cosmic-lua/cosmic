@@ -4,9 +4,10 @@
 --- case restricts a child of this program (`cosmic -e`, started past its
 --- launcher), which prints what it could and could not do and ends; the
 --- test reads that. macOS alone has Seatbelt, and no `requires` name stands
---- for it, so every case calls [`Test.skip`] on any other host, once the
---- chunk it gives a child is checked there, where
---- Landlock and seccomp hold the process (cosmic/sandbox_restrict_test.tl).
+--- for it, so every case but that of a store in WAL mode calls
+--- [`Test.skip`] on any other host, where Landlock and seccomp hold the
+--- process (cosmic/sandbox_restrict_test.tl). The chunk a case gives a child
+--- is checked there first.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
