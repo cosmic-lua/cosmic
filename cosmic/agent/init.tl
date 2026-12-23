@@ -477,16 +477,11 @@ local record Agent
     --- The provider and model `context` is of; nil until it was asked.
     mut context_of?: string
     --- The last of `messages` that a compaction block heads: a summary of what came before. Nil where none is. Where
-    --- the agent asked for the summary itself, the message's `carried` is how many messages before it the summary leaves
+    --- the agent asked for the summary itself, the message holds nothing else, and its `carried` is how many messages before it the summary leaves
     --- out, which are sent between the two.
     mut compacted_at?: integer
     --- Whether `messages` holds a sound, which some providers take none of.
     mut holds_audio: boolean
-    --- The model's summary of the conversation, where the provider's server compacts none and the next request would
-    --- read past its `compact_at`: the next request sends it and the messages from `from` on, which it leaves out, and
-    --- its reply is kept headed by it, as a compaction block. It waits for a reply, over a request that fails. Nil where
-    --- none waits.
-    mut summed?: {text: string, from: integer}
     --- How many summaries in a row were refused (HTTP 400), cut off or empty: each more, the next may cover half as much.
     mut summary_failures: integer
     --- Whether the last request was refused as one that does not fit the model's context is, however few tokens it
@@ -926,13 +921,11 @@ local function tokens_between(s: Agent.Session, from: integer, upto: integer): i
 end
 
 --- About how many tokens the next request of `s` reads: what the last one read and wrote, and the messages since; all
---- of it by its size where none came back (a session gone on with), or a summary waits to be sent.
+--- of it by its size where none came back (a session gone on with, or summed up since).
 local function to_read(s: Agent.Session): integer
-  local read, read_to, summed = s.read, s.read_to, s.summed
+  local read, read_to = s.read, s.read_to
   local total, from = 0, 1
-  if summed ~= nil then
-    return standing(s) + tokens_of(#summed.text) + tokens_between(s, summed.from, #s.messages)
-  elseif read ~= nil and read_to ~= nil then
+  if read ~= nil and read_to ~= nil then
     total, from = read, read_to + 1
   else
     total = standing(s)
@@ -967,10 +960,19 @@ local function reply_tokens(s: Agent.Session, most: integer, reads: integer): in
   return math.min(most, context // 4, math.max(context - reads, least))
 end
 
+--- The last message of `s` that is not a summary alone: the user's, or the model's.
+local function last_said(s: Agent.Session): integer
+  local last = #s.messages
+  while last > 0 and less_summary(s.messages[last]) == nil do
+    last = last - 1
+  end
+  return last
+end
+
 --- Where the newest step of `s` begins, which a summary leaves out so the model still reads it as it is: the user's
 --- last message, or, where that holds tool results, the model's before it, which called for them.
 local function newest_of(s: Agent.Session): integer
-  local last = #s.messages
+  local last = last_said(s)
   local message = Json.object_of(s.messages[last])
   for _, item in ipairs(Json.array_of(message and message["content"]) or {}) do
     local block = Json.object_of(item)
@@ -984,8 +986,7 @@ local ASK_TOKENS <const> = 300
 
 --- The first message of `s` that no summary covers yet, which a new summary covers first.
 local function unsummed_from(s: Agent.Session): integer
-  local summed, at = s.summed, s.compacted_at
-  if summed ~= nil then return summed.from end
+  local at = s.compacted_at
   if at == nil then return 1 end
   local message = Json.object_of(s.messages[at])
   return at - (Json.integer_of(message and message["carried"]) or 0)
@@ -1002,11 +1003,9 @@ end
 
 --- The sizes of `s`, each message read once.
 local function sizes_of(s: Agent.Session): Sizes
-  local from, summed, at = unsummed_from(s), s.summed, s.compacted_at
+  local from, at = unsummed_from(s), s.compacted_at
   local head = standing(s)
-  if summed ~= nil then
-    head = head + tokens_of(#summed.text)
-  elseif at ~= nil then
+  if at ~= nil then
     local message = Json.object_of(s.messages[at])
     for _, item in ipairs(Json.array_of(message and message["content"]) or {}) do
       local block = Json.object_of(item)
@@ -1029,8 +1028,7 @@ end
 local function covered(s: Agent.Session, sizes: Sizes, cut: integer): integer
   local read, read_to, sums = s.read, s.read_to, sizes.sums
   local before = sizes.head + (sums[cut - 1] or 0)
-  -- What waits to be sent is not what the last request read.
-  if s.summed ~= nil or read == nil or read_to == nil then return before end
+  if read == nil or read_to == nil then return before end
   local counted = sums[read_to] or 0
   if cut > read_to then return read + (sums[cut - 1] or 0) - counted end
   -- The provider counted these messages, and the sizes here are mostly too high: what is covered is no less than its
@@ -1086,11 +1084,7 @@ end
 --- where `cut` is given, what a request for a summary of the messages before that one is made from.
 local function input_of(s: Agent.Session, upto?: integer, cut?: integer): Provider.Input
   local last = #s.messages
-  -- A summary waiting stands for what came before the messages it leaves out: the reply is kept headed by it.
-  local summed = s.summed
-  local to = upto or (if cut ~= nil then cut - 1 else last end)
-  local sent = if summed ~= nil and upto == nil then after_summary(s, summed.text, summed.from, to)
-    else sent_of(s, to) end
+  local sent = sent_of(s, upto or (if cut ~= nil then cut - 1 else last end))
   local most = MAX_TOKENS
   if upto ~= nil then
     most = 0
@@ -1537,13 +1531,13 @@ end
 local BROKEN_MOST <const> = 3
 
 --- Asks the model to sum up `s`'s conversation, by a request of its own, where the provider's server compacts none
---- ([`Provider.compact_at`]) and the next request would read past that many tokens: the summary waits in `s.summed` for
---- the next request. It covers the messages before `cut`, and the summary that waits or that they begin with. The
---- request is kept, and spent from the budget (but is no turn). False where the summary failed (or was cut off), and
---- the status the provider answered.
-local function sum_up(s: Agent.Session, spent: Spent, cut: integer): boolean, integer
+--- ([`Provider.compact_at`]) and the next request would read past that many tokens. The summary covers the messages
+--- before `cut`, and the summary before it, and is added as a message of its own, which the next request sends in their
+--- place, in another process too. The request is kept, and spent from the budget (but is no turn). Where no summary
+--- came: what became of it, and why where it could not be kept.
+local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "refused" | "cut off" | "failed" | "unkept",
+    string
   local asked = request_of(s)
-  -- It lands on the reply to come.
   asked.seq = #s.messages + 1
   asked.summary = true
   local reply, _ = call(s, asked, nil, cut)
@@ -1552,8 +1546,9 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): boolean, in
   spent.cost = spent.cost + (asked.cost or 0)
   local _, _ = keep_request(s, asked)
   -- One not answered, or broken off, says nothing of how much it covered.
-  if reply ~= nil or asked.status == 400 then s.summary_failures = s.summary_failures + 1 end
-  if reply == nil or reply["stop_reason"] == "max_tokens" then return false, asked.status end
+  if reply == nil and asked.status ~= 400 then return "failed", "" end
+  s.summary_failures = s.summary_failures + 1
+  if reply == nil then return "refused", "" end
   local words: mut {string} = {}
   for _, item in ipairs(Json.array_of(reply["content"]) or {}) do
     local block = Json.object_of(item)
@@ -1561,14 +1556,23 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): boolean, in
     if block ~= nil and block["type"] == "text" and text is string then words[#words + 1] = text end
   end
   local summed = table.concat(words, "\n")
-  if summed:match("^%s*$") then return false, asked.status end
-  s.summed = { text = summed, from = cut }
-  s.summary_failures = 0
-  return true, asked.status
+  if reply["stop_reason"] == "max_tokens" or summed:match("^%s*$") ~= nil then
+    return "cut off", ""
+  end
+  local added, why = add(s, { role = "assistant", carried = #s.messages - cut + 1,
+    content = Json.array({ { type = "compaction", content = summed } }) })
+  if not added then return "unkept", why end
+  s.summary_failures, s.refused = 0, false
+  -- A count from before a summary is no more what the next request reads.
+  s.read, s.read_to = nil, nil
+  return "came", ""
 end
 
---- What a provider says of a request that does not fit its model's context, each in its own words.
-local TOO_LONG <const>: {string} = { "context", "token", "too long", "too large", "length" }
+--- What providers say of a request that does not fit the model's context, and not of another limit (`max_tokens`, say, or
+--- the length of a name), which no summary helps.
+local TOO_LONG <const>: {string} = { "context length", "context_length", "context window", "context size",
+  "prompt is too long", "input is too long", "input token count", "too many tokens", "prompt length",
+  "reduce the length" }
 
 --- Whether `r`, a request of `s` that failed, was refused as one that does not fit: it says so, or by the count here it
 --- is one that a summary may help.
@@ -1590,23 +1594,22 @@ local function overfull(s: Agent.Session, reads: integer, room: integer): boolea
 end
 
 --- Whether `s`'s conversation is to be summed up before its next request: its provider's server compacts none, and that
---- request would read past [`Provider.compact_at`], or was refused as too long. The first message the summary leaves out ([`cut_of`]), or nil.
+--- request would read past [`Provider.compact_at`], or was refused as too long. The first message the summary leaves
+--- out ([`cut_of`]), or nil.
 local function crowded(s: Agent.Session): integer?
   local compact_at = s.provider.compact_at
   -- One message is a prompt that nothing came before.
   if compact_at == nil or s.provider.summary == nil or #s.messages < 2 then return nil end
-  local most, reads = compact_at(s.context), to_read(s)
-  -- With a summary waiting, one more only where the request would not fit with it.
-  if (reads < most and not s.refused) or (s.summed ~= nil and not overfull(s, reads, LEAST_TOKENS)) then
-    return nil
-  end
+  local most, reads, at = compact_at(s.context), to_read(s), s.compacted_at
+  if reads < most and not s.refused then return nil end
+  -- Right after a summary, one more only where the request would not fit.
+  if at == #s.messages and not overfull(s, reads, LEAST_TOKENS) then return nil end
   local found = cut_of(s, reads)
   if found == nil then return nil end
   local cut, before = found.at, found.covers
-  local at = s.compacted_at
   -- Where it stops at the reply to the last summary, or before, a new one covers that summary and steps it left out:
   -- of few, it would be mostly the old one again.
-  local little = at ~= nil and cut <= at and tokens_between(s, unsummed_from(s), cut - 1) < most // 4
+  local little = at ~= nil and cut <= at + 1 and tokens_between(s, unsummed_from(s), cut - 1) < most // 4
   -- Where what a summary would cover is little of it (the system prompt and the tools, or the newest step, are the
   -- most), it would save little, and be asked for at each step: only a request that would not fit is worth one then.
   if before >= most // 2 and not little then return cut end
@@ -1627,18 +1630,6 @@ local function learn_read(s: Agent.Session)
   end
 end
 
---- Keeps the summary that waits in `s` as a message of its own, where no reply is to head: the next turn, in another
---- process too, goes on from it rather than pay for it again.
-local function keep_summary(s: Agent.Session): boolean, string
-  local summed = s.summed
-  if summed == nil then return true, "" end
-  local added, why = add(s, { role = "assistant", carried = #s.messages - summed.from + 1,
-    content = Json.array({ { type = "compaction", content = summed.text } }) })
-  if not added then return false, why end
-  s.summed, s.read, s.read_to = nil, nil, nil
-  return true, ""
-end
-
 local function loop(s: Agent.Session): boolean, string
   local spent: Spent = { tokens = 0, cost = 0.0, turns = 0, started = Clock.monotonic_ns() }
   local budget = s.budget
@@ -1648,6 +1639,8 @@ local function loop(s: Agent.Session): boolean, string
   local broken_replies = 0
   -- Whether a summary is no more asked for this turn, since one failed: each would cost about what a request does.
   local summary_failed = false
+  -- Whether one was cut off this turn.
+  local cut_off_before = false
   learn_context(s)
   learn_read(s)
   while true do
@@ -1661,21 +1654,23 @@ local function loop(s: Agent.Session): boolean, string
     local summary_over: string? = nil
     local cut = if summary_failed then nil else crowded(s) end
     while cut ~= nil do
-      local came, status = sum_up(s, spent, cut)
+      local outcome, unkept = sum_up(s, spent, cut)
+      if outcome == "unkept" then return false, unkept end
       if stopped(s) then return stop(s) end
+      local next_cut = crowded(s)
       -- Where the summary spent the budget, one request still goes, unless it needs one more summary to fit.
       summary_over = spent_why(s, spent)
-      local next_cut = crowded(s)
-      if summary_over ~= nil and (not came or next_cut ~= nil) then
+      if summary_over ~= nil and (outcome ~= "came" or next_cut ~= nil) then
         s.spent = true
-        local _, _ = keep_summary(s)
-        return finish(s, false, summary_over .. (if came then "; the conversation needs one more summary"
+        return finish(s, false, summary_over .. (if outcome == "came" then "; the conversation needs one more summary"
           else "; the summary of the conversation failed" end))
       end
-      if not came then
-        -- A refused one cost nothing: one of fewer messages may fit. One cut off is worth another only where nothing
+      if outcome ~= "came" then
+        -- A refused one cost nothing: one of fewer messages may fit. One cut off is worth one more only where nothing
         -- else can be sent.
-        local again = status == 400 or (status == 200 and overfull(s, to_read(s), LEAST_TOKENS))
+        local again = outcome == "refused" or
+          (outcome == "cut off" and not cut_off_before and overfull(s, to_read(s), LEAST_TOKENS))
+        cut_off_before = cut_off_before or outcome == "cut off"
         summary_failed = not (again and next_cut ~= nil and next_cut < cut)
         if summary_failed then next_cut = nil end
       end
@@ -1683,45 +1678,33 @@ local function loop(s: Agent.Session): boolean, string
     end
     local request = request_of(s)
     local reply, why = call(s, request)
+    if reply == nil then
+      s.refused = too_long(s, request)
+      -- One refused, which cost nothing, may fit with more of the conversation summed up.
+      if s.refused and summary_over == nil and not summary_failed and not stopped(s) and crowded(s) ~= nil then
+        local _, _ = keep_request(s, request)
+        continue
+      end
+    end
     spend(spent, request)
-    local summed = s.summed
     if reply == nil then
       local _, _ = keep_request(s, request)
       if stopped(s) then return stop(s) end
       if summary_over ~= nil then
-        -- The one request past the budget: none more goes this turn, and the summary is kept for the next.
+        -- The one request past the budget: none more goes this turn.
         s.spent = true
-        local _, _ = keep_summary(s)
         return finish(s, false, summary_over .. "; its last request failed: " .. why)
-      end
-      -- One refused, which cost nothing, may fit with more of the conversation summed up.
-      s.refused = too_long(s, request)
-      if s.refused and not summary_failed and spent_why(s, spent) == nil and crowded(s) ~= nil then
-        continue
       end
       return false, why
     end
     s.refused = false
     local content, _ = Json.to_array(reply["content"])
-    -- The model's summary of what came before heads the reply it was sent in place of, as a server that compacts
-    -- puts its own.
-    if summed ~= nil then
-      local headed: mut {Json.Value} = { { type = "compaction", content = summed.text } }
-      for _, block in ipairs(content or {}) do
-        headed[#headed + 1] = block
-      end
-      content = headed
-    end
     local said = Json.array(content or {})
     -- An empty reply is no turn: the API takes no empty assistant message back.
     if #said > 0 then
       local answer: mut {string: Json.Value} = { role = "assistant", content = said }
       -- A provider's own record of the model's reasoning (OpenRouter's), kept to send back with the message.
       local thought = reply["reasoning_details"]
-      if summed ~= nil then
-        -- How many messages the request sent after the summary, which it does not cover.
-        answer["carried"] = #s.messages - summed.from + 1
-      end
       if thought ~= nil then
         -- With the model that wrote it: another model is not sent it.
         answer["reasoning_details"], answer["reasoning_model"] = thought, s.model
@@ -1734,8 +1717,6 @@ local function loop(s: Agent.Session): boolean, string
       request.seq = #s.messages
     end
     local input_tokens = request.input_tokens
-    -- A count from before a summary is no more what the next request reads.
-    if summed ~= nil then s.summed, s.read, s.read_to = nil, nil, nil end
     -- A reply that says nothing of its usage counts as nothing, not as an empty conversation.
     if input_tokens ~= nil and input_tokens + (request.cache_read or 0) + (request.cache_write_5m or 0) +
         (request.cache_write_1h or 0) > 0 then
@@ -1955,7 +1936,7 @@ end
 
 --- Whether `s`'s last turn is unfinished.
 local function unfinished(s: Agent.Session): boolean
-  local last, _ = Json.to_object(s.messages[#s.messages])
+  local last, _ = Json.to_object(s.messages[last_said(s)])
   return last ~= nil and last["role"] == "user" and not s.ended
 end
 
@@ -2020,7 +2001,6 @@ local class AgentSession is Agent.Session
   mut context_of?: string
   mut compacted_at?: integer
   mut holds_audio: boolean
-  mut summed?: {text: string, from: integer}
   mut summary_failures: integer
   mut refused: boolean
   mut budget?: Agent.Budget
@@ -2099,7 +2079,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
     sent_ns = nil, read = nil, read_to = nil, context = nil, context_of = nil,
-    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summed = nil, summary_failures = 0, refused = false,
+    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false,
     budget = options.budget,
   }
   return agent

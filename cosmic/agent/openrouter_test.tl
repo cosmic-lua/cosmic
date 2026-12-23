@@ -397,13 +397,14 @@ local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
       has(asked, "replaced by your summary"), asked)
   assert(assert(Json.encode(sent[2]!["reasoning"]!)) == '{"effort":"low"}')
   assert(not has(table.concat(shown, "|"), "the summary"), table.concat(shown, "|"))
-  -- The summary goes in place of what it covers, the new prompt whole after it, and heads the reply.
+  -- The summary goes in place of what it covers, the new prompt whole after it, and is kept before the reply.
   local after = messages_sent(sent, 3)
   local headed = '{"content":"' .. OpenRouter.SUMMED_UP:gsub("\n", "\\n") ..
     'the summary","role":"user"},{"content":"second question","role":"user"}'
   assert(has(after, '"role":"system"},' .. headed .. "]"), after)
   local answer = assert(Json.encode(s.messages[4]!))
-  assert(has(answer, '{"content":"the summary","type":"compaction"}') and has(answer, "second answer"), answer)
+  assert(has(answer, '{"content":"the summary","type":"compaction"}') and has(answer, '"carried":1'), answer)
+  assert(has(assert(Json.encode(s.messages[5]!)), "second answer") and #s.messages == 5)
   -- A request after it sends the same, so the cache holds it, and what came since; under the limit, no summary is
   -- asked for.
   assert(s:prompt("third question"))
@@ -645,6 +646,11 @@ local function test_a_model_that_takes_less_than_is_said_is_summed_up_once_it_re
     64000)
   assert(bad:prompt("first question") and not bad:prompt("second question"))
   assert(#bad_sent == 2 and not bad.refused)
+  -- Nor is one of another limit, which a summary would not help.
+  local most, most_sent = session_on({ streamed_text("first answer", 30000),
+    '400 {"error":{"message":"max_tokens is too large: 32000. This model supports at most 16384 completion tokens"}}' },
+    128000)
+  assert(most:prompt("first question") and not most:prompt("second question") and #most_sent == 2)
 end
 
 --- Each prompt of `cosmic agent ask --continue` is a process of its own, and its summary may spend the budget.
@@ -664,7 +670,7 @@ local function test_a_summary_that_no_request_could_follow_is_kept_for_the_next_
   assert(ok and turns < 8, tostring(turns))
 end
 
-local function test_a_summary_waits_over_a_request_that_fails()
+local function test_a_summary_is_kept_over_a_request_that_fails()
   local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900), "503 {}",
     streamed_text("third answer", 500) }, 64000)
   assert(s:prompt("first question"))
@@ -674,8 +680,12 @@ local function test_a_summary_waits_over_a_request_that_fails()
   local last = messages_sent(sent, 4)
   assert(has(last, "the summary") and has(last, "second question") and has(last, "third question") and
       not has(last, "first question"), last)
-  -- The reply is kept with what the summary left out: both prompts.
-  assert(assert(Json.object_of(s.messages[#s.messages]))["carried"] == 2)
+  -- A turn that ended after a summary is taken up again as any other is.
+  local ended, ended_sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900),
+    "503 {}", streamed_text("second answer", 500) }, 64000)
+  assert(ended:prompt("first question") and not ended:prompt("second question"))
+  assert(ended:unfinished() and ended:resume())
+  assert(#ended_sent == 4 and messages_sent(ended_sent, 4) == messages_sent(ended_sent, 3))
 end
 
 local function test_a_request_that_fails_after_a_summary_spent_the_budget_ends_the_turn()
