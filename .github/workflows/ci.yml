@@ -219,7 +219,7 @@
     # No pull request, train or push runs macOS: its five runners would serve
     # them all, and nothing would land while jobs waited for one. The daily
     # scheduled run runs all four legs whole, as does a manual run of main
-    # (prerelease-follow starts one after a green push where none started in
+    # (prerelease-next starts one after a green push where none started in
     # six hours) or one that asks for it (`macos`), so a failure only macOS
     # shows is met there, after the change landed, and holds up the
     # prerelease.

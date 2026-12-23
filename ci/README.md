@@ -346,9 +346,7 @@ ci.yml, with its leg actions, runs:
 
 The other workflows, by job, run:
 
-- prerelease.yml `follow`: `prerelease-follow`, [`ci/prerelease_follow.tl`]
-- prerelease.yml `sweep`: `prerelease-sweep`, [`ci/prerelease_sweep.tl`]
-- prerelease.yml `gate`: `prerelease-gate`, [`ci/prerelease_gate.tl`]
+- prerelease.yml `next`: `prerelease-next`, [`ci/prerelease_next.tl`]
 - prerelease.yml `publish`: `prerelease-stage`, `prerelease-publish` and
   `prerelease-vendor-libs`, [`ci/prerelease.tl`]
 - promote.yml `promote`: `release-promote`, [`ci/release_promote.tl`]
@@ -435,7 +433,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   No train runs macOS: five macOS runners serve every run, and nothing would
   land while jobs waited for one. A failure only macOS shows is met by main's
   next full run, and holds up the prerelease too. A green push to main starts
-  one where none started in six hours (`prerelease-follow`), beside the
+  one where none started in six hours (`prerelease-next`), beside the
   daily one.
   Of the checked suite and the checked narrowing suite, which repeat the
   native suite's tests on slower builds, a train runs one share of four each
@@ -495,7 +493,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   the product) and the `checked` job's two phases, each whole. The gate
   compares the four products (`COSMIC_CI_PRODUCTS=4`), which
   prerelease.yml publishes: a prerelease is tested on all four legs, and
-  some hours behind main (`prerelease-follow`). The daily run and a manual run stand on the
+  some hours behind main (`prerelease-next`). The daily run and a manual run stand on the
   verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`); a push
   keeps no row of the portable suite, so that suite runs nearly whole.
   macOS's leg and the checked suites stand on the last daily run's. Sunday's,
@@ -730,9 +728,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/orchestration.tl`]: orchestration.tl
 [`ci/place_tree.tl`]: place_tree.tl
 [`ci/prerelease.tl`]: prerelease.tl
-[`ci/prerelease_follow.tl`]: prerelease_follow.tl
-[`ci/prerelease_gate.tl`]: prerelease_gate.tl
-[`ci/prerelease_sweep.tl`]: prerelease_sweep.tl
+[`ci/prerelease_next.tl`]: prerelease_next.tl
 [`ci/ref_caches.tl`]: ref_caches.tl
 [`ci/release_promote.tl`]: release_promote.tl
 [`ci/report.tl`]: report.tl

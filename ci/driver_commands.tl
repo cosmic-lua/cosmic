@@ -23,9 +23,7 @@ local Jobs = require("ci.jobs")
 local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
-local PrereleaseFollow = require("ci.prerelease_follow")
-local PrereleaseGate = require("ci.prerelease_gate")
-local PrereleaseSweep = require("ci.prerelease_sweep")
+local PrereleaseNext = require("ci.prerelease_next")
 local ReleasePromote = require("ci.release_promote")
 local Runner = require("ci.runner")
 local Runs = require("ci.runs")
@@ -176,12 +174,8 @@ local commands: {string:Command} = {
     usage = "", handler = Prerelease.publish_command },
   ["prerelease-vendor-libs"] = { about = "publish the vendor library bundles a full run packed, or verify the release of their key",
     usage = "", handler = Prerelease.vendor_libs_command },
-  ["prerelease-follow"] = { about = "after a run of ci on main, start a full run or retry a failed one, so a prerelease follows main",
-    usage = "", handler = PrereleaseFollow.command },
-  ["prerelease-gate"] = { about = "hold the run publish would publish to a green full run of a commit in main's history",
-    usage = "", handler = PrereleaseGate.command },
-  ["prerelease-sweep"] = { about = "each hour, publish or retry the newest full run follow started, which fires no workflow_run",
-    usage = "", handler = PrereleaseSweep.command },
+  ["prerelease-next"] = { about = "start a full run of main or retry a failed one where due, and name a green one of main's history to publish",
+    usage = "", handler = PrereleaseNext.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
     usage = "", handler = ReleasePromote.command },
   ["unentered-join"] = { about = "fail for a C function none of the checked suite's shares entered, from each share's list",
