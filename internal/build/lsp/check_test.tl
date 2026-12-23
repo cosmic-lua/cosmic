@@ -65,8 +65,12 @@ local function test_a_require_of_a_public_member_of_a_closed_directory_is_fine()
   assert(edge(refused, "start").line == 1, tostring(edge(refused, "start").line))
   local bare = only(nth(served(root, { initialize(root), open(root, "main.tl", 'local x = require("x")\nprint(x)\n') }), 1))
   assert(bare.message:find("did you mean `lib.priv.x` (lib/priv/x.tl)?", 1, true) ~= nil, bare.message)
-  local edited = served(root, { initialize(root), open(root, "lib/priv/x.tl", NUMBER), open(root, "main.tl", text),
-    change(root, "lib/priv/x.tl", "--- @public\n\n" .. NUMBER) })
+  -- The document's own name among its requires leaves the refusal of another at its place.
+  local mine = 'local m = require("main")\nlocal k = require("lib.priv.kept")\nprint(m)\nreturn k.n\n'
+  local own = only(nth(served(root, { initialize(root), open(root, "main.tl", mine) }), 1))
+  assert(own.message:find("lib.priv.kept is private to", 1, true) == 1 and edge(own, "start").line == 1, own.message)
+  local edited = served(root, { initialize(root), open(root, "lib/priv/x.tl", "--- closed\n\n" .. NUMBER),
+    open(root, "main.tl", text), change(root, "lib/priv/x.tl", "--- @public\n\n" .. NUMBER) })
   local of_main: mut {string} = {}
   for _, one in ipairs(publications(edited)) do
     if one.uri:sub(-8) == "/main.tl" then of_main[#of_main + 1] = messages_of(one.diagnostics) end
