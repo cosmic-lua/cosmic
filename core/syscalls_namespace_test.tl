@@ -1,5 +1,5 @@
 --- The raw calls a sandbox's own setup makes (internal.cosmic.testing's
---- mount, umount2, unshare, setns and chroot), which every core carries:
+--- mount, umount2, pivot_root, unshare, setns and chroot), which every core carries:
 --- each in its shape, true, or false, the message and the errno, never a
 --- raise. What they do inside a sandbox is
 --- cosmic/child_policy_nest_calls_test.tl's. Beside them, the listen
@@ -27,6 +27,9 @@ local function test_the_sandbox_calls_answer_true_or_an_errno(tmp: string)
   ok, why, errno = testing.umount2(missing, 0)
   assert(not ok, "an unmount of nothing")
   shaped("umount2", ok, why, errno)
+  ok, why, errno = testing.pivot_root(missing, missing)
+  assert(not ok, "a pivot into nothing")
+  shaped("pivot_root", ok, why, errno)
   ok, why, errno = testing.setns(-1, 0)
   assert(not ok, "setns on no descriptor")
   shaped("setns", ok, why, errno)
