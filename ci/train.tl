@@ -1699,6 +1699,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
         return { over = true, said = name .. " does not build: " .. left_out(c, name, members, pulls, failed, found, by) }
       end
     end
+    if left ~= "" then return rebuilt() end
     return { over = true, said = name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, "", aboard) }
   end
   -- One cancelled for its search waits for that first.
@@ -1723,8 +1724,8 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     -- main alone is held to what a whole run failed.
     final = run.run_attempt > 1 or run.conclusion ~= "cancelled" and (broken or found == nil)
   end
-  -- It may be a flake, and its pull requests can board at once.
-  if not final and past and held == "" then return rebuilt() end
+  -- It may be a flake, and its pull requests can board at once. So can those of one whose search named nobody, where one left it.
+  if left ~= "" or (not final and past and held == "") then return rebuilt() end
   if not final and ran_again(c, run) then
     return { over = false, said = name .. " failed its first attempt: its failed jobs run again", failed = true, again = true }
   end

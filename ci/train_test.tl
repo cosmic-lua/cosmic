@@ -1005,8 +1005,16 @@ local function test_a_train_that_lost_a_pull_request_is_dropped_at_once()
   local list = "pulls?state=open&base=main&sort=created&direction=asc&per_page=100"
   -- A search is waited for and read; where it names nobody, no job runs again for one that cannot land.
   for state, says in pairs({ found = "failed: put off, since the tests fail from it on: #2", pending = "failed: its changes are tested in the run 6",
-      nobody = "is built again: #1 was closed", again = "is built again: #1 was closed" }) do
-    local w = search(if state == "found" then { ["2 #2"] = true, ["3 #3"] = true } else {} end, if state == "found" then 2 else 1 end)
+      nobody = "is built again: #1 was closed", again = "is built again: #1 was closed", twice = "is built again: #1 was closed",
+      checked = "is built again: #1 was closed", unbuilt = "is built again: #1 was closed" }) do
+    local w = search(if state == "found" then { ["2 #2"] = true, ["3 #3"] = true } else {} end, if state == "found" or state == "twice" or state == "checked" then 2 else 1 end)
+    if state == "checked" then
+      failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+    end
+    if state == "unbuilt" then
+      w.git["log -1 --format=%B " .. ASKS] = (ASKED:gsub("mainsha", "ab"):gsub("Test: [^\n]*", "Test: none, only the build"))
+      failed_job(w, 3, 8, "linux-x86_64", { "cosmic: cosmic/a.tl: the compiler refused it" }, "boot: the tree does not build")
+    end
     if state == "nobody" then train(w, { 1, 2, 3 }, "completed", "cancelled", 1) end
     if state == "again" then train(w, { 1, 2, 3 }, "in_progress", "", 2) end
     if state == "pending" then
