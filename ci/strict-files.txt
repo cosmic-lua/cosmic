@@ -39,6 +39,7 @@ ci/testdata/portable/cmd/second/main.tl
 internal/build/credentials_proof.tl
 internal/build/patch.tl
 internal/build/paths.tl
+internal/build/retire.tl
 internal/build/seeded_boot.tl
 internal/build/vendor.tl
 internal/build/vendor_libs.tl

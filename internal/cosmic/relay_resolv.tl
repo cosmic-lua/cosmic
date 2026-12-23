@@ -4,6 +4,7 @@
 --- share.
 
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local Address = require("cosmic.relay.address")
 
@@ -12,7 +13,131 @@ local type raw_socket = require("internal.cosmic.socket")
 
 local raw = require("internal.cosmic.socket")
 
+--- What a lookup that failed with `errno` says, `trouble` being the
+--- core's words.
+local function said(trouble: string, errno: integer): string
+  if errno == raw.ETIMEDOUT then return Poll.TIMEOUT end
+  if errno == raw.EINTR then return "interrupted" end
+  return trouble
+end
+
+--- A lookup of a name's addresses that its caller runs, taking those of
+--- one family while the other's are still asked for: what [`Net.dial`]
+--- races. Closed, it ends the lookup.
+local class Asking
+  name: string
+  --- As [`resolv.Request`] has them.
+  servers?: string
+  hosts?: string
+  --- When the lookup ends, nil for never.
+  deadline?: integer
+  --- nil once closed.
+  mut lookup?: raw_socket.Lookup
+  --- The addresses found that [`take`] has not given.
+  mut found: mut {raw_socket.Resolved}
+  --- Whether the lookup of each family has ended.
+  mut four: boolean
+  mut six: boolean
+  --- Why it ended with no address, "" where it found one or goes on.
+  mut trouble: string
+  --- The descriptors to wait on, the events of each, and the most a wait
+  --- for them may take, of a lookup that goes on.
+  mut fds: {integer}
+  mut events: {integer}
+  mut wait_ns: integer
+
+  function __close(self)
+    local lookup = self.lookup
+    self.lookup = nil
+    if lookup ~= nil then lookup:close() end
+  end
+
+  --- Whether every family's lookup has ended.
+  function done(self): boolean
+    return self.four and self.six
+  end
+
+  --- Ends the lookup, `trouble` being why where it found nothing.
+  function finish(self, trouble: string)
+    self.four, self.six = true, true
+    self.fds, self.events = {}, {}
+    self.trouble = trouble
+    self:__close()
+  end
+
+  --- Hands the lookup the events a wait found at `fds`, nil for none, and
+  --- reads what it has.
+  function step(self, fds?: {integer}, events?: {integer})
+    local lookup = self.lookup
+    if lookup == nil then return end
+    local done, watched, wanted, timer_ms = lookup:step(fds, events)
+    local found, four, six = lookup:partial()
+    -- A family's addresses are listed once its lookup ends.
+    for _, resolved in ipairs(found) do
+      local known = if resolved.family == "ipv4" then self.four else self.six end
+      if not known then self.found[#self.found + 1] = resolved end
+    end
+    self.four, self.six = four, six
+    if done then
+      local whole, why, errno = lookup:result()
+      if whole ~= nil then
+        self:finish("")
+      elseif lookup:searches() and errno ~= raw.ETIMEDOUT and Clock.left(self.deadline) ~= 0 then
+        -- The search domains are left, and which failure goes on to them is
+        -- c-ares's to say: a lookup in one piece, which asks the name as
+        -- written once more, does.
+        self:start(false)
+      else
+        self:finish(said(why, errno))
+      end
+      return
+    end
+    local left = Clock.left(self.deadline)
+    if left == 0 then
+      self:finish(Poll.TIMEOUT)
+      return
+    end
+    self.fds, self.events = watched, wanted
+    self.wait_ns = if timer_ms >= 0 then Clock.ms(timer_ms) else Clock.ms(100) end
+    if left ~= nil then self.wait_ns = math.min(self.wait_ns, left) end
+  end
+
+  --- Starts the lookup, each family apart where `apart` and the name
+  --- allows it, and steps it once.
+  function start(self, apart: boolean)
+    self:__close()
+    self.four, self.six = false, false
+    local lookup, why, errno = raw.lookup(self.name, Poll.milliseconds(Clock.left(self.deadline)), self.servers,
+      self.hosts, false, nil, apart)
+    if lookup == nil then
+      self:finish(said(why, errno))
+      return
+    end
+    self.lookup = lookup
+    self:step(nil, nil)
+  end
+
+  --- Waits `ns` at most for the lookup alone: true, or nil and why, where
+  --- the task is cancelled or, outside one, a signal is caught.
+  function pause(self, ns: integer): (true) | (nil, Failure)
+    local lookup = self.lookup
+    if Poll.in_task() or lookup == nil then return Clock.sleep(ns) end
+    local waited, why, errno = lookup:wait(Poll.milliseconds(ns))
+    if not waited then return nil, Failure.of_words(said(why, errno)) end
+    return true
+  end
+
+  --- The addresses found since the last call.
+  function take(self): {raw_socket.Resolved}
+    local found = self.found
+    self.found = {}
+    return found
+  end
+end
+
 local record resolv
+  type Asking = Asking
+
   --- One address a name resolves to ([`Net.Resolved`]).
   type Resolved = raw_socket.Resolved
 
@@ -131,14 +256,6 @@ function resolv.nameservers(resolv_conf?: string): {resolv.Endpoint}?, string
   return servers, ""
 end
 
---- What a lookup that failed with `errno` says, `trouble` being the
---- core's words.
-local function said(trouble: string, errno: integer): string
-  if errno == raw.ETIMEDOUT then return Poll.TIMEOUT end
-  if errno == raw.EINTR then return "interrupted" end
-  return trouble
-end
-
 --- Runs `lookup` until it is done, up to `timeout_ns` from now: true, or
 --- nil and why it ended first.
 local function run(lookup: raw_socket.Lookup, timeout_ns?: integer): true?, string
@@ -208,6 +325,19 @@ function resolv.lookup(name: string, request: resolv.Request): {raw_socket.Resol
   local found, trouble, number = lookup:result()
   if found == nil then return nil, said(trouble, number) end
   return found, ""
+end
+
+--- Starts looking `name` up as [`resolv.lookup`] does (`request.complete`
+--- does not apply). A name asked under search domains first, or in the
+--- hosts file, has both families' addresses at once.
+function resolv.ask(name: string, request: resolv.Request): resolv.Asking
+  local timeout_ns = request.timeout_ns
+  local asking: resolv.Asking = {
+    name = name, servers = request.servers, hosts = request.hosts, deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end,
+    lookup = nil, found = {}, four = false, six = false, trouble = "", fds = {}, events = {}, wait_ns = 0,
+  }
+  asking:start(true)
+  return asking
 end
 
 --- Asks for the records of type `record_type` that `name` has, as

@@ -57,7 +57,7 @@ local function instance(): Server.Instance
 end
 
 --- A hand-written call of `tool` to `url` with `bearer`, where given; with `progress`, asked for as a stream.
-local function call(url: string, tool: string, bearer?: string, progress?: boolean): Http.Body
+local function call(url: string, tool: string, bearer?: string, progress?: boolean): Http.Reply
   local headers: mut {string: string} = { ["Content-Type"] = "application/json",
     Accept = "application/json, text/event-stream", ["MCP-Protocol-Version"] = Mcp.VERSION, ["Mcp-Method"] = "tools/call",
     ["Mcp-Name"] = tool }
@@ -72,7 +72,7 @@ end
 
 local function test_a_resource_server_points_at_its_metadata_and_takes_only_its_tokens()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
   }, function(address: Net.Address)
     local base = "http://127.0.0.1:" .. tostring(address.port)
@@ -116,6 +116,7 @@ local function test_a_resource_server_points_at_its_metadata_and_takes_only_its_
     assert(streamed.status == 200 and streamed.body:find("waited", 1, true) == nil, streamed.body)
     assert(Clock.monotonic_ns() - started < Clock.seconds(10))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 local function test_a_resource_server_that_does_not_hold_raises()

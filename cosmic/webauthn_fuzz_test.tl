@@ -11,6 +11,7 @@ local Codec = require("cosmic.codec")
 local Fuzz = require("cosmic.fuzz")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local WebauthnFixture = require("internal.build.webauthn_fixture")
 -- The raw signing operations on bytes, which the stand-in key is built of.
 local Sign = require("internal.cosmic.sign")
 local Webauthn = require("cosmic.webauthn")
@@ -34,20 +35,7 @@ local function bytes_of(text: string): string
   return bytes or ""
 end
 
---- DER INTEGER of the unsigned big-endian `b`.
-local function der_int(b: string): string
-  local trimmed = b:gsub("^\0+", "")
-  if trimmed == "" then trimmed = "\0" end
-  if (trimmed:byte(1) or 0) >= 0x80 then trimmed = "\0" .. trimmed end
-  return "\2" .. string.char(#trimmed) .. trimmed
-end
-
---- The DER ECDSA-Sig-Value of the 64-byte `raw`, R then S, as WebAuthn
---- spells ES256.
-local function der_of(raw: string): string
-  local body = der_int(raw:sub(1, 32)) .. der_int(raw:sub(33, 64))
-  return "\x30" .. string.char(#body) .. body
-end
+local der_of = WebauthnFixture.der_of
 
 --- `message` signed by the stand-in key, as WebAuthn spells ES256.
 local function signed(message: string): string
@@ -177,7 +165,7 @@ local function fuzz_a_changed_registration_is_answered_and_never_raises(): Fuzz.
       local got, why = Webauthn.verify_registration(answer, HANDLE, EXPECTED)
       if got == nil then
         Fuzz.label("refused")
-        if why == "" then return false, "a refusal with no reason" end
+        if why.message == "" then return false, "a refusal with no reason" end
         return true, ""
       end
       Fuzz.label("registered")
@@ -255,7 +243,7 @@ local function fuzz_a_login_is_taken_only_as_it_was_signed(): Fuzz.Target
       local got, why = Webauthn.verify_authentication(answer, held, EXPECTED)
       if got == nil then
         Fuzz.label("refused")
-        if why == "" then return false, "a refusal with no reason" end
+        if why.message == "" then return false, "a refusal with no reason" end
         return true, ""
       end
       Fuzz.label("taken")

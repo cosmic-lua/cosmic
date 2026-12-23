@@ -23,20 +23,127 @@
 #include "crypto.h"
 #include "errnos.h"
 #include "guard.h"
-#include "http.h"
 #include "trust.h"
 #include "lauxlib.h"
 #include "meta.h"
 
-/* Puts an error on AWS-LC's queue as OPENSSL_PUT_ERROR does, but names
- * this file by a fixed name: __FILE__ is its copy's absolute path in the
- * zig cache, which differs by runner and would make each CI leg build a
- * different product. */
-#define TLS_PUT_ERROR(library, reason) \
-  ERR_put_error(ERR_LIB_##library, 0, reason, "core/tls.c", __LINE__)
-
 #define CONFIG_TYPE "cosmic.tls.config"
 #define SESSION_TYPE "cosmic.tls.session"
+
+/* The TLS policy, which [`tls_policy`] sets on each SSL_CTX. Pinned
+ * here, not taken from AWS-LC's defaults, so that a vendor bump cannot
+ * reorder or drop them unseen.
+ *
+ * COSMIC_TLS_HYBRID_GROUPS: the key exchange groups of a connection by
+ * default, the hybrid post-quantum ones only: ML-KEM joined with X25519,
+ * P-256 or P-384, so that a recording of the handshake gives a quantum
+ * computer no session key. Only TLS 1.3 has them, so such a connection
+ * takes TLS 1.3 alone.
+ *
+ * COSMIC_TLS_GROUPS: the groups of a connection that opts in to
+ * classical key exchange (`classical = true`): the hybrid ones first,
+ * then X25519, P-256 and P-384, a fallback for a peer that offers no
+ * hybrid one, whose key exchange is open to a future quantum computer.
+ * Such a connection takes TLS 1.2 too.
+ *
+ * COSMIC_TLS13_CIPHERS: the TLS 1.3 suites, 256-bit ciphers only, as
+ * Grover's search halves a key's strength: AES-256-GCM, then
+ * ChaCha20-Poly1305. AES-128-GCM, which RFC 8446 has every peer
+ * implement, is left out: a peer that offers only it is refused.
+ *
+ * COSMIC_TLS12_CIPHERS: the TLS 1.2 suites, in the same order: an ECDHE
+ * key exchange, so a later key leak opens no recording, and a 256-bit
+ * AEAD cipher. AWS-LC's default adds static RSA, CBC and AES-128. TLS
+ * 1.2 has no post-quantum group: its key exchange is always classical,
+ * and only a connection that opts in to classical key exchange takes it.
+ *
+ * AWS-LC's SSL_CTX_set_ciphersuites drops a name it does not know
+ * rather than fail, so core/tls_session_test.tl counts the suites a
+ * client offers: a typo here fails it. */
+#define COSMIC_TLS_HYBRID_GROUPS                                               \
+  "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024"
+#define COSMIC_TLS_GROUPS COSMIC_TLS_HYBRID_GROUPS ":X25519:P-256:P-384"
+#define COSMIC_TLS13_CIPHERS                                                   \
+  "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
+#define COSMIC_TLS12_CIPHERS                                                   \
+  "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"                 \
+  "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305"
+
+/* The signature algorithms a handshake signs with and verifies a
+ * peer's with: AWS-LC's defaults less SHA-1 (rsa_pkcs1_sha1,
+ * ecdsa_sha1), whose collisions are practical, in AWS-LC's order. Only
+ * TLS 1.2 would agree on SHA-1; TLS 1.3 never does. ML-DSA is selectable
+ * in TLS 1.3 alone. Ed25519 is signed with but, as AWS-LC's default,
+ * not verified: no carried root issues it. */
+static const uint16_t sign_algorithms[] = {
+  SSL_SIGN_ED25519,
+  SSL_SIGN_ECDSA_SECP256R1_SHA256, SSL_SIGN_RSA_PSS_RSAE_SHA256,
+  SSL_SIGN_RSA_PKCS1_SHA256, SSL_SIGN_ECDSA_SECP384R1_SHA384,
+  SSL_SIGN_RSA_PSS_RSAE_SHA384, SSL_SIGN_RSA_PKCS1_SHA384,
+  SSL_SIGN_ECDSA_SECP521R1_SHA512, SSL_SIGN_RSA_PSS_RSAE_SHA512,
+  SSL_SIGN_RSA_PKCS1_SHA512, SSL_SIGN_MLDSA44, SSL_SIGN_MLDSA65,
+  SSL_SIGN_MLDSA87,
+};
+static const uint16_t verify_algorithms[] = {
+  SSL_SIGN_ECDSA_SECP256R1_SHA256, SSL_SIGN_RSA_PSS_RSAE_SHA256,
+  SSL_SIGN_RSA_PKCS1_SHA256, SSL_SIGN_ECDSA_SECP384R1_SHA384,
+  SSL_SIGN_RSA_PSS_RSAE_SHA384, SSL_SIGN_RSA_PKCS1_SHA384,
+  SSL_SIGN_ECDSA_SECP521R1_SHA512, SSL_SIGN_RSA_PSS_RSAE_SHA512,
+  SSL_SIGN_RSA_PKCS1_SHA512, SSL_SIGN_MLDSA44, SSL_SIGN_MLDSA65,
+  SSL_SIGN_MLDSA87,
+};
+
+/* Sets cosmic's TLS policy on `ctx`: COSMIC_TLS_HYBRID_GROUPS and TLS 1.3
+ * alone, or, where `classical`, COSMIC_TLS_GROUPS and TLS 1.2 or 1.3;
+ * COSMIC_TLS13_CIPHERS and COSMIC_TLS12_CIPHERS; signature algorithms
+ * with no SHA-1, to sign with and to verify a peer's; and on a server
+ * its own order of groups and of TLS 1.2 suites over the client's, so
+ * that a client which lists a classical group first still gets a hybrid
+ * one where it offers one. (A TLS 1.3 suite follows the client's
+ * order.) False where AWS-LC refused one of them, its error queued. */
+static bool tls_policy (SSL_CTX *ctx, bool classical) {
+  SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
+  return SSL_CTX_set_min_proto_version(
+             ctx, classical ? TLS1_2_VERSION : TLS1_3_VERSION) == 1 &&
+         SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) == 1 &&
+         SSL_CTX_set1_groups_list(ctx, classical ? COSMIC_TLS_GROUPS
+                                                 : COSMIC_TLS_HYBRID_GROUPS) == 1 &&
+         SSL_CTX_set_ciphersuites(ctx, COSMIC_TLS13_CIPHERS) == 1 &&
+         SSL_CTX_set_strict_cipher_list(ctx, COSMIC_TLS12_CIPHERS) == 1 &&
+         SSL_CTX_set_signing_algorithm_prefs(
+             ctx, sign_algorithms,
+             sizeof sign_algorithms / sizeof sign_algorithms[0]) == 1 &&
+         SSL_CTX_set_verify_algorithm_prefs(
+             ctx, verify_algorithms,
+             sizeof verify_algorithms / sizeof verify_algorithms[0]) == 1;
+}
+
+/* What follows the error of a handshake that the policy without
+ * `classical` may have failed ([`refused_classical`]): how to opt in. */
+#define COSMIC_TLS_CLASSICAL_HINT                                             \
+  "the peer may offer no hybrid ML-KEM key exchange or no TLS 1.3, "          \
+  "which a connection takes by default; classical = true allows a "           \
+  "classical key exchange, open to a future quantum computer"
+
+/* Whether `words`, the error of a handshake, names a reason AWS-LC
+ * gives when a peer has no group or version in common with a policy
+ * without `classical`, or refuses such a ClientHello with an alert
+ * less apt than handshake_failure: the hint above then follows it.
+ * A server that ends or resets the connection with no alert leaves no
+ * reason to name, so the caller adds that case itself. */
+static bool refused_classical (const char *words) {
+  /* The reasons as AWS-LC names them, in the words of [`push_error`]. */
+  static const char *const reasons[] = {
+    "no shared group", "unsupported protocol", "wrong curve",
+    "no supported versions enabled", "sslv3 alert handshake failure",
+    "tlsv1 alert protocol version", "tlsv1 alert internal error",
+    "sslv3 alert illegal parameter", "unexpected eof",
+  };
+  for (size_t r = 0; r < sizeof reasons / sizeof reasons[0]; r++) {
+    if (strstr(words, reasons[r]) != NULL) return true;
+  }
+  return false;
+}
 
 /* The most protocols a configuration offers by ALPN, and the most
  * certificate and key pairs it holds. */
@@ -70,7 +177,7 @@ struct config {
    * certificate that verifies. */
   bool required;
   /* Whether it takes a classical key exchange and TLS 1.2
-   * (`cosmic_tls_policy`). */
+   * ([`tls_policy`]). */
   bool classical;
   int count;
   /* The protocols offered by ALPN, in the wire's form: each a length
@@ -253,11 +360,11 @@ static X509 *next_certificate (BIO *in, bool *found, bool *no_memory) {
   if (crt != NULL || !*found) return crt;
   uint32_t last = cosmic_aws_drain(no_memory);
   if (*no_memory) {
-    TLS_PUT_ERROR(CRYPTO, ERR_R_MALLOC_FAILURE);
+    OPENSSL_PUT_ERROR(CRYPTO, ERR_R_MALLOC_FAILURE);
   } else if (last != 0) {
-    ERR_put_error(ERR_GET_LIB(last), 0, ERR_GET_REASON(last), "core/tls.c", __LINE__);
+    ERR_put_error(ERR_GET_LIB(last), 0, ERR_GET_REASON(last), __FILE__, __LINE__);
   } else {
-    TLS_PUT_ERROR(ASN1, ASN1_R_DECODE_ERROR);
+    OPENSSL_PUT_ERROR(ASN1, ASN1_R_DECODE_ERROR);
   }
   return NULL;
 }
@@ -276,7 +383,7 @@ static bool chain_read (const char *pem, size_t size, struct pair *p) {
     if (crt == NULL) {
       ok = !found && p->leaf != NULL && pem_ended();
       if (!found && p->leaf == NULL && pem_ended()) {
-        TLS_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
+        OPENSSL_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
       }
       break;
     }
@@ -320,7 +427,7 @@ static const char *pair_parse (const char *cert, size_t cert_size,
     case EVP_PKEY_PQDSA:
     return NULL;
     default:
-    TLS_PUT_ERROR(SSL, SSL_R_UNKNOWN_CERTIFICATE_TYPE);
+    OPENSSL_PUT_ERROR(SSL, SSL_R_UNKNOWN_CERTIFICATE_TYPE);
     return "key";
   }
 }
@@ -347,59 +454,6 @@ static const char *pair_read (lua_State *L, int arg, int index,
   const char *what = pair_parse(cert, cert_size, key, key_size, p);
   lua_pop(L, 3);
   return what;
-}
-
-/* The most bytes an identity's cert, or its key, may take. */
-enum { identity_most = 1 << 20 };
-
-/* Frees what [`pair_parse`] read into `p`. */
-static void pair_free (struct pair *p) {
-  X509_free(p->leaf);
-  sk_X509_pop_free(p->chain, X509_free);
-  EVP_PKEY_free(p->key);
-  memset(p, 0, sizeof *p);
-}
-
-bool cosmic_tls_identity_chain (lua_State *L, const char *cert,
-                                size_t cert_size, const char *key,
-                                size_t key_size) {
-  if (cert_size > identity_most || key_size > identity_most) {
-    lua_pushstring(L, "too large: past 1 MiB");
-    return false;
-  }
-  /* The room the chain written again takes is made first, while nothing
-   * of the library's is held, since making it may raise: each
-   * certificate's PEM is about its PEM as given, and never past twice
-   * it and a header. */
-  size_t room_size = 2 * cert_size + 256;
-  luaL_Buffer b;
-  char *room = luaL_buffinitsize(L, &b, room_size);
-  struct pair p = {0};
-  const char *what = pair_parse(cert, cert_size, key, key_size, &p);
-  BIO *out = what == NULL ? BIO_new(BIO_s_mem()) : NULL;
-  bool written = out != NULL && PEM_write_bio_X509(out, p.leaf) == 1;
-  for (size_t i = 0; written && p.chain != NULL && i < sk_X509_num(p.chain); i++) {
-    written = PEM_write_bio_X509(out, sk_X509_value(p.chain, i)) == 1;
-  }
-  const uint8_t *pem = NULL;
-  size_t pem_size = 0;
-  if (written) {
-    written = BIO_mem_contents(out, &pem, &pem_size) == 1 && pem_size <= room_size;
-  }
-  if (written) memcpy(room, pem, pem_size);
-  pair_free(&p);
-  BIO_free(out);
-  if (!written) {
-    lua_pop(L, 1);
-    char where[64];
-    snprintf(where, sizeof where, "the identity's %s",
-             what != NULL ? what : "certificate chain");
-    push_error(L, where);
-    return false;
-  }
-  cosmic_aws_drain(NULL);
-  luaL_pushresultsize(&b, pem_size);
-  return true;
 }
 
 /* The number of ALPN protocols the table at `arg` lists, at most 8;
@@ -509,7 +563,7 @@ static int config_new (lua_State *L, bool client, int pairs_arg, int count,
     push_error(L, "configuring");
     return 2;
   }
-  if (!cosmic_tls_policy(c->ctx, classical)) {
+  if (!tls_policy(c->ctx, classical)) {
     lua_pushnil(L);
     push_error(L, "configuring");
     return 2;
@@ -594,7 +648,7 @@ static int roots_set (lua_State *L, struct config *c, const char *pem,
   }
   if (added == 0) {
     lua_pushnil(L);
-    if (ERR_peek_last_error() == 0) TLS_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
+    if (ERR_peek_last_error() == 0) OPENSSL_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
     push_error(L, "the roots");
     return 2;
   }
@@ -613,7 +667,7 @@ static int roots_set (lua_State *L, struct config *c, const char *pem,
  * unverified. Nil and why, where a pair cannot be read or its key is
  * not its certificate's, or `clients` holds no certificate. TLS 1.3
  * and the hybrid ML-KEM groups only, or, where `classical`, TLS 1.2
- * and the classical groups too (`cosmic_tls_policy`). */
+ * and the classical groups too ([`tls_policy`]). */
 static int tls_config (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_Integer count = luaL_len(L, 1);
@@ -677,7 +731,7 @@ static int tls_client (lua_State *L) {
     /* Read once for every client of the same roots: a client is made for
      * each connection of cosmic.http, and reading takes about 23 us a
      * root. */
-    X509_STORE *store = cosmic_trust_chosen_store(roots, roots_size, false);
+    X509_STORE *store = cosmic_trust_chosen_store(roots, roots_size);
     if (store == NULL) {
       lua_pushnil(L);
       lua_pushliteral(L, "tls: the roots: one is no certificate, or there "
@@ -913,8 +967,11 @@ enum { stop_failed = 0, stop_read = 1, stop_write = 2, stop_ended = 3 };
 /* `first` (nil or false), why, and what stopped the call, of the
  * session's answer `ret`: stop_read or stop_write where it waits for
  * the socket, why "", stop_ended at the peer's end, why "", or
- * stop_failed and why. */
-static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
+ * stop_failed and why. `lost`, where it is not NULL, is whether the
+ * socket ended or failed with the TLS over it in order: an alert that
+ * could not be sent leaves the reason it was sent for. */
+static int unfinished (lua_State *L, struct session *s, int ret, bool effect,
+                       bool *lost) {
   if (effect) {
     lua_pushboolean(L, 0);
   } else {
@@ -929,6 +986,7 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
   bool strict_hello = s->config->client && !s->config->classical &&
                       !SSL_is_init_finished(s->ssl);
   bool dropped = false;
+  bool gone = false;
   switch (error) {
     case SSL_ERROR_WANT_READ:
     stop = stop_read;
@@ -945,19 +1003,22 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
         (error == SSL_ERROR_SYSCALL ||
          (ERR_GET_LIB(code) == ERR_LIB_SSL &&
           ERR_GET_REASON(code) == SSL_R_UNEXPECTED_EOF_WHILE_READING))) {
+      gone = true;
       dropped = strict_hello;
       stop = strict_hello ? stop_failed : stop_ended;
     }
     break;
   }
+  /* With an errno and a reason of the library's, the reason came first. */
+  int failure = error == SSL_ERROR_SYSCALL ? s->failure : 0;
+  s->failure = 0;
+  if (lost != NULL) *lost = gone || (stop == stop_failed && failure != 0);
   if (stop != stop_failed) {
     lua_pushliteral(L, "");
   } else if (dropped) {
     lua_pushliteral(L, "tls: the server ended the connection during the "
                        "handshake; " COSMIC_TLS_CLASSICAL_HINT);
-  } else if (s->failure != 0) {
-    int failure = s->failure;
-    s->failure = 0;
+  } else if (failure != 0) {
     if (strict_hello && (failure == ECONNRESET || failure == EPIPE)) {
       lua_pushfstring(L, "tls: %s; %s", cosmic_errno_describe(failure, NULL),
                       COSMIC_TLS_CLASSICAL_HINT);
@@ -971,7 +1032,7 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
     push_error(L, "the session");
     const char *words = lua_tostring(L, -1);
     if (!s->config->classical && !SSL_is_init_finished(s->ssl) &&
-        words != NULL && cosmic_tls_refused_classical(words)) {
+        words != NULL && refused_classical(words)) {
       lua_pushfstring(L, "%s; %s", words, COSMIC_TLS_CLASSICAL_HINT);
       lua_replace(L, -2);
     }
@@ -1031,12 +1092,14 @@ static int tls_session (lua_State *L) {
   ERR_clear_error();
   pthread_once(&socket_method_once, socket_method_make);
   s->ssl = SSL_new(c->ctx);
-  if (s->ssl == NULL || socket_method == NULL) {
+  /* The callbacks read the session from there: one that could not be set
+   * would be NULL to them. */
+  if (s->ssl == NULL || socket_method == NULL ||
+      SSL_set_app_data(s->ssl, s) != 1) {
     lua_pushnil(L);
     push_error(L, "setting up a session");
     return 2;
   }
-  SSL_set_app_data(s->ssl, s);
   if (memory) {
     BIO *in = BIO_new(BIO_s_mem());
     BIO *out = BIO_new(BIO_s_mem());
@@ -1098,11 +1161,16 @@ static int tls_session (lua_State *L) {
 }
 
 /* handshake(): true once the handshake is done; false, why and what
- * stopped it otherwise, as `unfinished` says. */
+ * stopped it otherwise, as `unfinished` says, `lost` last. */
 static int session_handshake (lua_State *L) {
   struct session *s = checked_session(L);
   int ret = SSL_do_handshake(s->ssl);
-  if (ret != 1) return unfinished(L, s, ret, true);
+  if (ret != 1) {
+    bool lost = false;
+    int count = unfinished(L, s, ret, true, &lost);
+    lua_pushboolean(L, lost);
+    return count + 1;
+  }
   lua_pushboolean(L, 1);
   return 1;
 }
@@ -1111,13 +1179,27 @@ static int session_handshake (lua_State *L) {
  * that one call empties it. */
 enum { read_most = 65536 };
 
-/* Pushes the `got` bytes at `data`, a read's first, joined with what the
- * records the library read ahead hold, at most `max` in all. A session
- * over a socket takes nothing from it here: a receive may find an errno
- * or the peer's end, which is told once and would be lost behind these
- * bytes. What a record that fails says, the library says again at the
- * next read; it has sent its alert by then, so a write before that read
- * fails too, "protocol is shutdown". */
+/* Reads what the records the library read ahead hold into the `most` bytes
+ * at `into`: how many came. A session over a socket takes nothing from it
+ * here: a receive may find an errno or the peer's end, which is told once
+ * and would be lost behind the bytes read before. What a record that fails
+ * says, the library says again at the next read; it has sent its alert by
+ * then, so a write before that read fails too, "protocol is shutdown". */
+static size_t read_held (struct session *s, unsigned char *into, size_t most) {
+  size_t got = 0;
+  s->held_only = true;
+  while (got < most && SSL_has_pending(s->ssl)) {
+    int more = SSL_read(s->ssl, into + got, (int)(most - got));
+    if (more <= 0) break;
+    got += (size_t)more;
+  }
+  s->held_only = false;
+  ERR_clear_error();
+  return got;
+}
+
+/* Pushes the `got` bytes at `data`, joined with what the library still
+ * holds, at most `max` in all. */
 static int push_held (lua_State *L, struct session *s,
                       const unsigned char *data, size_t got, size_t max) {
   /* No more than the library's buffer can hold beside them. */
@@ -1126,14 +1208,7 @@ static int push_held (lua_State *L, struct session *s,
   luaL_Buffer b;
   char *into = luaL_buffinitsize(L, &b, max);
   memcpy(into, data, got);
-  s->held_only = true;
-  while (got < max && SSL_has_pending(s->ssl)) {
-    int more = SSL_read(s->ssl, into + got, (int)(max - got));
-    if (more <= 0) break;
-    got += (size_t)more;
-  }
-  s->held_only = false;
-  ERR_clear_error();
+  got += read_held(s, (unsigned char *)into + got, max - got);
   luaL_pushresultsize(&b, got);
   return 1;
 }
@@ -1170,12 +1245,16 @@ static int session_read (lua_State *L) {
     lua_pushinteger(L, stop_failed);
     return 3;
   }
-  if (got <= 0) return unfinished(L, s, got, false);
+  if (got <= 0) return unfinished(L, s, got, false, NULL);
   if (max > read_most) max = read_most;
-  if (max > got && SSL_has_pending(s->ssl)) {
-    return push_held(L, s, data, (size_t)got, (size_t)max);
+  /* The rest goes into `data` first: what is held behind a small answer is
+   * often no bytes, as a close_notify, and is worth no buffer of `max`. */
+  size_t all = (size_t)got;
+  all += read_held(s, data + all, (size_t)want - all);
+  if (all == sizeof data && (size_t)max > all && SSL_has_pending(s->ssl)) {
+    return push_held(L, s, data, all, (size_t)max);
   }
-  lua_pushlstring(L, (const char *)data, (size_t)got);
+  lua_pushlstring(L, (const char *)data, all);
   return 1;
 }
 
@@ -1207,7 +1286,7 @@ static int session_write (lua_State *L) {
     lua_pushinteger(L, took);
     return 1;
   }
-  return unfinished(L, s, took, false);
+  return unfinished(L, s, took, false, NULL);
 }
 
 /* close_notify(): true once the alert that ends the session is sent;
@@ -1215,7 +1294,7 @@ static int session_write (lua_State *L) {
 static int session_close_notify (lua_State *L) {
   struct session *s = checked_session(L);
   int ret = SSL_shutdown(s->ssl);
-  if (ret < 0) return unfinished(L, s, ret, true);
+  if (ret < 0) return unfinished(L, s, ret, true, NULL);
   lua_pushboolean(L, 1);
   return 1;
 }

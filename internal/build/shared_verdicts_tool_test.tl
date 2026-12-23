@@ -27,7 +27,7 @@ local support = require("internal.build.test_support_fixture")
 Test.policy{
   profiles = { "cosmic" },
   grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
 }
 
 --- Runs `cosmic test` on `root` with `words` after it, returning what
@@ -148,7 +148,6 @@ local function seeded(tmp: string): mut {string:string}, Said, string
   env["OUTSIDE"] = tmp .. "/outside"
   env["FLAVOUR"] = "sweet"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   local function said(name: string, root: string, wanted: string, words?: {string}): string
     local text = run(root, tmp .. "/" .. name .. ".out", env, words)
     assert(text:find(wanted, 1, true), name .. ": " .. text)
@@ -280,7 +279,6 @@ local function test_a_database_sqlite_reads_is_keyed_by_its_contents(tmp: string
   local env = environment()
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   local function database_checkout(root: string, value: string)
     assert(Fs.mkdirs(root .. "/suite"))
     local db = assert(Sqlite.open(root .. "/suite/data.db", { writable = true }))
@@ -347,7 +345,6 @@ local function linked(tmp: string): mut {string:string}
   local env = environment()
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   link_checkout(tmp .. "/first", "a")
   local first = run(tmp .. "/first", tmp .. "/first.out", env)
   assert(first:find("2 ran, 0 stood", 1, true), first)
@@ -388,7 +385,6 @@ local function test_a_database_attached_through_the_store_is_keyed_by_its_conten
   local env = environment()
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   local function attached_checkout(root: string, value: string)
     assert(Fs.mkdirs(root .. "/suite"))
     local db = assert(Sqlite.open(root .. "/suite/data.db", { writable = true }))
@@ -452,7 +448,6 @@ local function test_a_database_in_a_tests_own_directory_through_a_linked_temp_st
   local env = environment()
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["TMPDIR"] = tmp .. "/temp"
   -- Unsandboxed, as on macOS, whose /var the link stands for: a
   -- sandboxed worker's directory is in its scratch directory, reached
@@ -485,7 +480,6 @@ local function test_a_read_of_the_builds_output_is_keyed_by_its_bytes(tmp: strin
   local env = environment()
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   local function said(name: string, tool: string, wanted: string): string
     local root = tmp .. "/" .. name
     assert(Fs.mkdirs(root .. "/suite"))
@@ -566,10 +560,27 @@ local function test_a_row_whose_key_this_checkout_does_not_reach_does_not_stand(
   assert(second:find("host kernel %x+, host %x+, system %x+, runtime %x+") ~= nil, second)
 end
 
---- A cache that cannot be read -- its pages overwritten, or this
---- format's table in another shape -- is said so once and done without:
---- the run runs what it must and passes.
-local function test_a_cache_that_cannot_answer_is_done_without(tmp: string)
+--- A run whose workers nothing holds to what they declare shares through a cache it names, unless it was told to
+--- share only what a sandbox held: an edit of a file no test declares may move what such a test says.
+local function test_an_unsandboxed_run_may_be_told_to_share_nothing(tmp: string)
+  local env = environment()
+  env["COSMIC_TEST_SANDBOX"], env["FLAVOUR"], env["OUTSIDE"] = "0", "sweet", tmp
+  env["COSMIC_VERDICT_CACHE"] = tmp .. "/verdicts.db"
+  env["COSMIC_TEST_NO_SHARED"] = "unsandboxed"
+  checkout(tmp .. "/first", "one\n")
+  local told = run(tmp .. "/first", tmp .. "/first.out", env, { "suite/reads_test.tl" })
+  assert(told:find("sharing no verdicts", 1, true), told)
+  assert(not assert(Fs.status(tmp .. "/verdicts.db")).exists, "the run kept verdicts")
+  env["COSMIC_TEST_NO_SHARED"] = nil
+  checkout(tmp .. "/second", "one\n")
+  local untold = run(tmp .. "/second", tmp .. "/second.out", env, { "suite/reads_test.tl" })
+  assert(not untold:find("sharing no verdicts", 1, true), untold)
+  assert(assert(Fs.status(tmp .. "/verdicts.db")).exists, "the run kept no verdicts")
+end
+
+--- A cache whose pages are overwritten is said so once and done without: the run runs what it must, passes, and
+--- empties the file in its place, which the next run fills.
+local function test_a_damaged_cache_is_done_without_and_emptied(tmp: string)
   local env = environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["FLAVOUR"] = "sweet"
@@ -581,23 +592,26 @@ local function test_a_cache_that_cannot_answer_is_done_without(tmp: string)
   local bytes = assert(Fs.read(corrupt))
   assert(#bytes > 4096, "more than one page")
   assert(Fs.write(corrupt, bytes:sub(1, 4096) .. string.rep("\xff", #bytes - 4096)))
-  local before = assert(Fs.stat(corrupt))
-  local damaged = assert(Fs.read(corrupt))
   local sibling = corrupt .. ".corrupt-older"
   assert(Fs.write(sibling, "earlier evidence"))
-  for _, name in ipairs({ "second", "third" }) do
-    checkout(tmp .. "/" .. name, "one\n")
-    local output = run(tmp .. "/" .. name, tmp .. "/" .. name .. ".out", env,
-      { "suite/reads_test.tl" })
-    assert(output:find("4 ran, 0 stood", 1, true), output)
-    local _, complaints = output:gsub("running without them", "")
-    assert(complaints == 1, output)
-    assert(not output:find("moved aside", 1, true), output)
-    local after = assert(Fs.stat(corrupt))
-    assert(after.ino == before.ino and after.dev == before.dev)
-    assert(assert(Fs.read(corrupt)) == damaged and assert(Fs.read(sibling)) == "earlier evidence")
-    assert(#assert(Fs.list(Fs.dirname(corrupt))) == 2, "a cache was renamed or replaced")
-  end
+  checkout(tmp .. "/second", "one\n")
+  local second = run(tmp .. "/second", tmp .. "/second.out", env, { "suite/reads_test.tl" })
+  assert(second:find("4 ran, 0 stood", 1, true), second)
+  local _, complaints = second:gsub("it was damaged, and is now empty for the next run to fill; running without them", "")
+  assert(complaints == 1, second)
+  assert(assert(Fs.read(sibling)) == "earlier evidence")
+  checkout(tmp .. "/third", "one\n")
+  local third = run(tmp .. "/third", tmp .. "/third.out", env, { "suite/reads_test.tl" })
+  assert(third:find("4 ran, 0 stood", 1, true) and not third:find("shared verdicts: ", 1, true), third)
+  checkout(tmp .. "/fourth", "one\n")
+  local fourth = run(tmp .. "/fourth", tmp .. "/fourth.out", env, { "suite/reads_test.tl" })
+  assert(fourth:find(corrupt .. " holds 4 rows, 4 of them of those tests", 1, true), "the emptied cache kept nothing: " .. fourth)
+  -- One that does not open for it is left where what is damaged is its schema, and the run says what to do.
+  local filled = assert(Fs.read(corrupt))
+  assert(Fs.write(corrupt, ("\0"):rep(4096) .. filled:sub(4097)))
+  local fifth = run(tmp .. "/fourth", tmp .. "/fifth.out", env, { "suite/reads_test.tl" })
+  assert(fifth:find("if nothing else uses " .. corrupt .. ", remove it, and a run makes it again; running without them", 1,
+    true), fifth)
 end
 
 --- A cache holding this format's table in the shape of none is said so
@@ -692,7 +706,6 @@ local function test_a_failure_here_is_not_answered_from_elsewhere(tmp: string)
   local env = environment()
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["FLAVOUR"] = "sweet"
   assert(Fs.mkdirs(tmp .. "/outside"))
   env["OUTSIDE"] = tmp .. "/outside"
@@ -733,7 +746,6 @@ local function early_suite(tmp: string): mut {string:string}, string
   local env = environment()
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   assert(Fs.mkdirs(tmp .. "/outside"))
   assert(Fs.write(tmp .. "/outside/f", "out\n"))
   env["OUTSIDE"] = tmp .. "/outside"
@@ -828,7 +840,7 @@ local function seeded_as_another_host(tmp: string, extra: {string:string},
   assert(Fs.mkdirs(root .. "/outside"))
   assert(Fs.write(root .. "/outside/f", "out\n"))
   local cache = root .. "/cache/verdicts.db"
-  local as_a = varied(environment(), { "COSMIC_TEST_ALL", "COSMIC_SANDBOX" }, {
+  local as_a = varied(environment(), { "COSMIC_TEST_ALL" }, {
     COSMIC_VERDICT_CACHE = cache, OUTSIDE = root .. "/outside", FLAVOUR = "sweet",
     COSMIC_HOST_ID = "host-a" })
   checkout(root .. "/first", "one\n")

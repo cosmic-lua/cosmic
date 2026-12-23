@@ -19,7 +19,7 @@ local function test_parse_reads_each_transaction_exactly()
   local parsed, why = ledger.parse(CSV)
   assert(parsed ~= nil, why)
   local txs: {ledger.Transaction} = parsed.transactions
-  assert(#txs == 5, #txs .. " transactions")
+  assert(#txs == 5, tostring(#txs) .. " transactions")
   local first = txs[1]
   assert(first.line == 2, "line " .. tostring(first.line))
   assert(first.at == 1769920200, "at " .. tostring(first.at))
@@ -38,7 +38,7 @@ local function test_parse_names_each_record_it_skips()
   local skipped: {ledger.Skip} = parsed.skipped
   local lines: mut {string} = {}
   for _, skip in ipairs(skipped) do
-    assert(skip.reason ~= nil and skip.reason ~= "", "no reason for line " .. skip.line)
+    assert(tostring(skip.reason) ~= "nil" and skip.reason ~= "", "no reason for line " .. tostring(skip.line))
     lines[#lines + 1] = tostring(skip.line)
   end
   assert(table.concat(lines, ",") == "6,8,9", "skipped lines " .. table.concat(lines, ","))
@@ -65,8 +65,8 @@ local function test_summarize_groups_by_month_in_a_zone()
   local report, why = ledger.summarize(txs, { zone = "America/New_York" })
   assert(report ~= nil, why)
   local r: ledger.Report = report
-  assert(r.rows == 3, "rows " .. r.rows)
-  assert(#r.months == 2, #r.months .. " months")
+  assert(r.rows == 3, "rows " .. tostring(r.rows))
+  assert(#r.months == 2, tostring(#r.months) .. " months")
   local jan: ledger.Month = r.months[1]
   assert(jan.month == "2026-01" and jan.total_cents == 1250 and jan.categories["food"] == 1250,
     "January in New York")

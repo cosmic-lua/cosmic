@@ -10,25 +10,21 @@ local interrupt_fixture = require("internal.build.interrupt_fixture")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
-local Both = require("internal.build.http_both_fixture")
 local Test = require("cosmic.test")
+local Testing = require("cosmic.clock.testing")
 local sys = require("cosmic.sys")
 local Time = require("cosmic.time")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
+local MistypedFixture = require("internal.build.mistyped_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
 local url = "http://cosmic.test/"
 
---- A whole reply numbered `n`: a status line, `head`'s header lines, and
---- `body`, closing the connection after it.
-local function reply(n: integer, status: string, head: string, body?: string): string
-  body = body or ""
-  return "HTTP/1.1 " .. status .. "\r\nX-N: " .. tostring(n) .. "\r\n" .. head ..
-    "Content-Length: " .. tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.numbered
 
 local function test_a_429_with_retry_after_zero_is_sent_again()
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60), retry = { attempts = 2 }, script = {
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60), retry = { attempts = 2 }, script = {
     reply(1, "429 Too Many Requests", "Retry-After: 0\r\n", "slow down"),
     reply(2, "200 OK", "", "fine"),
   } }))
@@ -38,7 +34,7 @@ local function test_a_429_with_retry_after_zero_is_sent_again()
 end
 
 local function test_without_retry_a_429_is_returned()
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60), script = {
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60), script = {
     reply(1, "429 Too Many Requests", "Retry-After: 0\r\n"), reply(2, "200 OK", ""),
   } }))
   assert(got.status == 429 and got.headers["x-n"] == "1", tostring(got.status))
@@ -51,23 +47,23 @@ local function test_a_503_every_time_returns_the_last_after_the_attempts()
     reply(3, "503 Service Unavailable", ""),
     reply(4, "200 OK", ""),
   }
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60), retry = { attempts = 3, backoff_ns = 0 }, script = script }))
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60), retry = { attempts = 3, backoff_ns = 0 }, script = script }))
   assert(got.status == 503, tostring(got.status))
   assert(got.headers["x-n"] == "3", "the request was sent " .. tostring(got.headers["x-n"]) .. " times")
 end
 
 local function test_a_500_is_retried_only_when_statuses_names_it()
   local script = { reply(1, "500 Internal Server Error", ""), reply(2, "200 OK", "") }
-  local plain = assert(Both.get(url, { timeout_ns = Clock.seconds(60), retry = { attempts = 2, backoff_ns = 0 }, script = script }))
+  local plain = assert(Http.get(url, { timeout_ns = Clock.seconds(60), retry = { attempts = 2, backoff_ns = 0 }, script = script }))
   assert(plain.status == 500 and plain.headers["x-n"] == "1", tostring(plain.status))
-  local named = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
+  local named = assert(Http.get(url, { timeout_ns = Clock.seconds(60),
     retry = { attempts = 2, backoff_ns = 0, statuses = { 500 } }, script = script,
   }))
   assert(named.status == 200 and named.headers["x-n"] == "2", tostring(named.status))
 end
 
 local function test_a_post_body_is_sent_again()
-  local response = assert(Both.open(url, { timeout_ns = Clock.seconds(60),
+  local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
     method = "POST", body = "payload",
     retry = { attempts = 2, backoff_ns = 0 },
     script = { reply(1, "503 Service Unavailable", ""), reply(2, "200 OK", "") },
@@ -83,7 +79,7 @@ local function test_a_retry_after_beyond_max_wait_returns_the_response_at_once()
   local began = Clock.monotonic_ns()
   -- The first 429 is within the limit and retried, the second beyond it
   -- and returned, so a request that never retries fails here too.
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60),
     retry = { attempts = 4, backoff_ns = 0, max_wait_ns = Clock.seconds(5) },
     script = {
       reply(1, "429 Too Many Requests", "Retry-After: 0\r\n"),
@@ -96,7 +92,7 @@ local function test_a_retry_after_beyond_max_wait_returns_the_response_at_once()
 end
 
 local function test_one_attempt_sends_the_request_once()
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60),
     retry = { attempts = 1, backoff_ns = 0 },
     script = { reply(1, "503 Service Unavailable", ""), reply(2, "200 OK", "") },
   }))
@@ -104,13 +100,12 @@ local function test_one_attempt_sends_the_request_once()
 end
 
 local function test_a_backoff_above_max_wait_is_capped()
-  local began = Clock.monotonic_ns()
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
-    retry = { attempts = 2, backoff_ns = Clock.seconds(30), max_wait_ns = Clock.ms(200) },
+  local time <close> = Testing.hold()
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60),
+    retry = { attempts = 2, backoff_ns = Clock.seconds(30), max_wait_ns = Clock.seconds(20) },
     script = { reply(1, "503 Service Unavailable", ""), reply(2, "200 OK", "") },
   }))
-  local waited = Clock.monotonic_ns() - began
-  assert(waited >= Clock.ms(150) and waited < Clock.seconds(5), tostring(waited))
+  assert(time:passed() == Clock.seconds(20), tostring(time:passed()))
   assert(got.status == 200, tostring(got.status))
 end
 
@@ -120,7 +115,7 @@ end
 local function test_a_retry_after_with_leading_zeros_or_padding_is_read()
   for _, value in ipairs({ "0000000000000", " \t0 \t", "000" }) do
     local began = Clock.monotonic_ns()
-    local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
+    local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60),
       retry = { attempts = 2, backoff_ns = 0, max_wait_ns = Clock.seconds(6) },
       script = {
         reply(1, "429 Too Many Requests", "Retry-After: " .. value .. "\r\n"),
@@ -135,7 +130,7 @@ end
 local function test_a_retry_after_date_in_the_past_is_no_wait()
   local began = Clock.monotonic_ns()
   local past = Time.format_http(Clock.now_ns() - Clock.seconds(3600))
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60),
     -- A backoff that would show if the date were not read.
     retry = { attempts = 2, backoff_ns = Clock.seconds(30) },
     script = {
@@ -148,28 +143,26 @@ local function test_a_retry_after_date_in_the_past_is_no_wait()
 end
 
 local function test_a_retry_after_date_ahead_is_waited_out()
-  local ahead = Time.format_http(Clock.now_ns() + Clock.ms(1500))
-  local began = Clock.monotonic_ns()
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
-    retry = { attempts = 2, backoff_ns = 0 },
+  local time <close> = Testing.hold({ wall_ns = Clock.seconds(1000000000) })
+  local ahead = Time.format_http(Clock.now_ns() + Clock.seconds(90))
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60),
+    retry = { attempts = 2, backoff_ns = 0, max_wait_ns = Clock.minutes(5) },
     script = {
       reply(1, "429 Too Many Requests", "Retry-After: " .. ahead .. "\r\n"),
       reply(2, "200 OK", ""),
     },
   }))
-  local waited = Clock.monotonic_ns() - began
-  -- The date has whole seconds, so the wait is between 0.5 and 1.5 s.
-  assert(waited >= Clock.ms(400) and waited < Clock.seconds(3), tostring(waited))
+  assert(time:passed() == Clock.seconds(90), tostring(time:passed()))
   assert(got.status == 200, tostring(got.status))
 end
 
 local function test_without_retry_after_the_backoff_is_waited()
-  local began = Clock.monotonic_ns()
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
-    retry = { attempts = 2, backoff_ns = Clock.ms(300) },
+  local time <close> = Testing.hold()
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60),
+    retry = { attempts = 2, backoff_ns = Clock.seconds(3) },
     script = { reply(1, "503 Service Unavailable", ""), reply(2, "200 OK", "") },
   }))
-  assert(Clock.monotonic_ns() - began >= Clock.ms(250))
+  assert(time:passed() == Clock.seconds(3), tostring(time:passed()))
   assert(got.status == 200, tostring(got.status))
 end
 
@@ -191,7 +184,7 @@ local function test_a_download_retries_a_429_then_writes_the_body(tmp: string)
 end
 
 local function test_a_request_retries_with_its_method()
-  local got = assert(Both.request("PUT", url, { timeout_ns = Clock.seconds(60),
+  local got = assert(Http.request("PUT", url, { timeout_ns = Clock.seconds(60),
     body = "x", retry = { attempts = 2, backoff_ns = 0 },
     script = { reply(1, "503 Service Unavailable", ""), reply(2, "200 OK", "", "done") },
   }))
@@ -242,7 +235,7 @@ end
 local function test_an_attempt_that_followed_a_redirect_leaves_the_next_the_entries_after_it()
   -- The first attempt uses entries 1 and 2 (the redirect and the 429),
   -- so the second must read entry 3, not entry 2 again.
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60), retry = { attempts = 2, backoff_ns = 0 }, script = {
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60), retry = { attempts = 2, backoff_ns = 0 }, script = {
     reply(1, "302 Found", "Location: http://cosmic.test/elsewhere\r\n"),
     reply(2, "429 Too Many Requests", "Retry-After: 0\r\n"),
     reply(3, "200 OK", "", "fine"),
@@ -254,7 +247,7 @@ local function test_an_attempt_that_followed_a_redirect_leaves_the_next_the_entr
 end
 
 local function test_a_failed_open_is_not_retried()
-  local response, why = Both.open(url, { timeout_ns = Clock.seconds(60),
+  local response, why = Http.open(url, { timeout_ns = Clock.seconds(60),
     retry = { attempts = 3, backoff_ns = 0 },
     script = {},
   })
@@ -304,23 +297,7 @@ local function test_a_policy_of_the_wrong_shape_raises_naming_the_option(tmp: st
   assert(not assert(Fs.status(tmp .. "/never")).exists)
 end
 
---- The message of the raise that calling `entry` with `literal`, Lua source,
---- ends in. `load` reads the source as plain Lua, which the checker does not
---- type, so `entry` is handed a value of a Lua type its parameter does not
---- declare, with no cast. `entry` is a function of this file, so the raise
---- is blamed on it, the caller.
-local function raised_with(literal: string, entry: any): string
-  -- A checked run (`cosmic test --check-types`) checks a typed parameter on entry, so the
-  -- mistyped value is refused there before the option's own check can see it.
-  if Test.mode().types_checked then
-    Test.skip("a checked run refuses the mistyped value at the typed parameter it is handed to, first")
-  end
-  local chunk = assert(load("local entry = ...\nlocal ok, err = pcall(entry, " .. literal ..
-      ")\nif ok then return \"no raise\" end\nreturn tostring(err)", "=mistyped"))
-  local said = chunk(entry)
-  assert(said is string, "the chunk answered no string")
-  return said
-end
+local call_with, raised = MistypedFixture.call_with, MistypedFixture.raised
 
 --- A policy of the wrong Lua type (attempts "3", a fractional span, statuses
 --- 429) raises naming the option, from each entry point, with a first reply
@@ -359,7 +336,7 @@ local function test_a_policy_of_the_wrong_lua_type_raises_naming_the_option(tmp:
       end,
     }
     for name, entry in pairs(entries) do
-      local err = raised_with(case.literal, entry)
+      local err = raised(assert(load(call_with(case.literal), "=mistyped")), entry)
       assert(err:find("http: " .. option .. " must be", 1, true) ~= nil, name .. " " .. case.literal .. ": " .. err)
       assert(err:find("http_retry_test:", 1, true) ~= nil, name .. " " .. case.literal .. ": " .. err)
     end
@@ -386,7 +363,7 @@ local function test_a_retry_that_is_no_table_raises_naming_the_option(tmp: strin
       end,
     }
     for name, entry in pairs(entries) do
-      local err = raised_with(literal, entry)
+      local err = raised(assert(load(call_with(literal), "=mistyped")), entry)
       assert(err:find("http: opts.retry must be a table", 1, true) ~= nil, name .. " " .. literal .. ": " .. err)
       assert(err:find("http_retry_test:", 1, true) ~= nil, name .. " " .. literal .. ": " .. err)
     end

@@ -7,12 +7,14 @@
 --- trusts `d.pem` itself.
 
 local Acme = require("cosmic.acme")
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Key = require("cosmic.key")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Tls = require("cosmic.tls")
@@ -20,6 +22,7 @@ local sys = require("cosmic.sys")
 local Server = require("cosmic.http.server")
 local Test = require("cosmic.test")
 local acme_fixture = require("internal.build.acme_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -28,11 +31,6 @@ local type FakeCa = acme_fixture.Server
 
 --- How long a request here waits for what the server never fails to do.
 local WAIT <const> = Clock.seconds(20)
-
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
 
 --- Where the clear listener of a server under test listens: 127.0.0.1 at
 --- `port`, which is 0 until it listens. The server listens at port 0 and
@@ -54,7 +52,7 @@ end
 --- challenge fetches the right response from 127.0.0.1 at `clear.port`.
 local function fake_ca(clear: Clear): FakeCa
   local ca = acme_fixture.new_server()
-  ca.chain = fixture("d.pem")
+  ca.chain = TlsFixture.read("d.pem")
   ca.check = function(_domain: string, token: string): string
     assert(clear.port ~= 0, "the CA checked before the clear listener listened")
     local got, _ = Http.get("http://127.0.0.1:" .. tostring(clear.port) .. "/.well-known/acme-challenge/" .. token,
@@ -71,7 +69,7 @@ local function auto_of(dir: string, ca: FakeCa, names?: {string}): Acme.Auto
   return Acme.auto({
     names = names or { "localhost" }, dir = dir, terms_agreed = true,
     directory = BASE .. "/directory", request = ca.request, pause = acme_fixture.no_pause,
-    key = assert(Key.decode(fixture("a.key"))),
+    key = assert(Key.decode(TlsFixture.read("a.key"))),
   })
 end
 
@@ -99,7 +97,7 @@ local function serve(auto: Acme.Auto, clear: Clear): Served, boolean, string
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       served.ready = true
       local port = assert(addresses[1]).port
-      local got = assert(Http.get("https://localhost:" .. tostring(port) .. "/", { ca = fixture("d.pem"), timeout_ns = WAIT }))
+      local got = assert(Http.get("https://localhost:" .. tostring(port) .. "/", { ca = TlsFixture.read("d.pem"), timeout_ns = WAIT }))
       served.https = got.body
       local plain = assert(Http.get("http://127.0.0.1:" .. tostring(clear.port) .. "/a?b=1",
         { follow = false, timeout_ns = WAIT }))
@@ -130,7 +128,7 @@ local function test_a_restart_serves_the_kept_certificate_and_asks_the_ca_nothin
   local _, ok, why = serve(auto_of(dir, fake_ca(clear)), clear)
   assert(ok, why)
   local silent = acme_fixture.new_server()
-  silent.request = function(_m: string, url: string, _o: Http.RequestOptions): Http.Body?, string
+  silent.request = function(_m: string, url: string, _o: Http.RequestOptions): Http.Reply?, string
     error("the CA was asked for " .. url)
   end
   local served, restarted, trouble = serve(auto_of(dir, silent), { port = 0 })
@@ -150,7 +148,7 @@ local function test_a_kept_certificate_that_misses_a_name_is_issued_again(tmp: s
   local ca = fake_ca(clear)
   ca.check = function(_domain: string, _token: string): string return "valid" end
   local request = ca.request
-  ca.request = function(m: string, url: string, o: Http.RequestOptions): Http.Body?, string
+  ca.request = function(m: string, url: string, o: Http.RequestOptions): Http.Reply?, string
     asked = true
     return request(m, url, o)
   end
@@ -159,7 +157,7 @@ local function test_a_kept_certificate_that_misses_a_name_is_issued_again(tmp: s
   assert(asked, "the CA was not asked")
   -- The fake CA hands back `d.pem` all the same, which is refused and
   -- not kept in place of the one there.
-  assert(not loaded and refused:find("not the names asked for", 1, true) ~= nil, refused)
+  assert(not loaded and tostring(refused):find("not the names asked for", 1, true) ~= nil, refused)
   assert(assert(Fs.read(dir .. "/certificate.pem")) == kept, "the kept certificate was written over")
 end
 
@@ -202,7 +200,7 @@ local function test_only_what_may_mend_is_tried_again(tmp: string)
   local function again(name: string, ca: FakeCa, wanted: string, names?: {string}): boolean
     local auto = auto_of(tmp .. "/" .. name, ca, names)
     local loaded, why = auto.certs:load()
-    assert(not loaded and why:find(wanted, 1, true) ~= nil, why)
+    assert(not loaded and tostring(why):find(wanted, 1, true) ~= nil, why)
     return auto.again()
   end
   --- A CA that passes every check, but answers what `path` ends with `status`.
@@ -210,14 +208,14 @@ local function test_only_what_may_mend_is_tried_again(tmp: string)
     local ca = fake_ca({ port = 0 })
     ca.check = function(_domain: string, _token: string): string return "valid" end
     local request = ca.request
-    ca.request = function(m: string, url: string, o: Http.RequestOptions): Http.Body?, string
+    ca.request = function(m: string, url: string, o: Http.RequestOptions): Http.Reply?, string
       if url:sub(-#path) ~= path then return request(m, url, o) end
       return { status = status, headers = {}, body = "{}" }, ""
     end
     return ca
   end
   local down = acme_fixture.new_server()
-  down.request = function(_m: string, _url: string, _o: Http.RequestOptions): Http.Body?, string
+  down.request = function(_m: string, _url: string, _o: Http.RequestOptions): Http.Reply?, string
     return nil, "timed out"
   end
   assert(again("down", down, "timed out"))
@@ -237,7 +235,7 @@ local function test_only_what_may_mend_is_tried_again(tmp: string)
   -- No http-01 offered: the authorization left pending waits for no check.
   local other = answering("/none", 500)
   local request = other.request
-  other.request = function(m: string, url: string, o: Http.RequestOptions): Http.Body?, string
+  other.request = function(m: string, url: string, o: Http.RequestOptions): Http.Reply?, string
     local body, why = request(m, url, o)
     if body == nil then return nil, why end
     return { status = body.status, headers = body.headers, body = (body.body:gsub("http%-01", "other-01")) }, ""
@@ -246,7 +244,7 @@ local function test_only_what_may_mend_is_tried_again(tmp: string)
   -- The same for a second name, once the first's challenge is presented.
   local second = answering("/none", 500)
   local asked = second.request
-  second.request = function(m: string, url: string, o: Http.RequestOptions): Http.Body?, string
+  second.request = function(m: string, url: string, o: Http.RequestOptions): Http.Reply?, string
     local body, why = asked(m, url, o)
     if body == nil or body.body:find('"other.test"', 1, true) == nil then return body, why end
     return { status = body.status, headers = body.headers, body = (body.body:gsub("http%-01", "other-01")) }, ""
@@ -344,7 +342,7 @@ local function test_web_serve_takes_an_auto_as_its_acme(tmp: string)
     on_listen = listens(clear),
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local tls_port = assert(addresses[1]).port
-      local got = assert(Http.get("https://localhost:" .. tostring(tls_port) .. "/", { ca = fixture("d.pem"), timeout_ns = WAIT }))
+      local got = assert(Http.get("https://localhost:" .. tostring(tls_port) .. "/", { ca = TlsFixture.read("d.pem"), timeout_ns = WAIT }))
       local plain = assert(Http.get("http://127.0.0.1:" .. tostring(clear.port) .. "/", { follow = false, timeout_ns = WAIT }))
       seen = got.body .. " " .. tostring(plain.status)
       server:stop()
@@ -380,7 +378,7 @@ local function test_a_clear_request_keeps_the_servers_body_limit_under_acme(tmp:
       local over_tls = "https://localhost:" .. tostring(assert(addresses[1]).port) .. "/up"
       local in_clear = "http://127.0.0.1:" .. tostring(clear.port) .. "/up"
       local function sent(url: string, size: integer)
-        local got = assert(Http.request("POST", url, { body = ("x"):rep(size), ca = fixture("d.pem"), follow = false, timeout_ns = WAIT }))
+        local got = assert(Http.request("POST", url, { body = ("x"):rep(size), ca = TlsFixture.read("d.pem"), follow = false, timeout_ns = WAIT }))
         table.insert(seen, tostring(got.status))
       end
       sent(over_tls, 500)
@@ -395,12 +393,12 @@ end
 local function test_a_kept_certificate_with_another_key_is_issued_again(tmp: string)
   local dir = tmp .. "/acme"
   assert(Fs.mkdirs(dir, 0x1c0))
-  assert(Fs.write(dir .. "/certificate.pem", fixture("a.pem") .. fixture("b.key"), 0x180))
+  assert(Fs.write(dir .. "/certificate.pem", TlsFixture.read("a.pem") .. TlsFixture.read("b.key"), 0x180))
   local asked = false
   local ca = fake_ca({ port = 0 })
   ca.check = function(_domain: string, _token: string): string return "valid" end
   local request = ca.request
-  ca.request = function(m: string, url: string, o: Http.RequestOptions): Http.Body?, string
+  ca.request = function(m: string, url: string, o: Http.RequestOptions): Http.Reply?, string
     asked = true
     return request(m, url, o)
   end
@@ -410,8 +408,9 @@ local function test_a_kept_certificate_with_another_key_is_issued_again(tmp: str
 end
 
 --- A SIGTERM while the first load waits stops the server cleanly: true,
---- `on_stop` called and `on_ready` not, as for a stop at any other time.
-local function test_a_signal_during_the_first_load_is_a_clean_stop()
+--- `on_stop` called and `on_ready` not, as for a stop at any other time,
+--- with a `clear` listener or none.
+local function a_signal_during_the_first_load_is_a_clean_stop(clear: {Net.Address})
   local stopped = false
   local ready = false
   local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
@@ -422,7 +421,7 @@ local function test_a_signal_during_the_first_load_is_a_clean_stop()
   -- Released below: the server's guard does not deliver it again.
   local outer <close> = assert(Signal.guard())
   local ok, why = Net.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, tls = certs,
+    listeners = { Net.tcp("127.0.0.1", 0) }, clear = clear, tls = certs,
     serve = function(_conn: Net.Conn) end,
     on_ready = function(_a: {Net.Address}, _s: Net.Server) ready = true end,
     on_stop = function(_s: Net.Server) stopped = true end,
@@ -433,6 +432,85 @@ local function test_a_signal_during_the_first_load_is_a_clean_stop()
     local got, _ = outer:release()
     assert(got == sys.SIGTERM)
   end
+end
+
+local function test_a_signal_during_the_first_load_is_a_clean_stop()
+  a_signal_during_the_first_load_is_a_clean_stop({ Net.tcp("127.0.0.1", 0) })
+end
+
+local function test_a_signal_during_the_first_load_with_no_clear_listener_is_a_clean_stop()
+  a_signal_during_the_first_load_is_a_clean_stop({})
+end
+
+--- Closed as its task ends: whether it has.
+local class Ended
+  mut ended: boolean
+  function __close(self) self.ended = true end
+end
+
+--- A source that holds a signal guard of its own, as one that runs a
+--- child does, and closes it a while after the stop. The signal that
+--- stopped the server is not delivered again, which would end this
+--- process. With `hurried`, a second signal ends the wait for the source.
+local function a_signal_during_a_load_that_guards_signals(hurried: boolean)
+  local closed: Ended = { ended = false }
+  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+    local _held <close> = closed
+    local _inner <close> = assert(Signal.guard())
+    assert(sys.kill(sys.getpid(), sys.SIGTERM))
+    local _, _ = Clock.sleep(Clock.seconds(30))
+    Poll.shielded(function()
+      assert(Clock.sleep(Clock.ms(20)))
+      if hurried then
+        assert(sys.kill(sys.getpid(), sys.SIGTERM))
+        assert(Clock.sleep(Clock.seconds(30)))
+      end
+    end)
+    return nil, "the source gave up"
+  end)
+  assert(Net.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, tls = certs, serve = function(_conn: Net.Conn)
+  end })
+  assert(closed.ended)
+end
+
+local function test_a_signal_during_a_load_that_guards_signals_is_not_delivered_again()
+  a_signal_during_a_load_that_guards_signals(false)
+end
+
+local function test_a_second_signal_ends_a_load_that_guards_signals()
+  a_signal_during_a_load_that_guards_signals(true)
+end
+
+--- A source that takes no notice of a stop does not hold back the grace,
+--- which ends the connection open and the source.
+local function test_a_stop_during_a_load_that_goes_on_still_ends_connections_at_the_grace()
+  local serving: Ended = { ended = false }
+  local loading: Ended = { ended = false }
+  local begun, waited_for = false, false
+  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+    local _held <close> = loading
+    Poll.shielded(function() assert(Clock.sleep(Clock.seconds(5))) end)
+    waited_for = true
+    return nil, "the source gave up"
+  end)
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, tls = certs,
+    grace_ns = Clock.ms(1),
+    serve = function(conn: Net.Conn)
+      local _held <close> = serving
+      begun = true
+      local _, _ = conn:read()
+    end,
+    on_listen = function(addresses: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local _client <close> = assert(Net.connect(Array.at(addresses, 2), { timeout_ns = Clock.seconds(5) }))
+        while not begun do assert(Clock.sleep(Clock.ms(1))) end
+        server:stop()
+        while not serving.ended do assert(Clock.sleep(Clock.ms(1))) end
+      end)
+    end,
+  })
+  assert(serving.ended and loading.ended and not waited_for)
 end
 
 --- An Ed25519 account key there is refused as no account: Let's Encrypt

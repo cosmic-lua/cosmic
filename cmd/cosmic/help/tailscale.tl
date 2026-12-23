@@ -37,8 +37,8 @@
 ---
 --- Other options:
 ---
---- - `--json` prints the daemon's reply as JSON, for `status`, `whois`,
----   `ping`, `file targets` and `file list`.
+--- - `--json` prints the daemon's reply as JSON, for `status`, `whois` and
+---   `ping`, and as a JSON object a line for `file targets` and `file list`.
 --- - `--socket <path>`, after the command, names the daemon's socket, for
 ---   every command that asks the daemon.
 ---
@@ -99,7 +99,7 @@
 --- that its group or others may read; for `browse`, also no browser
 --- found, or a managed policy that sets its proxy. `run` exits with the
 --- program's status, 126 where it cannot be run and 127 where it is not
---- there; `connect` exits 1 where the connection failed.
+--- there; `connect` exits 5 where the connection failed.
 ---
 --- `cosmic tailscale browse [options]`: the same proxy, and a browser of
 --- its own that reaches the tailnet through it. The browser opens at the
@@ -131,11 +131,21 @@
 --- that one, and exits.
 ---
 --- `cosmic tailscale run [options] [--] program [args...]`: runs a
---- program that reads the usual proxy variables (`curl`, `git` over
---- https, `npm`, `pip`, most Go programs) with a proxy into the tailnet
---- in them, and exits with its status:
+--- program with the tailnet in reach, and exits with its status:
 ---
+---     cosmic tailscale run ssh hub
 ---     cosmic tailscale run git clone https://code.example.ts.net/will/app
+---
+--- A program that reads the usual proxy variables (`curl`, `git` over
+--- https, `npm`, `pip`, most Go programs) finds a proxy into the tailnet
+--- in them. `ssh`, `scp` and `sftp` read none, so each is given a
+--- configuration (`-F`) that reads yours and then connects through the
+--- proxy, save to a host for which yours has a `ProxyCommand` or
+--- `ProxyJump`; a `-F` of your own replaces it. `git` over ssh and
+--- `rsync` get the same by `GIT_SSH_COMMAND`, which wins over git's
+--- `core.sshCommand`, and `RSYNC_RSH`, unless you set those or `GIT_SSH`.
+--- A shell or a script that runs `ssh` itself does not. An `ssh -f` loses
+--- its connection as the `run` ends.
 ---
 --- What the tailnet does not name goes out by the machine's own network,
 --- directly, whatever proxy the environment named before. The proxy is
@@ -149,15 +159,16 @@
 ---
 --- `cosmic tailscale connect host port`: joins standard input and output
 --- to a port of the tailnet, for a program that takes a command to
---- connect with. In `~/.ssh/config`, for `ssh`, `scp`, `rsync` and `git`
---- over ssh:
+--- connect with. In `~/.ssh/config`, it has `ssh` reach the tailnet
+--- without `run`, and `scp`, `rsync` and `git` over ssh with it:
 ---
 ---     Host *.example.ts.net
 ---       ProxyCommand cosmic tailscale connect %h %p
 ---
 --- It goes through the node of a `proxy`, `browse`, `run` or `forward`
 --- that runs already, and exits 5 where none does: each `ssh` would start
---- and stop a node otherwise.
+--- and stop a node otherwise. In a program that `run` runs, it goes
+--- through that run's proxy unless you name a node.
 ---
 --- `cosmic tailscale forward [options] [port:]host:port...`: listens at a
 --- port of 127.0.0.1 and joins each connection to a port of the tailnet,
@@ -184,8 +195,10 @@ local Flags = require("cosmic.flags")
 local socket: Flags.Option = { value = "path", about = "the daemon's socket, where it is not where it is looked for" }
 local json: Flags.Option = { about = "the reply as JSON" }
 
+local lines: Flags.Option = { about = "a JSON object for each, one a line" }
+
 local command: Flags.Command = {
-  about = "this machine's Tailscale; a proxy into a tailnet",
+  about = "this machine's Tailscale, or a tailnet proxy",
   usage = "<browse|cert|connect|file|forward|ping|proxy|run|status|whois> ...",
   examples = {
     { line = "status", about = "this node and its peers" },
@@ -233,7 +246,7 @@ local command: Flags.Command = {
       subcommands = {
         targets = {
           about = "the nodes a file may go to",
-          spec = { ["--socket"] = socket, ["--json"] = json },
+          spec = { ["--socket"] = socket, ["--json"] = lines },
         },
         send = {
           about = "send a file, or - for standard input, to a target",
@@ -245,7 +258,7 @@ local command: Flags.Command = {
         },
         list = {
           about = "the files waiting here",
-          spec = { ["--socket"] = socket, ["--json"] = json },
+          spec = { ["--socket"] = socket, ["--json"] = lines },
         },
         get = {
           about = "move the waiting files into a directory",

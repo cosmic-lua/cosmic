@@ -4,13 +4,11 @@ local Array = require("cosmic.array")
 local Ast = require("lang.ast")
 local Node = require("internal.build.syntax_node")
 local Test = require("cosmic.test")
+local SyntaxFixture = require("internal.build.syntax_fixture")
 
 Test.policy{}
 
-local function parsed(source: string): Ast.Chunk
-  local chunk, why = Node.parse(source, "t.tl")
-  return (assert(chunk, why))
-end
+local parsed = SyntaxFixture.parsed
 
 local function test_a_source_with_an_error_is_refused_with_its_first_error_and_its_fix()
   local chunk, why = Node.parse("local x = 1\nif x then\n", "broken.tl")
@@ -181,4 +179,12 @@ local function test_a_require_site_is_where_the_string_naming_its_module_stands(
   end
   local got = table.concat(found, " ")
   assert(got == "a.first@1:19 b.types@2:25 c.inner@4:18", got)
+  local every = Node.require_sites((assert(chunk, why)), true)
+  assert(#every == 4 and every[4]!.name == "a.first" and every[4]!.y == 4, tostring(#every))
+  -- A schema requires cosmic.sqlite, and writes no string that names it.
+  local schema = Node.require_sites((assert(Node.parse("local schema S [[CREATE TABLE t (a TEXT) STRICT]]\nreturn S\n", "t.tl"))))
+  assert(#schema == 1 and schema[1]!.name == "cosmic.sqlite" and schema[1]!.y == 0, tostring(#schema))
+  local both = Node.require_sites((assert(Node.parse("local schema S [[CREATE TABLE t (a TEXT) STRICT]]\n" ..
+      "local Sqlite = require(\"cosmic.sqlite\")\nreturn { S, Sqlite }\n", "t.tl"))))
+  assert(#both == 1 and both[1]!.y == 2, "the `require` written is the place")
 end

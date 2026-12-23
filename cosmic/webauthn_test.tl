@@ -8,6 +8,7 @@ local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Rand = require("cosmic.rand")
+local WebauthnFixture = require("internal.build.webauthn_fixture")
 -- The raw signing operations on bytes, which the fixtures build keys of.
 local Sign = require("internal.cosmic.sign")
 local Test = require("cosmic.test")
@@ -26,19 +27,7 @@ local record Key
   mut count: integer
 end
 
---- DER INTEGER of the unsigned big-endian `b`.
-local function der_int(b: string): string
-  local trimmed = b:gsub("^\0+", "")
-  if trimmed == "" then trimmed = "\0" end
-  if (trimmed:byte(1) or 0) >= 0x80 then trimmed = "\0" .. trimmed end
-  return "\2" .. string.char(#trimmed) .. trimmed
-end
-
---- The DER SEQUENCE WebAuthn spells an ES256 signature R then S as.
-local function der_signature(raw: string): string
-  local body = der_int(raw:sub(1, 32)) .. der_int(raw:sub(33, 64))
-  return "\x30" .. string.char(#body) .. body
-end
+local der_signature = WebauthnFixture.der_of
 
 local function key_new(alg: integer): Key
   local secret: string
@@ -241,14 +230,14 @@ local function test_a_packed_self_attestation()
   })
   local refused, why = Webauthn.verify_registration(registration(key, challenge, { fmt = "packed", statement = forged }),
     HANDLE, expected(challenge))
-  assert(refused == nil and why:find("does not check", 1, true) ~= nil, why)
+  assert(refused == nil and tostring(why):find("does not check", 1, true) ~= nil, why)
   local chain = Cbor.map({
     { Cbor.text("alg"), Cbor.integer(-7) }, { Cbor.text("sig"), Cbor.bytes("x") },
     { Cbor.text("x5c"), Cbor.array({ Cbor.bytes("cert") }) },
   })
   local chained, said = Webauthn.verify_registration(registration(key, challenge, { fmt = "packed", statement = chain }),
     HANDLE, expected(challenge))
-  assert(chained == nil and said:find("the attestation certificate: x509:", 1, true) ~= nil, said)
+  assert(chained == nil and tostring(said):find("the attestation certificate: x509:", 1, true) ~= nil, said)
 end
 
 --- The subject WebAuthn section 8.2.1 asks of an attestation certificate.
@@ -286,12 +275,12 @@ local function test_a_packed_attestation_with_a_certificate_chain_is_checked_who
   local elsewhere: Webauthn.Expected = { challenge = challenge, origin = ORIGIN, rp_id = RP,
     attestation_anchors = { other.der } }
   local refused, said = Webauthn.verify_registration(answer, HANDLE, elsewhere)
-  assert(refused == nil and said:find("chains to no root named", 1, true) ~= nil, said)
+  assert(refused == nil and tostring(said):find("chains to no root named", 1, true) ~= nil, said)
   -- A self-attestation, or none, proves no maker.
   for _, fmt in ipairs({ "packed", "none" }) do
     local plain = registration(key, challenge, { fmt = fmt })
     local unmade, told = Webauthn.verify_registration(plain, HANDLE, anchored)
-    assert(unmade == nil and (told:find("no root named", 1, true) ~= nil or told:find("roots are named", 1, true) ~= nil),
+    assert(unmade == nil and (tostring(told):find("no root named", 1, true) ~= nil or tostring(told):find("roots are named", 1, true) ~= nil),
       told)
   end
 end
@@ -302,7 +291,7 @@ local function test_an_attestation_certificate_not_of_the_form_asked_is_refused(
   local function refused(made: x509_fixture.Chain, says: string)
     local answer = registration(key, challenge, { fmt = "packed", attest = made.leaf })
     local credential, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
-    assert(credential == nil and why:find(says, 1, true) ~= nil, says .. ": " .. tostring(why))
+    assert(credential == nil and tostring(why):find(says, 1, true) ~= nil, says .. ": " .. tostring(why))
   end
   refused(attestation(x509_fixture.name({ { "2.5.4.3", "Maker Key 1" } })), "lacks a subject C of two letters")
   refused(attestation(x509_fixture.name({ { "2.5.4.6", "US" }, { "2.5.4.10", "Maker" }, { "2.5.4.11", "Other" },
@@ -321,10 +310,10 @@ local function test_a_packed_attestation_signed_by_another_key_is_refused()
   local forged: x509_fixture.Issued = { der = made.leaf.der, key = stranger.leaf.key }
   local answer = registration(key, challenge, { fmt = "packed", attest = forged })
   local credential, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
-  assert(credential == nil and why:find("signature does not check", 1, true) ~= nil, why)
+  assert(credential == nil and tostring(why):find("signature does not check", 1, true) ~= nil, why)
   local empty = registration(key, challenge, { fmt = "packed", attest = made.leaf, x5c = {} })
   local none, said = Webauthn.verify_registration(empty, HANDLE, expected(challenge))
-  assert(none == nil and said:find("not 1 to 8 certificates", 1, true) ~= nil, said)
+  assert(none == nil and tostring(said):find("not 1 to 8 certificates", 1, true) ~= nil, said)
 end
 
 local function test_creation_options_ask_for_an_attestation_only_when_told()
@@ -341,7 +330,7 @@ local function test_registrations_that_are_refused()
   local function refused(twist: Twist, says: string, uv?: boolean)
     local credential, why = Webauthn.verify_registration(registration(key, challenge, twist), HANDLE,
       expected(challenge, uv))
-    assert(credential == nil and why:find(says, 1, true) ~= nil, why)
+    assert(credential == nil and tostring(why):find(says, 1, true) ~= nil, why)
   end
   refused({ challenge = "another" }, "challenge")
   refused({ origin = "https://evil.example.com" }, "origin")
@@ -362,7 +351,7 @@ local function test_registrations_that_are_refused()
   end
   mismatched["id"] = "AAAA"
   local credential, why = Webauthn.verify_registration(mismatched, HANDLE, expected(challenge))
-  assert(credential == nil and why:find("rawId", 1, true) ~= nil, why)
+  assert(credential == nil and tostring(why):find("rawId", 1, true) ~= nil, why)
 end
 
 local function test_logins_that_are_refused()
@@ -372,7 +361,7 @@ local function test_logins_that_are_refused()
   local function refused(twist: Twist, says: string, uv?: boolean)
     local assertion, why = Webauthn.verify_authentication(login(key, challenge, twist), credential,
       expected(challenge, uv))
-    assert(assertion == nil and why:find(says, 1, true) ~= nil, why)
+    assert(assertion == nil and tostring(why):find(says, 1, true) ~= nil, why)
   end
   refused({ challenge = "another" }, "challenge")
   refused({ origin = "https://evil.example.com" }, "origin")
@@ -402,7 +391,7 @@ local function test_the_signature_counter()
   assert(assertion.sign_count == 6)
   credential.sign_count = assertion.sign_count
   local again, why = Webauthn.verify_authentication(login(key, challenge, { count = 6 }), credential, expected(challenge))
-  assert(again == nil and why:find("cloned", 1, true) ~= nil, why)
+  assert(again == nil and tostring(why):find("cloned", 1, true) ~= nil, why)
 end
 
 local function test_options()
@@ -437,9 +426,9 @@ local function test_what_is_no_answer_is_refused()
   }
   for _, answer in ipairs(answers) do
     local r, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
-    assert(r == nil and why ~= "")
+    assert(r == nil and why.message ~= "")
     local a, said = Webauthn.verify_authentication(answer, credential, expected(challenge))
-    assert(a == nil and said ~= "")
+    assert(a == nil and said.message ~= "")
   end
 end
 
@@ -464,7 +453,7 @@ local function test_cose_keys_that_are_refused()
   local function refused(c: string, says: string)
     local credential, why = Webauthn.verify_registration(registration(key, challenge, { cose = c }), HANDLE,
       expected(challenge))
-    assert(credential == nil and why:find(says, 1, true) ~= nil, why)
+    assert(credential == nil and tostring(why):find(says, 1, true) ~= nil, why)
   end
   refused(cose_of({ { 1, 2 }, { 3, -35 }, { -1, 1 }, { -2, x }, { -3, y } }), "algorithm is not taken")
   refused(cose_of({ { 1, 1 }, { 3, -7 }, { -1, 1 }, { -2, x }, { -3, y } }), "type is not its algorithm's")
@@ -483,7 +472,7 @@ local function test_credential_ids_of_no_length_or_too_long()
   local challenge = Webauthn.challenge()
   local function refused(twist: Twist, says: string)
     local credential, why = Webauthn.verify_registration(registration(key, challenge, twist), HANDLE, expected(challenge))
-    assert(credential == nil and why:find(says, 1, true) ~= nil, why)
+    assert(credential == nil and tostring(why):find(says, 1, true) ~= nil, why)
   end
   refused({ raw_id = "" }, "1 to 1023")
   refused({ raw_id = ("x"):rep(1024) }, "1 to 1023")
@@ -500,12 +489,12 @@ local function test_authenticator_data_that_is_not_whole()
   local whole = head_of({}, 0, 0x5d) .. ("\0"):rep(16) .. string.pack(">I2", #key.id) .. key.id .. cose(key)
   local function refused(twist: Twist, says: string)
     local credential, why = Webauthn.verify_registration(registration(key, challenge, twist), HANDLE, expected(challenge))
-    assert(credential == nil and why:find(says, 1, true) ~= nil, why)
+    assert(credential == nil and tostring(why):find(says, 1, true) ~= nil, why)
   end
   for n = 0, #whole - 1 do
     local credential, why = Webauthn.verify_registration(registration(key, challenge, { data = whole:sub(1, n) }),
       HANDLE, expected(challenge))
-    assert(credential == nil and why ~= "", n)
+    assert(credential == nil and why.message ~= "", n)
   end
   refused({ data = whole:sub(1, 36) }, "short")
   refused({ data = whole:sub(1, 50) }, "short")
@@ -532,7 +521,7 @@ local function test_the_packed_algorithm_is_the_credential_s()
   })
   local credential, why = Webauthn.verify_registration(registration(key, challenge, { fmt = "packed", statement = statement }),
     HANDLE, expected(challenge))
-  assert(credential == nil and why:find("credential's algorithm", 1, true) ~= nil, why)
+  assert(credential == nil and tostring(why):find("credential's algorithm", 1, true) ~= nil, why)
 end
 
 --- A signature is checked against the kept key alone: another key of the
@@ -544,19 +533,19 @@ local function test_a_login_is_bound_to_the_kept_key()
   other.id = key.id
   local challenge = Webauthn.challenge()
   local assertion, why = Webauthn.verify_authentication(login(other, challenge), credential, expected(challenge))
-  assert(assertion == nil and why:find("does not check", 1, true) ~= nil, why)
+  assert(assertion == nil and tostring(why):find("does not check", 1, true) ~= nil, why)
   local wrong_alg: Webauthn.Credential = {
     id = credential.id, public_key = credential.public_key, alg = -8, sign_count = 0, user_handle = HANDLE,
     backup_eligible = true, backed_up = false, transports = {}, user_verified = true, aaguid = credential.aaguid,
   }
   local refused, said = Webauthn.verify_authentication(login(key, challenge), wrong_alg, expected(challenge))
-  assert(refused == nil and said:find("kept algorithm", 1, true) ~= nil, said)
+  assert(refused == nil and tostring(said):find("kept algorithm", 1, true) ~= nil, said)
   local garbled: Webauthn.Credential = {
     id = credential.id, public_key = "\xff", alg = -7, sign_count = 0, user_handle = HANDLE,
     backup_eligible = true, backed_up = false, transports = {}, user_verified = true, aaguid = credential.aaguid,
   }
   local unread, told = Webauthn.verify_authentication(login(key, challenge), garbled, expected(challenge))
-  assert(unread == nil and told:find("kept public key", 1, true) ~= nil, told)
+  assert(unread == nil and tostring(told):find("kept public key", 1, true) ~= nil, told)
 end
 
 local function test_the_counter_must_move_up()
@@ -567,7 +556,7 @@ local function test_the_counter_must_move_up()
   for _, count in ipairs({ 9, 10, 0 }) do
     local assertion, why = Webauthn.verify_authentication(login(key, challenge, { count = count }), credential,
       expected(challenge))
-    assert(assertion == nil and why:find("cloned", 1, true) ~= nil, tostring(count))
+    assert(assertion == nil and tostring(why):find("cloned", 1, true) ~= nil, tostring(count))
   end
   assert(Webauthn.verify_authentication(login(key, challenge, { count = 11 }), credential, expected(challenge)) ~= nil)
 end
@@ -590,7 +579,7 @@ local function test_signatures_in_der_that_is_not_strict()
   for _, bad in ipairs(bad_signatures) do
     local assertion, why = Webauthn.verify_authentication(login(key, challenge, { signature = bad }), credential,
       expected(challenge))
-    assert(assertion == nil and why:find("does not check", 1, true) ~= nil, why)
+    assert(assertion == nil and tostring(why):find("does not check", 1, true) ~= nil, why)
   end
 end
 
@@ -605,8 +594,12 @@ local function test_empty_expectations_raise()
   local key = key_new(-8)
   local credential = registered(key)
   local answer = login(key, "x")
-  Test.raises(function() Webauthn.verify_authentication(answer, credential, expected("")) end, "must not be empty")
-  Test.raises(function() Webauthn.verify_registration(registration(key, "c"), "", expected("c")) end, "user_handle")
+  Test.raises(function()
+    local _, _ = Webauthn.verify_authentication(answer, credential, expected(""))
+  end, "must not be empty")
+  Test.raises(function()
+    local _, _ = Webauthn.verify_registration(registration(key, "c"), "", expected("c"))
+  end, "user_handle")
 end
 
 local function test_an_attestation_alg_must_be_its_certificates_key()
@@ -625,7 +618,7 @@ local function test_an_attestation_alg_must_be_its_certificates_key()
     })
     local answer = registration(key, challenge, { fmt = "packed", statement = statement, data = data })
     local credential, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
-    assert(credential == nil and why:find("key is not one its alg signs with", 1, true) ~= nil, tostring(alg) .. ": " .. why)
+    assert(credential == nil and tostring(why):find("key is not one its alg signs with", 1, true) ~= nil, tostring(alg) .. ": " .. tostring(why))
   end
 end
 
@@ -639,14 +632,14 @@ local function test_an_x5c_that_is_no_list_of_one_to_eight_certificates_is_refus
   end
   local answer = registration(key, challenge, { fmt = "packed", attest = made.leaf, x5c = many })
   local credential, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
-  assert(credential == nil and why:find("not 1 to 8 certificates", 1, true) ~= nil, why)
+  assert(credential == nil and tostring(why):find("not 1 to 8 certificates", 1, true) ~= nil, why)
   local statement = Cbor.map({
     { Cbor.text("alg"), Cbor.integer(-7) }, { Cbor.text("sig"), Cbor.bytes("x") },
     { Cbor.text("x5c"), Cbor.bytes(made.leaf.der) },
   })
   local flat, said = Webauthn.verify_registration(registration(key, challenge, { fmt = "packed", statement = statement }),
     HANDLE, expected(challenge))
-  assert(flat == nil and said:find("not 1 to 8 certificates", 1, true) ~= nil, said)
+  assert(flat == nil and tostring(said):find("not 1 to 8 certificates", 1, true) ~= nil, said)
 end
 
 local function test_no_attestation_anchors_or_too_many_raise()

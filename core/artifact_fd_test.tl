@@ -24,6 +24,7 @@ local _net = require("cosmic.net")
 -- Declared for the program's descriptor, which only a worker that runs the
 -- whole program holds: one on a sealed database has none, so each test here
 -- would skip, and no test would enter the bindings it tries.
+local root_fixture = require("internal.build.root_fixture")
 Test.policy{
   grants = {
     { path = "core/syscalls.h", letters = "r" },
@@ -109,6 +110,8 @@ local cases: {string: function(at: integer, fd: integer)} = {
   full_fsync = function(_: integer, fd: integer) local _, _ = sys.full_fsync(fd) end,
   ftruncate = function(_: integer, fd: integer) local _, _ = sys.ftruncate(fd, 0) end,
   fchmod = function(_: integer, fd: integer) local _, _ = sys.fchmod(fd, 384) end,
+  remove_held = function(_: integer, fd: integer) local _, _ = sys.remove_held(fd, "/none") end,
+  futimens = function(_: integer, fd: integer) local _, _ = sys.futimens(fd, nil, nil, 0) end,
   flock = function(_: integer, fd: integer) local _, _ = sys.flock(fd, "exclusive") end,
   flock_kind = function(_: integer, fd: integer) local _, _ = sys.flock_kind(fd) end,
   lock_holder = function(_: integer, fd: integer) local _, _ = sys.lock_holder(fd, 0, 1) end,
@@ -208,7 +211,7 @@ local field_cases: {string: function(field: string, fd: integer)} = {
   Bind = function(field: string, fd: integer)
     assert(field == "fd", "no case sets Bind." .. field)
     local _, _ = process.spawn({ path = "/nonexistent/program", argv = { "program" },
-      sandbox = { unveil = { reads = {}, writes = {}, binds = { { path = "/nonexistent/bound", fd = fd, idmap = false } } } } })
+      sandbox = { unveil = root_fixture.of { reads = {}, writes = {}, binds = { { path = "/nonexistent/bound", fd = fd, idmap = false } } } } })
   end,
   Relay = function(field: string, fd: integer)
     assert(field == "fd", "no case sets Relay." .. field)

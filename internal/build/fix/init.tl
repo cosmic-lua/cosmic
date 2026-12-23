@@ -30,7 +30,7 @@
 --- ([`internal.build.tree_checks`]), and that every public example and user-guide example compiles as shown, alone
 --- ([`internal.build.example_checks`]). A tree that does not build fails, since the checks need its projection, and a note on the
 --- standard library fails the run instead of being a note. A run over some paths of cosmic's own tree makes the few of
---- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named -- and holds their
+--- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named, and the docs searches -- and holds their
 --- markers to the merge base.
 ---
 --- `--changed` names the paths that changed since the whole tree passed
@@ -65,9 +65,11 @@ local Diff = require("cosmic.diff")
 local Doc = require("cosmic.doc")
 local flow = require("internal.build.flow")
 local laid = require("internal.build.fix.laid")
+local Landed = require("internal.build.landed")
 local FixRead = require("internal.build.fix.read")
 local ReadMemo = require("internal.build.fix.read_memo")
 local ReadFan = require("internal.build.fix.read_fan")
+local MemoFan = require("internal.build.memo_fan")
 local FixRewrites = require("internal.build.fix.rewrites")
 local Format = require("internal.build.fix.format")
 local link_files = require("internal.build.link_files")
@@ -92,6 +94,7 @@ local Proc = require("cosmic.proc")
 local Markers = require("internal.build.markers")
 local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
+local TerminalText = require("internal.build.terminal_text")
 
 local logger = require("internal.build.logger")
 local progress = require("internal.build.progress")
@@ -134,6 +137,8 @@ local record fix
     --- Whether the run failed before the Teal: then its memos drop nothing they did not use, as a run that fails keeps
     --- what a later run may still ask.
     failed: boolean
+    --- What main's checks passed ([`Landed.at`]), asked in a run over the whole of cosmic's own tree; nil asks nothing.
+    landed?: function(): Landed?
   end
 
   --- What [`fix.read_teal`] found.
@@ -167,12 +172,16 @@ local record fix
   --- what it could not check, each plain span that would be linked
   --- ([`internal.build.links`]'s `rewrite`), and each file it linked spans in.
   --- Where [`fix.links`] keeps each file's verdict, so that a check of a file whose text has not changed, and whose
-  --- links are given the same answers, resolves none of them ([`link_resolve.answer`]): the memo
-  --- ([`internal.build.check_memo`], kind `links`) and the salt of its keys.
+  --- links are given the same answers, resolves none of them ([`link_resolve.answer`]): how a verdict is looked up and
+  --- kept in the memo ([`internal.build.check_memo`], kind `links`), and the salt of its keys.
   record LinkMemo
-    db: Sqlite.Handle
+    get: function(key: string): string?
+    put: function(key: string, value: string)
     salt: string
   end
+
+  --- The verdicts kept in the check memo `db`, by keys of `salt`.
+  link_memo_in: function(db: Sqlite.Handle, salt: string): LinkMemo
 
   record Linked
     broken: {string}
@@ -228,6 +237,8 @@ local record fix
     --- are never rewritten.
     checked: {string}
     refused: {string}
+    --- Whether a path the line names cannot be read: the run then could not do what was asked, and exits 5.
+    missing?: boolean
     --- The templates (`.tmpl`), which are parsed and never rewritten:
     --- a template has no layout.
     templates: {string}
@@ -524,6 +535,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
   local checked_out: mut {string} = {}
   local templates_out: mut {string} = {}
   local refused: mut {string} = {}
+  local absent = false
   local alone_out: mut {string} = {}
   local seen: mut {string: boolean} = {}
   local real_root, _ = Fs.absolute(root)
@@ -543,6 +555,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
     end
     if what == nil then
       refused[#refused + 1] = tostring(missing)
+      absent = true
     elseif real ~= nil and under_static(real) then
       refused[#refused + 1] = path .. ": a static asset, which is carried verbatim, not laid out"
     elseif what.kind == "dir" then
@@ -612,7 +625,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
     end
   end
   return { files = out, c_files = c_out, flow_files = flow_out, checked = checked_out,
-    templates = templates_out, refused = refused, whole = own and covers(root, out), alone = alone_out }, ""
+    templates = templates_out, refused = refused, missing = absent, whole = own and covers(root, out), alone = alone_out }, ""
 end
 
 --- The modules whose code checks each file alone, with every module each requires short of `file_check_runners`: the
@@ -671,6 +684,8 @@ local file_check_files: {string: string} = {
   ["internal/build/fix/init.tl"] = "this verb checks each file",
   ["build.zig"] = "the program is built by build.zig",
   ["build.zig.zon"] = "the program is built by build.zig",
+  ["internal/build/vendor_libs.zig"] = "the program's vendored libraries are built by internal/build/vendor_libs.zig",
+  ["internal/build/aws_lc.zig"] = "the program's vendored libraries are built by internal/build/vendor_libs.zig",
   ["internal/build/launcher.tl"] = "the program is written by internal/build/launcher.tl",
   ["internal/build/artifact.tl"] = "the program is written by internal/build/artifact.tl",
   ["internal/build/patch.tl"] = "the program's vendored libraries are patched by internal/build/patch.tl",
@@ -762,7 +777,7 @@ function fix.narrowed(root: string, every: fix.Chosen, changed: {string},
                       databases: {Sqlite.Handle}): fix.Chosen
   local function widened(why: string): fix.Chosen
     return { files = every.files, c_files = every.c_files, flow_files = every.flow_files,
-      checked = every.checked, templates = every.templates, refused = every.refused,
+      checked = every.checked, templates = every.templates, refused = every.refused, missing = every.missing,
       whole = every.whole,
       every = every, widened = why }
   end
@@ -908,21 +923,21 @@ local function named_files(root: string, left_alone: function(string): boolean):
   end
 end
 
---- Where a run of [`fix.links`] reads off each list at the start of a file's links, and the resolver's count and
---- trouble then, so that what the file adds is its verdict.
+--- Where a run of [`fix.links`] reads off each list at the start of a file's links, and the resolver's count then, so
+--- that what the file adds is its verdict.
 local record Said
   out: integer
   would: integer
   redefined: integer
   unchecked: integer
-  trouble?: string
 end
 
 --- Takes the verdict kept under `key` where each answer it was given is the same now, adding its lines to the lists
---- and its count to the resolver's; returns whether it did.
+--- and its count to the resolver's; returns whether it did. It takes none that asked symbols which have moved and cannot
+--- be read now.
 local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_resolve.Resolver, out: mut {string},
                             would: mut {string}, redefined: mut {string}): boolean
-  local text = check_memo.get(memo.db, "links", key)
+  local text = memo.get(key)
   if text == nil then return false end
   local rows = check_memo.decode(text)
   -- Symbols read as they did when the verdict was kept answer each query as they did then, unread.
@@ -943,6 +958,8 @@ local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_reso
       return false
     end
   end
+  -- Symbols that cannot be read look like symbols that name nothing, so equal answers prove nothing.
+  if symbols_row ~= nil and not symbols_same and resolver.trouble ~= nil then return false end
   for _, row in ipairs(rows) do
     local field = row[2] or ""
     if row[1] == "b" then
@@ -961,17 +978,18 @@ local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_reso
     for index, row in ipairs(rows) do
       again[index] = if index == symbols_row then { "y", symbols_now } else row end
     end
-    check_memo.put(memo.db, "links", key, check_memo.encode(again))
+    memo.put(key, check_memo.encode(again))
   end
   return true
 end
 
 --- Keeps what the file's links added to the lists since `said`, with each question its resolution asked and the answer
---- it was given, under `key`; a file whose resolution met trouble reading the symbols is not kept.
+--- it was given, under `key`. Once the resolver met trouble reading the symbols, no file is kept, since what it says of
+--- a symbol from then on can be that trouble.
 local function keep_links(memo: fix.LinkMemo, key: string, resolver: link_resolve.Resolver, said: Said, out: {string},
                           would: {string}, redefined: {string})
   local heard = resolver.heard
-  if heard == nil or resolver.trouble ~= said.trouble then return end
+  if heard == nil or resolver.trouble ~= nil then return end
   local asked: mut {string} = {}
   for question in pairs(heard) do
     asked[#asked + 1] = question
@@ -1002,7 +1020,63 @@ local function keep_links(memo: fix.LinkMemo, key: string, resolver: link_resolv
     rows[#rows + 1] = { "d", assert(redefined[i]) }
   end
   rows[#rows + 1] = { "c", tostring(resolver.unchecked - said.unchecked) }
-  check_memo.put(memo.db, "links", key, check_memo.encode(rows))
+  memo.put(key, check_memo.encode(rows))
+end
+
+--- The key the verdict of `file` is kept under: its name, the path it is, what kind of file it is and its text.
+local function link_key(memo: fix.LinkMemo, file: string, absolute: string, kind: string, source: string): string
+  return check_memo.key(memo.salt, "links", file .. "\0" .. absolute .. "\0" .. kind .. "\0" .. source)
+end
+
+function fix.link_memo_in(db: Sqlite.Handle, salt: string): fix.LinkMemo
+  return {
+    get = function(key: string): string? return check_memo.get(db, "links", key) end,
+    put = function(key: string, value: string) check_memo.put(db, "links", key, value) end,
+    salt = salt,
+  }
+end
+
+--- The least number of files [`fix.fan_links`] looks up to tell a memo that holds few of them from one that holds most.
+--- A shorter list is looked up whole.
+local sampled <const> = 32
+
+--- Works out, in copies of this process ([`internal.build.memo_fan`]), the verdict of each of `files` that `kept`
+--- does not hold, and keeps it, so that [`fix.links`] then resolves none of them. `opened` runs in a copy, which can use
+--- no database this process opened: it gives what the copy resolves against and recalls reads by, as [`fix.links`]
+--- takes them. Where a sample of the files finds most of them held, none is worked out here: to read and look up each file
+--- twice costs a run with nothing to do more than copies save it. Returns how many verdicts the copies made.
+function fix.fan_links(files: {string}, kept: fix.LinkMemo,
+                       opened: function(): (link_resolve.Context, (function(file: string, source: string): links.Facts?)?)): integer
+  local function missing(file: string): boolean
+    local kind = link_files.kind_of(file)
+    local source, _ = Fs.read(file)
+    local absolute, _ = Fs.absolute(file)
+    return kind ~= nil and source ~= nil and absolute ~= nil and
+      kept.get(link_key(kept, file, absolute, kind, source)) == nil
+  end
+  local step = math.max(1, #files // sampled)
+  local looked, missed = 0, 0
+  for index = 1, #files, step do
+    looked = looked + 1
+    if missing(files[index]!) then missed = missed + 1 end
+  end
+  if missed * 2 < looked then return 0 end
+  local due: mut {string} = {}
+  for _, file in ipairs(files) do
+    if missing(file) then due[#due + 1] = file end
+  end
+  return MemoFan.fan(#due, function(pieces: {integer}, keep: function(key: string, value: string))
+    local context, recall = opened()
+    local own: mut {string} = {}
+    for _, index in ipairs(pieces) do
+      own[#own + 1] = assert(due[index], "a piece is one of the files due")
+    end
+    local _ = fix.links(context, own, "check", nil, {
+      get = function(_key: string): string? return nil end,
+      put = keep,
+      salt = kept.salt,
+    }, recall)
+  end, kept.put)
 end
 
 --- What is wrong with the links of `files` ([`internal.build.links`]), each line
@@ -1044,6 +1118,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
     ignored = left_alone,
     apart = context.apart,
     stale = context.stale,
+    since = context.since,
     named_files = context.named_files or named_files(context.root, left_alone),
     symbols_said = context.symbols_said,
   }
@@ -1061,7 +1136,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
     local key = ""
     local recalled = false
     if memo ~= nil and source ~= nil and absolute ~= nil and kind ~= nil then
-      key = check_memo.key(memo.salt, "links", file .. "\0" .. absolute .. "\0" .. kind .. "\0" .. source)
+      key = link_key(memo, file, absolute, kind, source)
       recalled = recall_links(memo, key, resolver, out, would, redefined)
     end
     if recalled then
@@ -1074,8 +1149,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
       out[#out + 1] = said
     elseif kind ~= nil then
       -- What this file adds to each list, kept as its verdict.
-      local said: Said = { out = #out, would = #would, redefined = #redefined, unchecked = resolver.unchecked,
-        trouble = resolver.trouble }
+      local said: Said = { out = #out, would = #would, redefined = #redefined, unchecked = resolver.unchecked }
       if memo ~= nil then resolver.heard = {} end
       local given = known[file]
       if given == nil and recall ~= nil then given = recall(file, source) end
@@ -1134,9 +1208,9 @@ end
 
 --- Where `fix` reads what links name, over the project at `root`: its
 --- databases (`databases`, as [`docs.databases`] returns), opened when
---- a link first names a symbol. A run over part of the tree builds the
---- project first (`rebuild_here`), so an edit is seen; a `whole` run
---- reads the projection its tree checks just wrote. Outside cosmic's
+--- a link first names a symbol. The project is built first
+--- (`rebuild_here`), so an edit is seen; a run whose own checks built the
+--- tree answers how that went there, and builds nothing. Outside cosmic's
 --- own tree (`own`), a project with no projection once that build
 --- has run (one that failed, or a `rebuild_here` that made none) has no
 --- symbols of its own yet, which the context says rather than failing
@@ -1146,7 +1220,7 @@ end
 --- context says did not build ([`Context.refused`]). A build that
 --- refused only files apart from the tool built all the same
 --- ([`rebuild.apart`]), and lists them too.
-function fix.link_context(root: string, whole: boolean, own: boolean,
+function fix.link_context(root: string, own: boolean,
                           rebuild_here: function(string): boolean, string,
                           databases: function(): docs.Sources,
                           refused?: function(): {string}): fix.LinkSource
@@ -1154,16 +1228,14 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
   local source: fix.LinkSource?
   local not_built: mut {string: boolean} = {}
   local function open(): Doc.View?, string
-    if not whole then
-      local rebuilt, rebuild_trouble = rebuild_here(voice.verb)
-      if not rebuilt then
-        -- Opened only once the context below is made and holds this source.
-        leave_why(assert(source, "the link context opened before it was made"), rebuild_trouble)
-      end
-      if refused ~= nil then
-        for _, file in ipairs(refused()) do
-          not_built[file] = true
-        end
+    local rebuilt, rebuild_trouble = rebuild_here(voice.verb)
+    if not rebuilt then
+      -- Opened only once the context below is made and holds this source.
+      leave_why(assert(source, "the link context opened before it was made"), rebuild_trouble)
+    end
+    if refused ~= nil then
+      for _, file in ipairs(refused()) do
+        not_built[file] = true
       end
     end
     local found = databases()
@@ -1255,6 +1327,19 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
     table.sort(files)
     return "the build refuses " .. table.concat(files, ", ", 1, math.min(#files, 3)) ..
       (if #files > 3 then " and " .. tostring(#files - 3) .. " more" else "" end)
+  end
+  -- What that build read of a module is the file and the hash its database keeps of it.
+  context.since = function(module: string): string?
+    local found = opened[1]
+    if found == nil then return nil end
+    for _, handle in ipairs(found.handles) do
+      local row, _ = handle:one("SELECT file, CAST(source_hash AS TEXT) FROM modules WHERE path = ?1", { { text = module } })
+      if row ~= nil then
+        local text, _ = Fs.read(root .. "/" .. row:text(1))
+        return if text ~= nil and Hash.hex_sha256(text) == row:text(2) then nil else "changed" end
+      end
+    end
+    return "new"
   end
   source = { context = context, close = close }
   return source
@@ -1365,6 +1450,10 @@ local record Fix
   mut read_salt?: string
   mut ready?: {string: {near.Candidate}}
 
+  --- What main's checks passed, and whether it was looked for ([`landed_of`]).
+  mut landed?: Landed
+  mut landed_asked?: boolean
+
   -- The build's refusal ([`find_unbuilt`]).
   mut unbuilt?: string
   -- The files that build refused ([`rebuild.refused`]), as it left them.
@@ -1375,6 +1464,8 @@ local record Fix
 
   -- The tree checks ([`run_tree_checks`]).
   mut findings?: {string}
+  --- Why their build of the whole tree failed, where it did.
+  mut tree_unbuilt?: tree_checks.Unbuilt
   --- The check of `ci/` on the pinned release, running beside the tree's ([`internal.build.fix.pinned_ci`]).
   mut ci?: PinnedCi.Started
 
@@ -1392,13 +1483,19 @@ local function read_command(ctx: Fix): integer?
     return 2
   end
   ctx.paths = parsed.words
+  for _, path in ipairs(parsed.words) do
+    if path == "" then
+      voice.complain("an empty file name")
+      return 2
+    end
+  end
   ctx.changes_only = parsed.set["--changed"] == true
   ctx.rename = parsed.values["--rename"]
 
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain(tostring(root_trouble))
-    return 1
+    return 5
   end
   ctx.root = root
   return nil
@@ -1416,7 +1513,7 @@ local function rename_first(ctx: Fix): integer?
   local done, trouble = Rename.run(assert(ctx.root), assert(ctx.standing).own, old, assert(new))
   if done == nil then
     voice.complain("--rename: " .. tostring(trouble))
-    return 1
+    return 5
   end
   if #done.left > 0 then
     voice.complain("--rename left " .. String.counted(#done.left, "line") .. " named above: edit them by hand")
@@ -1442,17 +1539,21 @@ local function choose_files(ctx: Fix): integer?
   local paths = assert(ctx.paths)
   -- A run of `--changed` starts from the whole tree, which it narrows.
   local covered: {string} = paths
-  if ctx.changes_only == true then covered = {} end
+  -- The root named (`cosmic check .`) is the whole tree, its files named as a run that names nothing names them: what is
+  -- kept of a file by its name is one row for both.
+  if ctx.changes_only == true or (#paths == 1 and Fs.absolute(paths[1]) == Fs.absolute(root)) then
+    covered = {}
+  end
   local standing, standing_trouble = tree.standing(root)
   if standing == nil then
     log:complain(standing_trouble)
-    return 1
+    return 5
   end
   ctx.standing = standing
   local picked, list_trouble = fix.chosen(root, covered, standing)
   if picked == nil then
     log:complain(list_trouble)
-    return 1
+    return 5
   end
   if ctx.changes_only == true then
     if not picked.whole then
@@ -1523,6 +1624,15 @@ local function check_templates(ctx: Fix)
       end
     end
   end
+end
+
+--- What main's checks passed of the run's tree ([`Landed.at`]), found once.
+local function landed_of(ctx: Fix): Landed?
+  if ctx.landed_asked ~= true then
+    ctx.landed_asked = true
+    ctx.landed = Landed.at(assert(ctx.root))
+  end
+  return ctx.landed
 end
 
 --- Lays out and checks the C files, then lays out the YAML.
@@ -1597,19 +1707,16 @@ local function lay_out_c(ctx: Fix)
     local opened, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
     memo = opened
   end
-  -- The core's own C that build.zig's `analyze` reads is also run through clang's static analyzer, as `bin/zig build
-  -- analyze` runs it, so that a finding fails here and not in CI's checked leg alone.
-  local analyzed: mut {string: boolean} = {}
-  for _, name in ipairs(c_check.analyzed) do
-    analyzed["core/" .. name] = true
-  end
+  -- The core's own C is also run through clang's static analyzer.
   local analyze: mut {string: boolean} = {}
   for _, file in ipairs(compiled) do
-    if analyzed[under(root, file) or file] == true then analyze[file] = true end
+    if c_check.analyzed(under(root, file) or file) then analyze[file] = true end
   end
   -- Every variant's dump is made under the core's warnings, so a warning only macOS's or aarch64's branch of a file makes
   -- fails here and not first in that leg's CI.
-  local outcomes = c_check.check(root, compiled, nil, nil, memo, analyze, true)
+  local outcomes = c_check.check(root, compiled, nil, nil, memo, analyze, true, function(): Landed?
+    return if ctx.standing ~= nil and assert(ctx.standing).own then landed_of(ctx) else nil end
+  end)
   if memo ~= nil then
     local _, _ = memo:close()
   end
@@ -1755,6 +1862,10 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     end
   end
   if kept ~= nil then
+    local landed = given.landed
+    if landed ~= nil and given.own and picked.whole then
+      local _ = laid.settle(kept, pairs_of, landed)
+    end
     local _ = laid.fan(kept, pairs_of)
   end
   -- What was read off each file is kept too, by its path and text, so a file laid out as it stands is not parsed again.
@@ -1846,7 +1957,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     end
   end
   if reads_kept then
-    check_memo.finish(assert(memo), READS, nil, not (picked.whole == true and picked.every == nil and #failures == 0 and not given.failed), true)
+    check_memo.finish(assert(memo), READS, not (picked.whole == true and picked.every == nil and #failures == 0 and not given.failed), true)
   end
   if kept ~= nil then
     laid.finish(kept, picked.whole == true and picked.every == nil and #failures == 0 and not given.failed)
@@ -1870,6 +1981,9 @@ local function lay_out_teal(ctx: Fix)
   local read = fix.read_teal({
     root = assert(ctx.root), files = assert(ctx.files), picked = assert(ctx.picked), checking = ctx.checking == true,
     own = ctx.standing ~= nil and assert(ctx.standing).own, failed = #assert(ctx.failures) > 0,
+    landed = function(): Landed?
+      return landed_of(ctx)
+    end,
   })
   local failures = copied(assert(ctx.failures))
   for _, line in ipairs(read.failures) do
@@ -2134,10 +2248,29 @@ local function named_files_of(root: string, files: {string}): {string: string}
   return out
 end
 
+--- In a project that is not cosmic's own tree, the errors of the declaration files the run names
+--- ([`tree_checks.project_declarations`]), after its build: one failure for each file.
+local function hold_project_declarations(ctx: Fix, root: string)
+  local named: mut {string: boolean} = {}
+  local files = assert(ctx.picked).files
+  local real = named_files_of(root, files)
+  for _, file in ipairs(files) do
+    -- A link to a file outside the project is an input by the name it has in it.
+    local path = real[file] or under(root, file)
+    if path ~= nil and String.ends_with(file, ".d.tl") then named[path] = true end
+  end
+  if next(named) == nil then return end
+  local failures = copied(assert(ctx.failures))
+  for _, lines in ipairs(tree_checks.project_declarations(root, named)) do
+    failures[#failures + 1] = table.concat(lines, "\n" .. voice.verb .. ": FAIL  ")
+  end
+  ctx.failures = failures
+end
+
 --- Over the whole of cosmic's own tree, what only the whole tree can settle ([`tree_checks.whole`]), and the stale
 --- markers it found removed where the run mends; over some paths of it, the checks that cost a few seconds
 --- ([`tree_checks.named`]). A finding is the tree's, not a file's, so it
---- is counted apart.
+--- is counted apart. In any other project, the errors of its declaration files.
 local function run_tree_checks(ctx: Fix)
   local picked = assert(ctx.picked)
   local root = assert(ctx.root)
@@ -2150,6 +2283,7 @@ local function run_tree_checks(ctx: Fix)
     for _, line in ipairs(found.lines) do
       findings[#findings + 1] = line
     end
+    ctx.tree_unbuilt = found.unbuilt
     if mends then mend_markers(ctx, found.sink) end
   elseif assert(ctx.standing).own then
     hold_named_markers(root, picked.files, findings)
@@ -2159,6 +2293,9 @@ local function run_tree_checks(ctx: Fix)
         findings[#findings + 1] = line
       end
     end
+  end
+  if not assert(ctx.standing).own and ctx.unbuilt == nil then
+    hold_project_declarations(ctx, root)
   end
   local ci = ctx.ci
   if ci ~= nil then
@@ -2205,7 +2342,7 @@ local function link_memo(root: string): Sqlite.Handle?, fix.LinkMemo?
   end
   local salt = Hash.hex_sha256(code .. "\0" .. Hash.hex_sha256(own) .. "\0" .. Hash.hex_sha256(prelude) .. "\0" ..
       Hash.hex_sha256(stdlib) .. "\0" .. core)
-  return memo, { db = memo, salt = salt }
+  return memo, fix.link_memo_in(memo, salt)
 end
 
 --- What the links read of a Teal file, from the read memo ([`lay_out_teal`]) by `salt`, for the text the links read:
@@ -2270,35 +2407,54 @@ local function check_links(ctx: Fix)
   local links_unbuilt: string? = nil
   do
     -- Built even where no build has been made yet, so that a link resolves alike whether or not a `cosmic test` ran first.
-    local source = fix.link_context(root, picked.whole, own,
-      function(verb: string): boolean, string
-        if ctx.fresh == true then return true, "" end
-        return rebuild.here(verb, true)
-      end,
-      function(): docs.Sources return docs.databases() end, rebuild.refused)
+    -- A whole run's tree checks have built it already, or say why it does not build.
+    local tree_unbuilt = ctx.tree_unbuilt
+    local function context(): fix.LinkSource
+      return fix.link_context(root, own,
+        function(verb: string): boolean, string
+          if tree_unbuilt ~= nil then return false, tree_unbuilt.why end
+          if picked.whole or ctx.fresh == true then return true, "" end
+          return rebuild.here(verb, true)
+        end,
+        function(): docs.Sources return docs.databases() end,
+        function(): {string}
+          if picked.whole then
+            return if tree_unbuilt ~= nil then tree_unbuilt.refused else {} end
+          end
+          return rebuild.refused()
+        end)
+    end
+    local source = context()
     local memo: Sqlite.Handle? = nil
     local kept: fix.LinkMemo? = nil
     -- Only cosmic's own tree holds the code that resolves, which the salt is made of, and only a projection built from
-    -- the tree as it stands says it: a whole run's tree checks have just written it, and a narrowed run built it
-    -- ([`find_unbuilt`]) unless that build failed. A narrowed run keeps the verdicts it did not ask for.
+    -- the tree as it stands says it: a whole run's tree checks have just written it, unless the tree did not
+    -- build, and a narrowed run built it ([`find_unbuilt`]), unless that build failed. A narrowed run keeps the verdicts it did not ask for.
     local whole = picked.whole == true and picked.every == nil
     -- A run of `--changed` is whole: its tree checks wrote the projection, and its links are every file's.
-    local fresh = picked.whole == true or (picked.every == nil and ctx.unbuilt == nil)
+    local fresh = tree_unbuilt == nil and (picked.whole == true or (picked.every == nil and ctx.unbuilt == nil))
     if ctx.checking == true and own and fresh then
       memo, kept = link_memo(root)
+    end
+    -- In a run that is not whole the context builds the projection, which a copy must not do.
+    if kept ~= nil and picked.whole == true then
+      local _ = fix.fan_links(linked, kept, function(): link_resolve.Context, Recall?
+        local recall, _ = recall_reads(root, ctx.read_salt)
+        return context().context, recall
+      end)
     end
     local reads, close_reads = recall_reads(root, ctx.read_salt, memo)
     linked_out = fix.links(source.context, linked, if ctx.checking == true then "check" else "write" end, ctx.facts,
       kept, reads)
     close_reads()
     if memo ~= nil then
-      check_memo.finish(memo, "links", nil, not whole)
+      check_memo.finish(memo, "links", not whole)
       local _, _ = memo:close()
     end
     source.close()
     local unbuilt = source.unbuilt
-    -- A refusal the build above met already fails the run.
-    if unbuilt ~= nil and ctx.unbuilt == nil then
+    -- A refusal the build above met, or the tree checks', already fails the run.
+    if unbuilt ~= nil and ctx.unbuilt == nil and tree_unbuilt == nil then
       links_unbuilt = "links: not rebuilt, resolved from the last build: " .. unbuilt
     end
   end
@@ -2440,7 +2596,7 @@ local function report(ctx: Fix): integer
   for _, file in ipairs(unlaid) do
     voice.say("FAIL  not laid out  " .. file)
     local diff = unlaid_diff[file]
-    if diff ~= nil then log:say(diff) end
+    if diff ~= nil then log:say(TerminalText.lines(diff)) end
   end
   for _, line in ipairs(findings) do
     voice.say("FAIL  " .. ErrorRender.annotated(line, read))
@@ -2526,7 +2682,7 @@ local function report(ctx: Fix): integer
       said[#said + 1] = "the links' build failing"
     end
     voice.summary(table.concat(said, ", ") .. ", " .. clock.took(ctx.started))
-    return 1
+    return if assert(ctx.picked).missing == true then 5 else 1 end
   end
   if checking == true and #changed > 0 then
     voice.summary(tostring(#changed) .. " of " .. plural.count(counted, "file") .. " to fix, " ..

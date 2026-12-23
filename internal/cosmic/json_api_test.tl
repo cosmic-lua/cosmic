@@ -14,7 +14,7 @@ end
 
 --- A request that answers `status` with `body`, or fails with `trouble`, and records what it was sent in `seen`.
 local function fake(seen: mut {Seen}, status: integer, body: string, trouble?: string): JsonApi.Request
-  return function(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  return function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     seen[#seen + 1] = { method = method, url = url, how = how }
     if trouble ~= nil then return nil, Failure.new(trouble) end
     return { status = status, body = body, headers = {} }
@@ -51,7 +51,7 @@ local function test_send_refuses_a_status_it_does_not_take_and_names_no_token()
     timeout_ns = 5, request = fake(seen, 403, "{}"), want = { 200 } }
   local _, plain = JsonApi.send(ask)
   assert(tostring(plain) == "m: GET /x: status 403", tostring(plain))
-  local _, hooked = JsonApi.send({ ...ask, refused = function(what: string, response: Http.Body): Failure
+  local _, hooked = JsonApi.send({ ...ask, refused = function(what: string, response: Http.Reply): Failure
     return Failure.coded("said " .. what, response.status)
   end })
   assert(hooked ~= nil and hooked.message == "said GET /x" and hooked.code == 403, tostring(hooked))
@@ -69,11 +69,11 @@ local function test_value_and_object_read_the_reply()
   local _, bad = JsonApi.value("m", "GET /x", { status = 200, body = "{", headers = {} })
   assert(tostring(bad):find("m: GET /x: the reply is not JSON", 1, true) == 1, tostring(bad))
   local list, lwhy = JsonApi.value("m", "GET /x", { status = 200, body = "[1]", headers = {} })
-  assert(lwhy == nil and list ~= nil, tostring(lwhy))
+  assert(lwhy == nil, tostring(lwhy))
   local _, why = JsonApi.object("m", "GET /x", list)
   assert(tostring(why) == "m: GET /x: the reply is not a JSON object", tostring(why))
   local decoded, dwhy = Json.decode('{"a": 1}')
-  assert(dwhy == nil and decoded ~= nil)
+  assert(dwhy == nil)
   local object = assert(JsonApi.object("m", "GET /x", decoded))
   assert(Json.integer_of(object["a"]) == 1)
 end

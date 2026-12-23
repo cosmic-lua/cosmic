@@ -31,7 +31,7 @@
 ---
 --- The supervisor is [`Dev.supervise`], run as a program of its own,
 --- `cosmic dev.tl` with a `dev.tl` of
---- `return function() return Dev.supervise{} end`: it starts
+--- `return function() assert(Dev.supervise{}) end`: it starts
 --- `cosmic app.tl`, compares the files' sizes and times every 300 ms, and
 --- replaces the process on a change, SIGTERM first, so the app's graceful
 --- stop runs. Templates compile into modules when the tree is built, so a
@@ -88,8 +88,8 @@ local record Dev
     command?: {string}
     --- Starts the program given its whole environment, in place of
     --- [`Child.start`] on `command` with that environment; for a program that
-    --- needs more than an argument list. Nil and why where it cannot start.
-    start?: function(env: {string:string}): Child.Handle?, string
+    --- needs more than an argument list. Nil and a Failure where it cannot start.
+    start?: function(env: {string:string}): (Child.Handle) | (nil, Failure)
     --- Directories whose files are watched (the working directory by
     --- default). A change to one's size or time, or an added or removed
     --- file, restarts the program.
@@ -281,12 +281,12 @@ end
 -- watch binding, and sleep until an event instead of looking at every file's
 -- size and time each interval.
 --- What each file under `roots` looks like now, by its path: size and
---- modification time to the nanosecond, following links. Nil and why where
+--- modification time to the nanosecond, following links. Nil and a Failure where
 --- a root cannot be listed; a root that is not there is empty when
 --- `absent_ok`. A file that vanishes between the listing and its stat is
 --- left out, as it is a change.
 local function scan(roots: {string}, ignored: function(string, string): boolean,
-                    absent_ok?: boolean): {string:string}?, string
+                    absent_ok?: boolean): ({string:string}) | (nil, Failure)
   local found: mut {string:string} = {}
   for _, root in ipairs(roots) do
     local files: {string} = {}
@@ -295,7 +295,7 @@ local function scan(roots: {string}, ignored: function(string, string): boolean,
       local listed, why = Fs.walk(root, { follow = true, skip = function(rel: string, name: string, _kind: Fs.Kind): boolean
         return ignored(rel, name)
       end })
-      if listed == nil then return nil, tostring(why) end
+      if listed == nil then return nil, why end
       files = listed
     end
     for _, rel in ipairs(files) do
@@ -306,7 +306,7 @@ local function scan(roots: {string}, ignored: function(string, string): boolean,
       end
     end
   end
-  return found, ""
+  return found
 end
 
 --- The paths that are in one of `before` and `after` and not the other or
@@ -364,7 +364,9 @@ end
 local function look(self: Watch)
   local now, why = scan(self.roots, self.ignored, true)
   if now == nil then
-    if not self.trouble then self.sink:line("web dev: cannot watch static files: " .. why) end
+    if not self.trouble then
+      self.sink:line("web dev: cannot watch static files: " .. tostring(why))
+    end
     self.trouble = true
     return
   end
@@ -586,10 +588,10 @@ end
 --- program that exits (a compile error exits at once) is left be until
 --- the next change, not started again in a loop.
 --- @param opts SuperviseOptions | nil What to run and watch
---- @return boolean True when stopped; false where the watched directories
+--- @return true | nil True when stopped; nil where the watched directories
 ---   cannot be read or the signals cannot be held
---- @return string Why not
-function Dev.supervise(opts?: Dev.SuperviseOptions): boolean, string
+--- @return Failure Why not
+function Dev.supervise(opts?: Dev.SuperviseOptions): (true) | (nil, Failure)
   local given: Dev.SuperviseOptions = opts or {}
   counted(given.interval_ns, "dev.supervise: interval_ns", 1)
   counted(given.grace_ns, "dev.supervise: grace_ns", 0)
@@ -611,7 +613,7 @@ function Dev.supervise(opts?: Dev.SuperviseOptions): boolean, string
     ignore = built
   end
   local ignored = ignorer(ignore)
-  local start: function(env: {string:string}): Child.Handle?, string
+  local start: function(env: {string:string}): (Child.Handle) | (nil, Failure)
   local given_start = given.start
   if given_start ~= nil then
     start = given_start
@@ -622,20 +624,18 @@ function Dev.supervise(opts?: Dev.SuperviseOptions): boolean, string
       command = given_command
     else
       local program, why = Proc.executable()
-      if program == nil then return false, "web: dev: no program to run: " .. tostring(why) end
+      if program == nil then return nil, Failure.within(why, "web: dev: no program to run") end
       command = { program, "app.tl" }
     end
-    start = function(env: {string:string}): Child.Handle?, string
-      local handle, failed = Child.start(command, { timeout_ns = Child.FOREVER, env = env, ends_with_parent = true })
-      if handle == nil then return nil, tostring(failed) end
-      return handle, ""
+    start = function(env: {string:string}): (Child.Handle) | (nil, Failure)
+      return Child.start(command, { timeout_ns = Child.FOREVER, env = env, ends_with_parent = true })
     end
   end
   local first, why = scan(roots, ignored)
-  if first == nil then return false, why end
+  if first == nil then return nil, why end
   local seen: {string:string} = first
   local made, held = Signal.guard()
-  if made == nil then return false, "web: dev: " .. tostring(held) end
+  if made == nil then return nil, Failure.within(held, "web: dev") end
   local guard: Signal.Guard = made
   local program: Program = { handle = nil, boot = 0 }
 
@@ -647,7 +647,7 @@ function Dev.supervise(opts?: Dev.SuperviseOptions): boolean, string
     log(("web dev: starting (boot %d)"):format(program.boot))
     local started, trouble = start(env)
     if started == nil then
-      log("web dev: cannot start the program: " .. trouble .. "; waiting for a change")
+      log("web dev: cannot start the program: " .. tostring(trouble) .. "; waiting for a change")
       return
     end
     program.handle = started
@@ -732,7 +732,7 @@ function Dev.supervise(opts?: Dev.SuperviseOptions): boolean, string
   end
   halt()
   assert(guard:release())
-  return true, ""
+  return true
 end
 
 return Dev

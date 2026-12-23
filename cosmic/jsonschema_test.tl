@@ -67,11 +67,93 @@ local function test_a_big_number_is_a_number()
       { schema = '{"minimum":1e19}', value = big, ok = true },
       { schema = '{"maximum":1e19}', value = big, ok = false },
       { schema = '{"const":18446744073709551616}', value = big, ok = true },
+      { schema = '{"multipleOf":4096}', value = big, ok = true },
+      { schema = '{"multipleOf":3}', value = big, ok = false },
+      { schema = '{"multipleOf":3}', value = number("18446744073709551617.0"), ok = false },
+      { schema = '{"multipleOf":3}', value = number("-18446744073709551618"), ok = true },
+      { schema = '{"multipleOf":9223372036854775807}', value = number("27670116110564327421"), ok = true },
+      { schema = '{"multipleOf":9223372036854775807}', value = number("27670116110564327422"), ok = false },
+      { schema = '{"multipleOf":9223372036854775807}', value = number("18446744073709551615"), ok = false },
+      { schema = '{"multipleOf":1250}', value = number("1e999999999999999999999"), ok = true },
+      { schema = '{"multipleOf":7}', value = number("35000e-3"), ok = true },
+      { schema = '{"multipleOf":7}', value = number("14e30"), ok = true },
+      { schema = '{"multipleOf":7}', value = number("0e-30"), ok = true },
+      { schema = '{"multipleOf":1}', value = number("18446744073709551616.5"), ok = false },
       { schema = '{"uniqueItems":true}', value = Json.array({ big, number("18446744073709551616.0") }), ok = false },
+      { schema = '{"uniqueItems":true}', value = Json.array({ big, number("18446744073709551617") }), ok = true },
   }) do
     local ok = schema_of(case.schema):check(case.value)
     assert((ok == true) == case.ok, case.schema .. " " .. tostring(case.value))
   end
+end
+
+--- A schema read with `big_numbers` bounds a number to the last digit.
+local function test_a_big_bound_is_exact()
+  local below, at, above = number("18446744073709551615"), number("18446744073709551616"), number("18446744073709551617")
+  for key, want in pairs({ minimum = { false, true, true }, maximum = { true, true, false },
+      exclusiveMinimum = { false, false, true }, exclusiveMaximum = { true, false, false } }) do
+    local s = assert(JsonSchema.compile({ [key] = at }))
+    for i, v in ipairs({ below, at, above }) do
+      local ok = s:check(v)
+      assert((ok == true) == want[i], key .. " " .. tostring(v))
+    end
+  end
+  local _, why = JsonSchema.compile({ multipleOf = at })
+  assert(why ~= nil and why.path == "/multipleOf", tostring(why))
+end
+
+--- A refusal shows the start of a value, cut at a character.
+local function test_a_message_shows_the_start_of_a_value()
+  local s = schema_of('{"type":"null"}')
+  local function said(v: Json.Value): string
+    local _, why = s:check(v)
+    return (assert(why).message:gsub(" is not .*", ""))
+  end
+  assert(said("short") == '"short"')
+  local full = ("x"):rep(38)
+  assert(said(full) == '"' .. full .. '"', "40 bytes are shown whole")
+  assert(said(full .. "x") == '"' .. ("x"):rep(36) .. "...")
+  assert(said(("é"):rep(500000)) == '"' .. ("é"):rep(18) .. "...")
+  assert(said({ b = Json.array({ 1, "x", Json.null, true }), a = 1.5 }) == '{"a":1.5,"b":[...]}')
+  assert(said(Json.array({ 1, "x", Json.null, true, { a = 1 } })) == '[1,"x",null,true,{...}]')
+  assert(said(Json.array({ Json.array(), decoded("{}"), { { 1, 2 }, { 3 } } })) == '[[],{},[...]]')
+  assert(said(Json.array({})) == "[]")
+  local long: mut {Json.Value} = {}
+  local wide: mut {string: Json.Value} = {}
+  for i = 1, 20000 do
+    long[i] = i
+    wide["k" .. tostring(i)] = i
+  end
+  assert(said(Json.array(long)) == "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,...", said(Json.array(long)))
+  assert(said(wide) == "{...}")
+  assert(said(number(("9"):rep(1000))) == ("9"):rep(37) .. "...")
+  assert(said("\xff") == "the value" and said(("\x80"):rep(100)) == "the value")
+end
+
+--- The digits of a long number count as steps, so that many branches that each divide it end.
+local function test_dividing_a_long_number_is_bounded()
+  local branch = '{"multipleOf":7}'
+  local s = schema_of('{"anyOf":[' .. (branch .. ","):rep(199) .. branch .. "]}")
+  local ok, why = s:check(number("1" .. ("0"):rep(100000)))
+  assert(not ok and assert(why).message:find("the check took more than", 1, true) ~= nil, tostring(why))
+end
+
+--- So do those of a long number each time it is compared, and one read alone is within what a check may take.
+local function test_comparing_a_long_number_is_bounded()
+  local long = number("1" .. ("0"):rep(1000000))
+  local s = schema_of('{"enum":[' .. ("1e99,"):rep(999) .. "1e99]}")
+  local ok, why = s:check(long)
+  assert(not ok and assert(why).message:find("the check took more than", 1, true) ~= nil, tostring(why))
+  assert(schema_of('{"minimum":5,"multipleOf":8,"type":"integer"}'):check(long))
+  -- The digits of a schema's own bound count too, and two values of ordinary size are compared for equality in one step.
+  local fives: mut {Json.Value} = {}
+  for i = 1, 600 do
+    fives[i] = i
+  end
+  local bound: Json.Value = { items = { maximum = long } }
+  ok, why = JsonSchema.compile(bound)!:check(Json.array(fives))
+  assert(not ok and assert(why).message:find("the check took more than", 1, true) ~= nil, tostring(why))
+  assert(schema_of('{"uniqueItems":true}'):check(Json.array(fives)))
 end
 
 local function test_strings_numbers_and_arrays()
@@ -245,6 +327,10 @@ local function test_definitions_and_defs_are_apart()
   local _, escaped = JsonSchema.compile(decoded('{"definitions":{"a/b~":{"type":"thing"}}}'))
   assert(escaped ~= nil and escaped.path == "/definitions/a~1b~0/type", tostring(escaped and escaped.path))
   holds('{"definitions":{"a/b":{"type":"string"}},"$ref":"#/definitions/a~1b"}', { '"s"' }, { '1' })
+  holds('{"$defs":{"a~b":{"type":"string"}},"$ref":"#/$defs/a~0b"}', { '"s"' }, { '1' })
+  local _, unescaped = JsonSchema.compile(decoded('{"$defs":{"a~b":{"type":"string"}},"$ref":"#/$defs/a~b"}'))
+  assert(unescaped ~= nil and unescaped.message:find("names a definition the schema does not hold", 1, true) ~= nil,
+    "a ~ that escapes nothing names no member")
   -- A $ref to an anchor follows it, as a $ref to the definition or the root that holds it does.
   holds('{"$defs":{"s":{"$anchor":"str","type":"string"}},"properties":{"a":{"$ref":"#str"}}}',
     { '{"a":"x"}', '{}' }, { '{"a":1}' })

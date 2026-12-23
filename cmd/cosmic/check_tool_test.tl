@@ -37,7 +37,7 @@ end
 local function test_a_file_of_a_project_is_checked_in_its_tree(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
-  assert(Fs.write(root .. "/other.tl", "local record other\n  hi: string\nend\nreturn other\n"))
+  assert(Fs.write(root .. "/other.tl", "local record other\n  hi: string\nend\nother.hi = \"hi\"\nreturn other\n"))
   assert(Fs.write(root .. "/user.tl", 'local n = require("other")\nprint(n.hi)\n'))
   assert(Fs.write(root .. "/alone.tl", "print(1)\n"))
   local user = tool_fixture.cosmic(root, { "check", "user.tl" })
@@ -48,6 +48,29 @@ local function test_a_file_of_a_project_is_checked_in_its_tree(tmp: string)
   local forced = tool_fixture.cosmic(root, { "check", "--standalone", "alone.tl", "user.tl" })
   assert(forced.code == 1 and forced.out:find("user.tl belongs to a project", 1, true) ~= nil and
       forced.err:find("check: 1 of 2 files refused", 1, true) ~= nil, forced.out .. forced.err)
+end
+
+--- A declaration file of a project is refused for its own errors, though no module uses what is wrong in it, as one
+--- failure for the file; a run that names other files does not tell them.
+local function test_a_declaration_file_of_a_project_is_refused_for_its_errors(tmp: string)
+  local root = tmp .. "/declared"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/a.d.tl", "--- A binding.\n--- @kind binding\n\nlocal record A\n  type T = A.U\n  type U = A.T\n" ..
+      "  size: Missing\nend\n\nreturn A\n"))
+  assert(Fs.write(root .. "/b.d.tl", "--- A binding.\n--- @kind binding\n\nlocal record B\n  size: integer\nend\n\nreturn B\n"))
+  assert(Fs.write(root .. "/user.tl", 'local type B = require("b")\n\nlocal b: B = { size = 1 }\nprint(b.size)\n'))
+  local whole = tool_fixture.cosmic(root, { "check", "." })
+  assert(whole.code == 1 and whole.out:find("a.d.tl:6:12: ", 1, true) ~= nil and whole.out:find("(alias_cycle)", 1, true) ~= nil and
+      whole.out:find("a.d.tl:7:9: ", 1, true) ~= nil and whole.out:find("(unknown_type)", 1, true) ~= nil and
+      whole.out:find("b.d.tl", 1, true) == nil and whole.err:find("check: 1 of 3 files refused", 1, true) ~= nil,
+    whole.out .. whole.err)
+  local others = tool_fixture.cosmic(root, { "check", "user.tl", "b.d.tl" })
+  assert(others.code == 0, others.out .. others.err)
+  -- a link to a declaration file outside the project is read by its name, as a source is
+  assert(Fs.rename(root .. "/a.d.tl", tmp .. "/a.d.tl"))
+  assert(Fs.symlink(tmp .. "/a.d.tl", root .. "/a.d.tl"))
+  local linked = tool_fixture.cosmic(root, { "check", "a.d.tl" })
+  assert(linked.code == 1 and linked.out:find("a.d.tl:7:9: ", 1, true) ~= nil, linked.out .. linked.err)
 end
 
 --- `--standalone` checks types alone: a layout is not its to refuse. It needs a file, and has no `--changed`.
@@ -78,4 +101,57 @@ local function test_standalone_reads_a_file_and_never_runs_it(tmp: string)
   assert(broken.code == 1 and ran.code == 4 and broken.out == "check: FAIL  " .. ran.err, broken.out .. ran.err)
   local unused = tool_fixture.cosmic(tmp, { "check", "--standalone", "unused.tl" })
   assert(unused.code == 1 and unused.out:find("unused_variable", 1, true) ~= nil, unused.out .. unused.err)
+end
+
+--- `--trusted` lists what a project's file rests on: the library's C modules and marked findings, and no error of its own.
+--- It takes files, no other option, and a file that the tree holds.
+local function test_trusted_lists_what_a_file_rests_on(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/other.tl", 'local Hash = require("cosmic.hash")\nlocal record other\nend\n' ..
+      'function other.name(): string\n  return Hash.hex_sha256("x")\nend\nreturn other\n'))
+  assert(Fs.write(root .. "/user.tl", 'local n = require("other")\nprint(n.name())\n'))
+  assert(Fs.write(root .. "/typed.tl", 'local Fs = require("cosmic.fs")\nlocal found = Fs.stat("/tmp")\n' ..
+      'if found ~= nil then\n  print(found.ctime)\nend\n'))
+  assert(Fs.write(root .. "/marked.tl", 'local Child = require("cosmic.child")\nprint(Child.run)\n'))
+  local listed = tool_fixture.cosmic(root, { "check", "--trusted", "user.tl" })
+  assert(listed.code == 0 and listed.out:find("internal.cosmic.hash (the module, required by cosmic/hash.tl)\n", 1, true) ~= nil,
+    listed.out .. listed.err)
+  assert(listed.err:find(" modules read: ", 1, true) ~= nil and listed.err:find("Lua's library", 1, true) ~= nil and
+      listed.err:match("C modules %([1-9]%d* in whole%)") ~= nil, listed.err)
+  -- A member of a value that the library made is used by the file that reads it, which requires no declaration.
+  local typed = tool_fixture.cosmic(root, { "check", "--trusted", "typed.tl" })
+  assert(typed.code == 0 and typed.out:find(" cosmic.sys Stat.ctime (1 line, first typed.tl:4)\n", 1, true) ~= nil, typed.out .. typed.err)
+  local marked = tool_fixture.cosmic(root, { "check", "--trusted", "marked.tl" })
+  assert(marked.code == 0 and marked.out:find(": marker checked cast_refused", 1, true) ~= nil and
+      marked.err:match(" marked findings %([1-9]%d* casts?%)") ~= nil, marked.err)
+  local missing = tool_fixture.cosmic(root, { "check", "--trusted", "nowhere.tl" })
+  assert(missing.code == 5 and missing.err:find("nowhere.tl: no module of the tree's build", 1, true) ~= nil, missing.err)
+  local declares = tool_fixture.cosmic(root, { "check", "--trusted", "nowhere.d.tl" })
+  assert(declares.code == 5 and declares.err:find("name a file that requires it", 1, true) ~= nil, declares.err)
+  local broken = tmp .. "/broken"
+  assert(Fs.mkdirs(broken))
+  assert(Fs.write(broken .. "/wrong.tl", 'local n: integer = "text"\nreturn n\n'))
+  local unbuilt = tool_fixture.cosmic(broken, { "check", "--trusted", "wrong.tl" })
+  assert(unbuilt.code == 5 and unbuilt.out == "" and unbuilt.err:find("there is none: ", 1, true) ~= nil and
+      unbuilt.err:find("not_assignable", 1, true) ~= nil, unbuilt.out .. unbuilt.err)
+  for _, words in ipairs({ { "check", "--trusted" }, { "check", "--trusted", "--standalone", "user.tl" },
+      { "check", "--trusted", "--changed", "user.tl" } }) do
+    local refused = tool_fixture.cosmic(root, words)
+    assert(refused.code == 2 and refused.err:find("--trusted takes the files to read", 1, true) ~= nil, refused.err)
+  end
+end
+
+--- A refusal repeats a file's name and its source, and shows neither to the terminal as a control sequence, nor does
+--- the hint that a file run alone belongs to a project.
+local function test_a_refusal_escapes_a_hostile_name_and_source(tmp: string)
+  local hostile = "\27]0;PWNED\7"
+  local root = tmp .. "/hostile"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/b.tl", "return {}\n"))
+  local name = "a" .. hostile .. ".tl"
+  assert(Fs.write(root .. "/" .. name, 'local b = require("b")\nprint(b)\n'))
+  local ran = tool_fixture.cosmic(root, { "--standalone", name })
+  assert(ran.code ~= 0 and ran.err:find("PWNED.* belongs to a project") ~= nil, ran.err)
+  assert((ran.out .. ran.err):find("[\27\7]") == nil, ("%q"):format(ran.err))
 end

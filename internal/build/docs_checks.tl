@@ -1,9 +1,10 @@
 --- The checks over what `cosmic docs` shows a user, which
 --- [`internal.build.tree_checks`] runs beside its own: the pages a release binary
---- renders (`rendered`), and the names those pages and the guides and
---- help texts refer to (`references`).
+--- renders (`rendered`), the names those pages and the guides and
+--- help texts refer to (`references`), and what a search in words finds
+--- (`searches`).
 ---
---- Both read the tree's projection, `cosmic.db`, through
+--- Each reads the tree's projection, `cosmic.db`, through
 --- [`internal.build.docs`]'s own view marked as a public source: the view a
 --- project sees of the binary it builds with, so a page here is the
 --- page a user gets, made by the code that makes it.
@@ -29,6 +30,14 @@ local record docs_checks
     --- Records a module returns that no public signature names, by
     --- `<module>.<record>`.
     surfaces: {string: string}
+  end
+
+  --- A search in words and what it must find.
+  record Search
+    query: string
+    --- The symbols any one of which must be among the first three answers. A trailing `.` names every symbol under a
+    --- prefix (`Hash.` is any of `Hash`'s).
+    reaches: {string}
   end
 end
 
@@ -612,6 +621,55 @@ function docs_checks.references(db: Build, help?: {string: string},
     end
   end
   table.sort(out)
+  return out
+end
+
+--- What a person types and the symbols they mean by it.
+local SEARCHES: {docs_checks.Search} = {
+  { query = "read a file", reaches = { "Fs.read" } },
+  { query = "reading files", reaches = { "Fs.read" } },
+  { query = "run a program", reaches = { "Child.run" } },
+  { query = "parse json", reaches = { "Json.decode" } },
+  { query = "write a test", reaches = { "Layout", "cosmic.layout", "cosmic.test" } },
+  { query = "sleep", reaches = { "Clock.sleep" } },
+  { query = "http get", reaches = { "Http.get" } },
+  { query = "sha256", reaches = { "Hash." } },
+  { query = "temporary directory", reaches = { "Fs.mkdtemp" } },
+  { query = "command line options", reaches = { "Flags.parse" } },
+}
+
+--- Each search in words that does not find what a person means by it among its first three answers over the projection
+--- `db`, with the answers it gives and where each is: a word added to a doc comment there may be what moved the
+--- symbol meant below them.
+--- @param wanted the searches and what each must find; defaults to those of the standard library
+function docs_checks.searches(db: Build, wanted?: {docs_checks.Search}): {string}
+  local view, view_trouble = docs.view({ db }, { true })
+  if view == nil then
+    return { "reading the view: " .. view_trouble }
+  end
+  local out: mut {string} = {}
+  for _, search in ipairs(wanted or SEARCHES) do
+    local found, trouble = Doc.lookup(view, search.query)
+    if found == nil then
+      out[#out + 1] = "`cosmic docs " .. search.query .. "`: " .. tostring(trouble)
+    else
+      local answers: mut {string} = {}
+      local reached = false
+      for at = 1, math.min(#found, 3) do
+        local entry = assert(found[at])
+        local name = if entry.symbol == "" then entry.module else entry.source_symbol end
+        answers[at] = name .. " (" .. entry.file .. ":" .. tostring(entry.line) .. ")"
+        for _, reach in ipairs(search.reaches) do
+          reached = reached or name == reach or reach:sub(-1) == "." and String.starts_with(name, reach)
+        end
+      end
+      if not reached then
+        out[#out + 1] = "`cosmic docs " .. search.query .. "` does not find " .. table.concat(search.reaches, " or ") ..
+          " in its first three answers: " .. (if #answers > 0 then table.concat(answers, ", ") else "none" end) ..
+          "; word the doc comment that says these words another way"
+      end
+    end
+  end
   return out
 end
 

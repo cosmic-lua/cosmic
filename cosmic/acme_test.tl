@@ -15,14 +15,9 @@ local Test = require("cosmic.test")
 local Json = require("cosmic.json")
 local acme_fixture = require("internal.build.acme_fixture")
 local rsa_fixture = require("internal.build.rsa_fixture")
+local FailureFixture = require("internal.build.failure_fixture")
 
---- What a client call answered, as a value a test compares: a failure
---- fails the test.
-local function text_of(call: function(): (string) | (nil, Failure)): string
-  local value, why = call()
-  assert(value ~= nil, tostring(why))
-  return value
-end
+local text_of = FailureFixture.text_of
 
 local function order_of(call: function(): (Acme.Order) | (nil, Failure)): Acme.Order
   local value, why = call()
@@ -155,7 +150,7 @@ local function test_a_why_quotes_what_the_server_says()
   safe(why)
   local refusing = Acme.client({
     directory = BASE .. "/directory", key = Key.generate("p256"),
-    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Body?, string
+    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Reply?, string
       local text = assert(Json.encode({ type = forged, detail = forged }))
       return { status = 400, headers = {}, body = text }, ""
     end,
@@ -249,7 +244,7 @@ end
 local function test_a_transport_failure_names_the_step()
   local client = Acme.client({
     directory = BASE .. "/directory", key = Key.generate("p256"),
-    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Body?, string
+    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Reply?, string
       return nil, "connection refused"
     end,
   })
@@ -497,7 +492,7 @@ local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()
   -- The unsigned requests' URLs, each limited once with this wait.
   local limited: mut {string: string} = { ["GET /directory"] = "3", ["HEAD /nonce"] = "5" }
   local paused: mut {integer} = {}
-  local function request(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
+  local function request(method: string, url: string, o: Http.RequestOptions): Http.Reply?, string
     local line = method .. " " .. url:sub(#BASE + 1)
     local wait = limited[line]
     if wait ~= nil then
@@ -519,7 +514,7 @@ local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()
   local long: mut {string: string} = { ["GET /directory"] = "3600" }
   local refused, why = Acme.client({
     directory = BASE .. "/directory", key = Key.generate("p256"), pause = no_pause,
-    request = function(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
+    request = function(method: string, url: string, o: Http.RequestOptions): Http.Reply?, string
       local wait = long[method .. " " .. url:sub(#BASE + 1)]
       if wait ~= nil then
         return { status = 429, headers = { ["retry-after"] = wait }, body = "" }, ""
@@ -536,7 +531,7 @@ local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()
   local nonce_limited: mut {string: string} = { ["HEAD /nonce"] = "40" }
   local _, total = Acme.client({
     directory = BASE .. "/directory", key = Key.generate("p256"), pause = no_pause,
-    request = function(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
+    request = function(method: string, url: string, o: Http.RequestOptions): Http.Reply?, string
       local line = method .. " " .. url:sub(#BASE + 1)
       local wait = nonce_limited[line]
       if wait ~= nil then
@@ -557,7 +552,7 @@ local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()
         held = true
         return true
       end,
-      request = function(method: string, at: string, o: Http.RequestOptions): Http.Body?, string
+      request = function(method: string, at: string, o: Http.RequestOptions): Http.Reply?, string
         local body, trouble = handed.request(method, at, o)
         if body ~= nil and method == "HEAD" then
           return { status = 429, headers = body.headers, body = "" }, ""
@@ -694,7 +689,7 @@ local function test_every_url_is_https_and_no_redirect_is_followed()
     local followed = false
     local client = Acme.client({
       directory = BASE .. "/directory", key = Key.generate("p256"), pause = no_pause,
-      request = function(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
+      request = function(method: string, url: string, o: Http.RequestOptions): Http.Reply?, string
         assert(url:sub(1, 8) == "https://", "sent to " .. url)
         if o.follow ~= false then followed = true end
         local body = assert(server.request(method, url, o))

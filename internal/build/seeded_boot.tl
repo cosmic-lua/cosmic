@@ -3,105 +3,70 @@
 --- bootstrap cosmic as internal/build/zig.tl runs internal/build/patch.tl.
 ---
 ---     cosmic --standalone internal/build/seeded_boot.tl <root> <output> <patched manifest>
----     cosmic --standalone internal/build/seeded_boot.tl --core
 ---
 --- A core is a function of the C it is built from and of nothing else of
 --- the tree, and a release's core is the bytes zig builds here from the
---- same C. So where the tree's C is the C of a release this host has, or
---- can fetch, the boot takes that release's core for the host and runs
---- the bridge on it ([`internal/build/boot.tl`]'s `--stage` and `--assemble`), as
+--- same C. So where the tree's C is the C of the release
+--- ci/cosmic-driver.pin names, the boot takes that release's core for the
+--- host and runs the bridge on it ([`internal/build/boot.tl`]'s `--stage` and `--assemble`), as
 --- build.zig does once zig has built one. The fetch of zig and every
 --- compile of C are skipped: 108 s of a cold boot's 237 s on a four-core
 --- host.
 ---
---- The releases tried, in order:
+--- That release runs this script, so its core is the one this process
+--- runs on. The checkout names its commit, the pin's first line, and its
+--- digest, which [`bin/cosmic-bootstrap`] holds it to. No other release is
+--- tried: nothing but its own SHA256SUMS would vouch for it.
 ---
---- - the one ci/cosmic-driver.pin names, which runs this script: its core
----   is the one this process runs on, its commit the pin's first line, and
----   its bytes those of the pin's digest, which [`bin/cosmic-bootstrap`]
----   holds it to;
---- - with COSMIC_BOOT_SEED=newest alone, the newest release of the
----   repository, by its tag (`<date>-<commit>`): its `cosmic` is fetched once, held to the digest
----   its SHA256SUMS names, kept beside the bootstrap cosmic, and hashed
----   again each time it is taken from there, against a stale or poisoned
----   cache (not a writer racing the hash and the run).
----
---- Git settles whether the tree's C is a release's: the files the
+--- Git settles whether the tree's C is the release's: the files the
 --- release's commit holds under `c_inputs` are the files the index holds
 --- there, by mode and contents; the working tree is the index there; and
---- no file there is untracked. A commit the checkout lacks is fetched,
---- without its files, into a repository of this run's own: the checkout's
---- is read and never written. A tree that is no git checkout, a commit
---- that cannot be had, or C that differs, is no match, and [`bin/zig`]
---- builds the core.
+--- no file there is untracked. internal/build/zig.tl runs this again where a
+--- source moved while it ran, so the C asked of is the C the boot ends
+--- with. A commit the checkout lacks is fetched, without its files, into a
+--- repository of this run's own: the checkout's is read and never written.
+--- A tree that is no git checkout, a commit that cannot be had, or C that
+--- differs, is no match, and [`bin/zig`] builds the core.
 ---
 --- A zig the caller names (COSMIC_ZIG, ZIG_LIB_DIR) or a bootstrap cosmic
 --- standing in for the pinned one (COSMIC_BOOTSTRAP) is no match either:
 --- the first asks for that zig's core, and the second's core is not the
 --- pin's.
 ---
---- The checkout itself names the pinned release's digest. Nothing but its
---- own SHA256SUMS vouches for the newest one, a binary this process would
---- run, so it is tried only when asked for (security estimate D025):
---- COSMIC_BOOT_SEED unset takes the pinned release alone; `newest` tries
---- the newest one after it; `pin` keeps to the pinned release and to the
---- commits the checkout has, and asks the network nothing; `0` turns the
---- seeded boot off. Any other value is refused, and zig builds the core
---- ([`SeededBoot.plan`]).
+--- COSMIC_BOOT_SEED=pin keeps to the commits the checkout has, and asks
+--- the network nothing; `0` turns the seeded boot off. Any other value is
+--- refused, and zig builds the core ([`SeededBoot.plan`]).
 ---
---- It exits 0 where the tree is booted, 4 where no release's core is
---- the tree's (the build directory as it was), and 1 where a boot it began
+--- It exits 0 where the tree is booted, 4 where the release's core is
+--- not the tree's (the build directory as it was), and 1 where a boot it began
 --- failed.
 
--- TODO: hold the newest release to a provenance this script can check,
--- such as the signed attestation prerelease.yml's `attest` job publishes
--- for each release, and not to its own SHA256SUMS alone: the pinned
--- release has no verifier for one (Sigstore bundle, Fulcio chain,
--- Rekor). Until then the newest release is tried only under
--- COSMIC_BOOT_SEED=newest.
 -- TODO: run the two checks of the core's C a zig boot runs (build.zig's
 -- strnlen-check and environment-check) and install the host's
 -- cosmic-unzstd, on a boot that takes a release's core: today it skips
 -- them, the core being bytes CI ran them on, and a stub an earlier zig
 -- boot installed stays as it was. It waits on the release carrying the
 -- stub where a script can take it, as it carries the core.
--- TODO: notice a C file edited while the bridge runs, as
--- internal/build/zig.tl's `watched_build` does for a zig boot: the match is asked
--- once, before the core is placed. It waits on `watched_build` taking a
--- step that is no zig command. `--core` prints the core this process runs on, which is how the
---- core of a fetched release is found: its launcher has extracted it by
---- then.
 
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local Hash = require("cosmic.hash")
-local Http = require("cosmic.http")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 
 local record SeededBoot
-  --- What a boot asks of the network and which releases it tries.
+  --- What a boot asks of the network.
   record Plan
     --- The pinned release's commit is not fetched where the checkout
-    --- lacks it, and no other release is looked for.
+    --- lacks it.
     offline: boolean
-    --- The newest release is tried after the pinned one.
-    newest: boolean
   end
   listed: function(text: string): string
   --- The plan COSMIC_BOOT_SEED's value `mode` asks for: unset or empty,
-  --- the pinned release alone; `newest`, the pinned release and then the
-  --- newest one; `pin`, the pinned release alone, with no network. nil
-  --- and "" for `0`, which builds the core with zig, and nil and a
-  --- complaint for any other value.
+  --- the pinned release; `pin`, the same with no network. nil and "" for
+  --- `0`, which builds the core with zig, and nil and a complaint for any
+  --- other value.
   plan: function(mode: string): Plan?, string
-  --- The path of the release kept in the bootstrap cache `cache` under
-  --- `digest`, `<cache>/cosmic-<digest>`, where it is a file and not a link
-  --- and has that sha256, as it must before it runs; else nil and why. A
-  --- link there, or a file with other bytes, is removed, so that it is
-  --- fetched again; one that cannot be read is left as it is.
-  cached: function(cache: string, digest: string): string?, string
   mut vendored: {string}
   mut c_inputs: {string}
   mut refused: integer
@@ -113,17 +78,17 @@ end
 --- own sources (but its Teal, which `listed` leaves out), the build script
 --- and the zig it names, the vendored trees, and the patch records and
 --- what applies them.
-SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "build.zig.zon", "bin/zig.pin", "internal/build/patch.tl", "patch",
+SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "internal/build/vendor_libs.zig", "build.zig.zon", "bin/zig.pin", "internal/build/patch.tl", "patch",
   "vendor" }
 
 --- The patched trees build.zig installs under the build directory's
 --- `vendor/` (its `vendored` step), which the tree's own checks read.
-SeededBoot.vendored = { "lua", "sqlite", "miniz", "bzip2", "xz", "cares", "curl", "yyjson", "simdutf",
+SeededBoot.vendored = { "lua", "sqlite", "miniz", "bzip2", "xz", "cares", "yyjson", "simdutf",
   "sqlite-ext", "zstd", "expat", "nanopb", "sha1dc", "mimalloc", "aws-lc" }
 
 --- The release targets as build.zig's `targetRecord` writes them, which
 --- the bridge reads ([`internal/build/boot.tl`]). internal/build/seeded_boot_test.tl holds
---- this to build.zig's `targets`.
+--- this to internal/build/vendor_libs.zig's `targets`.
 SeededBoot.records = "1\t1\trelease\tx86_64-linux-musl\tLinux\tx86_64\n" ..
   "2\t1\trelease\taarch64-linux-musl\tLinux\taarch64\n" ..
   "3\t1\trelease\taarch64-macos\tDarwin\tarm64\n"
@@ -246,96 +211,10 @@ local function own_core(): string?
 end
 
 function SeededBoot.plan(mode: string): SeededBoot.Plan?, string
-  if mode == "" then return { offline = false, newest = false }, "" end
-  if mode == "newest" then return { offline = false, newest = true }, "" end
-  if mode == "pin" then return { offline = true, newest = false }, "" end
+  if mode == "" then return { offline = false }, "" end
+  if mode == "pin" then return { offline = true }, "" end
   if mode == "0" then return nil, "" end
-  return nil, "COSMIC_BOOT_SEED is " .. mode .. ": set it to 0, pin or newest, or leave it unset; building the core with zig"
-end
-
-function SeededBoot.cached(cache: string, digest: string): string?, string
-  local path = cache .. "/cosmic-" .. digest
-  local link, _ = Fs.readlink(path)
-  if link ~= nil then
-    local _, _ = Fs.remove(path)
-    return nil, "a link stood there"
-  end
-  local there, _ = Fs.status(path)
-  if there == nil or not there.exists then return nil, "it is not there" end
-  local got, trouble = Hash.hex_file("sha256", path)
-  if got == nil then return nil, tostring(trouble) end
-  if got == digest then return path, "" end
-  local _, _ = Fs.remove(path)
-  return nil, "its bytes are not its digest's"
-end
-
---- The newest release of the repository whose tag is `<date>-<commit>`:
---- the tag and the commit, or nil and why none can be named.
---- Each request here takes a classical key exchange too
---- ([`Http.Options.classical`]): GitHub's API offered no hybrid ML-KEM one (2026-12-08),
---- and this script ran on releases whose TLS was classical before.
-local function newest_release(work: string): string?, string
-  local listing = work .. "/releases.json"
-  local got, got_why = Http.download("https://api.github.com/repos/" .. repository .. "/releases?per_page=20",
-    listing, { roots = "mozilla", timeout_ns = 30 * 1000000000, classical = true })
-  if not got then return nil, "the releases cannot be listed: " .. tostring(got_why) end
-  local text, trouble = Fs.read(listing)
-  if text == nil then return nil, tostring(trouble) end
-  local newest: string? = nil
-  for tag in text:gmatch('"tag_name"%s*:%s*"(%d%d%d%d%d%d%d%d%-%x+)"') do
-    -- The listing is newest first, which settles two of one day.
-    if newest == nil or tag:sub(1, 8) > newest:sub(1, 8) then newest = tag end
-  end
-  if newest == nil then return nil, "no release is tagged <date>-<commit>" end
-  return newest, ""
-end
-
---- The `cosmic` of the release tagged `tag`, fetched where it is not kept
---- yet: its path beside the bootstrap cosmic, named by its digest as that
---- is, or nil and why.
-local function release_cosmic(tag: string, work: string): string?, string
-  local base = "https://github.com/" .. repository .. "/releases/download/" .. tag .. "/"
-  local sums = work .. "/SHA256SUMS"
-  local listed, listed_why = Http.download(base .. "SHA256SUMS", sums,
-    { roots = "mozilla", timeout_ns = 30 * 1000000000, classical = true })
-  if not listed then return nil, "its SHA256SUMS: " .. tostring(listed_why) end
-  local text, _ = Fs.read(sums)
-  local digest = (text or ""):match("^(%x+)%s+cosmic\n")
-  if digest == nil or #digest ~= 64 then return nil, "its SHA256SUMS names no cosmic" end
-  local cache, cache_trouble = Fs.cache_dir("bootstrap")
-  if cache == nil then return nil, tostring(cache_trouble) end
-  local kept, _ = SeededBoot.cached(cache, digest)
-  if kept ~= nil then return kept, "" end
-  local path = cache .. "/cosmic-" .. digest
-  local part = path .. ".part." .. tostring(Proc.pid())
-  local fetched, fetched_why = Http.download(base .. "cosmic", part,
-    { roots = "mozilla", timeout_ns = 300 * 1000000000, digests = { ["sha256"] = digest }, classical = true })
-  if not fetched then
-    local _, _ = Fs.remove(part)
-    return nil, "its cosmic: " .. tostring(fetched_why)
-  end
-  local made, mode_trouble = Fs.chmod(part, 0x1ed)
-  local placed, place_trouble = false, if made then "" else tostring(mode_trouble) end
-  if made then
-    local rename_ok, rename_why = Fs.rename(part, path)
-    placed, place_trouble = rename_ok == true, if rename_ok then "" else tostring(rename_why) end
-  end
-  if not placed then
-    local _, _ = Fs.remove(part)
-    return nil, place_trouble
-  end
-  return path, ""
-end
-
---- The core the cosmic at `program` runs on, which it says of itself
---- (`--core`), its launcher having extracted it.
-local function core_of(program: string, script: string, work: string): string?, string
-  local result, trouble = Child.run({ program, "--standalone", script, "--core" },
-    { cwd = work, stdout = "capture", stderr = "capture", timeout_ns = Child.FOREVER })
-  if result == nil then return nil, tostring(trouble) end
-  local core = (result.stdout or ""):match("^(/[^\n]+)\n")
-  if not result.ok or core == nil then return nil, "it names no core: " .. (result.stderr or "") end
-  return core, ""
+  return nil, "COSMIC_BOOT_SEED is " .. mode .. ": set it to 0 or pin, or leave it unset; building the core with zig"
 end
 
 --- A release's core, and what to call the release.
@@ -344,30 +223,16 @@ local record Match
   named: string
 end
 
---- A release whose core is the tree's, or nil and why none is.
-local function matching_core(root: string, script: string, work: string, plan: SeededBoot.Plan): Match?, string
+--- The pinned release's core, where it is the tree's, or nil and why not.
+local function matching_core(root: string, work: string, plan: SeededBoot.Plan): Match?, string
   local pin, _ = Fs.read(root .. "/ci/cosmic-driver.pin")
   local pinned = (pin or ""):match("^(%x+)\n")
-  local why = "no release is pinned"
   local core = own_core()
-  if pinned ~= nil and core ~= nil then
-    why = same_c(root, pinned, work, plan.offline)
-    if why == "" then
-      return { core = core, named = "the pinned release " .. pinned:sub(1, 12) }, ""
-    end
-  end
-  if not plan.newest then return nil, why end
-  local tag, tag_trouble = newest_release(work)
-  if tag == nil then return nil, tag_trouble end
-  local commit = tag:match("^%d+%-(%x+)$") or ""
-  if commit == pinned then return nil, why end
-  why = same_c(root, commit, work, false)
+  if pinned == nil then return nil, "ci/cosmic-driver.pin names no release" end
+  if core == nil then return nil, "this cosmic was started from no release" end
+  local why = same_c(root, pinned, work, plan.offline)
   if why ~= "" then return nil, why end
-  local program, program_trouble = release_cosmic(tag, work)
-  if program == nil then return nil, "the release " .. tag .. ": " .. program_trouble end
-  local found, found_trouble = core_of(program, script, work)
-  if found == nil then return nil, "the release " .. tag .. ": " .. found_trouble end
-  return { core = found, named = "the release " .. tag }, ""
+  return { core = core, named = "the pinned release " .. pinned:sub(1, 12) }, ""
 end
 
 --- Copies the file at `from` to `to`, runnable.
@@ -484,12 +349,6 @@ local function boot(root: string, output: string, manifest: string, core: string
 end
 
 function SeededBoot.main(argv: {string}): integer
-  if argv[1] == "--core" then
-    local core = own_core()
-    if core == nil then return 1 end
-    local _, _ = Fs.put(Fs.stdout, core .. "\n")
-    return 0
-  end
   local root, output, manifest = argv[1], argv[2], argv[3]
   if root == nil or output == nil or manifest == nil then
     say("usage: internal/build/seeded_boot.tl <root> <output> <patched manifest>")
@@ -513,10 +372,10 @@ function SeededBoot.main(argv: {string}): integer
     say(tostring(work_trouble))
     return 4
   end
-  local found, why = matching_core(root, root .. "/internal/build/seeded_boot.tl", work, plan)
+  local found, why = matching_core(root, work, plan)
   local status = 4
   if found == nil then
-    say("no release's core is this tree's (" .. why .. "); building it with zig")
+    say("not taking the pinned release's core (" .. why .. "); building the core with zig")
   else
     say("the tree's C is that of " .. found.named .. ": taking its core, with no zig")
     local trouble: string
@@ -524,7 +383,7 @@ function SeededBoot.main(argv: {string}): integer
     if status == SeededBoot.refused then
       say("the tree's checker refused it, as said above; a boot with zig would refuse it too, so none is run")
     elseif status ~= 0 then
-      say(trouble .. "; building with zig")
+      say(trouble .. "; building with zig, unless a source moved meanwhile")
     end
   end
   local _, _ = Fs.remove_tree(work)

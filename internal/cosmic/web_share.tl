@@ -19,8 +19,8 @@ function Share.client_key(req: Types.Request): string?
   local bytes = Ip.address(client.host)
   if bytes == nil then return nil end
   bytes = Ip.unmapped(bytes)
-  local count = if #bytes == 16 then 8 else #bytes end
-  return string.char(table.unpack(bytes, 1, count))
+  local key = string.char(table.unpack(bytes))
+  return if #key == 16 then key:sub(1, 8) else key end
 end
 
 --- Why `app` holds no more open, `what` its name for them ("streams"), for

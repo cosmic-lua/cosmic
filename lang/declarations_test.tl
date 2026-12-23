@@ -105,7 +105,7 @@ local CASES <const>: {Case} = {
     code = "untagged_union",
     source = "local record A\n  kind: string\nend\nlocal record B\n  kind: string\nend\nlocal type U = A | B\n",
     msg = "the union `A | B` holds 2 records that have no tag",
-    fix = "a fixed field of the same name whose type is one named enum, with values different in each",
+    fix = "a fixed field of the same name, typed by a string literal of its own in each (`kind: \"a\"`) or by an enum with values different in each",
   },
   {
     code = "array_of_optional",
@@ -294,7 +294,7 @@ local CASES <const>: {Case} = {
     code = "thread_type",
     source = "local x: thread\n",
     msg = "`thread` is no type",
-    fix = "write `Coroutine<Y, R, S>` with the type it yields, returns and is sent",
+    fix = "write `Coroutine`",
   },
 }
 
@@ -611,11 +611,14 @@ local function test_a_union_of_records_without_a_tag_names_why_the_closest_field
   local none = only("local record A\n  n?: integer\nend\nlocal record B\n  m: integer\nend\nlocal type U = A | B\n")
   assert(has(none.msg, "they share no field"), none.msg)
   assert(has(none.fix, "give each a required field no other declares (`A` has none)"), none.fix)
+  -- beside another table, no field of its own tells a record
+  local beside = only("local record A\n  a: integer\nend\nlocal record B\n  b: integer\nend\nlocal type U = A | B | {string}\n")
+  assert(has(beside.fix, "tells them apart") and not has(beside.fix, "required field"), beside.fix)
   local mutable = only("local enum AK \"a\" end\nlocal enum BK \"b\" end\nlocal record A\n  mut kind: AK\nend\n" ..
       "local record B\n  kind: BK\nend\nlocal type U = A | B\n")
-  assert(has(mutable.msg, "the field `kind` of `A` is `mut`, and a tag is a fixed field typed by one named enum"), mutable.msg)
+  assert(has(mutable.msg, "the field `kind` of `A` is `mut`, and a tag is a fixed field typed by a string literal or one enum"), mutable.msg)
   local plain = only("local record A\n  kind: string\nend\nlocal record B\n  kind: string\nend\nlocal type U = A | B\n")
-  assert(has(plain.msg, "the field `kind` of `A` is typed `string`, and a tag is a fixed field typed by one named enum"), plain.msg)
+  assert(has(plain.msg, "the field `kind` of `A` is typed `string`, and a tag is a fixed field typed by a string literal or one enum"), plain.msg)
 end
 
 local function test_a_tag_enum_may_have_several_values_when_no_value_is_in_two_members()
@@ -1144,10 +1147,10 @@ local function test_a_lowered_module_names_the_declaration_each_binding_stands_f
   assert(count == 3)
 end
 
-local function test_a_tag_that_is_a_union_of_enums_or_a_type_parameter_is_told_to_be_one_named_enum_and_names_its_instance()
+local function test_a_tag_that_is_a_union_of_enums_or_a_type_parameter_is_told_what_a_tag_is_and_names_its_instance()
   local united = only("local enum K1 \"a\" end\nlocal enum K2 \"c\" end\nlocal type KU = K1 | K2\nlocal record C\n  kind: KU\nend\n" ..
       "local record D\n  kind: K2\nend\nlocal type U = C | D\n")
-  assert(united.code == "untagged_union" and has(united.msg, "the field `kind` of `C` is typed `K1 | K2`, and a tag is a fixed field typed by one named enum"),
+  assert(united.code == "untagged_union" and has(united.msg, "the field `kind` of `C` is typed `K1 | K2`, and a tag is a fixed field typed by a string literal or one enum"),
     united.msg)
   assert(has(united.fix, "give `C`, `D` a fixed field"), united.fix)
   local generic = only("local enum K1 \"a\" end\nlocal enum K2 \"c\" end\nlocal record G<T>\n  kind: T\nend\nlocal type U = G<K1> | G<K2>\n")

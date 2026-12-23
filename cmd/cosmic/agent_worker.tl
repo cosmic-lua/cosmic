@@ -48,9 +48,9 @@ local McpModule = require("cosmic.agent.mcp_module")
 local Nearby = require("internal.build.chunk_requires")
 local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
-local Sandbox = require("cosmic.sandbox")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
+local Sandbox = require("cosmic.sandbox")
 local Store = require("cosmic.store")
 local StandardText = require("internal.build.standard_text")
 local String = require("cosmic.string")
@@ -59,10 +59,10 @@ local sys = require("cosmic.sys")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record worker
-  --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 1 where it could not start.
+  --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 5 where it could not start.
   --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil.
-  --- What its sandbox holds read-only, each cap of what its start named it held to ([`Sandbox.held`]), is told as
-  --- held where a write there is refused ([`Policy.held_why`]).
+  --- What its sandbox holds read-only, each path a request's `held` names, is told as held where a write there is
+  --- refused ([`Policy.held_why`]).
   main: function(modules?: {string}): integer
 end
 
@@ -324,8 +324,6 @@ local record Loading
   carried: Driver.Provider
   options: Pipeline.Options
   mut kept: Pipeline.Kept
-  --- What the worker's sandbox holds read-only ([`Host.connect`]); nil where it was not told.
-  held?: {string}
 end
 
 --- A function of an MCP server's module, as it runs: what the snippet's checker reads as the tool's own types.
@@ -386,7 +384,7 @@ local function provide(modules: Modules, code: string): string?
         return SNIPPET .. ": require(" .. Json.quote(module) .. "): " .. (tostring(why):gsub("^[^:\n]+:%d+: ", ""))
       end
       local made = McpModule.made(server, tools)
-      modules.teal[module] = made.teal
+      modules.teal[module] = made.checked
       modules.values[module] = value_of_module(server, made)
     end
   end
@@ -647,8 +645,81 @@ local function checks_of(loading: Loading): Host.Checks
       end }
     local made = Pipeline.checked_alone(path, text, strict, path:sub(-8) == "_test.tl")
     if made.code ~= nil then return {} end
-    return made.lines
+    -- A text whose grammar is refused is told of that alone. The modules it uses and does not require are told with it:
+    -- a snippet needs no such require, so the model forgets them in a file, and would learn of them a request later.
+    local grammar = false
+    for _, line in ipairs(made.told) do
+      local problem = line.problem
+      if line.file == path and problem ~= nil and problem.stage == "syntax" then grammar = true end
+    end
+    if not grammar then return made.lines end
+    local wanted: mut {string} = {}
+    for _, pair in ipairs(made.implicit or {}) do
+      local name, module = assert(pair[1]), assert(pair[2])
+      local line = "local " .. name .. " = require(\"" .. module .. "\")"
+      if carried(module) ~= nil then
+        wanted[#wanted + 1] = "`" .. line .. "`"
+      end
+    end
+    if #wanted == 0 then return made.lines end
+    local lines: mut {string} = {}
+    for _, line in ipairs(made.lines) do
+      lines[#lines + 1] = line
+    end
+    lines[#lines + 1] = path .. ": a file requires each cosmic.* module it uses: where it means these, add at its top " .. table.concat(wanted, ", ")
+    return lines
   end
+end
+
+--- The error a write that the sandbox refuses gives: EROFS on Linux (30, with no name in [`cosmic.sys`]), whose root holds
+--- a path read-only by its mount, and EPERM on macOS. EACCES is none: a file's own mode refuses a read by it too.
+local REFUSED <const> = if Sandbox.on_macos() then sys.EPERM else 30 end
+
+--- What `value`, which a snippet raised, says: where that is a file and why a write of it was refused, as a call of Fs
+--- fails (`cosmic/x.tl: Read-only file system`), and the sandbox holds the file read-only beneath one of `held`, which
+--- name holds it and the --grant that reopens it too, as Host.write says ([`Policy.held_why`]). A rename into or out of
+--- what a mount holds fails as one between two file systems does, and still does under a grant of that name alone, so
+--- what to do instead is said of each such rename.
+local function raised(value: any, held: {string}): string
+  local said = String.as_utf8(tostring(value))
+  local why = Failure.system(REFUSED)
+  local before, crosses: string?, boolean = nil, false
+  for _, errno in ipairs({ REFUSED, sys.EXDEV }) do
+    local ending = ": " .. sys.errno_message(errno)
+    if said:sub(-#ending) == ending then
+      before, crosses = said:sub(1, -#ending - 1), errno == sys.EXDEV
+    end
+  end
+  if before == nil then return said end
+  -- What stands before a path (`error("write: " .. why)`, which adds its line too) is no part of it, though a name may
+  -- hold a colon, or the words of a rename: better no hint than that of another path.
+  local from, to = before:match("^(.-): rename to (.*)$")
+  local paths = { ((from or before):gsub("^.*: ", "")) }
+  if to ~= nil then
+    if to:find(": rename to ", 1, true) ~= nil then return said end
+    paths = { paths[1]!, to }
+  end
+  -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as it is.
+  local copies = crosses and to ~= nil
+  local ok, holds = pcall(function(): string
+    local policy = require("cosmic.agent.policy")
+    local told = ""
+    for _, path in ipairs(paths) do
+      local name = policy.held_why(".", path, why, held)
+      if name ~= nil then
+        if told:find(name, 1, true) == nil then told = told .. ": " .. name end
+        -- What no grant reopens takes no copy either, and an --uncap lifts the hold, so the rename itself works.
+        if name:find("running the agent with --grant ", 1, true) == nil then copies = false end
+      end
+    end
+    return told
+  end)
+  if not ok then return said end
+  if not copies then return said .. holds end
+  -- One that names no hold may still be of a path no write reaches (/usr).
+  return said .. holds .. (if holds == "" then ": no rename crosses mounts: where the sandbox lets you write both paths"
+    else "; with a grant of one name alone, a rename into or out of it still fails" end) ..
+    ": write the file at its new path and remove the old one"
 end
 
 --- The response line to the request `line` holds, checked by `kept` and run within `capture`, its calls sent on `channel`;
@@ -666,10 +737,16 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   -- Each request starts the calls' state anew: what a cancelled call or a closed task of the last one left goes.
   channel.replies, channel.reading, channel.arrived, channel.waiting = {}, false, nil, 0
   channel.changes = {}
+  -- What the sandbox holds read-only, so a write refused there is told as held, and one a grant reopened is not.
+  local held: mut {string} = {}
+  local named, _ = Json.to_array(request["held"])
+  for _, path in ipairs(named or {}) do
+    if path is string then held[#held + 1] = path end
+  end
   -- Connected anew for each request: a snippet that connects Host itself changes only its own run.
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
-  end, checks_of(loading), loading.held)
+  end, checks_of(loading), held)
   local trouble = provide(modules, code)
   if trouble ~= nil then return { id = id, refused = Json.array({ trouble }) } end
   local refusals = unloadable(loading, code)
@@ -711,7 +788,7 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   -- The agent sends each request an integer id, which marks its output.
   local answer = capture:run(if id is integer then id else 0 end, function(): Answer
     local done, value = pcall(function(): any return (chunk()) end)
-    if not done then return { ok = false, error = String.as_utf8(tostring(value)) } end
+    if not done then return { ok = false, error = raised(value, held) } end
     if value == nil then return { ok = true } end
     return { ok = true, value = value_of(value) }
   end)
@@ -744,18 +821,10 @@ local function capture_on(output: integer, null: integer): Capture
 end
 
 function worker.main(given?: {string}): integer
-  -- What the sandbox holds read-only, so a write refused there is told as held, and one a grant reopened is not.
-  local held: mut {string} = {}
-  local sandbox = Sandbox.held()
-  if sandbox ~= nil then
-    for _, cap in ipairs(Sandbox.caps(sandbox)) do
-      held[#held + 1] = cap.at_most
-    end
-  end
   local options, why = Pipeline.alone()
   if options == nil then
     local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. why .. "\n")
-    return 1
+    return 5
   end
   -- The requests come in on a copy of standard input, the response lines go out on a copy of standard output, and a
   -- snippet's output on a copy of standard error ([`Worker.mark`]); descriptors 0, 1 and 2 are /dev/null, but 1
@@ -767,7 +836,7 @@ function worker.main(given?: {string}): integer
   if input == nil or out == nil or output == nil or null == nil then
     local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. (input_why or "") .. (out_why or "") ..
         (output_why or "") .. (null_why or "") .. "\n")
-    return 1
+    return 5
   end
   local _, _ = sys.dup2(null, 0)
   local _, _ = sys.dup2(null, 1)
@@ -796,12 +865,12 @@ function worker.main(given?: {string}): integer
   -- A snippet runs once and no one reads it after: an unused name is no reason to refuse it.
   options.lax = true
   local loading: Loading = { cosmic = cosmic, roots = roots, found = found, carried = carried, options = options,
-    kept = Pipeline.kept_alone(SNIPPET, options), held = held }
+    kept = Pipeline.kept_alone(SNIPPET, options) }
   local channel: Channel = { input = input, out = out, pending = "", id = Json.null, next_call = 1, replies = {},
     reading = false, waiting = 0, changes = {} }
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
-  end, checks_of(loading), loading.held)
+  end, checks_of(loading), {})
   while true do
     local line = line_of(channel)
     if line == nil then break end

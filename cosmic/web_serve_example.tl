@@ -1,6 +1,7 @@
 --- Worked examples of serving a [`cosmic.web`] app, run on the worker's own
 --- loopback; `web_example.tl` has the rest.
 
+local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
 local Web = require("cosmic.web")
@@ -17,9 +18,9 @@ local Example = {} -- checked: literal_needs_type
 function Example.serve()
   local app = Web.app{
     routes = { Web.get("/", function(_req: Web.Request): Web.Response return Web.text("hello\n") end) },
-    lifespan = function(_app: Web.App): Web.Shutdown?, string
+    lifespan = function(_app: Web.App): (Web.Shutdown) | (nil, Failure)
       print("lifespan: open")
-      return function() print("lifespan: closed") end, ""
+      return function() print("lifespan: closed") end
     end,
   }
   assert(Web.serve(app, {

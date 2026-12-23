@@ -79,7 +79,7 @@ local function test_an_unusable_location_is_refused(tmp: string)
   local root, home = project(tmp)
   local function refused(at: string, env: {string:string}, says: string)
     local location, why = Project.directory(at, env)
-    assert(location == nil and why:find(says, 1, true) ~= nil, why)
+    assert(location == nil and tostring(why):find(says, 1, true) ~= nil, why)
   end
   refused(root, { COSMIC_BUILD_HOME = "relative/home" },
     "COSMIC_BUILD_HOME=relative/home is not an absolute path")

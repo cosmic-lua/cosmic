@@ -4,7 +4,6 @@
 --- `checked`.
 
 local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
@@ -12,6 +11,7 @@ local Hash = require("cosmic.hash")
 local Rand = require("cosmic.rand")
 local Test = require("cosmic.test")
 local testing = require("internal.cosmic.testing")
+local GitFixture = require("internal.build.git_fixture")
 
 Test.policy{ requires = { "checked" }, loopback = { "127.0.0.1" } }
 
@@ -26,9 +26,7 @@ local function reply(kind: string, body: string): string
     tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
 end
 
-local function blob_oid(text: string): string
-  return Codec.hex(Hash.digest("unsafe-sha1", "blob " .. tostring(#text) .. "\0" .. text))
-end
+local blob_oid = GitFixture.blob_oid
 
 --- The names in the store's pack directory that a kept pack leaves.
 local function kept_packs(root: string): integer

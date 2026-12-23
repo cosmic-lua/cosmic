@@ -1185,7 +1185,7 @@ function artifact.portable_prefix(compress: function(string): string?, string): 
   if prefix ~= nil then return prefix, "" end
   local file, _ = artifact.trusted_file(true)
   if file == nil then return nil, trouble end
-  local kept, kept_trouble = artifact.kept_prefix(file.bytes, compress)
+  local kept, kept_trouble = artifact.kept_prefix(file.bytes!, compress)
   if kept == nil then return nil, trouble .. "; " .. kept_trouble end
   return kept, ""
 end

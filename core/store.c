@@ -1,3 +1,4 @@
+/* The module store (store.h): the databases that `require` reads. */
 #define _POSIX_C_SOURCE 200809L /* unsetenv */
 
 #include "store.h"
@@ -33,11 +34,13 @@
 #include "protobuf.h"
 #include "sign.h"
 #include "tls.h"
+#include "trust.h"
 #include "socket.h"
-#include "http.h"
 #include "json.h"
+#include "lexer.h"
 #include "guard.h"
 #include "memory.h"
+#include "meta.h"
 #include "portable.h"
 #include "sqlite.h"
 #include "startup.h"
@@ -181,15 +184,6 @@ static void watch_binary (const char *named, const char *column) {
   cosmic_store_observe_all(why);
 }
 
-void cosmic_store_observe (const char *name, bool begin) {
-  if (!begin) {
-    observed.by_name--;
-    return;
-  }
-  observe(name);
-  observed.by_name++;
-}
-
 void cosmic_store_write_observed (int fd) {
   if (cosmic_store_unfolded)
     cosmic_store_observe_all("a process gathered its own processes' reads and took none into its own");
@@ -255,7 +249,7 @@ static bool out_of_memory (int rc) { return (rc & 0xff) == SQLITE_NOMEM; }
  * only when that wrapper is loaded trusted. */
 #define RAW_TABLE "cosmic.store.raw"
 
-/* Every raw value, in the order it is opened. `open` builds it; it is NULL
+/* Every raw value. `open` builds it, at its first use ([`raw_value`]); it is NULL
  * where other code registers it -- [`cosmic_store_install`] the store,
  * core/surface.c the collector (its raw name, [`internal.cosmic.debug`],
  * holds no debug library). `plain` says `require` returns it by its name. */
@@ -274,7 +268,7 @@ static const struct raw_value {
   {"internal.cosmic.vector", cosmic_open_vector, 1},
   {"internal.cosmic.process", cosmic_open_process, 1},
   {"internal.cosmic.compress", cosmic_open_compress, 1},
-  {"internal.cosmic.http", cosmic_open_http, 1},
+  {"internal.cosmic.x509", cosmic_open_x509, 1},
   {"internal.cosmic.socket", cosmic_open_socket, 1},
   {"internal.cosmic.json", cosmic_open_json, 1},
   {"internal.cosmic.xml", cosmic_open_xml, 1},
@@ -284,6 +278,7 @@ static const struct raw_value {
   {"internal.cosmic.bigint", cosmic_open_bigint, 1},
   {"internal.cosmic.text", cosmic_open_text, 1},
   {"internal.cosmic.csv", cosmic_open_csv, 1},
+  {"internal.cosmic.lexer", cosmic_open_lexer, 1},
   {"internal.cosmic.budget", cosmic_open_budget, 0},
   {"internal.cosmic.assertions", cosmic_open_assertions, 0},
 };
@@ -363,7 +358,9 @@ static int names_trusted_kind (const char *name, const char *kind) {
   return reserved && runnable;
 }
 
-/* The raw value registered under `name`, when the registry holds one.
+/* The raw value called `name`: the registry's, or, at its first use, the
+ * one its row of `raw_values` opens, which the registry then keeps. Opening
+ * them all at the start was a fifth of a small program's instructions.
  * Pushes it and returns 1, or pushes nothing and returns 0. */
 static int raw_value (lua_State *L, const char *name) {
   lua_getfield(L, LUA_REGISTRYINDEX, RAW_TABLE);
@@ -371,10 +368,19 @@ static int raw_value (lua_State *L, const char *name) {
     lua_pop(L, 1);
     return 0;
   }
-  lua_getfield(L, -1, name);
-  if (lua_isnil(L, -1)) {
-    lua_pop(L, 2);
-    return 0;
+  if (lua_getfield(L, -1, name) == LUA_TNIL) {
+    lua_pop(L, 1);
+    lua_CFunction open = NULL;
+    for (size_t m = 0; m < RAW_VALUE_COUNT && open == NULL; m++) {
+      if (strcmp(name, raw_values[m].raw) == 0) open = raw_values[m].open;
+    }
+    if (open == NULL) {
+      lua_pop(L, 1);
+      return 0;
+    }
+    open(L);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, name);
   }
   lua_remove(L, -2);
   return 1;
@@ -484,11 +490,8 @@ static sqlite3_stmt *by_name_statement (lua_State *L, sqlite3 *db, int *rc, bool
   lua_pop(L, 1);
   sqlite3_stmt **slot = (sqlite3_stmt **)lua_newuserdatauv(L, sizeof *slot, 0);
   *slot = NULL;
-  if (luaL_newmetatable(L, STATEMENT_TYPE)) {
-    lua_pushcfunction(L, finalize_statement);
-    lua_setfield(L, -2, "__gc");
-  }
-  lua_setmetatable(L, -2);
+  cosmic_metatable(L, STATEMENT_TYPE, finalize_statement, NULL, NULL);
+  luaL_setmetatable(L, STATEMENT_TYPE);
   *rc = prepare_by_name(db, SQLITE_PREPARE_PERSISTENT, slot);
   if (*rc != SQLITE_OK) {
     sqlite3_finalize(*slot);
@@ -649,13 +652,13 @@ static int close_load_span (lua_State *L) {
  * loader (Store.closure's lookups, a test worker's gate) opens none. */
 static int profiled_loader (lua_State *L) {
   int given = lua_gettop(L);
+  /* A program's own module is given its words, however many: a copy of
+   * them, the chunk, and what stands under them here. */
+  luaL_checkstack(L, given + LUA_MINSTACK, "too many arguments to load a module with");
   int64_t *token = (int64_t *)lua_newuserdatauv(L, sizeof *token, 0);
   *token = 0;
-  if (luaL_newmetatable(L, "cosmic.store.load_span")) {
-    lua_pushcfunction(L, close_load_span);
-    lua_setfield(L, -2, "__close");
-  }
-  lua_setmetatable(L, -2);
+  cosmic_metatable(L, "cosmic.store.load_span", NULL, close_load_span, NULL);
+  luaL_setmetatable(L, "cosmic.store.load_span");
   lua_toclose(L, given + 1);
   *token = cosmic_profile_span_open("require:", lua_tostring(L, lua_upvalueindex(2)));
   lua_pushvalue(L, lua_upvalueindex(1));
@@ -725,6 +728,50 @@ static int store_searcher (lua_State *L) {
     lua_concat(L, 3);
   }
   return 1;
+}
+
+/* The preloaded loader of the module named by upvalue 3: calls the loader
+ * the store's searcher found, upvalue 1, with the elements of upvalue 2. It
+ * serves one load, so it takes itself out of package.preload. */
+static int loader_with_words (lua_State *L) {
+  lua_settop(L, 0);
+  lua_getfield(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
+  lua_pushvalue(L, lua_upvalueindex(3));
+  lua_pushnil(L);
+  lua_settable(L, -3);
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_Unsigned count = lua_rawlen(L, lua_upvalueindex(2));
+  if (count >= INT_MAX || !lua_checkstack(L, (int)count + 1))
+    return luaL_error(L, "too many words to run a program with");
+  for (int i = 1; i <= (int)count; i++) lua_rawgeti(L, lua_upvalueindex(2), i);
+  lua_call(L, (int)count, 1);
+  return 1;
+}
+
+int cosmic_store_give_words (lua_State *L) {
+  const char *name = luaL_checkstring(L, 1);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  lua_settop(L, 2);
+  lua_getfield(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+  lua_getfield(L, 3, name);
+  if (lua_toboolean(L, -1)) {
+    return 0;
+  }
+  lua_getfield(L, 3, "package");
+  lua_getfield(L, -1, "searchers");
+  lua_geti(L, -1, 2);
+  lua_pushvalue(L, 1);
+  lua_call(L, 1, 2);
+  if (lua_isfunction(L, -2) && lua_type(L, -1) == LUA_TSTRING) {
+    lua_pop(L, 1);
+    lua_getfield(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
+    lua_insert(L, -2);
+    lua_pushvalue(L, 2);
+    lua_pushvalue(L, 1);
+    lua_pushcclosure(L, loader_with_words, 3);
+    lua_setfield(L, -2, name);
+  }
+  return 0;
 }
 
 static void release_database (void *db) { sqlite3_close_v2(db); }
@@ -1157,6 +1204,8 @@ static int store_alone (lua_State *L) {
 static int store_databases (lua_State *L) {
   int list = lua_upvalueindex(1);
   lua_Integer count = (lua_Integer)lua_rawlen(L, list);
+  /* A handle's metatable is made as the raw module opens. */
+  if (raw_value(L, "internal.cosmic.sqlite")) lua_pop(L, 1);
   lua_createtable(L, count > INT_MAX ? 0 : (int)count, 0);
   for (lua_Integer i = 1; i <= count; i++) {
     sqlite3 *db = database_at(L, list, i);
@@ -1864,19 +1913,11 @@ void cosmic_store_set_raw (lua_State *L, const char *name) {
   lua_pop(L, 1);
 }
 
-void cosmic_store_open_raw (lua_State *L) {
-  for (size_t m = 0; m < RAW_VALUE_COUNT; m++) {
-    if (raw_values[m].open == NULL) continue;
-    raw_values[m].open(L);
-    cosmic_store_set_raw(L, raw_values[m].raw);
-  }
-}
-
 void cosmic_store_preload_raw (lua_State *L) {
   lua_getfield(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
   for (size_t m = 0; m < RAW_VALUE_COUNT; m++) {
     if (!raw_value(L, raw_values[m].raw)) {
-      continue; /* nothing registered under this name */
+      continue; /* nothing registered under this name, and nothing opens it */
     }
     /* package.preload's own searcher calls its entry with its own fixed
      * "extra" (":preload:"), not caller-supplied data, so the raw value

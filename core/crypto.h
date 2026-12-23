@@ -1,5 +1,5 @@
 /* Digests and HMAC over the vendored AWS-LC, through its EVP and HMAC API;
- * the core's own BLAKE2s; and the word helpers it shares with Salsa20. */
+ * and the core's own BLAKE2s. */
 
 #ifndef COSMIC_CRYPTO_H
 #define COSMIC_CRYPTO_H
@@ -11,25 +11,6 @@
 #include <openssl/digest.h>
 #include <openssl/err.h>
 #include <openssl/hmac.h>
-
-/* The word and rotate helpers of the core's own BLAKE2s and Salsa20. */
-static inline uint32_t cosmic_load_le32 (const uint8_t *p) {
-  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
-         (uint32_t)p[3] << 24;
-}
-
-static inline void cosmic_store_le32 (uint8_t *p, uint32_t x) {
-  for (int i = 0; i < 4; i++) p[i] = (uint8_t)(x >> (8 * i));
-}
-
-/* For both rotates, `b` is 1 to 31: a shift by 32 is undefined. */
-static inline uint32_t cosmic_rotl32 (uint32_t x, int b) {
-  return (x << b) | (x >> (32 - b));
-}
-
-static inline uint32_t cosmic_rotr32 (uint32_t x, int b) {
-  return (x >> b) | (x << (32 - b));
-}
 
 /* A sha256 digest's length, in bytes. */
 #define COSMIC_SHA256_LENGTH 32

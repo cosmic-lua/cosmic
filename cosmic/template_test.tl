@@ -1,10 +1,8 @@
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
+local Html = require("cosmic.html")
 local Template = require("cosmic.template")
-
--- TODO: once a test can load generated Lua into a typed module (a `load` environment that takes values of several
--- types, and a validator for a table of functions), the `any` environments and the casts of `chunk()` and of its
--- renders here go.
+local template_fixture = require("internal.build.template_fixture")
 
 local HEAD <const> = "{{type T from m.t}}\n"
 
@@ -37,7 +35,7 @@ local function test_a_text_template_returns_a_string_and_needs_no_html()
   assert(out:find('require("site.page")', 1, true), out)
   assert(not out:find("cosmic.html", 1, true), out)
   assert(out:find("render(d: page.Page): string", 1, true), out)
-  assert(out:find("= d.name parts[#parts + 1] = _text(v)", 1, true), out)
+  assert(out:find("= d.name s1 = _text(v)", 1, true), out)
   assert(out:find("local function _text(v: string | number): string", 1, true), out)
   assert(not out:find("_attr", 1, true) and not out:find("_url", 1, true), out)
 end
@@ -46,7 +44,7 @@ local function test_html_is_the_default_mode_and_returns_safehtml()
   local out = compiled(HEAD .. "<p>{{.x}}</p>")
   assert(out:find('local html = require("cosmic.html")', 1, true), out)
   assert(out:find("render(d: t.T): html.SafeHtml", 1, true), out)
-  assert(out:find("return html.trust(table.concat(parts))", 1, true), out)
+  assert(out:find("return html.trust(", 1, true), out)
   local same = compiled("{{type T from m.t}}{{mode html}}\n<p>{{.x}}</p>")
   assert(same:find("html.SafeHtml", 1, true), same)
 end
@@ -126,7 +124,7 @@ local function test_each_slot_is_escaped_for_the_place_it_stands_in()
     assert(out:find(case.want, 1, true), case.source .. " did not use " .. case.want)
     for _, other in ipairs({ "_text(", "_ftext(", "_attr(", "_url(" }) do
       if other ~= case.want then
-        local _, uses = out:gsub("parts%[#parts %+ 1%] = " .. other:gsub("%p", "%%%0"), "")
+        local _, uses = out:gsub(" = " .. other:gsub("%p", "%%%0"), "")
         assert(uses == 0, case.source .. " used " .. other)
       end
     end
@@ -547,7 +545,7 @@ local function test_a_slot_in_hx_trigger_is_refused_but_for_a_whole_one_with_use
     end
     -- The dialect takes a whole trigger, a type only Htmx.trigger makes, and no piece of one.
     local out = compiled(HEAD .. "{{use htmx}}\n<a " .. attr .. "=\"{{.x}}\">")
-    assert(out:find("local v: html.SafeTrigger = d.x parts[#parts + 1] = _trig(v)", 1, true), out)
+    assert(out:find("local v: html.SafeTrigger = d.x s1 = _trig(v)", 1, true), out)
     for _, value in ipairs({ "click[{{.x}}]", "every {{.n}}s", "{{.x}}[a]", "{{.x}}, click", "{{.x}}{{.n}}", "x {{.x}}",
         "{{if .a}}click {{end}}{{.x}}" }) do
       local why = refused(HEAD .. "{{use htmx}}\n<a " .. attr .. "=\"" .. value .. "\">")
@@ -610,7 +608,7 @@ local HTMX_CLASSES <const>: {Expect} = {
 --- The helpers `out` calls for the slots in its body, in order.
 local function helpers_called(out: string): {string}
   local calls: mut {string} = {}
-  for name in out:gmatch("parts%[#parts %+ 1%] = (_[a-z]+)%(v%)") do
+  for name in out:gmatch("= (_[a-z]+)%(v%) end") do
     calls[#calls + 1] = name
   end
   return calls
@@ -888,7 +886,7 @@ end
 local function test_a_slot_that_begins_a_selector_is_the_whole_of_it()
   for _, value in ipairs({ "{{.s}}", " {{.s}} ", "{{if .a}}{{.s}}{{end}}" }) do
     local out = compiled(HEAD .. "{{use htmx}}\n<a data-hx-target='" .. value .. "' title=\"q\">")
-    assert(out:find("local v: html.SafeSelector = d.s parts[#parts + 1] = _wsel(v)", 1, true), out)
+    assert(out:find("local v: html.SafeSelector = d.s ", 1, true) and out:find(" = _wsel(v)", 1, true), out)
   end
   for _, value in ipairs({ "{{.s}}:#x", "{{.s}} p", "{{if .a}}{{.s}}{{end}}#x-{{.i}}" }) do
     local why = refused(HEAD .. "{{use htmx}}\n<a hx-swap-oob=\"" .. value .. "\">")
@@ -1032,12 +1030,24 @@ local function test_blank_text_may_come_before_type_and_between_type_and_mode()
   local out = compiled("\n  \n{{type T from m.t}}\n{{mode text}}\n{{.x}}")
   assert(out:find("render(d: t.T): string", 1, true), out)
   local out2 = compiled("{{type T from m.t}}\n<p>{{.x}}</p>")
-  assert(out2:find('parts[#parts + 1] = "\\n"', 1, true), out2)
+  assert(out2:find('return html.trust("\\n<p>" .. s1 .. "</p>")', 1, true), out2)
+end
+
+local TEXT <const> = "{{type T from m.t}}{{mode text}}\n"
+
+--- A piece joins at most 16 slots, since a function has only so many locals and registers.
+local function test_a_long_run_of_slots_is_joined_in_pieces()
+  local out = compiled(TEXT .. ("{{.x}},"):rep(16) .. "{{.x}};{{.x}}")
+  local _, pieces = out:gsub("parts%[#parts %+ 1%] = ", "")
+  assert(pieces == 2 and out:find('.. s16 .. "," end do local s17', 1, true) ~= nil, out)
+  local one = compiled(TEXT .. ("{{.x}},"):rep(16))
+  assert(one:find("parts", 1, true) == nil, one)
+  assert(compiled("{{type T from m.t}}{{mode text}}"):find('return "" end', 1, true))
 end
 
 local function test_the_module_has_the_templates_lines()
-  local src = "\n{{type T from m.t}}\n{{mode text}}\nL4 {{.a\n   | m.f\n}} L6\n{{if .a}}\nL8\n{{else if .b}}\nL10\n" ..
-    "{{else}}\nL12\n{{end}}\n{{range .c}}{{- .d -}}\nL15\n  {{end}}\n{{with .e}}\n L18\n{{end}}\nL20"
+  local src = "\n{{type T from m.t}}\n{{mode text}}\nat {{.L4\n   | m.f\n}} {{.L6}}\n{{if .a}}\n{{.L8}}\n{{else if .b}}\n{{.L10}}\n" ..
+    "{{else}}\n{{.L12}}\n{{end}}\n{{range .c}}{{- .d -}}\n{{.L15}}\n  {{end}}\n{{with .e}}\n {{.L18}}\n{{end}}\n{{.L20}}"
   local out = compiled(src)
   assert(newlines(out) == newlines(src) + 1, "lines: " .. tostring(newlines(out)) .. " for " .. tostring(newlines(src)))
   local lines: mut {string} = {}
@@ -1048,7 +1058,7 @@ local function test_the_module_has_the_templates_lines()
     local mark = "L" .. tostring(number)
     local at = 0
     for index, line in ipairs(lines) do
-      if line:find('"' .. mark, 1, true) or line:find(" " .. mark, 1, true) then
+      if line:find("%." .. mark .. "%f[%D]") then
         at = index
       end
     end
@@ -1057,7 +1067,7 @@ local function test_the_module_has_the_templates_lines()
     end
   end
   assert(Array.at(lines, #lines):find("local _module: _Module = {render = render} return _module", 1, true), "last line: " .. Array.at(lines, #lines))
-  assert(Array.at(lines, #lines):find('"L20" return table.concat(parts) end local record _Module', 1, true), "last line: " .. Array.at(lines, #lines))
+  assert(Array.at(lines, #lines):find('"\\n" .. s9 end return table.concat(parts) end local record _Module', 1, true), "last line: " .. Array.at(lines, #lines))
 end
 
 local function test_trimmed_whitespace_keeps_its_lines()
@@ -1085,7 +1095,7 @@ end
 local function test_a_condition_chain_is_one_flat_block()
   local out = compiled(HEAD .. "{{if .a}}1{{else if .b | m.f}}2{{else}}3{{end}}")
   assert(out:find("repeat do local d1 = d.a if slots.filled(d1) then", 1, true) and out:find("break end end if slots.filled(_one(m.f(d.b))) then", 1, true) and
-      out:find("break end parts[#parts + 1] = ", 1, true) and out:find(" until true", 1, true), out)
+      out:find("break end parts[#parts + 1] = \"3\"", 1, true) and out:find(" until true", 1, true), out)
   assert(out:find('require("m")', 1, true), out)
   -- A chain with no field path to bind stays an `if`.
   local plain = compiled(HEAD .. "{{if .b | m.f}}1{{else if .c | m.f}}2{{else}}3{{end}}")
@@ -1114,10 +1124,10 @@ local function test_a_nested_guard_reads_the_local_of_its_longest_bound_prefix()
   local out = compiled(HEAD .. "{{if .a}}{{if .a.b}}{{.a.b.c}}{{.a.d}}{{end}}{{end}}")
   assert(out:find("do local d1 = d.a if slots.filled(d1) then local d2 = _sure(d1) do local d3 = d2.b if " ..
       "slots.filled(d3) then local d4 = _sure(d3)", 1, true), out)
-  assert(out:find("= d4.c parts", 1, true) and out:find("= d2.d parts", 1, true), out)
+  assert(out:find("= d4.c ", 1, true) and out:find("= d2.d ", 1, true), out)
   assert(not out:find("d2.b.c", 1, true) and not out:find("d.a.", 1, true), out)
   local same = compiled(HEAD .. "{{if .a}}{{if .a.s}}{{.a.s}}{{end}}{{end}}")
-  assert(same:find("do local d3 = d2.s if slots.filled(d3) then local d4 = _sure(d3)", 1, true) and same:find("= d4 parts", 1, true), same)
+  assert(same:find("do local d3 = d2.s if slots.filled(d3) then local d4 = _sure(d3)", 1, true) and same:find("= d4 ", 1, true), same)
 end
 
 local function test_a_with_that_is_empty_runs_its_else()
@@ -1140,24 +1150,25 @@ local function test_a_module_is_named_by_its_last_word_unless_that_is_taken()
   assert(out:find('local html_3 = require("other.html")', 1, true), out)
   assert(out:find('local d_2 = require("a.d")', 1, true), out)
   assert(out:find('local d_3 = require("b.d")', 1, true), out)
+  local slot = compiled(HEAD .. "{{.x | s1.f}} {{.s1}}")
+  assert(slot:find('local s1_2 = require("s1")', 1, true) and slot:find("= _one(s1_2.f(d.x)) s1 = ", 1, true), slot)
 end
 
 local function test_literal_text_is_quoted_byte_for_byte()
   local out = compiled(HEAD .. 'q" b\\ t\t cr\r nul\0 bell\7 é \\n')
-  assert(out:find('"q\\" b\\\\ t\\t cr\\r nul\\000 bell\\007 é \\\\n"', 1, true), out)
+  assert(out:find('q\\" b\\\\ t\\t cr\\r nul\\000 bell\\007 é \\\\n"', 1, true), out)
   assert(newlines(out) == 2, out)
 end
 
 local function test_a_crlf_template_counts_lines_by_the_line_feed()
   local out = compiled("{{type T from m.t}}\r\n<p>\r\n{{.x}}\r\n</p>\r\n")
   assert(newlines(out) == 5, out)
-  assert(out:find('"<p>\\r\\n"', 1, true) and out:find('"</p>\\r\\n"', 1, true), out)
+  assert(out:find('"\\r\\n<p>\\r\\n" .. s1 .. "\\r\\n</p>\\r\\n"', 1, true), out)
 end
 
 local function test_trim_markers_drop_whitespace_and_a_dash_without_space_is_no_marker()
   local out = compiled("{{type T from m.t}}{{mode text}}\na \n {{- .x -}} \n b{{- .y}}\t{{.z -}}\n\n c")
-  assert(out:find('"a"', 1, true) and out:find('"b"', 1, true) and out:find('"c"', 1, true), out)
-  assert(not out:find('"a ', 1, true) and not out:find('" b', 1, true), out)
+  assert(out:find([[return "\na" .. s1 .. "b" .. s2 .. "\t" .. s3 .. "c" end]], 1, true), out)
   assert(refused("{{type T from m.t}}{{mode text}}{{-.x}}"):find("not a field path", 1, true))
 end
 
@@ -1180,9 +1191,9 @@ end
 
 local function test_text_inside_svg_math_or_select_takes_a_string_or_a_number_and_no_markup()
   local out = compiled(HEAD .. "<p>{{.x}}</p><svg>{{.x}}</svg>")
-  assert(out:find("do local v: string | number = d.x parts[#parts + 1] = _ftext(v) end", 1, true), out)
+  assert(out:find("do local v: string | number = d.x s2 = _ftext(v) end", 1, true), out)
   assert(out:find("local _ftext = slots.plain", 1, true), out)
-  assert(out:find("do local v: string | number | html.SafeHtml = d.x parts[#parts + 1] = _text(v) end", 1, true), out)
+  assert(out:find("do local v: string | number | html.SafeHtml = d.x s1 = _text(v) end", 1, true), out)
 end
 
 local function test_an_html_template_must_end_in_plain_text_since_another_splices_it_into_text()
@@ -1202,23 +1213,12 @@ end
 --- What the module [`Template.compile`] makes of `src`, which has no
 --- slot, renders: its types struck out, it is run as Lua.
 local function rendered(src: string): string
-  local lua = compiled(src):gsub("%(_: t%.T%): [%w%.]+", "()"):gsub("local parts: mut {string}", "local parts")
+  local lua = compiled(src):gsub("^local type t = require%b() ", "")
+  lua = lua:gsub("%(_: t%.T%): [%w%.]+", "()"):gsub("local parts: mut {string}", "local parts")
   lua = lua:gsub("local record _Module .- end local _module: _Module =", "local _module =")
-  local env: mut {string: any} = {
-    require = function(name: string): any -- checked: any_use
-      if name == "cosmic.html" then
-        return { trust = function(s: string): string return s end } -- checked: any_use
-      end
-      return {} -- checked: literal_needs_type
-    end,
-    table = table, -- checked: any_use
-  }
-  local chunk = assert(load(lua, "=module", "t", env))
-  local module = chunk() as {string: function(): string} -- checked: cast_refused
-  return module.render()
+  local mod = template_fixture.load({ page = lua }, "page", { ["cosmic.html"] = { trust = Html.trust, raw = Html.raw } }, { "table" })
+  return if src:find("{{mode text}}", 1, true) ~= nil then mod.text(nil) else mod.markup(nil) end
 end
-
-local TEXT <const> = "{{type T from m.t}}{{mode text}}\n"
 
 local function test_a_string_action_writes_its_bytes_as_literal_text()
   assert(rendered(TEXT .. '{{"{{"}}') == "\n{{")
@@ -1254,16 +1254,15 @@ local function test_a_string_action_is_literal_text_the_html_tracker_reads()
 end
 
 local function test_a_string_action_keeps_the_templates_lines()
-  local src = TEXT .. "L2 {{\n  \"{{\"\n}} L4\n{{- \"x\" -}}\n\nL6"
+  local src = TEXT .. "L2 {{\n  \"{{\"\n}} L4 {{.y}}\n{{- \"x\" -}}\n\nL6 {{.z}}"
   local out = compiled(src)
   assert(newlines(out) == newlines(src) + 1, out)
   local lines: mut {string} = {}
   for line in out:gmatch("([^\n]*)\n") do
     lines[#lines + 1] = line
   end
-  assert(Array.at(lines, 2):find('"L2 "', 1, true) and Array.at(lines, 3):find('"{{"', 1, true), out)
-  assert(Array.at(lines, 4):find('" L4"', 1, true) and Array.at(lines, 5):find('"x"', 1, true), out)
-  assert(Array.at(lines, 7):find('"L6"', 1, true), out)
+  assert(Array.at(lines, 4):find("= d.y ", 1, true) and Array.at(lines, 7):find("= d.z ", 1, true), out)
+  assert(out:find([["\nL2 {{ L4 " .. s1 .. "xL6 " .. s2]], 1, true), out)
 end
 
 local STRINGS <const>: {Refusal} = {
@@ -1501,7 +1500,7 @@ local function test_a_block_may_add_a_whole_attribute_wherever_it_stands_in_a_ta
       '<textarea{{if .a}} disabled{{end}}></textarea>',
   }) do
     local out = compiled(HEAD .. src .. "{{.x}}")
-    assert(out:find("parts[#parts + 1] = _text(v)", 1, true), src .. ": " .. out)
+    assert(out:find(" = _text(v)", 1, true), src .. ": " .. out)
   end
   local out = compiled(HEAD .. '<input{{if .a}} checked{{end}} title="{{.t}}" src="{{.u}}">')
   assert(out:find("_attr(v)", 1, true) and out:find("_url(v)", 1, true), out)
@@ -1584,8 +1583,8 @@ end
 local function test_a_range_takes_an_else_run_when_the_list_is_empty()
   local out = compiled(HEAD .. "{{range .a}}<b>{{.x}}</b>{{else}}<i>{{.y}}</i>{{end}}{{.z}}")
   assert(out:find("do local d2 = d.a if d2[1] ~= nil then for _, d1 in ipairs(d2) do", 1, true), out)
-  assert(out:find("end else", 1, true) and out:find("= d.y parts", 1, true) and out:find("end end", 1, true), out)
-  assert(out:find("= d1.x parts", 1, true) and out:find("= d.z parts", 1, true), out)
+  assert(out:find("end else", 1, true) and out:find("= d.y ", 1, true) and out:find("end end", 1, true), out)
+  assert(out:find("= d1.x ", 1, true) and out:find("= d.z ", 1, true), out)
   local unread = compiled(HEAD .. "{{range .a}}x{{else}}y{{end}}")
   assert(unread:find("do local d2 = d.a if d2[1] ~= nil then for _, _ in ipairs(d2) do", 1, true), unread)
 end
@@ -1599,11 +1598,10 @@ local function test_a_range_else_keeps_the_templates_lines()
     lines[#lines + 1] = line
   end
   assert(Array.at(lines, 2):find("ipairs(d2) do", 1, true), Array.at(lines, 2))
-  assert(Array.at(lines, 3):find('"L3 "', 1, true) and Array.at(lines, 3):find("d1.x", 1, true), Array.at(lines, 3))
+  assert(Array.at(lines, 3):find("d1.x", 1, true), Array.at(lines, 3))
   assert(Array.at(lines, 4):find("end else", 1, true), Array.at(lines, 4))
-  assert(Array.at(lines, 5):find('"L5 "', 1, true) and Array.at(lines, 5):find("d.y", 1, true), Array.at(lines, 5))
+  assert(Array.at(lines, 5):find("d.y", 1, true), Array.at(lines, 5))
   assert(Array.at(lines, 6):find("end end", 1, true), Array.at(lines, 6))
-  assert(Array.at(lines, 7):find('"L7"', 1, true), Array.at(lines, 7))
 end
 
 local function test_a_range_else_is_judged_from_where_the_range_begins()
@@ -1649,19 +1647,19 @@ end
 local function test_dollar_is_the_render_argument_anywhere()
   local out = compiled(HEAD .. "{{range .items}}{{.name}}{{$.title}}{{with .owner}}{{$.who | m.f}}{{end}}{{end}}" ..
       "{{if $.admin}}{{$}}{{end}}")
-  assert(out:find("= d1.name parts", 1, true) and out:find("= d.title parts", 1, true), out)
-  assert(out:find("= _one(m.f(d.who)) parts", 1, true), out)
-  assert(out:find("local d4 = d.admin if slots.filled(d4) then", 1, true) and out:find("= d parts", 1, true), out)
+  assert(out:find("= d1.name ", 1, true) and out:find("= d.title ", 1, true), out)
+  assert(out:find("= _one(m.f(d.who)) ", 1, true), out)
+  assert(out:find("local d4 = d.admin if slots.filled(d4) then", 1, true) and out:find("= d ", 1, true), out)
   -- Only `$` reads the argument here, so it must be named.
   local only = compiled(HEAD .. "{{$.x}}")
-  assert(only:find("render(d: t.T)", 1, true) and only:find("= d.x parts", 1, true), only)
+  assert(only:find("render(d: t.T)", 1, true) and only:find("= d.x ", 1, true), only)
 end
 
 local function test_a_range_binds_its_element_and_its_index()
   local both = compiled(HEAD .. "{{range $i, $x := .items}}{{$i}}{{$x.name}}{{.n}}{{end}}")
   assert(both:find("for d2, d1 in ipairs(d.items) do", 1, true), both)
-  assert(both:find("= d2 parts", 1, true) and both:find("= d1.name parts", 1, true) and
-      both:find("= d1.n parts", 1, true), both)
+  assert(both:find("= d2 ", 1, true) and both:find("= d1.name ", 1, true) and
+      both:find("= d1.n ", 1, true), both)
   local element = compiled(HEAD .. "{{range $x := .items}}{{$x.name}}{{end}}")
   assert(element:find("for _, d1 in ipairs(d.items) do", 1, true), element)
   local index = compiled(HEAD .. "{{range $i, $x := .items}}{{$i}}{{end}}")
@@ -1675,7 +1673,7 @@ end
 local function test_a_range_with_bindings_and_an_else_reads_its_list_once()
   local out = compiled(HEAD .. "{{range $i, $x := .a | m.f}}{{$i}}{{$x}}{{else}}{{.y}}{{end}}")
   assert(out:find("do local d3 = _one(m.f(d.a)) if d3[1] ~= nil then for d2, d1 in ipairs(d3) do", 1, true), out)
-  assert(out:find("end else", 1, true) and out:find("= d.y parts", 1, true), out)
+  assert(out:find("end else", 1, true) and out:find("= d.y ", 1, true), out)
 end
 
 local function test_nested_ranges_name_the_root_and_each_enclosing_element_and_index()
@@ -1683,7 +1681,7 @@ local function test_nested_ranges_name_the_root_and_each_enclosing_element_and_i
       "{{$.t}}{{.}}{{end}}{{end}}")
   assert(out:find("for d2, d1 in ipairs(d.a) do", 1, true), out)
   assert(out:find("for d4, d3 in ipairs(d1.b) do", 1, true), out)
-  for _, read in ipairs({ "= d1.n parts", "= d2 parts", "= d3 parts", "= d4 parts", "= d.t parts" }) do
+  for _, read in ipairs({ "= d1.n ", "= d2 ", "= d3 ", "= d4 ", "= d.t " }) do
     assert(out:find(read, 1, true), read .. " in " .. out)
   end
 end
@@ -1691,8 +1689,8 @@ end
 local function test_a_with_keeps_the_root_and_the_enclosing_bindings()
   local out = compiled(HEAD .. "{{range $i, $x := .a}}{{with .w}}{{.}}{{$x}}{{$i}}{{$.t}}{{end}}{{end}}")
   assert(out:find("do local d3 = d1.w if slots.filled(d3) then local d4 = _sure(d3)", 1, true), out)
-  assert(out:find("= d4 parts", 1, true) and out:find("= d1 parts", 1, true) and out:find("= d2 parts", 1, true) and
-      out:find("= d.t parts", 1, true), out)
+  assert(out:find("= d4 ", 1, true) and out:find("= d1 ", 1, true) and out:find("= d2 ", 1, true) and
+      out:find("= d.t ", 1, true), out)
 end
 
 local function test_a_binding_is_never_named_like_a_generated_name_or_a_module()
@@ -1700,7 +1698,7 @@ local function test_a_binding_is_never_named_like_a_generated_name_or_a_module()
   for _, name in ipairs(names) do
     local out = compiled(HEAD .. "{{range $" .. name .. " := .l}}{{$" .. name .. " | m.f}}{{end}}")
     assert(out:find("for _, d1 in ipairs(d.l) do", 1, true), name .. ": " .. out)
-    assert(out:find("local _one = slots.one ", 1, true) and out:find("= _one(m.f(d1)) parts", 1, true), name .. ": " .. out)
+    assert(out:find("local _one = slots.one ", 1, true) and out:find("= _one(m.f(d1)) ", 1, true), name .. ": " .. out)
     assert(not out:find("local " .. name .. " ", 1, true) or name == "m" or name == "html" or name == "_text" or name == "_one", name .. ": " .. out)
   end
 end
@@ -1714,9 +1712,8 @@ local function test_bindings_keep_the_templates_lines()
     lines[#lines + 1] = line
   end
   assert(Array.at(lines, 2):find("for d2, _ in ipairs(d3) do", 1, true), Array.at(lines, 2))
-  assert(Array.at(lines, 4):find('"L4 "', 1, true) and Array.at(lines, 4):find("= d2 ", 1, true), Array.at(lines, 4))
-  assert(Array.at(lines, 6):find('"L6 "', 1, true) and Array.at(lines, 6):find("= d.y ", 1, true), Array.at(lines, 6))
-  assert(Array.at(lines, 8):find('"L8"', 1, true), Array.at(lines, 8))
+  assert(Array.at(lines, 4):find("= d2 ", 1, true), Array.at(lines, 4))
+  assert(Array.at(lines, 6):find("= d.y ", 1, true), Array.at(lines, 6))
 end
 
 --- Template source, the line and column it is refused at, and what the
@@ -1775,10 +1772,12 @@ local function test_a_variable_out_of_scope_or_misspelled_is_refused_where_it_st
   assert(#wrong == 0, table.concat(wrong, "\n"))
 end
 
---- The module a template compiles to is written in the new checker's grammar: its output list is `mut`, and the module
+--- The module a template compiles to is written in the new checker's grammar: its output list, where it has one, is `mut`, and the module
 --- returns a local of a record type that declares `render`, which a project is held to with no ceiling.
 local function test_a_template_is_written_in_the_new_grammar()
   local made = assert(Template.compile("{{type T from m.t}}{{mode text}}\nhi {{.x}}", "t.tmpl"))
+  assert(made:find("\nlocal s1: string do local v: string | number = d.x s1 = _text(v) end return \"\\nhi \" .. s1 end", 1, true) ~= nil, made)
+  made = assert(Template.compile("{{type T from m.t}}{{mode text}}\n{{if .a}}hi{{end}}", "t.tmpl"))
   assert(made:find("local parts: mut {string} = {}", 1, true) ~= nil, made)
   assert(made:find("end local record _Module render: function(d: t.T): string end local _module: _Module = {render = render} " ..
       "return _module", 1, true) ~= nil, made)

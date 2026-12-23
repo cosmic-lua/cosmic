@@ -110,6 +110,12 @@ local record Programs
   --- The codes of checking `source`, which has no error of the parser, the scopes or the lowering.
   codes_of: function(source: string): string
 
+  --- Checks that `source` has no error.
+  accepted: function(source: string)
+
+  --- Checks that the type of the variable `name` of `source` is shown as `display`.
+  typed: function(source: string, name: string, display: string)
+
   --- Checks that `source` is taken, runs, and prints `want` (joined by commas).
   stands: function(source: string, want: string)
 
@@ -167,43 +173,33 @@ do
     run: function(function(string, string): string)
   end
   global record coroutine
-    close: function<Y, R, S>(Coroutine<Y, R, S>): (true) | (false, any)
-    create: function<Y, S>(function(Yielder<Y, S>, S)): Coroutine<Y, nil, S>
-    create: function<Y, R, S>(function(Yielder<Y, S>, S): R): Coroutine<Y, R, S>
-    create: function<Y>(function(Yielder<Y, nil>)): Coroutine<Y, nil, nil>
-    create: function<Y, R>(function(Yielder<Y, nil>): R): Coroutine<Y, R, nil>
-    create: function(function()): Coroutine<never, nil, nil>
-    create: function<R>(function(): R): Coroutine<never, R, nil>
-    resume: function<Y, R>(Coroutine<Y, R, nil>): (true, Y | R) | (false, any)
-    resume: function<Y, R, S>(Coroutine<Y, R, S>, S): (true, Y | R) | (false, any)
+    close: function(Coroutine): (true) | (false, any)
+    create: function(function()): Coroutine
+    create: function<R>(function(): R): Coroutine
+    create: function(function(): any...): Coroutine
+    resume: function(Coroutine): (true, any...) | (false, any)
+    running: function(): (Coroutine, boolean)
     enum Status
       "suspended"
       "running"
       "normal"
       "dead"
     end
-    status: function<Y, R, S>(Coroutine<Y, R, S>): Status
-    wrap: function<Y, S>(function(Yielder<Y, S>, S)): function(S): Y?
-    wrap: function<Y, R, S>(function(Yielder<Y, S>, S): R): function(S): Y | R
-    wrap: function<Y>(function(Yielder<Y, nil>)): function(): Y?
-    wrap: function<Y, R>(function(Yielder<Y, nil>): R): function(): Y | R
-    wrap: function(function()): function()
-    wrap: function<R>(function(): R): function(): R
-  end
-  global record Yielder<Y, S>
-    userdata
-
-    yield: function(Yielder<Y, S>, Y): S
+    status: function(Coroutine): Status
+    wrap: function(function()): function(): any...
+    wrap: function<R>(function(): R): function(): any...
+    wrap: function(function(): any...): function(): any...
+    yield: function(...: any)
   end
 
-  global record Coroutine<Y, R, S>
+  global record Coroutine
     userdata
   end
   global record table
     insert: function<A>(mut {A}, integer, A)
     insert: function<A>(mut {A}, A)
     concat: function({string}, p2?: string): string
-    unpack: function<A>({A}): A...
+    unpack: function<A>({A}, p2?: integer, p3?: integer): A?...
     remove: function<A>(mut {A}, p2?: integer): A?
     sort: function<A is Ordered>(mut {A}, ? function(A, A): boolean)
     sort: function<A>(mut {A}, function(A, A): boolean)
@@ -279,6 +275,12 @@ do
   global setmetatable <const> = Lib.setmetatable
 end
 ]]
+
+--- The dialect of a module that a program requires, whose text is `source`: a declaration file where it declares the
+--- bindings of C (`--- @kind binding`), or a module.
+local function dialect_of(source: string): Ast.Dialect
+  return if source:find("--- @kind binding", 1, true) ~= nil then "decl" else "tl" end
+end
 
 --- Lowers `source` as the module `module` of `program`.
 --- `parsed` is the parse of `source` where the caller has it already. A module named as a program's main
@@ -356,7 +358,7 @@ function Programs.runner(): function(source: string, module?: string, modules?: 
     local sources = modules or {}
     local required: mut {string: Programs.Run} = {}
     for _, name in ipairs(sorted_names(sources)) do
-      required[name] = lower(program, name, assert(sources[name]), "tl", globals)
+      required[name] = lower(program, name, assert(sources[name]), dialect_of(assert(sources[name])), globals)
     end
     return lower(program, module or "t", source, "tl", globals, required)
   end
@@ -408,7 +410,7 @@ function Programs.run(source: string, modules?: {string: string}, declared?: {st
   local required: mut {string: Programs.Run} = {}
   for _, name in ipairs(sorted_names(sources)) do
     names[#names + 1] = name
-    required[name] = lower(program, name, assert(sources[name]), "tl", globals)
+    required[name] = lower(program, name, assert(sources[name]), dialect_of(assert(sources[name])), globals)
   end
   names[#names + 1] = "t"
   local ran = lower(program, "t", source, "tl", globals, required)
@@ -444,7 +446,7 @@ function Programs.session(prelude: string, stdlib: string, external?: {string}):
   return function(source: string, module?: string, modules?: {string: string}): Programs.Run
     local sources = modules or {}
     for _, name in ipairs(sorted_names(sources)) do
-      local _ = lower(program, name, assert(sources[name]), "tl", globals)
+      local _ = lower(program, name, assert(sources[name]), dialect_of(assert(sources[name])), globals)
     end
     return lower(program, module or "t", source, "tl", globals)
   end
@@ -507,68 +509,6 @@ local function taken(run: Programs.Run): boolean
   return true
 end
 
---- A coroutine of the typed library, over Lua's own: what can be done with it, each closed over the thread.
-local record Co
-  resume: function(...: any): (boolean, any...)
-  close: function(): (boolean, any...)
-  status: function(): string
-end
-
---- The typed `coroutine` library the declarations of [`lang/stdlib.d.tl`] describe, over Lua's: a body is called
---- with the handle that yields and the value the first `resume` sent, `resume` returns `true` and what was yielded or
---- returned or `false` and the error, and a handle yields only for the coroutine it was made for.
---
--- TODO: drop this library, and run the Lua against the runtime's, once the runtime provides the typed `coroutine`
--- (the TODO above `coroutine` in [`lang/stdlib.d.tl`]).
-local function typed_coroutines(): {string: any}
-  local library: {string: any} = {}
-  local function create(body: function(...: any): any...): Co
-    local handle: {string: any} = {}
-    local thread = coroutine.create(function(first: any): any -- checked: overload_none -- untyped: call
-      return body(handle, first)
-    end)
-    handle.yield = function(_self: any, y: any): any -- checked: map_field
-      if coroutine.running() ~= thread then -- checked: field_unknown -- untyped: call
-        error("a handle yields for the coroutine it was made for", 2)
-      end
-      return coroutine.yield(y) -- checked: field_unknown -- untyped: call
-    end
-    return {
-      resume = function(...: any): (boolean, any...)
-        return coroutine.resume(thread, ...)
-      end,
-      close = function(): (boolean, any...)
-        return coroutine.close(thread)
-      end,
-      status = function(): string
-        return coroutine.status(thread)
-      end,
-    }
-  end
-  library.create = create -- checked: map_field
-  library.resume = function(co: Co, ...: any): (boolean, any...) -- checked: map_field
-    return co.resume(...)
-  end
-  library.close = function(co: Co): (boolean, any...) -- checked: map_field
-    return co.close()
-  end
-  library.status = function(co: Co): string -- checked: map_field
-    return co.status()
-  end
-  library.isyieldable = coroutine.isyieldable -- checked: map_field
-  library.wrap = function(body: function(...: any): any...): function(...: any): any -- checked: map_field
-    local co = create(body)
-    return function(...: any): any
-      local ok, value = co.resume(...)
-      if not ok then
-        error(value, 0)
-      end
-      return value
-    end
-  end
-  return library
-end
-
 --- The values joined by "," in `text`.
 local function words_of(text: string): {string}
   local out: mut {string} = {}
@@ -606,7 +546,15 @@ local function own_fact(v: any, kinds: string, name: string, strings?: {string},
     if tables ~= nil and not among(tables, getmetatable(v)) then
       fails("a table of another class than the checker proved")
     end
-    if tag ~= nil and tags ~= nil then
+    if tag == "" and tags is string then
+      local found = false
+      for _, field in ipairs(words_of(tags)) do
+        found = found or v[field] ~= nil
+      end
+      if not found then
+        fails("a table that has none of " .. tags .. ", the checker proved it has one")
+      end
+    elseif tag ~= nil and tags ~= nil then
       local field = v[tag]
       local listed = if tags is string then words_of(tags) else tags end
       if not among(listed, field) then -- checked: any_use
@@ -661,7 +609,7 @@ function Programs.execute(source: string, facts: boolean, modules?: {string: str
   local env: mut {string: any} = {
     assert = assert, ipairs = ipairs, pairs = pairs, math = math, tostring = tostring, tonumber = tonumber, type = type, error = error, pcall = pcall, xpcall = xpcall, -- checked: any_use*6, overload_value*4
     string = string, table = table, select = select, setmetatable = setmetatable, getmetatable = getmetatable, -- checked: any_use*4, overload_value
-    coroutine = typed_coroutines(), -- checked: any_use
+    coroutine = coroutine, -- checked: any_use
     require = function(name: string): any -- checked: any_use, not_assigned
       return loader(name)
     end,
@@ -731,6 +679,18 @@ function Programs.codes_of(source: string): string
   local r = Programs.run(source)
   assert(#r.before == 0, table.concat(r.before, " ") .. " in\n" .. source)
   return Programs.codes(r)
+end
+
+function Programs.accepted(source: string)
+  local r = Programs.run(source)
+  local first = r.errors[1]
+  assert(#r.before == 0 and first == nil, table.concat(r.before, " ") .. (if first ~= nil then first.msg else "" end) ..
+      " in\n" .. source)
+end
+
+function Programs.typed(source: string, name: string, display: string)
+  local got = Programs.type_of(source, name)
+  assert(got == display, name .. " is " .. got .. ", wanted " .. display)
 end
 
 function Programs.stands(source: string, want: string)

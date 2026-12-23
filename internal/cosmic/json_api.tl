@@ -8,7 +8,7 @@ local Json = require("cosmic.json")
 
 local record JsonApi
   --- What sends a request: [`Http.request`] is one.
-  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
   --- A request to the API.
   record Ask
     --- What each failure's message starts with: `github`.
@@ -41,7 +41,7 @@ local record JsonApi
     want?: {integer}
     --- The failure for a status not in `want`, given `what` (`GET /user`) and the reply: one that names the status
     --- when nil.
-    refused?: function(what: string, response: Http.Body): Failure
+    refused?: function(what: string, response: Http.Reply): Failure
   end
 end
 
@@ -71,7 +71,7 @@ end
 
 --- How the API answered `ask`, or a failure where the request could not be made or its status is not one `ask`
 --- takes.
-function JsonApi.send(ask: JsonApi.Ask): (Http.Body) | (nil, Failure)
+function JsonApi.send(ask: JsonApi.Ask): (Http.Reply) | (nil, Failure)
   local headers: mut {string:string} = { Accept = ask.accept or "application/json", ["User-Agent"] = "cosmic" }
   -- A token's Authorization and a body's Content-Type go over the caller's headers.
   for name, value in pairs(ask.headers or {}) do
@@ -96,7 +96,7 @@ end
 --- The JSON of `response` to `what` (`GET /user`) of `module`'s: `{}`
 --- for a 204, whatever its body, and for an empty body where `blank`
 --- (some APIs answer a change so); else an empty body is not JSON.
-function JsonApi.value(module: string, what: string, response: Http.Body, blank?: boolean): (Json.Value) | (nil, Failure)
+function JsonApi.value(module: string, what: string, response: Http.Reply, blank?: boolean): (Json.Value) | (nil, Failure)
   if response.status == 204 or (blank == true and response.body:find("^%s*$") ~= nil) then
     local none: {string: Json.Value} = {}
     return none

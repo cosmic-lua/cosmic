@@ -2,7 +2,7 @@
 --- prefers the most specific route whatever the order they were declared
 --- in, canonical paths, and reverse routing.
 
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 local Html = require("cosmic.html")
 local Middleware = require("cosmic.web.middleware")
 local Types = require("cosmic.web.types")
@@ -81,6 +81,15 @@ end
 --- [`Url.escape`] writes them, which `changed` does not count.
 --- @param path string The request's path as sent
 function Router.canonical(path: string): (Router.Canon) | (nil, Failure)
+  -- A path that is canonical as it is, as nearly every one is: of bytes [`Url.escape`] leaves alone, with no segment
+  -- empty or starting with ".".
+  if path:sub(1, 1) == "/" and not path:find("[^%w%-._~/]") and not path:find("/[./]") then
+    local pieces: mut {string} = {}
+    for piece in path:gmatch("[^/]+") do
+      pieces[#pieces + 1] = piece
+    end
+    return { path = path, segments = pieces, trailing = #pieces > 0 and path:byte(-1) == 47, changed = false }
+  end
   local segments, why = Url.segments(path)
   if segments == nil then return nil, why end
   local rest = path:sub(2)
@@ -329,9 +338,9 @@ local class Built is Types.Router
   end
 
   function reverse(self, name: string, params?: {string: string | integer},
-                   query?: {string:string}): string?, string
+                   query?: {string:string}): (string) | (nil, Failure)
     local entry = self.names[name]
-    if entry == nil then return nil, ('url_for: no route named "%s"'):format(name) end
+    if entry == nil then return nil, Failure.new(('url_for: no route named "%s"'):format(name)) end
     local strings: mut {string:string} = {}
     for key, value in pairs(params or {}) do
       strings[key] = if value is string then value else ("%d"):format(value) end
@@ -339,7 +348,7 @@ local class Built is Types.Router
     local path: string
     if entry.mount == true then
       if entry.resolve == nil then
-        return nil, ('url_for: mount "%s" has no reverse'):format(name)
+        return nil, Failure.new(('url_for: mount "%s" has no reverse'):format(name))
       end
       local url, why = entry.resolve(assert(entry.prefix), strings)
       if url == nil then return nil, why end
@@ -354,12 +363,12 @@ local class Built is Types.Router
         else
           local value = strings[segment.text]
           if value == nil then
-            return nil, ('url_for "%s": missing %s'):format(name, segment.text)
+            return nil, Failure.new(('url_for "%s": missing %s'):format(name, segment.text))
           end
           used[segment.text] = true
           if segment.kind == "param" then
             if value == "" then
-              return nil, ('url_for "%s": %s is empty'):format(name, segment.text)
+              return nil, Failure.new(('url_for "%s": %s is empty'):format(name, segment.text))
             end
             parts[#parts + 1] = raw_part(value)
           elseif value == "" then
@@ -367,7 +376,7 @@ local class Built is Types.Router
           else
             for piece in (value .. "/"):gmatch("([^/]*)/") do
               if piece == "" then
-                return nil, ('url_for "%s": %s holds an empty segment'):format(name, segment.text)
+                return nil, Failure.new(('url_for "%s": %s holds an empty segment'):format(name, segment.text))
               end
               parts[#parts + 1] = raw_part(piece)
             end
@@ -376,7 +385,7 @@ local class Built is Types.Router
       end
       for key in pairs(strings) do
         if used[key] ~= true then
-          return nil, ('url_for "%s": unknown param %s'):format(name, key)
+          return nil, Failure.new(('url_for "%s": unknown param %s'):format(name, key))
         end
       end
       path = "/" .. table.concat(parts, "/")
@@ -396,7 +405,7 @@ local class Built is Types.Router
       local part = Html.url_query(entries)
       path = path .. (if path:find("?", 1, true) then "&" else "?" end) .. Html.raw_url_part(part)
     end
-    return path, ""
+    return path
   end
 end
 

@@ -1,5 +1,6 @@
 --- What `cosmic fix` keeps of a Teal file it found laid out ([`internal.build.fix.laid`]): a result is held for the same
 --- dialect and text and the same code alone, and the code is the formatter's whole closure.
+local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -7,8 +8,17 @@ local Test = require("cosmic.test")
 local check_memo = require("internal.build.check_memo")
 local fanout = require("internal.build.compile_fanout")
 local laid = require("internal.build.fix.laid")
+local type Landed = require("internal.build.landed")
+local landed_fixture = require("internal.build.landed_fixture")
 
-Test.policy{}
+--- The sources of the formatter, which one test looks for.
+Test.policy{
+  grants = {
+    { path = "internal/", letters = "r" },
+    { path = "cosmic/", letters = "r" },
+    { path = "lang/", letters = "r" },
+  },
+}
 
 --- Whether `kept` holds that `source`, of `dialect`, is laid out as it stands.
 local function held(kept: laid.Kept, dialect: string, source: string): boolean
@@ -159,4 +169,38 @@ local function test_a_c_file_found_laid_out_is_kept_apart_from_teal()
   laid.finish(other, false)
   -- Without a memo the result is the layout's.
   assert(laid.lay_out_c(nil, "int x;\n", refusing) == nil)
+end
+
+--- A file that holds what it held where main's checks ran is laid out, unformatted, and a file changed since is not; where
+--- the formatter changed since, or few files are due, none is taken for laid out.
+local function test_a_file_main_checked_is_laid_out_and_no_other(tmp: string)
+  local source = landed_fixture.new()
+  source:hold_code(tmp, { "internal.build.fix.format" })
+  local files: mut {{string}} = {}
+  for i = 1, fanout.least do
+    -- Not laid out, so only the base can say that it is.
+    local name, text = "file" .. tostring(i) .. ".tl", "local   x = " .. tostring(i) .. "\n"
+    source:hold(tmp, name, text)
+    files[i] = { name, text }
+  end
+  local changed = "local   changed = 1\n"
+  assert(Fs.write(tmp .. "/file1.tl", changed))
+  files[1] = { "file1.tl", changed }
+  local kept = begun()
+  assert(laid.settle(kept, files, function(): Landed? return source:landed(tmp) end) == fanout.least - 1)
+  assert(held(kept, "tl", "local   x = 2\n"))
+  assert(not held(kept, "tl", changed), "a file changed since the base was taken for laid out")
+
+  assert(laid.settle(begun(), { files[2]! }, function(): Landed? return source:landed(tmp) end) == 0)
+  assert(Fs.write(tmp .. "/internal/build/fix/layout.tl", "-- changed\n"))
+  assert(laid.settle(begun(), files, function(): Landed? return source:landed(tmp) end) == 0,
+    "a file was taken for laid out by a formatter that has changed")
+end
+
+--- Every module the formatter loads or names a type of is a file of this tree by its name: one that were not would have
+--- every file laid out again, and nothing would say so.
+local function test_the_formatters_code_is_found_in_this_tree()
+  local source = landed_fixture.new()
+  source.agrees = true
+  assert(assert(source:landed(assert(Fs.absolute(".")))):runs({ "internal.build.fix.format" }))
 end

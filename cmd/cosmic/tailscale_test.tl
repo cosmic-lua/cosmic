@@ -8,6 +8,7 @@
 local bare_fixture = require("internal.build.bare_fixture")
 local Array = require("cosmic.array")
 local type Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
@@ -346,8 +347,14 @@ local function test_file_names_a_peer_chose_are_escaped(tmp: string)
   assert(listed.code == 0, listed.err)
   assert(listed.out == "1  a\\xC2\\x9B.txt\n2  b\\xE2\\x80\\xAEfdp.exe\n", listed.out)
   local json = run(tmp, { "file", "list", "--json" }, nil, false, two)
-  assert(json.out:find('"a\\u009b.txt"', 1, true) ~= nil and json.out:find('"b\\u202efdp.exe"', 1, true) ~= nil,
-    json.out)
+  assert(json.out == '{"name":"a\\u009b.txt","size":1}\n{"name":"b\\u202efdp.exe","size":2}\n', json.out)
+  -- A tag is past U+FFFF, so JSON writes it as a surrogate pair.
+  local tagged = run(tmp, { "file", "list", "--json" }, nil, false, function(ran: Ran)
+    ran.waiting["a\u{E0041}"] = "x"
+  end)
+  assert(tagged.out == '{"name":"a\\udb40\\udc41","size":1}\n', tagged.out)
+  local none = run(tmp, { "file", "list", "--json" })
+  assert(none.code == 0 and none.out == "", none.out .. none.err)
   local got = run(tmp, { "file", "get", "/in" }, nil, false, function(ran: Ran)
     two(ran)
     ran.files["/in/a\xC2\x9B.txt"] = "old"
@@ -440,6 +447,16 @@ local function test_cert_writes_the_key_and_the_chain_of_the_nodes_name(tmp: str
   assert(both.out == PAIR, both.out)
 end
 
+--- A chain keeps the mode of the file it replaces, as every output does; a key is its owner's alone whatever was there.
+local function test_cert_keeps_the_mode_of_the_chain_it_replaces(tmp: string)
+  local chain, key = tmp .. "/c.pem", tmp .. "/k.pem"
+  assert(Fs.write(chain, "old", 0x180))
+  assert(Fs.write(key, "old", 0x1a4))
+  local ran = run(tmp, { "cert", "--cert-file", chain, "--key-file", key })
+  assert(ran.code == 0, ran.err)
+  assert(ran.modes[chain] == 0x180 and ran.modes[key] == 0x180, ("%o %o"):format(ran.modes[chain]!, ran.modes[key]!))
+end
+
 --- A refused certificate, a node with no name, a write that fails and a
 --- bad duration each say why, and a write that fails writes no chain.
 local function test_cert_says_why_it_wrote_nothing(tmp: string)
@@ -530,6 +547,29 @@ local function test_proxy_and_browse_ask_no_daemon(tmp: string)
   assert(run(tmp, { "status" }).joined == nil)
 end
 
+--- The modules of a tailnet node that this process has loaded.
+local function node_modules(): string
+  local found: mut {string} = {}
+  for name in pairs(package.loaded) do
+    local text = tostring(name)
+    if (text .. "."):find("^cosmic%.tailnet%.") ~= nil or text:find("^cmd%.cosmic%.tailnet") ~= nil then
+      found[#found + 1] = text
+    end
+  end
+  table.sort(found)
+  return table.concat(found, " ")
+end
+
+--- A command that asks the daemon loads no module of the node, whose
+--- WireGuard and network stack would slow its start; the real `join` does.
+local function test_asking_the_daemon_loads_no_node(tmp: string)
+  for _, words in ipairs({ { "status" }, { "whois", "100.64.0.2" }, { "cert", "box.tail1234.ts.net" },
+      { "ping", "100.64.0.2" }, { "file", "list" }, { "file", "targets" } }) do
+    assert(#run(tmp, words).seen > 0, table.concat(words, " ") .. " asked no daemon")
+  end
+  assert(node_modules() == "", node_modules())
+end
+
 --- The words of the program a `run` names are its own, `--help` among them.
 local function test_run_leaves_the_programs_words_alone(tmp: string)
   local slot = assert(tailscale.spec.program_slot)
@@ -551,6 +591,11 @@ end
 --- The targets list by name, and a file goes to one named by its first
 --- label, under its own name or --name, from a file or standard input.
 local function test_file_send_names_a_target_and_streams_the_file(tmp: string)
+  local json = run(tmp, { "file", "targets", "--json" })
+  assert(json.code == 0, json.err)
+  local _, targets = json.out:gsub('{"addresses":%[[^\n]*"stable_id":"[^"\n]+"}\n', "")
+  local _, lines = json.out:gsub("\n", "")
+  assert(targets == lines and lines > 1, json.out)
   local listed = run(tmp, { "file", "targets" })
   assert(listed.code == 0, listed.err)
   assert(listed.out == "alpha.tail1234.ts.net  nALPHA  100.64.0.2  macOS\n" ..

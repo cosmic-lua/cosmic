@@ -4,6 +4,7 @@
 --- limit the test ran under. A slow host's COSMIC_TEST_SLOWDOWN multiplies
 --- every limit. A module whose tests start this program has 30 s at least.
 
+local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
@@ -13,8 +14,8 @@ local nested_test_fixture = require("internal.build.nested_test_fixture")
 --- The program itself, which its tests start. A test that runs `cosmic test`
 --- takes minutes where the host is loaded.
 Test.policy{
-  profiles = { "cosmic" },
-  grants = { { path = "o/bin", letters = "rx" } },
+  profiles = { "cosmic", "proc" },
+  grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
   timeout = 180,
 }
 
@@ -130,6 +131,88 @@ end
   assert(text:find("test: FAIL  suite.fifo_test test_opens_a_fifo: timed out after 1 s", 1, true), text)
   assert(text:find("\n  as it ran out: ", 1, true), text)
   assert(text:find("waited in the kernel at wait_for_partner, opening a FIFO", 1, true), text)
+end
+
+--- The file `name` a test wrote in its own directory, somewhere below `dir`; nil where there is none yet.
+local function written_below(dir: string, name: string): string?
+  -- A directory that goes as it is walked fails the walk: the caller looks again.
+  local paths, _ = Fs.walk(dir)
+  for _, path in ipairs(paths or {}) do
+    if Fs.basename(path) == name then return dir .. "/" .. path end
+  end
+  return nil
+end
+
+--- Runs a module of two tests under a limit of four seconds, and stops the runner for five once the second has begun,
+--- which then prints more than a pipe or a socket holds: what the run said. `sandbox` is its COSMIC_TEST_SANDBOX.
+local function stopped_runner(tmp: string, sandbox: string): string
+  local root, temp, output = tmp .. "/project", tmp .. "/temp", tmp .. "/run.out"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.mkdirs(temp))
+  assert(Fs.mkdirs(root .. "/data"))
+  assert(Fs.write(root .. "/data/file", ""))
+  assert(Fs.write(root .. "/suite/prints_test.tl", [[
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
+
+-- A module that reads a directory has its tests' directories on the host, where the runner's stop can be told.
+Test.policy { grants = { { path = "data", letters = "r" } } }
+
+local function test_a_first()
+  assert(true)
+end
+local function test_b_prints(tmp: string)
+  assert(Fs.write(tmp .. "/begun", ""))
+  while not assert(Fs.status(tmp .. "/stopped")).exists do assert(Clock.sleep(Clock.ms(5))) end
+  print((("x"):rep(1023) .. "\n"):rep(2048))
+end
+]]))
+  local env: mut {string:string} = Test.environment()
+  env["COSMIC_TEST_ALL"], env["COSMIC_TEST_TIMEOUT"] = nil, nil
+  env["COSMIC_VERDICT_CACHE"], env["COSMIC_TEST_SLOWDOWN"] = "0", "1"
+  env["COSMIC_TEST_SANDBOX"], env["TMPDIR"] = sandbox, temp
+  local fd = assert(Fs.open_write(output)):release()
+  local started = Test.cosmic({ "test", "--timeout", "4", "--jobs", "1" },
+    { cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60) })
+  local runner <close> = assert(Child.start(started.argv, started.options))
+  assert(Fs.close(fd))
+  local begun: string? = nil
+  local limit = Clock.monotonic_ns() + Clock.seconds(50)
+  while begun == nil do
+    assert(Clock.monotonic_ns() < limit and not assert(runner:try_wait()).finished, assert(Fs.read(output)))
+    assert(Clock.sleep(Clock.ms(5)))
+    begun = written_below(temp, "begun")
+  end
+  local darwin = assert(sys.uname()).sysname == "Darwin"
+  -- SIGSTOP and SIGCONT, which the two number differently.
+  assert(sys.kill(runner.pid, if darwin then 17 else 19 end))
+  assert(Fs.write(Fs.dirname(begun!) .. "/stopped", ""))
+  assert(Clock.sleep(Clock.seconds(5)))
+  assert(sys.kill(runner.pid, if darwin then 19 else 18 end))
+  assert(runner:wait())
+  return assert(Fs.read(output))
+end
+
+--- The time in which the runner reads nothing is not a test's: one that has more to say than its pipe holds waits for
+--- the runner. Unsandboxed, each test has a worker of its own.
+local function test_the_time_the_runner_is_away_is_not_the_tests(tmp: string)
+  local text = stopped_runner(tmp, "0")
+  assert(text:find("2 tests passed", 1, true), text)
+end
+
+--- Nor is it that of a test run in a copy of a worker its module's tests share, whose runner reads a socket.
+local function test_the_time_the_runner_is_away_is_not_a_copys(tmp: string)
+  local text = stopped_runner(tmp, "")
+  if text:find("; sandboxed", 1, true) == nil then
+    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
+  end
+  local refused = text:match("since none could fork %(([^\n]*)")
+  if refused ~= nil and refused:find("Landlock", 1, true) ~= nil then
+    Test.skip("its run's workers could not fork here: " .. refused)
+  end
+  assert(text:find("2 tests ran in copies of 1 worker", 1, true), text)
+  assert(text:find("2 tests passed", 1, true), text)
 end
 
 --- A slowdown that is no whole number from 1 to 20 is refused before any test runs, and the run says why.

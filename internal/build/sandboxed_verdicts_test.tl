@@ -23,10 +23,11 @@ local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 local artifact = require("internal.build.artifact")
 local build_paths = require("internal.build.paths")
-local confine = require("internal.build.confine")
 local harness_epoch = require("internal.build.harness_epoch")
 local Test = require("cosmic.test")
 local support = require("internal.build.test_support_fixture")
+local await = require("internal.build.await_fixture").await
+local SandboxedFixture = require("internal.build.sandboxed_fixture")
 
 --- What a sandboxed run of `cosmic test` needs of the host, the
 --- program it runs, roots of their own for its workers (`nests`), and
@@ -35,14 +36,13 @@ Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" },
     { path = "core/vector.c", letters = "r" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
+  -- The filter that holds this test's sockets holds those of the runs it starts too.
+  loopback = { "127.0.0.1" },
   -- Each test runs `cosmic test` once to several times, each run bounded at 60 s: on a loaded runner the
   -- default 10 s ended a test that was still working.
   timeout = 120,
 }
-
--- What these tests start is this very program.
-confine.confine({ reads = confine.itself() })
 
 --- A checkout of the suite at `root`: a test that reads a declared
 --- directory, one that reads a declared variable, one that loads a
@@ -81,19 +81,7 @@ end
 ]]))
 end
 
---- Ends the running test as skipped ([`Test.skip`]) where a run that said
---- `text` sandboxed no worker. A host that refuses a worker's workers a
---- sandbox of their own -- one running the tests as root, this test's run
---- confined in a sandbox already -- checks nothing here (CI's unprivileged
---- runner nests them), and a platform that sandboxes no worker has none to
---- check.
-local function skip_if_unsandboxed(text: string)
-  if text:find("; sandboxed", 1, true) then return end
-  if assert(sys.uname()).sysname == "Linux" then
-    Test.skip(confine.unsandboxed_reason(text), "nest")
-  end
-  Test.skip("this platform sandboxes no worker")
-end
+local skip_if_unsandboxed = SandboxedFixture.skip_if_unsandboxed
 
 --- The environment a sandboxed run of the suite is started with, its
 --- shared cache at `cache` and `harness_salt` where given.
@@ -103,7 +91,6 @@ local function environment(cache: string, harness_salt?: string): mut {string:st
   env["COSMIC_VERDICT_CACHE"] = cache
   env["COSMIC_TEST_ALL"] = nil
   env["COSMIC_TEST_NO_SHARED"] = nil
-  env["COSMIC_SANDBOX"] = nil
   -- Sandboxed where it can be, whatever this run's own switch says:
   -- this test's worker, unsandboxed, may start runs that are.
   env["COSMIC_TEST_SANDBOX"] = nil
@@ -191,6 +178,63 @@ local function test_a_run_reaches_the_same_keys_from_the_tools_stamps_as_without
   assert(without:find("(0 compiled, ", 1, true) ~= nil and without:find(" parsed", 1, true) == nil, without)
 end
 
+--- A run of a tree in which nothing a build reads has moved since the last one takes the build that one left, and
+--- looks at no compile; a run after a file is added builds again.
+local function test_a_run_nothing_moved_for_takes_the_last_build(tmp: string)
+  local _, said, root = seeded(tmp)
+  -- With no compile kept, here or in the cache every checkout shares, a build would compile every module again.
+  local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db", { writable = true }))
+  assert(db:exec("DELETE FROM compiled"))
+  assert(db:close())
+  local again = said("0 ran, 3 stood")
+  assert(again:find("(0 compiled, ", 1, true) ~= nil and again:find("another checkout; ", 1, true) == nil, again)
+  local one = said("0 ran, 1 stood", { "suite/plain_test.tl" })
+  assert(one:find("(0 compiled, ", 1, true) ~= nil, one)
+  assert(Fs.write(root .. "/suite/more_test.tl", "local function test_more()\n  assert(#\"a\" == 1)\nend\n"))
+  local _ = said("1 ran, 3 stood")
+  local _ = said("0 ran, 4 stood")
+end
+
+--- A run of one file that writes no closure store leaves every one there; one that writes a store, its file edited,
+--- leaves those of the modules it did not select and takes out what no module names, as a run of the whole suite does.
+local function test_a_run_of_one_file_leaves_the_stores_of_the_others(tmp: string)
+  local _, said, root = seeded(tmp)
+  -- A module given each of the other kinds of store ([`test_inputs.store_kind`]).
+  for name, policy in pairs({ program = "profiles = { \"cosmic\" }", source = "store_text = true" }) do
+    assert(Fs.write(root .. "/suite/" .. name .. "_test.tl", "local Test = require(\"cosmic.test\")\n\nTest.policy { " ..
+        policy .. " }\n\nlocal function test_" .. name .. "()\n  assert(#\"a\" == 1)\nend\n"))
+  end
+  said("2 ran, 3 stood")
+  local directory = support.build_dir(root) .. "/stores"
+  local function listed(): {string}
+    local entries: mut {string} = {}
+    for i, entry in ipairs(assert(Fs.list(directory))) do
+      entries[i] = entry
+    end
+    table.sort(entries)
+    return entries
+  end
+  local seeded_stores = listed()
+  local all = table.concat(seeded_stores, " ")
+  local stray = directory .. "/" .. ("0"):rep(64) .. ".db"
+  assert(Fs.write(stray, ""))
+  said("0 ran, 1 stood", { "suite/plain_test.tl" })
+  assert(#listed() == #seeded_stores + 1, "a run that wrote no store swept: " .. table.concat(listed(), " "))
+  local plain = assert(Fs.read(root .. "/suite/plain_test.tl"))
+  assert(Fs.write(root .. "/suite/plain_test.tl", "local _edited = 1\n" .. plain))
+  said("1 ran, 0 stood", { "suite/plain_test.tl" })
+  local after = listed()
+  local kept = 0
+  for _, entry in ipairs(after) do
+    if all:find(entry, 1, true) ~= nil then kept = kept + 1 end
+  end
+  assert(#after == #seeded_stores and kept == #seeded_stores - 1,
+    "a run that wrote a store left " .. table.concat(after, " ") .. " of " .. all)
+  assert(Fs.write(stray, ""))
+  said("0 ran, 5 stood")
+  assert(table.concat(listed(), " ") == table.concat(after, " "), "a whole run left " .. table.concat(listed(), " "))
+end
+
 --- A run that runs no test writes a closure store again, to hold it to its digest, where the row that says what the last
 --- sample was of names another projection or other digests; and writes none after a sample of the same.
 local function test_a_standing_run_samples_a_store_only_where_one_may_have_moved(tmp: string)
@@ -242,7 +286,7 @@ Test.policy { loopback = { HOSTS } }
 
 local function test_refused()
   local response, trouble = Http.open("http://127.0.0.1:1/", { timeout_ns = Clock.seconds(60), connect_timeout_ns = Clock.seconds(2) })
-  assert(response == nil and tostring(trouble) ~= "")
+  assert(response == nil and tostring(trouble):find("onnection refused", 1, true) ~= nil, tostring(trouble))
   if PROBE then local ns, _ = Fs.readlink("/proc/self/ns/net") error("NAME in " .. tostring(ns) .. " |") end
 end
 ]]
@@ -254,7 +298,7 @@ end
   local env = environment(tmp .. "/cache/verdicts.db")
   suite(tmp .. "/beyond", "beyond", '"127.0.0.1", "example.com"', false)
   local refused = run(tmp .. "/beyond", tmp .. "/beyond.out", env, nil, true)
-  assert(refused:find('suite/beyond_test.tl:6: test.policy: loopback "example.com": loopback ' ..
+  assert(refused:find('suite/beyond_test.tl:6:1: test.policy: loopback "example.com": loopback ' ..
       "takes loopback addresses 127.a.b.c only", 1, true) ~= nil and
       not refused:find("test: %d+ tests? passed in "), refused)
   suite(tmp .. "/root", "loopback", '"127.0.0.1", "127.0.0.2"', false)
@@ -492,13 +536,27 @@ local function test_a_tool_test_stands_across_a_rebuild_at_another_path(tmp: str
   ran("1 ran, 1 stood")
 end
 
---- A test that declares `tool` runs again when a module the tool
---- carries moves; one that does not declare it stands.
+--- A test that declares `tool` runs again when any byte of a module the
+--- tool carries moves; one that does not declare it stands while the
+--- module's source hash and bytecode, which its key holds, do not.
 local function test_a_tool_test_runs_again_when_a_module_the_tool_carries_moves(tmp: string)
   local rebuild, ran = tool_project(tmp)
   rebuild("UPDATE modules SET source = deflate(CAST(inflate(source) AS TEXT) || " ..
       "char(10) || '-- edited' || char(10)) WHERE path = 'cosmic.json'")
   ran("1 ran, 1 stood")
+end
+
+--- Every test of a project runs again when a standard-library module or a declaration that its program carries moves,
+--- whether it declares `tool` or not: its worker loads those from the program, and its closure, which is of the tree
+--- alone, holds none of them. The program here is a host program, whose workers run on no sealed database: a key of one
+--- that does holds no declaration.
+local function test_every_test_runs_again_when_the_library_the_tool_carries_moves(tmp: string)
+  local rebuild, ran = tool_project(tmp)
+  rebuild("UPDATE modules SET source_hash = sha256('edited') WHERE path = 'cosmic.json'")
+  ran("2 ran, 0 stood")
+  rebuild("UPDATE modules SET source_hash = sha256('edited') WHERE path = 'cosmic.json'; " ..
+      "UPDATE decls SET source = source || char(10) WHERE path = (SELECT min(path) FROM decls)")
+  ran("2 ran, 0 stood")
 end
 
 --- Writes `data` over the file at `path` in place, as a sandbox that
@@ -522,7 +580,8 @@ local function run_then(tmp: string, root: string, env: {string:string}, out: st
   local started = Test.cosmic(args, { timeout_ns = Child.FOREVER,
     cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
   })
-  local handle = assert(Child.start(started.argv, started.options))
+  local handle <close> = assert(Child.start(started.argv, started.options))
+  assert(Fs.close(fd))
   local deadline = Clock.monotonic_ns() + 30000000000
   local found = ""
   local ended = false
@@ -548,10 +607,10 @@ local function run_then(tmp: string, root: string, env: {string:string}, out: st
     end
     if found == "" then assert(Clock.sleep(Clock.ms(5))) end
   end
-  assert(found ~= "" or ended, "the test never started" .. (if failed == "" then "" else "; last failed look: " .. failed end))
+  assert(found ~= "" or ended, "the test never started" .. (if failed == "" then "" else "; last failed look: " .. failed end) ..
+      "\n" .. assert(Fs.read(out)))
   if found ~= "" then then_do(found) end
   local result = assert(handle:wait(Clock.seconds(60)))
-  assert(Fs.close(fd))
   -- Its directory said it started: marked so the next run's is found.
   if found ~= "" then local _, _ = Fs.write(found .. "/stop", "") end
   return assert(Fs.read(out)), result.ok
@@ -653,6 +712,8 @@ Test.policy {
     { path = "suite/moving.txt", letters = "r" },
     { path = "keep", letters = "r" },
   },
+  -- Past the 20 s the last test waits to be told to stop.
+  timeout = 60,
 }
 
 ]] .. table.concat(quick, "\n") .. [[
@@ -672,8 +733,17 @@ end
   env["TMPDIR"] = assert(Fs.absolute(tmp .. "/t"))
   local function stop(dir: string) assert(Fs.write(dir .. "/stop", "")) end
   local moved, moved_ok = run_then(tmp, root, env, tmp .. "/moved.out", { "--jobs", "2" }, function(dir: string)
-    -- Time for the quick tests still running beside it to end before the input moves.
-    assert(Clock.sleep(Clock.ms(300)))
+    -- The runner removes a worker's directory once it has taken in the worker's last test, so the quick tests
+    -- that ran beside this one have ended once its directory is the only one.
+    await(function(): string
+      return "the quick tests to end: " .. assert(Fs.read(tmp .. "/moved.out"))
+    end, function(): boolean
+      local workers = 0
+      for _, name in ipairs(assert(Fs.list(tmp .. "/t"))) do
+        if name:find("^cosmic%-test%-") ~= nil then workers = workers + 1 end
+      end
+      return workers == 1
+    end, Clock.seconds(15))
     overwrite(root .. "/suite/moving.txt", "two\n")
     stop(dir)
   end)
@@ -681,8 +751,13 @@ end
   assert(moved_ok and moved:find("67 ran, 0 stood", 1, true) ~= nil, moved)
   -- Back as it was when the run keyed it: a pass kept under that key would stand, and the watching test not run.
   overwrite(root .. "/suite/moving.txt", "one\n")
-  local back, back_ok = run_then(tmp, root, env, tmp .. "/back.out", { "--jobs", "2" }, stop)
-  assert(back_ok and back:find("%f[%d]0 ran") == nil, back)
+  local watched = false
+  local back, back_ok = run_then(tmp, root, env, tmp .. "/back.out", { "--jobs", "2" }, function(dir: string)
+    -- Only the watching test calls this: its pass was not kept.
+    watched = true
+    stop(dir)
+  end)
+  assert(back_ok and watched, back)
 end
 
 --- The harness's epoch and its digest are in every sandboxed key, wired
@@ -881,8 +956,8 @@ end
 --- the check reads the functions of, and COSMIC_TEST_DISPATCH_CHECK stands in for the tree being
 --- cosmic's own. Returns what the run printed, which may say a test failed. The test is skipped
 --- where no worker could be sandboxed, and where the core compiles no kernel for a processor feature
---- (aarch64, whose core/vector.c has none to select).
-local function run_held_to_the_processor_check(tmp: string, modules: {string:string}): string
+--- (aarch64, whose core/vector.c has none to select). The workers of an `open` run are not sandboxed.
+local function run_held_to_the_processor_check(tmp: string, modules: {string:string}, open?: boolean): string
   if assert(sys.uname()).machine ~= "x86_64" then
     Test.skip("core/vector.c compiles its kernels for a processor feature on x86_64 alone")
   end
@@ -898,8 +973,9 @@ local function run_held_to_the_processor_check(tmp: string, modules: {string:str
     env[name] = value
   end
   env["COSMIC_TEST_DISPATCH_CHECK"] = "1"
+  if open == true then env["COSMIC_TEST_SANDBOX"] = "0" end
   local text = run(root, tmp .. "/held.out", env, nil, true)
-  skip_if_unsandboxed(text)
+  if open ~= true then skip_if_unsandboxed(text) end
   return text
 end
 
@@ -962,6 +1038,27 @@ end
   assert(text:find("FAIL  suite.loading_test test_found_at_load", 1, true) ~= nil, text)
   assert(text:find("core/vector.c:", 1, true) ~= nil, text)
   assert(text:find("1 of 1 test failed", 1, true) ~= nil, text)
+end
+
+--- The lines a test hit are held to the C as it was when the run started: a file edited while the tests run, here by
+--- the test that runs the kernel, has its functions on other lines, and the hits would be of none of them.
+local function test_a_c_file_edited_while_the_tests_run_moves_no_hit(tmp: string)
+  local text = run_held_to_the_processor_check(tmp, {
+    ["editing_test.tl"] = [[
+local Fs = require("cosmic.fs")
+]] .. SEARCH .. [[
+
+local function test_searches()
+  assert(search() == 1)
+  local path = "]] .. tmp .. [[/root/core/vector.c"
+  local source = assert(Fs.read(path))
+  assert(Fs.write(path, string.rep("\n", 5000) .. source))
+end
+]],
+  }, true)
+  assert(text:find("FAIL  suite.editing_test test_searches", 1, true) ~= nil, text)
+  assert(text:find("core/vector.c:", 1, true) ~= nil, text)
+  assert(assert(Fs.read(tmp .. "/root/core/vector.c")):sub(1, 5000) == string.rep("\n", 5000), "no edit was made")
 end
 
 --- A checked run (`--check-types`) stands on verdicts of its own and on none of an unchecked
@@ -1379,4 +1476,133 @@ local function test_a_run_that_writes_no_store_checks_one(tmp: string)
   local checked = run(root, tmp .. "/checked.out", env, nil, true)
   assert(checked:find("must follow from its address alone", 1, true) ~= nil and
       checked:find("%.db has %x+") ~= nil and checked:find("test: %d+ of %d+ tests? failed") ~= nil, checked)
+end
+
+--- What the one sealed database that a run in `root` kept for the test module `name` holds: the paths of its modules,
+--- and how many rows each of its tables of data has.
+local function sealed_of(root: string, env: {string:string}, name: string): {string:boolean}, {string:integer}
+  local directory = assert(build_paths.under(build_paths.required(root, env)).sealed)
+  local modules: mut {string:boolean} = {}
+  local rows: mut {string:integer} = {}
+  local found = 0
+  for _, entry in ipairs(assert(Fs.list(directory))) do
+    local db = assert(Sqlite.open(directory .. "/" .. entry))
+    if #assert(db:rows("SELECT 1 FROM modules WHERE path = ?1", { { text = name } })) > 0 then
+      found = found + 1
+      for _, row in ipairs(assert(db:rows("SELECT path FROM modules"))) do
+        modules[row:text(1)] = true
+      end
+      for _, tbl in ipairs({ "ca_roots", "ca_revoked", "zoneinfo", "web_assets" }) do
+        for _, row in ipairs(assert(db:rows("SELECT count(*) FROM " .. tbl))) do
+          rows[tbl] = row:integer(1)
+        end
+      end
+    end
+    assert(db:close())
+  end
+  assert(found == 1, string.format("%d sealed databases hold %s", found, name))
+  return modules, rows
+end
+
+--- In a project's tree a sandboxed worker is given only the modules of the standard library that its closure requires,
+--- directly or not, and those the library reaches by name alone. One that may reach any of them is given them all: one
+--- whose module declares `lua` or `nests`, that is not sandboxed, or that requires a module of the project that
+--- requires [`cosmic.store`].
+local function test_a_projects_worker_is_given_the_library_its_closure_requires(tmp: string)
+  local relaunched, _ = Proc.relaunch()
+  if relaunched == nil or relaunched.argv[2] ~= "--artifact" then
+    Test.skip("this program is no portable artifact, so its workers run on no sealed database", "relaunch")
+  end
+  local root = tmp .. "/root"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.write(root .. "/suite/lib.tl",
+    "local Json = require(\"cosmic.json\")\nlocal record Lib\n  one: string\nend\n" ..
+      "local lib: Lib = { one = assert(Json.encode({ 1 })) }\nreturn lib\n"))
+  assert(Fs.write(root .. "/suite/narrow_test.tl", [[
+local Child = require("cosmic.child")
+local lib = require("suite.lib")
+
+local function test_what_the_closure_requires_is_given()
+  assert(lib.one == "[1]" and Child.FOREVER ~= 0, lib.one)
+end
+]]))
+  -- The program's CA roots go with what verifies by them, with no module of HTTP there.
+  assert(Fs.write(root .. "/suite/tls_test.tl", [[
+local Tls = require("cosmic.tls")
+
+local function test_a_client_has_the_roots()
+  local _ = assert(Tls.client())
+end
+]]))
+  assert(Fs.write(root .. "/suite/zones.tl",
+    "local Store = require(\"cosmic.store\")\nlocal record zones\nend\n" ..
+      "function zones.tokyo(): boolean\n  return Store.zoneinfo(\"Asia/Tokyo\") ~= nil\nend\nreturn zones\n"))
+  local plain = "\nlocal function test_nothing()\n  assert(true)\nend\n"
+  local policy = "local Test = require(\"cosmic.test\")\n\nTest.policy { %s }\n"
+  local whole: {string:string} = {
+    lua = policy:format("profiles = { \"cosmic\" }") .. plain,
+    nests = policy:format("grants = { { calls = \"nest\" } }") .. plain,
+    store = "local zones = require(\"suite.zones\")\n\nlocal function test_a_zone_is_read_by_name()\n" ..
+      "  assert(zones.tokyo())\nend\n",
+  }
+  for name, source in pairs(whole) do
+    assert(Fs.write(root .. "/suite/" .. name .. "_test.tl", source))
+  end
+  local env = environment(tmp .. "/cache/verdicts.db")
+  local text = run(root, tmp .. "/first.out", env, nil, true)
+  skip_if_unsandboxed(text)
+  assert(text:find("5 ran, 0 stood", 1, true) and text:find("5 tests passed", 1, true), text)
+  local narrow = sealed_of(root, env, "suite.narrow_test")
+  for _, name in ipairs({ "cosmic.json", "cosmic.child", "internal.cosmic.relay_main", "cosmic.errors",
+      "cosmic.removed" }) do
+    assert(narrow[name] == true, name .. " is not given")
+  end
+  assert(not (narrow["cosmic.zip"] == true), "a module nothing requires is given")
+  local tls, tls_rows = sealed_of(root, env, "suite.tls_test")
+  assert(tls["cosmic.tls"] == true and tls["cosmic.http"] == nil,
+    "the closure of cosmic.tls is another than this test is of")
+  for name in pairs(whole) do
+    local given, rows = sealed_of(root, env, "suite." .. name .. "_test")
+    assert(given["cosmic.zip"] == true, "a module of the library is not given to " .. name)
+    assert(rows["zoneinfo"]! > 0 and rows["web_assets"]! > 0, "a table of data is not given to " .. name)
+    assert(tls_rows["ca_roots"] == rows["ca_roots"] and tls_rows["ca_revoked"] == rows["ca_revoked"],
+      "the roots given to a client are not all")
+  end
+  env["COSMIC_TEST_SANDBOX"] = "0"
+  assert(Fs.remove_tree(assert(build_paths.under(build_paths.required(root, env)).sealed)))
+  run(root, tmp .. "/unsandboxed.out", env)
+  local unsandboxed = sealed_of(root, env, "suite.narrow_test")
+  assert(unsandboxed["cosmic.zip"] == true, "a module of the library is not given to a worker that is not sandboxed")
+end
+
+--- A worker's start refused for memory is no test's failure: its tests are put back and each runs once, a module's
+--- that share a worker and a lone one alike, by fewer workers. Refused with no worker running, the run stops on an
+--- infrastructure error, and the tests it did not start are counted. No refused start leaves its directory.
+local function test_a_start_refused_for_memory_is_put_back_and_fails_no_test(tmp: string)
+  local root = tmp .. "/root"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.mkdirs(tmp .. "/dirs"))
+  assert(Fs.write(root .. "/suite/four_test.tl", "local function test_a() assert(true) end\n" ..
+      "local function test_b() assert(true) end\nlocal function test_c() assert(true) end\n" ..
+      "local function test_d() assert(true) end\n"))
+  assert(Fs.write(root .. "/suite/lone_test.tl", "local function test_alone() assert(true) end\n"))
+  local env = environment(tmp .. "/cache/verdicts.db")
+  env["TMPDIR"] = tmp .. "/dirs"
+  -- Three jobs start two workers for the four tests, two tests each, and then the lone test's.
+  local words = { "--all", "--jobs", "3" }
+  for _, refused in ipairs({ "2-2", "3-3" }) do
+    env["COSMIC_TEST_REFUSED_STARTS"] = refused
+    local text = run(root, tmp .. "/" .. refused .. ".out", env, words, true)
+    skip_if_unsandboxed(text)
+    assert(text:find("1 worker's start refused for memory and put back", 1, true), text)
+    assert(text:find("4 tests ran in copies of 2 workers", 1, true), text)
+    assert(text:find("5 tests passed in 2 modules; 5 ran", 1, true), text)
+  end
+  env["COSMIC_TEST_REFUSED_STARTS"] = "1-9"
+  local stopped = run(root, tmp .. "/stopped.out", env, words, true)
+  assert(stopped:find("its worker could not start, with no other running: Out of memory", 1, true), stopped)
+  assert(stopped:find("1 infrastructure error", 1, true) and
+      stopped:find("5 not run after a worker's start was refused for memory", 1, true), stopped)
+  local left = assert(Fs.list(tmp .. "/dirs"))
+  assert(#left == 0, "left behind: " .. tostring(#left) .. " in " .. tmp .. "/dirs")
 end

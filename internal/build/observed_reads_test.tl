@@ -10,6 +10,7 @@ local Fs = require("cosmic.fs")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local LibraryNames = require("internal.cosmic.library_names")
 local process = require("internal.cosmic.process")
 local build_paths = require("internal.build.paths")
 local status_of = require("internal.build.fork_fixture").status_of
@@ -122,7 +123,6 @@ end
 ]]))
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_ALL"] = nil
   local started = Test.cosmic({ "test", "--jobs", "1", "reads_test.tl" },
     { cwd = root, env = env, stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })
@@ -317,6 +317,41 @@ end
 local function test_a_join_by_name_is_a_read_of_every_module(tmp: string)
   local loads = assert(report_of(tmp, "test_starts_one_that_joins_by_name").child_loads)
   assert(loads.all == "a query joined tables by their columns' names", loads.all)
+end
+
+--- Starts this program on a script that builds a program, whose database takes the standard library from this one's.
+local function test_starts_one_that_builds_a_program(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/tree/cmd/ok"))
+  assert(Fs.write(tmp .. "/tree/cmd/ok/main.tl", "return function(): integer return 0 end\n"))
+  local started = Test.cosmic({ "-e", ("assert(require('internal.build.embed').tree(%q, true))"):format(tmp .. "/tree") },
+    { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- A build of a program reads the modules and declarations it copies, each by its name, and none of the build's own
+--- but those it runs.
+local function test_a_build_of_a_program_tells_the_library_it_copied(tmp: string)
+  local loads = assert(report_of(tmp, "test_starts_one_that_builds_a_program").child_loads)
+  assert(loads.all == "", "a process read every module: " .. loads.all)
+  local read: mut {string:boolean} = {}
+  for _, name in ipairs(loads.modules) do
+    read[name] = true
+  end
+  local databases = Store.databases()
+  local binary = assert(databases[#databases])
+  local looked = 0
+  for _, sql in ipairs({ "SELECT path FROM modules WHERE " .. LibraryNames.where("path"),
+      "SELECT path FROM decls" }) do
+    for _, row in ipairs(assert(binary:rows(sql))) do
+      assert(read[row:text(1)] == true, row:text(1) .. ", which it copied, is not among what was read")
+      looked = looked + 1
+    end
+  end
+  assert(looked > 0, "no module of the library was looked for")
+  assert(read["list modules"] == true and read["list decls"] == true, "the lists of what it copied are not told")
+  assert(#assert(binary:rows("SELECT 1 FROM modules WHERE path = 'cmd.cosmic.refresh'")) == 1, "the tool has no such module")
+  assert(read["cmd.cosmic.refresh"] ~= true, "a module of the tool that nothing read is among what was read")
 end
 
 local function test_a_scan_of_the_modules_is_a_read_of_every_one(tmp: string)

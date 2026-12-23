@@ -23,16 +23,7 @@ Test.policy{
   requires = { "nest" },
 }
 
---- The user ids a `Uid:` line of /proc/self/status lists, as a fake
---- prints them for `status-field Uid`: real, effective, saved and
---- filesystem.
-local function uids(said: string): {integer}
-  local found: mut {integer} = {}
-  for number in said:gmatch("%d+") do
-    found[#found + 1] = assert(math.tointeger(tonumber(number)))
-  end
-  return found
-end
+local uids = ChildPolicy.uids
 
 local function test_a_caller_that_is_not_root_runs_its_child_as_itself(tmp: string)
   if sys.getuid() == 0 then

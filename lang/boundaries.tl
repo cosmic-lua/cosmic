@@ -1,5 +1,5 @@
 --- The Lua kinds a value of a checker type may have: what a run-time check of a declared
---- boundary (a parameter, a return value or a field written) holds the value to.
+--- boundary (a parameter, a return value, a field written or a local) holds the value to.
 ---
 --- [`Boundaries.kinds`] returns the kinds, and [`Boundaries.spec`] spells them as the
 --- worker's `__cosmic_tc` reads them ([`internal.build.test_worker`]): `type`'s names joined by "|",
@@ -17,7 +17,7 @@
 --- * a userdata record: "userdata"
 --- * a function: "function"
 --- * a union: the kinds of its members
---- * `any`, a type variable, `invalid`, a union with one of them, and the stdlib's `Coroutine` and `Yielder` (threads at
+--- * `any`, a type variable, `invalid`, a union with one of them, and the stdlib's `Coroutine` (a thread at
 ---   run time): no check
 --- * `never`: no kind at all, since no value has the type
 ---
@@ -40,7 +40,7 @@ local record Boundaries
     --- admits is one of an integer enum's; nil where it admits an integer of any value (or any number), or none.
     integers: {integer}?
     --- The classes the type's tables are instances of, where every table it admits is an instance of one of them (the
-    --- metatables `__fact` holds a table to); nil where any other table, a record's or an interface's, is admitted.
+    --- metatables [`lang.boundary_checks`] holds a parameter to); nil where any other table, a record's or an interface's, is admitted.
     classes: {Types.Decl}?
   end
 
@@ -55,9 +55,9 @@ end
 
 local ORDER <const>: {string} = { "integer", "number", "string", "boolean", "table", "function", "userdata", "nil" }
 
--- The userdata records of lang/stdlib.d.tl that are no userdata at run time: a coroutine is a thread, and the handle a
--- body yields through is taken for one. No kind of ours is a thread's, so a boundary typed with one is not checked.
-local THREADS <const>: {string: boolean} = { Coroutine = true, Yielder = true }
+-- The userdata records of lang/stdlib.d.tl that are no userdata at run time: a coroutine is a thread. No kind of ours is
+-- a thread's, so a boundary typed with one is not checked.
+local THREADS <const>: {string: boolean} = { Coroutine = true }
 
 --- What the members of a type admit as it is read.
 local record Seen
@@ -241,7 +241,7 @@ function Boundaries.spec(kinds: Boundaries.Kinds?): string
   return table.concat(words, "|")
 end
 
--- TODO: give `Coroutine` and `Yielder` a kind of their own ("thread") once lang/stdlib.d.tl declares a thread type: they
--- are userdata records there and threads at run time, so a boundary typed with one is not checked.
+-- TODO: give `Coroutine` a kind of its own ("thread") once [`lang.boundary_checks`] and the worker's hook test for one: it
+-- is declared a userdata record and is a thread at run time, so a boundary typed with it is not checked.
 
 return Boundaries

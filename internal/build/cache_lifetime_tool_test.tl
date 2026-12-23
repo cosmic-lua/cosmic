@@ -31,7 +31,11 @@ local function test_a_test_run_prunes_a_stale_build_directory(tmp: string)
     assert(sys.utimensat(used, nil, nil, Clock.now_ns() // 1000000000 - days * 24 * 3600, 0))
     return directory
   end
-  local stale, recent = sibling("stale", 40), sibling("recent", 2)
+  local stale, recent, held = sibling("stale", 40), sibling("recent", 2), sibling("held", 40)
+  -- A process with its working directory in it, as a tool left running has a file there open.
+  local holder = Test.cosmic({ "-e", "assert(require('cosmic.clock').sleep(600000000000))" },
+    { cwd = held, env = Test.environment(), timeout_ns = Child.FOREVER })
+  local holding = assert(Child.start(holder.argv, holder.options))
   local output = tmp .. "/run.out"
   local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
@@ -44,9 +48,12 @@ local function test_a_test_run_prunes_a_stale_build_directory(tmp: string)
   assert(Fs.close(fd))
   local result = assert(h:wait(Clock.seconds(60)))
   local text = assert(Fs.read(output))
+  assert(holding:stop(sys.SIGKILL))
+  assert(holding:wait())
   assert(result.ok, text)
   assert(text:find("test: removed 1 build directory unused for thirty days", 1, true), text)
   assert(not assert(Fs.status(stale)).exists, "the stale build directory stayed")
   assert(assert(Fs.status(recent .. "/build.db")).exists, "a recent build directory went")
+  assert(assert(Fs.status(held .. "/build.db")).exists, "a build directory a process uses went")
   assert(assert(Fs.status(own)).exists, "the run's own build directory went")
 end

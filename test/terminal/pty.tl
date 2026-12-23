@@ -138,7 +138,7 @@ else
     local function refused_on_pty(opts: Child.Options, streams: {integer}, slot: string)
       local held: Child.Options = { env = opts.env, stdin = opts.stdin, input = opts.input, stdout = opts.stdout,
         stderr = opts.stderr, fds = opts.fds, capture_limit = opts.capture_limit, process_group = opts.process_group,
-        timeout_ns = opts.timeout_ns, sandbox = opts.sandbox, policy = held_policy.policy, cwd = held_policy.cwd }
+        timeout_ns = opts.timeout_ns, policy = held_policy.policy, cwd = held_policy.cwd }
       local started, refusal = Child.start_on_pty(program, held, { streams = streams })
       assert(started == nil)
       assert_terminal_refusal(nil, tostring(refusal), slot)
@@ -159,7 +159,7 @@ else
     local function inherited(case: string, opts: Child.Options)
       local started: Child.Options = { env = opts.env, cwd = opts.cwd, stdin = opts.stdin, input = opts.input,
         stdout = opts.stdout, stderr = opts.stderr, fds = opts.fds, capture_limit = opts.capture_limit,
-        process_group = opts.process_group, sandbox = opts.sandbox, policy = opts.policy,
+        process_group = opts.process_group, policy = opts.policy,
         timeout_ns = Clock.seconds(20) }
       local ran = assert(Child.run({ assert(Proc.executable()), script_path, "inherited", case }, started))
       local said = "code " .. tostring(ran.code) .. " signal " .. tostring(ran.signal) ..

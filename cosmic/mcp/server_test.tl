@@ -3,6 +3,7 @@
 --- line the client writes gets its response before it reads.
 
 local Client = require("cosmic.mcp.client")
+local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -12,6 +13,7 @@ local Server = require("cosmic.mcp.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local wire = require("cosmic.mcp.wire")
+local await = require("internal.build.await_fixture").await
 
 local function add(args: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
   local a, b = math.tointeger(args["a"]), math.tointeger(args["b"])
@@ -571,6 +573,59 @@ local function duct(): Duct
   return { held = "", closed = false, notifier = Poll.notifier() }
 end
 
+--- A writer whose write lets the other tasks run halfway, as one to a full pipe does.
+local class HaltingWriter is Stream.Writer
+  duct: Duct
+  --- How long it waits there.
+  halt_ns: integer
+
+  function write(self, data: string): (true) | (nil, Failure)
+    local half = #data // 2
+    self.duct.held = self.duct.held .. data:sub(1, half)
+    self.duct.notifier:notify_all()
+    local ok, why = Clock.sleep(self.halt_ns)
+    if not ok then return nil, why end
+    self.duct.held = self.duct.held .. data:sub(half + 1)
+    self.duct.notifier:notify_all()
+    return true
+  end
+
+  function close(self): (true) | (nil, Failure)
+    self.duct.closed = true
+    self.duct.notifier:notify_all()
+    return true
+  end
+
+  function abort(self): (true) | (nil, Failure) return self:close() end
+end
+
+--- Requests made at once, and their answers, are each written whole though a write waits halfway.
+local function test_lines_written_at_once_are_not_mixed()
+  Poll.run(function()
+    local up, down = duct(), duct()
+    local server_in: DuctReader = { duct = up, skip = nil }
+    local server_out: HaltingWriter = { duct = down, halt_ns = Clock.ms(1) }
+    local served = Poll.spawn(function()
+      assert(adder():serve_stdio(server_in, server_out))
+    end)
+    local client_in: DuctReader = { duct = down, skip = nil }
+    local client_out: HaltingWriter = { duct = up, halt_ns = Clock.ms(1) }
+    local session = Client.stdio(client_in, client_out)
+    local callers: mut {Poll.Task} = {}
+    for i = 1, 8 do
+      callers[i] = Poll.spawn(function()
+        local said = assert(session:call("add", { a = i, b = 100 }))
+        assert(assert(said.content[1]).text == tostring(100 + i))
+      end)
+    end
+    for _, caller in ipairs(callers) do
+      assert(caller:join(Clock.seconds(20)))
+    end
+    assert(session:close())
+    assert(served:join(Clock.seconds(20)))
+  end)
+end
+
 --- The client hears progress over stdio as it comes, and a cancelled caller tells the server.
 local function test_a_stdio_client_hears_progress_and_cancels()
   local seen: mut {string} = {}
@@ -602,13 +657,85 @@ local function test_a_stdio_client_hears_progress_and_cancels()
   assert(#seen == 1, table.concat(seen, "; "))
 end
 
---- Waits in a run until `ready` returns true, a millisecond at a time, for at most 20 seconds.
-local function until_true(ready: function(): boolean)
-  for _ = 1, 20000 do
-    if ready() then return end
-    assert(Clock.sleep(Clock.ms(1)))
+--- A task killed within the line it writes ends the writing and not the reading: the next call fails at once, as
+--- does one that waited its turn, and a call already sent gets its response.
+local function test_a_writer_killed_mid_line_fails_the_calls_after_it()
+  local _time <close> = HeldClock.hold()
+  Poll.run(function()
+    local up, down = duct(), duct()
+    local client_in: DuctReader = { duct = down, skip = nil }
+    local client_out: HaltingWriter = { duct = up, halt_ns = Clock.ms(100) }
+    local session = Client.stdio(client_in, client_out)
+    local answered = false
+    local sent = Poll.spawn(function()
+      assert(session:discover())
+      answered = true
+    end)
+    await("the first line", function(): boolean return up.held:sub(-1) == "\n" end)
+    local first = up.held
+    local writer = Poll.spawn(function() local _, _ = session:tools() end)
+    local late: Failure? = nil
+    local waiter = Poll.spawn(function()
+      local none, why = session:tools()
+      assert(none == nil)
+      late = why
+    end)
+    await("half a line", function(): boolean return #up.held > #first end)
+    writer:kill()
+    local started = Clock.monotonic_ns()
+    local none, why = session:tools()
+    assert(none == nil and why.message:find("was cut off", 1, true) ~= nil, tostring(why))
+    assert(waiter:join(Clock.seconds(20)))
+    assert(late ~= nil and up.held:sub(-1) ~= "\n" and Clock.monotonic_ns() - started < Clock.seconds(1), tostring(late))
+    local answer: DuctWriter = { duct = down }
+    assert(answer:write(assert(adder():answer(first:sub(1, -2)).body) .. "\n"))
+    assert(sent:join(Clock.seconds(20)))
+    assert(answered)
+  end)
+end
+
+--- A writer whose every write runs out of time.
+local class LateWriter is Stream.Writer
+  mut wrote: integer
+
+  function write(self, _data: string): (true) | (nil, Failure)
+    self.wrote = self.wrote + 1
+    return nil, Failure.timeout("timed out")
   end
-  error("waited 20 seconds")
+
+  function close(self): (true) | (nil, Failure) return true end
+
+  function abort(self): (true) | (nil, Failure) return true end
+end
+
+--- A line whose write failed may have gone in part: no line follows it.
+local function test_no_line_follows_one_whose_write_failed()
+  local out: LateWriter = { wrote = 0 }
+  local session = Client.stdio(Stream.from_string(""), out)
+  for _ = 1, 2 do
+    local none, why = session:tools()
+    assert(none == nil and why.kind == "timeout", tostring(why))
+  end
+  assert(out.wrote == 1, tostring(out.wrote))
+end
+
+--- A task killed as it reads for every request leaves the reading to one that waits.
+local function test_a_reader_killed_leaves_the_reading_to_another()
+  Poll.run(function()
+    local up, down = duct(), duct()
+    local client_in: DuctReader = { duct = down, skip = nil }
+    local client_out: DuctWriter = { duct = up }
+    local session = Client.stdio(client_in, client_out)
+    local reader = Poll.spawn(function() local _, _ = session:tools() end)
+    await("the first line", function(): boolean return up.held ~= "" end)
+    up.held = ""
+    local other = Poll.spawn(function() assert(session:discover()) end)
+    await("the second line", function(): boolean return up.held ~= "" end)
+    reader:kill()
+    local answer: DuctWriter = { duct = down }
+    assert(answer:write(assert(adder():answer(up.held:sub(1, -2)).body) .. "\n"))
+    assert(other:join(Clock.seconds(5)))
+  end)
 end
 
 --- A subscription over stdio hears the acknowledgment first, then a notice of each change it asked for, while
@@ -640,7 +767,7 @@ local function test_a_stdio_subscription_hears_changes_while_calls_go_on()
       assert(ok, tostring(why))
       ended = ok
     end)
-    until_true(function(): boolean return agreed ~= nil end)
+    await("the acknowledgment", function(): boolean return agreed ~= nil end)
     local a = assert(agreed)
     assert(a.tools == true and a.prompts == false and #assert(a.uris) == 2)
     local said = assert(session:call("add", { a = 1, b = 2 }))
@@ -651,7 +778,7 @@ local function test_a_stdio_subscription_hears_changes_while_calls_go_on()
     server:update({ tools = {} })
     server:resource_updated("note://elsewhere")
     server:resource_updated("note://hello")
-    until_true(function(): boolean return #notices >= 2 end)
+    await("the two notices", function(): boolean return #notices >= 2 end)
     server:end_subscriptions()
     assert(listener:join(Clock.seconds(20)))
     assert(ended == true)
@@ -662,7 +789,7 @@ local function test_a_stdio_subscription_hears_changes_while_calls_go_on()
         function(_: Client.Subscription) acked = true end)
       assert(not ok and why.kind == "cancelled", tostring(why))
     end)
-    until_true(function(): boolean return acked end)
+    await("the acknowledgment of the cancel", function(): boolean return acked end)
     second:cancel()
     assert(second:join(Clock.seconds(20)))
     assert(session:close())
@@ -1063,7 +1190,7 @@ local function test_a_feature_offered_while_empty_is_announced_when_it_comes()
         function(a: Client.Subscription) agreed = a end)
       assert(ok, tostring(why))
     end)
-    until_true(function(): boolean return agreed ~= nil end)
+    await("the acknowledgment", function(): boolean return agreed ~= nil end)
     assert(assert(agreed).prompts == true, "a feature offered while empty is one a subscription hears of")
     server:update({ prompts = { {
       prompt = { name = "hi" },
@@ -1071,7 +1198,7 @@ local function test_a_feature_offered_while_empty_is_announced_when_it_comes()
         return { messages = {} }
       end,
     } } })
-    until_true(function(): boolean return #notices >= 1 end)
+    await("the notice", function(): boolean return #notices >= 1 end)
     assert(notices[1] == "prompts")
     assert(#assert(session:prompts()) == 1)
     server:end_subscriptions()

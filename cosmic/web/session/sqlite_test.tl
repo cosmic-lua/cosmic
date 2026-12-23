@@ -6,6 +6,8 @@ local SessionCookie = require("cosmic.web.session.cookie")
 local SessionSqlite = require("cosmic.web.session.sqlite")
 local Sqlite = require("cosmic.sqlite")
 local Web = require("cosmic.web")
+local SessionFixture = require("internal.build.session_fixture")
+local JsonFixture = require("internal.build.json_fixture")
 
 --- The info [`SessionSqlite.info`] gives, or false where `token` names
 --- no live session; fails the test on a Failure.
@@ -16,13 +18,7 @@ local function kept_by(store: Session.Store, previous: string, data: Session.Dat
   return token
 end
 
---- The data a store loads for `token`, nil where it names none; a store that failed raises.
-local function loaded(store: Session.Store, token: string, now: integer, cookie: string): Session.Data?
-  local data, why = store:load(token, now, cookie)
-  if data == nil then error(tostring(why)) end
-  if data == false then return nil end
-  return data
-end
+local loaded = SessionFixture.loaded
 
 local function info_or_false(store: Session.Store, token: string, now: integer): SessionSqlite.Info | false
   local info, why = SessionSqlite.info(store, token, now)
@@ -63,11 +59,7 @@ local function create(store: Session.Store, values: mut {string: Json.Value}, ex
   return (assert(store:save("", fresh(values, expires), changed(values), 100, "session")))
 end
 
-local function count(db: Sqlite.Handle): integer
-  local rows = assert(db:rows("SELECT count(*) FROM web_sessions"))
-  local row = assert(rows[1], "a count query answers one row")
-  return row:integer(1)
-end
+local count = SessionFixture.count
 
 local function test_a_new_session_gets_a_256_bit_id_and_the_table_holds_only_its_hash()
   local store, db = open()
@@ -254,22 +246,14 @@ local function test_a_store_function_refuses_a_store_not_made_here()
   assert(not ok and tostring(why):find("not a store made by SessionSqlite.store", 1, true) ~= nil)
 end
 
-local function nest(levels: integer): Json.Value
-  local value: Json.Value = 1
-  for _ = 1, levels do
-    value = { value }
-  end
-  return value
-end
-
 local function test_save_refuses_what_load_cannot_read_and_leaves_no_transaction_open()
   local store = open()
   local id = create(store, { base = 1 })
   local data = assert(loaded(store, id, 500, "session"))
-  local deep = nest(Session.MAX_DEPTH)
+  local deep = JsonFixture.wrapped(1, Session.MAX_DEPTH)
   local token, why = store:save(id, data, changed({ deep = deep }), 500, "session")
   assert(token == nil and tostring(why):find("cannot encode", 1, true) ~= nil, tostring(why))
-  local fine = nest(Session.MAX_DEPTH - 1)
+  local fine = JsonFixture.wrapped(1, Session.MAX_DEPTH - 1)
   assert(kept_by(store, id, data, changed({ deep = fine }), 501, "session") == id, "the failed save rolled back")
   assert(assert(loaded(store, id, 502, "session")).values["deep"] ~= nil)
 end

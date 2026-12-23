@@ -31,6 +31,8 @@ local record Context
     "COSMIC_CI_FORMAT"
     --- The file that lists the paths the layout check is narrowed to.
     "COSMIC_CI_FORMAT_CHANGED"
+    --- The test modules `platform named-suite` runs, with spaces between.
+    "COSMIC_CI_NAMED_TESTS"
     --- `I/N`, the share of the checked narrowing run this job runs.
     "COSMIC_CI_NARROWING_SHARD"
     --- "skip" leaves out the suite on the portable artifact.
@@ -49,6 +51,8 @@ local record Context
     "COSMIC_CI_SELF_BOOT"
     --- For the driver's own tests: "true" fails the replay of a log.
     "COSMIC_CI_SELFTEST_REPLAY_FAILURE"
+    --- What `platform named-suite` gives `cosmic test`, with spaces between, where COSMIC_CI_NAMED_TESTS names nothing.
+    "COSMIC_CI_TEST_WORDS"
     --- The project cache a local run's is copied from.
     "COSMIC_ZIG_CACHE_FROM"
     --- The directory CI restored zig's project cache under.

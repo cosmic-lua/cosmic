@@ -158,54 +158,24 @@ end
 `cosmic test` runs the tests. `cosmic mcp` starts the program after `--`,
 asks it one thing over stdio, and prints the reply as one line of JSON:
 
-```text
-cosmic test
+```sh
+cosmic test --quiet
 cosmic mcp call add_note '{"text":"milk"}' -- main.tl
 cosmic mcp prompts -- main.tl
-cosmic mcp call add_note '{"text":""}' -- main.tl
-```
-
-The server keeps its notes only while it runs, so each command starts with
-none. Arguments that do not hold to the schema are an error result, the
-handler is not called, and the command exits 1. The next block runs those
-commands through [`cosmic.child`] and prints what each says.
-
-```teal
-local Child = require("cosmic.child")
-local Clock = require("cosmic.clock")
-local Env = require("cosmic.env")
-local Proc = require("cosmic.proc")
-
-local relaunch = assert(Proc.relaunch())
-local env = Env.all()
-for name, value in pairs(relaunch.env) do env[name] = value end
-env["COSMIC_TEST_SANDBOX"] = "0"
-local function cosmic(...: string): Child.Result
-  local argv = { table.unpack(relaunch.argv) }
-  for _, word in ipairs({ ... }) do argv[#argv + 1] = word end
-  local ran = assert(Child.run(argv, { env = env, fds = relaunch.fds, cwd = tmp, stdout = "capture",
-    stderr = "capture", timeout_ns = Clock.seconds(120) }))
-  return ran
-end
-local tested = cosmic("test")
-local out = (tested.stderr or "") .. (tested.stdout or "")
--- The whole run where it did not pass, so a failure says which test and why.
-print(out:match("test: %d+ tests? passed") or out)
-print(cosmic("mcp", "call", "add_note", '{"text":"milk"}', "--", "main.tl").stdout)
-print(cosmic("mcp", "prompts", "--", "main.tl").stdout)
-local refused = cosmic("mcp", "call", "add_note", '{"text":""}', "--", "main.tl")
-print(refused.code, refused.stdout)
+cosmic mcp call add_note '{"text":""}' -- main.tl # exits 1
 ```
 
 ```output
 test: 2 tests passed
 {"content":[{"text":"{\"id\":1}","type":"text"}],"structuredContent":{"id":1}}
-
 [{"arguments":[{"description":"brief, bullets or detailed","name":"style"}],"description":"Summarize the notes.","name":"summarize"}]
-
-1	{"content":[{"text":"the arguments do not hold to the tool's inputSchema: /text: the string is shorter than 1 (minLength)","type":"text"}],"isError":true}
-
+{"content":[{"text":"the arguments do not hold to the tool's inputSchema: /text: the string is shorter than 1 (minLength)","type":"text"}],"isError":true}
 ```
+
+The server keeps its notes only while it runs, so each command starts with
+none. Arguments that do not hold to the schema are an error result, the
+handler is not called, and the command exits 1. `--quiet` leaves out the
+figures of a test run that passes.
 
 ## give it to cosmic agent
 
@@ -234,7 +204,7 @@ returns its result, or nil and a [`Failure`]. A refusal from the server
 carries its JSON-RPC code in `code`. `timeout_ns` bounds the server's whole
 run from its start, not one request: here the server ends 30 s after it
 starts. Pass [`Child.FOREVER`] for a long session. For a server you did not
-write, pass `sandbox` too, so that it runs under a policy.
+write, pass `policy` too, so that it runs under a policy.
 
 ```teal
 local Clock = require("cosmic.clock")
@@ -404,7 +374,6 @@ none of them. Elicitation is there: a handler asks the person for input with
 `call.elicit`, and the client replies through its `elicit` option.
 
 [`Child.FOREVER`]: ../../cosmic/child/init.tl
-[`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.http.server`]: ../../cosmic/http/server.tl
 [`cosmic.mcp.client`]: ../../cosmic/mcp/client.tl
 [`cosmic.mcp.server`]: ../../cosmic/mcp/server.tl

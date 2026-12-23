@@ -83,7 +83,7 @@ local function test_params_lenient_and_strict()
   }
   for text, want in pairs(cases) do
     local got, why = Fields.params(text, 1, { strict = true })
-    assert(got == nil and why:find(want, 1, true) ~= nil, text .. ": " .. tostring(why))
+    assert(got == nil and tostring(why):find(want, 1, true) ~= nil, text .. ": " .. tostring(why))
   end
 end
 
@@ -132,7 +132,7 @@ local function test_sendable_takes_a_token_and_a_value_without_control_bytes()
   end
   for _, value in ipairs({ "a\r\nX-Evil: 1", "a\nb", "a\rb", "a\0b", "a\1b", "a\127b", "a\31b" }) do
     local fine, why = Fields.sendable("X-Id", value)
-    assert(not fine and why == "header X-Id: its value holds a control byte", value)
+    assert(not fine and tostring(why) == "header X-Id: its value holds a control byte", value)
     assert(not Fields.sendable("X-Id", { "ok", value }), value)
   end
 end

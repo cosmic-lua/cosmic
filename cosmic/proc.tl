@@ -89,12 +89,13 @@ function Proc.pid(): integer
 end
 
 --- Whether no process `pid` runs: `kill(pid, 0)` failed with `ESRCH`. A process this one may not signal (`EPERM`) runs, so
---- it is not gone, and why `kill` failed comes second; a pid the system gave again to another process is not gone either.
-function Proc.gone(pid: integer): boolean, string
-  local alive, why, errno = sys.kill(pid, 0)
-  if alive then return false, "" end
-  if errno == sys.ESRCH then return true, "" end
-  return false, tostring(why)
+--- it is not gone; a pid the system gave again to another process is not gone either. Nil and a [`Failure`] where the
+--- system does not say.
+function Proc.gone(pid: integer): (boolean) | (nil, Failure)
+  local alive, _, errno = sys.kill(pid, 0)
+  if alive or errno == sys.EPERM then return false end
+  if errno == sys.ESRCH then return true end
+  return nil, Failure.system(errno)
 end
 
 --- The logical path that directly relaunches this program. A portable program
@@ -138,7 +139,7 @@ end
 local function started(): (Proc.Relaunch) | (nil, Failure)
   local found, _, errno = raw.relaunch(ARTIFACT_FD, CORE_FD)
   if found == nil then
-    if errno == sys.ENOSYS then return nil, Failure.new(Proc.NO_ARTIFACT) end
+    if errno == sys.ENOSYS then return nil, Failure.system(errno, nil, Proc.NO_ARTIFACT) end
     return nil, Failure.system(errno)
   end
   local database = found.database
@@ -181,10 +182,10 @@ end
 --- child's own arguments to `argv`, add `env` to its environment, and
 --- pass `fds` to [`Child.start`]; [`Proc.relaunch_command`] does all of
 --- that. Returns nil and a [`Failure`] when this process cannot start
---- again: [`Proc.NO_ARTIFACT`] for a native start, a
---- core run with no artifact, which a caller may take for the absence it
---- is, and one of kind "system" where its executable or core cannot be
---- reopened, which is a defect.
+--- again: one of errno `ENOSYS`, worded [`Proc.NO_ARTIFACT`], for a native
+--- start, a core run with no artifact, which a caller may take for the
+--- absence it is, and one of another errno where its executable or core
+--- cannot be reopened, which is a defect.
 ---
 --- Under a source run (`cosmic <file.tl>`) the program is cosmic: `argv`
 --- starts cosmic, as a script that drives cosmic's verbs needs, and
@@ -216,11 +217,10 @@ end
 --- The command line, environment, descriptors and directory that start
 --- this same program again with `words` after it, past its launcher
 --- ([`Proc.relaunch`]): the relaunch's `argv`, then under a source run its
---- `script`, then `words`. With no artifact to relaunch
---- ([`Proc.NO_ARTIFACT`]) the program is as [`Proc.executable`] names it.
---- With `script` false a source run's script is left out, and the command
---- starts cosmic itself, whose verbs a script drives (a script that starts
---- this program for a verb would otherwise start itself).
+--- `script`, then `words`. With `script` false a source run's script is
+--- left out, and the command starts cosmic itself, whose verbs a script
+--- drives (a script that starts this program for a verb would otherwise
+--- start itself).
 ---
 --- The environment is a copy of `env` or, where it is nil, of the whole of
 --- this process's (a child given none inherits them, and nothing can be
@@ -237,8 +237,11 @@ end
 --- `env` and `set_env` are the child's whole environment, so an `env`
 --- beside it raises), and the descriptors are a copy of `fds` alone.
 ---
---- Returns nil and a [`Failure`] of kind "system" where this program's
---- executable or core cannot be reopened, as [`Proc.relaunch`] does.
+--- Returns nil and [`Proc.relaunch`]'s [`Failure`] where this program
+--- cannot start again. One is [`Proc.NO_ARTIFACT`]: a core with no
+--- artifact or database runs only a tree's `--boot`, so its path and
+--- `words` would start no program, and a caller that can do the work in
+--- this process does it here.
 --- @param words the words after the program (and a source run's script)
 --- @param env the child's environment before the relaunch's is added; nil for this process's
 --- @param fds the child's descriptors before the relaunch's are added
@@ -252,11 +255,9 @@ function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {in
         "child's whole environment", 2)
   end
   local relaunch, trouble = Proc.relaunch()
-  if relaunch == nil and trouble.message ~= Proc.NO_ARTIFACT then
-    return nil, trouble
-  end
+  if relaunch == nil then return nil, trouble end
   local argv: mut {string} = {}
-  if relaunch ~= nil and held ~= true then
+  if held ~= true then
     for _, word in ipairs(relaunch.argv) do
       argv[#argv + 1] = word
     end
@@ -265,14 +266,14 @@ function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {in
     if executable == nil then return nil, why end
     argv[1] = executable
   end
-  local file = if relaunch ~= nil and script ~= false then relaunch.script else nil end
+  local file = if script ~= false then relaunch.script else nil end
   if file ~= nil then
     argv[#argv + 1] = file
   end
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
-  local cwd = if relaunch ~= nil and file ~= nil then relaunch.cwd else nil end
+  local cwd = if file ~= nil then relaunch.cwd else nil end
   local merged_fds: mut {integer:integer | string} = {}
   for number, fd in pairs(fds or {}) do
     merged_fds[number] = fd
@@ -284,17 +285,15 @@ function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {in
   for name, value in pairs(env or Env.all()) do
     merged_env[name] = value
   end
-  if relaunch ~= nil then
-    for name, value in pairs(relaunch.env) do
-      merged_env[name] = value
+  for name, value in pairs(relaunch.env) do
+    merged_env[name] = value
+  end
+  for number, fd in pairs(relaunch.fds) do
+    if merged_fds[number] ~= nil then
+      error("proc: relaunch_command: descriptor " .. tostring(number) ..
+          " is the one the relaunch hands the program its artifact, core or database as", 2)
     end
-    for number, fd in pairs(relaunch.fds) do
-      if merged_fds[number] ~= nil then
-        error("proc: relaunch_command: descriptor " .. tostring(number) ..
-            " is the one the relaunch hands the program its artifact, core or database as", 2)
-      end
-      merged_fds[number] = fd
-    end
+    merged_fds[number] = fd
   end
   return argv, merged_env, merged_fds, cwd
 end

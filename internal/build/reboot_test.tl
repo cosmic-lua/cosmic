@@ -55,13 +55,16 @@ local function test_a_boot_keeps_the_cores_the_tool_carries()
 end
 
 --- A tree whose bin/zig is a fake that records how it was run and
---- exits with `status`.
-local function tree_with_zig(tmp: string, status: integer): string
+--- exits with `status`, with the mark of a stage that refused the tree where `refused`.
+local function tree_with_zig(tmp: string, status: integer, refused?: boolean): string
   local root = tmp .. "/tree"
   assert(Fs.mkdirs(root .. "/bin"))
+  local layout = paths.resolve(root)
+  assert(Fs.mkdirs(layout.bin))
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.tool_fake"))
   assert(Fake.place(probe, root .. "/bin/zig", assert(Json.encode_any({
-    write_args = root .. "/bin/ran", stdout = "built\n", code = status }))))
+    write_args = root .. "/bin/ran", stdout = "built\n", code = status,
+    started = if refused == true then layout.refused else nil end }))))
   return root
 end
 
@@ -87,6 +90,37 @@ local function test_boot_into_reports_a_failed_boot(tmp: string)
   local trouble = reboot.boot_into(root, { "test" }, {})
   assert(trouble:find("bin/zig " .. boot_words() .. " failed", 1, true), trouble)
   assert(assert(Fs.read(root .. "/bin/ran")) == boot_words() .. "\n")
+end
+
+--- A process that goes on after a boot that failed does not make it again at each check, while the checkout is as it was.
+local function test_a_recheck_boots_an_unchanged_checkout_once(tmp: string)
+  local checkout = tree_with_zig(tmp, 1)
+  assert(Fs.mkdirs(checkout .. "/core"))
+  assert(Fs.mkdirs(checkout .. "/internal/build"))
+  assert(Fs.write(checkout .. "/internal/build/importer.tl", "return {}\n"))
+  local project = tmp .. "/project"
+  assert(Fs.mkdirs(project))
+  local layout = paths.resolve(checkout)
+  assert(Fs.mkdirs(layout.bin))
+  local own: reboot.Seen = { tool = layout.tool, environment = {}, meta = { built_from = assert(tree.built_from(checkout)) } }
+  local function boots(): boolean
+    local _, _ = Fs.remove(checkout .. "/bin/ran")
+    local code, said = complaints(function(): string
+      return tostring(reboot.recheck({ "lsp" }, project, own))
+    end)
+    assert(code == "3" and reboot.unchecked(project), code .. ": " .. said)
+    return assert(Fs.status(checkout .. "/bin/ran")).exists
+  end
+  assert(boots(), "the first check booted nothing")
+  assert(not boots(), "a checkout that had not changed was booted again")
+  assert(Fs.write(checkout .. "/internal/build/importer.tl", "return { 1 }\n"))
+  assert(boots(), "a checkout that changed was not booted")
+  -- A file the tool does not carry can be what a rebuild was refused for.
+  assert(Fs.mkdirs(checkout .. "/ci"))
+  assert(Fs.write(checkout .. "/ci/driver.tl", "return {}\n"))
+  assert(boots(), "a checkout whose ci/ changed was not booted")
+  assert(Fs.write(checkout .. "/bin/cosmic-bootstrap", "#!/bin/sh\n"))
+  assert(boots(), "a checkout whose bootstrap launcher changed was not booted")
 end
 
 --- A binding header the boot would refuse is refused before bin/zig
@@ -309,15 +343,10 @@ local function test_compiler_moved_compares_identities()
   assert(not reboot.compiler_moved(nil, nil))
 end
 
--- TODO: `into`'s second result, its nil fallback for the tree's compiler
--- identity and `guard`'s passing it to `rebuild_failed` are untested here
--- (forcing `moved` to false would pass): add a ci/fixtures/self_rebuild_test.tl
--- case that stages a tree whose compiler module changed and whose rebuild
--- fails with the stale tool, asserting a boot is attempted, and exit 3 with
--- COSMIC_AUTO_BOOT=0.
-
 --- A rebuild whose compile failed because the compiler moved boots, as a
---- core change does, and re-enters the tool the boot wrote.
+--- core change does, and re-enters the tool the boot wrote. (That a
+--- rebuild tells such a failure from the tree's own is held by
+--- ci/fixtures/self_rebuild_test.tl, on a stale tool.)
 local function test_rebuild_failed_boots_when_the_compiler_moved(tmp: string)
   local root = tree_with_zig(tmp, 1)
   local code = reboot.rebuild_failed(root, { "test" },
@@ -339,16 +368,17 @@ local function test_rebuild_failed_says_the_compile_failure_of_a_failed_boot(tmp
   assert(all:find("bin/zig " .. boot_words() .. " failed", 1, true), all)
 end
 
---- A boot whose own checker refused the tree (bin/zig exits internal/build/zig.tl's `refused_status`, 5) has said
---- why: the stale tool's compile failure is not said again after it. Any other failure, 4 among them (the pinned
---- release refusing internal/build/zig.tl), still says it.
+--- A boot whose own checker refused the tree (bin/zig exits 4 and the stage left its mark) has said
+--- why: the stale tool's compile failure is not said again after it. Any other failure still says it, a 4 among them
+--- that left no mark (the pinned release refusing internal/build/zig.tl), whatever an earlier boot left.
 local function test_rebuild_failed_says_a_refused_boot_s_findings_once(tmp: string)
   local other = tree_with_zig(tmp .. "/other", 4)
+  assert(Fs.write(paths.resolve(other).refused, ""))
   local _, said = complaints(function(): string
     return tostring(reboot.rebuild_failed(other, { "test" }, "checker: T (unresolved generic)", true, {}))
   end)
   assert(said:find("checker: T (unresolved generic)", 1, true), said)
-  local root = tree_with_zig(tmp, 5)
+  local root = tree_with_zig(tmp .. "/refused", 4, true)
   local code, all = complaints(function(): string
     return tostring(reboot.rebuild_failed(root, { "test" },
       "checker: T (unresolved generic)", true, {}))
@@ -358,15 +388,20 @@ local function test_rebuild_failed_says_a_refused_boot_s_findings_once(tmp: stri
   assert(all:find("bin/zig " .. boot_words() .. " refused the tree with its own checker", 1, true), all)
 end
 
---- A failure while the compiler has not moved is the tree's own error:
---- nothing boots.
+--- A failure while the compiler has not moved is the tree's own error: nothing boots, and nothing says to, whether or
+--- not a boot may start by itself.
 local function test_rebuild_failed_does_not_boot_while_the_compiler_stands(tmp: string)
-  local root = tree_with_zig(tmp, 0)
-  local code = reboot.rebuild_failed(root, { "test" },
-    "a type error in the tree", false, {})
-  assert(code == 3, code)
-  local ran, _ = Fs.read(root .. "/bin/ran")
-  assert(ran == nil, "a failure of the tree's own booted")
+  for _, auto_boot in ipairs({ "1", "0" }) do
+    local root = tree_with_zig(tmp .. "/" .. auto_boot, 0)
+    local code, all = complaints(function(): string
+      return tostring(reboot.rebuild_failed(root, { "test" }, "a type error in the tree", false,
+        { COSMIC_AUTO_BOOT = auto_boot }))
+    end)
+    assert(code == "3", code)
+    assert(all:find("a type error in the tree", 1, true) ~= nil and all:find("build boot", 1, true) == nil, all)
+    local ran, _ = Fs.read(root .. "/bin/ran")
+    assert(ran == nil, "a failure of the tree's own booted")
+  end
 end
 
 --- A file run the tree's own error stops says how to run the file without the tree; a verb's does not.
@@ -775,6 +810,9 @@ local function test_a_project_run_holds_the_tool_to_the_checkout_it_was_built_fr
   -- The check dispatch makes before a file run or `test` in a project.
   local rechecked = reboot.recheck(argv, project, own)
   assert(rechecked == 3, tostring(rechecked))
+  -- A session's root need be no project: one the build directories are below has none of its own to leave unchecked.
+  local above = reboot.recheck(argv, "/", own)
+  assert(above == 3 and not reboot.unchecked("/"), tostring(above))
   -- In the checkout itself the verb's own guard checks, not this.
   local inside = reboot.checkout_exit(argv, checkout, own)
   assert(inside == nil, tostring(inside))
@@ -830,7 +868,14 @@ local function test_a_project_run_leaves_a_checkout_another_run_holds_alone(tmp:
   local code, said = complaints(function(): string
     return tostring(reboot.recheck(argv, project, own))
   end)
+  -- A lean tool lacks what a session asks of it, so that it is not built again now is told.
+  local lean: reboot.Seen = { tool = own.tool, environment = {}, meta = { built_from = assert(own.meta["built_from"]), lean = "1" } }
+  local lean_code, lean_said = complaints(function(): string
+    return tostring(reboot.recheck(argv, project, lean))
+  end)
   assert(sys.close(other))
+  assert(lean_code == "3" and lean_said:find("another run may hold the checkout", 1, true) ~= nil, lean_code .. lean_said)
+  assert(not reboot.unchecked(project), "a project is not staged for what a lean tool lacks")
   assert(code == "nil", code)
   assert(said == "", said)
   assert(not staged_in(checkout, "internal/build/importer.tl"), "a project run staged a checkout another run holds")

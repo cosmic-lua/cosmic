@@ -6,7 +6,9 @@ local Code = require("internal.build.todo_code")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Items = require("internal.build.todo_items_cli")
+local Items = require("internal.build.todo_items_cli").run
+local Json = require("cosmic.json")
+local String = require("cosmic.string")
 local Verb = require("cmd.cosmic.help.todos")
 local clock = require("internal.build.clock")
 local logger = require("internal.build.logger")
@@ -16,6 +18,7 @@ local reboot = require("internal.build.reboot")
 local todos = require("internal.build.todos")
 local todo_scan = require("internal.build.todo_scan")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local TerminalText = require("internal.build.terminal_text")
 local log = logger.log
 
 local record verb
@@ -134,6 +137,17 @@ local function sources_of(root: string, all: {todos.Todo}): {Code.Source}
   return found
 end
 
+--- `todo` as a line of JSON: `path`, `line`, `last` (the comment's last line) and `text`, and the `date` and `commit`
+--- git blames, left out where git has none or a shallow history hides them.
+local function json_line(todo: todos.Todo): string
+  local row: mut {string: Json.Value} = { path = String.as_utf8(todo.file), line = todo.line, last = todo.last,
+    text = String.as_utf8(todo.text) }
+  if todo.commit ~= "" and not todo.boundary then
+    row["commit"], row["date"] = todo.commit, todos.date(todo.author_time)
+  end
+  return Json.encode(row)!
+end
+
 --- The overlay folder `argv` names (`--overlay DIR` or `--overlay=DIR`, anywhere), or else `$TODO_DIR`,
 --- and `argv` without it. An empty `--overlay ""` or `$TODO_DIR` turns the overlay off.
 --- @param argv the command line
@@ -159,7 +173,7 @@ local function overlay_of(argv: {string}): string?, {string}
   return folder, kept
 end
 
---- `cosmic todos [--oldest] [path...]`: stages the tree as a build
+--- `cosmic todos [list] [--oldest] [path...]`: stages the tree as a build
 --- does, which indexes its TODOs, blames the ones not yet blamed, and
 --- lists them one per line, in file order or, with `--oldest`, oldest
 --- commit first, then its summary on stderr. Where another run holds
@@ -175,18 +189,19 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   local found_root, root_trouble = Fs.absolute(at or ".")
   if found_root == nil then
     log:complain("todos: " .. tostring(root_trouble))
-    return 1
+    return 5
   end
   local root: string = found_root
   local overlay, rest = overlay_of(argv)
+  local list_first = 3
   local command = rest[2]
   local refuse = Flags.refuser(Verb, "cosmic todos", function(line: string)
     log:complain("todos: " .. line)
   end)
-  if command == nil then
-    return refuse("give a command (list, items, code, add, search, show, ...)")
+  if command == nil or command:sub(1, 1) == "-" then
+    -- A line that names no command is `list`'s, with its options alone: a word there may be a mistyped command.
+    command, list_first = "list", 2
   end
-  if command:sub(1, 1) == "-" then return refuse("no such option: " .. command) end
   if command ~= "list" then
     local given: mut {string} = { command }
     if overlay ~= nil and command ~= "areas" and command ~= "help" and command ~= "docs" then -- "" turns the overlay off, even against $TODO_DIR
@@ -214,13 +229,16 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     return code
   end
   local listing: mut {string} = { rest[1] or "todos" }
-  for index = 3, #rest do
-    listing[#listing + 1] = rest[index]
+  for index = list_first, #rest do
+    listing[#listing + 1] = rest[index]!
   end
-  local list_spec: {string: boolean | Flags.Option} = { ["--oldest"] = { about = "list the oldest first, even when searching" } }
-  local parsed, parse_trouble = Flags.parse(listing, 2, list_spec)
-  if parsed == nil then return refuse(parse_trouble) end
+  local parsed, parse_trouble = Flags.parse(listing, 2, assert(assert(Verb.subcommands)["list"]).spec or {})
+  if parsed == nil then return refuse(parse_trouble, "list") end
+  if list_first == 2 and parsed.words[1] ~= nil then
+    return refuse("name the command first, as in `cosmic todos list <path>`, not " .. parsed.words[1])
+  end
   local oldest = parsed.set["--oldest"] == true
+  local as_json = parsed.set["--json"] == true
   local arguments = todos.arguments(root, parsed.words)
   local paths, words = arguments.paths, arguments.words
   local query = table.concat(words, " ")
@@ -273,7 +291,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     noted = noted .. "; " .. plural.count(undated, "TODO") .. " blamed on a shallow clone's edge (^) have no known date: " ..
       "`git fetch --unshallow` dates them"
   end
-  if ranks ~= nil and #listed == 0 and not (overlay ~= nil and overlay ~= "" and #paths == 0) then
+  if ranks ~= nil and #listed == 0 and (as_json or not (overlay ~= nil and overlay ~= "" and #paths == 0)) then
     local _, _ = logger.summary("todos", "no TODO matches '" .. query .. "', " ..
         clock.took(started) .. noted)
     return 1
@@ -297,7 +315,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   local files: mut {string:boolean} = {}
   local file_count = 0
   for _, todo in ipairs(listed) do
-    log:say(todos.render(todo))
+    log:say(if as_json then json_line(todo) else TerminalText.lines(todos.render(todo)) end)
     if files[todo.file] ~= true then
       files[todo.file] = true
       file_count = file_count + 1
@@ -305,7 +323,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   end
   local _, _ = logger.summary("todos", plural.count(#listed, "todo") .. " in " .. plural.count(file_count, "file") ..
       ", " .. plural.count(blamed, "file") .. " blamed, " .. clock.took(started) .. noted)
-  if overlay ~= nil and overlay ~= "" and #paths == 0 then
+  if overlay ~= nil and overlay ~= "" and #paths == 0 and not as_json then
     -- The overlay's items follow the TODOs: those that match the words, or all the open ones.
     local shown: mut {string} = (if #words > 0 then { "search", "--no-code" } else { "items" } end)
     shown[#shown + 1] = "--overlay"
@@ -320,8 +338,8 @@ end
 
 --- The slot of the command word in `argv` (`cosmic todos [--overlay DIR] <command> ...`): from it on, the
 --- words are the command's own, so `cosmic todos promote --help` is `promote`'s help, which
---- [`internal.build.todo_items_cli`] prints, rather than the verb's. nil for `list`, which the verb's help
---- describes, and for a line that names no command.
+--- [`internal.build.todo_items_cli`] prints, rather than the verb's. nil for `list`, which this
+--- verb runs, and for a line that names no command.
 --- @param argv the command line, the verb first
 local function command_slot(argv: {string}): integer?
   local slot = 2
@@ -351,7 +369,7 @@ verb.spec = {
   reads = true,
   recheck_on_refusal = false,
   own_line = true,
-  takes = "the files or directories to act on",
+  takes = "a command with its options and words, or `list`'s options alone, which list every TODO",
 }
 
 return verb

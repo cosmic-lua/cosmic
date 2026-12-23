@@ -5,6 +5,7 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
+local Testing = require("cosmic.clock.testing")
 local type Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Passage = require("cosmic.net.passage")
@@ -709,6 +710,10 @@ local record Switched
   mut mute: boolean
   --- The addresses asked about, in order.
   mut asked: mut {string}
+  --- Whether a status waits before its reply, as it was when asked.
+  mut still: boolean
+  --- How many times it was asked for its status.
+  mut looks: integer
 end
 
 --- Serves `d` at a socket under `tmp` while `fn` runs with a function
@@ -718,8 +723,16 @@ end
 local function with_switched(tmp: string, d: Switched, fn: function(who: function(address: string): string))
   local function daemon(req: Server.Request): Server.Reply
     if req.target == "/localapi/v0/status?peers=false" then
+      d.looks = d.looks + 1
       if d.mute then return { status = 500, body = "no status\n" } end
-      return { status = 200, body = '{"Version": "1.90.0", "Self": {"ID": "1", "PublicKey": "' .. d.key .. '"}}' }
+      local reply: Server.Reply = { status = 200,
+        body = '{"Version": "1.90.0", "Self": {"ID": "1", "PublicKey": "' .. d.key .. '"}}' }
+      -- Only the first one asked for since `looks` was set to 0.
+      local waits = d.looks == 1
+      while waits and d.still do
+        assert(Clock.sleep(Clock.ms(5)))
+      end
+      return reply
     end
     local address = req.target:match("addr=(.*)$") or ""
     d.asked[#d.asked + 1] = address
@@ -758,7 +771,8 @@ end
 --- next request asks again, of a stranger's address too. Where it
 --- cannot be told that it has not, a kept reply does not count.
 local function test_a_kept_reply_ends_with_the_daemons_tailnet(tmp: string)
-  local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {} }
+  local _time <close> = Testing.hold()
+  local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {}, still = false, looks = 0 }
   with_switched(tmp, d, function(who: function(address: string): string)
     assert(who("100.64.0.2") == "will" and who("100.64.0.2") == "will")
     assert(who("100.64.0.4") == "" and who("100.64.0.4") == "")
@@ -780,7 +794,7 @@ end
 --- A reply the daemon was asked for before it joined another tailnet,
 --- and that arrives after another request saw that it had, is not kept.
 local function test_a_reply_asked_for_before_a_switch_is_not_kept(tmp: string)
-  local d: Switched = { key = "nodekey:01", login = "will", held = true, mute = false, asked = {} }
+  local d: Switched = { key = "nodekey:01", login = "will", held = true, mute = false, asked = {}, still = false, looks = 0 }
   with_switched(tmp, d, function(who: function(address: string): string)
     local early = ""
     local waiting = Poll.spawn(function() early = who("100.64.0.2") end)
@@ -795,6 +809,157 @@ local function test_a_reply_asked_for_before_a_switch_is_not_kept(tmp: string)
     assert(early == "will", early)
     local after = who("100.64.0.2")
     assert(after == "rene", after)
+  end)
+end
+
+--- A daemon that joins another tailnet and comes back between two looks
+--- leaves no reply of the other one kept, nor that it knew no such peer.
+local function test_a_reply_of_another_tailnet_visited_between_looks_is_not_kept(tmp: string)
+  local d: Switched = { key = "nodekey:01", login = "rene", held = false, mute = false, asked = {}, still = false, looks = 0 }
+  with_switched(tmp, d, function(who: function(address: string): string)
+    assert(who("100.64.0.3") == "rene")
+    d.key, d.login = "nodekey:02", "will"
+    assert(who("100.64.0.2") == "will")
+    d.key, d.login = "nodekey:01", "rene"
+    local back = who("100.64.0.2")
+    assert(back == "rene", back)
+    d.key, d.login = "nodekey:02", "will"
+    assert(who("100.64.0.4") == "")
+    d.key, d.login = "nodekey:01", "rene"
+    back = who("100.64.0.4")
+    assert(back == "rene", back)
+  end)
+end
+
+--- Requests that come while one looks at which node the daemon is wait for
+--- what it finds, a refusal too, rather than each ask the daemon.
+local function test_requests_at_once_share_one_look_at_the_daemon(tmp: string)
+  local _time <close> = Testing.hold()
+  local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {}, still = false, looks = 0 }
+  with_switched(tmp, d, function(who: function(address: string): string)
+    local function at_once(): string
+      assert(Clock.sleep(Clock.ms(600)))
+      d.looks = 0
+      local said: mut {string} = {}
+      local tasks: mut {Poll.Task} = {}
+      for _ = 1, 5 do
+        tasks[#tasks + 1] = Poll.spawn(function()
+          local whom = who("100.64.0.2")
+          said[#said + 1] = whom
+        end)
+      end
+      for _, task in ipairs(tasks) do
+        assert(task:join())
+      end
+      return table.concat(said, ",")
+    end
+    assert(who("100.64.0.2") == "will")
+    local got = at_once()
+    assert(got == "will,will,will,will,will" and d.looks == 1, got .. " " .. tostring(d.looks))
+    d.mute = true
+    got = at_once()
+    assert(got == "unasked,unasked,unasked,unasked,unasked" and d.looks == 1, got .. " " .. tostring(d.looks))
+  end)
+end
+
+--- A request that is cancelled while it looks at the daemon ends for itself
+--- alone: those that waited on its look find who they are.
+local function test_a_cancelled_look_harms_no_other_request(tmp: string)
+  local _time <close> = Testing.hold()
+  local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {}, still = false,
+    looks = 0 }
+  with_switched(tmp, d, function(who: function(address: string): string)
+    assert(who("100.64.0.2") == "will")
+    for _, killed in ipairs({ false, true }) do
+      assert(Clock.sleep(Clock.ms(600)))
+      d.still, d.looks = true, 0
+      local said: mut {string} = {}
+      local first = Poll.spawn(function() who("100.64.0.2") end)
+      local others: mut {Poll.Task} = {}
+      for _ = 1, 2 do
+        others[#others + 1] = Poll.spawn(function()
+          local whom = who("100.64.0.2")
+          said[#said + 1] = whom
+        end)
+      end
+      while d.looks == 0 do
+        assert(Clock.sleep(Clock.ms(5)))
+      end
+      if killed then first:kill() else first:cancel() end
+      d.still = false
+      for _, task in ipairs(others) do
+        assert(task:join())
+      end
+      local got = table.concat(said, ",")
+      assert(got == "will,will", got)
+    end
+  end)
+end
+
+--- A look that was under way when another node answered does not count:
+--- the next request looks again, and what was kept goes.
+local function test_a_look_begun_before_a_switch_does_not_settle_it(tmp: string)
+  local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {}, still = false,
+    looks = 0 }
+  with_switched(tmp, d, function(who: function(address: string): string)
+    assert(who("100.64.0.3") == "will")
+    -- A whois waits for its reply while the next look begins.
+    d.held = true
+    local early = Poll.spawn(function() who("100.64.0.2") end)
+    while #d.asked < 2 do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(Clock.sleep(Clock.ms(600)))
+    d.still, d.looks = true, 0
+    local told: mut {string} = {}
+    local function ask(): Poll.Task
+      return Poll.spawn(function()
+        local whom = who("100.64.0.3")
+        told[#told + 1] = whom
+      end)
+    end
+    local late = ask()
+    while d.looks == 0 do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    -- The look holds the old key; the reply's key is the new one, and comes first.
+    d.key, d.login, d.held = "nodekey:02", "rene", false
+    assert(early:join())
+    local later = ask()
+    assert(Clock.sleep(Clock.ms(5)))
+    d.still = false
+    assert(late:join() and later:join())
+    local after = who("100.64.0.3")
+    told[#told + 1] = after
+    local got = table.concat(told, ",")
+    assert(got == "rene,rene,rene", got)
+  end)
+end
+
+--- A look that the daemon takes long to answer is shared only for as long
+--- as one that has ended counts: a later request looks itself, and what the
+--- old look finds after that is dropped.
+local function test_an_old_look_under_way_is_not_shared(tmp: string)
+  local _time <close> = Testing.hold()
+  local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {}, still = false,
+    looks = 0 }
+  with_switched(tmp, d, function(who: function(address: string): string)
+    assert(who("100.64.0.3") == "will")
+    assert(Clock.sleep(Clock.ms(600)))
+    d.still, d.looks = true, 0
+    local first = Poll.spawn(function() who("100.64.0.3") end)
+    while d.looks == 0 do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    d.key, d.login = "nodekey:02", "rene"
+    assert(Clock.sleep(Clock.ms(600)))
+    local got = who("100.64.0.3")
+    assert(got == "rene", got)
+    d.still = false
+    assert(first:join())
+    local asked = #d.asked
+    got = who("100.64.0.3")
+    assert(got == "rene" and #d.asked == asked, got)
   end)
 end
 

@@ -6,6 +6,7 @@
 
 local Fs = require("cosmic.fs")
 local session_fixture = require("internal.build.lsp.session_fixture")
+local tree = require("internal.build.tree")
 
 local at, change, initialize = session_fixture.at, session_fixture.change, session_fixture.initialize
 local open, project, publications = session_fixture.open, session_fixture.project, session_fixture.publications
@@ -73,6 +74,53 @@ local function test_a_change_to_a_comment_or_a_space_checks_no_dependent()
   local together = served(root, { initialize(root), open(root, "helper.tl", integer),
     open(root, "main.tl", (assert(Fs.read(root .. "/main.tl")))), change(root, "helper.tl", "-- Twice.\n" .. integer) })
   assert(together.dependents == 1, tostring(together.dependents))
+end
+
+--- The line that opens a member of a closed directory to every importer checks its dependents again where it comes or goes,
+--- though it moves no token; the same line half typed checks none.
+local function test_a_change_of_the_public_line_checks_the_dependents_again()
+  local root = project()
+  assert(Fs.mkdirs(root .. "/lib/priv"))
+  assert(Fs.write(root .. "/lib/priv/init.tl", "local record priv\nend\nreturn priv\n"))
+  local closed = "--- @publi\n\n" .. integer
+  assert(Fs.write(root .. "/lib/priv/helper.tl", closed))
+  local main = 'local helper = require("lib.priv.helper")\nlocal n: integer = helper.twice(2)\nreturn n\n'
+  local ran = served_between(root, {
+    { initialize(root), open(root, "lib/priv/helper.tl", closed), open(root, "main.tl", main) },
+    { change(root, "lib/priv/helper.tl", "--- @publ\n\n" .. integer) },
+    { change(root, "lib/priv/helper.tl", "--- @public\n\n" .. integer) },
+    { change(root, "lib/priv/helper.tl", closed) },
+  }, function(_after: integer) end)
+  assert(ran.dependents == 2, tostring(ran.dependents))
+  local refused = "[lib.priv.helper is private to lib/priv/; only a file inside it may import it (its entry is " ..
+    "lib/priv/init.tl), or the module can say `--- @public`]"
+  assert(told_main(ran) == refused .. "[]" .. refused, told_main(ran))
+end
+
+--- In cosmic's own tree a marker that comes to a declaration or goes checks the dependents again, which are told of its error
+--- where no marker holds it; a marker of a body checks none.
+local function test_a_change_of_a_marker_of_a_declaration_checks_the_dependents_again()
+  local root = assert(Fs.mkdtemp("cosmic-lsp-"))
+  -- What tells cosmic's own tree ([`internal.build.tree`]).
+  assert(Fs.mkdirs(root .. "/core"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/internal/build/importer.tl", "return 1\n"))
+  local function holding(marker: string): string
+    return "local record Held\n  co: thread?" .. marker .. "\nend\nlocal h: Held = { co = nil }\nreturn h\n"
+  end
+  assert(Fs.write(root .. "/helper.tl", holding(" -- declared: thread_type")))
+  local main = 'local helper = require("helper")\nprint(helper)\n'
+  local ran = served_between(root, {
+    { initialize(root), open(root, "helper.tl", holding(" -- declared: thread_type")), open(root, "main.tl", main) },
+    { change(root, "helper.tl", holding("")) },
+    { change(root, "helper.tl", holding(" -- checked: map_field")) },
+    { change(root, "helper.tl", holding(" -- declared: thread_type")) },
+    -- One dash more makes it a doc comment, which is no marker.
+    { change(root, "helper.tl", holding(" --- declared: thread_type")) },
+  }, function(_after: integer) end, nil, (assert(tree.built_from(root))))
+  local told = told_main(ran)
+  assert(told:find("^%[%]%[helper is refused %(helper%.tl:2:[^\n]*%]%[%]%[helper is refused %(helper%.tl:2:") ~= nil, told)
+  assert(ran.dependents == 3, tostring(ran.dependents))
 end
 
 --- Whether the request was sent.

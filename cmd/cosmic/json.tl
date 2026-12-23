@@ -71,7 +71,8 @@ end
 
 local spec = Verb.spec or {}
 
---- What a refusal says before the usage line: a word that begins with `$` is read as a path.
+--- What is said where a word that begins with `$` may have been meant as a file, not a path: a lone one that is no
+--- valid path, or one that left standard input to read, which failed.
 local DOLLAR_FILE <const> = "a file whose name begins with $ is written ./name, or follows --"
 
 --- Whether a lone word is the path and not the file: a JSONPath query
@@ -149,7 +150,9 @@ local function arguments(argv: {string}): verb.Request?, string
   if file == "-" then request.file = nil end
   if path ~= nil then
     local query, why = Json.query(path)
-    if query == nil then return nil, plain(tostring(why)) end
+    if query == nil then
+      return nil, plain(tostring(why)) .. (if #words == 1 then "; " .. DOLLAR_FILE else "" end)
+    end
     request.query = query
     for _, segment in ipairs(query.segments) do
       if segment.descendant or segment.kind == "wildcard" then request.singular = false end
@@ -324,7 +327,7 @@ local function each_line(request: verb.Request, text: string, to: verb.Io,
         return true, 0
       end
       local encoded, refused = Json.encode_any(value)
-      if encoded == nil then return false, stop(plain(tostring(refused)), bare.failed) end
+      if encoded == nil then return false, stop(plain(tostring(refused)), bare.undone) end
       held[#held + 1] = encoded
       return true, 0
     end
@@ -336,7 +339,7 @@ local function each_line(request: verb.Request, text: string, to: verb.Io,
     end
     for _, item in ipairs(distinct(selected)) do
       local line, why = match_line(item, request.raw)
-      if line == nil then return false, stop(plain(why), bare.failed) end
+      if line == nil then return false, stop(plain(why), bare.undone) end
       held[#held + 1] = line
     end
     return true, 0
@@ -344,7 +347,7 @@ local function each_line(request: verb.Request, text: string, to: verb.Io,
   while true do
     local records, decode_trouble = reader:read(lines_held)
     if records == nil then
-      return stop((request.file or "standard input") .. ": " .. tostring(decode_trouble), bare.undone)
+      return stop((request.file or "standard input") .. ": " .. plain(tostring(decode_trouble)), bare.undone)
     end
     if records == false then break end
     for _, record in ipairs(records) do
@@ -375,7 +378,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   local parsed, trouble = arguments(argv)
   if parsed == nil then
-    return Flags.refuser(Verb, "cosmic json", complain)(trouble .. "; " .. DOLLAR_FILE)
+    return Flags.refuser(Verb, "cosmic json", complain)(trouble)
   end
   local request: verb.Request = parsed
   local text, read_trouble = bare.input(request.file, to.stdin)
@@ -394,7 +397,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   if request.lines then return each_line(request, text, to, complain) end
   local document, decode_trouble = Json.decode(text, { null_value = Json.null })
   if document == nil then
-    complain((request.file or "standard input") .. ": " .. tostring(decode_trouble))
+    complain((request.file or "standard input") .. ": " .. plain(tostring(decode_trouble)))
     return bare.undone
   end
   local selected, select_trouble = Json.select(document, request.query, WHOLE)
@@ -412,7 +415,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       local line, why = match_line(item, as_text)
       if line == nil then
         complain(plain(why))
-        return bare.failed
+        return bare.undone
       end
       lines[#lines + 1] = line
     end
@@ -476,7 +479,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local encoded, encode_trouble = Json.encode_any(value, { layout = if request.compact then "compact" else "fractured" end })
   if encoded == nil then
     complain(place .. ": " .. plain(tostring(encode_trouble)))
-    return bare.failed
+    return bare.undone
   end
   return written(to.out(encoded .. "\n"))
 end

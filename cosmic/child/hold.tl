@@ -13,7 +13,9 @@ local type Seatbelt = require("cosmic.sandbox.seatbelt")
 -- The sandbox and relay modules are required where a start holds a child to a policy or serves it a relay (or asks
 -- for a terminal on macOS), not here, so a program that starts children with no policy loads none of them.
 local sys = require("cosmic.sys")
+local type TsStatus = require("cosmic.tailscale.node")
 local type raw_process = require("internal.cosmic.process")
+local holders = require("internal.cosmic.holders")
 local raw = require("internal.cosmic.process")
 
 --- The unprivileged user and group a root caller's program runs as.
@@ -36,6 +38,9 @@ local record Held
   --- Whether the policy asks for one: not under `isolate` file, whose
   --- /tmp is a tmpfs of the sandbox's own.
   wants_tmp: boolean
+  --- Whether TMPDIR stays the one the policy's `set_env` names, in a
+  --- directory it grants, and does not name `tmp`'s.
+  keeps_tmpdir: boolean
   --- The grants the core of a cosmic child holds itself to at boot, the
   --- policy's without the start's `rx` on that core ([`layer_text`]), by
   --- the names the root binds them at under `isolate` file; nil for a host
@@ -68,6 +73,9 @@ local record Held
   --- The policy's `connect` targets, which the network relay serves; nil
   --- for a policy with none, which starts no relay.
   relay?: {string}
+  --- The status of the start's tailnet node, which its targets were
+  --- resolved by and its routes are planned by; nil where it has none.
+  tailnet_status?: TsStatus.Status
   --- Under Seatbelt with a relay, the policy and the host facts its profile
   --- is compiled from once the relay's port is known ([`relay_held`]).
   seatbelt_policy?: Rules.Policy
@@ -98,7 +106,9 @@ end
 --- temporary directory's included.
 local MAX_GRANTS <const> = raw.UNVEIL_MAX
 
---- Whether `file` is `grant` or beneath it.
+--- Whether `file` is `grant` or beneath it, both absolute. [`cosmic.sandbox.policy`]'s
+--- `within` is not used in its place: a start with no policy loads this module
+--- and not that one.
 function Hold.beneath(file: string, grant: string): boolean
   if grant == "/" or file == grant then return true end
   return file:sub(1, #grant + 1) == grant .. "/"
@@ -151,15 +161,6 @@ function Hold.isolates(merged: Rules.Policy, kind: Rules.Isolate): boolean
 end
 local isolates = Hold.isolates
 
---- Whether `merged` promises `nest`.
-function Hold.nests(merged: Rules.Policy): boolean
-  for _, promise in ipairs(require("cosmic.sandbox").calls(merged)) do
-    if promise == "nest" then return true end
-  end
-  return false
-end
-local nests = Hold.nests
-
 --- A policy's fields not yet met, by what each would need.
 function Hold.unmet(merged: Rules.Policy): string
   local Sandbox = require("cosmic.sandbox")
@@ -172,7 +173,7 @@ function Hold.unmet(merged: Rules.Policy): string
       (if file then ", and the sandbox's /proc is one more" else ", tmp's included" end) ..
       ", past the most a start takes, " .. tostring(most) .. "; grant a directory above them instead"
   end
-  if nests(merged) and not file then
+  if require("cosmic.sandbox").nests(merged) and not file then
     return "calls \"nest\" needs isolate \"file\": the root of the program's own is what " ..
       "holds its files once Landlock's hold is given up, since the kernel refuses a mount to " ..
       "a process Landlock holds"
@@ -353,8 +354,8 @@ end
 --- needs none: the merge (cosmic/sandbox/policy.tl) cut that grant's letters to the cap's.
 --- Each directory on the way to such a cap ([`Hold.pins`]) is bound over
 --- itself too, so a program cannot move the cap's bind away from its name.
-local function with_caps(merged: Rules.Policy, base: string, binds: {raw_process.Bind}, placed: {string},
-                         idmap: {integer: boolean}): {raw_process.Bind}
+local function with_caps(merged: Rules.Policy, base: string, binds: mut {raw_process.Bind}, placed: {string},
+                         idmap: {integer: boolean}): mut {raw_process.Bind}
   local Sandbox = require("cosmic.sandbox")
   local live = Sandbox.live_caps(merged, base)
   if #live == 0 then return binds end
@@ -458,7 +459,6 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
   local setup = merged.setup or {}
   local binds: mut {raw_process.Bind} = {}
   local placed: mut {string} = {}
-  local reads: mut {string} = {}
   local proc = true
   for index, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
     local name = named(grant.path, base)
@@ -480,10 +480,11 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
       noexec = (writable or nest) and not lettered(grant.letters, "x"), idmap = idmap[index] == true, fd = by }
     placed[#placed + 1] = name
   end
-  if proc then reads[1] = "/proc" end
+  local held_binds = with_caps(merged, base, binds, placed, idmap)
+  if proc then held_binds[#held_binds + 1] = { path = "/proc", idmap = false } end
   local tmp: integer?
   if setup.tmp == true then tmp = TMP_BYTES end
-  return { reads = reads, writes = {}, binds = with_caps(merged, base, binds, placed, idmap), tmp = tmp, tmp_exec = tmp_exec or nil }, "" -- checked: or_mix
+  return { binds = held_binds, tmp = tmp, tmp_exec = tmp_exec or nil }, "" -- checked: or_mix
 end
 
 --- Why a `u` grant cannot be held under `isolate` file, or "". Below
@@ -668,15 +669,21 @@ local OR_NOT_ROOT <const> = "; or start the sandbox as a user other than root, w
 --- Whether every directory above `path`, an absolute real path, may be
 --- searched by `user`, the user of a root caller's sandbox, as it must to
 --- reach it in the host's own tree: "" or the directory that may not.
-local function unsearchable_above(path: string, user: MappedUser): string
+--- `searched` holds the directories earlier climbs for this user passed,
+--- where this one stops, and takes those it passes. A climb that is refused
+--- has marked the directories beneath the one it names, so `searched` is of
+--- no use after a refusal.
+local function unsearchable_above(path: string, user: MappedUser, searched: mut {string:boolean}): string
   local at = Fs.dirname(path)
-  while true do
+  while searched[at] ~= true do
     local st, _ = sys.stat(at)
     local by = if st ~= nil then require("cosmic.sandbox").reach("x", st, user.uid, user.gid).by else "other" end
     if by ~= "other" and by ~= "user" then return at end
+    searched[at] = true
     if at == "/" or at == "." then return "" end
     at = Fs.dirname(at)
   end
+  return ""
 end
 
 --- Which of `merged`'s grants `user`, the user of a root caller's sandbox,
@@ -692,10 +699,12 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
                          user: MappedUser): {integer: boolean}?, string
   local Sandbox = require("cosmic.sandbox")
   local setup = merged.setup or {}
+  -- Thousands of grants may share the directories above them.
+  local searched: mut {string:boolean} = {}
   if setup.tmp == true and not file then
     local tmpdir = Fs.temp_dir()
     local real, _ = sys.realpath(tmpdir)
-    local above = if real ~= nil then unsearchable_above(real .. "/.", user) else "" end
+    local above = if real ~= nil then unsearchable_above(real .. "/.", user, searched) else "" end
     if above ~= "" then
       return nil, "tmp makes its directory in TMPDIR, " .. string.format("%q", tmpdir) ..
         ", which the user a root caller's program runs as cannot reach: " .. above ..
@@ -734,7 +743,7 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
         idmap[index] = true
       elseif not file then
         local real, _ = sys.realpath(named_at)
-        local above = if real ~= nil then unsearchable_above(real, user) else "" end
+        local above = if real ~= nil then unsearchable_above(real, user, searched) else "" end
         if above ~= "" then
           return nil, what() .. " is beneath the directory " .. above .. ", which the user a " ..
             "root caller's program runs as cannot search: change its mode, or isolate " ..
@@ -744,7 +753,7 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
     end
   end
   if not file then
-    local above = unsearchable_above(base .. "/.", user)
+    local above = unsearchable_above(base .. "/.", user, searched)
     if above ~= "" then
       return nil, "the directory the program starts in, " .. string.format("%q", base) ..
         ", or one above it, " .. above .. ", cannot be searched by the user a root caller's " ..
@@ -769,33 +778,28 @@ local SHARED_CORES <const> = "/run/cosmic-sandbox-cores"
 --- set forward by more than this makes every copy no process runs stale.
 local UNUSED_S <const> = 30 * 24 * 3600
 
---- Whether a process `procs` can see runs the file `st` names (its
---- /proc/<pid>/exe is that file): a child of a root caller's start runs
---- its copy again by path, and Landlock holds its grant to that inode,
---- so a copy a live process runs is kept however old its date. A process
---- in a pid namespace `procs` does not show is not seen.
-local function run_by_any(st: sys.Stat, procs: string): boolean
-  local pids, _ = Fs.list(procs)
-  for _, pid in ipairs(pids or {}) do
-    if pid:find("^%d+$") ~= nil then
-      local exe, _ = sys.stat(procs .. "/" .. pid .. "/exe")
-      if exe ~= nil and exe.ino == st.ino and exe.dev == st.dev then return true end
-    end
-  end
-  return false
-end
-
 --- Removes from `dir` each copy of a core (a regular file named
 --- `core-...`) but `keep` that no start dated for thirty days before
---- `now`, in seconds, and that no process `procs` (/proc) shows runs;
---- and the staged copies of starts that died, by their staged name or
---- the name [`Fs.write`] writes it under first. It is what [`shared_core`]
---- calls under its lock, where every start dates the copy it runs and
---- stages its copy. Nothing else in `dir` is touched -- no link, no
+--- `now`, in seconds, and that no process `procs` (/proc) shows runs
+--- ([`internal.cosmic.holders`]): a child of a root caller's start runs
+--- its copy again by path, and Landlock holds its grant to that inode,
+--- so a copy a live process runs is kept however old its date, and every
+--- copy where `procs` shows no process. A process in a pid namespace
+--- `procs` does not show is not seen. It also removes the staged copies
+--- of starts that died, by their staged name or the name [`Fs.write`]
+--- writes it under first. It is what [`shared_core`] calls under its
+--- lock, where every start dates the copy it runs and stages its copy.
+--- Nothing else in `dir` is touched -- no link, no
 --- directory -- and nothing here fails a start: what cannot be removed
 --- stays. Returns the names it removed.
 function Hold.retire_copies(dir: string, keep: string, now: integer, procs: string): {string}
   local removed: mut {string} = {}
+  --- Whether no process runs the copy at `path`, as far as can be told. Asked anew for each old copy, of which there
+  --- are few.
+  local function free(path: string): boolean
+    local running = holders.programs(procs)
+    return running ~= nil and holders.holder_of(path, running) == nil
+  end
   local names, _ = Fs.list(dir)
   for _, name in ipairs(names or {}) do
     -- A start stages under the lock this runs under, so a staged name left is a dead start's.
@@ -805,7 +809,7 @@ function Hold.retire_copies(dir: string, keep: string, now: integer, procs: stri
       local path = dir .. "/" .. name
       local st, _ = sys.lstat(path)
       if st ~= nil and st.kind == "file" and
-          (staged or now - st.mtime > UNUSED_S and not run_by_any(st, procs)) then
+          (staged or now - st.mtime > UNUSED_S and free(path)) then
         local gone, _ = sys.unlink(path)
         if gone then removed[#removed + 1] = name end
       end
@@ -1245,13 +1249,6 @@ function Hold.seatbelt_credentials(merged: Rules.Policy): string
   return require("cosmic.sandbox.seatbelt").credentials_unmet(merged, effective_user(), effective_group())
 end
 
---- `p` with `grants` in place of its own. Field by field: a record has
---- no copy that keeps its type, so a field [`Sandbox.Policy`] gains is
---- copied here too.
-function Hold.grants_replaced(p: Rules.Policy, grants: {Rules.Grant}): Rules.Policy
-  return { grants = grants, isolate = p.isolate, setup = p.setup, limits = p.limits }
-end
-
 --- `p` with `extra` grants beside its own, every other field as it is:
 --- the policy a profile is compiled from once the start grants its
 --- program's start files, unmerged, as [`Seatbelt.compile`] takes it.
@@ -1263,7 +1260,7 @@ function Hold.with_grants(p: Rules.Policy, extra: {Rules.Path}): Rules.Policy
   for _, grant in ipairs(extra) do
     grants[#grants + 1] = grant
   end
-  return Hold.grants_replaced(p, grants)
+  return { ...p, grants = grants }
 end
 
 --- Points the program of `held`, held by Seatbelt, at its relay, which
@@ -1295,7 +1292,8 @@ end
 
 --- Makes the temporary directory a policy's `tmp` asks for, as an absolute
 --- path whatever TMPDIR is (the child may start in another directory),
---- grants it `rwc` and names it in TMPDIR; it is the child's user's,
+--- grants it `rwc` and names it in TMPDIR, unless the policy's own TMPDIR
+--- stays (`keeps_tmpdir`); it is the child's user's,
 --- where that is not this process's. "" or why not.
 function Hold.make_tmp(held: Held): string
   local dir, trouble = Fs.mkdtemp("cosmic-sandbox-")
@@ -1323,7 +1321,7 @@ function Hold.make_tmp(held: Held): string
     local layer = held.layer
     if layer ~= nil then layer[#layer + 1] = { path = real, access = "rwc" } end
   end
-  held.env.TMPDIR = real -- checked: map_field
+  if not held.keeps_tmpdir then held.env.TMPDIR = real end -- checked: map_field
   return ""
 end
 
@@ -1334,7 +1332,9 @@ end
 --- write-only is reopened through /proc/self/fd/N for what it was not
 --- opened for, where its owner (this process's user) may. The root holds no
 --- descriptor. So a directory, or a regular file not open for both, is
---- refused, naming it; pipes, sockets and devices have no path to reach.
+--- refused, naming it. A pipe is handed, and a program that
+--- runs as its owner may open its other end, as under every policy ([`cosmic.child`]'s
+--- `fds`). A socket, a device and any descriptor opened with O_PATH are judged by the start itself (core/sandbox_rules.c's `cosmic_whole_descriptor`).
 --- `slots` is `wire` in [`cosmic.child`]'s: the descriptor each child number copies, and
 --- 0 to 2 not in it are this process's own.
 function Hold.nest_descriptors(slots: {integer:integer}): string

@@ -286,7 +286,7 @@ local function parse_pax(body: string): ({string:string}) | (nil, Failure)
   return out
 end
 
---- What a regular header says, the pax records and long names applied.
+--- What a regular header says that a pax record can say otherwise.
 local record Fields
   mut name: string
   mut linkname: string
@@ -294,10 +294,7 @@ local record Fields
   mut mtime: integer
   mut uid: integer
   mut gid: integer
-  mode: integer
-  typeflag: string
-  mut kind?: Stream.EntryKind
-  --- Whether a pax record named a GNU sparse file, which `kind` says too.
+  --- Whether the entry is a GNU sparse file.
   mut sparse: boolean
 end
 
@@ -312,7 +309,10 @@ local function apply_pax(fields: {string:string}, f: Fields): (true) | (nil, Fai
       if n == nil or n < 0 then return nil, Failure.new("tar: bad pax size '" .. value .. "'") end
       f.size = n
     elseif key == "mtime" then
-      f.mtime = math.tointeger(math.floor(tonumber(value) or f.mtime)) or f.mtime
+      local seconds = tonumber(value)
+      if seconds ~= nil and seconds >= -2 ^ 63 and seconds < 2 ^ 63 then
+        f.mtime = math.floor(seconds)
+      end
     elseif key == "uid" then
       f.uid = math.tointeger(tonumber(value)) or f.uid
     elseif key == "gid" then
@@ -330,54 +330,6 @@ local function kind_of(typeflag: string): Stream.EntryKind
   if typeflag == "2" then return "symlink" end
   if typeflag == "1" then return "hardlink" end
   return "other"
-end
-
---- The fields of the regular header `block`, whose checksum has been
---- checked. `long_name` and `long_link` are those of the `L` and `K`
---- headers before it, and the pax records of an `x` header before it
---- (`pax_local`) and of every `g` header so far (`pax_global`) are
---- applied over what the block says, the entry's own first. Nil and a
---- Failure when a field is refused.
-local function parse_header(block: string, long_name: string?, long_link: string?,
-                            pax_local: {string:string}?, pax_global: {string:string}): (Fields) | (nil, Failure)
-  local name = long_name
-  if name == nil then
-    name = text_at(block, 1, 100)
-    -- A ustar prefix is only there when byte 346 is not NUL.
-    if block:byte(346) ~= 0 then name = text_at(block, 346, 155) .. "/" .. name end
-  end
-  local linkname = long_link or (if block:byte(158) ~= 0 then text_at(block, 158, 100) else "" end)
-  local size = numeric_at(block, 125, 12)
-  if size == nil then return nil, out_of_range("size") end
-  local mtime = numeric_at(block, 137, 12)
-  if mtime == nil then return nil, out_of_range("mtime") end
-  -- An 8-byte field's 63 bits always fit, but its type says nil.
-  local uid = numeric_at(block, 109, 8)
-  if uid == nil then return nil, out_of_range("uid") end
-  local gid = numeric_at(block, 117, 8)
-  if gid == nil then return nil, out_of_range("gid") end
-  local raw_mode = numeric_at(block, 101, 8)
-  if raw_mode == nil then return nil, out_of_range("mode") end
-  local typeflag = block:sub(157, 157)
-  local f: Fields = {
-    name = name, linkname = linkname, size = size, mtime = mtime, uid = uid, gid = gid,
-    mode = raw_mode & 0xFFF, typeflag = typeflag, sparse = false,
-  }
-  local ok, trouble = apply_pax(pax_global, f)
-  if not ok then return nil, trouble end
-  if pax_local ~= nil then
-    local local_ok, local_trouble = apply_pax(pax_local, f)
-    if not local_ok then return nil, local_trouble end
-  end
-  if f.size < 0 then return refuse("negative entry size") end
-  -- Its padding added, a size this near the integer limit could wrap
-  -- negative, and `next` would skip none of its body; a block below the
-  -- limit is a bound no padding crosses.
-  if f.size > math.maxinteger - BLOCK then
-    return refuse("entry size " .. tostring(f.size) .. " is too large")
-  end
-  f.kind = if (typeflag == "S" or f.sparse) then "other" else kind_of(typeflag) end
-  return f
 end
 
 --- How much a reader asks of its underlying Reader at a time.
@@ -496,6 +448,84 @@ local class ReadEntry is Tar.Entry
   end
 end
 
+--- The numeric fields of a header from its byte 101 on -- mode, uid, gid,
+--- size and mtime -- each as its text and the byte that ends it.
+local NUMBERS <const> = "c7Bc7Bc7Bc11Bc11B"
+
+--- The number of the field `text` and its last byte `last`. As
+--- [`numeric_at`], for a field already cut from the block.
+local function numeric_cut(text: string, last: integer): integer?
+  if last == 0 or last == 32 then
+    local n = math.tointeger(tonumber(text, 8))
+    if n ~= nil and n >= 0 then return n end
+  end
+  return numeric(text .. string.char(last))
+end
+
+--- The entry of the regular header `block`, whose checksum has been
+--- checked. `long_name` and `long_link` are those of the `L` and `K`
+--- headers before it, and the pax records of every `g` header so far and
+--- of an `x` header before it (`pax_local`) are applied over what the
+--- block says, the entry's own last. Nil and a Failure when a field is
+--- refused.
+local function parse_header(self: EntryReader, block: string, typeflag: string, long_name: string?,
+                            long_link: string?, pax_local: {string:string}?): (ReadEntry) | (nil, Failure)
+  local name = long_name
+  if name == nil then
+    name = text_at(block, 1, 100)
+    -- A ustar prefix is only there when byte 346 is not NUL.
+    if block:byte(346) ~= 0 then name = text_at(block, 346, 155) .. "/" .. name end
+  end
+  local linkname = long_link or (if block:byte(158) ~= 0 then text_at(block, 158, 100) else "" end)
+  local mode_text, mode_last, uid_text, uid_last, gid_text, gid_last, size_text, size_last, mtime_text, mtime_last =
+    string.unpack(NUMBERS, block, 101)
+  local size = numeric_cut(size_text, size_last)
+  if size == nil then return nil, out_of_range("size") end
+  local mtime = numeric_cut(mtime_text, mtime_last)
+  if mtime == nil then return nil, out_of_range("mtime") end
+  -- An 8-byte field's 63 bits always fit, but its type says nil.
+  local uid = numeric_cut(uid_text, uid_last)
+  if uid == nil then return nil, out_of_range("uid") end
+  local gid = numeric_cut(gid_text, gid_last)
+  if gid == nil then return nil, out_of_range("gid") end
+  local mode = numeric_cut(mode_text, mode_last)
+  if mode == nil then return nil, out_of_range("mode") end
+  local sparse = typeflag == "S"
+  local pax_global = self.pax_global
+  if pax_local ~= nil or next(pax_global) ~= nil then
+    local f: Fields = {
+      name = name, linkname = linkname, size = size, mtime = mtime, uid = uid, gid = gid, sparse = sparse,
+    }
+    local ok, trouble = apply_pax(pax_global, f)
+    if not ok then return nil, trouble end
+    if pax_local ~= nil then
+      local local_ok, local_trouble = apply_pax(pax_local, f)
+      if not local_ok then return nil, local_trouble end
+    end
+    name, linkname, size, mtime, uid, gid, sparse = f.name, f.linkname, f.size, f.mtime, f.uid, f.gid, f.sparse
+  end
+  if size < 0 then return refuse("negative entry size") end
+  -- Its padding added, a size this near the integer limit could wrap
+  -- negative, and `next` would skip none of its body; a block below the
+  -- limit is a bound no padding crosses.
+  if size > math.maxinteger - BLOCK then
+    return refuse("entry size " .. tostring(size) .. " is too large")
+  end
+  local entry: ReadEntry = {
+    path = name,
+    kind = if sparse then "other" else kind_of(typeflag) end,
+    mode = mode & 0xFFF,
+    size = size,
+    mtime = mtime,
+    linkpath = linkname,
+    uid = uid,
+    gid = gid,
+    typeflag = typeflag,
+    reader = self,
+  }
+  return entry
+end
+
 --- Keeps `why` as the reader's failure, which every later `next`
 --- returns, and returns it.
 local function fail(self: EntryReader, why: Failure): nil, Failure
@@ -582,24 +612,13 @@ local class EntryReader is Tar.Reader
           end
         end
       else
-        local f, ftrouble = parse_header(block, long_name, long_link, pax_local, self.pax_global)
-        if f == nil then return fail(self, ftrouble) end
-        self.pending_skip = f.size + padding_of(f.size)
-        local entry: ReadEntry = {
-          path = f.name,
-          kind = assert(f.kind, "tar: a parsed header has a kind"),
-          mode = f.mode,
-          size = f.size,
-          mtime = f.mtime,
-          linkpath = f.linkname,
-          uid = f.uid,
-          gid = f.gid,
-          typeflag = typeflag,
-          reader = self,
-        }
+        local entry, ftrouble = parse_header(self, block, typeflag, long_name, long_link, pax_local)
+        if entry == nil then return fail(self, ftrouble) end
+        local size = entry.size
+        self.pending_skip = size + padding_of(size)
         self.current = entry
         self.opened = false
-        self.size = f.size
+        self.size = size
         return entry
       end
     end

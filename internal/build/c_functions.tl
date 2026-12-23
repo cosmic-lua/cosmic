@@ -51,13 +51,6 @@ local record c_functions
   end
 end
 
---- Why a function of core/spawn.c that removes an unmapped child's root
---- is entered by the checked core's run alone.
-local unmapped_only <const> = "a release core calls it " ..
-  "only for an unmapped child, which root of a user namespace that gave CAP_SETFCAP up starts, or for a start that " ..
-  "finds no room to record its init; the checked core's fault points map_root and spawn_pair_room reach it " ..
-  "(core/spawn_unmapped_root_checked_test.tl), and its run enters it"
-
 local read_only <const> = "the store's VFS is read-only: SQLite never writes, syncs, locks or sizes sectors through it"
 local forwarded <const> = "passes to the base VFS a call SQLite never makes on the store's read-only database"
 local sandbox_only <const> =
@@ -91,6 +84,7 @@ local exempt: {string: string} = {
   ["core/sandbox_root.c:raise_descriptor"] = sandbox_only,
   ["core/sandbox_root.c:start_init"] = sandbox_only,
   ["core/sandbox_root.c:start_program"] = sandbox_only,
+  ["core/spawn.c:end_sandbox"] = sandbox_started,
   ["core/spawn.c:end_sandbox_init"] = sandbox_started,
   ["core/sandbox_root.c:cosmic_sandbox_init"] = init_only,
   ["core/sandbox_rules.c:cosmic_boot_layer_apply"] = "runs only at the boot of a cosmic child a policy holds, " ..
@@ -105,17 +99,6 @@ local exempt: {string: string} = {
   ["core/sandbox_root.c:make_mirrored"] = sandbox_only,
   ["core/syscalls.c:cosmic_mountinfo_local_flock"] = "a release core calls it only for a file on NFS, which no " ..
     "test's host has; the checked core's testing table reaches it (`mountinfo_local_flock`), and its run enters it",
-  ["core/spawn.c:end_sandbox"] = unmapped_only,
-  ["core/spawn.c:hoist"] = unmapped_only,
-  ["core/spawn.c:keep_root"] = unmapped_only,
-  ["core/spawn.c:listing"] = unmapped_only,
-  ["core/spawn.c:leave_root"] = unmapped_only,
-  ["core/spawn.c:may_step"] = unmapped_only,
-  ["core/spawn.c:open_to_empty"] = unmapped_only,
-  ["core/spawn.c:refused_root"] = unmapped_only,
-  ["core/spawn.c:remove_directory"] = unmapped_only,
-  ["core/spawn.c:remove_root"] = unmapped_only,
-  ["core/spawn.c:remove_top"] = unmapped_only,
   ["core/store.c:die_unreadable"] = "the store's own database cannot be read, and the process ends",
   ["core/vfs.c:vfs_delete"] = forwarded,
   ["core/vfs.c:vfs_access"] = forwarded,
@@ -143,35 +126,6 @@ local exempt_on: {string: {string: string}} = {
     ["core/promises.c:cosmic_promises_apply"] = "Darwin has no seccomp: spawn_program refuses a start with " ..
       "promises, ENOSYS, before any child could install a filter; a Linux run enters it " ..
       "(core/promises_child_test.tl)",
-    ["core/spawn.c:resolve_root"] = "runs only for an unveiled or offline start, which spawn refuses " ..
-      "off Linux, ENOSYS, before it; a Linux run enters it (cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:compare_names"] = "resolve_root's host_links sorts by it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:compare_placed_names"] = "resolve_root's settle_names sorts by it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:first_from"] = "resolve_root's host_links calls it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:placed_at"] = "resolve_root's settle_names calls it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:shows"] = "resolve_root's settle_names calls it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:shown_by"] = "resolve_root's settle_names calls it, and resolve_root runs only for " ..
-      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:compare_placed"] = "resolve_root's resolve_unveiled sorts by it, and resolve_root runs only " ..
-      "for an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:add_link"] = "resolve_root's host_links calls it, and resolve_root runs only for an " ..
-      "unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(core/syscalls_tool_test.tl)",
-    ["core/spawn.c:compare_links"] = "resolve_root's host_links sorts by it, and resolve_root runs only for an " ..
-      "unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
-      "(core/syscalls_tool_test.tl)",
   },
 }
 
@@ -266,21 +220,30 @@ local function definition(lines: {string}, name: string): integer?
   return nil
 end
 
---- The lines of each C file `functions` names, read under `root`, by
---- path; a file that cannot be read is left out.
-function c_functions.sources(root: string, functions: {Coverage.Function}): {string: {string}}
-  local sources: mut {string: {string}} = {}
+--- The text of each C file `functions` names, read under `root`, by
+--- path; a file that cannot be read is left out. Read them as a run
+--- starts: a hit's line is one of the text the core was built from, and
+--- a file edited while the tests run has its functions elsewhere.
+function c_functions.texts(root: string, functions: {Coverage.Function}): {string: string}
+  local texts: mut {string: string} = {}
   for _, fn in ipairs(functions) do
-    if sources[fn.path] == nil and fn.path:match("%.c$") ~= nil then
+    if texts[fn.path] == nil and fn.path:match("%.c$") ~= nil then
       local text, _ = Fs.read(root .. "/" .. fn.path)
-      if text ~= nil then
-        local lines: mut {string} = {}
-        for line in String.lines(text) do
-          lines[#lines + 1] = line
-        end
-        sources[fn.path] = lines
-      end
+      if text ~= nil then texts[fn.path] = text end
     end
+  end
+  return texts
+end
+
+--- The lines of each of `texts` ([`c_functions.texts`]), by path.
+function c_functions.sources(texts: {string: string}): {string: {string}}
+  local sources: mut {string: {string}} = {}
+  for path, text in pairs(texts) do
+    local lines: mut {string} = {}
+    for line in String.lines(text) do
+      lines[#lines + 1] = line
+    end
+    sources[path] = lines
   end
   return sources
 end

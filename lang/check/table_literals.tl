@@ -331,6 +331,7 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
   if shape == "positional" then
     local types = values_of(ctx, TableLiterals.positional_values(items), nil, item_want)
     local all = types.types
+    local given = #all
     local tail = types.tail
     if tail ~= nil then
       all[#all + 1] = tail
@@ -361,8 +362,13 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
       return ctx.invalid
     end
     if nilable(element) then
+      local present = true
+      for i = 1, given do
+        present = present and not nilable(all[i]!)
+      end
       report(ctx, "array_of_optional", e, "an element of this literal may be nil, and an array is dense",
-        "use a map `{integer: T}` for sparse data, or keep the missing element out", { show(ctx, element) })
+        (if last ~= nil and present then Refusals.range_fix(ctx, last) else nil end) or
+          "use a map `{integer: T}` for sparse data, or keep the missing element out", { show(ctx, element) })
       return ctx.invalid
     end
     return store:array(TableLiterals.widened(ctx, element), true)
@@ -419,24 +425,56 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
 end
 
 --- The type of `e`, a literal no type is expected of, or given to `any` (`to_any`). Where it is a literal united as given
---- to a type parameter (`ctx.united_literals`), so is a literal that is an item's value of it, written alone or in
---- parentheses: its items with no common type make their union too (`Json.array({ { 1, Json.null } })`).
+--- to a type parameter (`ctx.united_literals`), so is a literal that is an item's key or value of it, written alone, in
+--- parentheses or as an arm of an `if`: its items with no common type make their union too (`Json.array({ { 1, Json.null } })`).
 function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
-  local nested: mut {integer} = {}
+  local nested: {integer} = {}
   if ctx.united_literals[e.id] == true and not to_any then
+    local parts: mut {Ast.Exp} = {}
     for _, item in ipairs(e.items) do
-      local value = peel(item.value)
-      if (value.kind == "Table") and ctx.united_literals[value.id] == nil then
-        ctx.united_literals[value.id] = true
-        nested[#nested + 1] = value.id
+      parts[#parts + 1] = item.value
+      if item.kind == "Keyed" then
+        parts[#parts + 1] = item.key
       end
     end
+    nested = TableLiterals.unite(ctx, parts, true)
   end
   local t = inferred_items(ctx, e, to_any)
-  for _, id in ipairs(nested) do
+  TableLiterals.part(ctx, nested)
+  return t
+end
+
+--- Marks the literals that `values` are as united (`ctx.united_literals`): each that is a table, alone or in parentheses,
+--- and each `if` whose arm is one, with those arms. Where `values` are `items` of a united literal, each `if` is marked,
+--- since values with no common type are united there. Returns the ids it marked, which [`TableLiterals.part`] takes back.
+function TableLiterals.unite(ctx: Ctx, values: {Ast.Exp}, items?: boolean): {integer}
+  local made: mut {integer} = {}
+  local function mark(value: Ast.Exp): boolean
+    local at = peel(value)
+    local holds = at.kind == "Table"
+    if at.kind == "IfExp" then
+      holds = items == true
+      for _, arm in ipairs(at.arms) do
+        holds = mark(arm.value) or holds
+      end
+      holds = mark(at.else_value) or holds
+    end
+    if holds and ctx.united_literals[at.id] == nil then
+      ctx.united_literals[at.id] = true
+      made[#made + 1] = at.id
+    end
+    return holds
+  end
+  for _, value in ipairs(values) do
+    local _ = mark(value)
+  end
+  return made
+end
+
+function TableLiterals.part(ctx: Ctx, ids: {integer})
+  for _, id in ipairs(ids) do
     ctx.united_literals[id] = nil
   end
-  return t
 end
 
 --- The fix for a field `name` that the record `t` inferred for a literal lacks: give it in the literal, or declare a type.
@@ -760,11 +798,12 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
       local field = TableLiterals.plain_field(ctx, n, name)
       if field == nil then
         local close = nearest(name, names_of(ctx, n))
-        local advised = Refusals.advice[n.decl.module .. " " .. n.decl.name .. " ." .. name]
+        local advised = Refusals.advised(n.decl, name)
+        local told = if Naming.fixed(ctx, n.decl.module) then Naming.members_told(ctx, n, name, close) else nil end
+        local written = if close ~= "" then "write " .. quoted(close) .. (if told ~= nil then "; " else ", or " end) else "" end
         report(ctx, "literal_unknown", item, owner .. " has no field " .. quoted(name) ..
             (if close ~= "" then ", nearest " .. quoted(close) else "" end),
-          if advised ~= nil then advised else (if close ~= "" then "write " .. quoted(close) .. ", or declare " else
-            "declare " end) .. quoted(name) .. " in " .. owner end)
+          if advised ~= nil then advised else written .. (told or ("declare " .. quoted(name) .. " in " .. owner)) end)
       elseif value ~= nil then
         given[name] = true
         local want = put_in(ctx, n, field.type)
@@ -773,8 +812,10 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
         -- takes any value there, as a parameter declared `any` does.
         local lua_reads = n.decl.name == "metatable" and #n.decl.names == 1 and #n.args == 1 and
           (n.decl.module == "lang.prelude" or n.decl.module == "checker.prelude")
+        ctx.wanted_by = n.decl.module
         local _ = (if lua_reads then expect_argument else expect end)(ctx, value, v, want,
           " as the field " .. quoted(name) .. " of " .. owner)
+        ctx.wanted_by = ""
       end
       if field == nil and value ~= nil then
         ctx.lenient = ctx.lenient + 1
@@ -800,11 +841,13 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     end
   end
   local missing: mut {string} = {}
+  local typed: mut {string} = {}
   local first_missing: Types.Field? = nil
   local optional_field: Types.Field? = nil
   for _, f in ipairs(TableLiterals.fields_of(ctx, n.decl)) do
     if (is_class or f.omittable ~= true) and given[f.name] ~= true and not copied then
       missing[#missing + 1] = quoted(f.name)
+      typed[#typed + 1] = "`" .. f.name .. ": " .. show(ctx, put_in(ctx, n, f.type)) .. "`"
       if first_missing == nil then first_missing = f end
       if optional_field == nil and nilable(f.type) then
         optional_field = f
@@ -815,16 +858,23 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     -- The fix shows the forms on a field the literal leaves out, by its own name and type.
     local example = optional_field or first_missing
     local plain = show(ctx, ctx.store:non_nil(put_in(ctx, n, example.type)))
-    report(ctx, "literal_missing", e, "this literal of " .. owner .. " leaves out " .. listed(missing, "and"),
-      if is_class then "add " .. listed(missing, "and") .. " to the literal: a class literal names every field, a field " ..
-          "not yet known as its empty value (`fd = -1`)" .. (if optional_field ~= nil then " and a `?` field as `" ..
-              optional_field.name .. " = nil`" else "" end) else
-        "add " .. listed(missing, "and") .. " to the literal" .. (if optional_field ~= nil then " (`" .. optional_field.name ..
-            " = nil` for a value that may be nil)" else "" end) .. ", or declare " ..
-          (if #missing == 1 then "the field" else "them" end) .. " `" .. example.name .. "?: " .. plain .. "`" ..
-          (if optional_field ~= nil then ": `" .. optional_field.name .. ": " .. plain .. "?` is a field that must be " ..
-              "written, though it may hold nil; `" .. optional_field.name .. "?: " .. plain .. "` is a field that may be left out"
-            else "" end) end)
+    local add = "add " .. listed(missing, "and") .. " to the literal"
+    local fix: string
+    if is_class then
+      fix = add .. ": a class literal names every field, a field not yet known as its empty value (`fd = -1`)" ..
+        (if optional_field ~= nil then " and a `?` field as `" .. optional_field.name .. " = nil`" else "" end)
+    elseif Naming.fixed(ctx, n.decl.module) then
+      -- The program cannot make the field one that may be left out: it is told what the field takes.
+      fix = add .. " (" .. table.concat(typed, ", ") .. ")" ..
+        (if optional_field ~= nil then ", with `" .. optional_field.name .. " = nil` for no value" else "" end)
+    else
+      fix = add .. (if optional_field ~= nil then " (`" .. optional_field.name .. " = nil` for a value that may be nil)" else
+        "" end) .. ", or declare " .. (if #missing == 1 then "the field" else "them" end) .. " `" .. example.name .. "?: " ..
+        plain .. "`" .. (if optional_field ~= nil then ": `" .. optional_field.name .. ": " .. plain .. "?` is a field that " ..
+            "must be written, though it may hold nil; `" .. optional_field.name .. "?: " .. plain .. "` is a field that may " ..
+            "be left out" else "" end)
+    end
+    report(ctx, "literal_missing", e, "this literal of " .. owner .. " leaves out " .. listed(missing, "and"), fix)
   end
   return n
 end

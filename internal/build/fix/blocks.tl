@@ -14,6 +14,7 @@
 --- that begin a line by the structure alone, whatever the source did with them, are [`Blocks.Levels.starts`].
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
+local Nodes = require("internal.build.fix.nodes")
 
 local record Blocks
   record Levels
@@ -30,8 +31,8 @@ local record Blocks
     starts: {integer: boolean}
   end
 
-  --- The levels of the tokens of `chunk`, a parse without errors.
-  of: function(chunk: Ast.Chunk): Levels
+  --- The levels of the tokens of the tree `listed` holds, a parse without errors.
+  of: function(listed: Nodes.Listed): Levels
 end
 
 --- The kinds of node that are members of a `record`, `interface` or `class`, or the values of an `enum`.
@@ -43,8 +44,8 @@ local MEMBERS <const>: {string: boolean} = {
 --- The kinds of node with a body of members, closed by their own last token.
 local DECLARATIONS <const>: {string: boolean} = { Record = true, Interface = true, Class = true, Enum = true }
 
-function Blocks.of(chunk: Ast.Chunk): Blocks.Levels
-  local tokens = chunk.tokens
+function Blocks.of(listed: Nodes.Listed): Blocks.Levels
+  local tokens = listed.chunk.tokens
   local count = Lexer.count(tokens)
   -- The change of level before each token, summed in token order at the end.
   local delta: mut {integer: integer} = {}
@@ -59,29 +60,18 @@ function Blocks.of(chunk: Ast.Chunk): Blocks.Levels
     end
   end
 
-  -- Each node waits with the token its body is measured by where it has no statement: that of the statement or
-  -- member that holds it.
-  local queue: mut {Ast.Node} = { chunk }
-  local owners: mut {integer} = { 0 }
-  for at, node in ipairs(queue) do
-    local owner = owners[at] or 0
-    local kids: mut {Ast.Node} = {}
-    -- Only a block and a declaration read their children's places; every node's go on the queue.
-    local reads = node.kind == "Block" or DECLARATIONS[node.kind] == true
-    Ast.children(node, function(child: Ast.Node)
-      local kid = child
-      if reads then
-        kids[#kids + 1] = kid
-      end
-      queue[#queue + 1] = child
-      if node.kind == "Block" or (DECLARATIONS[node.kind] == true and MEMBERS[kid.kind] == true) then
-        owners[#owners + 1] = kid.first
-      elseif node.kind == "FunctionLit" then
-        owners[#owners + 1] = node.first
-      else
-        owners[#owners + 1] = owner
-      end
-    end)
+  -- By place in the list: the token the body of a node is measured by where it has no statement, that of the statement
+  -- or member that holds it.
+  local owners: mut {integer} = {}
+  for at, node in ipairs(listed.nodes) do
+    local up = listed.parents[at] or 0
+    local parent = listed.nodes[up]
+    local owner = if parent == nil then 0
+      elseif parent.kind == "Block" or (DECLARATIONS[parent.kind] == true and MEMBERS[node.kind] == true) then node.first
+      elseif parent.kind == "FunctionLit" then parent.first
+      else owners[up] or 0 end
+    owners[at] = owner
+    local kids = listed.kids[at]!
     local last_kid = kids[#kids]
     if node.kind == "Block" then
       -- The statements tile the block (with the `;` that ends one), up to the token that closes it.

@@ -23,22 +23,16 @@ local record ProtobufSpecs
   type Splice = RecordCalls.Splice
 
   --- What [`ProtobufSpecs.splices`] found of a source.
-  record Found
-    --- Each call's splice, the last in the source first; none where a call was refused.
-    splices: {Splice}
-    --- What was refused, as the compiler words a refusal (`file:line: ...`); "" where nothing was.
-    refusal: string
-    --- The line of the call refused; 0 where none was.
-    line: integer
-  end
+  type Found = RecordCalls.Found
 
   --- Whether `source` may hold a call this resolves: a cheap test of its text, before any of it is parsed.
   mentions: function(source: string): boolean
 
   --- What a compile splices into `source`, the text `module` of `build` was read from: each call's functions, put
   --- after the call's table. None for a source with no such call, or that the compiler would refuse anyway. Where a
-  --- call cannot be resolved, none, and the refusal and the call's line.
-  splices: function(build: Driver.Build, module: string, file: string, source: string): Found
+  --- call cannot be resolved, none, and the refusal. A text that does not parse has none, but with `recovered`, for the
+  --- calls in what the parser recovers of it.
+  splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): Found
 end
 
 local type Type = Types.Type
@@ -583,19 +577,19 @@ local function functions_of(g: Gen, planned: {Planned}): string
     "pb_b.close(pb_o)" end
   -- A record of no fields has nothing to read of its value.
   local value = if #planned == 0 and not g.keeps then "_pb_v" else "pb_v" end
-  local write = ("(function(): function(%s, into?: %s.Writing): string?, string " ..
+  local write = ("(function(): function(%s, into?: %s.Writing): (string) | (nil, %s.Failed) " ..
     "local pb_b <const> = %s.build " ..
-    "local function pb_write(%s: %s, pb_into?: %s.Writing): string?, string " ..
-    "local pb_o = pb_b.writer(pb_into) %s return %s end return pb_write end)()"):format(R, S, S, value, R, S,
+    "local function pb_write(%s: %s, pb_into?: %s.Writing): (string) | (nil, %s.Failed) " ..
+    "local pb_o = pb_b.writer(pb_into) %s return %s end return pb_write end)()"):format(R, S, S, S, value, R, S, S,
       table.concat(writes, " "), close)
-  local read = ("(function(): function(%s.Message, lenient?: boolean): %s?, string " ..
+  local read = ("(function(): function(%s.Message, lenient?: boolean): (%s) | (nil, %s.Failed) " ..
     "local pb_b <const> = %s.build " ..
     "local pb_p <const> = pb_b.plan({ %s }, { %s }) " ..
     "local pb_e <const>: {integer: function(integer): boolean} = { %s } " ..
-    "local function pb_read(pb_m: %s.Message, pb_l?: boolean): %s?, string " ..
+    "local function pb_read(pb_m: %s.Message, pb_l?: boolean): (%s) | (nil, %s.Failed) " ..
     "local pb_r = pb_b.open(pb_m, pb_p, pb_e, %s, pb_l == true) %s " ..
-    "local pb_t: %s = { %s } return pb_b.done(pb_r, pb_t) end return pb_read end)()"):format(S, R, S,
-      table.concat(wires, ", "), table.concat(names, ", "), table.concat(named, ", "), S, R, tostring(g.keeps),
+    "local pb_t: %s = { %s } return pb_b.done(pb_r, pb_t) end return pb_read end)()"):format(S, R, S, S,
+      table.concat(wires, ", "), table.concat(names, ", "), table.concat(named, ", "), S, R, S, tostring(g.keeps),
       table.concat(needed, " "), R, table.concat(reads, ", "))
   return ", " .. write .. ", " .. read
 end
@@ -755,9 +749,8 @@ function ProtobufSpecs.mentions(source: string): boolean
 end
 
 --- The calls of `pattern` in `chunk` on the name `schema`.
-local function calls_of(chunk: Ast.Chunk, schema: string, pattern: string): {Match.Hit}?, string
-  local compiled, trouble = Match.compile(pattern)
-  if compiled == nil then return nil, trouble end
+local function calls_of(chunk: Ast.Chunk, schema: string, pattern: string): {Match.Hit}
+  local compiled = assert(Match.compile(pattern))
   local calls: mut {Match.Hit} = {}
   for _, hit in ipairs(Match.find_all(compiled, chunk, chunk)) do
     local on = hit.caps["_S"]
@@ -766,12 +759,12 @@ local function calls_of(chunk: Ast.Chunk, schema: string, pattern: string): {Mat
       calls[#calls + 1] = hit
     end
   end
-  return calls, ""
+  return calls
 end
 
-function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string, source: string): ProtobufSpecs.Found
-  local none: {RecordCalls.Splice} = {}
-  local nothing: ProtobufSpecs.Found = { splices = none, refusal = "", line = 0 }
+function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string, source: string,
+                               recovered?: boolean): ProtobufSpecs.Found
+  local nothing: ProtobufSpecs.Found = { splices = {} }
   if not ProtobufSpecs.mentions(source) then return nothing end
   -- A module that names the calls without requiring the schema module at its top level has nothing to splice: that
   -- is seen in its syntax, before lowering it and all it requires.
@@ -785,11 +778,12 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
       local stray = RecordCalls.stray_use(read.chunk, source, SCHEMA, top, { message_of = true, enum_of = true },
         UNRESOLVED_ON_PURPOSE)
       if stray ~= nil then
-        local member, at = stray.member, stray.line
-        return { splices = none, refusal = ("%s:%d: %s: read other than as a call written Schema.%s(\"Name\", { ... }), " ..
-          "which the build completes; written so, the build writes no codec for it and it raises when it runs. Bind %s at the " ..
-          "module's top level and call Schema.%s(\"Name\", { ... }) there; a use that means to fail at run time ends its first " ..
-          "line in `%s`"):format(file, at, member, member, SCHEMA, member, UNRESOLVED_ON_PURPOSE), line = at }
+        local member = stray.member
+        return RecordCalls.refused(read, stray.node, ("%s: read other than as a call written Schema.%s(\"Name\", { ... }), " ..
+          "which the build completes; written so, the build writes no codec for it and it raises when it runs"):format(member,
+            member),
+          ("bind %s at the module's top level and call Schema.%s(\"Name\", { ... }) there; a use that means to fail at run " ..
+            "time ends its first line in `%s`"):format(SCHEMA, member, UNRESOLVED_ON_PURPOSE))
       end
     end
     if top == nil then
@@ -798,7 +792,7 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
   end
   build:lower({ module })
   local outcome = build:result(module, false)
-  if outcome == nil or outcome.broken then return nothing end
+  if outcome == nil or (outcome.broken and recovered ~= true) then return nothing end
   local chunk = outcome.chunk
   local aliases = RecordCalls.required(chunk)
   local schema = aliases[SCHEMA]
@@ -831,18 +825,17 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
       local counted = if last ~= nil and (last.kind == "Vararg" or last.kind == "Call" or last.kind == "MethodCall") then
         "this call's arguments are not written out" else
         ("this call has %d argument%s"):format(#args, if #args == 1 then "" else "s" end) end
-      local y = Node.span(chunk, met).y
-      return { splices = none, line = y, refusal = ("%s:%d: %s.%s: takes the name and a table of its %s, written " ..
-        "%s.%s(\"Name\", { ... }); %s"):format(file, y, schema, what,
-          if what == "message_of" then "fields" else "values" end, schema, what, counted) }
+      return RecordCalls.refused(outcome, met, ("%s.%s: takes the name and a table of its %s; %s"):format(schema, what,
+        if what == "message_of" then "fields" else "values" end, counted),
+        ("write it as %s.%s(\"Name\", { ... })"):format(schema, what))
     end
   end
   for _, what in ipairs({ "message_of", "enum_of" }) do
-    local calls, trouble = calls_of(chunk, schema, ("$S.%s($N, $T, $$$MORE)"):format(what))
-    if calls == nil then return { splices = none, refusal = trouble, line = 0 } end
-    for _, hit in ipairs(calls) do
-      local span = Node.span(chunk, hit.node)
-      local where = ("%s:%d: %s.%s"):format(file, span.y, schema, what)
+    local quoted_name = ("write the name out in the call: `%s.%s(\"Name\", { ... })`"):format(schema, what)
+    local named_fix = ("name %s this module declares above the call, or one of a module it requires at its top level"):format(
+      if what == "message_of" then "a record" else "an enum" end)
+    for _, hit in ipairs(calls_of(chunk, schema, ("$S.%s($N, $T, $$$MORE)"):format(what))) do
+      local where = schema .. "." .. what
       local more = hit.caps["___MORE"]
       -- A call that already has its functions is left as it is: they are functions the checker types.
       if more ~= nil and #more.nodes > 0 then continue end
@@ -851,28 +844,32 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
       local literal = named.nodes[1]
       local fields = table_cap.nodes[1]
       if literal == nil or literal.kind ~= "String" then
-        return { splices = none, line = span.y,
-          refusal = where .. ": the name must be a string literal, which the build reads" }
+        return RecordCalls.refused(outcome, hit.node, where .. ": the name must be a string literal, which the build reads",
+          quoted_name)
       end
       local written = Lexer.text(chunk.tokens, named.first)
       local quote = written:sub(1, 1)
       if literal.long or (quote ~= '"' and quote ~= "'") or written:find("\\", 1, true) ~= nil then
-        return { splices = none, line = span.y,
-          refusal = where .. ": the name must be a plain quoted string with no escape in it" }
+        return RecordCalls.refused(outcome, hit.node, where .. ": the name must be a plain quoted string with no escape in it",
+          quoted_name)
       end
-      local function refused(why: string): ProtobufSpecs.Found
-        return { splices = none, line = span.y, refusal = ("%s(%q): %s"):format(where, literal.value, why) }
+      local function refused(why: string, fix?: string): ProtobufSpecs.Found
+        return RecordCalls.refused(outcome, hit.node, ("%s(%q): %s"):format(where, literal.value, why),
+          if fix ~= nil then fix
+            elseif what == "message_of" then "make the call's table and the record agree: a number for each field, whose type has an " ..
+              "encoding" else "make the call's table and the enum agree: a number for each value" end)
       end
       local target, unresolved = RecordCalls.resolve_name(build, outcome, literal.value, Node.base(hit.node).first,
         aliases)
-      if target == nil then return refused(unresolved) end
+      if target == nil then return refused(unresolved, named_fix) end
       local at = target.type
       local wanted = if what == "message_of" then "record" else "enum" end
       if at.tag ~= "named" or at.decl.kind ~= wanted then
-        return refused(("it is no %s"):format(wanted))
+        return refused(("it is no %s"):format(wanted), named_fix)
       end
       if fields == nil or not (fields.kind == "Table") then
-        return refused("its second argument must be a table written in the call")
+        return refused("its second argument must be a table written in the call",
+          ("write the table out in the call: `%s(%q, { ... })`"):format(where, literal.value))
       end
       local made, why: string?, string
       if what == "message_of" then
@@ -880,14 +877,18 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
       else
         made, why = gen_enum(target.spelled, at.decl, fields)
       end
-      if made == nil then return refused(why) end
+      if made == nil then
+        local body = at.decl.body
+        local plain = body == nil or (body.array == nil and #body.supers == 0)
+        return refused(why, if plain then nil else "declare the message as a record of fields alone" end)
+      end
       splices[#splices + 1] = { at = Lexer.stop(chunk.tokens, table_cap.last) - 1, text = made }
     end
   end
   table.sort(splices, function(a: RecordCalls.Splice, b: RecordCalls.Splice): boolean
     return a.at > b.at
   end)
-  return { splices = splices, refusal = "", line = 0 }
+  return { splices = splices }
 end
 
 return ProtobufSpecs

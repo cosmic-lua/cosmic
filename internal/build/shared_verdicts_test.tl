@@ -34,7 +34,7 @@ local function test_a_cache_that_answers_nothing_says_what_it_holds(tmp: string)
   assert(shared_verdicts.unmatched(path, 3, empty, {}) == nil, "an empty cache said something")
   local kept: mut {shared_verdicts.Kept} = {}
   for i, test in ipairs({ "a_test.tl test_a", "a_test.tl test_b", "b_test.tl test_c" }) do
-    kept[#kept + 1] = { key = "k" .. tostring(i), test = test, hits = "", elapsed_ns = 1 }
+    kept[#kept + 1] = { key = "k" .. tostring(i), test = test, packed = {}, elapsed_ns = 1 }
   end
   assert(shared_verdicts.settle(cache, "first", { kept = kept, used = {}, failed = {} },
     Clock.now_ns()))
@@ -78,7 +78,7 @@ local function test_a_census_names_the_parts_the_rows_were_kept_under(tmp: strin
   assert(now == "runtime r1, harness e1-00000000-t60000", now)
   local kept: mut {shared_verdicts.Kept} = {}
   for i = 1, 2 do
-    kept[i] = { key = "k" .. tostring(i), test = "b_test.tl test_" .. tostring(i), hits = "", elapsed_ns = 1 }
+    kept[i] = { key = "k" .. tostring(i), test = "b_test.tl test_" .. tostring(i), packed = {}, elapsed_ns = 1 }
   end
   assert(shared_verdicts.settle(cache, "first", { parts = now, kept = kept, used = {},
     failed = {} }, Clock.now_ns()))
@@ -110,7 +110,7 @@ local function test_the_verdicts_of_one_run_keep_their_own_hits(tmp: string)
   }
   local kept: mut {shared_verdicts.Kept} = {}
   for at, text in ipairs(hits) do
-    kept[at] = { key = "k" .. tostring(at), test = "suite/t_test.tl test_" .. tostring(at), hits = text,
+    kept[at] = { key = "k" .. tostring(at), test = "suite/t_test.tl test_" .. tostring(at), packed = { shared_verdicts.packed_line(text) },
       elapsed_ns = at }
   end
   assert(shared_verdicts.settle(cache, "first", { kept = kept, used = {}, failed = {} }, Clock.now_ns()))
@@ -147,7 +147,7 @@ local function test_a_verdict_is_kept_by_its_key_alone(tmp: string)
     "an earlier format's table was dropped: " .. table.concat(names, " "))
   assert(shared_verdicts.declared(cache, "declared") == nil)
   assert(shared_verdicts.settle(cache, "first", { kept = { {
-    key = "declared", test = "suite/t_test.tl test_t", hits = "suite/t_test.tl\t1,2,5\n",
+    key = "declared", test = "suite/t_test.tl test_t", packed = { "suite/t_test.tl\t1,1,3\n" },
     elapsed_ns = 7 } }, used = {}, failed = {} }, Clock.now_ns()))
   local found = assert(shared_verdicts.declared(cache, "declared"))
   local hits = in_full(found.kept)
@@ -161,7 +161,7 @@ local function test_a_verdict_is_kept_by_its_key_alone(tmp: string)
     later + 31 * 24 * 3600 * 1000000000))
   assert(shared_verdicts.declared(cache, "declared") == nil, "an unrelied verdict stayed")
   assert(shared_verdicts.settle(cache, "first", { kept = { { key = "declared",
-    test = "suite/t_test.tl test_t", hits = "", elapsed_ns = 1 } }, used = {}, failed = {} },
+    test = "suite/t_test.tl test_t", packed = {}, elapsed_ns = 1 } }, used = {}, failed = {} },
     Clock.now_ns()))
   assert(shared_verdicts.settle(cache, "second", { kept = {}, used = {},
     failed = { "declared" } }, Clock.now_ns()))
@@ -183,7 +183,7 @@ local function test_what_a_test_read_is_kept_with_its_verdict(tmp: string)
   assert(shared_verdicts.read_of(cache, "rest") == nil)
   local now, day = Clock.now_ns(), 24 * 3600 * 1000000000
   assert(shared_verdicts.settle(cache, "first", {
-    kept = { { key = "whole", test = "a_test.tl test_a", hits = "", elapsed_ns = 1 } }, used = {}, failed = {},
+    kept = { { key = "whole", test = "a_test.tl test_a", packed = {}, elapsed_ns = 1 } }, used = {}, failed = {},
     reads = { { rest_key = "rest", names = "cosmic.a\ncosmic.b", digest = "d1", verdict = "whole" } } }, now))
   local read = assert(shared_verdicts.read_of(cache, "rest"))
   assert(read.names == "cosmic.a\ncosmic.b" and read.digest == "d1" and read.verdict == "whole" and
@@ -197,6 +197,21 @@ local function test_what_a_test_read_is_kept_with_its_verdict(tmp: string)
   assert(shared_verdicts.settle(cache, "fifth", { kept = {}, used = {}, failed = {}, unread = { "rest" } },
     now + 58 * day))
   assert(shared_verdicts.read_of(cache, "rest") == nil, "reads that are not known were kept")
+  shared_verdicts.close(cache)
+end
+
+--- What a cache could not take names the statement that failed and SQLite's extended code: the words alone, as "disk I/O
+--- error", say neither.
+local function test_a_cache_that_cannot_be_written_says_which_statement_and_why(tmp: string)
+  local path = tmp .. "/cache/verdicts.db"
+  local cache = assert(shared_verdicts.open(path))
+  local db = assert(Sqlite.open(path, { writable = true }))
+  assert(db:exec("CREATE TRIGGER refuse BEFORE INSERT ON declared_v1 BEGIN SELECT RAISE(ABORT, 'no room'); END"))
+  assert(db:close())
+  local settled, why = shared_verdicts.settle(cache, "first", {
+    kept = { { key = "k", test = "a_test.tl test_a", packed = {}, elapsed_ns = 1 } }, used = {}, failed = {} }, Clock.now_ns())
+  -- 1811 is SQLITE_CONSTRAINT_TRIGGER; its primary code, 19, is any constraint's.
+  assert(not settled and why:find("^keep a verdict: .*no room.* %(SQLite 1811%)$") ~= nil, why)
   shared_verdicts.close(cache)
 end
 
@@ -249,7 +264,7 @@ local function test_a_cache_names_the_other_hosts_of_a_rest(tmp: string)
     "host kernel dd, host identity 0d",
     "host kernel ee, host rest 11", "" }
   for at, parts in ipairs(owed) do
-    kept[#kept + 1] = { key = "k" .. tostring(at), test = "t_test.tl test_" .. tostring(at), hits = "", elapsed_ns = 1 }
+    kept[#kept + 1] = { key = "k" .. tostring(at), test = "t_test.tl test_" .. tostring(at), packed = {}, elapsed_ns = 1 }
     assert(shared_verdicts.settle(cache, "o", { parts = parts, kept = { assert(kept[at]) },
       used = {}, failed = {} }, Clock.now_ns()))
   end
@@ -286,7 +301,7 @@ local function rows_after(tmp: string, name: string, count: integer): integer
   local function run(prefix: string, rows: integer, now_ns: integer)
     local kept: mut {shared_verdicts.Kept} = {}
     for i = 1, rows do
-      kept[#kept + 1] = { key = prefix .. tostring(i), test = "t" .. tostring(i), hits = "", elapsed_ns = 1 }
+      kept[#kept + 1] = { key = prefix .. tostring(i), test = "t" .. tostring(i), packed = {}, elapsed_ns = 1 }
     end
     assert(shared_verdicts.settle(cache, "origin", { kept = kept, used = {}, failed = {} }, now_ns))
   end
@@ -321,7 +336,7 @@ local function test_a_row_is_kept_as_its_text_is(tmp: string)
     "core/x.c -\t10,12+40,60\n" ..
     "m.tl 0123456789abcdee\t\n"
   local kept: mut {shared_verdicts.Kept} = {
-    { key = "spelled", test = "t_test.tl test_a", hits = spelled, elapsed_ns = 1 },
+    { key = "spelled", test = "t_test.tl test_a", packed = { shared_verdicts.packed_line(spelled) }, elapsed_ns = 1 },
   }
   assert(shared_verdicts.settle(cache, "first", { kept = kept, used = {}, failed = {} }, Clock.now_ns()))
   local a = assert(shared_verdicts.declared(cache, "spelled"))
@@ -377,9 +392,8 @@ local function test_a_row_the_runner_packed_is_kept_as_it_packed_it(tmp: string)
   local packed = shared_verdicts.packed_line(spelled)
   assert(packed == "a.tl 0123456789abcdef\t3+2,11,4+1\n", packed)
   local kept: mut {shared_verdicts.Kept} = {
-    { key = "packed", test = "t_test.tl test_a", hits = spelled, packed = { packed }, elapsed_ns = 1 },
-    -- What settle writes of a row packed already is what it was given, not its hits packed again.
-    { key = "given", test = "t_test.tl test_b", hits = spelled, packed = { "b.tl -\t", "7\n" }, elapsed_ns = 1 },
+    { key = "packed", test = "t_test.tl test_a", packed = { packed }, elapsed_ns = 1 },
+    { key = "given", test = "t_test.tl test_b", packed = { "b.tl -\t", "7\n" }, elapsed_ns = 1 },
   }
   assert(shared_verdicts.settle(cache, "first", { kept = kept, used = {}, failed = {} }, Clock.now_ns()))
   local a = assert(shared_verdicts.declared(cache, "packed"))

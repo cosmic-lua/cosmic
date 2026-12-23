@@ -103,6 +103,14 @@ local function test_strict_utf8_escapes_c1_and_bytes_that_are_not_utf8()
   assert(bare.escape("a\xE2\x80\xAEb\xE2\x81\xA6c\xE2\x80\x8Bd\xEF\xBB\xBF", strict) ==
       "a\\xE2\\x80\\xAEb\\xE2\\x81\\xA6c\\xE2\\x80\\x8Bd\\xEF\\xBB\\xBF")
   assert(bare.escape("\xE2\x80\x8A\xE2\x80\xAF", strict) == "\xE2\x80\x8A\xE2\x80\xAF")
+  -- What takes no room and hides text: the ends of each range, and what stands next to them.
+  for _, c in ipairs({ 0xAD, 0x61C, 0x180E, 0x2060, 0x206F, 0xFFF9, 0xFFFB, 0xE0000, 0xE0041, 0xE007F }) do
+    local shown = bare.escape(utf8.char(c), strict)
+    assert(shown:find("^[\\xA-F0-9]+$") ~= nil, ("U+%04X: %q"):format(c, shown))
+  end
+  for _, c in ipairs({ 0xAC, 0xAE, 0x180D, 0x180F, 0x205F, 0x2070, 0xFE0F, 0xFFF8, 0xFFFC, 0xE0080, 0xE0100 }) do
+    assert(bare.escape(utf8.char(c), strict) == utf8.char(c), ("U+%04X"):format(c))
+  end
 end
 
 local function test_backslash_is_left_alone_unless_named()

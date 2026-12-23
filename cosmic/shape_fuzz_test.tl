@@ -177,10 +177,10 @@ same = function(a: any, b: any): boolean -- checked: not_assigned
     return rawequal(a, b)
   end
   local ta, tb = a as {any: any}, b as {any: any} -- declared: key_type*2 -- checked: cast_refused*2
-  for k, v in next, ta do -- checked: overload_value
+  for k, v in next, ta do
     if not same(v, rawget(tb, k)) then return false end
   end
-  for k in next, tb do -- checked: overload_value
+  for k in next, tb do
     if rawget(ta, k) == nil then return false end
   end
   return true
@@ -215,7 +215,7 @@ local function fits(v: any, spec: Shape.Node): boolean
   if kind == "list" then
     if not Json.is_array(t) then return false end
     local n = 0
-    for k, e in next, t do -- checked: overload_value
+    for k, e in next, t do
       if not (k is integer) or k < 1 or not fits(e, assert(spec.of)) then return false end
       if k > n then n = k end
     end
@@ -239,12 +239,12 @@ local function fits(v: any, spec: Shape.Node): boolean
     return found ~= nil and fits(v, found)
   end
   if kind == "map" then
-    for k, e in next, t do -- checked: overload_value
+    for k, e in next, t do
       if not (k is string) or not fits(e, assert(spec.of)) then return false end
     end
     return true
   end
-  for k in next, t do -- checked: overload_value
+  for k in next, t do
     if not (k is string) or assert(spec.fields)[k] == nil then return false end
   end
   for _, name in ipairs(names_of(spec)) do
@@ -255,23 +255,24 @@ local function fits(v: any, spec: Shape.Node): boolean
   return true
 end
 
-local function total<T>(r: Recipe, typed: Shape.Typed<T>): boolean, string
+local function total<T is Some>(r: Recipe, typed: Shape.Typed<T>): boolean, string
   local spec = typed.node
   local value = gen_value(r, spec, 4, false)
   local out, err = Shape.into(value, typed.spec)
   -- The same value gets the same failure on every call.
   local _, again_err = Shape.into(value, typed.spec)
-  if again_err ~= err then
-    return false, ("two calls answered %q and %q"):format(err, again_err)
+  if tostring(again_err) ~= tostring(err) then
+    return false, ("two calls answered %q and %q"):format(tostring(err), tostring(again_err))
   end
-  if err ~= "" then
-    if out ~= nil then return false, "a failure answered a value" end
-    if err:sub(1, 1) ~= "$" then return false, "a failure without a path: " .. err end
+  if out == nil then
+    if err.message:sub(1, 1) ~= "$" then
+      return false, "a failure without a path: " .. tostring(err)
+    end
     return true, ""
   end
   if not fits(out, spec) then return false, "the answer is not its shape" end
   local again, err2 = Shape.into(out, typed.spec)
-  if err2 ~= "" then return false, "the answer does not fit its own shape: " .. err2 end
+  if again == nil then return false, "the answer does not fit its own shape: " .. tostring(err2) end
   if not same(out, again) then return false, "the answer changed on a second walk" end
   return true, ""
 end
@@ -280,6 +281,42 @@ local function check_total(input: string): boolean, string
   local r: Recipe = { bytes = input, at = 0 }
   if byte(r, 3) == 0 then return total(r, PLAIN) end
   return total(r, WIDE)
+end
+
+--- A miss as text, to compare two.
+local function told(miss: Shape.Miss): string
+  local parts: mut {string} = { miss.code, miss.message }
+  for _, step in ipairs(miss.steps) do
+    parts[#parts + 1] = if step is integer then "#" .. tostring(step) else step end
+  end
+  return table.concat(parts, "|")
+end
+
+--- What `misses` finds agrees with `check`: nothing where the value fits, and else the same miss first, then each
+--- where no other is.
+local function agrees<T is Some>(r: Recipe, typed: Shape.Typed<T>): boolean, string
+  local value = gen_value(r, typed.node, 4, false)
+  local misses = typed.spec.misses!(value)
+  local fit, miss = typed.spec.check(value)
+  if fit then return #misses == 0, "a value that fits has misses" end
+  local first = misses[1]
+  if first == nil then return false, "a value refused has no miss: " .. told(miss) end
+  if told(first) ~= told(miss) then return false, told(first) .. " is not first: " .. told(miss) end
+  if #misses > Shape.MOST_MISSES then return false, "more misses than the most" end
+  local seen: mut {string: boolean} = {}
+  for _, each in ipairs(misses) do
+    local place = told({ code = "type", message = "", steps = each.steps })
+    if seen[place] == true then return false, "two misses at " .. place end
+    seen[place] = true
+  end
+  return true, ""
+end
+
+local function check_misses(input: string): boolean, string
+  local r: Recipe = { bytes = input, at = 0 }
+  local strict = byte(r, 2) == 0
+  if byte(r, 3) == 0 then return agrees(r, if strict then PLAIN:strict() else PLAIN end) end
+  return agrees(r, if strict then WIDE:strict() else WIDE end)
 end
 
 --- `value` with each hole of a list, which a null read without a stand-in
@@ -311,7 +348,7 @@ end
 --- A value that fits, encoded and decoded, with nulls kept or not:
 --- the decoded value still fits, its result is its shape, and the result
 --- re-encodes and reads back as itself.
-local function through_json<T>(r: Recipe, typed: Shape.Typed<T>): boolean, string
+local function through_json<T is Some>(r: Recipe, typed: Shape.Typed<T>): boolean, string
   local spec = typed.node
   local value = gen_value(r, spec, 4, true)
   local text, eerr = Json.encode_any(value)
@@ -321,7 +358,7 @@ local function through_json<T>(r: Recipe, typed: Shape.Typed<T>): boolean, strin
   local decoded, derr = Json.decode(text, opts)
   if derr ~= nil then return false, "its text did not decode: " .. tostring(derr) end
   local out, err = Shape.into(decoded, typed.spec)
-  if err ~= "" then return false, ("%s no longer fits: %s"):format(text, err) end
+  if out == nil then return false, ("%s no longer fits: %s"):format(text, err) end
   if not fits(out, spec) then return false, text .. ": the answer is not its shape" end
   local again_text, aerr = Json.encode_any(filled(out))
   if again_text == nil then
@@ -332,7 +369,7 @@ local function through_json<T>(r: Recipe, typed: Shape.Typed<T>): boolean, strin
   local got1, why1 = Json.decode(again_text, opts)
   assert(got1 ~= nil, tostring(why1))
   local again, err2 = Shape.into(got1, typed.spec)
-  if err2 ~= "" then return false, again_text .. " does not fit: " .. err2 end
+  if again == nil then return false, again_text .. " does not fit: " .. tostring(err2) end
   if not same(out, again) then return false, again_text .. " read back as another answer" end
   return true, ""
 end
@@ -346,7 +383,7 @@ end
 --- A strict record given a value that fits it but for one key it does
 --- not name -- a string or an integer, whatever its value, [`Json.null`]
 --- included -- refuses it, and names that key.
-local function strictly<T>(r: Recipe, typed: Shape.Typed<T>): boolean, string
+local function strictly<T is Some>(r: Recipe, typed: Shape.Typed<T>): boolean, string
   local strict = typed:strict()
   local spec = strict.node
   local value = gen_value(r, spec, 4, true) as {any: any} -- declared: key_type -- checked: cast_refused
@@ -363,11 +400,13 @@ local function strictly<T>(r: Recipe, typed: Shape.Typed<T>): boolean, string
   end
   value[extra] = STRAYS[byte(r, #STRAYS) + 1]
   local out, err = Shape.into(value, strict.spec)
-  if err == "" or out ~= nil then return false, "a strict record admitted an unknown key" end
+  if out ~= nil then return false, "a strict record admitted an unknown key" end
   if want ~= nil then
-    if err ~= want then return false, ("wanted %q, got %q"):format(want, err) end
-  elseif err:sub(-13) ~= ": unknown key" or err:find("^%$[%.%[]") == nil then
-    return false, "an unknown key reported as " .. err
+    if tostring(err) ~= want then
+      return false, ("wanted %q, got %q"):format(want, tostring(err))
+    end
+  elseif tostring(err):sub(-13) ~= ": unknown key" or tostring(err):find("^%$[%.%[]") == nil then
+    return false, "an unknown key reported as " .. tostring(err)
   end
   return true, ""
 end
@@ -383,6 +422,14 @@ local function fuzz_into_is_total_and_its_answer_fits_its_shape(): Fuzz.Target
     name = "shape into total",
     gen = function(src: Fuzz.Source): string return Fuzz.bytes(src, 200) end,
     check = check_total,
+  })
+end
+
+local function fuzz_misses_agree_with_the_check(): Fuzz.Target
+  return Fuzz.target({
+    name = "shape misses",
+    gen = function(src: Fuzz.Source): string return Fuzz.bytes(src, 200) end,
+    check = check_misses,
   })
 end
 

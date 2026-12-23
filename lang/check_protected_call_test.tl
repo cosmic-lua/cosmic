@@ -84,17 +84,37 @@ local function test_a_protected_call_takes_a_function_that_answers_any_number_of
       "local okay, a, b = xpcall(many, function(e: any): string return tostring(e) end)\nprint(okay, a, b)\n", "true\tx\ty")
 end
 
+--- A function that returns alternatives goes to `pcall` as it is: the call returns `true` before each of its lists, or
+--- `false` and the error.
+local function test_a_function_that_returns_alternatives_is_called_protected()
+  local get = "local function get(n: integer): (integer) | (nil, string, integer)\n  if n > 0 then return n end\n" ..
+    "  if n < 0 then error(\"boom\") end\n  return nil, \"none\", 7\nend\n"
+  stands(get .. "print(pcall(get, 1))\nprint(pcall(get, 0))\nlocal okay, _ = pcall(get, -1)\nprint(okay)\n", "true\t1,true\tnil\tnone\t7,false")
+  assert(type_of(get .. "local okay, v = pcall(get, 1)\nif okay then\n  local seen = v\nend\n", "seen") == "integer?")
+  refused(get .. "local okay, v = pcall(get, 1)\nif okay then\n  local s: string = v\nend\n", "not_assignable")
+  refused(get .. "local okay, v = pcall(get, \"x\")\n", "overload_none")
+  refused(get .. "local okay, v = pcall(get)\n", "overload_none")
+  refused(get .. "pcall(get, 1)\n", "failure_ignored")
+  -- A literal says its lists too, and a handler returns the error.
+  stands("local okay, v, why = pcall(function(): (integer) | (nil, string)\n  return nil, \"x\"\nend)\nprint(okay, v, why)\n",
+    "true\tnil\tx")
+  local handler = "local function handler(e: any): integer\n  return 9\nend\n"
+  stands(get .. handler .. "print(xpcall(get, handler, 0))\nprint(xpcall(get, handler, -1))\n", "true\tnil\tnone\t7,false\t9")
+  assert(type_of(get .. handler .. "local okay, v = xpcall(get, handler, 1)\nif not okay then\n  local seen = v\nend\n", "seen") ==
+      "integer | string")
+end
+
 --- A refused call of a builtin with many overloads names the few that take as many arguments as it gives, counts the
---- rest, and says how a function that returns alternatives goes to `pcall`.
+--- rest, and says what `pcall` takes.
 local function test_a_refused_protected_call_names_its_nearest_overloads_and_counts_the_rest()
-  local r = Programs.run(HEAD .. "local function f(a: integer, b: integer): (integer) | (nil, string)\n" ..
-      "  if a > b then return a end\n  return nil, \"no\"\nend\nlocal okay, v = pcall(f, 1, 2)\n")
+  local r = Programs.run(HEAD .. "local function f(a: integer, b: integer): integer, integer, integer, integer\n" ..
+      "  return a, b, a, b\nend\nlocal okay, v = pcall(f, 1, 2)\n")
   assert(#r.errors == 1 and r.errors[1].code == "overload_none", Programs.codes(r))
   local fix = assert(r.errors[1], "the refusal of the call").fix
   assert(fix:find("function<T, U>((function(T, U)), T, U)", 1, true) ~= nil, fix)
   assert(fix:find("too many arguments", 1, true) == nil, fix)
   assert(fix:find("; and %d+ more overloads? of `pcall` refused$") ~= nil, fix)
-  assert(fix:find("closure that binds its values", 1, true) ~= nil, fix)
+  assert(fix:find("takes a function that answers at most 3 values", 1, true) ~= nil, fix)
   assert(#fix < 1500, tostring(#fix))
 end
 
@@ -157,6 +177,40 @@ local function test_a_protected_call_ties_its_locals()
   refused(head .. "local good, v = pcall(f, 1)\nprint(v + 1)\n", "any_use")
   stands(head .. "local good, v = xpcall(f, handler, 1)\nif good then\n  print(v + 1)\nelse\n  print(v .. \"!\")\nend\n", "3")
   assert(type_of(head .. "local good, v = xpcall(f, handler, 1)\nif not good then\n  local seen = v\nend\n", "seen") == "string")
+end
+
+--- Lists may be told apart past their first value, and each value that some of them could not give tells them apart.
+local function test_a_test_of_any_of_the_locals_narrows_the_others()
+  local late = "local function late(n: integer): (string, true, integer) | (string, false)\n  if n > 0 then\n    return \"a\", true, n\n" ..
+    "  end\n  return \"b\", false\nend\nlocal name, good, v = late(2)\n"
+  stands(late .. "if good then\n  print(name, v + 1)\nend\n", "a\t3")
+  assert(type_of(late .. "if not good then\n  local seen = v\nend\n", "seen") == "nil")
+  refused(late .. "if good then\n  print(v .. \"!\")\nend\n", "concat_type")
+  refused(late .. "name = \"c\"\nif good then\n  print(name, v + 1)\nend\n", "nil_not_allowed")
+  refused(late .. "print(name, good, v + 1)\n", "nil_not_allowed")
+  -- The failure may be tested in place of the value.
+  local parse = "local function parse(s: string): (boolean) | (nil, string)\n  if s == \"\" then\n    return nil, \"empty\"\n  end\n" ..
+    "  return s == \"y\"\nend\n"
+  stands(parse .. "local v, why = parse(\"n\")\nif why ~= nil then\n  print(why)\nelse\n  print(not v)\nend\n", "true")
+  assert(type_of(parse .. "local v, why = parse(\"\")\nif why == nil then\n  local seen = v\nend\n", "seen") == "boolean")
+end
+
+--- Each test rules lists out for the tests after it.
+local function test_tests_of_two_locals_together_select_a_list()
+  local three = "local function three(n: integer): (true, integer) | (false, true, string) | (false, false, number)\n  if n > 0 then\n" ..
+    "    return true, n\n  elseif n == 0 then\n    return false, true, \"s\"\n  end\n  return false, false, 1.5\nend\n" ..
+    "local a, b, c = three(0)\n"
+  stands(three .. "if a then\n  print(b + 1)\nelseif b then\n  print(c .. \"!\")\nelse\n  print(c + 1)\nend\n", "s!")
+  refused(three .. "if a then\n  print(b + 1)\nelseif b then\n  print(c + 1)\nend\n", "operand_type")
+  -- The first list has a true value there too, so `b` alone does not say that `c` is a string.
+  refused(three .. "if b then\n  print(c .. \"!\")\nend\n", "condition_type nil_not_allowed")
+  -- What one branch rules out is not known after it.
+  refused(three .. "if a then\n  print(b)\nend\nif b == true then\n  print(c .. \"!\")\nend\n", "nil_not_allowed")
+  -- A protected call of a function that returns a value or a failure.
+  local inner = "local function get(n: integer): (integer) | (nil, string)\n  if n > 0 then\n    return n\n  end\n  return nil, \"low\"\nend\n" ..
+    "local good, v, why = pcall(get, 0)\n"
+  stands(inner .. "if good then\n  if v == nil then\n    print(#why)\n  else\n    print(v + 1)\n  end\nend\n", "3")
+  refused(inner .. "if v == nil then\n  print(#why)\nend\n", "nil_not_allowed")
 end
 
 local function test_an_assignment_to_any_of_the_locals_ends_the_tie()

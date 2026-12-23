@@ -50,7 +50,8 @@
 --- what was not granted is not there, in its own pid namespace, with at
 --- most 512 processes; on macOS under Seatbelt. A process holds at
 --- most 4096 files open. TMPDIR is a fresh
---- temporary directory, and the environment holds PATH, LANG, LC_ALL
+--- temporary directory (with --commands, one in the commands' home,
+--- below, where a program written to it runs), and the environment holds PATH, LANG, LC_ALL
 --- and TERM alone (JAVA_HOME and the like are not passed), so no key
 --- of yours reaches a command; with --network, SSL_CERT_FILE too, and
 --- the file it names is read; on Linux USER
@@ -76,8 +77,14 @@
 --- zig that your own cosmic cache holds (its bootstrap and zig
 --- directories) are read there, and COSMIC_CACHE_SEED names the cache, so
 --- bin/cosmic copies them into the commands' home and builds with no
---- --network. On Linux a command's /tmp runs no file, so there a test that
---- runs a program it wrote needs TMPDIR="$HOME".
+--- --network.
+---
+--- With --commands under --sandbox write, TMPDIR is a directory in that
+--- home (agent-tmp.XXXXXX/tmp), made for the session's run worker and removed
+--- with it ([`cosmic.agent.worker`]), so a test or a build that writes a
+--- program to its temporary directory runs it. /tmp itself runs no file.
+--- As the rest of the home, it is there for the commands of the other
+--- sessions live meanwhile.
 ---
 --- On Linux, commands may hold what they run to less (the nest
 --- promise), so a test runner that sandboxes its tests runs. The price:
@@ -177,9 +184,8 @@ local record Policy
     --- More paths, each with its letters of "rwxc".
     grants: {Sandbox.Path}
     --- On macOS, the mark that finds the processes of the run's commands
-    --- at its end ([`Sandbox.mark`]): its grant is added, read only, though
-    --- it lies in the agent's data, which `kept_out` names.
-    mark?: Sandbox.Mark
+    --- at its end ([`Sandbox.mark`]).
+    mark?: string
     --- Directories below the working directory, there or not yet, each
     --- absolute or relative to it: a repository at one or below it is not
     --- held read-only, in mode write, so a command may make and change
@@ -239,6 +245,8 @@ local record Policy
     connect: {string}
     --- The variables passed on to it, by name.
     env: {string}
+    --- More variables set for it, beside `COSMIC_AGENT_HELD`.
+    set_env?: {string: string}
     --- What each MCP server it starts over stdio is held to.
     servers: {Sandbox.Policy}
   end
@@ -1450,8 +1458,6 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     end
     grants[#grants + 1] = g
   end
-  local mark = config.mark
-  if mark ~= nil then grants[#grants + 1] = mark.grant end
   local executable = config.executable
   if executable ~= nil then
     local real, _ = Fs.absolute(executable)
@@ -1600,7 +1606,8 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   end
   local own: Sandbox.Policy = {
     grants = grants,
-    setup = { tmp = true, set_env = env_of(linux, home, if config.path ~= nil then real_path(config.path) else nil end, cert, seed) },
+    setup = { tmp = true, set_env = env_of(linux, home, if config.path ~= nil then real_path(config.path) else nil end, cert, seed),
+      mark = config.mark },
     -- On Linux a root of its own: what it was not granted is not there,
     -- and it owns what it was, whoever runs the agent. macOS has no
     -- namespaces to give it one.
@@ -1669,8 +1676,12 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
   for _, name in ipairs(session.env) do
     grants[#grants + 1] = { env = name }
   end
-  local session_policy, why = Sandbox.union({ grants = grants, isolate = { "file" }, limits = { open_files = open_files() },
-    setup = { tmp = true, set_env = { COSMIC_AGENT_HELD = "1" } } })
+  local set_env: mut {string: string} = { COSMIC_AGENT_HELD = "1" }
+  for name, value in pairs(session.set_env or {}) do
+    set_env[name] = value
+  end
+  local session_policy, why = Sandbox.union({ grants = grants, isolate = { "file" },
+    limits = { open_files = open_files() }, setup = { tmp = true, set_env = set_env } })
   if session_policy == nil then return nil, tostring(why) end
   return session_policy, ""
 end
@@ -2509,7 +2520,12 @@ function Policy.describe(p: Sandbox.Policy, home?: string): {string}
   local profiles = Sandbox.profiles(p)
   if #profiles > 0 then out[#out + 1] = "profiles: " .. table.concat(profiles, " ") end
   if setup.tmp == true then
-    out[#out + 1] = "tmp: a fresh /tmp for each command, removed after it"
+    local runs = false
+    for _, g in ipairs(grants) do
+      if g.path == kept and g.letters == "rwxc" then runs = true end
+    end
+    out[#out + 1] = "tmp: a fresh /tmp for each command, removed after it" ..
+      (if runs then "; with --commands, TMPDIR is a fresh directory in the home, where programs run" else "" end)
   end
   out[#out + 1] = "calls: " .. table.concat(Sandbox.calls(p), " ")
   out[#out + 1] = "isolate: " .. (if p.isolate ~= nil then table.concat(p.isolate, " ") else "none" end)

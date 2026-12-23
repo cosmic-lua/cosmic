@@ -13,6 +13,8 @@ local String = require("cosmic.string")
 local Tar = require("cosmic.tar")
 local type Failure = require("cosmic.failure")
 local Bench = require("cosmic.bench")
+local FailureFixture = require("internal.build.failure_fixture")
+local FailingReaderFixture = require("internal.build.failing_reader_fixture")
 
 -- The next entry of `r`, which must be there.
 local function entry_of(r: Tar.Reader): Tar.Entry
@@ -415,6 +417,16 @@ local function test_global_pax_headers_keep_only_the_keys_the_reader_uses()
   assert(entry.kind == "other" and entry.mtime == 12345, entry.kind .. " " .. tostring(entry.mtime))
 end
 
+--- A pax time is read to its second, and one no integer holds is passed over.
+local function test_a_pax_mtime_past_64_bits_is_passed_over()
+  for text, want in pairs({ ["1.9"] = 1, ["-1.5"] = -2, ["1e300"] = 0, ["-1e300"] = 0, ["9223372036854775808"] = 0 }) do
+    local rec = pax_rec("mtime", text)
+    local entry = entry_of(Tar.reader(Stream.from_string(header("PaxHeaders/f", "x", #rec) .. padded(rec) ..
+        header("f", "0", 0) .. END)))
+    assert(entry.mtime == want and math.type(entry.mtime) == "integer", text .. ": " .. tostring(entry.mtime))
+  end
+end
+
 local function test_a_nul_byte_inside_a_gnu_long_name_is_refused()
   local name = "evil\0/../../x\0"
   local raw = header("././@LongLink", "L", #name) .. padded(name) .. header("f", "0", 0) .. END
@@ -718,37 +730,11 @@ local function test_a_header_with_a_checksum_over_high_bytes_is_read()
   assert(entry.path == ("\200"):rep(30), entry.path)
 end
 
---- `why`'s kind, errno and path and its words, said in an assertion.
-local function said(why?: Failure): string
-  if why == nil then return "no failure" end
-  return why.kind .. " " .. tostring(why.errno) .. " " .. tostring(why.path) .. ": " .. tostring(why)
-end
+local said = FailureFixture.said
 
---- Whether `why` is a failure of `kind`, `errno` and `path`.
-local function is_failure(why: Failure?, kind: Failure.Kind, errno: integer, path?: string): boolean
-  return why ~= nil and why.kind == kind and why.errno == errno and why.path == path
-end
+local is_failure = FailureFixture.is_failure
 
---- What [`failing_after`] returns.
-local class FailingAfter is Stream.Reader
-  mut data: string
-  failure: Failure
-
-  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
-    local data = self.data
-    if data == "" then return nil, self.failure end
-    self.data = ""
-    return data
-  end
-
-  function close(self): (true) | (nil, Failure) return true end
-end
-
---- A Reader that gives `data`, as one read, then fails with `failure`.
-local function failing_after(data: string, failure: Failure): Stream.Reader
-  local r: FailingAfter = { data = data, failure = failure, skip = nil }
-  return r
-end
+local failing_after = FailingReaderFixture.after
 
 local function test_a_failing_source_gives_the_reader_its_failure_as_it_is()
   local timeout = Failure.timeout("read of /dev/tty", "/dev/tty")

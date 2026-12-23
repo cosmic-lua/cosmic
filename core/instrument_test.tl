@@ -28,7 +28,6 @@ local function test_only_the_checked_core_instruments()
     drop_capabilities = function() local _, _ = testing.drop_capabilities() end,
     c_heap = function() testing.c_heap() end,
     fail_at = function() testing.fail_at() end,
-    live_transfers = function() testing.live_transfers() end,
     executable_path = function() testing.executable_path(4096) end,
     mountinfo_local_flock = function() testing.mountinfo_local_flock("", "0:1") end,
   }
@@ -45,7 +44,7 @@ end
 
 --- Every core's AWS-LC seeds its generator from the kernel (getrandom
 --- on Linux, getentropy on macOS), not from CPU jitter entropy, which
---- build.zig compiles out. A build that turned jitter back on, or lost
+--- vendor_libs.zig compiles out. A build that turned jitter back on, or lost
 --- the define on one target, fails here on that target, except on a
 --- Linux VM that AWS-LC finds can be cloned (sysgenid), where it takes
 --- the kernel's seed anyway.

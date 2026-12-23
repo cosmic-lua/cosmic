@@ -205,9 +205,10 @@ local function test_a_denied_packet_costs_no_scan_of_the_sources()
   assert(lots < few * 10 + Clock.ms(5), ("10 sources: %d ns, 20000 sources: %d ns"):format(few, lots))
 end
 
---- A denied UDP datagram against four rules of 20000 sources each.
+--- A denied UDP datagram against four rules of 2000 sources each: each call makes the filter again, and with 20000
+--- that alone took a run past its time.
 local function bench_denied_udp_many_sources(b: Bench.B)
-  local f = NodeFilter.new(many_sources(20000))
+  local f = NodeFilter.new(many_sources(2000))
   local stranger = udp("100.127.255.254", 5000, SELF, 80)
   b.reset()
   for _ = 1, b.n do

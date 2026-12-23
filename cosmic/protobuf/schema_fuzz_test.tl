@@ -130,20 +130,21 @@ end
 
 --- What holds of one codec over `input`: it returns a record or a reason, and a record goes to bytes and back to
 --- the same bytes.
-local function settles<T>(codec: Schema.Codec<T>, input: string, opts?: Schema.DecodeOptions): boolean, string
+local function settles<T is Some>(codec: Schema.Codec<T>, input: string, opts?: Schema.DecodeOptions): boolean, string
   -- A raise fails the property: [`Fuzz.run`] runs the check protected.
   local value, why = codec:decode(input, opts)
   if value == nil then
-    if why == "" then return false, "decode answered neither a record nor a reason" end
+    if why.message == "" then return false, "decode answered neither a record nor a reason" end
     return true, ""
   end
-  if why ~= "" then return false, "decode answered a record and a reason: " .. why end
   local bytes, trouble = codec:encode(value)
-  if bytes == nil then return false, "what was read is not written: " .. trouble end
+  if bytes == nil then return false, "what was read is not written: " .. tostring(trouble) end
   local again, unread = codec:decode(bytes, opts)
-  if again == nil then return false, "what was written is not read: " .. unread end
+  if again == nil then return false, "what was written is not read: " .. tostring(unread) end
   local rewritten, unwritten = codec:encode(again)
-  if rewritten == nil then return false, "what was read twice is not written: " .. unwritten end
+  if rewritten == nil then
+    return false, "what was read twice is not written: " .. tostring(unwritten)
+  end
   if rewritten ~= bytes then return false, "a second round writes other bytes than the first" end
   return true, ""
 end
@@ -178,7 +179,7 @@ local function fuzz_a_record_that_keeps_loses_no_field_it_does_not_name(): Fuzz.
       local kept = KEPT:decode(input)
       if kept == nil then return true, "" end
       local bytes, why = KEPT:encode(kept)
-      if bytes == nil then return false, "what was read is not written: " .. why end
+      if bytes == nil then return false, "what was read is not written: " .. tostring(why) end
       local before, after = assert(Protobuf.decode(input)), assert(Protobuf.decode(bytes))
       for _, number in ipairs({ 2, 3, 4, 5, 24, 25, 26 }) do
         if #before:repeated_bytes(number) ~= #after:repeated_bytes(number) or before:int(number) ~= after:int(number) or
@@ -213,7 +214,7 @@ local function fuzz_a_lenient_decode_reads_what_a_strict_one_reads_as_it_does():
       if strict == nil then return true, "" end
       local lenient, why = EVERY:decode(input, { lenient = true })
       if lenient == nil then
-        return false, "a lenient decode fails what a strict one reads: " .. why
+        return false, "a lenient decode fails what a strict one reads: " .. tostring(why)
       end
       if EVERY:encode(lenient) ~= EVERY:encode(strict) then
         return false, "a lenient decode reads other values than a strict one where both read"

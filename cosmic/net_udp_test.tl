@@ -23,11 +23,12 @@ end
 local function test_each_datagram_arrives_whole_with_its_sender()
   local receiver <close> = bound()
   local sender <close> = bound()
-  for _, data in ipairs({ "one", "", string.rep("x", 9000), "four" }) do
+  for _, data in ipairs({ "one", "", string.rep("x", 9000), "four\0five" }) do
     assert(sender:send(data, receiver.address))
   end
   -- Whole, each once, in whatever order: UDP promises none.
-  local waiting: mut {string: boolean} = { one = true, [""] = true, [string.rep("x", 9000)] = true, four = true }
+  local waiting: mut {string: boolean} = { one = true, [""] = true, [string.rep("x", 9000)] = true,
+    ["four\0five"] = true }
   for _ = 1, 4 do
     local packet = assert(receiver:receive())
     assert(waiting[packet.data] == true, "a datagram of " .. tostring(#packet.data) .. " bytes")
@@ -77,6 +78,16 @@ local function test_a_closed_socket_refuses_and_closes_again()
   assert(packet == nil and receive_why.message == "net: the socket is closed", receive_why)
 end
 
+local function test_a_socket_of_a_close_local_is_closed_with_its_scope()
+  local function port_of(): integer
+    local held <close> = bound()
+    return assert(held.address.port)
+  end
+  -- The port is free again, which it is not while the socket is open.
+  local again <close> = assert(Net.datagram(Net.udp("127.0.0.1", port_of())))
+  assert(again.address.port ~= 0)
+end
+
 local function test_closing_ends_a_task_waiting_to_receive()
   Poll.run(function()
     local socket = bound()
@@ -117,8 +128,10 @@ local function test_send_waits_no_longer_than_the_socket_does_once_it_is_set()
 end
 
 local function test_a_name_is_refused_not_looked_up()
-  local socket, why = Net.datagram(Net.udp("localhost", 0))
-  assert(socket == nil and tostring(why):find("not a numeric IPv4 or IPv6 address", 1, true) ~= nil, why)
+  for _, host in ipairs({ "localhost", "2130706433", "0x7f.0.0.1", "127.1", "127.0.0.1\0evil" }) do
+    local socket, why = Net.datagram(Net.udp(host, 0))
+    assert(socket == nil and tostring(why):find("not a numeric IPv4 or IPv6 address", 1, true) ~= nil, host .. ": " .. tostring(why))
+  end
   local sender <close> = bound()
   local sent, send_why = sender:send("x", Net.udp("localhost", 9))
   assert(not sent and send_why.message:find("not a numeric IPv4 or IPv6 address", 1, true) ~= nil, send_why)
@@ -127,7 +140,7 @@ end
 local function test_a_port_in_use_is_refused()
   local first <close> = bound()
   local second, why = Net.datagram(Net.udp("127.0.0.1", assert(first.address.port)))
-  assert(second == nil and tostring(why):find("127.0.0.1:", 1, true) == 1, why)
+  assert(second == nil and tostring(why):find("^127%.0%.0%.1:%d+: Address in use") ~= nil, why)
 end
 
 local function test_what_is_no_datagram_raises()
@@ -184,4 +197,81 @@ local function test_lookups_one_after_another_in_a_run_each_answer_at_once()
   for i, ns in ipairs(took) do
     assert(ns < Clock.ms(1500), "lookup " .. tostring(i) .. " took " .. tostring(ns // 1000000) .. " ms")
   end
+end
+
+--- A cancelled task's receive fails though a datagram is queued, which it
+--- leaves for the next call.
+local function test_a_cancelled_tasks_receive_leaves_a_queued_datagram()
+  local receiver <close> = bound()
+  local sender <close> = bound()
+  assert(sender:send("queued", receiver.address))
+  assert(Poll.readable(receiver.fd, Clock.seconds(5)))
+  local kind = ""
+  Poll.run(function()
+    local task = Poll.spawn(function()
+      local slept, _ = Clock.sleep(Clock.seconds(5))
+      assert(not slept)
+      local packet, why = receiver:receive()
+      assert(packet == nil, "a cancelled task took a datagram")
+      kind = why.kind
+    end)
+    assert(Clock.sleep(0))
+    task:cancel()
+    assert(task:join())
+  end)
+  assert(kind == "cancelled", kind)
+  assert(assert(receiver:receive(0)).data == "queued")
+end
+
+--- So does one whose wait has ended, but that is cancelled before it goes on.
+local function test_a_receive_cancelled_as_its_datagram_comes_leaves_it()
+  local receiver <close> = bound()
+  local sender <close> = bound()
+  local kind = ""
+  Poll.run(function()
+    -- Waits first, so the datagram wakes it first, in the same turn.
+    local reading: Poll.Task?
+    local cancelling = Poll.spawn(function()
+      assert(Poll.readable(receiver.fd, Clock.seconds(5)))
+      assert(reading):cancel()
+    end)
+    assert(Clock.sleep(0))
+    local waiting = Poll.spawn(function()
+      local packet, why = receiver:receive()
+      assert(packet == nil, "a cancelled task took a datagram")
+      kind = why.kind
+    end)
+    reading = waiting
+    assert(Clock.sleep(0))
+    assert(sender:send("queued", receiver.address))
+    assert(cancelling:join())
+    assert(waiting:join())
+  end)
+  assert(kind == "cancelled", kind)
+  assert(assert(receiver:receive(0)).data == "queued")
+end
+
+--- A task that always has a datagram queued gives the others a turn, so
+--- one of them can cancel it.
+local function test_a_receive_that_never_waits_can_be_cancelled()
+  local socket <close> = bound()
+  assert(socket:send("again", socket.address))
+  local kind = ""
+  Poll.run(function()
+    local busy = Poll.spawn(function()
+      local began = Clock.monotonic_ns()
+      while Clock.monotonic_ns() - began < Clock.seconds(5) do
+        local packet, why = socket:receive()
+        if packet == nil then
+          kind = why.kind
+          return
+        end
+        assert(socket:send(packet.data, socket.address))
+      end
+    end)
+    assert(Clock.sleep(Clock.ms(1)))
+    busy:cancel()
+    assert(busy:join())
+  end)
+  assert(kind == "cancelled", kind)
 end

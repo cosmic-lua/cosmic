@@ -4,6 +4,7 @@
 --- local headscale sent, decompressed, one per line, with a tailscaled
 --- peer that went down and up again; the peer's Hostinfo is cut short.
 local ControlMap = require("cosmic.tailnet.control_map")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local TailKey = require("cosmic.tailnet.key")
@@ -35,7 +36,8 @@ local FIRST <const> = ('{"Node":%s,"Peers":[%s,%s],"Domain":"example.ts.net",' .
   '"DERPMap":{"Regions":{"1":{"RegionID":1,"RegionCode":"one","Nodes":[]},"9":null},' ..
   '"HomeParams":{"RegionScore":{"1":0.5}}},' ..
   '"UserProfiles":[{"ID":1,"LoginName":"me@example.com","DisplayName":"Me"},' ..
-  '{"ID":2,"LoginName":"two@example.com","DisplayName":"Two"},{"ID":3,"LoginName":"three@example.com",' ..
+  '{"ID":2,"LoginName":"two@example.com","DisplayName":"Two",' ..
+  '"ProfilePicURL":"https://example.com/two.png"},{"ID":3,"LoginName":"three@example.com",' ..
   '"DisplayName":"Three"},{"ID":5,"LoginName":"five@example.com","DisplayName":"Five"}],' ..
   '"PacketFilter":[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]}],' ..
   '"DNSConfig":{"Domains":["example.ts.net"]}}'):format(SELF, peer(5, 5, '"DERP":"127.3.3.40:5"'),
@@ -45,8 +47,13 @@ local function session(): ControlMap.Session
   return ControlMap.session(raw(1), raw(200))
 end
 
+--- `text` applied to `s`, as the control client decodes a message.
+local function apply(s: ControlMap.Session, text: string): (ControlMap.NetMap | false) | (nil, Failure)
+  return s:apply(assert(Json.decode_object(text, { null_value = Json.null })))
+end
+
 local function netmap(s: ControlMap.Session, text: string): ControlMap.NetMap
-  local got, why = s:apply(text)
+  local got, why = apply(s, text)
   if got == nil then error(tostring(why)) end
   assert(got ~= false, "a keep-alive where a map was wanted")
   return got
@@ -62,13 +69,11 @@ end
 
 local function test_keep_alive_and_a_first_response_with_no_node()
   local s = session()
-  assert(s:apply('{"KeepAlive":true}') == false)
-  local got, why = s:apply('{"Peers":[' .. peer(2, 2) .. "]}")
+  assert(apply(s, '{"KeepAlive":true}') == false)
+  local got, why = apply(s, '{"Peers":[' .. peer(2, 2) .. "]}")
   assert(got == nil and tostring(why):find("no Node") ~= nil, tostring(why))
-  assert(s:apply("[]") == nil)
-  assert(s:apply("not json") == nil)
   -- Go skips a keep-alive whatever else it holds.
-  assert(s:apply('{"KeepAlive":true,"Node":' .. SELF .. "}") == false)
+  assert(apply(s, '{"KeepAlive":true,"Node":' .. SELF .. "}") == false)
 end
 
 local function test_the_first_response_is_the_whole_map()
@@ -76,6 +81,8 @@ local function test_the_first_response_is_the_whole_map()
   assert(m.self.id == 1 and m.self.name == "me.example.ts.net." and m.self.hostname == "me")
   assert(m.self.key == raw(1) and m.self.machine == raw(200) and m.self.home_derp == 1)
   assert(m.node_key == raw(1) and m.machine_key == raw(200))
+  assert(table.concat(m.self.ips, ",") == "100.64.0.1,fd7a:115c:a1e0::1")
+  assert(m.self.ip_bytes[1] == "\100\64\0\1" and #m.self.ip_bytes == 2 and #m.self.ip_bytes[2]! == 16)
   assert(#m.self.addresses == 2 and m.self.allowed_ips[2] == "fd7a:115c:a1e0::1/128")
   assert(ids(m) == "2,5", ids(m))
   local two, five = m.peers[1]!, m.peers[2]!
@@ -87,9 +94,10 @@ local function test_the_first_response_is_the_whole_map()
   assert(m.domain == "example.ts.net")
   -- Only the profiles the self node and the peers name are kept.
   assert(m.user_profiles[1]!.login_name == "me@example.com" and m.user_profiles[2] ~= nil)
+  assert(m.user_profiles[1]!.picture_url == nil and m.user_profiles[2]!.picture_url == "https://example.com/two.png")
   assert(m.user_profiles[5]!.display_name == "Five" and m.user_profiles[3] == nil)
-  local regions = assert(Json.object_of(m.derp_map!["Regions"]))
-  assert(regions["1"] ~= nil and regions["9"] == nil, "a null region is dropped")
+  local regions = assert(m.derp_map!.regions)
+  assert(regions[1] ~= nil and regions[9] == nil, "a null region is dropped")
   assert(#m.packet_filter == 1)
   assert(Json.array_of(m.dns!["Domains"])![1] == "example.ts.net")
   assert(m.control_time == "")
@@ -121,10 +129,9 @@ local function test_deltas_change_peers_and_keep_the_rest()
   assert(seven.home_derp == 4 and seven.cap == 130 and seven.disco_key == raw(250))
   assert(#seven.endpoints == 2 and seven.endpoints[2] == "[2001:db8::1]:41641")
   -- A DERP map with no regions keeps the last ones, and the score of HomeParams.
-  local regions = assert(Json.object_of(m.derp_map!["Regions"]))
-  assert(regions["1"] ~= nil)
-  local params = assert(Json.object_of(m.derp_map!["HomeParams"]))
-  assert(Json.object_of(params["RegionScore"]) ~= nil)
+  local regions = assert(m.derp_map!.regions)
+  assert(regions[1] ~= nil)
+  assert(m.derp_map!.home_params!.region_score![1] == 0.5)
   -- What was not sent is kept.
   assert(m.domain == "example.ts.net" and m.self.id == 1 and #m.packet_filter == 1)
   assert(m.user_profiles[2] == nil, "a profile no node names any more is left out")
@@ -189,6 +196,8 @@ local function test_a_bad_response_changes_nothing()
     '{"PeersRemoved":["two"]}',
     '{"PeersChangedPatch":[{"NodeID":2,"Endpoints":"x"}],"PeersRemoved":[5]}',
     '{"Node":{"ID":1}}',
+    '{"PeersChanged":[' .. peer(9, 9):gsub("100%.64%.0%.9/32", "100.64.0/32") .. '],"PeersRemoved":[2]}',
+    '{"DERPMap":{"Regions":{"one":{"RegionID":1}}},"PeersRemoved":[2]}',
     '{"Domain":7}',
     '{"ControlTime":7}',
     '{"OnlineChange":{"2":"yes"}}',
@@ -198,7 +207,7 @@ local function test_a_bad_response_changes_nothing()
     '{"PeerSeenChange":{" 2":true}}',
   }
   for _, text in ipairs(cases) do
-    local got, why = s:apply(text)
+    local got, why = apply(s, text)
     assert(got == nil, text)
     assert(why.message:find("control_map") ~= nil, why.message)
   end
@@ -234,8 +243,8 @@ local function test_a_map_headscale_sent()
   assert(table.concat(m.self.addresses, ",") == "100.64.0.1/32,fd7a:115c:a1e0::1/128")
   assert(m.self.cap_map["https://tailscale.com/cap/ssh"] ~= nil and m.domain == "127.0.0.1")
   assert(m.user_profiles[1]!.login_name == "alice" and #m.packet_filter == 1)
-  local regions = assert(Json.object_of(m.derp_map!["Regions"]))
-  assert(regions["999"] ~= nil)
+  local regions = assert(m.derp_map!.regions)
+  assert(regions[999] ~= nil)
   assert(#m.peers == 1)
   local p = m.peers[1]!
   local go_key = assert(TailKey.parse_public("node",

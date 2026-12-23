@@ -1,0 +1,10 @@
+file: src/ldebug.c
+note: Coverage has the line hook for each instruction once a window. For calloc.
+--- find
+#include <stddef.h>
+#include <string.h>
+--- replace
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+--- end

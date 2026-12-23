@@ -1,18 +1,12 @@
 local Bench = require("cosmic.bench")
 local Diff = require("cosmic.diff")
 local Fuzz = require("cosmic.fuzz")
+local DrawFixture = require("internal.build.draw_fixture")
 
 --- How many random texts each property draws.
 local CASES <const> = 300
 
---- A generator of integers in [1, n], the same for a seed on every host.
-local function drawer(seed: integer): function(integer): integer
-  local state = seed
-  return function(n: integer): integer
-    state = (state * 1103515245 + 12345) % 2147483648
-    return (state // 65536) % n + 1
-  end
-end
+local drawer = DrawFixture.drawer
 
 --- Text of up to `most` lines drawn from `kinds` distinct lines, with no final newline in a quarter of them.
 local function text_of(draw: function(integer): integer, most: integer, kinds: integer): string

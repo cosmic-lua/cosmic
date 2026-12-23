@@ -265,11 +265,12 @@ local record relay_wire
   record Hello
     --- `name`: the hello names a server, in `name`. `no_sni`: a well-formed
     --- hello with no server_name extension, or an SSLv2-format hello (its
-    --- first four bytes judge it, and `consumed` is 4). `encrypted_sni`: it carries an
+    --- first three bytes judge it, and `consumed` is 3). `encrypted_sni`: it carries an
     --- Encrypted Client Hello (extension 0xfe0d) or an encrypted-SNI draft
     --- (0xffce, 0xff02, 0xff03), so any server_name it holds is only the
-    --- public name and is not given. `not_tls`: the bytes are not a TLS
-    --- handshake at all, so the relay's policy for other protocols applies.
+    --- public name and is not given. `not_tls`: the bytes do not begin with
+    --- a ClientHello, so the relay's policy for other protocols applies, and
+    --- [`hello_watch`] reads on.
     --- `malformed`: a TLS record or hello that breaks its own lengths, bytes
     --- after the hello in its last record, or a name that breaks the rules
     --- above.
@@ -289,9 +290,19 @@ local record relay_wire
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(HelloReader, chunk: string): Hello
     --- What the bytes fed say once no more will come, never `more`: a
-    --- hello that had begun, its first record header whole, is
-    --- `malformed`; anything shorter, or no handshake, is `not_tls`.
+    --- hello that had begun, first in its record and its message type read,
+    --- is `malformed`; anything shorter, or no hello, is `not_tls`.
     ended: function(HelloReader): Hello
+  end
+
+  --- Watches the bytes of a connection for a ClientHello behind records
+  --- that a server skips ([`hello_watch`]).
+  record HelloWatch
+    --- Feeds the next bytes: why they are refused once they show a hello,
+    --- then and for each later feed, else nil.
+    feed: function(HelloWatch, chunk: string): string?
+    --- Whether no later byte can show a hello: feeding it more is no use.
+    over: function(HelloWatch): boolean
   end
 end
 
@@ -705,10 +716,10 @@ end
 --- through 599, and `why` as the reason phrase, which the program's error
 --- shows (`403 not granted: --connect api.github.com:443`). The phrase is
 --- cut to visible ASCII, `?` for any other byte, and to 200 bytes. A 405
---- names the method allowed, and a 407 asks for Basic credentials
---- (`Proxy-Authenticate: Basic realm="cosmic sandbox"`). Raises on a status
---- outside 400 through 599.
-function relay_wire.connect_refusal(status: integer, why: string): string
+--- names the method allowed, and a 407 asks for Basic credentials of
+--- `realm` ("proxy" where nil), which holds no quote. Raises on a
+--- status outside 400 through 599.
+function relay_wire.connect_refusal(status: integer, why: string, realm?: string): string
   if status < 400 or status > 599 then
     error("connect_refusal: status must be from 400 to 599", 2)
   end
@@ -720,13 +731,13 @@ function relay_wire.connect_refusal(status: integer, why: string): string
   if status == 405 then
     extra = "Allow: CONNECT\r\n"
   elseif status == 407 then
-    extra = "Proxy-Authenticate: Basic realm=\"cosmic sandbox\"\r\n"
+    extra = ("Proxy-Authenticate: Basic realm=\"%s\"\r\n"):format(realm or "proxy")
   end
   return ("HTTP/1.1 %d %s\r\n%sConnection: close\r\nContent-Length: 0\r\n\r\n"):format(status, phrase, extra)
 end
 
 --- The SOCKS5 greeting at the start of `buf`, whole.
-local function read_greeting(buf: string, password: boolean): relay_wire.SocksGreeting
+local function read_greeting(buf: string, secret: string?): relay_wire.SocksGreeting
   if #buf < 1 then
     return { status = "more", consumed = 0 }
   end
@@ -738,7 +749,7 @@ local function read_greeting(buf: string, password: boolean): relay_wire.SocksGr
     return { status = "more", consumed = 0 }
   end
   local count = String.byte_at(buf, 2)
-  local want = if password then 2 else 0 end
+  local want = if secret ~= nil then 2 else 0 end
   if count == 0 then
     return { status = "refused", consumed = 0, method = 255, reason = "no authentication method offered" }
   end
@@ -751,7 +762,7 @@ local function read_greeting(buf: string, password: boolean): relay_wire.SocksGr
     end
   end
   return { status = "refused", consumed = 0, method = 255,
-    reason = if password then "the sandbox's token needs username/password authentication (method 0x02)" else
+    reason = if secret ~= nil then secret .. " needs username/password authentication (method 0x02)" else
       "no-authentication (method 0x00) was not offered" end }
 end
 
@@ -857,7 +868,7 @@ local function read_request(buf: string): relay_wire.SocksRequest
     end
     local g: mut {string} = {}
     for i = 0, 7 do
-      g[#g + 1] = ("%x"):format(String.byte_at(buf, 5 + 2 * i) * 256 + String.byte_at(buf, 6 + 2 * i))
+      g[#g + 1] = ("%x"):format((string.unpack(">I2", buf, 5 + 2 * i)))
     end
     local text, why = ipv6(table.concat(g, ":"))
     if text == nil then
@@ -886,7 +897,7 @@ local function read_request(buf: string): relay_wire.SocksRequest
   if size < at + 1 then
     return { status = "more", consumed = 0 }
   end
-  local port = String.byte_at(buf, at) * 256 + String.byte_at(buf, at + 1)
+  local port = string.unpack(">I2", buf, at)
   if port == 0 then
     return socks_refused("failure", "port 0")
   end
@@ -926,14 +937,14 @@ local function small_reader<T>(read: function(string): T, decided: function(T): 
 end
 
 --- Reads the SOCKS5 greeting from the bytes fed to it and picks the method:
---- no authentication (0x00), or with `password` set, only username and
---- password (0x02), which carries the sandbox's token. A greeting that
---- offers neither is refused with method 255, and one of another version
---- with no method, for the caller to close.
-function relay_wire.socks_greeting_reader(password?: boolean): relay_wire.SocksGreetingReader
-  local want = password == true
+--- no authentication (0x00), or with `secret` given, only username and
+--- password (0x02), which carries it; `secret` is what a refusal calls it
+--- ("the sandbox's token"). A greeting that does not offer the method is
+--- refused with method 255, and one of another version with no method, for
+--- the caller to close.
+function relay_wire.socks_greeting_reader(secret?: string): relay_wire.SocksGreetingReader
   local step = small_reader(function(held: string): relay_wire.SocksGreeting
-    return read_greeting(held, want)
+    return read_greeting(held, secret)
   end, function(answer: relay_wire.SocksGreeting): boolean
     return answer.status ~= "more"
   end)
@@ -1176,10 +1187,6 @@ function relay_wire.socks_reply_meaning(code: integer): string
   return meanings[code] or ("unknown reply code %d"):format(code)
 end
 
-local function u16(text: string, at: integer): integer
-  return String.byte_at(text, at) * 256 + String.byte_at(text, at + 1)
-end
-
 --- What a ClientHello says of its server: the name, or "" for none, and
 --- whether an extension encrypts it.
 local record ServerName
@@ -1207,7 +1214,7 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
   if at + 1 > size then
     return nil, Failure.new("ClientHello cipher suites past its end")
   end
-  local suites = u16(body, at)
+  local suites = string.unpack(">I2", body, at)
   if suites < 2 or suites % 2 == 1 or at + 1 + suites > size then
     return nil, Failure.new("ClientHello cipher suites past its end or odd")
   end
@@ -1226,7 +1233,7 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
   if at + 1 > size then
     return nil, Failure.new("ClientHello extensions length cut short")
   end
-  if u16(body, at) ~= size - at - 1 then
+  if string.unpack(">I2", body, at) ~= size - at - 1 then
     return nil, Failure.new("ClientHello extensions length does not reach the end of the hello")
   end
   at = at + 2
@@ -1237,8 +1244,8 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
     if at + 3 > size then
       return nil, Failure.new("ClientHello extension header past its end")
     end
-    local kind = u16(body, at)
-    local length = u16(body, at + 2)
+    local kind = string.unpack(">I2", body, at)
+    local length = string.unpack(">I2", body, at + 2)
     if at + 3 + length > size then
       return nil, Failure.new("ClientHello extension past its end")
     end
@@ -1251,7 +1258,7 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
     end
     if kind == 0 then
       local list = body:sub(at + 4, at + 3 + length)
-      if #list < 2 or u16(list, 1) ~= #list - 2 or #list == 2 then
+      if #list < 2 or string.unpack(">I2", list, 1) ~= #list - 2 or #list == 2 then
         return nil, Failure.new("server_name extension whose list length does not match")
       end
       local entry = 3
@@ -1259,7 +1266,7 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
         if entry + 2 > #list then
           return nil, Failure.new("server_name entry past its end")
         end
-        local entry_length = u16(list, entry + 1)
+        local entry_length = string.unpack(">I2", list, entry + 1)
         if entry + 2 + entry_length > #list then
           return nil, Failure.new("server_name entry past its end")
         end
@@ -1286,96 +1293,30 @@ local function malformed(why: string): relay_wire.Hello
   return { status = "malformed", consumed = 0, reason = why }
 end
 
---- The most payload bytes a TLS record holds: 2^14, and the 256 a
---- protected one may add (RFC 8446, 5.2).
-local MAX_RECORD <const> = 16384 + 256
-
 --- What a TLS record header says: a refusal, or the record's payload length
 --- (0 while the header is not judged yet).
 local record Header
   refusal?: relay_wire.Hello
   length: integer
-  --- How many bytes, from the header's first, judging it takes, where that
-  --- is more than its five.
-  need?: integer
 end
 
---- Whether the bytes of `data` from `at` are an alert record that holds a
---- warning, whatever its version, or nil while too few are there to say.
---- Between them, Go's and Java's servers skip one of any major version, and
---- nothing else of a major version that is not 3.
-local function warning_alert(data: string, at: integer): boolean?
-  for i, want in ipairs({ 21, -1, -1, 0, 2, 1 }) do
-    local got = data:byte(at + i - 1)
-    if got == nil then return nil end
-    if want >= 0 and got ~= want then return false end
-  end
-  return true
-end
-
---- Whether the bytes of `data` from `at`, where a record ended, begin
---- another a server may read a hello from or skip, or nil while too few
---- are there to say: a handshake record of a ClientHello or a HelloRequest,
---- of any version and any length (Java reads one past 2^14), an empty one
---- or any other TLS record of major version 3, a warning alert, or an
---- SSLv2-format hello.
-local function record_follows(data: string, at: integer): boolean?
-  local have = #data - at + 1
-  if have < 1 then return nil end
-  local kind = String.byte_at(data, at)
-  if kind >= 0x80 then
-    if have < 4 then return nil end
-    return data:byte(at + 2) == 1 and data:byte(at + 3) == 3
-  end
-  if kind == 22 then
-    if have < 5 then return nil end
-    if data:byte(at + 1) == 3 and u16(data, at + 3) == 0 then return true end
-    if have < 6 then return nil end
-    return String.byte_at(data, at + 5) <= 1
-  end
-  if kind < 20 or kind > 24 then return false end
-  if have < 2 then return nil end
-  if data:byte(at + 1) == 3 then return true end
-  return warning_alert(data, at)
-end
-
---- Judges first bytes that may be a TLS record other than a handshake
---- (`kind` 20 to 24 at `pos`: an alert, a change_cipher_spec, application
---- data, a heartbeat). A server may skip one and read a hello after it,
---- which the relay would carry unread: OpenSSL skips an empty
---- change_cipher_spec of any minor version, Go or Java a warning alert of
---- each. So one that another record follows is `malformed`. The same
---- bytes also begin messages of other protocols (a little-endian length of
---- 788, 14 03 00 00), which are `not_tls` where what follows the record is
---- no record. Such a message is still refused where its bytes there read as
---- one, and, at the hello's deadline, where it is shorter than the record
---- its first bytes announce; and one that begins 22 3 (a length of 790) is
---- a handshake record, which [`record_header`] judges.
-local function other_record(data: string, pos: integer, kind: integer): Header
-  local have = #data - pos + 1
-  local not_tls: Header = { refusal = { status = "not_tls", consumed = 0,
-    reason = ("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind) }, length = 0 }
-  local more: Header = { length = 0, need = have + 1 }
-  if have < 2 then return more end
-  if data:byte(pos + 1) ~= 3 then
-    local warning = warning_alert(data, pos)
-    if warning == nil then return more end
-    if not warning then return not_tls end
-  end
-  if have < 5 then return more end
-  local length = u16(data, pos + 3)
-  if length > MAX_RECORD then return not_tls end
-  if have < 5 + length then return { length = 0, need = 5 + length + 1 } end
-  local follows = record_follows(data, pos + 5 + length)
-  if follows == nil then return more end
-  if not follows then return not_tls end
-  return { refusal = malformed(("a TLS record of content type %d before the ClientHello"):format(kind)), length = 0 }
+--- Whether the bytes of `data` from `at` are the start of an SSLv2-format
+--- ClientHello, or nil while too few are there to say: a two-byte header
+--- with the top bit set and message type 1. Any version after them is
+--- one: GnuTLS 3 takes any major version from 3, and s2n reads the two
+--- bytes as one number (0.33 as TLS 1.2).
+local function sslv2_hello(data: string, at: integer): boolean?
+  local top, kind = data:byte(at), data:byte(at + 2)
+  if top == nil then return nil end
+  if top < 0x80 then return false end
+  if kind == nil then return nil end
+  return kind == 1
 end
 
 --- The bytes of a TLS record header a reader has, judged as far as they
---- go: a refusal, and the record's length once all five are there (0 until
---- then). A first record that is not a TLS handshake is `not_tls`, unless
---- it is another TLS record before a hello ([`other_record`]). A later
+--- go: a refusal, and the record's length once it is judged (0 until then).
+--- A first record that does not begin a ClientHello, which its sixth byte
+--- says, is `not_tls`: [`relay_wire.hello_watch`] reads on from it. A later
 --- record that is no handshake is `malformed`.
 local function record_header(data: string, pos: integer, first: boolean): Header
   local have = #data - pos + 1
@@ -1385,7 +1326,7 @@ local function record_header(data: string, pos: integer, first: boolean): Header
     end
     return malformed("a ClientHello continued by " .. why)
   end
-  -- A record that begins as a handshake is TLS whatever its legacy version
+  -- A record that holds a ClientHello is TLS whatever its legacy version
   -- says (RFC 8446 tells a receiver to ignore it), so one of a version this
   -- reader does not know is refused, never passed on unread.
   local function versioned(why: string): relay_wire.Hello
@@ -1398,31 +1339,31 @@ local function record_header(data: string, pos: integer, first: boolean): Header
     return { length = 0 }
   end
   local kind = String.byte_at(data, pos)
-  -- An SSLv2-format ClientHello (a two-byte header with the top bit set,
-  -- message type 1, a version of SSL 3 or TLS): OpenSSL 3 still takes
-  -- one. It carries no server name, so it is judged as a hello without
-  -- one on its first four bytes (`consumed`), never passed as not TLS.
-  -- Other bytes of 0x80 or more first wait for the third (and fourth)
-  -- byte: a client that sends fewer and waits for the server meets the
-  -- hello's deadline.
+  -- An SSLv2-format ClientHello carries no server name, so it is judged as
+  -- a hello without one on its first three bytes (`consumed`), never passed
+  -- as not TLS. Other bytes of 0x80 or more first wait for the third: a
+  -- client that sends fewer and waits for the server meets the hello's
+  -- deadline.
   if first and kind >= 0x80 then
-    if have < 3 then
-      return { length = 0 }
+    local hello = sslv2_hello(data, pos)
+    if hello == nil then return { length = 0 } end
+    if hello then
+      return { refusal = { status = "no_sni", consumed = 3, reason = "an SSLv2-format ClientHello" }, length = 0 }
     end
-    if data:byte(pos + 2) == 1 then
-      if have < 4 then
-        return { length = 0 }
-      end
-      if data:byte(pos + 3) == 3 then
-        return { refusal = { status = "no_sni", consumed = 4, reason = "an SSLv2-format ClientHello" }, length = 0 }
-      end
-    end
-  end
-  if first and kind ~= 22 and kind >= 20 and kind <= 24 then
-    return other_record(data, pos, kind)
   end
   if kind ~= 22 then
     return { refusal = wrong(("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind)), length = 0 }
+  end
+  if first then
+    if have < 5 then return { length = 0 } end
+    if string.unpack(">I2", data, pos + 3) == 0 then
+      return { refusal = wrong("a handshake record of length 0"), length = 0 }
+    end
+    if have < 6 then return { length = 0 } end
+    local message = String.byte_at(data, pos + 5)
+    if message ~= 1 then
+      return { refusal = wrong(("handshake message type %d is not a ClientHello"):format(message)), length = 0 }
+    end
   end
   if have < 2 then
     return { length = 0 }
@@ -1439,7 +1380,7 @@ local function record_header(data: string, pos: integer, first: boolean): Header
   if have < 5 then
     return { length = 0 }
   end
-  local length = u16(data, pos + 3)
+  local length = string.unpack(">I2", data, pos + 3)
   if length == 0 or length > 16384 then
     return { refusal = malformed("a handshake record of length " .. tostring(length)), length = 0 }
   end
@@ -1468,7 +1409,7 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
     mut gathered: integer
     mut total?: integer
   end
-  local st: Reading = { pending = {}, pending_len = 0, need = 5, base = 0, records = 0, parts = {},
+  local st: Reading = { pending = {}, pending_len = 0, need = 6, base = 0, records = 0, parts = {},
     gathered = 0 }
 
   local function finish(answer: relay_wire.Hello): relay_wire.Hello
@@ -1493,10 +1434,7 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
       end
       local message = table.concat(st.parts)
       st.parts = { message }
-      if message:byte(1) ~= 1 then
-        return finish(malformed(("handshake message type %d is not a ClientHello"):format(String.byte_at(message, 1))))
-      end
-      local announced = String.byte_at(message, 2) * 65536 + String.byte_at(message, 3) * 256 + String.byte_at(message, 4)
+      local announced = string.unpack(">I3", message, 2)
       st.total = announced
       if announced > MAX_HELLO then
         return finish(malformed(("a ClientHello of %s (at most %d)"):format(String.counted(announced, "byte"), MAX_HELLO)))
@@ -1534,7 +1472,7 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
       st.pending[#st.pending + 1] = chunk
       st.pending_len = st.pending_len + #chunk
       if st.pending_len < st.need then
-        if st.pending_len < 5 then
+        if st.pending_len < 6 then
           local early = record_header(table.concat(st.pending), 1, st.records == 0).refusal
           if early ~= nil then
             return finish(early)
@@ -1553,7 +1491,7 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
         end
         local length = header.length
         if length == 0 then
-          st.need = header.need or 5
+          st.need = if st.records == 0 then 6 else 5 end
           break
         end
         if size - pos + 1 < 5 + length then
@@ -1576,11 +1514,202 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
       if final ~= nil then
         return final
       end
-      if st.records == 0 and (st.pending_len < 5 or table.concat(st.pending):byte(1) ~= 22) then
-        return finish({ status = "not_tls", consumed = 0, reason = "the bytes ended before a TLS handshake record began" })
+      if st.records == 0 then
+        local held = table.concat(st.pending)
+        if held:byte(1) ~= 22 or held:byte(6) ~= 1 then
+          return finish({ status = "not_tls", consumed = 0, reason = "the bytes ended before a ClientHello began" })
+        end
       end
       return finish(malformed("the bytes ended before the ClientHello did"))
     end,
+  }
+end
+
+--- Whether the bytes of `data` from `at`, of which the first is 0x80 or more,
+--- begin an SSLv2-format ClientHello, or nil while too few are there to say.
+--- Past the three bytes of [`sslv2_hello`], its lengths fill its record.
+local function sslv2_layout(data: string, at: integer): boolean?
+  local kind = data:byte(at + 2)
+  if kind == nil then return nil end
+  if kind ~= 1 then return false end
+  if #data < at + 10 then return nil end
+  local record_length = string.unpack(">I2", data, at) & 0x7fff
+  local ciphers = string.unpack(">I2", data, at + 5)
+  local session = string.unpack(">I2", data, at + 7)
+  local challenge = string.unpack(">I2", data, at + 9)
+  return ciphers > 0 and ciphers % 3 == 0 and challenge <= 32 and 9 + ciphers + session + challenge == record_length
+end
+
+--- The parts of a ClientHello that say where the next one is, by how many
+--- bytes each takes: the message's type and length; its version, random and
+--- session id's length; the cipher suites' length; the compression methods'
+--- length; the extensions' length; and an extension's type and length.
+local HELLO_PARTS <const>: {integer} = { 4, 35, 2, 1, 2, 4 }
+
+--- Reads handshake bytes for a ClientHello, a part at a time.
+local record HelloShape
+  --- The next part ([`HELLO_PARTS`]), its bytes so far, and how many bytes
+  --- come before it.
+  mut part: integer
+  mut bytes: string
+  mut gap: integer
+  --- The bytes left of the message and of its extensions, and whether an
+  --- extension that names a server was among them.
+  mut left: integer
+  mut list: integer
+  mut named: boolean
+end
+
+local function hello_shape(): HelloShape
+  return { part = 1, bytes = "", gap = 0, left = 0, list = 0, named = false }
+end
+
+--- What the whole part `shape` holds makes of the message: true for a
+--- ClientHello, false for none, nil where the next part says.
+---
+--- Its lengths are held to no more than some server holds them to: Go reads a
+--- session id of any length, Java an extension that runs past the list of
+--- them, and s2n and wolfSSL a hello that bytes follow. One that names no
+--- server is a hello only where its lengths fill it, as other bytes read as
+--- the rest more often.
+local function judge_part(shape: HelloShape): boolean?
+  local part, bytes = shape.part, shape.bytes
+  shape.bytes = ""
+  if part == 1 then
+    -- A HelloRequest, which some server might skip.
+    if bytes == "\0\0\0\0" then return nil end
+    if bytes:byte(1) ~= 1 then return false end
+    shape.left = string.unpack(">I3", bytes, 2)
+  elseif part == 2 then
+    shape.gap = String.byte_at(bytes, 35)
+    shape.left = shape.left - 35 - shape.gap
+  elseif part == 3 then
+    shape.gap = string.unpack(">I2", bytes)
+    shape.left = shape.left - 2 - shape.gap
+  elseif part == 4 then
+    shape.gap = String.byte_at(bytes, 1)
+    shape.left = shape.left - 1 - shape.gap
+    if shape.left == 0 then return true end
+  elseif part == 5 then
+    shape.list = string.unpack(">I2", bytes)
+    shape.left = shape.left - 2 - shape.list
+  else
+    local kind = string.unpack(">I2", bytes)
+    shape.gap = string.unpack(">I2", bytes, 3)
+    shape.list = shape.list - 4 - shape.gap
+    if kind == 0 or ENCRYPTED[kind] == true then shape.named = true end
+    if shape.list < 0 then
+      shape.left, shape.list = shape.left + shape.list, 0
+    end
+  end
+  if shape.left < 0 then return false end
+  if part >= 5 and shape.list == 0 then return shape.named or shape.left == 0 end
+  shape.part = math.min(part + 1, #HELLO_PARTS)
+  return nil
+end
+
+--- Watches for a ClientHello behind records that a server skips, from the
+--- first byte of a connection that [`relay_wire.hello_reader`] called `not_tls`.
+---
+--- Servers differ in what they skip: s2n reads on past any record, of any
+--- version and length, whose content type it does not know, so nearly any
+--- bytes may stand before a hello. The watch walks the bytes as records,
+--- skips each one whatever it is, and answers where the handshake records
+--- among them hold a hello. It holds nothing back: a record that a server
+--- skips says nothing to it, and the hello's last byte is never passed on.
+--- So another protocol's bytes pass as they come, and are refused only where
+--- the walk lands on ones that have a hello's lengths throughout.
+---
+--- The walk ends at a first byte of 0x80 or more that begins no hello: no
+--- server reads on past one. NSS and wolfSSL can be built or set to read an
+--- SSLv2-format hello whose first byte is lower; it names no server, and
+--- passes.
+function relay_wire.hello_watch(): relay_wire.HelloWatch
+  --- The bytes of a record's header that are too few to judge (`held`), the
+  --- payload bytes still to skip (`skip`), those left of a handshake record
+  --- being read (`left`), and the hello they may hold.
+  local record Walk
+    mut held: string
+    mut skip: integer
+    mut left: integer
+    mut hello: HelloShape
+    mut over: boolean
+    mut found?: string
+  end
+  local st: Walk = { held = "", skip = 0, left = 0, hello = hello_shape(), over = false }
+
+  local function found(): string
+    local why = "a ClientHello after bytes that a server may skip as TLS records"
+    st.found = why
+    return why
+  end
+
+  --- Reads on in a handshake record at `at` of `data`: where it stopped, and
+  --- whether a hello is there.
+  local function read_handshake(data: string, at: integer): integer, boolean
+    local hello = st.hello
+    local have = math.min(st.left, #data - at + 1)
+    if hello.gap > 0 then
+      local passed = math.min(hello.gap, have)
+      hello.gap = hello.gap - passed
+      st.left = st.left - passed
+      return at + passed, false
+    end
+    local taken = math.min(assert(HELLO_PARTS[hello.part]) - #hello.bytes, have)
+    hello.bytes = hello.bytes .. data:sub(at, at + taken - 1)
+    st.left = st.left - taken
+    if #hello.bytes == HELLO_PARTS[hello.part] then
+      local is_hello = judge_part(hello)
+      if is_hello == true then return at + taken, true end
+      if is_hello == false then
+        st.hello = hello_shape()
+        st.skip, st.left = st.left, 0
+      end
+    end
+    return at + taken, false
+  end
+
+  return {
+    feed = function(_: relay_wire.HelloWatch, chunk: string): string?
+      if st.found ~= nil or st.over then return st.found end
+      local data = if st.held == "" then chunk else st.held .. chunk end
+      st.held = ""
+      local size = #data
+      local at = 1
+      while at <= size do
+        if st.skip > 0 then
+          local passed = math.min(st.skip, size - at + 1)
+          st.skip = st.skip - passed
+          at = at + passed
+        elseif st.left > 0 then
+          local is_hello: boolean
+          at, is_hello = read_handshake(data, at)
+          if is_hello then return found() end
+        else
+          local first = String.byte_at(data, at)
+          if first >= 0x80 then
+            local hello = sslv2_layout(data, at)
+            if hello == nil then break end
+            if hello then return found() end
+            st.over = true
+            return nil
+          end
+          if size < at + 4 then break end
+          -- A run of zeros is many empty records: they are passed at once.
+          local zeros = if first == 0 then (data:find("[^\0]", at) or size + 1) - at else 0 end
+          if zeros >= 5 then
+            at = at + zeros - zeros % 5
+          else
+            local length = string.unpack(">I2", data, at + 3)
+            at = at + 5
+            if first == 22 then st.left = length else st.skip = length end
+          end
+        end
+      end
+      st.held = data:sub(at)
+      return nil
+    end,
+    over = function(_: relay_wire.HelloWatch): boolean return st.over end,
   }
 end
 

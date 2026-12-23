@@ -90,7 +90,8 @@ local record node
     cert_domains: {string}
     --- Every peer, by `dns_name` and then `id`.
     peers: {Peer}
-    --- The users of `self` and every peer, by [`User.id`].
+    --- The users of `self` and every peer, by [`User.id`]; those who
+    --- shared a peer into the tailnet may be here too.
     users: {integer: User}
   end
 

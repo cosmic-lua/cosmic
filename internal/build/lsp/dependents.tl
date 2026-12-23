@@ -12,7 +12,11 @@
 --- line, checks no dependent, and any change of a type changes a token.
 --- A dependent is checked again once a token moves, though no message of
 --- the checker names a place in another module today: the key stays exact
---- so that one which does is never stale.
+--- so that one which does is never stale. The comments the key holds are
+--- the line `--- @public`, which says who may require the module
+--- ([`internal.build.lsp.graph`]), and in cosmic's own tree the markers
+--- of its scopes and declarations ([`held_by`]), since a dependent is told
+--- of an error there that no marker holds.
 ---
 --- What the dependents were last checked against is what was keyed of
 --- the module, by its file: closing a document compares that with what
@@ -25,6 +29,7 @@
 --- read and waiting, nor has arrived to be read ([`protocol.Frames`]'s
 --- `waiting`), and those left are checked once that message is handled.
 
+local AnalysisSchema = require("internal.build.analysis_schema")
 local Hash = require("cosmic.hash")
 local check = require("internal.build.lsp.check")
 local publish = require("internal.build.lsp.publish")
@@ -69,15 +74,40 @@ function dependents.new(): Queue
   return { due = {}, waiting = {}, queued = {}, served = {}, keying = {}, closing = {}, checked = 0 }
 end
 
+--- The comments of `text` that name a marker of its scopes or its
+--- declarations ([`internal.build.markers`]), each from the line's first `--`,
+--- since the words before a marker say whether it is one, and numbered by
+--- its line. More are among them than hold an error a dependent is told of:
+--- one inside a function's body, the words in a string.
+local function held_by(text: string): string
+  if not text:find("-- declared:", 1, true) and not text:find("-- scoped:", 1, true) then
+    return ""
+  end
+  local out: mut {string} = {}
+  local n = 0
+  for line in text:gmatch("[^\n]*") do
+    n = n + 1
+    if line:find("-- declared:", 1, true) or line:find("-- scoped:", 1, true) then
+      out[#out + 1] = tostring(n) .. ":" .. line:sub(line:find("--", 1, true) or 1)
+    end
+  end
+  return table.concat(out, "\n")
+end
+
 --- What the file `name` serves the modules that require it now, as its
---- tokens and their places: "" where it is no module the stage lists,
---- which no `require` reads.
+--- tokens and their places, whether it says it is public, and in cosmic's
+--- own tree its markers: "" where it is no module the stage lists, which no
+--- `require` reads.
 local function key_of(checker: check.Checker, name: string): string
   local listed = source.module(checker.source, name)
   if listed == nil then return "" end
-  local served = source.served(checker.source, listed.path, check.open_files(checker), true)
+  local open = check.open_files(checker)
+  local served = source.served(checker.source, listed.path, open, true)
   if served == nil then return "" end
-  return Hash.hex_sha256(table.concat(syntax_read.token_parts(served.text, served.file), "\0"))
+  local text = source.text_of(checker.source, name, open) or ""
+  return (if AnalysisSchema.declares_public(text) then "public " else "" end) ..
+    (if source.standing(checker.source).own then held_by(text) else "" end) ..
+    Hash.hex_sha256(table.concat(syntax_read.token_parts(served.text, served.file), "\0"))
 end
 
 --- Takes `uri` out of the dependents to check: its document was just

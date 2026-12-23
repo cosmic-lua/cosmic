@@ -22,7 +22,7 @@
 ---   field that is neither `mut` nor omittable: `interface_disagrees`. What it lists is an interface, and no declaration lists itself, even
 ---   through the declarations it lists: `super_not_interface`, `super_cycle`, `listing_too_large`.
 --- - tags: a union with two records or more is legal only if each has one shared fixed field typed
----   by an enum, and no value of it is in two members, or each requires a fixed field, never nil, that
+---   by a string literal or an enum, and no value of it is in two members, or each requires a fixed field, never nil, that
 ---   no other member declares: `untagged_union`.
 --- - dense arrays: `{T?}`, `{K: V?}` and an instance that makes one (`List<string?>` for `record
 ---   List<T>` that holds a `{T}`): `array_of_optional`.
@@ -209,9 +209,12 @@ local record Declarations
     --- "declared": no one lowered it yet, "lowering": it is being lowered, "done", or
     --- "unavailable": it was declared by a module not yet lowered.
     mut state: string
+    --- Lowers it in the module that declares it, for a use `depth` aliases and `collections` arrays and maps deep in the
+    --- lowering in progress, which may be another module's of its circle ([`Declarations.Program.lower_circle`]); nil
+    --- unless it is "declared".
+    mut lower?: function(depth: integer, collections: integer)
     --- What its uses must meet ([`Declarations.Program.lower`] computes it when asked).
     requires?: Requires
-    node: Ast.TypeAlias?
     --- How many arrays and maps the lowering in progress was inside when this alias began, so that a use of
     --- the alias inside itself tells whether an array or a map lies between.
     mut collections: integer?
@@ -332,9 +335,11 @@ local record Declarations
     -- TODO: write the statics into the row of the declaration, once the rows of the new checker are written: a
     -- module that imports it reads them from the program until then.
     statics: mut {Decl: {string: Types.Field}}
-    --- The function fields of a record of a module in the new grammar that take a value of the record first, by name, which
-    --- no statement of the module gives the table of its functions (`function R.m(...)` or `R.m = ...` at the top level): a
-    --- field every value holds, such as `m: function(self: R, ...)` that the constructor fills, and absent from the module.
+    --- The fields of a record of a module in the new grammar that are never nil and that no statement of the module gives
+    --- the table of its functions (`function R.m(...)` or `R.m = ...` at the top level), by name: the table holds nil for
+    --- each. A value of the record holds them: `size: integer`, or `m: function(self: R, ...)` that the constructor fills.
+    --- False for one that a statement gives, but below a `return` that may hand the table out: only a module that requires
+    --- this one may find nil.
     absent: mut {Decl: {string: boolean}}
     --- The names of the parameters a function field of a declaration writes, by field name and in order, from the first
     --- declaration of it (`find: function(s: string, pattern: string)` gives `{ "s", "pattern" }`): "" where only a type
@@ -347,8 +352,11 @@ local record Declarations
     --- Declares the declarations of `input` without lowering their bodies: enough for a module that
     --- imports them to name them. Declares the same again as the same.
     declare: function(Program, input: Input)
-    --- Lowers `input`, declaring it first.
+    --- Lowers `input`, declaring it first. Modules that require one another are given to [`lower_circle`] together.
     lower: function(Program, input: Input): Lowered
+    --- Lowers modules that require one another, in the order given, each declared before any is lowered: an alias of one is
+    --- lowered where another first names it, so none finds a type of the circle missing.
+    lower_circle: function(Program, inputs: {Input}): {Lowered}
     --- The errors of a module so far, with those of checks that waited.
     errors: function(Program, module: string): {Error}
     --- How many checks still wait for a declaration that no module has defined.
@@ -435,10 +443,10 @@ Declarations.catalog = {
   {
     code = "untagged_union", rule = "tagged unions",
     why = "a record is erased, so a union of records is told apart by a field of a type each member has to " ..
-      "itself: a fixed field of an enum, none of whose values is in another member's enum, or a required " ..
-      "field, never nil, that no other member declares",
-    fix = "give <members> a fixed field of an enum, the same name in all, with different values in each, or " ..
-      "give each a required field no other declares",
+      "itself: a fixed field of a string literal type or an enum, none of whose values another member's has, or " ..
+      "a required field, never nil, that no other member declares",
+    fix = "give <members> a fixed field of the same name, typed by a string literal of its own in each (`kind: \"a\"`) " ..
+      "or by an enum with values different in each, or give each a required field no other declares",
   },
   {
     code = "array_of_optional", rule = "arrays are dense",
@@ -566,9 +574,9 @@ Declarations.catalog = {
       "a metamethod's",
   },
   {
-    code = "thread_type", rule = "coroutines are typed",
-    why = "a raw coroutine has no type of its own once `Coroutine<Y, R, S>` types what it yields and returns",
-    fix = "write a `Coroutine<Y, R, S>`",
+    code = "thread_type", rule = "one name for each type",
+    why = "the standard library names the type of a coroutine `Coroutine`, and one type has one name",
+    fix = "write `Coroutine`",
   },
   {
     code = "unused_type_parameter", rule = "generic inference is local to the call",
@@ -761,6 +769,10 @@ local record Ctx
   lowering: boolean
   --- The checks that wait for every declaration of the module to be defined.
   checks: mut {function(): boolean}
+  --- The bounds of each type parameter that has any, and the parameters a bound of which was refused, by the
+  --- id of the binding.
+  bounds: mut {integer: {Type}}
+  unbounded: mut {integer: boolean}
   --- The `function R.m` statements of the module's top level, by the declaration `R` names, and the ids of
   --- those whose signature was lowered with the declaration.
   statics: mut {Decl: {Ast.Function}}
@@ -810,11 +822,17 @@ end
 
 local function push_frame(ctx: Ctx, barrier: boolean, params: {Ast.TypeParam})
   local ids: mut {integer: integer} = {}
+  -- A signature may be lowered before the body, each in a frame of its own: the body's takes the bounds the signature gave.
+  local bounds: mut {integer: {Type}} = {}
   for i, p in ipairs(params) do
     ids[p.name.id] = i - 1
+    local known = ctx.bounds[p.name.id]
+    if known ~= nil then
+      bounds[i - 1] = known
+    end
   end
   table.insert(ctx.frames, {
-    barrier = barrier, count = #params, ids = ids, names = Declarations.parameter_names(params), bounds = {},
+    barrier = barrier, count = #params, ids = ids, names = Declarations.parameter_names(params), bounds = bounds,
   })
 end
 
@@ -847,20 +865,39 @@ local function parameter_type(ctx: Ctx, id: integer): Type?, boolean
   return nil, false
 end
 
---- The bounds of the type variable `v` of a binder in `ctx.frames`, or nil where it has none.
-local function variable_bound(ctx: Ctx, v: Types.Var): {Type}?
+--- The binder in `ctx.frames` that the type variable `v` is of, or nil where none is.
+local function frame_of(ctx: Ctx, v: Types.Var): Frame?
   local depth = 0
   for i = #ctx.frames, 1, -1 do
     local f = ctx.frames[i]
     assert(f, "`i` runs over the indexes of `ctx.frames`")
     if f.count > 0 then
       if depth == v.depth then
-        return f.bounds[v.index]
+        return f
       end
       depth = depth + 1
     end
   end
   return nil
+end
+
+--- The bounds of the type variable `v` of a binder in `ctx.frames`, or nil where it has none.
+local function variable_bound(ctx: Ctx, v: Types.Var): {Type}?
+  local f = frame_of(ctx, v)
+  return if f ~= nil then f.bounds[v.index] else nil end
+end
+
+--- Whether a bound of the type variable `v` of a binder in `ctx.frames` was refused.
+local function bound_refused(ctx: Ctx, v: Types.Var): boolean
+  local f = frame_of(ctx, v)
+  if f ~= nil then
+    for id, index in pairs(f.ids) do
+      if index == v.index then
+        return ctx.unbounded[id] == true
+      end
+    end
+  end
+  return false
 end
 
 --- The bounds of each of `args` that is a type variable of a binder in `ctx.frames`, by its index from 1.
@@ -1009,6 +1046,12 @@ local function rest_of(path: {string}): {string}
   return out
 end
 
+--- What to write for a type the library no longer declares, by `<module> <name>`.
+local MOVED_TYPES <const>: {string:string} = {
+  ["cosmic.fetch Response"] = "it is `Http.Reply` now, of `cosmic.http`",
+  ["cosmic.http Body"] = "it is `Http.Reply` now",
+}
+
 --- The entry `rest` names under `base`, reporting the module or record that does not declare it.
 local function follow(ctx: Ctx, t: Ast.TypeName, base: Entry, rest: {string}): Entry?
   if #rest == 0 then
@@ -1033,10 +1076,10 @@ local function follow(ctx: Ctx, t: Ast.TypeName, base: Entry, rest: {string}): E
         field = field or f.name == what
       end
     end
+    local fix = if field then "write `type " .. what .. " = ...` inside " .. quoted(owner) .. ": a field is not a type" else
+      "declare " .. quoted(what) .. " inside " .. quoted(owner) .. ", or name a type it does declare" end
     report_at(ctx, "member_missing", t, quoted(owner) .. " declares no type " .. quoted(what) ..
-        (if field then ", only a field of that name" else "" end),
-      (if field then "write `type " .. what .. " = ...` inside " .. quoted(owner) .. ": a field is not a type" else
-        "declare " .. quoted(what) .. " inside " .. quoted(owner) .. ", or name a type it does declare" end))
+        (if field then ", only a field of that name" else "" end), MOVED_TYPES[base.module .. " " .. what] or fix)
   end
   return found
 end
@@ -1112,12 +1155,7 @@ end
 local lower_bound: function(ctx: Ctx, p: Ast.TypeParam): {Type}?
 
 --- Lowers the alias, which names a type with its own type parameters as the one binder.
-local function lower_alias(ctx: Ctx, alias: AliasInfo) -- checked: not_assigned*2
-  local node = alias.node
-  if node == nil then
-    alias.state = "unavailable"
-    return
-  end
+local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias) -- checked: not_assigned*2
   alias.state = "lowering"
   alias.collections = ctx.collections
   local saved = ctx.frames
@@ -1164,11 +1202,14 @@ local function lower_alias(ctx: Ctx, alias: AliasInfo) -- checked: not_assigned*
   ctx.aliases[node.id] = body
 end
 
---- The alias with its body lowered, if this module can lower it; any other state is left as it is.
+--- The alias with its body lowered, by the module that declares it, if that is being lowered; any other state is left as
+--- it is.
 local function ensure_alias(ctx: Ctx, alias: AliasInfo)
-  local own = alias.module == ctx.module or alias.module:sub(1, #ctx.module + 1) == ctx.module .. "@"
-  if alias.state == "declared" and own and alias.node ~= nil and ctx.lowering then
-    lower_alias(ctx, alias)
+  local lower = alias.lower
+  if lower ~= nil then
+    -- Dropped first: it holds the syntax of the module.
+    alias.lower = nil
+    lower(ctx.alias_depth, ctx.collections)
   end
 end
 
@@ -1297,12 +1338,10 @@ local function lower_name(ctx: Ctx, t: Ast.TypeName): Type
     end
     return store:atom(primitive)
   end
-  -- TODO: drop `thread` here and from the primitives of lang/scopes.tl once cosmic/errors.tl, internal/cosmic/errors.d.tl and
-  -- cosmic/poll.tl (the `thread_type` pins of `[declared]`) no longer name it: the declarations of the standard library name
-  -- `Coroutine<Y, R, S>` alone.
+  -- Named here for the fix alone: Lua's name for the type, which a program may well write.
   if #path == 1 and head == "thread" then
-    report_at(ctx, "thread_type", t, "`thread` is no type: a coroutine is a `Coroutine<Y, R, S>`",
-      "write `Coroutine<Y, R, S>` with the type it yields, returns and is sent")
+    report_at(ctx, "thread_type", t, "`thread` is no type: a coroutine is a `Coroutine`",
+      "write `Coroutine`")
     return store.invalid
   end
   local vid = ctx.scoped.resolved[t.id]
@@ -1344,24 +1383,38 @@ lower_bound = function(ctx: Ctx, p: Ast.TypeParam): {Type}?
     -- `Ordered`, `Numeric`, `Key` and `Some` are bounds only where written as the bound itself: through an alias they would be
     -- lowered as a type, and refused there.
     local head = constraint.path[1]
-    local primitive: Types.Atom_tag? = nil
-    if #constraint.path == 1 and #constraint.args == 0 and head ~= nil and ctx.scoped.resolved[constraint.id] == nil then
-      primitive = PRIMITIVES[head]
+    local builtin: Type? = nil
+    if #constraint.path == 1 and #constraint.args == 0 and head ~= nil then
+      local primitive = PRIMITIVES[head]
+      if primitive ~= nil and Types.builtin_bound(ctx.store:atom(primitive)) then
+        builtin = ctx.store:atom(primitive)
+      end
     end
-    local t = if primitive ~= nil and Types.builtin_bound(ctx.store:atom(primitive)) then ctx.store:atom(primitive) else
-      lower_name(ctx, constraint) end
+    local taken = ctx.scoped.resolved[constraint.id]
+    local t = if builtin ~= nil and taken == nil then builtin else lower_name(ctx, constraint) end
     ctx.types[constraint.id] = t
     local interface = t.tag == "named" and t.decl.kind == "interface" and #t.args == 0
     if Types.builtin_bound(t) or interface then
       out[#out + 1] = t
-    elseif t.tag ~= "invalid" then
-      report_at(ctx, "bound_not_interface", constraint, quoted(p.name.name) .. " is bounded by " .. quoted(show(ctx, t)) ..
-          ", which is not an interface used with no type arguments",
-        "bound " .. quoted(p.name.name) .. " by an interface that takes no type parameters, or write no bound")
+    else
+      ctx.unbounded[p.name.id] = true
+      local hides = if builtin ~= nil and taken ~= nil then ctx.scoped.vars[taken] else nil end
+      if t.tag ~= "invalid" then
+        local by, why, instead = quoted(show(ctx, t)), "", ""
+        if hides ~= nil then
+          by = "the " .. quoted(hides.name) .. " declared on line " .. tostring(Lexer.y(ctx.input.chunk.tokens, hides.declared))
+          why = " and hides the built-in bound " .. quoted(hides.name)
+          instead = "rename that " .. quoted(hides.name) .. " to bound " .. quoted(p.name.name) .. " by the built-in bound, or "
+        end
+        report_at(ctx, "bound_not_interface", constraint, quoted(p.name.name) .. " is bounded by " .. by ..
+            ", which is not an interface used with no type arguments" .. why,
+          instead .. "bound " .. quoted(p.name.name) .. " by an interface that takes no type parameters, or write no bound")
+      end
     end
   end
   local bounds = Types.bounds(out)
   if bounds ~= nil then
+    ctx.bounds[p.name.id] = bounds
     for i = #ctx.frames, 1, -1 do
       local f = assert(ctx.frames[i], "`i` runs over the indexes of `ctx.frames`")
       local index = f.ids[p.name.id]
@@ -1597,6 +1650,11 @@ local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): 
       report_at(ctx, "float_key", t.key, "a map is keyed by `integer`, not `number`: a float key faults on NaN and `1.0` is the key `1`",
         "key by `integer`, and convert a float with `math.tointeger(n)` or `math.floor(n)`", { show(ctx, key) })
       return store.invalid
+    elseif refusal ~= nil and (key.tag == "var") and bound_refused(ctx, key) then
+      local name = show(ctx, key)
+      report_at(ctx, "key_type", t.key, "a map is not keyed by the type parameter " .. quoted(name) .. ", whose bound is refused",
+        "correct the bound of " .. quoted(name) .. ": `Key` or an interface lets it key a map", { name })
+      return store.invalid
     elseif refusal ~= nil and (key.tag == "var") then
       local name = show(ctx, key)
       local with_key: mut {Type} = { store:atom("Key") }
@@ -1609,7 +1667,8 @@ local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): 
           Types.bounds_text(assert(Types.bounds(with_key)), function(b: Type): string
             return show(ctx, b)
           end) .. ">`): " ..
-          Types.bound_meets("Key") .. " meets it", { name })
+          Types.bound_meets("Key") .. " meets it. A call that would infer " .. quoted(name) .. " from this map is refused too " ..
+          "(`cannot_infer`) until then", { name })
       return store.invalid
     elseif refusal ~= nil then
       report_at(ctx, "key_type", t.key, "a map is not keyed by " .. key_word(key, binder_names(ctx.frames)),
@@ -1832,8 +1891,16 @@ local function declare_one(ctx: Ctx, node: Ast.Node, place: Place, seen: mut {st
     local count = #node.typeparams
     local alias: AliasInfo = { -- checked: literal_missing
       name = name, module = module, names = names, count = count, tparams = {},
-      state = if ctx.lowering then "declared" else "unavailable" end, node = ctx.lowering and node or nil, -- checked: and_ternary
+      state = if ctx.lowering then "declared" else "unavailable" end,
     }
+    if ctx.lowering then
+      alias.lower = function(depth: integer, collections: integer)
+        local own_depth, own_collections = ctx.alias_depth, ctx.collections
+        ctx.alias_depth, ctx.collections = depth, collections
+        lower_alias(ctx, alias, node)
+        ctx.alias_depth, ctx.collections = own_depth, own_collections
+      end
+    end
     entry.alias = alias
   else
     -- An import is read through the variable that holds the module.
@@ -2238,8 +2305,11 @@ local function lower_field(ctx: Ctx, build: Build, m: Ast.FieldDecl)
   local ft = lower_type(ctx, m.type)
   -- A field that may be nil (`name?: T`, or a type that has `nil` in it) is never a metamethod.
   if m.omittable or nilable(ft) then
-    -- A class refuses every such name already (`class_metamethod`), and one mistake is one error.
-    if build.decl.kind ~= "class" and metamethod_name(m.name.name) then
+    -- A class refuses every such name already (`class_metamethod`), and one mistake is one error. The global `metatable` is
+    -- the type of a metatable, and not of a value that has one: `getmetatable` returns it, with the fields it was given.
+    local node = build.node
+    local is_metatable = node.kind == "Record" and node.scope == "global" and build.decl.name == "metatable"
+    if build.decl.kind ~= "class" and not is_metatable and metamethod_name(m.name.name) then
       report_at(ctx, "optional_metamethod", m.name, "the field " .. quoted(m.name.name) .. " of " ..
           quoted(build.decl.name) .. " is named for a metamethod and may be nil, so Lua may find it missing where it " ..
           "calls it",
@@ -2313,45 +2383,77 @@ local function collect_statics(ctx: Ctx)
   end
 end
 
---- Notes the method-shaped function fields of the records of the module that no top-level statement gives the table of the
---- record ([`Declarations.Program.absent`]).
+--- Notes the fields of the records of the module that are never nil and that no statement gives the table of the record
+--- ([`Declarations.Program.absent`]): one at the top level, or, for a record of a block or a function, any.
 local function note_absent(ctx: Ctx)
   local given: {Decl: {string: boolean}} = {}
+  local function declared_by(head: Ast.Exp?): Decl?
+    local binding = if head ~= nil and (head.kind == "Name") then head.binding else nil end
+    local entry = if binding ~= nil then ctx.by_binding[binding] else nil end
+    return if entry ~= nil then entry.decl else nil end
+  end
+  local stats = ctx.input.chunk.body.stats
+  local last = stats[#stats]
+  -- The module's table, and whether a `return` above may have handed it out: `require` then answers it without what a
+  -- later statement would give it. `M` may be returned by another name, so any value counts but nil.
+  local exported = if last ~= nil and (last.kind == "Return") then declared_by(last.values[1]) else nil end
+  local handed = false
   local function note(head: Ast.Exp, field: string)
-    local binding: integer? = nil
-    if (head.kind == "Name") then
-      binding = head.binding
-    end
-    local entry = binding ~= nil and ctx.by_binding[binding] or nil -- checked: and_ternary
-    local decl = entry ~= nil and entry.decl or nil
+    local decl = declared_by(head)
     if decl ~= nil then
       local names = given[decl] or {}
-      names[field] = true -- checked: view_written
+      names[field] = names[field] == true or not (handed and decl == exported) -- checked: view_written
       given[decl] = names -- checked: view_written
     end
   end
-  for _, stat in ipairs(ctx.input.chunk.body.stats) do
+  local function note_statement(stat: Ast.Node)
     if (stat.kind == "Function") and #stat.path == 2 then
       note(assert(stat.path[1]), assert(stat.path[2]).text)
-    elseif (stat.kind == "Assign") and #stat.targets == 1 then
-      local target = assert(stat.targets[1])
-      if (target.kind == "Field") then
-        note(target.object, target.name)
+    elseif (stat.kind == "Assign") then
+      for _, target in ipairs(stat.targets) do
+        if (target.kind == "Field") then
+          note(target.object, target.name)
+        elseif (target.kind == "Index") and target.key.kind == "String" then
+          note(target.object, target.key.value)
+        end
       end
     end
   end
+  for _, stat in ipairs(stats) do
+    if (stat.kind == "Function") or (stat.kind == "Assign") then
+      note_statement(stat)
+    elseif exported ~= nil and not handed and ((stat.kind == "If") or (stat.kind == "Do") or (stat.kind == "Match") or
+        (stat.kind == "ForIn") or (stat.kind == "ForNum") or (stat.kind == "While") or (stat.kind == "Repeat")) then
+      Ast.walk(stat, function(node: Ast.Node): boolean
+        if (node.kind == "Return") then
+          local value = node.values[1]
+          handed = handed or (value ~= nil and value.kind ~= "Nil")
+        end
+        return node.kind ~= "FunctionLit" and node.kind ~= "LocalFunction"
+      end)
+    end
+  end
+  local walked = false
   for _, entry in pairs(ctx.by_binding) do
-    local decl = entry.module == ctx.module and entry.decl or nil -- checked: and_ternary
-    local body = decl ~= nil and decl.kind == "record" and decl.body or nil
-    for _, f in ipairs(body ~= nil and body.fields or {}) do -- checked: literal_needs_type
-      local ft = f.type
-      local first = (ft.tag == "fn") and ft.params[1] or nil
-      local receiver = first ~= nil and first.type or nil
-      if decl ~= nil and receiver ~= nil and (receiver.tag == "named") and receiver.decl == decl and
-          (given[decl] or {})[f.name] ~= true then
-        local names = ctx.program.absent[decl] or {}
-        names[f.name] = true -- checked: view_written
-        ctx.program.absent[decl] = names
+    -- A record of a block or a function has the place of that after an `@`.
+    local nested = entry.module:sub(1, #ctx.module + 1) == ctx.module .. "@"
+    local decl = if nested or entry.module == ctx.module then entry.decl else nil end
+    local body = if decl ~= nil and decl.kind == "record" then decl.body else nil end
+    if decl ~= nil and body ~= nil then
+      if nested and not walked then
+        walked = true
+        Ast.walk(ctx.input.chunk.body, function(node: Ast.Node): boolean
+          note_statement(node)
+          return true
+        end)
+      end
+      for _, f in ipairs(body.fields) do
+        local known = (given[decl] or {})[f.name]
+        if known ~= true and f.omittable ~= true and not nilable(f.type) then
+          local names = ctx.program.absent[decl] or {}
+          names[f.name] = known == nil -- checked: view_written
+          ctx.program.absent[decl] = names
+        end
       end
     end
   end
@@ -2406,7 +2508,7 @@ local function finish_build(ctx: Ctx, build: Build, frames_names: {{string}}) --
     for _, p in ipairs(build.tparams) do
       bare.tparams[#bare.tparams + 1] = { name = p.name }
     end
-    local _ = pcall(function() -- checked: alternatives_as_value
+    local _, _ = pcall(function()
       store:define(build.decl, bare)
     end)
     return
@@ -2932,6 +3034,26 @@ function Declarations.integer_enum_table(store: Store, decl: Types.Decl): {Types
   return out
 end
 
+--- Whether the Lua of the module `module` can reach the table of the record `decl`: one that module declares at its top, or
+--- what another module returns or a record nested in it, which a `require` of that module gives.
+function Declarations.reaches_table(program: Declarations.Program, module: string, decl: Types.Decl): boolean
+  if decl.module == module then
+    return #decl.names == 1
+  end
+  local m = program.modules[decl.module]
+  local export = if m ~= nil then m.export else nil end
+  local top = if export ~= nil and export.instance ~= true then export.decl else nil end
+  if top == nil or #top.names > #decl.names then
+    return false
+  end
+  for i, n in ipairs(top.names) do
+    if decl.names[i] ~= n then
+      return false
+    end
+  end
+  return true
+end
+
 --- The fields `decl`, an interface, record or class, has from the interfaces it lists and the ones they list, those
 --- it leaves out (interface agreement): each from the first interface of its closure that declares
 --- it, with that interface's arguments put in and the receiver of a function field replaced by `decl`. Where those
@@ -3033,7 +3155,7 @@ function Declarations.presence_field(store: Store, judge: Relation.Judge, record
     return t ~= nil and (t.tag == "named") and t.decl.kind == "enum"
   end
   for _, f in ipairs(fields) do
-    local everywhere = enum_typed(f.type)
+    local everywhere = f.name ~= "" and enum_typed(f.type)
     for _, of_m in ipairs(fields_of_others) do
       local g = field_named(of_m, f.name)
       everywhere = everywhere and g ~= nil and enum_typed(g.type)
@@ -3044,7 +3166,8 @@ function Declarations.presence_field(store: Store, judge: Relation.Judge, record
   end
   for _, f in ipairs(fields) do
     local t = f.type
-    if f.mut ~= true and f.omittable ~= true and not nilable(t) and t.tag ~= "any" and t.tag ~= "var" and
+    -- A field of the empty name tells no record: the `tags` of [`Check.Checked`] name the one table a value may be by it.
+    if f.name ~= "" and f.mut ~= true and f.omittable ~= true and not nilable(t) and t.tag ~= "any" and t.tag ~= "var" and
         t.tag ~= "invalid" then
       local alone = true
       for _, held in ipairs(others) do
@@ -3126,6 +3249,10 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
   local blamed = ""
   local shared = false
   for _, candidate in ipairs(first_fields) do
+    -- The name is no tag ([`Declarations.presence_field`]).
+    if candidate.name == "" then
+      continue
+    end
     local values: mut {string: Named} = {}
     local good = true
     local why = ""
@@ -3151,7 +3278,7 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
         good = false
         why = "the field " .. quoted(candidate.name) .. " of " .. shown_of(r) .. " is " ..
           (if f.mut == true then "`mut`" elseif f.omittable == true then "omittable" else "typed " .. quoted(Types.display(f.type, { own_names(r) })) end) ..
-          ", and a tag is a fixed field typed by one named enum"
+          ", and a tag is a fixed field typed by a string literal or one enum"
         break
       end
       for _, value in ipairs(own) do
@@ -3186,6 +3313,8 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
       present = false
     end
   end
+  -- Beside another table, no field of its own tells a record.
+  local alone = present
   local unmarked: Named? = nil
   for _, r in ipairs(records) do
     if Declarations.presence_field(ctx.store, ctx.program.judge, records, r) == nil then
@@ -3210,10 +3339,10 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
     "; they share no field" end
   report_at(ctx, "untagged_union", site.node, "the union " .. quoted(shown) .. " holds " .. tostring(#records) ..
       " records that have no tag" .. reason,
-    "give " .. table.concat(listed, ", ") .. " a fixed field of the same name whose type is one named enum, with values " ..
-      "different in each, so that `x.kind == \"...\"` tells them apart; or give each a required field no other " ..
-      "declares" .. (if unmarked ~= nil then " (" .. shown_of(unmarked) .. " has none)" else "" end) ..
-      ", so that `x.<field> ~= nil` does",
+    "give " .. table.concat(listed, ", ") .. " a fixed field of the same name, typed by a string literal of its own in each " ..
+      "(`kind: \"a\"`) or by an enum with values different in each, so that `x.kind == \"...\"` tells them apart" .. (if alone then
+        "; or give each a required field no other declares" .. (if unmarked ~= nil then " (" .. shown_of(unmarked) ..
+            " has none)" else "" end) .. ", so that `x.<field> ~= nil` does" else "" end),
     { shown })
   return true
 end
@@ -3650,7 +3779,7 @@ local function new_ctx(program: Program, input: Declarations.Input, lowering: bo
     tokens = input.chunk.tokens, scoped = input.scoped, decl_file = input.dialect == "decl", info = info,
     frames = {}, entry_of = {}, by_binding = {}, types = {}, decls = {}, aliases = {}, errors = info.errors, -- checked: view_as_mut
     unions = {}, uses = {}, tainted = {}, alias_depth = 0, collections = 0, kids = {}, lowering = lowering, checks = {},
-    statics = {}, static_done = {},
+    bounds = {}, unbounded = {}, statics = {}, static_done = {},
   }
 end
 
@@ -3762,6 +3891,42 @@ function Declarations.forget(self: Program, modules: {string}): boolean
   return true
 end
 
+--- Lowers the module of `ctx`, declared already and what it exports found.
+local function lower_declared(ctx: Ctx): Declarations.Lowered
+  local program = ctx.program
+  collect_statics(ctx)
+  walk(ctx)
+  if not ctx.decl_file then
+    note_absent(ctx)
+  end
+  local export = ctx.info.export
+  if export == nil or export.instance == true then
+    ctx.info.value = find_value(ctx) -- checked: field_fixed
+  end
+  for _, site in ipairs(ctx.unions) do
+    ctx.checks[#ctx.checks + 1] = function(): boolean
+      return check_union(ctx, site)
+    end
+  end
+  for _, use in ipairs(ctx.uses) do
+    ctx.checks[#ctx.checks + 1] = function(): boolean
+      return check_use(ctx, use)
+    end
+  end
+  ctx.info.lowered = true -- checked: field_fixed
+  for _, check in ipairs(ctx.checks) do
+    if not check() then
+      program.waiting[#program.waiting + 1] = { module = ctx.module, run = check }
+    end
+  end
+  ctx.checks = {} -- checked: field_fixed
+  retry_waiting(program)
+  return {
+    module = ctx.module, errors = in_order(ctx.errors), decls = ctx.decls, types = ctx.types, aliases = ctx.aliases,
+    export = ctx.info.export, entries = ctx.by_binding,
+  }
+end
+
 --- The program [`Declarations.new`] makes.
 local class Made is Declarations.Program
   function declare(self, input: Declarations.Input)
@@ -3773,44 +3938,40 @@ local class Made is Declarations.Program
   end
 
   function lower(self, input: Declarations.Input): Declarations.Lowered
-    local existing = self.modules[input.module]
-    if existing ~= nil and existing.lowered then
-      error("declarations: the module " .. input.module .. " was lowered already", 2)
-    end
-    local ctx = new_ctx(self, input, true)
-    declare_all(ctx)
-    ctx.info.export = find_export(ctx) -- checked: field_fixed
-    collect_statics(ctx)
-    walk(ctx)
-    if not ctx.decl_file then
-      note_absent(ctx)
-    end
-    local export = ctx.info.export
-    if export == nil or export.instance == true then
-      ctx.info.value = find_value(ctx) -- checked: field_fixed
-    end
-    for _, site in ipairs(ctx.unions) do
-      ctx.checks[#ctx.checks + 1] = function(): boolean
-        return check_union(ctx, site)
+    return assert(self:lower_circle({ input })[1])
+  end
+
+  function lower_circle(self, inputs: {Declarations.Input}): {Declarations.Lowered}
+    local ctxs: mut {Ctx} = {}
+    for _, input in ipairs(inputs) do
+      local existing = self.modules[input.module]
+      if existing ~= nil and existing.lowered then
+        error("declarations: the module " .. input.module .. " was lowered already", 2)
       end
     end
-    for _, use in ipairs(ctx.uses) do
-      ctx.checks[#ctx.checks + 1] = function(): boolean
-        return check_use(ctx, use)
-      end
+    for _, input in ipairs(inputs) do
+      local ctx = new_ctx(self, input, true)
+      declare_all(ctx)
+      ctxs[#ctxs + 1] = ctx
     end
-    ctx.info.lowered = true -- checked: field_fixed
-    for _, check in ipairs(ctx.checks) do
-      if not check() then
-        self.waiting[#self.waiting + 1] = { module = ctx.module, run = check }
+    -- What one returns may be a value of a type another exports (`local x: Mod.Type = ...`), which must be found first:
+    -- each turn finds one more of such a chain, until one finds none.
+    local found: boolean
+    repeat
+      found = false
+      for _, ctx in ipairs(ctxs) do
+        if ctx.info.export == nil then
+          local export = find_export(ctx)
+          ctx.info.export = export -- checked: field_fixed
+          found = found or export ~= nil
+        end
       end
+    until not found or #ctxs == 1
+    local out: mut {Declarations.Lowered} = {}
+    for i, ctx in ipairs(ctxs) do
+      out[i] = lower_declared(ctx)
     end
-    ctx.checks = {} -- checked: field_fixed
-    retry_waiting(self)
-    return {
-      module = ctx.module, errors = in_order(ctx.errors), decls = ctx.decls, types = ctx.types, aliases = ctx.aliases,
-      export = ctx.info.export, entries = ctx.by_binding,
-    }
+    return out
   end
 
   function alias(self, name: string, module: string)

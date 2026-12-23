@@ -62,6 +62,10 @@
 --- registration, whose user the app named, leaves it. The session is bound
 --- ([`Handle:bind_subject`]) to the user handle in base64url.
 ---
+--- [`Web.require_login`] takes a login of this one; with no [`Web.oidc`]
+--- beside it, a page that needs one gets 401, not a redirect, since the
+--- login is a script of the app's own page.
+---
 --- [`cosmic.web.session`]'s middleware must run outside this one. Under
 --- its signed cookie store ([`cosmic.web.session.cookie`]) a logout ends
 --- the session in the browser alone, as that store says: a copy of the
@@ -190,16 +194,13 @@ local IDENTITY: Types.Key<Passkeys.Identity> = Identities.PASSKEY
 
 --- The session key of who logged in.
 local KEPT <const> = Login.PASSKEY
---- The session keys of the registrations and logins under way, by
---- challenge, apart, so a page that waits in autofill for a login can
---- still register.
-local REGISTERING <const> = "_passkey_register"
-local LOGGING_IN <const> = "_passkey_login"
---- The most of each a session holds, one a tab: the oldest goes.
-local MAX_PENDING <const> = 4
 --- How long a registration or login under way may take, in seconds: the
 --- options' `timeout`, and a little.
 local PENDING_SECONDS <const> = 330
+--- The registrations and logins under way, by challenge, apart, so a page
+--- that waits in autofill for a login can still register.
+local REGISTERING: Login.Pending = Login.pending("_passkey_register", PENDING_SECONDS)
+local LOGGING_IN: Login.Pending = Login.pending("_passkey_login", PENDING_SECONDS)
 
 --- The page's script, with the prefix in place of `PREFIX`.
 local SCRIPT <const> = [[
@@ -318,69 +319,28 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     return Response.problem(500, "the passkeys cannot be read")
   end
 
-  --- What the session holds under way at `key`, by challenge, at the
-  --- time `t`, with those that lapsed left out. One lapses at
-  --- `at + PENDING_SECONDS`, the time its spent row in the store lapses
-  --- too: taken only before then, it is never taken once the store may
-  --- have forgotten it.
-  local function pending(session: Session.Handle, key: string, t: integer): mut {string: {string: Json.Value}}
-    local out: mut {string: {string: Json.Value}} = {}
-    local value = session:get(key)
-    if value == nil then return out end
-    local object, _ = Json.to_object(value)
-    for challenge, entry in pairs(object or {}) do
-      local each, _ = Json.to_object(entry)
-      if each ~= nil then
-        local at = each["at"]
-        if at is integer and t - at < PENDING_SECONDS and at <= t then out[challenge] = each end
-      end
-    end
-    return out
-  end
-
-  --- Keeps `entry` under way at `key` for a new challenge, the oldest
-  --- going past `MAX_PENDING`; returns the challenge.
-  local function begin(session: Session.Handle, key: string, entry: mut {string: Json.Value}): string
+  --- Keeps `entry` under way at `pending` for a new challenge, which it returns.
+  local function begin(session: Session.Handle, pending: Login.Pending, entry: mut {string: Json.Value}): string
     local challenge = Webauthn.challenge()
-    local t = now()
-    local held = pending(session, key, t)
-    local count = 0
-    for _ in pairs(held) do
-      count = count + 1
-    end
-    while count >= MAX_PENDING do
-      local oldest: string? = nil
-      local oldest_at = math.maxinteger
-      for c, each in pairs(held) do
-        local at = each["at"]
-        if at is integer and (at < oldest_at or (at == oldest_at and c < (oldest or c))) then
-          oldest, oldest_at = c, at
-        end
-      end
-      held[assert(oldest)] = nil
-      count = count - 1
-    end
-    entry["at"] = t
-    held[Codec.base64url(challenge)] = entry
-    session:set(key, held)
+    pending:begin(session, Codec.base64url(challenge), entry, now())
     return challenge
   end
 
-  --- What is under way at `key` for the challenge `answer` names, taken
-  --- from the session, and the challenge; nil where none is.
-  local function taken(session: Session.Handle, key: string, answer: {string: Json.Value}): Taken?
+  --- What is under way at `pending` for the challenge `answer` names, taken
+  --- from the session, and the challenge; nil where none is. It lapses when
+  --- its spent row in the store does: taken only before then, it is never
+  --- taken once the store may have forgotten it.
+  local function taken(session: Session.Handle, pending: Login.Pending, answer: {string: Json.Value}): Taken?
     local named = answer_challenge(answer)
     if named == nil then return nil end
     local t = now()
-    local held = pending(session, key, t)
-    local entry = held[named]
+    local entry = pending:find(session, named, t)
     if entry == nil then return nil end
-    held[named] = nil
-    session:set(key, held)
+    pending:spend(session, named, t)
     local challenge, _ = Codec.unbase64url(named)
     local at = entry["at"]
     if challenge == nil or not at is integer then return nil end
-    return { challenge = challenge, entry = entry, lapses = at + PENDING_SECONDS, taken_at = t }
+    return { challenge = challenge, entry = entry, lapses = at + pending.seconds, taken_at = t }
   end
 
   --- Notes `took`'s challenge as used, in the store: nil where it is,
@@ -445,7 +405,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
       return Response.problem(401, "the registration is not for the user logged in")
     end
     local credential, why = Webauthn.verify_registration(answer, user.handle, expected(took.challenge))
-    if credential == nil then return Response.problem(400, why) end
+    if credential == nil then return Response.problem(400, tostring(why)) end
     local refused = spent(req, took)
     if refused ~= nil then return refused end
     local added, wrong = store:add(credential)
@@ -470,14 +430,14 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
       return Response.problem(400, "no login of this browser is under way for this answer")
     end
     local id, bad = Webauthn.credential_id(answer)
-    if id == nil then return Response.problem(400, bad) end
+    if id == nil then return Response.problem(400, tostring(bad)) end
     local credential, why = store:find(id)
     if credential == nil then return failed(req, why) end
     if credential == false then
       return Response.problem(401, "this passkey is not registered here")
     end
     local assertion, refused = Webauthn.verify_authentication(answer, credential, expected(took.challenge))
-    if assertion == nil then return Response.problem(401, refused) end
+    if assertion == nil then return Response.problem(401, tostring(refused)) end
     local used = spent(req, took)
     if used ~= nil then return used end
     credential.sign_count = assertion.sign_count
@@ -514,7 +474,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     if step == "/register/begin" then return register_begin(req) end
     if step == "/login/begin" then return login_begin(req) end
     local body, unread = req:text()
-    if body == nil then return Response.problem(400, unread) end
+    if body == nil then return Response.problem(400, tostring(unread)) end
     local object, wrong = Json.decode_object(body)
     if object == nil then
       return Response.problem(400, "the answer is not a JSON object: " .. tostring(wrong))

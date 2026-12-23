@@ -116,8 +116,8 @@ local function start(script: string, opts: Child.Options): Child.Handle
   -- error of its own on macOS, into what these tests compare byte for byte.
   local started: Child.Options = { env = opts.env, stdin = opts.stdin, input = opts.input, stdout = opts.stdout,
     stderr = opts.stderr, fds = opts.fds, capture_limit = opts.capture_limit, process_group = opts.process_group,
-    sandbox = opts.sandbox, policy = opts.policy, timeout_ns = Clock.seconds(60), cwd = "/" }
-  local child, why = Child.start({ exe, "sandbox", "--system", "--programs", "--env", "PATH", "--promise", "fork",
+    policy = opts.policy, timeout_ns = Clock.seconds(60), cwd = "/" }
+  local child, why = Child.start({ exe, "sandbox", "--system", "--programs", "--env", "PATH",
     "--", "/bin/sh", "-c", script }, started)
   assert(child, why)
   return child
@@ -251,7 +251,7 @@ do
     print("relay: SKIP the relay's lines on the terminal: the relay cannot start here:" .. shown_of(caller))
     finish(caller)
   else
-    assert(result.code == 1, "exit status " .. tostring(result.code) .. shown_of(caller))
+    assert(result.code == 5, "exit status " .. tostring(result.code) .. shown_of(caller))
     local line = "relay: #1 socks5 example.invalid:443: refused: not granted: --connect example.invalid:443\r\n"
     assert(caller.shown:find(line, 1, true), "the relay's decision line is not one of the terminal's: " ..
         shown_of(caller))
@@ -290,15 +290,35 @@ end
 -- A SIGTERM while the caller's terminal takes no output: the program floods
 -- it and nobody reads, so the relay's writes cannot be delivered. The signal
 -- is still served, the terminal's mode is as it was, and the terminal is
--- restored without waiting for the output to drain.
+-- restored without waiting for the output to drain. The program writes on
+-- once it is signaled, more than the relay queues, which it can only do if
+-- the relay goes on reading it.
 do
   local caller = new_caller()
   local blocking_before = (assert(sys.fd_status(caller.slave))) & sys.O_NONBLOCK
-  local child = start("echo flooding\nexec yes", { timeout_ns = Child.FOREVER, stdin = caller.slave, stdout = caller.slave, stderr = caller.slave })
-  -- The terminal's queue fills while nothing reads it; what the program wrote
-  -- before that is read here to know the run has begun.
+  -- A dot for each 4 KiB the program has written. The relay queues 1 MiB, 256 of
+  -- them, for a terminal that takes nothing: from there, with no dot more in many
+  -- looks, its queue is taken to be full.
+  local dir = assert(Fs.mkdtemp("relay-"))
+  local dots = dir .. "/dots"
+  local count = assert(Fs.open_write(dots)):release()
+  local child = start("trap 'head -c 3145728 /dev/zero | tr \"\\0\" x; trap - TERM; kill -TERM $$' TERM\n" ..
+      "block=$(head -c 4096 /dev/zero | tr '\\0' x)\necho flooding\n" ..
+      "while :; do printf %s \"$block\"; printf . >&2; done",
+    { timeout_ns = Child.FOREVER, stdin = caller.slave, stdout = caller.slave, stderr = count })
+  assert(sys.close(count))
   wait_for(caller, "flooding", 30)
-  assert(sys.nanosleep(Clock.ms(500)))
+  local deadline = Clock.monotonic_ns() + Clock.seconds(30)
+  local written = 0
+  local still = 0
+  while written < 256 or still < 20 do
+    local said = assert(Fs.read(dots))
+    assert(said:find("[^.]") == nil, "the program failed: " .. said)
+    still = if #said == written then still + 1 else 0 end
+    written = #said
+    assert(Clock.monotonic_ns() < deadline, "the program wrote " .. tostring(written) .. " blocks, and the relay queues 256")
+    assert(Clock.sleep(Clock.ms(5)))
+  end
   assert(not restored(caller))
   assert(child:stop(sys.SIGTERM))
   local waited = Clock.monotonic_ns()
@@ -309,6 +329,7 @@ do
   assert(restored(caller), termios_note(caller, "the caller's termios was not restored"))
   assert((assert(sys.fd_status(caller.slave))) & sys.O_NONBLOCK == blocking_before,
     "the terminal's blocking mode was not put back")
+  assert(Fs.remove_tree(dir))
   finish(caller)
 end
 

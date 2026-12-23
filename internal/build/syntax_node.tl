@@ -13,10 +13,28 @@ local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 
 local record Node
-  --- The name and the scope of a type declaration: a record, interface, class, enum, alias or import.
+  --- The kinds of type declaration.
+  enum DeclaredKind
+    "record"
+    "interface"
+    "class"
+    "enum"
+    "alias"
+    "import"
+  end
+
+  --- A type declaration, whichever its kind.
   record Declared
+    kind: DeclaredKind
     name: Ast.Binding
     scope: Ast.Scope?
+    --- The interfaces it lists and its members: none for an enum, an alias or an import.
+    supers: {Ast.TypeName}
+    members: {Ast.Member}
+    --- An enum's values.
+    values: {Ast.EnumValue}
+    --- How many type parameters a record, interface or class takes: 0 for the others.
+    arity: integer
   end
 
   --- What every node holds: its kind, its tokens and its id.
@@ -80,8 +98,9 @@ local record Node
   end
 
   --- Every module `chunk` requires, as [`Node.requires`] finds them, each at its first call or import (line and column
-  --- 0 where the tree holds no such node).
-  require_sites: function(chunk: Ast.Chunk): {Site}
+  --- 0 where no string names it: a `local schema` requires cosmic.sqlite with no `require` written, and is the module's
+  --- place only where nothing else is). With `every` each call and import of it, not the first alone.
+  require_sites: function(chunk: Ast.Chunk, every?: boolean): {Site}
 end
 
 function Node.base(node: Ast.Node): Ast.Base
@@ -89,18 +108,21 @@ function Node.base(node: Ast.Node): Ast.Base
 end
 
 function Node.declared(node: Ast.Node): Node.Declared?
-  if (node.kind == "Record") then
-    return { name = node.name, scope = node.scope }
-  elseif (node.kind == "Interface") then
-    return { name = node.name, scope = node.scope }
-  elseif (node.kind == "Class") then
-    return { name = node.name, scope = node.scope }
-  elseif (node.kind == "Enum") then
-    return { name = node.name, scope = node.scope }
-  elseif (node.kind == "Alias") then
-    return { name = node.name, scope = node.scope }
-  elseif (node.kind == "Import") then
-    return { name = node.name, scope = node.scope }
+  if node.kind == "Record" then
+    return { kind = "record", name = node.name, scope = node.scope, supers = node.supers, members = node.members, values = {},
+      arity = #node.typeparams }
+  elseif node.kind == "Interface" then
+    return { kind = "interface", name = node.name, scope = node.scope, supers = node.supers, members = node.members, values = {},
+      arity = #node.typeparams }
+  elseif node.kind == "Class" then
+    return { kind = "class", name = node.name, scope = node.scope, supers = node.supers, members = node.members, values = {},
+      arity = #node.typeparams }
+  elseif node.kind == "Enum" then
+    return { kind = "enum", name = node.name, scope = node.scope, supers = {}, members = {}, values = node.values, arity = 0 }
+  elseif node.kind == "Alias" then
+    return { kind = "alias", name = node.name, scope = node.scope, supers = {}, members = {}, values = {}, arity = 0 }
+  elseif node.kind == "Import" then
+    return { kind = "import", name = node.name, scope = node.scope, supers = {}, members = {}, values = {}, arity = 0 }
   end
   return nil
 end
@@ -171,7 +193,7 @@ function Node.range(chunk: Ast.Chunk, node: Ast.Node): Node.Range
   return { first = first, last = Lexer.stop(tokens, base.last) - 1 }
 end
 
-function Node.require_sites(chunk: Ast.Chunk): {Node.Site}
+function Node.require_sites(chunk: Ast.Chunk, every?: boolean): {Node.Site}
   local found: mut {Ast.Require} = {}
   local wanted: mut {integer: boolean} = {}
   for _, r in ipairs(chunk.requires) do
@@ -184,26 +206,30 @@ function Node.require_sites(chunk: Ast.Chunk): {Node.Site}
   local nodes: mut {integer: Ast.Base} = {}
   Node.walk(chunk, function(node: Ast.Node)
     local base = Node.base(node)
-    if wanted[base.id] == true then nodes[base.id] = base end
+    if wanted[base.id] == true and node.kind ~= "Class" then nodes[base.id] = base end
   end)
-  local seen: mut {string: boolean} = {}
+  local first: mut {string: integer} = {}
   local out: mut {Node.Site} = {}
   for _, r in ipairs(found) do
-    if seen[r.module] == nil then
-      seen[r.module] = true
-      -- The module's name is the first string of the call or the import: `require("m")` is all of a call, and an
-      -- import's name and `=` come before it.
-      local y, x = 0, 0
-      local base = nodes[r.node]
-      if base ~= nil then
-        for k = base.first, base.last do
-          if chunk.tokens.kind[k] == "string" then
-            y, x = Lexer.y(chunk.tokens, k), Lexer.x(chunk.tokens, k)
-            break
-          end
+    -- The module's name is the first string of the call or the import: `require("m")` is all of a call, and an
+    -- import's name and `=` come before it.
+    local y, x = 0, 0
+    local base = nodes[r.node]
+    if base ~= nil then
+      for k = base.first, base.last do
+        if chunk.tokens.kind[k] == "string" then
+          y, x = Lexer.y(chunk.tokens, k), Lexer.x(chunk.tokens, k)
+          break
         end
       end
-      out[#out + 1] = { name = r.module, y = y, x = x }
+    end
+    local site: Node.Site = { name = r.module, y = y, x = x }
+    local at = if every ~= true then first[r.module] else nil end
+    if at == nil then
+      out[#out + 1] = site
+      first[r.module] = #out
+    elseif out[at] ~= nil and out[at]!.y == 0 then
+      out[at] = site
     end
   end
   return out

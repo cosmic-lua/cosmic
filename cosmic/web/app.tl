@@ -3,7 +3,6 @@
 --- runs it over [`cosmic.http.server`] with its lifespan and graceful stop.
 --- @public
 
-local Builtin = require("cosmic.web.builtin")
 local Clock = require("cosmic.clock")
 local Errors = require("cosmic.web.errors")
 local Failure = require("cosmic.failure")
@@ -21,11 +20,20 @@ local Defer = require("cosmic.defer")
 local Share = require("internal.cosmic.web_share")
 local Types = require("cosmic.web.types")
 
---- What a request's handler returned, where the closer of its bodies can
---- read it: the closer is a function, and a function may write a field of
---- what it holds but not assign a local of the code around it.
-local record Answered
-  mut reply?: Types.Response
+--- Closes what the request `req` opened where its handler answered nothing: in a `<close>` variable of its serving.
+local class Answering
+  req: Types.Request
+  mut answered: boolean
+
+  function __close(self)
+    if self.answered then return end
+    for _, body in ipairs(self.req.bodies) do
+      local _, _ = body:close()
+    end
+    for _, cleanup in ipairs(self.req.cleanups) do
+      local _, _ = cleanup:close()
+    end
+  end
 end
 
 local record App
@@ -165,7 +173,7 @@ end
 --- What [`App.new`] makes.
 local class Built is Types.App
   function url_for(self, name: string, params?: {string: string | integer},
-                   query?: {string:string}): string?, string
+                   query?: {string:string}): (string) | (nil, Failure)
     return self.router:reverse(name, params, query)
   end
 
@@ -246,9 +254,9 @@ function App.new(spec: Types.AppSpec): Types.App
   app.client_stream_limit = per_client_limit(app)
   local function dispatch(req: Types.Request): Types.Response
     local given = req.outcome
-    if given == nil and kept.builtin == true then
-      -- Ahead of the routes, so that a catch-all cannot shadow the files.
-      local served = Builtin.handle(req)
+    if given == nil and kept.builtin == true and req.segments[1] == "_web" then
+      -- Ahead of the routes, so that a catch-all cannot shadow the files. They load where one is asked for.
+      local served = require("cosmic.web.builtin").handle(req)
       if served ~= nil then return served end
     end
     local outcome = given or Router.lookup(router, req.method, req.segments, req.trailing)
@@ -287,22 +295,13 @@ function App.new(spec: Types.AppSpec): Types.App
       end
     end
     req.outcome = outcome
-    local answered: Answered = {}
     -- A `<close>` variable, not code after the call: a task killed where
     -- its handler waits (a client that went away mid-upload) runs the
     -- pending closes of its coroutine and nothing after them. Stream
     -- bodies the reply does not carry close when the handler returns; a
     -- reply that streams a Reader carries the cleanups, which close after
     -- it, the server's to close once it has written the reply.
-    local _closing <close> = Defer.new(function()
-      if answered.reply ~= nil then return end
-      for _, body in ipairs(req.bodies) do
-        local _, _ = body:close()
-      end
-      for _, cleanup in ipairs(req.cleanups) do
-        local _, _ = cleanup:close()
-      end
-    end)
+    local answering <close>: Answering = { req = req, answered = false }
     local ok, reply = pcall(stack, req)
     if not ok then error(reply, 0) end
     local sent = reply
@@ -319,7 +318,7 @@ function App.new(spec: Types.AppSpec): Types.App
         local _, _ = cleanup:close()
       end
     end
-    answered.reply = sent
+    answering.answered = true
     return sent
   end
   return app
@@ -337,7 +336,7 @@ local DEV_OFF <const> = "unset COSMIC_WEB_DEV (1 turns development mode on), " .
 --- It returns once the server stops: SIGHUP, SIGINT or SIGTERM stops it, as
 --- `server:stop()` does. It returns nil and a [`Failure`] when:
 ---
---- - the lifespan returns nil and why;
+--- - the lifespan returns nil and a Failure;
 --- - an address cannot be listened at, or the first load of the
 ---   certificate fails for good;
 --- - the app is in development mode ([`Dev.app`]) and a listener is beyond
@@ -377,7 +376,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   local tailnet = opts.tailnet
   -- Through the daemon's Serve: what files its configuration once the
   -- listener is open, and what removes the socket after (`unplace`).
-  local put_up: (function(): Tailscale.Serving?, string)? = nil
+  local put_up: (function(): (Tailscale.Serving) | (nil, Failure))? = nil
   local unplace: function()? = nil
   local socket: string? = nil
   -- Refuses to serve, removing what Serve's socket left first.
@@ -447,8 +446,8 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   local function start(): (true) | (nil, Failure)
     if lifespan == nil then return true end
     local cleanup, why = lifespan(app)
-    if cleanup == nil and why ~= nil and why ~= "" then return nil, Failure.new(why) end -- checked: compare_disjoint
-    served.shutdown = cleanup
+    if cleanup == nil then return nil, why end
+    if cleanup ~= false then served.shutdown = cleanup end
     return true
   end
   -- The matched route's own limit; nil, the server's, for any other
@@ -472,7 +471,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     return route.body_limit
   end
   local filed: Tailscale.Serving? = nil
-  local refusal = ""
+  local refusal: Failure? = nil
   local on_ready = opts.on_ready
   local function ready(addresses: {Net.Address}, server: Net.Server)
     if put_up ~= nil then
@@ -555,7 +554,8 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   if failure ~= nil then return nil, failure end
   -- A configuration the daemon refused stops the server, which then
   -- returns as a stopped one does.
-  if refusal ~= "" then return nil, Failure.new(refusal) end
+  local refused = refusal
+  if refused ~= nil then return nil, refused end
   return true
 end
 

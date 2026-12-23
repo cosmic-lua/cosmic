@@ -53,11 +53,23 @@ local function test_a_writer_whose_stamping_code_is_the_databases_binds_its_stam
   assert(Stamp.read("stamp_coded", db) ~= "left by another writer", stamps_of(db))
 end
 
+--- A tool that runs the code the database carries stamps it whatever name of that code either records: after an edit to
+--- how the stamping code's identity is taken, the running tool's is by the older definition.
+local function test_a_writer_known_to_run_the_databases_code_stamps_it_under_any_name()
+  local db = carrying("a name no running binary records")
+  assert(stamps.fill_own(db))
+  local bound = assert(Stamp.read(Stamp.of, db), stamps_of(db))
+  assert(bound == assert(Stamp.content(db)))
+  assert(Stamp.read("stamp_coded", db) ~= "left by another writer", stamps_of(db))
+end
+
 --- A database that does not carry the stamping code is no tool's: nothing
 --- says the code here is what would read its stamps.
 local function test_a_database_without_the_stamping_code_is_not_stamped()
   local db, running = carrying("same"), carrying("same")
   assert(db:exec("DELETE FROM modules WHERE path = 'internal.build.stamps'"))
   assert(stamps.fill(db, running))
+  assert(stamps_of(db) == "", stamps_of(db))
+  assert(stamps.fill_own(db))
   assert(stamps_of(db) == "", stamps_of(db))
 end

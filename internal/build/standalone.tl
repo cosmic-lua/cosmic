@@ -94,12 +94,7 @@ local function cached_path(source: string, variables?: {string:string}, own?: bo
   return dir .. "/" .. key .. ".lua"
 end
 
---- Thirty days, in seconds: how long a kept compile no run used lives, as a build directory does
---- ([`internal.build.cache_lifetime`]).
-local kept_s <const> = 30 * 24 * 3600
-
---- A day, in seconds: how old a kept compile's date of use gets before a run that reads it dates it again, and how
---- long a sweep spares the directory.
+--- A day, in seconds: how old a kept compile's date of use gets before a run that reads it dates it again.
 local day_s <const> = 24 * 3600
 
 --- The file whose modification time dates the last sweep of the directory.
@@ -127,20 +122,16 @@ end
 --- an entry between the sweep's look and its removal loses it, and the next run compiles it again: the key names
 --- the bytes, so nothing else is lost.
 local function sweep(dir: string)
+  local retire = require("internal.build.retire")
   local now = seconds_now()
   local swept = dir .. "/" .. swept_name
-  local last, _ = sys.lstat(swept)
-  if last ~= nil and last.kind == "file" and now - last.mtime >= 0 and now - last.mtime < day_s then
-    return
-  end
-  local wrote, _ = Fs.write(swept, "", 0x180)
-  if not wrote then return end
+  if not retire.begin(swept, now) then return end
   local names, _ = Fs.list(dir)
   for _, name in ipairs(names or {}) do
     local key = name:match("^([0-9a-f]+)%.lua$") or name:match("^([0-9a-f]+)%.lua%.writing%.")
     if key ~= nil and #key == 64 then
       local st, _ = sys.lstat(dir .. "/" .. name)
-      if st ~= nil and st.kind == "file" and now - st.mtime > kept_s then
+      if st ~= nil and st.kind == "file" and now - st.mtime > retire.KEPT_S then
         local _, _ = Fs.remove(dir .. "/" .. name)
       end
     end
@@ -282,7 +273,7 @@ function standalone.code(file: string, source: string, variables?: {string:strin
   if code == nil then
     -- What the checker reads besides the file is the declarations of the standard library (and for `own` the tool's
     -- modules), which the tool carries, read only for a file the cache does not hold. So is the checker itself: a
-    -- cached run loads none of its hundred modules (internal/build/standalone_test.tl holds it to that).
+    -- cached run loads none of its hundred modules (cmd/cosmic/standalone_cache_tool_test.tl holds it to that).
     local made, trouble = checked(file, source, own == true, strict == true)
     if made == nil then
       return nil, trouble
@@ -403,6 +394,13 @@ function standalone.compile(file: string, source: string, variables?: {string:st
   return loaded_in(module or file, code, Globals.table())
 end
 
+--- What `fn`, the top level or the main of a program the tool runs, returns for the arguments after it: called as [`Compiled.call`]
+--- calls it, so an `error(e, 2)` in it blames no line of the tool's.
+function standalone.call(fn: standalone.Main, ...: any): any
+  local value: any = Compiled.call(fn, ...)
+  return value
+end
+
 --- The entry point `produced` names: itself when it is a function, its
 --- `main` field when that is one, nil otherwise.
 function standalone.entry(produced: any): standalone.Main?
@@ -508,10 +506,14 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
     log:complain("usage: cosmic --standalone <file.tl> [args...]")
     return 2
   end
+  if file == "" then
+    log:complain("--standalone: an empty file name")
+    return 2
+  end
   local source, read_trouble = Fs.read(file)
   if source == nil then
     log:complain(tostring(read_trouble))
-    return 1
+    return 5
   end
   local outcome: importer.Outcome = { refused = false }
   local chunk, trouble = standalone.compile(file, source, nil, nil, outcome, name)
@@ -520,25 +522,25 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
       local text, _ = Fs.read(named)
       return text
     end)
-    local _, _ = Fs.put(Fs.stderr, shown .. "\n")
+    local _, _ = Fs.put(Fs.stderr, require("internal.build.terminal_text").lines(shown) .. "\n")
     if why ~= nil then
-      local _, _ = Fs.put(Fs.stderr, "cosmic: " .. why .. "\n")
+      local _, _ = log:complain(why)
     end
     if outcome.refused then
       local hint = project_hint(file, source)
       if hint ~= "" then
-        local _, _ = Fs.put(Fs.stderr, "cosmic: " .. hint .. "\n")
+        local _, _ = log:complain(hint)
       end
     end
-    return if outcome.refused then exit_status.uncompiled else 1 end
+    return if outcome.refused then exit_status.uncompiled else 5 end
   end
   local arguments = standalone.set_arg(argv, file)
   -- The words are the `...` of the file's top level, as they are of a chunk of `cosmic -e`.
-  local main = standalone.entry(chunk(table.unpack(argv, 3)))
+  local main = standalone.entry(standalone.call(chunk, table.unpack(argv, 3)))
   if main == nil then
     return 0
   end
-  return exit_status.of(file, main(arguments))
+  return exit_status.of(file, standalone.call(main, arguments))
 end
 
 return standalone

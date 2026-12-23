@@ -31,12 +31,13 @@
 --- says, and a model reads them: treat them as untrusted input, as the
 --- tools' descriptions and annotations are. A server started with
 --- [`McpClient.spawn`] runs with this program's rights unless
---- `opts.sandbox` holds it to less ([`cosmic.sandbox`]): start one you
+--- `opts.policy` holds it to less ([`cosmic.sandbox`]): start one you
 --- did not write under a policy that grants what it needs and no more.
 --- @public
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Http = require("cosmic.http")
@@ -138,7 +139,9 @@ local record McpClient
   --- Where a client's requests go. Each call is one request (a list,
   --- one per page), its response read before it returns. Tasks of one run
   --- may call a session at once: over stdio each request waits for its
-  --- own response, and over HTTP each is a POST of its own.
+  --- own response, and over HTTP each is a POST of its own. Over stdio,
+  --- once a request's write failed, or its task was killed within it, each
+  --- request after fails: the line may have gone in part.
   interface Session
     --- What the server is: the versions it speaks, what it can do,
     --- how it names itself.
@@ -752,12 +755,13 @@ local record Link
   waiting: mut {string: Waiter}
   --- A task reads now.
   mut reading: boolean
-  --- A task writes now: a line is written whole, one at a time.
-  mut writing: boolean
-  --- The tasks waiting for their turn to write.
-  writers: mut {Poll.Notifier}
+  --- The turn to write: a line is written whole, one at a time.
+  output: Poll.Lock
   --- Why the link failed, for each request after.
   mut broken?: Failure
+  --- Why no more is written, once a line may have gone in part: the next would go on from its half. The requests
+  --- already sent still get their responses.
+  mut cut?: Failure
 end
 
 --- Calls `fn` shielded from a cancel where it runs in a task, as it is.
@@ -766,43 +770,22 @@ local function whole(fn: function())
 end
 
 --- Writes `text` as one line on `link`, whole, after any other task's line; it is shielded from a cancel once it
---- begins, so a line is never cut.
+--- begins. One whose write fails, raises or is killed may have gone in part, so no line follows it.
 local function write_line(link: Link, text: string): (true) | (nil, Failure)
-  if link.writing then
-    local turn = Poll.notifier()
-    link.writers[#link.writers + 1] = turn
-    local why: Failure? = nil
-    while link.writing do
-      local ok, failed = turn:wait()
-      if not ok then
-        why = failed
-        break
-      end
-    end
-    for i, each in ipairs(link.writers) do
-      if each == turn then
-        table.remove(link.writers, i)
-        break
-      end
-    end
-    if why ~= nil then return nil, why end
-  end
-  link.writing = true
-  local trouble: Failure? = nil
+  local ok, cancel = link.output:acquire()
+  if not ok then return nil, cancel end
+  local _release <close> = Defer.new(function() link.output:release() end)
+  -- An earlier line, or the one this waited for, may have been cut.
+  local before = link.cut
+  if before ~= nil then return nil, before end
+  -- What a kill, or a raise of the writer, leaves standing.
+  link.cut = Failure.new("mcp: a line to the server was cut off as it was written, so no line can follow it")
   whole(function()
     local wrote, why = link.writer:write(text .. "\n")
-    if not wrote then trouble = why end
+    link.cut = if wrote then nil else Failure.within(why, "mcp: writing to the server") end
   end)
-  link.writing = false
-  -- Each waiting writer looks again, so the turn is never lost to one whose task was cancelled meanwhile.
-  for _, turn in ipairs(link.writers) do
-    turn:notify_one()
-  end
-  -- A local of its own: `trouble` is written in a closure, which no test narrows.
-  local failed = trouble
-  if failed ~= nil then
-    return nil, Failure.within(failed, "mcp: writing to the server")
-  end
+  local cut = link.cut
+  if cut ~= nil then return nil, cut end
   return true
 end
 
@@ -904,14 +887,19 @@ end
 --- is cancelled.
 local function wait_in_task(link: Link, w: Waiter): boolean
   local wake = assert(w.wake)
+  local reads = false
+  -- A task killed as it reads leaves the reading to another.
+  local _reading <close> = Defer.new(function()
+    if reads then link.reading = false end
+  end)
   while true do
     give(w)
     if done(w) then return true end
     if #w.notices == 0 then
       if not link.reading then
-        link.reading = true
+        link.reading, reads = true, true
         local ok = read_one(link)
-        link.reading = false
+        link.reading, reads = false, false
         if not ok and link.broken == nil then return false end
       else
         w.parked = true
@@ -940,15 +928,19 @@ local function link_send(link: Link, req: Request): (wire.Message) | (nil, Failu
   if in_task then wake = Poll.notifier() end
   local w: Waiter = { req = req, wake = wake, notices = {}, parked = false }
   link.waiting[req.id] = w
-  local wrote, wwhy = write_line(link, wire.request(req.id, req.method, req.params))
-  if not wrote then
-    link.waiting[req.id] = nil
-    return nil, wwhy
-  end
-  if in_task then
-    local ok = wait_in_task(link, w)
+  -- Called as soon as the request is over: the notice of a cancel, written after, may wait, and must not hold the
+  -- others. The close calls it where the function ends another way.
+  local function put_away()
+    if link.waiting[req.id] == nil then return end
     link.waiting[req.id] = nil
     hand_on(link)
+  end
+  local _away <close> = Defer.new(put_away)
+  local wrote, wwhy = write_line(link, wire.request(req.id, req.method, req.params))
+  if not wrote then return nil, wwhy end
+  if in_task then
+    local ok = wait_in_task(link, w)
+    put_away()
     if not ok then
       cancelled(link, req)
       return nil, Failure.cancelled("mcp: " .. req.method .. " was cancelled")
@@ -962,7 +954,7 @@ local function link_send(link: Link, req: Request): (wire.Message) | (nil, Failu
       end
     end
     give(w)
-    link.waiting[req.id] = nil
+    put_away()
   end
   local failure = w.failure
   if failure ~= nil then
@@ -983,7 +975,8 @@ end
 
 --- The [`Send`] of a stdio connection over `lines` and `writer`.
 local function stdio_send(lines: Stream.Lines, writer: Stream.Writer): Send
-  local link: Link = { lines = lines, writer = writer, waiting = {}, reading = false, writing = false, writers = {} }
+  local link: Link = { lines = lines, writer = writer, waiting = {}, reading = false,
+    output = Poll.lock("mcp: another line to the server is being written") }
   return function(req: Request): (wire.Message) | (nil, Failure)
     return link_send(link, req)
   end
@@ -1004,19 +997,21 @@ end
 
 --- Starts the server `argv` as [`Child.start`] does, with `opts`, its
 --- stdin and stdout the session's ([`McpClient.stdio`]), and its stderr
---- where `opts.stderr` says. Closing the session closes the server's
---- stdin and waits for it to exit, ending it where it does not within
---- 5 seconds. `opts.stdin` and `opts.stdout` are this function's and
---- must be nil; `opts.sandbox` holds the server to a policy.
+--- where `opts.stderr` says, which may not be "stdout" or "stream".
+--- Closing the session closes the server's stdin and waits for it to
+--- exit, ending it where it does not within 5 seconds.
+--- `opts.stdin` and `opts.stdout` are this function's and
+--- must be nil, and so must `opts.input`; `opts.policy` holds the server
+--- to a policy.
 function McpClient.spawn(argv: {string}, opts: Child.Options, client_opts?: McpClient.Options): (McpClient.Session) | (nil, Failure)
-  if opts.stdin ~= nil or opts.stdout ~= nil then
-    error("mcp: spawn: opts.stdin and opts.stdout are the session's; leave them nil", 2)
+  if opts.stdin ~= nil or opts.stdout ~= nil or opts.input ~= nil then
+    error("mcp: spawn: opts.stdin, opts.stdout and opts.input are the session's; leave them nil", 2)
   end
-  local given: Child.Options = {
-    env = opts.env, cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = opts.stderr, fds = opts.fds,
-    capture_limit = opts.capture_limit, process_group = opts.process_group, timeout_ns = opts.timeout_ns,
-    grace_ns = opts.grace_ns, sandbox = opts.sandbox, tailscale = opts.tailscale,
-  }
+  if opts.stderr == "stdout" or opts.stderr == "stream" then
+    error("mcp: spawn: opts.stderr of \"stdout\" would mix with the session's messages, and one of \"stream\" has no " ..
+        "reader: use \"inherit\", \"null\", \"capture\" or a descriptor", 2)
+  end
+  local given: Child.Options = { ...opts, stdin = "stream", stdout = "stream" }
   local handle, why = Child.start(argv, given)
   if handle == nil then
     return nil, Failure.within(why, "mcp: starting " .. (argv[1] or ""))
@@ -1100,7 +1095,7 @@ local function streamed_response(response: Http.Response, req: Request): (wire.M
 end
 
 --- The response message to `id` in `got`, or nil and why there is none.
-local function http_response(got: Http.Body, id: string, method: string): (wire.Message) | (nil, Failure)
+local function http_response(got: Http.Reply, id: string, method: string): (wire.Message) | (nil, Failure)
   local kind = Fields.media_type(got.headers["content-type"]).essence
   local messages: {string} = {}
   if kind == "text/event-stream" then
@@ -1169,7 +1164,7 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
       headers["Mcp-Param-" .. header] = Mcp.header_text(value)
     end
     local body = wire.request(req.id, req.method, req.params)
-    local got: Http.Body
+    local got: Http.Reply
     local message: wire.Message
     local timeout_ns = if req.forever then Http.FOREVER else opts.timeout_ns end
     local opened, owhy = Http.open(url, { method = "POST", timeout_ns = timeout_ns, headers = headers,

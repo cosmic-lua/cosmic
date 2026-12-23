@@ -8,6 +8,7 @@ local Codec = require("cosmic.codec")
 local Disco = require("cosmic.tailnet.disco")
 local Key = require("cosmic.key")
 local Test = require("cosmic.test")
+local CryptoFixture = require("internal.build.crypto_fixture")
 
 Test.policy{ cpu_features = true }
 
@@ -15,15 +16,7 @@ local function unhex(hex: string): string
   return (assert(Codec.unhex(hex)))
 end
 
---- `n` bytes counting up from `start`: the keys, nonce and ids the Go
---- generator used.
-local function seq(n: integer, start: integer): string
-  local bytes: mut {string} = {}
-  for i = 0, n - 1 do
-    bytes[#bytes + 1] = string.char((start + i) % 256)
-  end
-  return table.concat(bytes)
-end
+local seq = CryptoFixture.counting
 
 local SENDER <const> = assert(Key.secret("x25519", seq(32, 0x10)))
 local RECEIVER <const> = assert(Key.secret("x25519", seq(32, 0x40)))

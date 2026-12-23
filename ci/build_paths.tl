@@ -29,34 +29,14 @@ local directories: mut {string:string} = {}
 --- type-checks what the list names) append it themselves.
 function BuildPaths.driver(words: {string}, values: {string:string}): BuildPaths.Driver
   assert(words[1] ~= "--standalone", "BuildPaths.driver does not run a file standalone; see its comment")
-  local argv: mut {string} = {}
-  local env: mut {string:string} = {}
-  local fds: mut {integer:integer | string} = {}
-  for name, value in pairs(values) do
-    env[name] = value
-  end
   local cosmic = Launch.cosmic()
-  local relaunch = if cosmic == nil then (Proc.relaunch()) else nil end
   if cosmic ~= nil then
     -- A host program of the driver relaunches itself, not cosmic.
-    argv[#argv + 1] = cosmic
-  elseif relaunch then
-    for _, word in ipairs(relaunch.argv) do
-      argv[#argv + 1] = word
-    end
-    for name, value in pairs(relaunch.env) do
-      env[name] = value
-    end
-    for number, fd in pairs(relaunch.fds) do
-      fds[number] = fd
-    end
-  else
-    argv[#argv + 1] = assert(Proc.executable())
+    return { argv = { cosmic, table.unpack(words) }, env = values, fds = {} }
   end
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  return { argv = argv, env = env, fds = fds }
+  local argv, env, fds = Proc.relaunch_command(words, values, nil, false)
+  if argv == nil then error(tostring(env)) end
+  return { argv = argv, env = assert(env), fds = fds }
 end
 
 --- Where the running driver builds the project at `root`, which a
@@ -64,7 +44,7 @@ end
 --- directory its cosmic.project names, which its internal.build.paths gives too.
 function BuildPaths.driven(root: string): string
   local location, trouble = Project.directory(root)
-  assert(location, "build directory: " .. trouble)
+  assert(location, "build directory: " .. tostring(trouble))
   assert(location.none == "", "build directory: " .. location.none)
   return location.directory
 end

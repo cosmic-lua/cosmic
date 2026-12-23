@@ -20,7 +20,7 @@ local support = require("internal.build.test_support_fixture")
 --- The scalar fields of a spec a preimage names, in the order it spells
 --- them, and the optional ones, which are there or not.
 local SCALARS <const> = { "id", "module_key", "runtime", "compiler", "host",
-  "declaration", "launcher", "tree", "program", "closure_store", "system" }
+  "library", "declaration", "launcher", "tree", "program", "closure_store", "system" }
 local OPTIONAL <const>: {string:boolean} = { launcher = true, tree = true,
   closure_store = true }
 
@@ -292,7 +292,7 @@ local function spec_of(d: Drawn, host: string): declared_key.Spec
   return {
     id = scalar("id"), group = "group", module_key = scalar("module_key"), runtime = scalar("runtime"),
     compiler = scalar("compiler"), epoch = "1-00000000", timeout_ns = Clock.seconds(30), program = s["program"], host = scalar("host"),
-    system = s["system"], launcher = s["launcher"], declaration = scalar("declaration"),
+    system = s["system"], launcher = s["launcher"], library = scalar("library"), declaration = scalar("declaration"),
     effective = effective, environment = environment, requires = required, runs_tool = false,
     closure_store = s["closure_store"], tree = s["tree"],
   }

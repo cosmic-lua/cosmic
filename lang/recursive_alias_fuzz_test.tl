@@ -10,18 +10,13 @@ local Programs = require("lang.relation_programs")
 local Test = require("cosmic.test")
 local Types = require("lang.types")
 local TypesPrograms = require("lang.types_programs")
+local FuzzFixture = require("internal.build.fuzz_fixture")
 
 Test.policy{}
 
 local type Type = Types.Type
 
-local function gen_draws(src: Fuzz.Source): string
-  local out: mut {string} = {}
-  while Fuzz.more(src, #out, 120) do
-    out[#out + 1] = tostring(src:int(0, 99))
-  end
-  return table.concat(out, " ")
-end
+local gen_draws = FuzzFixture.draws
 
 --- What the definition says of `t`: "yes" or "no".
 local function defined(t: Type, v: Type, null: Type): string

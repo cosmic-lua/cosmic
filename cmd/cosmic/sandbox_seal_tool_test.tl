@@ -13,12 +13,14 @@
 --- of o/cosmic.db and the program's own database give.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 local searchable = require("internal.build.searchable")
 local fixture = require("cmd.cosmic.sandbox_tool_fixture")
 
@@ -30,8 +32,8 @@ Test.policy{
 
 --- Runs `cosmic <words>` in `dir` ([`cmd.cosmic.sandbox_tool_fixture`]'s `sealing`). Skips the test, where the host refused the
 --- sandbox the start asked for.
-local function cosmic(dir: string, words: {string}): fixture.Ran
-  local ran = fixture.sealing(dir, words)
+local function cosmic(dir: string, words: {string}, tmpdir?: string): fixture.Ran
+  local ran = fixture.sealing(dir, words, tmpdir)
   if ran.code == 125 and (ran.err:find("Landlock", 1, true) or ran.err:find("seccomp", 1, true) or
       ran.err:find("not implemented", 1, true)) ~= nil then
     Test.skip(ran.err)
@@ -72,6 +74,61 @@ local function test_closure_runs_a_script_on_the_modules_it_requires(tmp: string
   assert(again.code == 3 and again.out:find("main\tnil", 1, true) ~= nil, again.out .. again.err)
 end
 
+--- A script that says it runs, and then waits.
+local WAITS <const> = [[
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+return function(): integer
+  assert(Fs.put(Fs.stdout, "up\n"))
+  assert(Clock.sleep(Clock.seconds(60)))
+  return 0
+end
+]]
+
+--- A signal ends a run that sealed its program by that signal, and leaves neither the directory the program is sealed in
+--- nor the one it is built in: one that comes as soon as there is a directory, and one that comes as the program runs.
+local function test_a_signal_leaves_no_directory_of_a_sealed_program(tmp: string)
+  local top = assert(sys.realpath(tmp)) .. "/top"
+  assert(Fs.mkdirs(top))
+  assert(Fs.write(tmp .. "/run.tl", WAITS))
+  searchable.share(tmp .. "/run.tl")
+  searchable.open(tmp)
+  local env: mut {string:string} = {}
+  for name, value in pairs(Test.environment()) do
+    env[name] = value
+  end
+  env["TMPDIR"] = top
+  local words = { "sandbox", "--closure", "--", assert(Proc.executable()), "run.tl" }
+  -- The running program first: a host that gives no sandbox skips the test there.
+  for _, running in ipairs({ true, false }) do
+    for _, signal in ipairs({ sys.SIGTERM, sys.SIGINT }) do
+      local started = Test.cosmic(words, {
+        cwd = tmp, env = env, stdin = "null", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60),
+      })
+      local run <close> = assert(Child.start(started.argv, started.options))
+      if running then
+        local said, _ = assert(run.stdout_stream):read(3)
+        if said ~= "up\n" then
+          local refused = assert(run:wait())
+          if ChildPolicy.unsandboxable(refused.stderr or "") then
+            Test.skip(refused.stderr or "")
+          end
+          assert(false, tostring(refused.code) .. ": " .. (refused.stderr or ""))
+        end
+      else
+        while #assert(Fs.list(top)) == 0 do
+          assert(not assert(run:try_wait()).finished, "the run ended before it made a directory")
+        end
+      end
+      assert(sys.kill(run.pid, signal))
+      local ended = assert(run:wait())
+      assert(ended.signal == signal and ended.stderr == "", tostring(ended.code) .. ": " .. (ended.stderr or ""))
+      local left = assert(Fs.list(top))
+      assert(#left == 0, table.concat(left, " "))
+    end
+  end
+end
+
 --- A script in the new grammar (`mut`) is compiled by the new checker, and the modules it requires are read from its syntax
 --- tree: the closure is sealed from them.
 local NEW_SCRIPT <const> = [[
@@ -95,6 +152,23 @@ local function test_closure_takes_the_requires_of_a_script_in_the_new_grammar_fr
   local ran = cosmic(tmp, { "sandbox", "--closure", "--", program, "new.tl", "x" })
   assert(ran.code == 3 and ran.out == 'json\t{"a":1}\nprobed\ttrue\nmain\tx\n', tostring(ran.code) .. ": " .. ran.out .. ran.err)
   assert(#left_over() == 0, table.concat(left_over(), " "))
+end
+
+--- An error nothing caught in a script sealed without [`cosmic.errors`] still names its place, but not beside a message that
+--- names a line of the script already.
+local function test_a_sealed_script_names_where_it_raised(tmp: string)
+  local program = (assert(Proc.executable()))
+  local function said(name: string, source: string): string
+    assert(Fs.write(tmp .. "/" .. name, source))
+    searchable.share(tmp .. "/" .. name)
+    local ran = cosmic(tmp, { "sandbox", "--closure", "--", program, name })
+    assert(ran.code == 1, tostring(ran.code) .. ran.out .. ran.err)
+    return ran.err
+  end
+  assert(said("plain.tl", 'print("on")\nerror("plain", 0)\n') == "cosmic: plain\ncosmic: at plain.tl:2\n")
+  assert(said("late.tl", 'error("... at 10:30: late", 0)\n') == "cosmic: ... at 10:30: late\ncosmic: at late.tl:1\n")
+  assert(said("named.tl", 'error("named.tl: no words", 0)\n') == "cosmic: named.tl: no words\ncosmic: at named.tl:1\n")
+  assert(said("blame.tl", 'local function f() error("two", 2) end\nf()\n') == "cosmic: blame.tl:2: two\n")
 end
 
 --- The core's own modules ([`cosmic.sys`]) are no database's, and a require
@@ -149,7 +223,9 @@ end
 --- A root caller's program cannot change the program it runs, even under a grant to write all of a TMPDIR every user
 --- may search: neither write the file, change its mode, nor move its directory out of the run's cleanup.
 local function test_a_root_callers_program_cannot_change_its_own(tmp: string)
-  if sys.geteuid() ~= 0 then Test.skip("only a root caller's program runs as another user") end
+  if sys.geteuid() ~= 0 then
+    Test.skip("only a root caller's program runs as another user", "root")
+  end
   assert(Fs.write(tmp .. "/run.tl", [[
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -175,6 +251,142 @@ print(opened == nil, loosened == true, moved == true, made ~= nil)
   end
 end
 
+--- A program that a grant lets move the directory it runs from leaves nothing behind, whatever it put there: moved
+--- within a TMPDIR of root's alone, which `isolate` file shows the program as its own, and where TMPDIR is named through
+--- a link the program swaps for one of its own, which the run does not follow.
+local function test_a_moved_program_is_removed_after_the_run(tmp: string)
+  if sys.geteuid() ~= 0 then
+    Test.skip("only a root caller's TMPDIR is shown to its program as its own")
+  end
+  assert(Fs.write(tmp .. "/run.tl", [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+return function(args: {string}): integer
+  local top = args[1]!
+  -- The start's own cosmic-root-* may still be beside it.
+  local name = ""
+  for _, found in ipairs(assert(Fs.list(top .. "/made"))) do
+    if found:find("^sandbox%-") ~= nil then name = found end
+  end
+  assert(sys.rename(top .. "/made/" .. name, top .. "/moved"))
+  assert(sys.rename(top .. "/way", top .. "/was"))
+  assert(sys.symlink(top .. "/kept", top .. "/way"))
+  assert(sys.rename(top .. "/kept/x", top .. "/kept/" .. name))
+  print("moved")
+  return 0
+end
+]]))
+  searchable.share(tmp .. "/run.tl")
+  local top = assert(sys.realpath(tmp)) .. "/top"
+  assert(Fs.mkdirs(top .. "/made"))
+  assert(Fs.mkdirs(top .. "/kept/x"))
+  assert(Fs.write(top .. "/kept/x/file", "kept"))
+  assert(sys.symlink(top .. "/made", top .. "/way"))
+  assert(sys.chmod(top, 448))
+  local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--promise=fattr", "--cwd", tmp, "--grant",
+    tmp .. "/run.tl:r", "--grant", top .. ":rwc", "--closure", "--", (assert(Proc.executable())), "run.tl", top },
+    top .. "/way")
+  assert(ran.code == 0 and ran.out == "moved\n", tostring(ran.code) .. ran.out .. ran.err)
+  local left: mut {string} = {}
+  for _, name in ipairs(assert(Fs.list(top))) do
+    left[#left + 1] = name
+  end
+  table.sort(left)
+  assert(table.concat(left, " ") == "kept made was way", table.concat(left, " "))
+  local kept = assert(Fs.list(top .. "/kept"))
+  assert(#kept == 1 and Fs.read(top .. "/kept/" .. kept[1]! .. "/file") == "kept", "the run removed what the link named")
+end
+
+--- The program's file is found where the program moved it, and a file the program put in its place is not removed.
+--- No `isolate` file, whose bind of the file holds its name.
+local function test_a_moved_program_file_is_removed_and_not_its_stand_in(tmp: string)
+  if sys.geteuid() == 0 then
+    Test.skip("a root caller's program runs as another user, which may not move the file")
+  end
+  assert(Fs.write(tmp .. "/run.tl", [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+return function(args: {string}): integer
+  local top = args[1]!
+  for _, found in ipairs(assert(Fs.list(top))) do
+    if found:find("^sandbox%-") ~= nil then
+      assert(sys.rename(top .. "/" .. found .. "/program.db", top .. "/moved"))
+      assert(sys.rename(top .. "/other", top .. "/" .. found .. "/program.db"))
+    end
+  end
+  print("moved")
+  return 0
+end
+]]))
+  local top = assert(sys.realpath(tmp)) .. "/top"
+  assert(Fs.mkdirs(top))
+  assert(Fs.write(top .. "/other", "kept"))
+  local ran = cosmic(tmp, { "sandbox", "--promise=fattr", "--cwd", tmp, "--grant",
+    tmp .. ":r", "--grant", top .. ":rwc", "--closure", "--", (assert(Proc.executable())), "run.tl", top }, top)
+  assert(ran.code == 0 and ran.out == "moved\n", tostring(ran.code) .. ran.out .. ran.err)
+  local left = assert(Fs.list(top))
+  assert(#left == 1 and Fs.read(top .. "/" .. left[1]! .. "/program.db") == "kept", table.concat(left, " "))
+end
+
+--- What a root caller's program moves into its directory is not removed with it: root would remove what the program
+--- itself could not. Its own file goes, though the program shut the directory.
+local function test_what_a_program_moves_into_its_directory_stays(tmp: string)
+  if sys.geteuid() ~= 0 then
+    Test.skip("only a root caller's TMPDIR is shown to its program as its own")
+  end
+  assert(Fs.write(tmp .. "/run.tl", [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+return function(args: {string}): integer
+  local top = args[1]!
+  for _, found in ipairs(assert(Fs.list(top))) do
+    if found:find("^sandbox%-") ~= nil then
+      assert(sys.rename(top .. "/other", top .. "/" .. found .. "/other"))
+      assert(sys.chmod(top .. "/" .. found, 0))
+    end
+  end
+  print("moved")
+  return 0
+end
+]]))
+  searchable.share(tmp .. "/run.tl")
+  local top = assert(sys.realpath(tmp)) .. "/top"
+  assert(Fs.mkdirs(top .. "/other"))
+  assert(Fs.write(top .. "/other/file", "kept"))
+  assert(sys.chmod(top, 448))
+  local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--promise=fattr", "--cwd", tmp, "--grant",
+    tmp .. "/run.tl:r", "--grant", top .. ":rwc", "--closure", "--", (assert(Proc.executable())), "run.tl", top }, top)
+  assert(ran.code == 0 and ran.out == "moved\n", tostring(ran.code) .. ran.out .. ran.err)
+  local left = assert(Fs.list(top))
+  assert(#left == 1, table.concat(left, " "))
+  assert(table.concat(assert(Fs.list(top .. "/" .. left[1]!)), " ") == "other", "the program's file stayed, or the other went")
+  assert(Fs.read(top .. "/" .. left[1]! .. "/other/file") == "kept")
+end
+
+--- A run leaves nothing in a TMPDIR it may write and search, but not read.
+local function test_a_tmpdir_that_cannot_be_read_is_left_empty(tmp: string)
+  if sys.geteuid() == 0 then Test.skip("root reads every directory") end
+  assert(Fs.write(tmp .. "/run.tl", "print('ran')\n"))
+  searchable.share(tmp .. "/run.tl")
+  assert(Fs.mkdirs(tmp .. "/drop"))
+  assert(sys.chmod(tmp .. "/drop", 219))
+  local ran = fixture.sealing(tmp, { "sandbox", "--closure", "--", (assert(Proc.executable())), "run.tl" }, tmp .. "/drop")
+  assert(sys.chmod(tmp .. "/drop", 448))
+  assert(ran.code == 0 and ran.out == "ran\n", tostring(ran.code) .. ran.out .. ran.err)
+  assert(#assert(Fs.list(tmp .. "/drop")) == 0)
+end
+
+--- A descriptor the caller left closed is no way to the ones the run opens for itself, its directory's among them.
+local function test_a_closed_descriptor_is_not_one_of_the_runs_own(tmp: string)
+  assert(Fs.write(tmp .. "/run.tl", "print('ran')\n"))
+  searchable.share(tmp .. "/run.tl")
+  for number = 3, 9 do
+    local ran = cosmic(tmp, { "sandbox", "--fd", tostring(number), "--closure", "--", (assert(Proc.executable())), "run.tl" })
+    assert(ran.code == 125 and ran.err:find("--fd " .. tostring(number) .. ": ", 1, true) ~= nil,
+      tostring(number) .. ": " .. tostring(ran.code) .. ran.out .. ran.err)
+  end
+end
+
 --- A database that [`Store.seal`] wrote runs as it names, with no command
 --- (this program) or with it, and a relative path is the one `--cwd` names.
 local function test_database_runs_a_sealed_file(tmp: string)
@@ -194,7 +406,7 @@ local function test_database_runs_a_sealed_file(tmp: string)
   assert(other.code == 125 and other.err:find("is not this program", 1, true) ~= nil, tostring(other.code) .. other.err)
 end
 
---- A database whose way the caller cannot search is refused, naming it.
+--- A database whose way the caller cannot search is a start that failed, naming it.
 local function test_a_database_the_caller_cannot_reach_is_refused(tmp: string)
   if sys.geteuid() == 0 then Test.skip("root searches every directory") end
   assert(Fs.mkdirs(tmp .. "/shut"))
@@ -202,7 +414,7 @@ local function test_a_database_the_caller_cannot_reach_is_refused(tmp: string)
   assert(sys.chmod(tmp .. "/shut", 0))
   local shut = cosmic(tmp, { "sandbox", "--database", tmp .. "/shut/p.db" })
   assert(sys.chmod(tmp .. "/shut", 448))
-  assert(shut.code == 2 and shut.err:find("shut", 1, true) ~= nil, tostring(shut.code) .. shut.err)
+  assert(shut.code == 125 and shut.err:find("shut", 1, true) ~= nil, tostring(shut.code) .. shut.err)
 end
 
 --- `--modules` seals exactly the modules it names, the first the main:

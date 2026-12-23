@@ -8,15 +8,15 @@
 
 local Acme = require("cosmic.acme")
 local Bench = require("cosmic.bench")
+local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Control = require("cosmic.tailnet.control")
 local ControlMap = require("cosmic.tailnet.control_map")
-local Derp = require("cosmic.tailnet.derp")
+local DerpMap = require("cosmic.tailnet.derp_map")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local H2 = require("cosmic.http.h2")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
@@ -173,6 +173,9 @@ local record World
   mut certs: boolean
   --- Whether set-dns times out.
   mut no_dns: boolean
+  --- How the next set-dns requests fail, in order: with an HTTP status
+  --- as control's answer, else with the connection broken.
+  cut_dns: mut {Failure}
   --- The TXT records set-dns published, by name.
   txt: mut {string: string}
   --- Each c2n answer to `GET /vip-services`, its body, in order.
@@ -202,9 +205,12 @@ local class FakeSock is Tailnet.Sock
   receive: function(datagram: string, endpoint: string, public?: string)
   mut peers: {Tailnet.SockPeer}
   mut derp: integer
+  --- How many DERP maps it was given.
+  mut derp_maps: integer
   mut closed: boolean
 
-  function set_derp_map(self, map: Derp.Map)
+  function set_derp_map(self, map: DerpMap.Map)
+    self.derp_maps = self.derp_maps + 1
     self.derp = 0
     for id in pairs(map.regions or {}) do
       self.derp = self.derp + id
@@ -282,7 +288,7 @@ local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, attributes = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
-    limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
+    limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, cut_dns = {}, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -465,11 +471,6 @@ local class FakeClient is Control.Client
   --- register on it fails.
   mut dead: boolean
 
-  function challenge(self): string
-    local _ = self
-    return ""
-  end
-
   function register(self, opts: Control.RegisterOptions): (Control.Registration) | (nil, Failure)
     local world = self.world
     world.limits[#world.limits + 1] = opts.timeout_ns ~= nil
@@ -614,7 +615,7 @@ local class FakeClient is Control.Client
     while not p.closed do
       while #p.queue > 0 and not world.silent and world.withheld[p.key] == nil do
         local text = table.remove(p.queue, 1)!
-        local netmap, why = p.session:apply(text)
+        local netmap, why = p.session:apply(assert(Json.decode_object(text, { null_value = Json.null })))
         if netmap == nil then error(tostring(why)) end
         if netmap ~= false then opts.on_netmap!(netmap) end
       end
@@ -663,17 +664,18 @@ local class FakeClient is Control.Client
     if known == nil or kind ~= "TXT" or not own then
       return nil, Failure.new("tailnet.control: POST /machine/set-dns answered 403: not this node's name")
     end
+    local cut = table.remove(world.cut_dns, 1)
+    if cut ~= nil then
+      if (cut.code or 0) < 100 then
+        local _, _ = self:close()
+      end
+      return nil, cut
+    end
     if world.no_dns then
       return nil, Failure.timeout("tailnet.control: POST /machine/set-dns: timed out")
     end
     world.txt[name] = value
     return true
-  end
-
-  function post(self, _path: string, _body: string, _node_key?: Key.Public, _timeout_ns?: integer):
-      (H2.Response) | (nil, Failure)
-    local _ = self
-    return nil, Failure.new("not here")
   end
 
   function close(self): (true) | (nil, Failure)
@@ -730,7 +732,7 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
       return client
     end,
     sock = e.sock or function(o: Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
-      local sock: FakeSock = { world = world, public = o.node.public.bytes, receive = o.receive, peers = {}, derp = 0,
+      local sock: FakeSock = { world = world, public = o.node.public.bytes, receive = o.receive, peers = {}, derp = 0, derp_maps = 0,
         closed = false }
       world.socks[sock.public] = sock
       local on = o.on_endpoints
@@ -965,9 +967,9 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
       return Web.text("over tls to " .. (if who ~= nil then who.login_name else req.client!.host end))
     end) },
     middleware = { Web.tailnet({ node = wiki, required = false }) },
-    lifespan = function(_: Web.App): (function()?, string)
+    lifespan = function(_: Web.App): (Web.Shutdown) | (nil, Failure)
       assert(wiki:up(WAIT))
-      return function() wiki:close() end, ""
+      return function() wiki:close() end
     end,
   }
   local got: mut {string} = {}
@@ -975,7 +977,7 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
   local ca_classical: mut {boolean} = {}
   local certs = wiki:certs({
     dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory",
-    request = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+    request = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
       ca_classical[#ca_classical + 1] = opts.classical == true
       return ca.request(method, url, opts)
     end,
@@ -1049,21 +1051,22 @@ local function test_a_serve_says_how_to_turn_https_certificates_on()
   local wiki = Tailnet.new(options(world, "wiki", 1))
   local app = Web.app{
     routes = {},
-    lifespan = function(_: Web.App): (function()?, string)
+    lifespan = function(_: Web.App): (Web.Shutdown) | (nil, Failure)
       assert(wiki:up(WAIT))
-      return function() wiki:close() end, ""
+      return function() wiki:close() end
     end,
   }
   local ok, why = Web.serve(app, { listening = { assert(wiki:listen(443)) }, tls = wiki:certs({ dir = "/nowhere", ca_classical = true }) })
   assert(ok == nil and why.message:find("HTTPS Certificates", 1, true) ~= nil, tostring(why))
   -- A node not up says to bring it up first.
   local loaded, unloaded = Tailnet.new(options(world, "idle", 1)):certs({ dir = "/nowhere", ca_classical = true }):load()
-  assert(not loaded and unloaded:find("node:up()", 1, true) ~= nil, unloaded)
+  assert(not loaded and tostring(unloaded):find("node:up()", 1, true) ~= nil, unloaded)
 end
 
 --- A set-dns control fails may succeed later, so a server's first load is
 --- tried again; a node not up will not mend by asking.
 local function test_a_set_dns_that_fails_is_tried_again(tmp: string)
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.certs = true
   local ca = acme_fixture.new_server()
@@ -1079,11 +1082,150 @@ local function test_a_set_dns_that_fails_is_tried_again(tmp: string)
     assert(wiki:up(WAIT))
     world.no_dns = true
     local loaded, why = certs:load()
-    assert(not loaded and why:find("set-dns", 1, true) ~= nil, why)
+    assert(not loaded and tostring(why):find("set-dns", 1, true) ~= nil, why)
     assert(certs:tries_again(), "a set-dns that failed was not asked again")
     world.no_dns = false
     assert(certs:load())
     wiki:close()
+  end)
+end
+
+--- Drops every node's connection to control: its map poll ends.
+local function drop_control(world: World)
+  for _, p in ipairs(world.pollers) do
+    p.closed = true
+    p.notifier:notify_all()
+  end
+end
+
+--- A node `wiki` and what gets its certificate from a stand-in CA.
+local function certified(world: World, tmp: string): Tailnet.Node, Tls.Certs
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(_domain: string, _token: string): string return "valid" end
+  local wiki = Tailnet.new(options(world, "wiki", 1))
+  return wiki, wiki:certs({
+    dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory", request = ca.request,
+    pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
+  })
+end
+
+--- Whether `node` says it has no connection to control.
+local function away(node: Tailnet.Node): boolean
+  return table.concat(assert(node:status()).health, ","):find("not connected to control", 1, true) ~= nil
+end
+
+--- A certificate asked for while the node has no connection to control
+--- waits for the node to reconnect, rather than fail and leave the
+--- renewal to a backoff that may last an hour. The wait ends where
+--- control stays away, and as the node closes.
+local function test_a_certificate_waits_for_control_to_come_back(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  local wiki, certs = certified(world, tmp)
+  local function lose(connects: integer)
+    world.failed_connects = connects
+    drop_control(world)
+    while not away(wiki) do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+  end
+  Poll.run(function()
+    assert(wiki:up(WAIT))
+    lose(math.maxinteger)
+    local began = Clock.monotonic_ns()
+    local loaded, why = certs:load()
+    local waited = Clock.monotonic_ns() - began
+    assert(not loaded and tostring(why):find("waiting to reconnect to control", 1, true) ~= nil, why)
+    assert(waited >= Clock.minutes(3) and waited < Clock.minutes(4), tostring(waited))
+    world.failed_connects = 1
+    assert(certs:load())
+    assert(world.failed_connects == 0 and not away(wiki), "the certificate came before control was back")
+    lose(math.maxinteger)
+    assert(Fs.remove_tree(tmp .. "/certs"))
+    local closer = Poll.spawn(function()
+      assert(Clock.sleep(Clock.seconds(1)))
+      wiki:close()
+    end)
+    loaded, why = certs:load()
+    assert(not loaded and tostring(why):find("the node is closed", 1, true) ~= nil, why)
+    assert(closer:join())
+  end)
+end
+
+--- A set-dns whose connection breaks under it is asked again on the
+--- node's next connection.
+local function test_a_set_dns_cut_off_is_asked_again(tmp: string)
+  local _time <close> = HeldClock.hold()
+  -- As HTTP/2 says a closed connection, a GOAWAY and a peer gone silent.
+  local ways = { Failure.new("h2: the server closed the connection"),
+    Failure.coded("h2: the server ended the connection with GOAWAY", 0),
+    Failure.timeout("h2: the server sent nothing, not even a PING's echo") }
+  for i, way in ipairs(ways) do
+    local world = new_world()
+    local wiki, certs = certified(world, tmp .. "/" .. tostring(i))
+    Poll.run(function()
+      assert(wiki:up(WAIT))
+      world.cut_dns[1] = way
+      assert(certs:load())
+      assert(#world.cut_dns == 0)
+      wiki:close()
+    end)
+  end
+end
+
+--- A set-dns is asked again once, and not at all where control answered
+--- it: the load fails, and the next is left to its caller.
+local function test_a_set_dns_is_asked_again_once_and_never_past_an_answer(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local broke = Failure.new("h2: the server closed the connection")
+  local answer = Failure.coded("tailnet.control: POST /machine/set-dns answered 403: no", 403)
+  for i, c in ipairs({ { ways = { broke, broke, broke }, left = 1 }, { ways = { answer, broke }, left = 1 } }) do
+    local world = new_world()
+    local wiki, certs = certified(world, tmp .. "/" .. tostring(i))
+    Poll.run(function()
+      assert(wiki:up(WAIT))
+      for _, way in ipairs(c.ways) do
+        world.cut_dns[#world.cut_dns + 1] = way
+      end
+      local loaded, _ = certs:load()
+      assert(not loaded and #world.cut_dns == c.left, tostring(i) .. ": " .. tostring(#world.cut_dns))
+      wiki:close()
+    end)
+  end
+end
+
+--- The names of one load wait for control together, not each in turn.
+local function test_a_load_of_two_names_waits_for_control_once(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(_domain: string, _token: string): string return "valid" end
+  local host = Tailnet.new(options(world, "media-node", 2, { tags = { "tag:media" } }))
+  local _miles <close> = assert(host:listen_service("svc:miles", 443))
+  local _tv <close> = assert(host:listen_service("svc:tv", 443))
+  local certs = host:certs({
+    domains = { "miles.example.ts.net", "tv.example.ts.net" }, dir = tmp .. "/certs",
+    directory = acme_fixture.BASE .. "/directory", request = ca.request, pause = acme_fixture.no_pause,
+    settle_ns = 0, ca_classical = true,
+  })
+  Poll.run(function()
+    assert(host:up(WAIT))
+    while #assert(host:status()).cert_domains < 3 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    world.failed_connects = math.maxinteger
+    drop_control(world)
+    while not away(host) do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local began = Clock.monotonic_ns()
+    local loaded, why = certs:load()
+    local waited = Clock.monotonic_ns() - began
+    assert(not loaded and select(2, tostring(why):gsub("waiting to reconnect to control", "")) == 2, why)
+    assert(waited >= Clock.minutes(3) and waited < Clock.minutes(4), tostring(waited))
+    host:close()
   end)
 end
 
@@ -1100,7 +1242,7 @@ local function test_a_name_not_yet_listed_is_tried_again(tmp: string)
   Poll.run(function()
     assert(wiki:up(WAIT))
     local loaded, why = certs:load()
-    assert(not loaded and why:find("none of the node's names", 1, true) ~= nil, why)
+    assert(not loaded and tostring(why):find("none of the node's names", 1, true) ~= nil, why)
     assert(certs:tries_again(), "a name not yet listed was not asked again")
     wiki:close()
   end)
@@ -1173,6 +1315,7 @@ end
 --- A peer control adds reaches the node, and one it removes no longer
 --- does: the map's change reconfigures WireGuard and the socket.
 local function test_a_map_change_adds_and_removes_a_peer()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
@@ -1191,6 +1334,9 @@ local function test_a_map_change_adds_and_removes_a_peer()
       local _, _ = Clock.sleep(Clock.ms(10))
     end
     assert(#sock.peers == 1 and sock.peers[1]!.public == assert(c:netmap()).node_key)
+    -- Control sent its DERP map again with c, unchanged: the socket is not
+    -- given it again, which would start its STUN round over.
+    assert(sock.derp_maps == 1, tostring(sock.derp_maps))
     local conn <close> = assert(a:dial("c", 7, { timeout_ns = WAIT }))
     assert(conn:write("hi"))
     assert(conn:read() == "echo hi")
@@ -1204,6 +1350,12 @@ local function test_a_map_change_adds_and_removes_a_peer()
     end
     assert(a:lookup("c") == nil and a:whois("100.64.0.2") == false)
     assert(#sock.peers == 0)
+    -- A DERP map that does change reaches the socket.
+    changed(world, '{"DERPMap":{"Regions":{"2":{"RegionID":2}}}}')
+    while sock.derp ~= 2 and Clock.monotonic_ns() < deadline do
+      local _, _ = Clock.sleep(Clock.ms(10))
+    end
+    assert(sock.derp == 2 and sock.derp_maps == 2, tostring(sock.derp_maps))
     local gone, why = a:dial("100.64.0.2", 7, { timeout_ns = Clock.ms(300) })
     assert(gone == nil and why.kind == "timeout", tostring(why))
     a:close()
@@ -1269,6 +1421,7 @@ end
 --- answers 410) is asked again with the same key, which control now
 --- holds registered: the node comes up, with no second login URL.
 local function test_a_failed_followup_asks_again_with_the_same_key()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.gone_followups = 1
   local urls: mut {string} = {}
@@ -1328,6 +1481,7 @@ end
 --- the fresh login URL control answers, and comes up once the person
 --- approves that one.
 local function test_an_expired_login_url_tells_a_fresh_one()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.expired_links = 2
   local urls: mut {string} = {}
@@ -1371,6 +1525,7 @@ end
 --- asked again on a new connection, after one that fails to connect:
 --- control answers the login URL anew, told once, and waited on again.
 local function test_a_followup_lost_before_approval_waits_again()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.lost_followups = 1
   world.failed_connects = 1
@@ -1390,6 +1545,7 @@ end
 --- that fails, are asked again after a wait: the node comes up once the
 --- person approves, told the URL once.
 local function test_a_repeated_followup_and_a_failed_ask_are_asked_again()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.repeated_followups = 1
   world.failed_asks = 1
@@ -1408,6 +1564,7 @@ end
 --- Followups that keep failing are asked again with waits that grow, and
 --- `start` fails once its limit passes, saying why.
 local function test_failing_followups_back_off_until_the_limit()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.lost_followups = 1000
   Poll.run(function()
@@ -1450,6 +1607,7 @@ end
 --- no rule opens is never reached, while the node's own connections out
 --- still get their replies.
 local function test_the_packet_filter_holds_incoming_connections()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"100.64.0.1","Ports":{"First":80,"Last":80}}]}]'
   Poll.run(function()
@@ -1808,12 +1966,14 @@ end
 
 --- A report control fails to take is sent again.
 local function test_a_failed_report_is_sent_again()
+  local _time <close> = HeldClock.hold()
   a_service_reaches_control(function(world: World) world.failed_updates = 1 end)
 end
 
 --- What changes while the node has no connection to control is told to
 --- it once the node has connected again.
 local function test_a_change_while_disconnected_reaches_control()
+  local _time <close> = HeldClock.hold()
   a_service_reaches_control(function(world: World)
     for _, p in ipairs(world.pollers) do
       p.closed = true
@@ -1867,6 +2027,7 @@ end
 --- the register fails `up` in time, and the node may be brought up
 --- again. The map poll's own logins are bounded too.
 local function test_up_bounds_the_login()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.hang = true
   Poll.run(function()
@@ -1918,6 +2079,7 @@ end
 --- the login's own limit waits the whole wait before it asks again,
 --- not its backoff.
 local function test_a_poll_login_waits_out_a_long_rate_limit()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
@@ -1928,7 +2090,7 @@ local function test_a_poll_login_waits_out_a_long_rate_limit()
     end
     eventually(function(): boolean return world.rate_limited_asks >= 1 end, "a rate-limited login")
     -- The backoff alone would have asked again after 1 second.
-    local _ = Clock.sleep(Clock.seconds(2))
+    local _, _ = Clock.sleep(Clock.seconds(2))
     assert(world.rate_limited_asks == 1, tostring(world.rate_limited_asks))
     local started = Clock.monotonic_ns()
     a:close()
@@ -1995,6 +2157,7 @@ end
 --- A peer whose key the map says has expired is left out of WireGuard
 --- and of the socket: nothing reaches it.
 local function test_an_expired_peer_is_left_out()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
@@ -2056,21 +2219,26 @@ local function a_lapsed_peer_is_left_out(skew_ns: integer, left_ns: integer)
 end
 
 local function test_a_peer_whose_key_expiry_passed_is_left_out()
+  local _time <close> = HeldClock.hold()
   a_lapsed_peer_is_left_out(0, -Clock.hours(1))
 end
 
+--- On the host's clock, by which the node always wakes a little past the
+--- expiry; a held clock stops exactly at it.
 local function test_a_peer_whose_key_expires_between_maps_is_left_out()
   a_lapsed_peer_is_left_out(0, Clock.seconds(1))
 end
 
 --- The peer's key has time left on the node's clock, none on control's.
 local function test_a_peers_key_expiry_is_read_on_controls_clock()
+  local _time <close> = HeldClock.hold()
   a_lapsed_peer_is_left_out(Clock.hours(1), Clock.seconds(1))
 end
 
 --- A wall clock that moves leaves the skew of control's unknown: the
 --- node polls anew for it, and drops no peer by the old one.
 local function test_a_moved_clock_expires_no_peer()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.control_skew_ns = 0
   world.own_expiry_hidden = true
@@ -2103,6 +2271,7 @@ end
 --- names no peer, only where the handshake came from: the socket takes
 --- it there, and the handshake that follows, with the cookie, completes.
 local function test_a_cookie_reply_reaches_the_peer_under_load()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
@@ -2214,8 +2383,10 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
     assert(assert(status.self).relay == "one" and assert(status.self).online)
     -- A ping of b, by name or address, answers; a direct pong says where from.
     eventually(function(): boolean
+      local asked = Clock.monotonic_ns()
       local pong = assert(a:ping("b", "disco", Clock.ms(500)))
-      assert(pong.latency_ns > 0)
+      -- A held clock may stand still while the pong comes.
+      assert(pong.latency_ns > 0 or Clock.monotonic_ns() == asked)
       return pong.endpoint ~= nil and pong.endpoint!:find("^127%.0%.0%.1:") ~= nil
     end, "a direct pong")
     assert(a:ping(b:addresses()[1]!))
@@ -2268,6 +2439,7 @@ end
 --- As above, with control slow to put each reported home in the maps:
 --- up waits for control to take the home.
 local function test_two_nodes_with_control_slow_to_name_homes()
+  local _time <close> = HeldClock.hold()
   two_nodes_over_the_real_magicsock(Clock.seconds(1))
 end
 
@@ -2275,6 +2447,7 @@ end
 --- naming it in a node's own map: up waits for control to take its
 --- report, not for its own map.
 local function test_two_nodes_when_control_hides_their_own_homes()
+  local _time <close> = HeldClock.hold()
   two_nodes_over_the_real_magicsock(Clock.seconds(1), true)
 end
 
@@ -2282,6 +2455,7 @@ end
 --- peer that held a WireGuard session with it before: the peer takes
 --- the new disco key in its map as a restart, and handshakes anew.
 local function test_a_restarted_node_is_reached_again_at_once()
+  local _time <close> = HeldClock.hold()
   two_nodes_over_the_real_magicsock(0, false, true)
 end
 
@@ -2289,6 +2463,7 @@ end
 --- map says it restarted keeps that session once the map comes: the
 --- peer goes on under it, with no wait and no other handshake.
 local function test_a_session_made_before_the_restart_is_known_is_kept()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local state = Store.memory()
@@ -2561,6 +2736,7 @@ end
 
 --- The map's `Expired` flag on the node itself renews its key.
 local function test_a_key_expired_while_running_is_renewed()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("flag", "auth,auth,expired,auth")
 end
 
@@ -2568,6 +2744,7 @@ end
 --- meanwhile, and has them back once they do: nothing tells it, until
 --- then, of a peer control removed.
 local function test_a_node_that_waits_on_a_sign_in_has_no_peers()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
@@ -2612,6 +2789,7 @@ end
 --- A node whose expired key control will not renew, with no sign-in to
 --- wait on, has no peers either, however long it asks.
 local function test_a_node_whose_renewal_is_refused_has_no_peers()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.refuse_renewals = 1000
   Poll.run(function()
@@ -2668,30 +2846,35 @@ end
 
 --- The map's KeyExpiry passing renews the key, as real control says it.
 local function test_a_key_expiry_passing_renews_the_key()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("time", "auth,auth,expired,auth")
 end
 
 --- A refused register of the new key is tried again, still naming the
 --- old, so that the node stays the same.
 local function test_a_refused_renewal_is_tried_again_naming_the_old_key()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("refused", "auth,auth,expired,refused,auth")
 end
 
 --- A KeyExpiry that passes on the node's clock before control expires
 --- the key ends each poll until control does, then the key is renewed.
 local function test_a_key_expiry_passed_early_is_renewed_once_control_agrees()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("early", "auth,auth,none[,none]*,expired,auth")
 end
 
 --- A KeyExpiry passed on the node's clock but not on control's, as the
 --- map's ControlTime gives it, leaves the poll alone.
 local function test_a_key_expiry_is_read_on_controls_clock()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("behind", "auth,auth,expired,auth")
 end
 
 --- A KeyExpiry still ahead on the node's clock but passed on control's
 --- renews the key.
 local function test_a_key_expiry_passed_on_controls_clock_renews_the_key()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("ahead", "auth,auth,expired,auth")
 end
 
@@ -2755,7 +2938,7 @@ local function test_a_node_hosting_two_services_gets_a_certificate_for_each(tmp:
   local function made(dir?: string): Tls.Certs
     return host:certs({
       domains = names, dir = tmp .. "/" .. (dir or "certs"), directory = acme_fixture.BASE .. "/directory",
-      request = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+      request = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
         if raises then
           raises = false
           error("the CA's client broke")
@@ -2769,7 +2952,7 @@ local function test_a_node_hosting_two_services_gets_a_certificate_for_each(tmp:
   Poll.run(function()
     -- Not up: a later load gets no further.
     local early, early_why = certs:load()
-    assert(not early and early_why:find("not up", 1, true) ~= nil, early_why)
+    assert(not early and tostring(early_why):find("not up", 1, true) ~= nil, early_why)
     assert(not certs:tries_again())
     assert(host:up(WAIT))
     eventually(function(): boolean
@@ -2826,7 +3009,7 @@ local function test_a_node_hosting_two_services_gets_a_certificate_for_each(tmp:
     end, "tv no longer listed")
     local bare = made()
     local none, none_why = bare:load()
-    assert(not none and none_why:find("; tv.", 1, true) ~= nil, none_why)
+    assert(not none and tostring(none_why):find("; tv.", 1, true) ~= nil, none_why)
     assert(bare:tries_again())
     host:close()
   end)
@@ -2856,9 +3039,9 @@ local function test_one_server_hosts_two_services_with_caps_apart()
       return Web.text("caps=" .. table.concat(names, ","))
     end) },
     middleware = { Web.tailnet({ node = host }) },
-    lifespan = function(_: Web.App): (function()?, string)
+    lifespan = function(_: Web.App): (Web.Shutdown) | (nil, Failure)
       assert(host:up(WAIT))
-      return function() host:close() end, ""
+      return function() host:close() end
     end,
   }
   local got: mut {string: string} = {}

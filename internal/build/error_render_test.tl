@@ -67,8 +67,7 @@ end
 local function test_an_error_of_the_scope_builder_is_a_line_with_its_place_message_code_and_fix()
   assert(only("print(nothing_here)\n") ==
       "m.tl:1:7: `nothing_here` is not declared (unknown_variable): declare it with `local nothing_here = ...` above this " ..
-      "use, or require its module with `local nothing_here = require(\"...\")`; a program has no globals except the ones " ..
-      "a declaration file declares")
+      "use, or require its module with `local nothing_here = require(\"...\")`; a program declares no globals of its own")
   assert(only("local x = 1\nlocal function f(): integer\n  local x = 2\n  return x\nend\nprint(f(), x)\n") ==
       "m.tl:3:9: variable `x` shadows the variable `x` declared at 1:7 (shadows): rename the new `x` (the old one is " ..
       "declared at 1:7 and stays visible if this one has another name)")
@@ -184,6 +183,25 @@ local function test_a_name_the_checker_could_not_resolve_points_at_what_cosmic_d
   local _, _ = db:close()
 end
 
+--- The name is read in the tree, whose text is longer than the file's where a call was completed in it.
+local function test_a_name_after_pieces_put_in_the_text_points_at_what_cosmic_docs_answers_for_it()
+  local hints, db = hinted()
+  local text = "print(1) print(read)\n"
+  local index = Driver.index({ { "m.tl", text } }, nothing)
+  local build = Driver.new({
+    globals = { Driver.declarations("std", "std.d.tl", Programs.library .. "\n", {}) },
+    adjust = nil, external = {}, types = false,
+  })
+  build:provide(Driver.files(index))
+  local put = ", 2, 3, 4, 5, 6, 7"
+  assert(build:replace("m", "print(1" .. put .. ") print(read)\n", nil,
+    { { text = text, splices = { { offset = #"print(1" + 1, length = 0, text = put } } } }) ~= nil)
+  local lines = ErrorRender.lines(assert(build:result("m", true)), hints)
+  assert(#lines == 1 and at(lines, 1):find("m.tl:1:16: ", 1, true) == 1 and
+      at(lines, 1):sub(-#" -- see also in docs: Fs.read") == " -- see also in docs: Fs.read", at(lines, 1))
+  local _, _ = db:close()
+end
+
 local function test_a_call_or_a_field_the_checker_refused_points_at_the_example_that_teaches_the_form()
   local hints, db = hinted()
   local arity = ErrorRender.lines(result_of("local function f(a: integer): integer\n  return a\nend\nprint(f(1, 2))\n"), hints)
@@ -235,7 +253,7 @@ local function test_a_value_refused_by_a_parameter_points_at_the_example_whoever
   assert(library:find("(not_assignable): ", 1, true) ~= nil and library:sub(-#POINTER) == POINTER, library)
   -- a function of another module of the project
   local other = first_line("local W = require(\"w\")\nprint(W.f(\"s\"))\n",
-    { w = "local record W\n  f: function(a: integer): integer\nend\nreturn W\n" })
+    { w = "local record W\n  f: function(a: integer): integer\nend\nW.f = error()\nreturn W\n" })
   assert(other:find("(not_assignable): ", 1, true) ~= nil and other:sub(-#POINTER) == POINTER, other)
 end
 
@@ -294,4 +312,9 @@ local function test_annotated_shows_the_source_line_under_each_place()
   assert(got == want, got)
   local bare = ErrorRender.annotated("m.tl:1:7: one (unknown_variable): fix", read)
   assert(bare == "m.tl:1:7: one (unknown_variable): fix\n  1 | local a = 1\n    |       ^", bare)
+  -- What a terminal would act on is escaped, and the caret stands under the column of what is shown.
+  local hostile = ErrorRender.annotated("h.tl:1:3: one (unknown_variable): fix", function(_: string): string?
+    return "\27[x"
+  end)
+  assert(hostile == "h.tl:1:3: one (unknown_variable): fix\n  1 | \\x1B[x\n    |      ^", hostile)
 end

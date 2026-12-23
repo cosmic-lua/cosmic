@@ -13,15 +13,22 @@ local record compress
 
     -- Feeds a chunk, returning at most `max_bytes` bytes of output (a
     -- decoder's default 1 MiB; an encoder returns everything). nil and a
-    -- Failure on corrupt data; the stream is finished after an error, and
-    -- after a raise inside the call (out of memory). Raises when
+    -- Failure on corrupt data, or where the codec's library fails (it can
+    -- be out of memory); the stream is finished after an error, and after
+    -- a raise inside the call (Lua out of memory). Raises when
     -- `max_bytes` is not positive, and on a finished stream.
     update: function(Stream, chunk: string, max_bytes?: integer): (string) | (nil, Failure)
     -- No more input: returns the remaining output, which for a decoder
     -- is only what follows its drained output (in practice ""). Raises
-    -- while [`pending()`] is true, and on a finished stream. For a
-    -- decoder, nil and a Failure if the compressed stream ended early.
+    -- while [`pending()`] is true, and on a finished stream. nil and a
+    -- Failure as `update` gives, or if a decoder's compressed stream ended
+    -- early.
     finish: function(Stream): (string) | (nil, Failure)
+    -- Deflater only, raising on any other: the output held back, ending at
+    -- a byte's edge with an empty stored block (00 00 ff ff), so that all
+    -- the input so far can be decoded. The stream goes on. nil and a
+    -- Failure as `update` gives.
+    flush: function(Stream): (string) | (nil, Failure)
     -- Decoder only: whether the end of the compressed data was seen.
     done: function(Stream): boolean
     -- Decoder only: whether the last call stopped at its output limit,
@@ -36,9 +43,11 @@ local record compress
   end
 
   -- Both raise on a format other than "raw", "zlib" or "gzip"; the
-  -- deflater also on a level outside 0 to 10.
+  -- deflater also on a level outside 0 to 10, on `window_bits` outside 9
+  -- to 15 (the default). No match reaches further back than
+  -- 2 ^ `window_bits` bytes.
   inflater: function(format: string): (Stream) | (nil, Failure)
-  deflater: function(format: string, level?: integer): (Stream) | (nil, Failure)
+  deflater: function(format: string, level?: integer, window_bits?: integer): (Stream) | (nil, Failure)
   -- Raises when `max_memory` is not positive.
   xz_decoder: function(max_memory?: integer): (Stream) | (nil, Failure)
   bz2_decoder: function(): (Stream) | (nil, Failure)

@@ -22,9 +22,8 @@
 --- - Every Linux leg's kernel (an Ubuntu 24.04 runner's) lists a
 ---   process's children in /proc, CONFIG_PROC_CHILDREN.
 --- - Every Linux leg holds Landlock; the bare `landlock` (ABI 1 or
----   later) is promised. The sandbox probe's "Landlock ABI" row in each
----   leg's summary says the ABI its kernel gives, the N up to which a
----   leg can promise `landlock:N` in the change that first requires it.
+---   later) is promised. A change that first requires a later one promises
+---   `landlock:N`, and a leg whose kernel gives less fails and names the ABI it has.
 --- - Every leg boots every core (`-Dboot-cores=all`,
 ---   ci.orchestration), so the modules that need a tool of the
 ---   portable programs run on all of them (`all_cores`).
@@ -36,6 +35,9 @@
 --- - The checked leg's core is the checked build, whose instruments the
 ---   tests that require `checked` use: the leg's run fails them if
 ---   they skip.
+--- - linux-x86_64-root is no job's leg but what .github/scripts/root-tests.sh
+---   names its run, in linux-x86_64's admin container: the one run of CI
+---   whose tests' workers are root. It gives its `cosmic test` this list itself.
 --- - tailnet-interop is tailnet-interop.yml's job, not a platform leg:
 ---   it starts headscale and Go peers on its container's loopback, sets
 ---   COSMIC_TAILNET_INTEROP for cosmic/tailnet/interop_test.tl, and
@@ -72,7 +74,7 @@ function Capabilities.legs(): {string:{string}}
   local text, why = Fs.read(path)
   assert(text ~= nil, why)
   local decoded, trouble = DATA:decode_into(text)
-  assert(decoded ~= nil, path .. ": " .. trouble)
+  assert(decoded ~= nil, path .. ": " .. tostring(trouble))
   read.data = decoded
   return decoded.legs
 end

@@ -39,7 +39,7 @@ The pinned release reads the new grammar by default, and
 the CI driver is put on the job's PATH by a two-line wrapper that runs the entry
 point (below), so the release reads `ci/`, the scripts `bin/cosmic-bootstrap` runs and the
 ones `internal/build/zig.tl` runs on that release's binary (`internal/build/patch.tl`,
-`internal/build/zig_fetch.tl`, `internal/build/seeded_boot.tl`) in the new checker's grammar, held to every rule and to
+`internal/build/zig_fetch.tl`, `internal/build/retire.tl`, `internal/build/seeded_boot.tl`) in the new checker's grammar, held to every rule and to
 no ceiling. `islands.txt` lists nothing: the pinned release reads a file it
 lists as Teal. The `check-islands` command (`cosmic-ci
 check-islands ROOT`, which `bin/cosmic check .` runs on a staged copy,
@@ -97,20 +97,15 @@ holds, and what does not:
 
 What is not covered. A process running on the release can run its own binary
 (`Proc.executable()`, `Proc.relaunch()`), so no wrapper or entry point can stop
-it. The users of the binary's own path found by reading every `Proc.executable` and
-`Proc.relaunch` of `ci/` and the tree's scripts are these; a new one is the
+it. The users of the binary's own path found by reading every `Proc.executable`,
+`Proc.relaunch` and `Proc.relaunch_command` of `ci/` and the tree's scripts are these; a new one is the
 residual below:
 
-- `internal/build/zig.tl`, which runs `internal/build/patch.tl`, `internal/build/zig_fetch.tl` and
-  `internal/build/seeded_boot.tl` that way: its `standalone(` calls are counted, and
+- `internal/build/zig.tl`, which runs `internal/build/patch.tl`, `internal/build/zig_fetch.tl`,
+  `internal/build/retire.tl` and `internal/build/seeded_boot.tl` that way: its `standalone(` calls are counted, and
   each file must be in the list.
 - `internal/build/seeded_boot.tl`, which starts the release again to compile the
-  seed (`Proc.relaunch`), and, only under `COSMIC_BOOT_SEED=newest`, starts the
-  repository's newest release, a binary it fetched, with `--standalone` on itself
-  to ask where that release's core is.
-  That binary is not the pinned one, and nothing but the release's own
-  SHA256SUMS vouches for it; it is hashed again each time it is taken from
-  the cache, against a stale or poisoned cache, not a racing writer.
+  seed (`Proc.relaunch`).
 - `check-islands` ([`Islands.complaint`]), which checks the listed files.
 - [`BuildPaths.directory`] in [`ci/build_paths.tl`], which runs
   `internal/build/paths.tl` that way as the build directory's resolver (checked to be
@@ -121,9 +116,9 @@ residual below:
   binary; it runs the proof's runner through the entry point it is given, so
   that run is held.
 - [`BuildPaths.driver`] itself, where the driver's command line is made
-  (`Proc.relaunch()`, and `Proc.executable()` where there is no launcher, or
-  the cosmic [`ci/launch.tl`] names for a host program of the driver): it
-  starts nothing, and its callers are the ones listed above.
+  (`Proc.relaunch_command`, or the cosmic [`ci/launch.tl`] names for a host
+  program of the driver): it starts nothing. Its callers that run a file
+  standalone are listed above; [`ci/cache_trim.tl`] runs a verb of cosmic's.
 - `cosmic release get --cache` (`cmd/cosmic/help/release.tl`), which writes the verified binary
   into the bootstrap cache; it runs no file.
 - [`ci/launch.tl`], which a host program of the driver (a test's, built
@@ -152,12 +147,15 @@ this machine, for its own target, with this checkout's own tool (the one
 snapshots the working tree, tracked and untracked files alike, into a
 fresh candidate outside the checkout, removes the build directory the
 last candidate built in, sets the variables a workflow job
-would, and seeds the zig caches from the
+would, and starts the candidates' zig cache from the
 project cache every checkout shares (`COSMIC_ZIG_CACHE`, default
-`~/.cache/cosmic/zig-project`). A full run takes a few minutes. The driver runs from a
+`~/.cache/cosmic/zig-project`). A state with no compiles starts
+with a copy of the ones every checkout shares (`~/.cache/cosmic/build/cache.db`),
+which as root must be where no other user can change them. The driver runs from a
 copy of this checkout's `ci/`, fixtures included, taken each time run-local
 starts, so after one full run `ci/run-local fixtures` re-runs edited
-fixtures against the same products. Named phases run in the order given;
+fixtures against the same products. A phase of a plain run that failed can be run
+again by name too: it first removes what its last attempt left. Named phases run in the order given;
 `assemble` needs `local-boundary` after `build` and before it, and a run
 that leaves it out is refused before anything runs. Each phase's log is under
 `$COSMIC_CI_LOCAL/logs/` (default `${TMPDIR:-/tmp}/cosmic-ci-local-<uid>/<key>`,
@@ -171,40 +169,53 @@ however it ends; a run killed outright (SIGKILL, out of memory, a container
 restarted under it) leaves it, and the next run says why the last did not
 end.
 
-`ci/run-local build self-rebuild` runs only the self-rebuild regression
+What a run reached stands for the next run of the same checkout, though its candidate
+is a fresh one. The state keeps the candidates' compiles, their zig cache
+(`zig-build/`) and the suites' verdicts (`cache/verdicts/`). So a suite runs
+only the tests that an edit since then reaches, as a pull request's does on
+main's verdicts (`COSMIC_CI_EVENT=local`, [`ci/orchestration.tl`]'s `stands`);
+the unsandboxed fixtures run each time. On a host that
+can sandbox no test (macOS, or a Linux that refuses namespaces) nothing holds
+a test to what it declares, and every test runs on a new candidate. A `build` or `boot`
+starts the zig cache again after a boot that was cut off or failed (a tree the
+compiler refuses is no such failure), and past 4 GB.
+`COSMIC_CI_EVENT= ci/run-local` runs every test. On four cores a first run took
+55 minutes, and the next, after an edit of `ci/`, 20.
+
+`boot` in place of `build` makes the candidate and boots it without the
+native suite. A run for the later phases alone starts with it, such as
+`ci/run-local boot assemble fixtures`.
+
+`ci/run-local boot self-rebuild` runs only the self-rebuild regression
 ([`fixtures/self_rebuild_test.tl`]: a rename or unlink under a running tool,
-refusals, a rebuild by concurrent runs) on the tool the `build` phase booted.
+refusals, a rebuild that fails and boots or does not, a rebuild by concurrent runs) on the tool the `boot` phase booted.
 The `self-rebuild` phase makes what that fixture reads, the product, the hook
 cores and the fixture runtime, and leaves out the format check, the launcher,
 the checked suite and the other fixtures, which `assemble` and `fixtures`
-still run. On four cores, with the zig caches warm, it takes about 3 minutes
-(157 s of them the fixture); `ci/run-local self-rebuild` runs it again on the
+still run. On four cores, with the zig caches warm, it takes about 2 minutes
+(80 s of them the fixture); `ci/run-local self-rebuild` runs it again on the
 last candidate, for a fixture edit. It remakes the product and the runtime, so run `assemble` again before a later `fixtures` or `portable`. A change to `internal/build/reboot`,
-`internal/build/identity`, the seed or the startup handshake passed the suite and
-`fix --check` and failed this fixture in PR CI (PRs #4561 and #4563).
+`internal/build/identity`, the seed or the startup handshake can pass the suite
+and `cosmic check` and still fail this fixture.
 
 Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
-caller sets it, so `fixtures` skips the fixed-point regression. Gating CI
-skips it as its slowest fixture; on a host of four CPUs its compiles also
-outlast the 340 s per-test bound. Any other value, such as `run`, runs it.
+caller sets it, so `fixtures` skips the fixed-point regression, its
+slowest fixture. Any other value, such as `run`, runs it.
 
-The `sandbox` phase writes what spawn's sandbox can hold on this machine
-(`internal/build/sandbox_probe.tl`) to its log and the summary, and fails only when
-`COSMIC_CI_REQUIRE_SANDBOX=1` and a part a confined test needs did not hold:
-that probe alone is fatal, and a test skipped for a part the host lacks
-fails no `cosmic test` run, held or not.
+`COSMIC_CI_REQUIRE_SANDBOX=1` fails a leg that can sandbox no test worker.
 ci.yml sets it on the Linux legs, whose container is given what the sandbox
 needs; run-local leaves it unset, since many a development host refuses an
 unprivileged user namespace (Ubuntu 24.04's
 `kernel.apparmor_restrict_unprivileged_userns=1`, most containers), so the
-phases after it still run there. Set it to hold a local run to the same.
+suite runs there unsandboxed. Set it to hold a local run to the same.
 
 Each leg also promises the host requirements ci/capabilities.json
 lists for it (a `requires` name of a test module's policy): the driver
 gives every suite's `cosmic test` the list as `COSMIC_TEST_PROMISES` and
 the leg's name (`COSMIC_WORKER`) as `COSMIC_TEST_LEG`, and that
 run, held or not, fails a module whose promised requirement is absent. A worker that is no
-leg's (provenance, fuzz) promises none, and `run-local` sets neither
+leg's (provenance, fuzz) promises none; the root caller's tests
+(`.github/scripts/root-tests.sh`) and tailnet-interop.yml's give their lists themselves; and `run-local` sets neither
 variable, so a local run only reports. `bin/cosmic check .` fails a
 requirement no leg promises.
 
@@ -216,10 +227,10 @@ unsandboxed.
 
 CI runs the driver unprivileged, and as root a permission a fixture expects
 to be refused may be granted. So invoked as root, run-local runs the driver
-as `$COSMIC_CI_LOCAL_USER` (default `$SUDO_USER` under sudo, else `nobody`)
-through `setpriv` or `runuser`, after handing it the state directory; the
-checkout stays root's and must be readable by that user. Where neither tool
-exists (macOS) it warns and runs as root. Where that user cannot read the zig seed (`/root` is
+as `$COSMIC_CI_LOCAL_USER` (default `$SUDO_USER` under sudo, else `daemon`;
+an account whose user or group is an overflow id, 65534 as `nobody`'s or
+65535, is refused, as a sandbox refuses it for its user), after handing it the state directory; the
+checkout stays root's and must be readable by that user. Where that user cannot read the zig seed (`/root` is
 private), run-local copies the seed into the state directory for it, so the build
 stays warm.
 
@@ -321,14 +332,15 @@ ci.yml, with its leg actions, runs:
 - `compiles-trim`, `verdicts-trim`: [`ci/compiles.tl`] and [`ci/verdicts.tl`],
   over [`ci/cache_trim.tl`]
 - `checks-seal`: [`ci/checks_seal.tl`]
+- `carry-find`, `carry-keys`: [`ci/carry.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
-- `github-reach`: [`ci/github.tl`]
+- `github-reach`: [`ci/github_reach.tl`]
 - `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
   [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
 - `leg-host-id`: [`ci/host_id.tl`]
 - `changed-paths`: [`ci/changed_paths.tl`]
-- `train-suites`: [`ci/train_suites.tl`]
+- `jobs`: [`ci/jobs.tl`], over [`ci/train_suites.tl`]
 - `place-tree`: [`ci/place_tree.tl`]
 - `unentered-join`: [`ci/unentered.tl`]
 
@@ -341,13 +353,18 @@ The other workflows, by job, run:
   `prerelease-vendor-libs`, [`ci/prerelease.tl`]
 - promote.yml `promote`: `release-promote`, [`ci/release_promote.tl`]
 - train.yml `train`: `train`, [`ci/train.tl`]
+- find.yml `choose` and `at`: `find-jobs`, [`ci/find.tl`], and `platform`
+- tests.yml `tests`: `platform`
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- bench.yml `bench`: `ceilings-base` and `zig-restat`
+- agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
-A person runs `report` ([`ci/report.tl`]) and `train-by-hand`
-([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
-([`ci/islands.tl`]).
+A person runs `report` ([`ci/report.tl`]), `failed` ([`ci/failed.tl`]: what
+the jobs of a red run said failed, and which tests main's newest full run
+failed too) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
+`check-islands` ([`ci/islands.tl`]).
 
 ## the workflow
 
@@ -378,19 +395,24 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   it (`-f macos=true`), and runs the checked and narrowing suites whole, in
   three shares each. Its gate is named `gate`, not `ci`: nothing checks the
   caches its ref holds, so it lets no commit onto main.
-- **a pull request** runs two jobs at once, and a gate named `gate`. `linux-x86_64`
+- **a pull request** runs three jobs at once, and a gate named `gate`. `linux-x86_64`
   boots the tree and runs its native suite, ci/'s tests among it. `check`
   boots the tree too, checks the tree's
   format over the paths the pull request changed since its merge base with
   main (driver.tl changed-paths, `cosmic check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), and runs the root caller's
-  tests. Where the pull request moves the driver's pin or changes a
-  fixture or what runs them ([`ci/changed_paths.tl`]'s `product_paths`),
-  `check` also runs linux-x86_64's assemble and regressions, which else
-  run first on a train, where a break stops every change in it,
-  and asks GitHub's API for an answer through the driver (`driver.tl
-  github-reach`). A draft runs the same check, and marking it ready runs
+  tests. It then runs what else a train or macOS alone would fail of the
+  change's tests ([`ci/changed_tests.tl`]): the test modules it changed,
+  with `--check-types` (`changed-types`) and unsandboxed
+  (`changed-unsandboxed`), at most 30 of them, and none where the paths
+  changed are not known. `product` runs linux-x86_64's assemble and
+  regressions, where a break in a train would stop every change in it, asks
+  GitHub's API for an answer through the driver where the driver's pin moves
+  (`driver.tl github-reach`), and runs the test modules that require the
+  checked core and load a module the pull request changed, on the core that
+  assemble built (`changed-core`): all of them where it changed what the core
+  is built from, or the paths changed are not known. A draft runs the same check, and marking it ready runs
   nothing. The native
   suite stands on main's verdicts ([`ci/orchestration.tl`]'s
   `standing_events`), so it runs only the tests the change reaches. It
@@ -398,7 +420,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
 - **a train** (a push to `train/**`) is a branch on main that holds several
   reviewed changes, one commit each. Main's ruleset takes only a commit
   whose `ci` check passed, and only a push's gate has that name. Once a
-  train's passes, main moves to that very commit. It runs a pull request's two jobs; the
+  train's passes, main moves to that very commit. It runs a pull request's `linux-x86_64` and `check`; the
   native suites of `linux-aarch64` and `alpine-x86_64`; `product`
   (linux-x86_64's assemble and regressions, the self-rebuild one among
   them); and both phases of the checked job. A leg's suite job runs the
@@ -423,8 +445,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   trains before one shows it (`train` then tests main alone). Smaller trains
   that repeat a share add to that. Those look for a change at fault: they run the share that failed, not the next, and are
   `wide` (the whole checked suite) where what failed runs only so. The
-  `train-ref` job reads that line and what the train changed
-  (`driver.tl train-suites`, [`ci/train_suites.tl`]). A train that changes
+  `jobs` job reads that line and what the train changed
+  ([`ci/train_suites.tl`]). A train that changes
   what the core is built from, or whose line ends in ` wide`, runs the whole checked suite, in
   three shares at once (`linux-x86_64-checked-1` to `-3`). A share
   cannot check the C functions alone: it writes the ones its tests did
@@ -440,12 +462,30 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   tree. A test that fails stops no other (no `--bail`): the changes of a
   train are several, and one run of a suite names each to leave out.
   But where the compiler refuses a file of the tree, each job that builds ends
-  at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the train is taken
-  apart after that one run.
-- **a push to main** runs what fills the caches: a pull request's two jobs
+  at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the change at
+  fault is looked for after that one run, as below, but each commit is only built. Any other failure has its failed
+  jobs run again once, as it may be a flake. A flake seldom hits two machines,
+  so where every test that failed did so in two jobs, the first failure counts.
+  A train of several does not wait for its other jobs then: the next run of train.yml, which any
+  run of ci that ends starts, cancels them.
+  Then find.yml looks for the change at fault ([`ci/find.tl`]): it runs the tests that failed, or those that two jobs failed,
+  on main and on each of the train's commits, all at once, some 5 minutes. A change
+  that a test fails with, and passes before, is put off, and the
+  others ride the next train together. Where it names none, a first failure's
+  jobs run again. Where that cancelled the first run, and the second fails other
+  tests, those are looked for in the same way, once. After that the train is
+  halved instead. A test that only a checked suite fails is run as that suite
+  runs it.
+  At most two trains go at once ([`ci/train.tl`]). Where one is halved, the pull requests
+  that were not on it ride one train, and a half of its own another, on top of
+  that one; with no other to land, both halves go, each on main.
+  While that is found out, a failed train that holds no suspects does not count as one of the two: the other pull requests ride
+  a train of their own on main meanwhile, and it goes on where that one lands first. A second
+  failed one does keep them waiting, as main may be at fault, and so does a train made by hand on the failed one while that may still pass.
+- **a push to main** runs what fills the caches: a pull request's `linux-x86_64` and `check`
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
-  saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
-  the tree checks. Each suite job also assembles, so a train's `product`
+  saves its leg's zig outputs, and its verdicts and compiles where `carry` saved
+  none of the train's, and `check` the memo of the tree checks. Each suite job also assembles, so a train's `product`
   and checked jobs and the daily run find their cores built. What it runs that
   the train did not is those two legs' assemble. It publishes nothing.
 - **the daily scheduled run** and **a manual run** of main (or one with
@@ -467,9 +507,19 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   weekly run, which saves none, catches a test that turns on the path.
 
 Each job is a plain sequence of steps on one runner, and none waits on
-another but the gate. main's caches are all that one run takes from
-another: no run downloads another run's artifacts. A pull request or a
-train stands on what main's last finished push saved, and a
+another but the gate and, on main's push, the suites on `carry`. main's
+caches are all that a pull request, a train or a daily run takes from another. Main's push
+alone downloads another run's artifacts: main moves to the very commit a
+green train tested, so its `carry` jobs save the verdicts and compiles
+that train's suites uploaded (`carry-<leg>`, kept a day) as main's newest
+caches, before main's suites start and stand on them ([`ci/carry.tl`]).
+A pull request made on the commit thus stands on them a minute or two after
+main's run starts, not once it ends. (Main's runs go one at a time, so one may
+first wait for the run before it.) Their names end in the commit, and main's
+suites, which would add some 3 tests and 80 compiles, then save none of their
+own. Where no train tested the commit, or `carry` fails, which fails no run,
+main's suites run what does not stand, and save it. A pull request or a
+train stands on what main's last push saved, and a
 train's checked shares on what the last daily run saved. A row stands
 only for a test whose key is the same, so a cache decides how many tests
 stand, never whether one is right.
@@ -478,7 +528,7 @@ No train's run saves a cache, but a train may be pushed to again, and a
 run restores its own ref's caches before main's; a cache there was saved
 by code an earlier run of the ref ran, whose
 archive a restore extracts over the checkout. So every job that restores
-a cache waits on the `train-ref` job, which restores none and fails a
+a cache waits on the `jobs` job, which restores none and fails a
 train whose ref holds one (`driver.tl ref-caches`), and the
 `ci` gate lists them again once every job has run, for a cache written
 while the run ran. A cache GitHub evicted before the second listing goes
@@ -497,19 +547,17 @@ the only runs that save a cache, and only while a ruleset protects main. It
 is decided in the top-level `env`. The driver does not read it (it is
 `COSMIC_CI_*`, which a suite's workers are never given).
 
-The platform job's `include` is an expression that chooses a list by the
-kind of run (`linux-x86_64` and `check` for a pull request; for a
-train these, `product` and the two other Linux legs' suites; for a push
-to main a train's without `product`; for the daily run and a manual run
-of main or with `macos` all four legs whole; for another manual run every
-leg but macOS),
-each listing every job: an `include` entry naming a leg
-no dimension holds would start that leg anyway (GitHub adds an entry that
-fits no combination as one of its own). Each entry names the job
-(`name`), the host it is (`leg`: its caches, its verdicts,
+The `jobs` job chooses the jobs of a run (`driver.tl jobs`, [`ci/jobs.tl`]):
+the platform job's matrix (for a train `linux-x86_64`, `check`, `product` and
+the two other Linux legs' suites; for a push to main a train's without
+`product`; for the daily run and a manual run of main or with `macos` all four
+legs whole; for another manual run every leg but macOS), the `checked` job's,
+and how many products the gate compares. A pull request does not wait for
+it, some 20 s: ci.yml spells its three jobs, and
+internal/build/workflows_test.tl holds them to [`ci/jobs.tl`]'s. Each entry
+names the job (`name`), the host it is (`leg`: its caches, its verdicts,
 `COSMIC_WORKER`) and what of the leg it runs (`part`: `all`,
-`suite`, `check` or `product`). internal/build/workflows_test.tl reads each list as
-GitHub would.
+`suite`, `check` or `product`).
 
 A newer push to a train supersedes its run, and a newer manual run a branch's, but every main run finishes and
 main's pushes run
@@ -621,6 +669,12 @@ a re-run of either job more than seven days later cannot download them.
 last week; a run whose artifacts expired it reports from its step times
 alone.
 
+For a question about many runs, `driver.tl runs` ([`ci/runs.tl`]) prints one CSV
+line for each run of the last days, which `cosmic sql` reads:
+
+    bin/cosmic ci/driver.tl runs --days 7 --event push > runs.csv
+    bin/cosmic sql "SELECT conclusion, count(*), avg(seconds) FROM runs GROUP BY 1" runs.csv
+
 A download that fails its job (the `ci` join's products and
 prerelease.yml's) is tried
 twice, because the artifact service fails a request now and then and a
@@ -651,19 +705,25 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/bootstrap_test.tl`]: bootstrap_test.tl
 [`ci/build_paths.tl`]: build_paths.tl
 [`ci/cache_trim.tl`]: cache_trim.tl
+[`ci/carry.tl`]: carry.tl
 [`ci/ceilings_base.tl`]: ceilings_base.tl
 [`ci/changed_paths.tl`]: changed_paths.tl
+[`ci/changed_tests.tl`]: changed_tests.tl
 [`ci/checks_seal.tl`]: checks_seal.tl
 [`ci/compiles.tl`]: compiles.tl
 [`ci/driver.tl`]: driver.tl
 [`ci/driver_commands.tl`]: driver_commands.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
+[`ci/failed.tl`]: failed.tl
 [`ci/failures.tl`]: failures.tl
+[`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
-[`ci/github.tl`]: github.tl
+[`ci/github_reach.tl`]: github_reach.tl
 [`ci/host_id.tl`]: host_id.tl
+[`ci/identity.tl`]: identity.tl
 [`ci/images.tl`]: images.tl
 [`ci/islands.tl`]: islands.tl
+[`ci/jobs.tl`]: jobs.tl
 [`ci/launch.tl`]: launch.tl
 [`ci/orchestration.tl`]: orchestration.tl
 [`ci/place_tree.tl`]: place_tree.tl
@@ -677,6 +737,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
 [`ci/run_local_proof.tl`]: run_local_proof.tl
+[`ci/runs.tl`]: runs.tl
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
 [`ci/train.tl`]: train.tl

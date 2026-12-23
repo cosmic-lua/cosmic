@@ -92,7 +92,7 @@ local function fuzz_binding_never_raises_and_answers_a_value_or_every_error(): F
         local r_value = r.value
         if r_value == nil then return false, "neither a value nor a refusal" end
         local again, why = Shape.into(r_value, spec)
-        if again == nil then return false, "the value fails its own spec: " .. why end
+        if again == nil then return false, "the value fails its own spec: " .. tostring(why) end
         Fuzz.label("bound")
         return true, ""
       end
@@ -183,18 +183,20 @@ local function fuzz_json_refusals_point_at_the_field_they_name(): Fuzz.Target
       if bad.status ~= 400 and bad.status ~= 422 then
         return false, "status " .. tostring(bad.status)
       end
-      local e = assert(bad.errors[1])
-      if #bad.errors ~= 1 or e.message == "" or e.source ~= "body" then return false, "errors" end
-      if bad.status == 400 then
-        Fuzz.label("unreadable")
-        return true, ""
+      if #bad.errors == 0 or bad.status == 400 and #bad.errors ~= 1 then return false, "errors" end
+      for _, e in ipairs(bad.errors) do
+        if e.message == "" or e.source ~= "body" then return false, "a bad error" end
+        if bad.status == 400 then
+          Fuzz.label("unreadable")
+          return true, ""
+        end
+        local pointer = e.pointer
+        if pointer == nil then return false, "a JSON refusal without a pointer" end
+        if pointer ~= "" and "/" .. e.field:gsub("%.", "/") ~= pointer then
+          return false, ("field %q is not pointer %q"):format(e.field, pointer)
+        end
+        if pointer == "" and e.field ~= "" then return false, "a field beside the root pointer" end
       end
-      local pointer = e.pointer
-      if pointer == nil then return false, "a JSON refusal without a pointer" end
-      if pointer ~= "" and "/" .. e.field:gsub("%.", "/") ~= pointer then
-        return false, ("field %q is not pointer %q"):format(e.field, pointer)
-      end
-      if pointer == "" and e.field ~= "" then return false, "a field beside the root pointer" end
       Fuzz.label("pointed")
       return true, ""
     end,

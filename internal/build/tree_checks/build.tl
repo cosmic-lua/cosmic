@@ -127,10 +127,10 @@ launcher_allowed["internal.build.caches_test"] = "names COSMIC_PORTABLE_CACHE as
   "environment it hands a pure function of the cache variables"
 launcher_allowed["internal.build.c.rules_test"] = "names COSMIC_PORTABLE_CACHE in the environment it hands " ..
   "c.own_caches, a pure function, and reads none from its own process"
-launcher_allowed["internal.build.confine_tool_test"] = "names COSMIC_PORTABLE_CACHE in the environment of a " ..
-  "fake program it confines, which only makes and lists that directory, and reads none from its own process"
 launcher_allowed["internal.build.declared_key_test"] = "names COSMIC_PORTABLE_CACHE as a variable of the " ..
   "environment a spec it keys holds, and reads none from its own process"
+launcher_allowed["internal.build.launcher_fuzz_test"] = "runs launchers it renders in children of its own, with " ..
+  "COSMIC_PORTABLE_CACHE named in their environment"
 launcher_allowed["internal.build.launcher_test"] = "renders the launcher's text with internal.build.launcher and runs " ..
   "it in a child of its own, with COSMIC_PORTABLE_TEST_KERNEL named in the " ..
   "child's environment"
@@ -228,7 +228,7 @@ function tree_build.legs(root: string): {string:{string}}?, string
   local text, read_trouble = Fs.read(path)
   if text == nil then return nil, tostring(read_trouble) end
   local capabilities, shape_trouble = Shape.decode_into(text, CAPABILITIES.spec)
-  if capabilities == nil then return nil, path .. ": " .. shape_trouble end
+  if capabilities == nil then return nil, path .. ": " .. tostring(shape_trouble) end
   return capabilities.legs, ""
 end
 
@@ -292,6 +292,26 @@ function tree_build.promises(declared: {string:{string}}, legs: {string:{string}
   for _, line in ipairs(unpromised(declared, all)) do
     out[#out + 1] = line
   end
+  return out
+end
+
+--- The test modules of `declared` that require `root` and that `script`, the text of .github/scripts/root-tests.sh,
+--- does not run, one line each: no other run of CI has a root worker, so such a module would run nowhere.
+--- @param declared the requirements each test module declares
+--- @param script the script's text
+--- @return the findings, none when the script names every such module
+function tree_build.unrun_as_root(declared: {string:{string}}, script: string): {string}
+  local out: mut {string} = {}
+  for module, names in pairs(declared) do
+    for _, name in ipairs(names) do
+      local file = module:gsub("%.", "/") .. ".tl"
+      if name == "root" and script:find(" " .. file .. " ", 1, true) == nil then
+        out[#out + 1] = string.format("%s requires root, and .github/scripts/root-tests.sh, the one run of CI " ..
+            "with a root worker, does not name %s: it would run nowhere", module, file)
+      end
+    end
+  end
+  table.sort(out)
   return out
 end
 
@@ -374,8 +394,9 @@ end
 ---
 --- `read`, where given, is called with the working database once the tree is built and before another run may write it:
 --- what a compile kept beside its module is read there, since a build by another run beside this one replaces the plan.
+--- `refused_files`, where given, takes the files that the build refused.
 function tree_build.projection(root: string, standing: tree_standing.Standing,
-                               read?: function(db: work_schema.Database)): Build?, string
+                               read?: function(db: work_schema.Database), refused_files?: mut {string}): Build?, string
   local handle, open_trouble = work.open(root, nil, "fix")
   if handle == nil then
     return nil, open_trouble
@@ -405,6 +426,11 @@ function tree_build.projection(root: string, standing: tree_standing.Standing,
   end
   local refused = result.refused
   if #refused > 0 then
+    if refused_files ~= nil then
+      for _, line in ipairs(refused) do
+        refused_files[#refused_files + 1] = line:match("^([^:\n]+)") or line
+      end
+    end
     local _, _ = work.close(handle)
     return nil, "the tree does not build:\n" .. refusals.text(refused, result.refusal_roots or {})
   end
@@ -412,7 +438,7 @@ function tree_build.projection(root: string, standing: tree_standing.Standing,
   if written and read ~= nil then read(handle.db) end
   local signed = writer.signed()
   local made_key = if written and not writer.held() and signed.signature ~= "" and #result.left_out == 0 then
-    run_stamp.key(handle.db, root, standing.own, tool, run_stamp.whole, signed.links) else nil end
+    run_stamp.key_of(tool, run_stamp.whole, signed.rows, signed.links) else nil end
   local closed, close_trouble = work.close(handle)
   if made_key ~= nil then
     run_stamp.mark(handle.dir, made_key, run_stamp.whole, signed.signature)

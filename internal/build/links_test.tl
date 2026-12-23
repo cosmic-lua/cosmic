@@ -10,6 +10,7 @@ local Node = require("internal.build.syntax_node")
 local SyntaxLinks = require("internal.build.syntax_links")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
 local String = require("cosmic.string")
+local StringListFixture = require("internal.build.string_list_fixture")
 
 --- The docs fixture builds its database with the tree's own code.
 Test.policy{ grants = { { path = "core", letters = "r" } } }
@@ -28,10 +29,7 @@ local function parsed(text: string): {string}
   return out
 end
 
-local function same(got: {string}, want: {string})
-  local a, b = table.concat(got, "\n"), table.concat(want, "\n")
-  assert(a == b, "got:\n" .. a .. "\nwant:\n" .. b)
-end
+local same = StringListFixture.check_same
 
 local function test_each_form_is_a_link()
   same(parsed(lines(
@@ -704,9 +702,9 @@ local function test_a_module_docs_knows_nothing_of_says_so()
   })
 end
 
---- Where the symbols are an earlier build's, a name of a module of the tree that build has no row of is not known yet,
---- through an alias or in full: the module is new and may declare it. A module that build holds resolves as it did, and a
---- name of no module of the tree still names nothing.
+--- Where the symbols are an earlier build's, a name of a module of the tree that is new or changed since that build is
+--- not known yet, through an alias or in full: the module may declare it. Any other module resolves as it did, and a name of
+--- no module of the tree still names nothing.
 local function test_a_link_checked_against_an_earlier_build_is_not_known_yet()
   local source = lines(
     "local F = require(\"fresh\")",
@@ -714,6 +712,9 @@ local function test_a_link_checked_against_an_earlier_build_is_not_known_yet()
     "return F")
   local context = world({ ["/p/fresh.tl"] = "", ["/p/other.tl"] = "" }, { other = { "other" } })
   context.stale = function(): string? return "the build refuses typed.tl" end
+  context.since = function(module: string): string?
+    return if module == "fresh" then "new" else nil end
+  end
   local later = "not known yet: fresh is new since the last build, which links are checked against while the build " ..
     "refuses typed.tl; fix that first"
   same(checked(context, "/p/a.tl", "teal", source), {
@@ -721,6 +722,18 @@ local function test_a_link_checked_against_an_earlier_build_is_not_known_yet()
     "/p/a.tl:2: link: fresh.thing does not resolve (" .. later .. ")",
     "/p/a.tl:2: link: fresh.sub.thing does not resolve (" .. later .. ")",
     "/p/a.tl:2: link: other.nope does not resolve (no declaration, symbol or file by that name)",
+    "/p/a.tl:2: link: gone.thing does not resolve (no declaration, symbol or file by that name)",
+  })
+  -- A module whose text has changed since may declare the name now; the rest is as before.
+  context.since = function(module: string): string?
+    return if module == "other" then "changed" else nil end
+  end
+  local named = lines("local O = require(\"other\")", "-- [`other.nope`], [`O.nope`] and [`gone.thing`].", "return O")
+  local since = "not known yet: other changed since the last build, which links are checked against while the build " ..
+    "refuses typed.tl; fix that first"
+  same(checked(context, "/p/a.tl", "teal", named), {
+    "/p/a.tl:2: link: other.nope does not resolve (" .. since .. ")",
+    "/p/a.tl:2: link: O.nope does not resolve (" .. since .. ")",
     "/p/a.tl:2: link: gone.thing does not resolve (no declaration, symbol or file by that name)",
   })
   context.stale = function(): string? return nil end
@@ -1046,17 +1059,39 @@ end
 
 --- A member a type takes from another module's, through the name its
 --- own module binds that module to (`B`, no spelling of `cosmic.base`),
---- resolves, by alias and by base; one it does not take does not.
+--- resolves, by alias and by base, and so do a type nested in it and a
+--- method of its class; one it does not take does not.
 local function test_a_member_through_a_required_modules_type_resolves(dir: string)
   local db = fixture.database(dir, {
     ["cosmic/base.tl"] = lines(
       "--- Bases.",
+      "",
+      "--- A box of the file's own.",
+      "local record Box",
+      "  --- Its stripes.",
+      "  stripes: integer",
+      "end",
+      "",
       "local record Base",
       "  --- One entry.",
       "  interface Entry",
       "    --- Its path.",
       "    path: string",
       "  end",
+      "  --- One box.",
+      "  record Box",
+      "    --- Its lid.",
+      "    record Lid",
+      "      --- Its height.",
+      "      height: integer",
+      "    end",
+      "  end",
+      "end",
+      "",
+      "--- A box of the file's own.",
+      "function Base.own(): integer",
+      "  local box: Box = { stripes = 1 }",
+      "  return box.stripes",
       "end",
       "",
       "return Base"),
@@ -1064,12 +1099,30 @@ local function test_a_member_through_a_required_modules_type_resolves(dir: strin
       "--- Users.",
       "local B = require(\"cosmic.base\")",
       "",
+      "--- A pot.",
+      "local class Pot",
+      "  --- Its name.",
+      "  name: string",
+      "  --- Opens it.",
+      "  function open(self): string",
+      "    return self.name",
+      "  end",
+      "  --- Names it.",
+      "  function __tostring(self): string",
+      "    return self.name",
+      "  end",
+      "end",
+      "",
       "local record User",
       "  --- An entry, as the base has it.",
       "  type Entry = B.Entry",
       "  --- An entry of its own.",
       "  record Item is B.Entry",
       "  end",
+      "  --- A box, as the base has it.",
+      "  type Box = B.Box",
+      "  --- A pot, under another name.",
+      "  type Jar = Pot",
       "end",
       "",
       "return User"),
@@ -1080,7 +1133,8 @@ local function test_a_member_through_a_required_modules_type_resolves(dir: strin
   same(checked(context, dir .. "/b.tl", "teal", lines(
     "local User = require(\"cosmic.user\")",
     "-- [`User.Entry.path`], [`User.Item.path`], [`cosmic.user.Item.path`];",
-    "-- not [`User.Item.size`].",
+    "-- not [`User.Item.size`]. [`User.Box.Lid`], [`User.Box.Lid.height`], [`User.Jar.open`],",
+    "-- [`User.Jar.__tostring`].",
     "return User")), {
       dir .. "/b.tl:3: link: User.Item.size does not resolve (cosmic.user has no Item.size)",
     })

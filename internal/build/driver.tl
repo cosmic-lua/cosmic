@@ -10,7 +10,7 @@
 --- written.
 ---
 --- A module is lexed, parsed and scoped when first asked for, lowered ([`lang.declarations`]) after what it requires
---- (a cycle is lowered in the order it is met: the provider declares the other side first) and checked
+--- (modules that require one another are lowered together, in the order of their names, whichever is asked for) and checked
 --- ([`lang.check`]) on request. Each [`Driver.Outcome`] carries the errors of every stage and the warnings
 --- ([`lang.warnings`]), each in source order, and the type of every node the checker typed, by the id of the node:
 --- the report that [`internal.build.syntax_receivers`], [`internal.build.syntax_shape_specs`] and [`internal.build.syntax_contracts`] read. A module that is not checked (a library, a stub, a binding) is lowered and has no body errors.
@@ -37,7 +37,6 @@ local Lexer = require("lang.lexer")
 local RemovedFix = require("internal.build.removed_fix")
 local Scopes = require("lang.scopes")
 local SourceParse = require("internal.build.source_parse")
-local Truthiness = require("lang.truthy")
 local Types = require("lang.types")
 
 local record Driver
@@ -46,9 +45,6 @@ local record Driver
 
   --- What provides the module a `require` names: its source, or nil where it has none.
   type Provider = function(module: string): Source?
-
-  --- Whether an expression can be neither false nor nil ([`Driver.Outcome.never_false`]).
-  type Truthy = function(e: Ast.Exp): boolean
 
   --- What a caller knows of a file of an index that its name does not say: whether it is a test module.
   type Extra = SourceParse.Extra
@@ -71,6 +67,17 @@ local record Driver
     bodies: {Problem}
   end
 
+  --- A line that refuses a module, and what it tells: an error or a warning, how many errors a line has
+  --- ([`Ceilings.Count`]), or neither, where another part of the build words it.
+  record Told
+    --- The line as a build prints it.
+    text: string
+    --- The file the line names.
+    file: string
+    problem?: Problem
+    count?: Ceilings.Count
+  end
+
   --- What a module came to.
   record Outcome
     module: string
@@ -81,15 +88,10 @@ local record Driver
     --- The places the lowering replaced in that text, in order: none where it replaced nothing. A place of `text` is
     --- one of the text given by [`SourceParse.placed`].
     splices: {SourceParse.Splice}
-    --- Whether an expression can be neither false nor nil, from its syntax alone ([`lang.truthy`]),
-    --- for the code generator's `if` expressions: set for every source. A file writes an `if` expression only for a value
-    --- that cannot be false; the generator is told what the rule knows, or it writes a function called on the spot where a
-    --- file writes `and`/`or`.
-    never_false: Truthy?
     chunk: Ast.Chunk
     scoped: Scopes.Scoped
     --- Whether the text did not parse: it is lowered as far as its tree goes, for the modules that require it, and a
-    --- check counts nothing of it.
+    --- check counts nothing of it ([`Driver.Build.result`]'s `recovered` types it).
     broken: boolean
     --- What lowering made: nil until the module is lowered.
     mut lowered: Declarations.Lowered?
@@ -157,8 +159,10 @@ local record Driver
     mut lower: function(Build, names: {string})
     --- The result for `name`, lowered with what it requires. With `bodies` its bodies are checked too. nil where no
     --- provider has it. Call it for the modules you want, after [`Driver.Build.lower`] of all of them, since the
-    --- errors of a module's declarations include checks that waited for a module lowered later.
-    mut result: function(Build, name: string, bodies: boolean): Outcome?
+    --- errors of a module's declarations include checks that waited for a module lowered later. The bodies of a text that
+    --- does not parse are checked only with `recovered`, as far as the parser recovered its tree: for the types of a text
+    --- being typed, not for its errors.
+    mut result: function(Build, name: string, bodies: boolean, recovered?: boolean): Outcome?
     --- The lines that refuse `result`: its syntax errors, and for each stage the errors of a code on a line whose markers do not
     --- hold them, each with its place and fix and then the count on the line and what is marked. None where the module is
     --- held. The stages are those of the tree's checks, over the same text: a module is held to its `scoped`, `declared` and
@@ -167,7 +171,7 @@ local record Driver
     --- (`scoped`, `declared`, `checked`), the codes that stage never refuses: a code free in one stage is still refused in
     --- another that has it. `stale`, where given, gets each marker that holds more than its line has.
     mut held: function(Build, result: Outcome, markers: boolean, free?: {string: {string}},
-      stale?: mut {Ceilings.Spot}): {string}
+      stale?: mut {Ceilings.Spot}): {Told}
     --- Replaces the text of the module `name` with `text`, and returns its outcome, or nil where no provider has `name`. A module cannot be lowered twice in one program, so
     --- the program forgets the module and every module that requires it, through others as well ([`Declarations.forget`]),
     --- and lowers them again when they are next asked for, from the syntax tree the build has already; the others keep
@@ -175,8 +179,10 @@ local record Driver
     --- outcome returned before for a module forgotten is no longer the build's. Where the module replaced, or one that
     --- requires it, declares a global, the build begins a new program and lowers every module again. The splices of [`internal.build.syntax_shape_specs`] are
     --- made in the text of [`Driver.Outcome.text`] and checked this way. A `reading` of `text` ([`SourceParse.Reading`]) is
-    --- taken as its parse: the caller no longer reads the names' bindings off it, which this build sets again.
-    mut replace: function(Build, name: string, text: string, reading?: SourceParse.Reading): Outcome?
+    --- taken as its parse: the caller no longer reads the names' bindings off it, which this build sets again. `steps` says how
+    --- `text` was made of the file's ([`SourceParse.Source.steps`]), so that the module's errors are told at the places of the file.
+    mut replace: function(Build, name: string, text: string, reading?: SourceParse.Reading,
+      steps?: {SourceParse.Step}): Outcome?
     -- TODO: write the declarations of a retired module ([`Types.encode_declaration`]) and its verdict to the working database,
     -- and read them back when a module requires it, once [`Declarations.Program`] can load a module from rows: its entries,
     -- aliases, statics and values have no text, and a store reads only declarations through [`Types.Loader`]. Measured over the
@@ -196,10 +202,6 @@ local record Driver
     --- [`Driver.Build.retire`] of every module the build holds but those `keep` returns true for: for a build whose result
     --- for a module is read once it is lowered, and whose lowering of the modules it requires is not read at all.
     mut retire_all: function(Build, keep?: function(Outcome): boolean)
-    --- A build of its own over the same options and providers, made when first asked for and the same afterwards: a caller
-    --- reads a module in it without lowering the module here. Its program, and what it holds of the modules read in it, are
-    --- its own; a module of this build is not retired in it.
-    mut scratch: function(Build): Build
   end
 
   --- A build over `options`.
@@ -284,8 +286,23 @@ local record Driver
 
   --- The errors of `result` that the markers of its text do not hold ([`internal.build.ceilings`]). Unlike [`Driver.Build.held`],
   --- it keeps errors of codes outside each stage's and takes no `free`, so it errs toward a doubt. With `markers` false (a
-  --- project's, which no marker holds) every error.
-  unheld: function(result: Outcome, markers: boolean): Unheld
+  --- project's, which no marker holds) every error. `text` is the module's own text where the result's is its stub, which
+  --- keeps the lines and leaves the markers out.
+  unheld: function(result: Outcome, markers: boolean, text?: string): Unheld
+
+  --- The words of each of `told`.
+  texts: function(told: {Told}): {string}
+
+  --- The place in the file of the `length` bytes at `offset` of the text `result`'s tree was read from
+  --- ([`Driver.Outcome.text`]), as [`SourceParse.placed`] tells one.
+  placed: function(result: Outcome, offset: integer, length: integer): SourceParse.Placed
+
+  --- `problem`, whose place is one of the text `result`'s tree was read from, at the place it is in the file.
+  filed: function(result: Outcome, problem: Problem): Problem
+
+  --- `words`, a message or a fix of the checker's, with each place they name (`declared at 3:14`, "nested in `R` (3:14)")
+  --- told as the line and column `place` returns for it.
+  retold: function(words: string, place: function(y: integer, x: integer): (integer, integer)): string
 end
 
 Driver.source = SourceParse.source
@@ -409,38 +426,86 @@ local function problem_of(kind: string, stage: string, code: string, msg: string
     other = other, removed = false }
 end
 
+--- Whether the text `result` is of is not its file's own: pieces were put in it, or a lowering replaced some.
+local function moved(result: Driver.Outcome): boolean
+  return #result.splices > 0 or #result.source.steps > 0
+end
+
+--- `at`, a place in the text of `source`, as the place it is in the file's ([`SourceParse.Source.steps`]).
+local function stepped(source: Driver.Source, at: SourceParse.Placed): SourceParse.Placed
+  for _, step in ipairs(source.steps) do
+    local before = SourceParse.placed(step.splices, step.text, at.offset, at.length)
+    at = { y = before.y, x = before.x, offset = before.offset, length = before.length, inside = at.inside or before.inside }
+  end
+  return at
+end
+
+function Driver.placed(result: Driver.Outcome, offset: integer, length: integer): SourceParse.Placed
+  return stepped(result.source, SourceParse.placed(result.splices, result.source.text, offset, length))
+end
+
+function Driver.filed(result: Driver.Outcome, problem: Driver.Problem): Driver.Problem
+  if not moved(result) then return problem end
+  local at = Driver.placed(result, problem.offset, problem.length)
+  return { ...problem, y = at.y, x = at.x, offset = at.offset, length = at.length, tree_offset = problem.offset }
+end
+
+function Driver.retold(words: string, place: function(y: integer, x: integer): (integer, integer)): string
+  local function placed(head: string, y: string, x: string): string
+    local row, column = math.tointeger(tonumber(y)), math.tointeger(tonumber(x))
+    if row == nil or column == nil then return head .. y .. ":" .. x end
+    local to_row, to_column = place(row, column)
+    return head .. tostring(to_row) .. ":" .. tostring(to_column)
+  end
+  local told = words:gsub("(declared at )(%d+):(%d+)", placed)
+  return (told:gsub("(` %()(%d+):(%d+)%f[)]", placed))
+end
+
+--- `words`, of an error of `result`, with each place they name told as an error's own place is.
+local function in_file(result: Driver.Outcome, words: string): string
+  return Driver.retold(words, function(y: integer, x: integer): (integer, integer)
+    local start = result.chunk.tokens.line[y]
+    if start == nil then return y, x end
+    local at = Driver.placed(result, start + x - 1, 0)
+    return at.y, at.x
+  end)
+end
+
 --- The problem for an error: its fix is the words of [`cosmic.removed`] where it is about a name cosmic withholds
 --- ([`internal.build.removed_fix`]), else the fix the checker wrote.
 local function error_of(result: Driver.Outcome, stage: string, code: string, msg: string, fix: string, y: integer, x: integer,
                         offset: integer, length: integer, argument?: Check.Argument,
                         other?: Scopes.Place, rewrite?: Check.Rewrite): Driver.Problem
   local instead = RemovedFix.fix({ tokens = result.chunk.tokens, scoped = result.scoped }, code, offset, length)
-  local splices = result.splices
-  if #splices > 0 then
+  local tree_offset: integer? = nil
+  if moved(result) then
+    tree_offset = offset
     -- The place in the text written, not the lowered one: an error in what a lowering wrote is at what it replaced,
     -- and has no rewrite, which would edit text that is not there.
-    local at = SourceParse.placed(splices, result.source.text, offset, length)
+    local at = Driver.placed(result, offset, length)
     if at.inside then rewrite = nil end
     local into = if rewrite ~= nil then rewrite.place else nil end
     if rewrite ~= nil and into ~= nil then
       -- A rewrite of another place is at that place of the text written, and none where the place is in what a lowering wrote.
-      local moved = SourceParse.placed(splices, result.source.text, into.offset, into.length)
-      if moved.inside then
+      local target = Driver.placed(result, into.offset, into.length)
+      if target.inside then
         rewrite = nil
       else
         rewrite = { before = rewrite.before, after = rewrite.after, text = rewrite.text,
-          place = { y = moved.y, x = moved.x, offset = moved.offset, length = moved.length } }
+          place = { y = target.y, x = target.x, offset = target.offset, length = target.length } }
       end
     end
     y, x, offset, length = at.y, at.x, at.offset, at.length
     if other ~= nil then
-      local o = SourceParse.placed(splices, result.source.text, other.offset, other.length)
+      local o = Driver.placed(result, other.offset, other.length)
       other = { y = o.y, x = o.x, offset = o.offset, length = o.length }
     end
+    msg, fix = in_file(result, msg), in_file(result, fix)
   end
   return {
     kind = "error", stage = stage, code = code, msg = msg, fix = instead or fix, y = y, x = x, offset = offset,
     length = length, other = other, removed = instead ~= nil, argument = argument, rewrite = rewrite,
+    tree_offset = tree_offset,
   }
 end
 
@@ -485,6 +550,27 @@ local function program_of(external: {string}, library: {string: boolean}?): Decl
     tell_external(program, name)
   end
   return program
+end
+
+--- The names of `library` a program may use as globals once `adjust` has taken away what the runtime withholds (`io`): the
+--- program is told of these alone, so that no refused `require` says to use a withheld library directly.
+local function usable_library(library: {string: boolean}?, adjust: (function(globals: mut {string: Scopes.Global}))?):
+    {string: boolean}?
+  if library == nil or adjust == nil then
+    return library
+  end
+  local left: mut {string: Scopes.Global} = {}
+  for name in pairs(library) do
+    left[name] = { space = "both", const = false }
+  end
+  adjust(left)
+  local out: mut {string: boolean} = {}
+  for name, named in pairs(library) do
+    if left[name] ~= nil then
+      out[name] = named
+    end
+  end
+  return out
 end
 
 --- The globals lowered once, for every build of a process that reads the same global sources against the same globals
@@ -541,8 +627,9 @@ local function base_key(reads: {Read}, globals: {string: Scopes.Global}, externa
 end
 
 function Driver.new(options: Driver.Options): Driver.Build
+  local usable = usable_library(options.library, options.adjust)
   local build: Driver.Build = {
-    program = program_of(options.external, options.library), problems = {}, timing = { prepare = 0, lower = 0, check = 0, lowerings = 0 },
+    program = program_of(options.external, usable), problems = {}, timing = { prepare = 0, lower = 0, check = 0, lowerings = 0 },
     provide = function(_self: Driver.Build, _provider: Driver.Provider) end,
     parsed = function(_self: Driver.Build, _name: string): Driver.Outcome? return nil end,
     provides = function(_self: Driver.Build, _name: string): boolean
@@ -552,10 +639,11 @@ function Driver.new(options: Driver.Options): Driver.Build
     result = function(_self: Driver.Build, _name: string, _bodies: boolean): Driver.Outcome?
       return nil
     end,
-    held = function(_self: Driver.Build, _result: Driver.Outcome, _markers: boolean, _free?: {string: {string}}): {string}
+    held = function(_self: Driver.Build, _result: Driver.Outcome, _markers: boolean, _free?: {string: {string}}): {Driver.Told}
       return {}
     end,
-    replace = function(_self: Driver.Build, _name: string, _text: string, _reading?: SourceParse.Reading): Driver.Outcome?
+    replace = function(_self: Driver.Build, _name: string, _text: string, _reading?: SourceParse.Reading,
+                       _steps?: {SourceParse.Step}): Driver.Outcome?
       return nil
     end,
     retire = function(_self: Driver.Build, _name: string) end,
@@ -563,9 +651,6 @@ function Driver.new(options: Driver.Options): Driver.Build
       return false
     end,
     retire_all = function(_self: Driver.Build, _keep?: function(Driver.Outcome): boolean) end,
-    scratch = function(self: Driver.Build): Driver.Build
-      return self
-    end,
   }
   local timing = build.timing
   --- The bindings of C: those the build was made with, and those the files read since require ([`Driver.Options.outside`]).
@@ -583,7 +668,6 @@ function Driver.new(options: Driver.Options): Driver.Build
   --- The names each module read requires, by the module: what a replacement follows to the modules that read the one it
   --- replaces, those retired among them, whose syntax tree is gone.
   local needs: mut {string: {string}} = {}
-  local scratches: mut {Driver.Build} = {}
   --- The fields of each module read that are functions that take a template, by every name the module goes by: kept
   --- after the module is retired, for the lowering of a module read after it.
   local takers: mut {string: {string: string}} = {}
@@ -751,11 +835,20 @@ function Driver.new(options: Driver.Options): Driver.Build
       -- The second place a syntax error names: the opener an `unclosed` is missing the end of, and the like.
       local o = e.other
       local other: Scopes.Place? = if o ~= nil then { y = o.y, x = o.x, offset = o.offset, length = o.length } else nil end
-      syntax[#syntax + 1] = problem_of("error", "syntax", tostring(e.code), e.msg, e.fix, e.y, e.x, e.offset, e.length,
-        other)
+      local y, x, offset, length = e.y, e.x, e.offset, e.length
+      -- The read has told these places in the source's text: the steps from the file's to it are left.
+      if #source.steps > 0 then
+        local at = stepped(source, { y = y, x = x, offset = offset, length = length, inside = false })
+        y, x, offset, length = at.y, at.x, at.offset, at.length
+        if other ~= nil then
+          local to = stepped(source, { y = other.y, x = other.x, offset = other.offset, length = other.length, inside = false })
+          other = { y = to.y, x = to.x, offset = to.offset, length = to.length }
+        end
+      end
+      syntax[#syntax + 1] = problem_of("error", "syntax", tostring(e.code), e.msg, e.fix, y, x, offset, length, other)
     end
     local result: Driver.Outcome = {
-      module = source.module, source = source, text = read.text, splices = read.splices, never_false = Truthiness.never_false, chunk = read.chunk,
+      module = source.module, source = source, text = read.text, splices = read.splices, chunk = read.chunk,
       scoped = scoped, broken = #syntax > 0, lowered = nil, checked = nil, syntax = syntax, scope_errors = {},
       declared = {}, bodies = {}, errors = {}, warnings = {}, types = {}, callees = {},
     }
@@ -772,7 +865,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   local function unlowered(entry: Entry): Entry
     local old = entry.result
     local result: Driver.Outcome = {
-      module = old.module, source = old.source, text = old.text, splices = old.splices, never_false = old.never_false, chunk = old.chunk,
+      module = old.module, source = old.source, text = old.text, splices = old.splices, chunk = old.chunk,
       scoped = old.scoped, broken = old.broken, lowered = nil, checked = nil, syntax = old.syntax, scope_errors = {},
       declared = {}, bodies = {}, errors = {}, warnings = {}, types = {}, callees = {},
     }
@@ -787,16 +880,32 @@ function Driver.new(options: Driver.Options): Driver.Build
     end
   end
 
-  local function lower_entry(entry: Entry)
-    if entry.lowered then
+  --- Lowers those of `group`, modules that require one another, that are not lowered yet.
+  local function lower_group(group: {Entry})
+    local left: mut {Entry} = {}
+    local inputs: mut {Declarations.Input} = {}
+    for _, entry in ipairs(group) do
+      if not entry.lowered then
+        entry.lowered = true
+        left[#left + 1] = entry
+        inputs[#inputs + 1] = entry.input
+      end
+    end
+    if #left == 0 then
       return
     end
-    entry.lowered = true
     local started = Clock.monotonic_ns()
-    entry.result.lowered = build.program:lower(entry.input)
+    local lowered = build.program:lower_circle(inputs)
     timing.lower = timing.lower + Clock.monotonic_ns() - started
-    timing.lowerings = timing.lowerings + 1
-    alias_all(entry)
+    timing.lowerings = timing.lowerings + #left
+    for i, entry in ipairs(left) do
+      entry.result.lowered = lowered[i]
+      alias_all(entry)
+    end
+  end
+
+  local function lower_entry(entry: Entry)
+    lower_group({ entry })
   end
 
   --- Makes `program` provide the modules a `require` names from the entries.
@@ -816,7 +925,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   --- where one has an error, which a module only a build's own providers have may be the cause of: the program has no
   --- provider, so a type of a module it does not know is an error.
   local function base_of(reads: {Read}): Base | boolean
-    local program = program_of(external, options.library)
+    local program = program_of(external, usable)
     local made: mut {Entry} = {}
     for _, read in ipairs(reads) do
       local entry = entry_of(read)
@@ -1074,7 +1183,7 @@ function Driver.new(options: Driver.Options): Driver.Build
       replaced[#replaced + 1] = swapped
     end
     global_entries = replaced
-    build.program = program_of(external, options.library)
+    build.program = program_of(external, usable)
     attach()
     for _, entry in ipairs(global_entries) do
       lower_entry(entry)
@@ -1143,14 +1252,15 @@ function Driver.new(options: Driver.Options): Driver.Build
   -- TODO: keep what is lowered of the other modules across the replacement of a declaration file of the globals, or of a module
   -- one requires, once a Declarations.Program forgets the globals and values of a module (lang/declarations.tl, `globals` and
   -- `values`): a module that names a global needs no `require`, so the program begins again for such a replacement.
-  build.replace = function(_self: Driver.Build, name: string, text: string, parse?: SourceParse.Reading): Driver.Outcome?
+  build.replace = function(_self: Driver.Build, name: string, text: string, parse?: SourceParse.Reading,
+                           steps?: {SourceParse.Step}): Driver.Outcome?
     local held = prepare(name)
     if held == nil then
       return nil
     end
     local old = held.result.source
     local source = make(old.module, old.filename, text, old.dialect, old.checked, old.aliases, old.tests, old.pinned,
-      old.entry)
+      old.entry, steps)
     local started = Clock.monotonic_ns()
     local before = takers[old.module]
     local fresh = entry_of(read_of(source, text, parse))
@@ -1197,25 +1307,54 @@ function Driver.new(options: Driver.Options): Driver.Build
 
   build.lower = function(_self: Driver.Build, names: {string})
     start()
-    local state: mut {Entry: boolean} = {}
-    local order: mut {Entry} = {}
-    local function visit(name: string)
+    -- The modules in groups that require one another (Tarjan's strongly connected components), each after those it
+    -- requires. A group is lowered in the order of its names, so that its types do not depend on which was asked for.
+    local place: mut {Entry: integer} = {}
+    local grouped: mut {Entry: boolean} = {}
+    local stack: mut {Entry} = {}
+    local groups: mut {{Entry}} = {}
+    local count = 0
+    --- The least place of the stack that the module `name` leads back to; nil where it is in a group, or is no module.
+    local function visit(name: string): integer?
       local entry = prepare(name)
-      if entry == nil or state[entry] == true or entry.closed then
-        return
+      if entry == nil or grouped[entry] == true or entry.closed then
+        return nil
       end
-      state[entry] = true
+      local met = place[entry]
+      if met ~= nil then
+        return met
+      end
+      count = count + 1
+      local own = count
+      local low = own
+      place[entry] = own
+      stack[#stack + 1] = entry
       for _, r in ipairs(entry.result.chunk.requires) do
-        visit(r.module)
+        low = math.min(low, visit(r.module) or low)
       end
-      order[#order + 1] = entry
+      if low == own then
+        local group: mut {Entry} = {}
+        local member: Entry
+        repeat
+          member = assert(table.remove(stack))
+          group[#group + 1] = member
+          grouped[member] = true
+        until member == entry
+        table.sort(group, function(a: Entry, b: Entry): boolean
+          return a.result.module < b.result.module
+        end)
+        groups[#groups + 1] = group
+      end
+      return low
     end
     for _, name in ipairs(names) do
-      visit(name)
+      local _ = visit(name)
     end
-    for _, entry in ipairs(order) do
-      lower_entry(entry)
-      entry.closed = true
+    for _, group in ipairs(groups) do
+      lower_group(group)
+      for _, entry in ipairs(group) do
+        entry.closed = true
+      end
     end
   end
 
@@ -1240,19 +1379,7 @@ function Driver.new(options: Driver.Options): Driver.Build
     end
   end
 
-  build.scratch = function(_self: Driver.Build): Driver.Build
-    local held = scratches[1]
-    if held == nil then
-      held = Driver.new(options)
-      for _, provider in ipairs(providers) do
-        held:provide(provider)
-      end
-      scratches[1] = held
-    end
-    return held
-  end
-
-  build.result = function(self: Driver.Build, name: string, bodies: boolean): Driver.Outcome?
+  build.result = function(self: Driver.Build, name: string, bodies: boolean, recovered?: boolean): Driver.Outcome?
     local entry = prepare(name)
     if entry == nil then
       return nil
@@ -1261,9 +1388,9 @@ function Driver.new(options: Driver.Options): Driver.Build
     local result = entry.result
     local source = result.source
     local lowered = result.lowered
-    if bodies and not entry.bodies then
+    if bodies and not entry.bodies and (not result.broken or recovered == true) then
       entry.bodies = true
-      if source.dialect == "tl" and source.checked and not result.broken and lowered ~= nil then
+      if source.dialect == "tl" and source.checked and lowered ~= nil then
         local started = Clock.monotonic_ns()
         local checked = Check.check(build.program, entry.input, lowered, options.types)
         timing.check = timing.check + Clock.monotonic_ns() - started
@@ -1283,10 +1410,12 @@ function Driver.new(options: Driver.Options): Driver.Build
         end
         for _, w in ipairs(checked.warnings) do
           if not (w.code == "unused_function" and exempt[w.offset] == true) then
-            local at = SourceParse.placed(result.splices, result.source.text, w.offset, w.length)
+            local at = Driver.placed(result, w.offset, w.length)
+            local tree_offset = if moved(result) then w.offset else nil end
             result.warnings[#result.warnings + 1] = {
               kind = w.kind, stage = "warning", code = w.code, msg = w.msg, fix = w.fix, y = at.y, x = at.x,
               offset = at.offset, length = at.length, removed = false,
+              tree_offset = tree_offset,
             }
           end
         end
@@ -1348,8 +1477,8 @@ function Driver.new(options: Driver.Options): Driver.Build
   end
 
   build.held = function(_self: Driver.Build, result: Driver.Outcome, markers: boolean, free?: {string: {string}},
-                        spots?: mut {Ceilings.Spot}): {string}
-    local out: mut {string} = {}
+                        spots?: mut {Ceilings.Spot}): {Driver.Told}
+    local out: mut {Driver.Told} = {}
     local source = result.source
     local file = source.filename
     if source.pinned ~= "" then
@@ -1360,9 +1489,11 @@ function Driver.new(options: Driver.Options): Driver.Build
       for _, code in ipairs((free or {})[tostring(name)] or {}) do
         exempt[code] = true
       end
+      local problems: mut {Driver.Problem} = {}
       local findings: mut {Ceilings.Finding} = {}
       for _, p in ipairs(list) do
         if exempt[p.code] ~= true then
+          problems[#problems + 1] = p
           findings[#findings + 1] = { code = p.code, y = p.y, x = p.x, msg = p.msg, fix = p.fix }
         end
       end
@@ -1374,7 +1505,8 @@ function Driver.new(options: Driver.Options): Driver.Build
       end
       local judged = Ceilings.marked(name, file, text, findings, codes, what, not markers)
       for _, line in ipairs(judged.lines) do
-        out[#out + 1] = line
+        local at = line.error
+        out[#out + 1] = { text = line.text, file = file, problem = if at ~= nil then problems[at] else nil end, count = line.count }
       end
       if spots ~= nil then
         for _, spot in ipairs(judged.stale) do
@@ -1384,7 +1516,8 @@ function Driver.new(options: Driver.Options): Driver.Build
     end
     if result.broken then
       for _, p in ipairs(result.syntax) do
-        table.insert(out, file .. ":" .. tostring(p.y) .. ":" .. tostring(p.x) .. ": " .. p.msg .. " (" .. p.code .. "): " .. p.fix)
+        local text = file .. ":" .. tostring(p.y) .. ":" .. tostring(p.x) .. ": " .. p.msg .. " (" .. p.code .. "): " .. p.fix
+        out[#out + 1] = { text = text, file = file, problem = p }
       end
       return out
     end
@@ -1392,8 +1525,8 @@ function Driver.new(options: Driver.Options): Driver.Build
     stage(result.declared, Declarations.codes, "declared", "declarations")
     stage(result.bodies, Check.codes, "checked", "bodies")
     if source.checked and source.dialect == "tl" and result.checked == nil then
-      out[#out + 1] = file .. ": its bodies were not checked, so no marker on them was held: ask for the result with the " ..
-        "bodies checked"
+      out[#out + 1] = { file = file, text = file .. ": its bodies were not checked, so no marker on them was held: ask for " ..
+          "the result with the bodies checked" }
     end
     return out
   end
@@ -1401,13 +1534,21 @@ function Driver.new(options: Driver.Options): Driver.Build
   return build
 end
 
-function Driver.unheld(result: Driver.Outcome, markers: boolean): Driver.Unheld
+function Driver.texts(told: {Driver.Told}): {string}
+  local out: mut {string} = {}
+  for _, line in ipairs(told) do
+    out[#out + 1] = line.text
+  end
+  return out
+end
+
+function Driver.unheld(result: Driver.Outcome, markers: boolean, text?: string): Driver.Unheld
   local source = result.source
   -- As [`Driver.Build.held`] reads them: a text the build writes from another file has no markers, and a project's none.
-  local text = if source.pinned ~= "" or not markers then "" else source.text end
+  local marked = if source.pinned ~= "" or not markers then "" else text or source.text end
   local file = if source.pinned ~= "" then source.pinned else source.filename end
   local function stage(list: {Driver.Problem}, codes: {string}, name: Ceilings.Stage): {Driver.Problem}
-    local held = Ceilings.holds(name, file, text, codes)
+    local held = Ceilings.holds(name, file, marked, codes)
     local found: mut {integer: mut {string: integer}} = {}
     for _, p in ipairs(list) do
       local on = found[p.y] or {}

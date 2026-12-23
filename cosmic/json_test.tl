@@ -8,6 +8,7 @@ local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
+local JsonFixture = require("internal.build.json_fixture")
 
 -- TODO: once a test can build a value its type refuses without a cast, the casts left here go: a marked array with a string key, an array with an element at 1 << 40, `max_depth = 1.5`, a map holding `print`, and [`Json.null`] indexed as a table (json_path_test.tl keeps one: the step 1.5 in Json.Steps).
 
@@ -24,13 +25,7 @@ local record Sample
   canonical: string
 end
 
---- The value and an empty message, or a failed assertion naming the
---- message.
-local function decoded(text: string, opts?: Json.DecodeOptions): Json.Value?
-  local value, err = Json.decode(text, opts)
-  assert(err == nil, "decode failed on " .. text .. ": " .. tostring(err))
-  return value
-end
+local decoded = JsonFixture.decoded
 
 local function encoded(value: any, opts?: Json.EncodeOptions): string
   local text, err = Json.encode_any(value, opts)
@@ -117,6 +112,22 @@ local function test_decode_only_builds_the_selected_values()
   assert(five["b"] == "x" and five["a"] == nil, "JSON5 text is selected from as it is read")
   local none = assert(Json.decode_object('{"a": 1}', { only = {} }))
   assert(next(none) == nil, "no path selects nothing")
+end
+
+--- A member's name reaches a failure with nothing a terminal acts on, the same from the core's pointer as from
+--- [`Json.quote`], which the messages written in Teal use.
+local function test_a_failures_pointer_escapes_terminal_controls()
+  for code = 0x80, 0x206f do
+    if code < 0x100 or (code >= 0x600 and code < 0x640) or code >= 0x2000 then
+      local name = "a" .. utf8.char(code) .. "2J"
+      local got, why = Json.decode('{"' .. name .. '": 1, "' .. name .. '": 2}')
+      assert(got == nil, "a duplicate key decoded")
+      local said = tostring(why)
+      assert(said:find("(pointer " .. Json.quote("/" .. name) .. ")", 1, true) ~= nil, ("U+%04X: %s"):format(code, said))
+    end
+  end
+  local _, why = Json.decode('{"\u{9b}2J": 1, "\u{9b}2J": 2}')
+  assert(tostring(why):find("\u{9b}", 1, true) == nil, tostring(why))
 end
 
 local function test_decode_only_keeps_array_positions()
@@ -736,7 +747,7 @@ local function test_any_bytes_are_answered()
       text = table.concat(bytes)
     end
     local value, err = Json.decode(text)
-    if err == nil and value ~= nil then
+    if err == nil then
       -- Re-decoded with Json.null so no hole is left: encode refuses holes, which the fuzz property writes as nulls through the raw table.
       local whole, _ = Json.decode(text, { null_value = Json.null })
       assert(assert(Json.encode_any(whole)), "what decodes encodes: " .. string.format("%q", text))
@@ -825,13 +836,16 @@ local function test_a_json5_big_number_holds_its_rfc_text()
   assert(long[1] == math.huge, "past what is written out, a double")
 end
 
---- [`Json.diff`] reads a [`Json.Number`] as the double it is nearest, as
---- it reads any number, inside tables the core compares and outside them.
+--- [`Json.diff`] compares a [`Json.Number`] by its value, inside tables the core compares and outside them, and with a
+--- float as doubles.
 local function test_diff_reads_a_json_number_as_a_number()
   local text = "123456789012345678901234567890"
   local big, again = assert(Json.number(text)), assert(Json.number(text))
   assert(#Json.diff(big, again) == 0 and #Json.diff(big, 1.2345678901234568e29) == 0)
   assert(#Json.diff({ n = big, a = Json.array({ big, 1 }) }, { n = again, a = Json.array({ again, 1.0 }) }) == 0)
+  local next_one = assert(Json.number("123456789012345678901234567891"))
+  assert(#Json.diff(big, next_one) == 1 and #Json.diff({ n = big }, { n = next_one }) == 1, "the last digit counts")
+  assert(#Json.diff(big, assert(Json.number("1234567890123456789012345678.90e2"))) == 0, "one value, spelled two ways")
   local found = Json.diff({ n = big, s = "x" }, { n = assert(Json.number("1e400")), s = "x" })
   assert(#found == 1 and found[1].path == "/n" and found[1].want == big, "a different number differs")
   local kinds = Json.diff(Json.array({ big }), Json.array({ text }))
@@ -1029,6 +1043,8 @@ end
 local function test_quote_spells_a_key_for_a_message()
   assert(Json.quote('a"b\\c\n') == '"a\\"b\\\\c\\u000a"')
   assert(Json.quote("\xff") == '"\xff"', "bytes that are not UTF-8 pass through")
+  assert(Json.quote("\u{9b}\u{61c}\u{200e}\u{2028}\u{202e}\u{2069}") == '"\\u009b\\u061c\\u200e\\u2028\\u202e\\u2069"')
+  assert(Json.quote("\u{a0}\u{600}\u{200d}\u{2030}\u{2065}\u{206a}") == '"\u{a0}\u{600}\u{200d}\u{2030}\u{2065}\u{206a}"')
 end
 
 --- `layout` is the one classification of a table: what `encode` and the
@@ -1456,14 +1472,7 @@ local function test_to_value_copies_a_shared_table_once()
   assert(rawequal(top[1], top[2]), "the shared table below the top is copied once")
 end
 
---- `leaf` inside `levels` arrays.
-local function wrapped(leaf: Json.Value, levels: integer): Json.Value
-  local out = leaf
-  for _ = 1, levels do
-    out = { out }
-  end
-  return out
-end
+local wrapped = JsonFixture.wrapped
 
 local function test_to_value_refuses_a_shared_table_reached_again_past_the_depth_limit()
   local shared: {Json.Value} = { 1 }
@@ -1584,14 +1593,52 @@ local function test_diff_compares_arrays_by_position_and_notes_a_longer_one()
   assert(nth(differences, 1).want == 2 and nth(differences, 1).got == nil)
 end
 
-local function test_diff_compares_numbers_as_canonical_does()
+local function test_diff_compares_numbers_by_value()
   assert(#Json.diff({ n = 1 }, { n = 1.0 }) == 0)
   assert(#Json.diff(value_of("[1, 0.5]"), value_of("[1e0, 5e-1]")) == 0)
   assert(#Json.diff(0.0, -0.0) == 0)
   assert(#Json.diff(1, 2) == 1 and #Json.diff(1, 1.5) == 1)
-  -- 2^53 + 1 and 2^53 are the same double, as canonical writes them alike.
+  -- 2^53 + 1 and 2^53 are the same double, as canonical writes them alike, but two integers.
   assert(assert(Json.canonical("[9007199254740993]")) == assert(Json.canonical("[9007199254740992]")))
-  assert(#Json.diff(9007199254740993, 9007199254740992) == 0)
+  assert(#Json.diff(9007199254740993, 9007199254740992) == 1)
+  assert(#Json.diff({ 9007199254740993 }, { 9007199254740992 }) == 1)
+  assert(#Json.diff(0 / 0, 0 / 0) == 0 and #Json.diff(0 / 0, 1.0) == 1)
+end
+
+--- The number `text` spells, a [`Json.Number`] whatever its size.
+local function spelled(text: string): Json.Number
+  return (assert(Json.number(text)))
+end
+
+local function test_compare_numbers_is_exact()
+  -- Each above the one before.
+  local ascending: {string} = { "-1e999999999999999999999", "-18446744073709551617", "-18446744073709551616.5",
+    "-18446744073709551616", "-1", "-0.1", "-1e-400", "0", "1e-999999999999999999999", "1e-999999999999999999", "1e-401", "0.09", "0.1", "0.10000000000000000001",
+    "1", "10", "9223372036854775808", "18446744073709551616", "18446744073709551617", "1e400", "1.5e400",
+    "1e999999999999999999", "1e999999999999999999999" }
+  for i, a in ipairs(ascending) do
+    for j, b in ipairs(ascending) do
+      local want = if i < j then -1 elseif i > j then 1 else 0 end
+      assert(Json.compare_numbers(spelled(a), spelled(b)) == want, a .. " against " .. b)
+    end
+  end
+  for _, pair in ipairs({ { "0", "-0.00e5" }, { "1e3", "1000" }, { "0.0012", "12e-4" }, { "10.50", "1.05E+1" },
+      { "100", "1e2" }, { "0.0001e4", "1" } }) do
+    assert(Json.compare_numbers(spelled(pair[1]!), spelled(pair[2]!)) == 0, pair[1])
+  end
+  -- An exponent of 19 digits or more is read as 10^18, on each side of what 63 and 64 bits hold.
+  for _, exponent in ipairs({ "1000000000000000000", "9223372036854775807", "9223372036854775808",
+      "9999999999999999999", "18446744073709551616", "99999999999999999999" }) do
+    assert(Json.compare_numbers(spelled("1e" .. exponent), spelled("1e5")) == 1, exponent)
+    assert(Json.compare_numbers(spelled("-1e" .. exponent), spelled("1")) == -1, exponent)
+    assert(Json.compare_numbers(spelled("1e-" .. exponent), spelled("1e-5")) == -1, exponent)
+    assert(Json.compare_numbers(spelled("1e-" .. exponent), spelled("0")) == 1, exponent)
+    assert(Json.compare_numbers(spelled("1e" .. exponent), spelled("1e1000000000000000000")) == 0, exponent)
+  end
+  assert(Json.compare_numbers(math.mininteger, spelled("-9223372036854775808")) == 0)
+  assert(Json.compare_numbers(math.maxinteger, spelled("9223372036854775808")) == -1)
+  assert(Json.compare_numbers(2.0 ^ 64, spelled("18446744073709551617")) == 0, "a float is compared as doubles are")
+  assert(Json.compare_numbers(1, 1.5) == -1 and Json.compare_numbers(0 / 0, 1) == nil)
 end
 
 local function test_diff_raises_rather_than_loop_on_a_table_that_contains_itself()

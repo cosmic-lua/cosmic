@@ -14,6 +14,7 @@ local Poll = require("cosmic.poll")
 local Server = require("cosmic.mcp.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local Testing = require("cosmic.clock.testing")
 local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -67,13 +68,14 @@ local function server(): Server.Instance
 end
 
 --- Serves `handle` on loopback and runs `client` with the endpoint's
---- URL, then stops.
+--- URL, then stops. What the server reports to `on_error` fails the test.
 local function serving(handle: function(HttpServer.Request): HttpServer.Reply, client: function(url: string))
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = handle,
   }, function(address: Net.Address)
     client("http://127.0.0.1:" .. tostring(address.port) .. "/mcp")
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 local function test_the_client_calls_tools_over_http_with_its_token()
@@ -115,7 +117,7 @@ local function test_a_refusal_that_is_no_message_names_its_status()
 end
 
 --- A hand-written POST to `url`.
-local function post(url: string, body: string, headers: {string: string}): Http.Body
+local function post(url: string, body: string, headers: {string: string}): Http.Reply
   local all: mut {string: string} = { ["Content-Type"] = "application/json", Accept = "application/json, text/event-stream" }
   for k, v in pairs(headers) do
     all[k] = v
@@ -544,6 +546,7 @@ end
 --- A request past its `timeout_ns` fails with the transport's kind, "timeout", so a caller tells it from a refusal
 --- (which carries the server's `code`) without reading the words.
 local function test_a_request_past_its_time_fails_with_kind_timeout()
+  local _time <close> = Testing.hold()
   serving(function(_: HttpServer.Request): HttpServer.Reply
     local _, _ = Clock.sleep(Clock.seconds(1))
     return { status = 200, headers = {}, body = "" }

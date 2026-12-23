@@ -996,7 +996,7 @@ end
 
 local function call_tool(self: State, params: any, call: McpServer.Call, inputs: Inputs): (Json.Value) | (nil, Refusal)
   local p, why = CALL_PARAMS:into(params)
-  if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "tools/call: " .. why) end
+  if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "tools/call: " .. tostring(why)) end
   local t = self.by_tool[p.name]
   if t == nil then
     return nil, refusal(Mcp.INVALID_PARAMS, "no such tool: " .. Json.quote(p.name))
@@ -1074,7 +1074,7 @@ end
 
 local function read_resource(self: State, params: any, call: McpServer.Call, inputs: Inputs): (Json.Value) | (nil, Refusal)
   local p, why = READ_PARAMS:into(params)
-  if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "resources/read: " .. why) end
+  if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "resources/read: " .. tostring(why)) end
   local uri = p.uri
   local r = self.by_uri[uri]
   local read = self.spec.read
@@ -1123,7 +1123,7 @@ end
 
 local function get_prompt(self: State, params: any, call: McpServer.Call, inputs: Inputs): (Json.Value) | (nil, Refusal)
   local p, why = PROMPT_PARAMS:into(params)
-  if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "prompts/get: " .. why) end
+  if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "prompts/get: " .. tostring(why)) end
   local spec = self.by_prompt[p.name]
   if spec == nil then
     return nil, refusal(Mcp.INVALID_PARAMS, "no such prompt: " .. Json.quote(p.name))
@@ -1334,7 +1334,9 @@ local function listen(self: State, params: any, flight: Flight, id: string): (Js
       "subscriptions/listen needs a stream to send its notices on: over HTTP, Accept text/event-stream")
   end
   local p, why = LISTEN_PARAMS:into(params)
-  if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "subscriptions/listen: " .. why) end
+  if p == nil then
+    return nil, refusal(Mcp.INVALID_PARAMS, "subscriptions/listen: " .. tostring(why))
+  end
   local asked: Asked = p.notifications or {}
   local uris = asked.resourceSubscriptions or {}
   if #uris > MAX_SUBSCRIBED then
@@ -1603,22 +1605,19 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
   local ended = false
   local read_trouble = ""
   -- One line is written at a time, whole: shielded, so a request cancelled mid-write does not tear its line.
-  local writing = false
-  local turn = Poll.notifier()
+  local output = Poll.lock("mcp: another line is being written")
   local function send(text: string)
-    while writing do
-      local ok, _ = turn:wait()
-      if not ok then return end
+    if not output:acquire() then return end
+    if failure ~= nil then
+      output:release()
+      return
     end
-    if failure ~= nil then return end
-    writing = true
     local trouble: Failure? = nil
     Poll.shielded(function()
       local wrote, why = writer:write(text .. "\n")
       if not wrote then trouble = why end
     end)
-    writing = false
-    turn:notify_one()
+    output:release()
     if trouble ~= nil then
       failure = Failure.new("mcp: " .. tostring(trouble))
       wake:notify_all()

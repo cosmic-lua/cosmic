@@ -3,6 +3,8 @@
 --- The runner decides outcomes and exit codes independently of these strings.
 
 local Errors = require("cosmic.errors")
+local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local plural = require("internal.build.plural")
@@ -14,7 +16,7 @@ local record Tally
 end
 
 local record test_report
-  --- Why a module's standing hits were dropped, in `stale` ([`internal.build.test`]'s `decode_hits`), where they were numbered
+  --- Why a module's standing hits were dropped, in `stale` ([`internal.build.test_hits`]'s `decode_hits`), where they were numbered
   --- in a text other than the run's: what follows "hits of" a module, or "its hits".
   other_text: string
 
@@ -301,8 +303,25 @@ end
 
 --- The not applicable tests (`<module> <test>: <why>`), counted in one line for each module and reason, sorted: a
 --- module requires what this platform never has, and its tests share that. An entry of another form is its own line.
-function test_report.nas(nas: {string}): {string}
-  return counted(nas, "test: N/A  ", false)
+--- Where some require the checked core and the tool running is a checkout's own, a last line says how to run them.
+--- @param tool the tool running, [`bin/cosmic`] of a build directory (which holds a `build.db`) where a checkout built it
+function test_report.nas(nas: {string}, tool?: string): {string}
+  local lines: mut {string} = {}
+  local checked = false
+  for _, line in ipairs(counted(nas, "test: N/A  ", false)) do
+    lines[#lines + 1] = line
+    if line:find("requires checked", 1, true) ~= nil then checked = true end
+  end
+  if checked then
+    local own, _ = Proc.executable()
+    local build_dir = Fs.dirname(Fs.dirname(tool or own or ""))
+    local database, _ = sys.stat(build_dir .. "/build.db")
+    if database ~= nil then
+      lines[#lines + 1] = "  hint: the checked core runs what requires checked: bin/zig build sanitized, then " ..
+        shell_word(build_dir .. "/sanitized/bin/cosmic") .. " test FILE"
+    end
+  end
+  return lines
 end
 
 --- `failures` with the tests of each module that failed to load folded into one failure of that module: each of its
@@ -512,7 +531,7 @@ end
 test_report.other_text = "came from runs on other text"
 
 --- How many modules `stale` names: those whose standing hits a run dropped,
---- each with why ([`internal.build.test`]'s `decode_hits`).
+--- each with why ([`internal.build.test_hits`]'s `decode_hits`).
 local function modules_left_out(stale: {string:string}): integer
   local count = 0
   for _ in pairs(stale) do
@@ -726,6 +745,16 @@ function test_report.passed(counts: test_report.Passed, elapsed: string): string
       "none ran, as nothing the tests that stood are keyed on changed since their verdicts (--all runs them), " end)
       else "" end) ..
     elapsed
+end
+
+--- A passing `--quiet` run's one line, after `test: `: nothing that moves from run to run, such as a time or what
+--- stood. A test this host skipped, or has nothing to check with, is no pass and is counted apart.
+function test_report.quiet(counts: test_report.Passed): string
+  local unchecked, na = counts.unchecked or 0, counts.na or 0
+  return plural.count(counts.total - counts.skipped - na, "test") .. " passed" ..
+    (if unchecked > 0 then (" (" .. tostring(unchecked) .. " made no call to assert)") else "" end) ..
+    (if counts.skipped > 0 then ("; " .. tostring(counts.skipped) .. " skipped") else "" end) ..
+    (if na > 0 then ("; " .. tostring(na) .. " n/a on this platform") else "" end)
 end
 
 --- A failing run's summary, after `test: `. The runner has already
