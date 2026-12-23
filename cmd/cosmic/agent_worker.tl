@@ -645,7 +645,7 @@ local function checks_of(loading: Loading): Host.Checks
       end }
     local made = Pipeline.checked_alone(path, text, strict, path:sub(-8) == "_test.tl")
     if made.code ~= nil then return {} end
-    -- A text whose grammar is refused is told of that alone. The modules it uses and does not require are told with it:
+    -- A text whose grammar is refused may be told of that alone. The modules it uses and does not require are told with it:
     -- a snippet needs no such require, so the model forgets them in a file, and would learn of them a request later.
     local grammar = false
     for _, line in ipairs(made.told) do

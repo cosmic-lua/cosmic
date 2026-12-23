@@ -2031,10 +2031,31 @@ local function test_a_file_refused_for_a_global_is_told_what_the_checker_says_on
   assert(#result.refused == 1 and #result.modules == 1 and kept == 1, refused)
   local first = refused:find("t.tl:1:1: `global` declares a global", 1, true)
   local second = refused:find("\nt.tl:2:1: `global` declares a global", 1, true)
-  local heading = refused:find("\nt.tl: with `local` written for `global`, as the fix says, the checker refuses this too\n", 1, true)
+  local heading = refused:find("\nt.tl: with each fix above written in, the checker refuses this too\n", 1, true)
   local found = refused:find("\nt.tl:7:10: `nosuch` is not declared (unknown_variable)", 1, true)
   assert(first == 1 and second ~= nil and heading ~= nil and found ~= nil and second < heading and heading < found, refused)
   assert(refused:find("the compiler refused it", 1, true) == nil, refused)
+end
+
+--- So is a file whose every syntax error has a fix that moves no token, at the lines and columns of the file as written; one
+--- with an error that has none is told each of its syntax errors, and nothing the checker would say.
+local function test_a_file_of_respellings_is_told_what_the_checker_says_once_they_are_fixed()
+  local respelt = "local record T\n  name: string | nil\nend\nfunction T.f(a: integer): integer\n  local t = { a; 2 }\n" ..
+    "  if a != 1 then return #t end return nosuch\nend\nreturn T\n"
+  local result, _ = refusals_of_project("repaired-respellings", { ["t.tl"] = respelt })
+  local refused = table.concat(result.refused, "\n")
+  local at = 1
+  for _, line in ipairs({ "t.tl:2:18: ", "\nt.tl:5:16: ", "\nt.tl:6:8: ", "\nt.tl: with each fix above written in, the checker refuses this too\n",
+      "t.tl:6:39: `nosuch` is not declared (unknown_variable)" }) do
+    local from, to = refused:find(line, at, true)
+    assert(from ~= nil and to ~= nil, line .. " is not told in its place: " .. refused)
+    at = to + 1
+  end
+  assert(#result.refused == 1, refused)
+  local broken, _ = refusals_of_project("unrepaired-respellings", { ["t.tl"] = respelt .. "local x = = 1\nlocal y = = 2\n" })
+  local said = table.concat(broken.refused, "\n")
+  assert(#broken.refused == 1 and said:find("t.tl:2:18: ", 1, true) == 1 and said:find("\nt.tl:9:", 1, true) ~= nil and
+      said:find("\nt.tl:10:", 1, true) ~= nil and said:find("nosuch", 1, true) == nil, said)
 end
 
 --- A run that names a file stops at the first that does not parse, and says so too: where each module it requires
@@ -2051,7 +2072,7 @@ local function test_a_run_that_names_a_file_with_a_global_is_told_what_the_check
     return trouble
   end
   local main = "local T = require(\"t\")\nlocal n: integer = T.next()\nreturn n\n"
-  local heading = "\nt.tl: with `local` written for `global`, as the fix says, the checker refuses this too\n"
+  local heading = "\nt.tl: with each fix above written in, the checker refuses this too\n"
   local finding = heading .. "t.tl:7:10: `nosuch` is not declared (unknown_variable)"
   local sound = "local record A\nend\nfunction A.f(n: integer): integer\n  return n\nend\nreturn A\n"
   -- Required twice, and checked once.
@@ -2072,7 +2093,7 @@ local function test_a_run_that_names_a_file_with_a_global_is_told_what_the_check
       all[file] = source
     end
     local said = refused(all)
-    assert(said:find("t.tl:", 1, true) == 1 and said:find("with `local` written", 1, true) == nil, what .. ": " .. said)
+    assert(said:find("t.tl:", 1, true) == 1 and said:find("with each fix above", 1, true) == nil, what .. ": " .. said)
   end
 end
 
@@ -2092,7 +2113,7 @@ local function test_a_file_with_a_global_is_not_checked_where_that_is_not_sound(
     local result, _ = refusals_of_project("unrepaired-global", files)
     local refused = table.concat(result.refused, "\n")
     assert(refused:find("t.tl:%d:1: `global` declares a global") ~= nil, what .. ": " .. refused)
-    assert(refused:find("with `local` written", 1, true) == nil and refused:find("nosuch", 1, true) == nil,
+    assert(refused:find("with each fix above", 1, true) == nil and refused:find("nosuch", 1, true) == nil,
       what .. ": " .. refused)
   end
 end

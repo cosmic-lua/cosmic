@@ -1140,6 +1140,45 @@ local function boxed(): Pipeline.Options
   return { globals = made.globals, types = made.types, standard = Driver.stubs(texts), project = made.project }
 end
 
+--- A text alone whose every syntax error has a fix that moves no token is told what the checker says once they are fixed, by
+--- a check made once and by a kept one; one with any other syntax error is told its syntax errors.
+local function test_a_text_alone_is_checked_past_the_syntax_errors_whose_fix_is_a_respelling()
+  local text = "local t = { 1; 2 }\nif #t != 2 then print(nosuch) end\n"
+  local kept = Pipeline.kept_alone("snippet.tl", boxed())
+  for _, made in ipairs({ Pipeline.checked_alone("snippet.tl", text, boxed()), kept:check(text), kept:check(text, true) }) do
+    local said = table.concat(made.lines, "\n")
+    assert(made.code == nil and #made.lines >= 4, said)
+    assert(said:find("snippet.tl:1:14: ", 1, true) == 1 and said:find("\nsnippet.tl:2:7: ", 1, true) ~= nil and
+        said:find("\nsnippet.tl: with each fix above written in, the checker refuses this too\nsnippet.tl:2:23: `nosuch`", 1, true) ~= nil,
+      said)
+  end
+  -- told once where one check is made of another: of a name bound without its require, and of a call to splice
+  local lax = boxed()
+  lax.lax = true
+  local wrapped = "local Shape = require(\"cosmic.shape\")\nlocal record Wrap\n  n: integer\nend\n" ..
+    "local spec = Shape.record_of(\"Wrap\")\nprint(spec)\n" .. text
+  for _, given in ipairs({ text .. "print(Box.make(1))\n", wrapped }) do
+    for _, how in ipairs({ boxed(), lax }) do
+      local again = Pipeline.kept_alone("snippet.tl", how)
+      for _, made in ipairs({ Pipeline.checked_alone("snippet.tl", given, how), again:check(given), again:check(given, true) }) do
+        local said = table.concat(made.lines, "\n")
+        local _, headings = said:gsub("with each fix above", "")
+        local _, findings = said:gsub("`nosuch` is not declared", "")
+        assert(headings == 1 and findings == 1, said)
+      end
+    end
+  end
+  local implied = Pipeline.checked_alone("snippet.tl", "local t = { 1; 2 }\nprint(#t, Box.make(1))\n", boxed())
+  assert(#assert(implied.implicit) == 1, "the module a repaired text names is not listed")
+  -- a declaration file is read as one: what only it refuses has no repair
+  local declared = Pipeline.checked_alone("m.d.tl", "local x = 1\nlocal record M\n  f: function(a: integer,)\nend\nreturn M\n", boxed())
+  assert(not table.concat(declared.lines, "\n"):find("with each fix above", 1, true), table.concat(declared.lines, "\n"))
+  local whole = Pipeline.checked_alone("snippet.tl", "local t = { 1; 2 }\nprint(#t)\n", boxed())
+  assert(#whole.lines == 1, table.concat(whole.lines, "\n"))
+  local broken = Pipeline.checked_alone("snippet.tl", text .. "local x = = 1\n", boxed())
+  assert(#broken.lines == 3 and not table.concat(broken.lines, "\n"):find("nosuch", 1, true), table.concat(broken.lines, "\n"))
+end
+
 --- A kept checker ([`Pipeline.kept_alone`]) judges each text as [`Pipeline.checked_alone`] judges it alone, whatever it
 --- checked before: what one text declares, refuses or returns says nothing of the next.
 local function test_a_kept_checker_answers_each_text_as_it_is_answered_alone()

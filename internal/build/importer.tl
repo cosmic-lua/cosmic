@@ -1335,7 +1335,7 @@ local function hold(c: Compiling, path: string, file: string, message: string)
   c.roots_by_file[file] = resting
 end
 
---- What the checker says of a file refused for a `global` alone ([`Mended`]), read with `local` in its place: the findings the
+--- What the checker says of a file that does not parse, read with the fixes of its syntax errors written in ([`Mended`]): the findings the
 --- next run would tell once the fix is made, to put under the parser's line; "" for none. Nothing is
 --- said where `stands` says no of a module it requires, whose own fault would be told as this one's.
 local function told_repaired(c: Compiling, one: Mended, stands: function(name: string, built: Pipeline.Built): boolean): string
@@ -1365,7 +1365,7 @@ local function told_repaired(c: Compiling, one: Mended, stands: function(name: s
     more = more:sub(#head + 1)
   end
   if more == "" then return "" end
-  return "\n" .. one.file .. ": with `local` written for `global`, as the fix says, the checker refuses this too\n" .. more
+  return "\n" .. require("internal.build.source_parse").repaired_heading(one.file) .. "\n" .. more
 end
 
 --- The file of `one`, a source that does not parse, that `row` names (its path, file, kind and origin), with its repaired text;
@@ -1921,7 +1921,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
   return true, ""
 end
 
---- Checks the repaired text of each file refused for a `global` alone ([`told_repaired`]), once the modules are compiled.
+--- Checks the repaired text of each file that does not parse and has one ([`told_repaired`]), once the modules are compiled.
 ---
 --- TODO: check the modules that require such a file against its repaired text too, once a source that does not parse
 --- has a place in the order the modules are compiled in ([`plans.ordered`] plans only what was derived): they are met
