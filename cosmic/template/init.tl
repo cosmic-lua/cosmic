@@ -206,6 +206,10 @@ local dialect = require("cosmic.template.dialect")
 local parse = require("cosmic.template.parse")
 local types = require("cosmic.template.types")
 
+-- What the code of a lowered call asks an `{{if}}` of: the file of the call does not name it, so its closure must have it by
+-- this module.
+local _ = require("cosmic.template.slots")
+
 local record Template
   --- The attribute vocabulary of a dialect, as data: see
   --- [`cosmic/template/dialect/htmx.tl`] for one.
@@ -231,8 +235,8 @@ local record Template
 end
 
 --- Compiles a template to the source of a Teal module that exports
---- `render`, requiring [`cosmic.html`] and [`cosmic.template.slots`] in an `html` template, the record's
---- module (for its types alone, unless a stage reads it), and each stage's.
+--- `render`, requiring [`cosmic.html`] and [`cosmic.template.slots`] in an `html` template (in a `text` one the second alone, where
+--- it has an `{{if}}` or a `{{with}}`), the record's module (for its types alone, unless a stage reads it), and each stage's.
 --- @param src string The template source
 --- @param name string The template's name (its file), which heads each reason
 --- @param options? Template.Options Dialects other than the built-in ones

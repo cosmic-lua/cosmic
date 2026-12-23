@@ -365,8 +365,7 @@ end
 --- The condition that `expr` holds in a template: it is not nil, not false and not empty (`""`, or a table with no
 --- key), as [`html.filled`] says.
 local function filled(g: Gen, expr: string): string
-  local holder = if g.mode == "html" then slots_alias(g) else value_alias(g, "cosmic.html") end
-  return holder .. ".filled(" .. expr .. ")"
+  return slots_alias(g) .. ".filled(" .. expr .. ")"
 end
 
 --- Writes an `if` or a `with`, or a `range`.
