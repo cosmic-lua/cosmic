@@ -162,8 +162,8 @@ kernel                               Linux; macOS
     lua 5.5                          vendored, patched (patch/)
     sqlite3, its ext/misc functions  vendored, patched (patch/)
     miniz, yyjson                    vendored, patched (patch/)
-    bzip2, xz, zstd, c-ares, expat,  vendored pristine
-    nanopb, sha1dc, aws-lc
+    c-ares, expat, aws-lc            vendored, patched (patch/)
+    bzip2, xz, zstd, nanopb, sha1dc  vendored pristine
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
