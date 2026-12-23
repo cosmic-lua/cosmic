@@ -152,27 +152,29 @@ local function not_due(c: PrereleaseNext.Context, full: {RunItem}): string?
   return "no push run of main has ended"
 end
 
---- Re-runs the newest full run's failed jobs, or starts a full run, where
---- either is due, and says what it did.
-local function kept_going(c: PrereleaseNext.Context, full: {RunItem}): string
-  local actions = "repos/" .. c.repository .. "/actions"
+--- Re-runs the newest full run's failed jobs where that is due, and says
+--- so; "" where it is not.
+local function retried(c: PrereleaseNext.Context, full: {RunItem}): string
   local newest = full[1]
-  local said = ""
-  if newest ~= nil and newest.conclusion == "failure" and newest.run_attempt == 1 and c.now - created(newest) < horizon then
-    if not repeats(c, full) then
-      local reply = assert(GithubApi.request(c.client, "POST", actions .. "/runs/" .. tostring(newest.id) .. "/rerun-failed-jobs"))
-      assert(reply.status == 201, "re-running the failed jobs answered " .. tostring(reply.status) .. ": " .. reply.body)
-      return named(newest) .. " failed its first attempt: its failed jobs run again"
-    end
-    said = named(newest) .. " failed as the last failed full run did, so it is not run again; "
+  if newest == nil or newest.conclusion ~= "failure" or newest.run_attempt ~= 1 or c.now - created(newest) >= horizon or
+      repeats(c, full) then
+    return ""
   end
+  local reply = assert(GithubApi.request(c.client, "POST", "repos/" .. c.repository .. "/actions/runs/" ..
+      tostring(newest.id) .. "/rerun-failed-jobs"))
+  assert(reply.status == 201, "re-running the failed jobs answered " .. tostring(reply.status) .. ": " .. reply.body)
+  return named(newest) .. " failed its first attempt: its failed jobs run again"
+end
+
+--- Starts a full run of main where one is due, and says what it did.
+local function started(c: PrereleaseNext.Context, full: {RunItem}): string
   local why = not_due(c, full)
-  if why ~= nil then return said .. "no full run is started: " .. why end
+  if why ~= nil then return "no full run is started: " .. why end
   -- The full ref: a tag named main would answer the short name.
-  local reply = assert(GithubApi.request(c.client, "POST", actions .. "/workflows/ci.yml/dispatches",
+  local reply = assert(GithubApi.request(c.client, "POST", "repos/" .. c.repository .. "/actions/workflows/ci.yml/dispatches",
     { ref = "refs/heads/main" }))
   assert(reply.status == 204, "dispatching ci.yml on main answered " .. tostring(reply.status) .. ": " .. reply.body)
-  return said .. "a full run of main is started"
+  return "a full run of main is started"
 end
 
 --- Holds `run`, a green full run, to the branch main, and writes it out
@@ -221,13 +223,25 @@ local function published(c: PrereleaseNext.Context, full: {RunItem}): string
   return "no full run of the last day passed: nothing to publish"
 end
 
---- Does what is due next, and says what it did, for the log. The runs go
---- first: `publish` goes on for minutes, or fails each time for one
---- commit, and neither may keep the next full run from starting.
+--- Does what is due next, and says what it did, for the log. Each step is
+--- taken whether or not one before it failed, since the same request may
+--- be refused each hour; then `next` raises, saying what each did.
 function PrereleaseNext.next(c: PrereleaseNext.Context): string
   local full = full_runs(c)
-  local said = kept_going(c, full)
-  return said .. "\n" .. published(c, full)
+  local said: mut {string} = {}
+  local failed = false
+  local function step(act: function(c: PrereleaseNext.Context, full: {RunItem}): string): string
+    local ok, answer = pcall(act, c, full)
+    local line = tostring(answer)
+    failed = failed or not ok
+    if line ~= "" then said[#said + 1] = line end
+    return if ok then line else "" end
+  end
+  if step(retried) == "" then step(started) end
+  step(published)
+  local all = table.concat(said, "\n")
+  if failed then error(all, 0) end
+  return all
 end
 
 --- The context the job's environment `env` gives.

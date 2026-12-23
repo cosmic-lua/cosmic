@@ -2900,7 +2900,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   end
   -- publish follows next alone, where it named a run.
   local publish_job = job_of(prerelease.jobs, "publish")
-  assert(publish_job["if"] == "needs.next.outputs.run_id != ''",
+  assert(publish_job["if"] == "!cancelled() && needs.next.outputs.run_id != ''",
     "prerelease.yml's publish runs other than for a run next named: " .. tostring(publish_job["if"]))
   local needs = needs_of(publish_job)
   assert(#needs == 1 and needs[1] == "next", "prerelease.yml's publish does not follow next")

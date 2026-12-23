@@ -26,6 +26,8 @@ local record RunOf
   branch?: string
   path?: string
   repo?: string
+  --- The event whose list of runs holds it, where that is not its own.
+  listed?: string
 end
 
 local function run_json(run: RunOf): string
@@ -44,9 +46,11 @@ local record World
   releases?: string
   --- The body of a GET of a path below the repository, before all else.
   answers?: {string:string}
-  --- How main's tip, or a run's commit, compares with the commit before
-  --- it: "ahead" where nil.
-  compared?: string
+  --- How main's tip compares with a run's commit, "ahead" where nil.
+  main?: string
+  --- How run 7's commit compares with `older`'s, "ahead" where nil. No
+  --- other two commits are compared.
+  head?: string
   --- The status of a POST, the one GitHub answers it with where nil.
   status?: integer
 end
@@ -62,7 +66,9 @@ local function fake(world: World): GithubApiFake.Fake
     if event ~= nil then
       local items: mut {string} = {}
       for _, run in ipairs(world.runs) do
-        if (run.event or "workflow_dispatch") == event then items[#items + 1] = run_json(run) end
+        if (run.listed or run.event or "workflow_dispatch") == event then
+          items[#items + 1] = run_json(run)
+        end
       end
       return GithubApiFake.reply('{"workflow_runs":[' .. table.concat(items, ",") .. "]}")
     end
@@ -70,8 +76,12 @@ local function fake(world: World): GithubApiFake.Fake
       return GithubApiFake.reply('{"name":"main","commit":{"sha":"' .. tip .. '"}}')
     end
     if path == "/releases?per_page=100" then return GithubApiFake.reply(world.releases or "[]") end
-    if path:find("^/compare/") ~= nil then
-      return GithubApiFake.reply('{"status":"' .. (world.compared or "ahead") .. '"}')
+    local from, to = path:match("^/compare/(%x+)%.%.%.(%x+)%?per_page=1$")
+    if from ~= nil and to == tip then
+      return GithubApiFake.reply('{"status":"' .. (world.main or "ahead") .. '"}')
+    end
+    if from == older and to == sha_of(7) then
+      return GithubApiFake.reply('{"status":"' .. (world.head or "ahead") .. '"}')
     end
     if path:find("^/commits/") ~= nil then
       return GithubApiFake.reply('{"commit":{"committer":{"date":"2026-11-23T23:59:59Z"}}}')
@@ -139,6 +149,7 @@ local function test_a_full_run_is_started_where_none_is_recent(tmp: string)
   local due: {string:{RunOf}} = {
     ["none is recent"] = { green_push, old },
     ["there is none"] = { green_push },
+    ["one started six hours ago"] = { green_push, { id = 7, created = "24T06:00" } },
     ["a failed one is old"] = { green_push, { id = 7, created = "24T05:59", conclusion = "failure", attempt = 2 } },
     ["the recent one was cancelled"] = { green_push, { id = 8, created = "24T11:00", conclusion = "cancelled" }, old },
     ["the recent one timed out"] = { green_push, { id = 8, created = "24T11:00", conclusion = "timed_out" }, old },
@@ -243,7 +254,7 @@ local function test_a_repeated_failure_is_not_run_again(tmp: string)
       { id = 6, created = "24T04:00" }, { id = 5, created = "22T02:00", conclusion = "failure", attempt = 2 }, green_push } })
     assert(done.posts == (if case.again then rerun(7) else "" end), tostring(i) .. ": " .. done.posts)
     if not case.again then
-      has(done.said, "failed as the last failed full run did, so it is not run again; no full run is started")
+      has(done.said, "no full run is started")
       done = did(tmp, { answers = answers, runs = { { id = 7, created = "24T05:00", conclusion = "failure" },
         { id = 5, created = "22T02:00", conclusion = "failure", attempt = 2 }, green_push } })
       assert(done.posts == dispatch, done.posts)
@@ -269,12 +280,20 @@ local function test_a_green_unpublished_run_is_written_out(tmp: string)
   end
   local both = did(tmp, { runs = { green_push, { id = 7, created = "24T05:00" } } })
   assert(both.output == want and both.posts == dispatch, both.output .. both.posts)
+  -- The newest of both events' runs, whichever list it is in.
+  for _, event in ipairs({ "schedule", "workflow_dispatch" }) do
+    local other = if event == "schedule" then "workflow_dispatch" else "schedule" end
+    local newest = did(tmp, { runs = { { id = 7, event = event, created = "24T11:00" }, { id = 6, event = other, created = "24T10:00" } } })
+    assert(newest.output == want, newest.output)
+  end
   -- Published: nothing, though an older green run is not.
   local done = did(tmp, { runs = runs, releases = "[" .. release(sha_of(7), "20261123") .. others .. "]" })
   assert(done.output == "", done.output)
   has(done.said, "is published")
   -- More than a day old, of a push, or of no green run: nothing.
-  local none: {RunOf} = { { id = 7, created = "23T11:59" }, green_push, { id = 7, created = "24T11:00", conclusion = "cancelled" } }
+  local none: {RunOf} = { { id = 7, created = "23T12:00" }, green_push,
+    { id = 7, event = "push", listed = "schedule", created = "24T11:00" },
+    { id = 7, created = "24T11:00", status = "in_progress", conclusion = "success" }, { id = 7, created = "24T11:00", conclusion = "cancelled" } }
   for _, run in ipairs(none) do
     done = did(tmp, { runs = { run } })
     assert(done.output == "", done.output)
@@ -288,7 +307,7 @@ end
 local function test_a_run_off_main_is_refused(tmp: string)
   local runs: {RunOf} = { { id = 7, created = "24T11:00" } }
   for _, status in ipairs({ "diverged", "behind" }) do
-    has(refused(tmp, { runs = runs, compared = status }), "not in main's history")
+    has(refused(tmp, { runs = runs, main = status }), "not in main's history")
   end
   has(refused(tmp, { runs = { { id = 7, created = "24T11:00", repo = "fork/repo" } } }), "is in fork/repo")
   has(refused(tmp, { runs = { { id = 7, created = "24T11:00", path = ".github/workflows/other.yml" } } }), "not of ci.yml")
@@ -302,10 +321,8 @@ end
 --- commit GitHub no longer holds is passed over with one.
 local function test_a_commit_older_than_the_newest_release_is_skipped(tmp: string)
   local runs: {RunOf} = { { id = 7, created = "24T11:00" } }
-  local held = "/compare/" .. sha_of(7) .. "..." .. tip .. "?per_page=1"
   for _, status in ipairs({ "behind", "diverged", "identical" }) do
-    local done = did(tmp, { runs = runs, compared = status, releases = "[" .. release(older, "20261124") .. "]",
-      answers = { [held] = '{"status":"ahead"}' } })
+    local done = did(tmp, { runs = runs, head = status, releases = "[" .. release(older, "20261124") .. "]" })
     assert(done.output == "", done.output)
     has(done.said, "\n::warning::prerelease skipped: run 7 of ")
     has(done.said, "older than a newest release's, " .. older .. " (the commit is " .. status)
@@ -322,13 +339,27 @@ local function test_a_commit_older_than_the_newest_release_is_skipped(tmp: strin
   has(assert(Fs.read(tmp .. "/gone")), "run_id=7\n")
 end
 
---- A refused start or re-run fails the command, naming the status, before
---- anything is written out.
-local function test_a_refused_request_fails_the_command(tmp: string)
-  local due: {RunOf} = { green_push, { id = 7, created = "24T05:00" } }
-  has(refused(tmp, { runs = due, status = 403 }), "dispatching ci.yml on main answered 403")
-  has(refused(tmp, { runs = { { id = 7, created = "24T06:00", conclusion = "failure" } }, status = 403 }),
-    "re-running the failed jobs answered 403")
-  assert(PrereleaseNext.command({ "extra" }, context(fake({ runs = {} }).client, tmp .. "/output")) == 1)
-  assert(PrereleaseNext.command({}, context(fake({ runs = {} }).client, tmp .. "/output")) == 0)
+--- A refused start or re-run fails the command, naming the status, and
+--- keeps no other step from being taken.
+local function test_a_refused_request_keeps_no_step_back(tmp: string)
+  local output = tmp .. "/output"
+  local function fails(world: World): string, string
+    assert(Fs.write(output, ""))
+    local made = fake(world)
+    local ok, why = pcall(PrereleaseNext.next, context(made.client, output))
+    assert(not ok, "a refused request passed")
+    return tostring(why), table.concat(made.calls, "|")
+  end
+  local why = fails({ status = 403, runs = { green_push, { id = 7, created = "24T05:00" } } })
+  has(why, "dispatching ci.yml on main answered 403")
+  has(assert(Fs.read(output)), "run_id=7\n")
+  local calls: string
+  why, calls = fails({ status = 403, runs = { green_push, { id = 8, created = "24T05:30", conclusion = "failure" },
+    { id = 7, created = "24T05:00" } } })
+  has(why, "re-running the failed jobs answered 403")
+  has(why, "dispatching ci.yml on main answered 403")
+  has(calls, "POST /actions/runs/8/rerun-failed-jobs|")
+  has(assert(Fs.read(output)), "run_id=7\n")
+  assert(PrereleaseNext.command({ "extra" }, context(fake({ runs = {} }).client, output)) == 1)
+  assert(PrereleaseNext.command({}, context(fake({ runs = {} }).client, output)) == 0)
 end

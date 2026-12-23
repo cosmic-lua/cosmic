@@ -11,8 +11,8 @@
   # to the newest). A workflow of its own, so no branch's run shows this job
   # as a skipped check. A workflow_run and a schedule always run main's copy
   # of this file, in main's context: the commit and run it publishes are
-  # those `next` names, not github.sha or github.run_id. The write
-  # permission is this job's alone; ci.yml's jobs remain read-only.
+  # those `next` names, not github.sha or github.run_id. `publish` alone
+  # may write the repository's contents; ci.yml's jobs remain read-only.
   "on": {
     workflow_run: {
       workflows: ["ci"],
@@ -32,7 +32,7 @@
 
   # What a job that runs only the pinned CI driver checks out: ci/, and
   # what the cosmic-driver action and its script read. One list for the
-  # four such jobs, which internal/build/workflows_test.tl reads through this
+  # two such jobs, which internal/build/workflows_test.tl reads through this
   # value as it reads one written in the step.
   env: {
     DRIVER_FILES: "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
@@ -96,14 +96,15 @@
         # To download the products of the run it publishes.
         actions: "read",
       },
-      # Only a run `next` held to main's history.
+      # Only a run `next` held to main's history, which it names whether or
+      # not another of its steps failed.
       needs: ["next"],
       # Whether SHA256SUMS went to `attest`: the release is published or
       # verified, whatever the vendor library bundles' steps after it do.
       outputs: {
         sums: "${{ steps.sums-upload.outcome }}",
       },
-      if: "needs.next.outputs.run_id != ''",
+      if: "!cancelled() && needs.next.outputs.run_id != ''",
       "runs-on": "ubuntu-24.04",
       # Four executables of 40 MB or more to upload, then download twice to
       # verify; a run cut off resumes its draft when run again.
