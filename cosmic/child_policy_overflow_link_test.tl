@@ -108,7 +108,7 @@ end
 
 local function test_a_link_nobody_planted_is_not_the_systems(tmp: string)
   if sys.getuid() ~= 0 then
-    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own")
+    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own", "root")
   end
   local base = assert(sys.realpath(tmp))
   -- Nobody could have made a directory here only where one above is its own or any user's to write: the walk
@@ -140,7 +140,7 @@ end
 
 local function test_a_link_root_made_beneath_roots_dirs_is_the_systems(tmp: string)
   if sys.getuid() ~= 0 then
-    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own")
+    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own", "root")
   end
   local target, _ = sys.readlink("/etc/localtime")
   local etc, _ = sys.stat("/etc")
@@ -153,7 +153,7 @@ end
 
 local function test_a_link_beneath_a_bind_is_not_the_systems(tmp: string)
   if sys.getuid() ~= 0 then
-    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own")
+    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own", "root")
   end
   local mnt, _ = sys.stat("/mnt")
   if mnt == nil or mnt.uid ~= 0 then Test.skip("no /mnt that root owns to bind over") end

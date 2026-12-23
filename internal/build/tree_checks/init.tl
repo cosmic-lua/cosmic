@@ -277,7 +277,7 @@ local function tree_begin(timing: TreeTiming, name: string)
 end
 
 --- What the CI legs' promises say against the requirements the tree's
---- test modules declare ([`tree_build.promises`]) and the CI driver's fixtures declare
+--- test modules declare ([`tree_build.promises`], [`tree_build.unrun_as_root`]) and the CI driver's fixtures declare
 --- ([`tree_build.fixture_promises`]), and the modules granted
 --- the zig cache with no `pinned_zig` ([`tree_build.unguarded_zig`]), the
 --- declarations read from `build`, the working database the projection was built from.
@@ -300,6 +300,13 @@ local function promise_findings(root: string, build: work_schema.Database): {str
   if legs == nil then return { "tree checks: " .. legs_trouble } end
   local out: mut {string} = {}
   for _, line in ipairs(tree_build.promises(declared, legs)) do
+    out[#out + 1] = "promises: " .. line
+  end
+  local script, script_trouble = Fs.read(root .. "/.github/scripts/root-tests.sh")
+  if script == nil then
+    return { "tree checks: .github/scripts/root-tests.sh: " .. tostring(script_trouble) }
+  end
+  for _, line in ipairs(tree_build.unrun_as_root(declared, script)) do
     out[#out + 1] = "promises: " .. line
   end
   local driver, driver_trouble = Fs.read(root .. "/ci/orchestration.tl")

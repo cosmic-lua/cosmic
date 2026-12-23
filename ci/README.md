@@ -204,7 +204,8 @@ lists for it (a `requires` name of a test module's policy): the driver
 gives every suite's `cosmic test` the list as `COSMIC_TEST_PROMISES` and
 the leg's name (`COSMIC_WORKER`) as `COSMIC_TEST_LEG`, and that
 run, held or not, fails a module whose promised requirement is absent. A worker that is no
-leg's (provenance, fuzz) promises none, and `run-local` sets neither
+leg's (provenance, fuzz) promises none; the root caller's tests
+(`.github/scripts/root-tests.sh`) and tailnet-interop.yml's give their lists themselves; and `run-local` sets neither
 variable, so a local run only reports. `bin/cosmic check .` fails a
 requirement no leg promises.
 

@@ -757,6 +757,17 @@ local function test_the_standard_library_is_the_public_cosmic_tree()
   assert(not tree_build.standard("ci/cosmic/thing.tl"))
 end
 
+--- A module that requires `root` is one root-tests.sh names whole, or it would run nowhere.
+local function test_a_module_that_requires_root_is_one_the_root_run_names()
+  local script = "test cosmic/a_test.tl ci/c_test.tl:test_x \\\n"
+  local found = tree_build.unrun_as_root({ ["cosmic.a_test"] = { "nest", "root" }, ["b_test"] = { "nest" } }, script)
+  assert(#found == 0, table.concat(found, "\n"))
+  found = tree_build.unrun_as_root({ ["cosmic.b_test"] = { "root" }, ["ci.c_test"] = { "root" } }, script)
+  assert(#found == 2, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("ci.c_test requires root, and", 1, true) == 1, found[1])
+  assert(support.nth(found, 2):find("does not name cosmic/b_test.tl", 1, true) ~= nil, found[2])
+end
+
 --- A requirement a test module declares that no CI leg promises is
 --- refused, naming the module and the name: it would be n/a or skipped on
 --- every leg and run nowhere. A name a leg promises, a Landlock version

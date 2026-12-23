@@ -288,10 +288,9 @@ end
 --- is skipped (Test.skip) where the worker is not root, as in every
 --- sandboxed run, and where root can map, which is the host that runs the
 --- tests of a root caller in cosmic/child_policy_root_user_test.tl.
--- The TODO in cosmic/child_policy_root_user_test.tl, on requiring `root`, holds here too.
 local function test_a_root_caller_that_cannot_map_a_user_fails_naming_why()
   if sys.getuid() ~= 0 then
-    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own")
+    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own", "root")
     return
   end
   if confine.may_map_ids() then
