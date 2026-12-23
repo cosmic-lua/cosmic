@@ -383,15 +383,15 @@ local function with_census(words: {string}): {string}
   return out
 end
 
---- Where share `share` (`I/N`) of the checked suite writes the C
+--- Where share `share` (`I/N`) of a suite writes the C
 --- functions its tests did not enter, under `temp` (RUNNER_TEMP):
---- `checked-unentered/share-I.txt`, which ci.yml's `checked` uploads for
---- the `ci` gate's join. Nil for a whole run, or with no `temp`.
-function Orchestration.checked_unentered(share?: string, temp?: string): string?
+--- `unentered/share-I.txt`, which ci.yml uploads for
+--- the gate's join. Nil for a whole run, or with no `temp`.
+function Orchestration.unentered(share?: string, temp?: string): string?
   if share == nil or temp == nil then return nil end
   local index = share:match("^(%d+)/%d+$")
   if index == nil then return nil end
-  return temp .. "/checked-unentered/share-" .. index .. ".txt"
+  return temp .. "/unentered/share-" .. index .. ".txt"
 end
 
 --- `words`, a suite's command, run as the share `share` (`I/N`) of its
@@ -406,6 +406,18 @@ function Orchestration.with_share(words: {string}, share?: string): {string}
   out[#out + 1] = "--shard"
   out[#out + 1] = share
   return out
+end
+
+--- `words` and `env`, a suite's command and environment, as the share this job runs of it (COSMIC_CI_SHARD,
+--- `I/N`), as they are for a whole run. A share cannot check the C functions alone, which only a whole
+--- run's tests all enter: it writes the ones its tests did not enter ([`unentered`]), and the gate fails for one no
+--- share entered (ci/unentered.tl).
+local function in_share(words: {string}, env: {string:string}): {string}, {string:string}
+  local share = named("COSMIC_CI_SHARD")
+  local list = Orchestration.unentered(share, named("RUNNER_TEMP"))
+  if list == nil then return words, env end
+  assert(Fs.mkdirs(Fs.dirname(list)))
+  return Orchestration.with_share(words, share), Maps.with(env, { COSMIC_TEST_UNENTERED = list })
 end
 
 local record Context
@@ -741,7 +753,7 @@ local checked_suite_test_timeout_s <const> = "120"
 --- runs of 23 October 2026), and by November 1276 and 1289 s, past its deadline
 --- (the bound less `checked_margin_ns`, 1260 s; #4241, #4245). The bound is
 --- 1500 s; a train and a manual run of a branch run the suite in three
---- shares (COSMIC_CI_NARROWING_SHARD), each well within it, and the scheduled
+--- shares (COSMIC_CI_SHARD), each well within it, and the scheduled
 --- run and a manual run of main whole.
 local checked_narrowing_timeout_ns <const> = Clock.seconds(1500)
 local checked_narrowing_test_timeout_s <const> = "120"
@@ -1385,21 +1397,11 @@ local function checked_suite(c: Context, target: string, work: string,
     checked_argv[#checked_argv + 1] = word
   end
   -- A train and a manual run of a branch run the suite in
-  -- shares, each a job of its own (COSMIC_CI_CHECKED_SHARD, `I/N`;
-  -- ci.yml's `checked`). A share cannot check the C functions alone,
-  -- which only a whole run's tests all enter: it writes the ones its
-  -- tests did not enter (COSMIC_TEST_UNENTERED, [`checked_unentered`]),
-  -- and the `ci` gate fails for one no share entered
-  -- (ci/unentered.tl). The scheduled run and a manual run of main
-  -- run it whole.
-  local share = named("COSMIC_CI_CHECKED_SHARD")
-  local checked_env = Orchestration.deadlined(checked_run.env, checked_suite_timeout_ns, checked_margin_ns)
-  local unentered = Orchestration.checked_unentered(share, named("RUNNER_TEMP"))
-  if unentered ~= nil then
-    assert(Fs.mkdirs(unentered:match("^(.*)/[^/]*$") or "."))
-    checked_env = Maps.with(checked_env, { COSMIC_TEST_UNENTERED = unentered })
-  end
-  s = logged(c, "checked suite", Orchestration.with_share(checked_argv, share),
+  -- shares, each a job of its own (ci.yml's `checked`). The scheduled
+  -- run and a manual run of main run it whole.
+  local shared_argv, checked_env = in_share(checked_argv,
+    Orchestration.deadlined(checked_run.env, checked_suite_timeout_ns, checked_margin_ns))
+  s = logged(c, "checked suite", shared_argv,
     diagnostics .. "/checked-test.out", diagnostics .. "/checked-test.err",
     checked_suite_timeout_ns, c.root, checked_env)
   record_suite(c, "checked", s, diagnostics .. "/checked-test.out")
@@ -1532,8 +1534,9 @@ local function suite(c: Context, name: string, executable: string,
   -- What the tree holds before the suite, to tell what a test wrote into it ([`ci.tree_writes`]).
   local before, before_trouble = tree_now(c.root)
   local began = Clock.monotonic_ns()
-  local status = logged(c, name .. " suite", argv, out, err,
-    suite_timeout_ns, c.root, Orchestration.deadlined(values, suite_timeout_ns, suite_margin_ns))
+  -- A pull request's native suite is two shares, each a job of its own.
+  local shared_argv, shared_env = in_share(argv, Orchestration.deadlined(values, suite_timeout_ns, suite_margin_ns))
+  local status = logged(c, name .. " suite", shared_argv, out, err, suite_timeout_ns, c.root, shared_env)
   local wrote = tree_written(c.root, name, before, before_trouble)
   say_bound(name, began, suite_timeout_ns, "suite")
   record_suite(c, name, status, out)
@@ -1831,8 +1834,8 @@ local function phase_checked_narrowing(p: PlatformContext): integer
   local out = p.local_diagnostics .. "/checked-narrowing-test.out"
   local values = release_promises(run.env)
   -- A train and a manual run of a branch run it in shares, each a job of its own
-  -- (COSMIC_CI_NARROWING_SHARD, `I/N`; ci.yml's `checked`, phase `narrowing`), as the checked suite's.
-  local status = logged(c, "checked narrowing", Orchestration.with_share(argv, named("COSMIC_CI_NARROWING_SHARD")), out,
+  -- (COSMIC_CI_SHARD, `I/N`; ci.yml's `checked`, phase `narrowing`), as the checked suite's.
+  local status = logged(c, "checked narrowing", Orchestration.with_share(argv, named("COSMIC_CI_SHARD")), out,
     p.local_diagnostics .. "/checked-narrowing-test.err", checked_narrowing_timeout_ns, c.root,
     Orchestration.deadlined(values, checked_narrowing_timeout_ns, checked_margin_ns))
   return if status == 0 then carried_checks("checked narrowing", out) else status end

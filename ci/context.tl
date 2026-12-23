@@ -21,8 +21,6 @@ local record Context
   --- [`Env.Name`]'s: that enum is the library's, and the driver runs on the
   --- pinned release's, which holds a name added there only once the pin moves.
   enum Variable
-    --- `I/N`, the share of the checked suite this job runs.
-    "COSMIC_CI_CHECKED_SHARD"
     --- "skip" leaves the checked suite to another leg.
     "COSMIC_CI_CHECKED_SUITE"
     --- "skip" leaves the fixed-point regression out.
@@ -33,8 +31,6 @@ local record Context
     "COSMIC_CI_FORMAT_CHANGED"
     --- The test modules `platform named-suite` runs, with spaces between.
     "COSMIC_CI_NAMED_TESTS"
-    --- `I/N`, the share of the checked narrowing run this job runs.
-    "COSMIC_CI_NARROWING_SHARD"
     --- "skip" leaves out the suite on the portable artifact.
     "COSMIC_CI_PORTABLE_SUITE"
     --- "1" keys a leg's unsandboxed workers by what their tests declare.
@@ -49,6 +45,8 @@ local record Context
     "COSMIC_CI_REQUIRE_SANDBOX"
     --- "skip" leaves out the product's boot of the tree.
     "COSMIC_CI_SELF_BOOT"
+    --- `I/N`, the share of its suite this job runs, "" for all of it.
+    "COSMIC_CI_SHARD"
     --- For the driver's own tests: "true" fails the replay of a log.
     "COSMIC_CI_SELFTEST_REPLAY_FAILURE"
     --- What `platform named-suite` gives `cosmic test`, with spaces between, where COSMIC_CI_NAMED_TESTS names nothing.

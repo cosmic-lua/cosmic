@@ -13,8 +13,8 @@
     # branch runs what main's daily run does, macOS only when it asks
     # (`macos`).
     push: {branches: ["main", "train/**"]},
-    # A pull request, a draft or not, runs three jobs (linux-x86_64's
-    # suite, `check` and `product`, below). Its gate is not named `ci`: these are not
+    # A pull request, a draft or not, runs four jobs (linux-x86_64's
+    # suite in two halves, `check` and `product`, below). Its gate is not named `ci`: these are not
     # enough to move main.
     pull_request: {types: ["opened", "synchronize", "reopened"]},
     # A dispatch stands on the verdicts main's earlier runs left, as the
@@ -87,7 +87,7 @@
     # cache waits on this one, which restores none and fails where the
     # ref holds a cache (ci/ref_caches.tl); the gate (`ci`) checks again
     # once they have run. It also chooses the run's jobs (ci/jobs.tl), so a
-    # pull request, whose three jobs `platform` spells, does not wait for it.
+    # pull request, whose four jobs `platform` spells, does not wait for it.
     jobs: {
       if: "github.event_name != 'pull_request'",
       name: "jobs",
@@ -207,10 +207,11 @@
       ],
     },
     # A platform leg, whole (part `all`) or one part of it. A pull request
-    # runs linux-x86_64's native suite and, at once, `check` (the format
+    # runs linux-x86_64's native suite in two halves (its longest job when
+    # it was one: 8.3 min for 11.2) and, at once, `check` (the format
     # check of what it changed and the root caller's tests) and `product`
     # (linux-x86_64's assemble and regressions, and the tests of the checked
-    # core the change reaches). A train runs the three, the native suites of
+    # core the change reaches). A train runs the three parts, the native suites of
     # the two other Linux legs and the checked jobs. A push to main runs
     # `check` and every Linux leg's suite, for the caches they save. A scheduled and a manual run have whole legs,
     # with the portable suite, the attestation and the product, whose bytes
@@ -231,11 +232,11 @@
       strategy: {
         # Every leg runs to its end and shows every failure.
         "fail-fast": false,
-        # A pull request's three jobs, and every other run's from ci/jobs.tl,
+        # A pull request's four jobs, and every other run's from ci/jobs.tl,
         # which says what each value is; the two lists are held alike by
         # internal/build/workflows_test.tl. A push's `suite` assembles too.
         matrix: {
-          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"product\", \"leg\": \"linux-x86_64\", \"part\": \"product\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}]' || needs.jobs.outputs.platform) }}",
+          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64-1of2\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"shard\": \"1/2\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-x86_64-2of2\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"shard\": \"2/2\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"shard\": \"\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"product\", \"leg\": \"linux-x86_64\", \"part\": \"product\", \"shard\": \"\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}]' || needs.jobs.outputs.platform) }}",
         },
       },
       "runs-on": "${{ matrix.runner }}",
@@ -245,6 +246,8 @@
       env: {
         COSMIC_WORKER: "${{ matrix.leg }}",
         TARGET: "${{ matrix.target }}",
+        # The share of the native suite the job runs, "" for all of it.
+        COSMIC_CI_SHARD: "${{ matrix.shard }}",
         # Whether the job uploads what it used for main's push to take
         # (`carry` above): a train's suites.
         COSMIC_CI_CARRIES: "${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && matrix.part == 'suite' }}",
@@ -403,6 +406,23 @@
           id: "release-suite",
           if: "(matrix.part == 'all' || matrix.part == 'suite')",
           run: "cosmic-ci platform local-suite",
+        },
+        # The gate joins the halves' lists (`ci`, below). A half whose
+        # tests failed writes its own too, so the gate names what no half
+        # entered beside what failed; one that ended before it wrote one is
+        # red already.
+        {
+          name: "upload the C functions this half's tests did not enter",
+          if: "!cancelled() && matrix.shard != '' && steps.release-suite.outcome != 'skipped'",
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "unentered-${{ matrix.name }}",
+            path: "${{ runner.temp }}/unentered/",
+            "if-no-files-found": "warn",
+            # A job run again writes its half's list again.
+            overwrite: true,
+            "retention-days": 1,
+          },
         },
         {
           name: "verify the delayed native database boundary",
@@ -775,9 +795,7 @@
         COSMIC_WORKER: "${{ matrix.worker }}",
         TARGET: "x86_64-linux-musl",
         COSMIC_CI_CHECKED_SUITE: "run",
-        # Each phase's command reads its own (ci/orchestration.tl).
-        COSMIC_CI_CHECKED_SHARD: "${{ matrix.shard }}",
-        COSMIC_CI_NARROWING_SHARD: "${{ matrix.shard }}",
+        COSMIC_CI_SHARD: "${{ matrix.shard }}",
         COSMIC_CI_REQUIRE_SANDBOX: "1",
         COSMIC_CI_DECLARED_KEYS: "0",
         COSMIC_CI_EVENT: "${{ needs.jobs.outputs.alone == 'run' && 'alone' || (github.event_name == 'schedule' && github.event.schedule != '41 3 * * 0' || github.event_name == 'workflow_dispatch' && !inputs.every_test) && 'push' || github.event_name }}",
@@ -849,8 +867,8 @@
           if: "matrix.phase == 'checked' && matrix.shard != ''",
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
-            name: "checked-unentered-${{ matrix.name }}",
-            path: "${{ runner.temp }}/checked-unentered/",
+            name: "unentered-${{ matrix.name }}",
+            path: "${{ runner.temp }}/unentered/",
             "if-no-files-found": "error",
             # A job run again writes its share's list again.
             overwrite: true,
@@ -905,7 +923,7 @@
     # Its check is named `ci`, the one main's ruleset requires of a commit
     # main moves to, on a push alone: a train's, which ran its tests on
     # caches only main saved, or main's own. Every other run's is `gate`,
-    # so a pull request's three jobs, or a manual run on a branch, whose
+    # so a pull request's jobs, or a manual run on a branch, whose
     # caches nothing checks, never let a commit onto main.
     # On every run of whole legs it is
     # the provenance join too, proving the legs attested identical bytes:
@@ -926,15 +944,14 @@
       env: {COSMIC_WORKER: "provenance"},
       steps: [
         {
-          if: "github.event_name != 'pull_request'",
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
         },
-        # On a train, fetched and checked against its pin with no
-        # cache restored, so the check below runs on what no restore wrote.
+        # On a train and a pull request, fetched and checked against its pin
+        # with no cache restored, so the checks below run on what no restore wrote.
         {
           name: "fetch the pinned provenance driver",
           id: "driver-fetch",
-          if: "github.event_name == 'push' && github.ref != 'refs/heads/main'",
+          if: "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main'",
           "working-directory": "ci",
           shell: "sh",
           run: "sh ../.github/scripts/cosmic-driver.sh",
@@ -971,37 +988,39 @@
           if: "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
           uses: "./.github/actions/cosmic-driver",
         },
-        # The checked suite's shares, where a run holds them all (a train's
-        # that changes the core and a branch's manual run's, ci.yml's `checked`) each wrote the C functions their
+        # A suite's shares, where a run holds them all (a pull request's
+        # halves of the native suite; of the checked suite, a train's that
+        # changes the core and a branch's manual run's) each wrote the C functions their
         # tests did not enter: one in every list is one no test of the
-        # whole suite entered, which fails here as it fails the daily
-        # run, which runs the suite whole (ci/unentered.tl).
+        # whole suite entered, which fails here as it fails a
+        # run of the suite whole (ci/unentered.tl). On a pull request it
+        # runs whatever failed, so a red half hides no such function.
         {
-          name: "download the C functions each checked share did not enter",
+          name: "download the C functions each share did not enter",
           id: "unentered-download",
-          if: "needs.checked.result == 'success' && needs.jobs.outputs.join == 'run'",
+          if: "!cancelled() && (github.event_name == 'pull_request' || needs.checked.result == 'success' && needs.jobs.outputs.join == 'run')",
           "continue-on-error": true,
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
-          with: {pattern: "checked-unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/checked-unentered"},
+          with: {pattern: "unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/unentered"},
         },
         {
-          name: "download the C functions each checked share did not enter: wait before the second try",
-          if: "steps.unentered-download.outcome == 'failure'",
+          name: "download the C functions each share did not enter: wait before the second try",
+          if: "!cancelled() && steps.unentered-download.outcome == 'failure'",
           shell: "sh",
-          run: "rm -rf \"${{ runner.temp }}/checked-unentered\"; sleep 30",
+          run: "rm -rf \"${{ runner.temp }}/unentered\"; sleep 30",
         },
         {
-          name: "download the C functions each checked share did not enter: second try",
+          name: "download the C functions each share did not enter: second try",
           id: "unentered-retry",
-          if: "steps.unentered-download.outcome == 'failure'",
+          if: "!cancelled() && steps.unentered-download.outcome == 'failure'",
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
-          with: {pattern: "checked-unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/checked-unentered"},
+          with: {pattern: "unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/unentered"},
         },
         {
-          name: "fail for a C function no checked share entered",
-          if: "steps.unentered-download.outcome == 'success' || steps.unentered-retry.outcome == 'success'",
+          name: "fail for a C function no share entered",
+          if: "!cancelled() && (steps.unentered-download.outcome == 'success' || steps.unentered-retry.outcome == 'success')",
           "working-directory": "ci",
-          run: "cosmic-ci unentered-join \"${{ runner.temp }}/checked-unentered\"",
+          run: "cosmic-ci unentered-join \"${{ runner.temp }}/unentered\"",
         },
         {
           name: "download the products to compare",

@@ -1623,8 +1623,8 @@ local function test_the_self_boot_runs_unless_ci_skips_it()
   Test.raises(function() Orchestration.self_boot({ COSMIC_CI_SELF_BOOT = "Skip" }) end, "must be run or skip")
 end
 
---- A train's checked jobs each run a share of the checked suite (COSMIC_CI_CHECKED_SHARD, ci.yml's
---- `checked`), and every other run the whole suite, whose run alone checks the C functions.
+--- A train's checked jobs each run a share of the checked suite (COSMIC_CI_SHARD, ci.yml's
+--- `checked`), as a pull request's native jobs do of the native suite; every other run the whole suite, whose run alone checks the C functions.
 local function test_a_share_of_the_checked_suite_runs_only_its_share()
   local Orchestration = require("ci.orchestration")
   local words = { "cosmic", "test", "--census" }
@@ -1634,14 +1634,14 @@ local function test_a_share_of_the_checked_suite_runs_only_its_share()
   assert(#words == 3, "the share was added to the caller's words")
 end
 
---- A share of the checked suite writes the C functions its tests did not enter under the runner's temporary
---- directory, one file a share, for the `ci` gate's join; a whole run, which checks them itself, writes none.
+--- A share of a suite writes the C functions its tests did not enter under the runner's temporary
+--- directory, one file a share, for the gate's join; a whole run, which checks them itself, writes none.
 local function test_a_share_names_where_it_writes_what_it_did_not_enter()
   local Orchestration = require("ci.orchestration")
-  assert(Orchestration.checked_unentered("2/3", "/tmp/r") == "/tmp/r/checked-unentered/share-2.txt")
-  assert(Orchestration.checked_unentered(nil, "/tmp/r") == nil)
-  assert(Orchestration.checked_unentered("2/3", nil) == nil)
-  assert(Orchestration.checked_unentered("two", "/tmp/r") == nil)
+  assert(Orchestration.unentered("2/3", "/tmp/r") == "/tmp/r/unentered/share-2.txt")
+  assert(Orchestration.unentered(nil, "/tmp/r") == nil)
+  assert(Orchestration.unentered("2/3", nil) == nil)
+  assert(Orchestration.unentered("two", "/tmp/r") == nil)
 end
 
 --- The checked suite and the others alike ([`suite_run`]): the words are

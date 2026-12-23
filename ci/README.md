@@ -396,8 +396,11 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   it (`-f macos=true`), and runs the checked and narrowing suites whole, in
   three shares each. Its gate is named `gate`, not `ci`: nothing checks the
   caches its ref holds, so it lets no commit onto main.
-- **a pull request** runs three jobs at once, and a gate named `gate`. `linux-x86_64`
-  boots the tree and runs its native suite, ci/'s tests among it. `check`
+- **a pull request** runs four jobs at once, and a gate named `gate`. `linux-x86_64-1of2` and
+  `linux-x86_64-2of2` each boot the tree and run half of its native suite (`cosmic test --shard`), ci/'s tests among
+  it: whole, it was the last job to end in 39 of 41 runs. Neither half stops the other, so each shows all that failed
+  in it. The gate fails for a C function neither half entered, as a whole run does, a red half or not
+  (`unentered-join`, below); where a half ended before it could write its list, the gate cannot tell. `check`
   boots the tree too, checks the tree's
   format over the paths the pull request changed since its merge base with
   main (driver.tl changed-paths, `cosmic check --changed`, which lays out
@@ -421,7 +424,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
 - **a train** (a push to `train/**`) is a branch on main that holds several
   reviewed changes, one commit each. Main's ruleset takes only a commit
   whose `ci` check passed, and only a push's gate has that name. Once a
-  train's passes, main moves to that very commit. It runs a pull request's `linux-x86_64` and `check`; the
+  train's passes, main moves to that very commit. It runs `linux-x86_64`, its native suite whole, and a pull request's `check`; the
   native suites of `linux-aarch64` and `alpine-x86_64`; `product`
   (linux-x86_64's assemble and regressions, the self-rebuild one among
   them); and both phases of the checked job. A leg's suite job runs the
@@ -451,7 +454,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   what the core is built from, or whose line ends in ` wide`, runs the whole checked suite, in
   three shares at once (`linux-x86_64-checked-1` to `-3`). A share
   cannot check the C functions alone: it writes the ones its tests did
-  not enter (`COSMIC_TEST_UNENTERED`), and where a run holds every share the `ci`
+  not enter (`COSMIC_TEST_UNENTERED`), and where a run holds every share the
   gate fails for one no share entered ([`ci/unentered.tl`], `unentered-join`),
   as the daily run, which runs the suite whole, does. So a function whose last
   test another train removes is met by the daily run, or by the next train that
@@ -483,7 +486,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   While that is found out, a failed train that holds no suspects does not count as one of the two: the other pull requests ride
   a train of their own on main meanwhile, and it goes on where that one lands first. A second
   failed one does keep them waiting, as main may be at fault, and so does a train made by hand on the failed one while that may still pass.
-- **a push to main** runs what fills the caches: a pull request's `linux-x86_64` and `check`
+- **a push to main** runs what fills the caches: a train's `linux-x86_64` and `check`
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's zig outputs, and its verdicts and compiles where `carry` saved
   none of the train's, and `check` the memo of the tree checks. Each suite job also assembles, so a train's `product`
@@ -554,11 +557,11 @@ the two other Linux legs' suites; for a push to main a train's without
 `product`; for the daily run and a manual run of main or with `macos` all four
 legs whole; for another manual run every leg but macOS), the `checked` job's,
 and how many products the gate compares. A pull request does not wait for
-it, some 20 s: ci.yml spells its three jobs, and
+it, some 20 s: ci.yml spells its four jobs, and
 internal/build/workflows_test.tl holds them to [`ci/jobs.tl`]'s. Each entry
 names the job (`name`), the host it is (`leg`: its caches, its verdicts,
-`COSMIC_WORKER`) and what of the leg it runs (`part`: `all`,
-`suite`, `check` or `product`).
+`COSMIC_WORKER`), what of the leg it runs (`part`: `all`,
+`suite`, `check` or `product`) and the share of the native suite (`shard`, `COSMIC_CI_SHARD`: `1/2`, or "" for all of it).
 
 A newer push to a train supersedes its run, and a newer manual run a branch's, but every main run finishes and
 main's pushes run

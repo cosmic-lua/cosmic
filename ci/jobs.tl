@@ -8,11 +8,11 @@
 --- - `platform=` and `checked=`, the matrices of the jobs of those names, as
 ---   JSON. Main's push has no `checked`.
 --- - `join=run` where the run holds every share of the checked suite, whose
----   C functions the gate joins (ci/unentered.tl).
+---   C functions the gate joins (ci/unentered.tl), as it does a pull request's.
 --- - `products=`, how many whole legs' products the gate compares.
 ---
 --- A train's share of the checked suites is ci/train_suites.tl's. A pull
---- request runs no `jobs`, which it would wait for: its three jobs are
+--- request runs no `jobs`, which it would wait for: its four jobs are
 --- [`Jobs.platform`]'s `pr`, which ci.yml spells
 --- (internal/build/workflows_test.tl compares them).
 local ChangedPaths = require("ci.changed_paths")
@@ -46,10 +46,12 @@ local MACOS <const>: Leg = { name = "macos-aarch64", runner = "macos-15", target
 --- caches, its verdicts, COSMIC_WORKER), `part` what of the leg it runs:
 --- `all`, `suite` (the native suite, its boundary and the credential proofs), `check` (the format check and the root caller's
 --- tests) or `product` (assemble and the regressions, and a pull request's
---- `changed-core`).
-local function part_of(leg: Leg, part: string): string
-  return ('{"name": "%s", "leg": "%s", "part": "%s", "runner": "%s", "target": "%s", "image": "%s"}'):format(
-    if part == "all" or part == "suite" then leg.name else part end, leg.name, part, leg.runner, leg.target, leg.image)
+--- `changed-core`), `shard` (`I/N`) the share of the native suite it runs, "" for all of it.
+local function part_of(leg: Leg, part: string, shard: string): string
+  local name = if part == "all" or part == "suite" then leg.name else part end
+  if shard ~= "" then name = name .. "-" .. shard:gsub("/", "of") end
+  return ('{"name": "%s", "leg": "%s", "part": "%s", "shard": "%s", "runner": "%s", "target": "%s", "image": "%s"}'):format(
+    name, leg.name, part, shard, leg.runner, leg.target, leg.image)
 end
 
 --- The entry of a job of the leg `name` in find.yml's matrix (ci/find.tl), as JSON: its name is `job`, and it tests
@@ -64,7 +66,8 @@ function Jobs.at(name: string, job: string, sha: string): string
   error("no Linux leg " .. name)
 end
 
---- The platform job's matrix on a run of `kind`: a pull request's (`pr`), a
+--- The platform job's matrix on a run of `kind`: a pull request's (`pr`), whose
+--- native suite, the longest job, is two at once, a
 --- `train`'s, main's `push`, every leg whole (`full`: the scheduled run, a
 --- manual run of main and one that asks for macOS), or another manual run
 --- (`dispatch`), which leaves macOS out.
@@ -72,17 +75,19 @@ function Jobs.platform(kind: string): string
   local jobs: mut {string} = {}
   if kind == "full" or kind == "dispatch" then
     for _, leg in ipairs({ X86_64, AARCH64, ALPINE_X86_64 }) do
-      jobs[#jobs + 1] = part_of(leg, "all")
+      jobs[#jobs + 1] = part_of(leg, "all", "")
     end
-    if kind == "full" then jobs[#jobs + 1] = part_of(MACOS, "all") end
+    if kind == "full" then jobs[#jobs + 1] = part_of(MACOS, "all", "") end
   else
     assert(kind == "pr" or kind == "train" or kind == "push", "no kind of run " .. kind)
-    jobs[#jobs + 1] = part_of(X86_64, "suite")
-    jobs[#jobs + 1] = part_of(X86_64, "check")
-    if kind ~= "push" then jobs[#jobs + 1] = part_of(X86_64, "product") end
+    for _, shard in ipairs(if kind == "pr" then { "1/2", "2/2" } else { "" } end) do
+      jobs[#jobs + 1] = part_of(X86_64, "suite", shard)
+    end
+    jobs[#jobs + 1] = part_of(X86_64, "check", "")
+    if kind ~= "push" then jobs[#jobs + 1] = part_of(X86_64, "product", "") end
     if kind ~= "pr" then
-      jobs[#jobs + 1] = part_of(AARCH64, "suite")
-      jobs[#jobs + 1] = part_of(ALPINE_X86_64, "suite")
+      jobs[#jobs + 1] = part_of(AARCH64, "suite", "")
+      jobs[#jobs + 1] = part_of(ALPINE_X86_64, "suite", "")
     end
   end
   return "[" .. table.concat(jobs, ", ") .. "]"
