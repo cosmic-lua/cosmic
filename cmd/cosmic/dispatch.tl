@@ -563,7 +563,7 @@ function Dispatch.main(argv: {string}): integer
     return profiled(argv, Dispatch.main)
   end
   -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version` runs on it.
-  if require("cosmic.store").meta("lean") ~= nil then
+  if require("cosmic.store").meta("lean") ~= nil and not require("cmd.cosmic.stale").goes_on(argv) then
     local lean = require("internal.build.reboot").lean_exit(argv)
     if lean ~= nil then return lean end
   end

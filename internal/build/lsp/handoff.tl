@@ -25,9 +25,14 @@
 --- text, so every put, and every take that does not refuse the path, removes those of this pid that are
 --- not the one named, those of a process that is gone and those a day
 --- old; and the process that was not replaced removes its own again.
+---
+--- The command line reads whether a process was handed a session ([`handoff.given`]) before it loads the server.
+---
+--- @public
 
 local Json = require("cosmic.json")
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
@@ -81,6 +86,25 @@ end
 --- The name of the file of the process `pid` that `nonce` names.
 local function name_of(pid: integer, nonce: string): string
   return "lsp-handoff-" .. tostring(pid) .. "-" .. nonce .. ".json"
+end
+
+--- The nonce in `path` where it is one [`handoff.put`] returned to this process or to the one this one replaced, which
+--- had its pid.
+local function nonce_of(path: string): string?
+  local name = Fs.basename(path)
+  local nonce = name:match("^lsp%-handoff%-%d+%-(%x+)%.json$")
+  if path:sub(1, 1) ~= "/" or nonce == nil or name ~= name_of(sys.getpid(), nonce) then
+    return nil
+  end
+  return nonce
+end
+
+--- The file of the session this process was entered with, as its environment names it (`COSMIC_LSP_HANDOFF`): nil where
+--- it names none, or one of another process, which this one was started by.
+function handoff.given(): string?
+  local file = Env.read("COSMIC_LSP_HANDOFF")
+  if file == nil or nonce_of(file) == nil then return nil end
+  return file
 end
 
 --- A day, in seconds: how long a file of a live process may lie before it is taken for one left behind.
@@ -152,10 +176,8 @@ function handoff.take(home: string, file?: string): handoff.Session?, string
   end
   local path: string = file
   local name = Fs.basename(path)
-  local nonce = name:match("^lsp%-handoff%-%d+%-(%x+)%.json$")
-  if path:sub(1, 1) ~= "/" or nonce == nil or name ~= name_of(sys.getpid(), nonce) then
-    return nil, path .. ": no session handed to this process"
-  end
+  local nonce = nonce_of(path)
+  if nonce == nil then return nil, path .. ": no session handed to this process" end
   sweep(Fs.dirname(path), name)
   local text, read_trouble = Fs.read(path)
   if text == nil then return nil, "the session handed over: " .. tostring(read_trouble) end

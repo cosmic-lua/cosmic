@@ -34,7 +34,6 @@
 local Verb = require("cmd.cosmic.help.lsp")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
-local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
@@ -269,10 +268,11 @@ function lsp.run(argv: {string}): integer
       return reboot.recheck(argv, at, nil, before_enter)
     end, reboot.release_entry) }
     local resumed: session.State? = nil
-    -- A tool a reboot entered serves the session its predecessor handed over,
-    -- if it left one, the file its environment names.
-    if reboot.entered() then
-      local state, why = handoff.take(fresh_tool.checkout() or root, Env.read("COSMIC_LSP_HANDOFF"))
+    -- A tool that took the place of another serves the session that one handed over: one this session's own rebuild
+    -- wrote, which a reboot's marker tells too, or one another run had rebuilt already, which none tells.
+    local file = handoff.given()
+    if file ~= nil or reboot.entered() then
+      local state, why = handoff.take(fresh_tool.checkout() or root, file)
       if why ~= "" then
         complain(why)
         return bare.failed

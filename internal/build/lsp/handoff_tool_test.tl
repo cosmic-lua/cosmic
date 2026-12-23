@@ -17,6 +17,7 @@ Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", let
 --- running `lsp`, is done here, since a test's worker sees no checkout to rebuild a tool from. The checkout it takes the
 --- tool to be of is one beside the project, whose build directory the session is handed over in.
 local REPLACED <const> = [[
+local how = ...
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -40,16 +41,17 @@ local reenter = lsp.reentry(function(_at: string, before_enter: function(): {str
   for name, value in pairs((assert(before_enter()))) do
     environment[name] = value
   end
-  environment["COSMIC_REBOOTED"] = "1"
+  -- A rebuild of its own marks the process it enters, and entering a tool another run rebuilt does not.
+  if how == "marked" then environment["COSMIC_REBOOTED"] = "1" end
   error(tostring(Proc.exec({ assert(Proc.executable()), "lsp" }, { env = environment })))
 end, function() end, own)
 local _ = session.serve(session.new(root, { reenter = reenter }), Stream.from_fd(0), bare.out)
 error("the process was not replaced")
 ]]
 
---- A project's session goes on in the program that replaces its process: the save that was about to be handled is
---- handled there, against the project's modules and the text the editor holds, and so is what the editor sends after.
-local function test_a_projects_session_goes_on_in_the_program_that_replaces_its_process(tmp: string)
+--- Runs [`REPLACED`] with the word `how` under `tmp`: the save that was about to be handled is handled in the program that
+--- replaces the process, against the project's modules and the text the editor holds, and so is what the editor sends after.
+local function goes_on(tmp: string, how: string)
   assert(Fs.mkdirs(tmp .. "/project"))
   local root = session_fixture.made_project(tmp .. "/project")
   assert(Fs.mkdirs(tmp .. "/checkout/core"))
@@ -58,7 +60,7 @@ local function test_a_projects_session_goes_on_in_the_program_that_replaces_its_
     "local record helper\nend\n\nfunction helper.twice(n: integer): integer\n  return n * 2\nend\n\nreturn helper\n"))
   local good = 'local helper = require("helper")\nlocal n: integer = helper.twice(2)\nreturn n\n'
   local bad = 'local helper = require("helper")\nlocal n: string = helper.twice(2)\nreturn n\n'
-  local started = Test.cosmic({ "-e", REPLACED }, {
+  local started = Test.cosmic({ "-e", REPLACED, how }, {
     cwd = root, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(30),
   })
   local handle <close> = assert(Child.start(started.argv, started.options))
@@ -87,4 +89,12 @@ local function test_a_projects_session_goes_on_in_the_program_that_replaces_its_
   local result = assert(handle:wait(Clock.seconds(20)))
   -- An exit of 0 is the successor's, after the `shutdown` it was sent.
   assert(result.code == 0, tostring(result.code) .. ": " .. (result.stderr or ""))
+end
+
+local function test_a_projects_session_goes_on_in_the_program_its_own_rebuild_wrote(tmp: string)
+  goes_on(tmp, "marked")
+end
+
+local function test_a_projects_session_goes_on_in_the_program_another_run_rebuilt(tmp: string)
+  goes_on(tmp, "unmarked")
 end

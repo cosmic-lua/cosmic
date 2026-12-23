@@ -555,13 +555,6 @@ local function test_a_rebuild_that_fails_before_it_names_the_compiler_boots(tmp:
     line = "return {}", auto_boot = "1", boots = true })
 end
 
--- `cosmic docs` never compiles the tree itself, unlike `test`, so it relies
--- entirely on `internal.build.reboot.stale_exit` to notice a stale embedded copy of
--- `internal.build.docs` and rebuild before running. That is the case AGENTS.md's
--- promise that a tool older than the tree rebuilds itself depends on for
--- a verb other than `test`. A first call against an edited tree rebuilds
--- once and shows the edit; a second, now-fresh call shows it again without
--- rebuilding again.
 -- A message of the language server protocol, framed.
 local function framed(body: string): string
   return "Content-Length: " .. tostring(#body) .. "\r\n\r\n" .. body
@@ -607,6 +600,13 @@ local function lsp_session_across_a_rebuild(program: string, case_root: string,
     "lsp: the session did not go on after the rebuild: " .. rest .. err)
 end
 
+-- `cosmic docs` never compiles the tree itself, unlike `test`, so it relies
+-- entirely on `internal.build.reboot.stale_exit` to notice a stale embedded copy of
+-- `internal.build.docs` and rebuild before running. That is the case AGENTS.md's
+-- promise that a tool older than the tree rebuilds itself depends on for
+-- a verb other than `test`. A first call against an edited tree rebuilds
+-- once and shows the edit; a second, now-fresh call shows it again without
+-- rebuilding again.
 local function test_self_rebuild_docs_verb(tmp: string)
   local fixture_dir = Fixture.required("COSMIC_FIXTURE_RUNTIME")
   local case_root = tmp .. "/case-docs"
