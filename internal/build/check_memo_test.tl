@@ -5,6 +5,7 @@ local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
+local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local check_memo = require("internal.build.check_memo")
 
@@ -88,23 +89,45 @@ end
 --- and back) find the rows they had, and the table does not grow with each edit.
 local function test_a_row_outlives_eight_runs_that_do_not_use_it()
   local db = assert(Sqlite.memory())
-  assert(check_memo.prepare(db, "k"))
-  check_memo.put(db, "k", "one", "1")
-  check_memo.put(db, "k", "two", "2")
-  check_memo.put(db, "other", "one", "x")
-  assert(check_memo.get(db, "k", "one") == "1" and check_memo.get(db, "k", "none") == nil)
-  check_memo.finish(db, "k")
+  assert(check_memo.prepare(db, "links"))
+  check_memo.put(db, "links", "one", "1")
+  check_memo.put(db, "links", "two", "2")
+  check_memo.put(db, "markers", "one", "x")
+  assert(check_memo.get(db, "links", "one") == "1" and check_memo.get(db, "links", "none") == nil)
+  check_memo.finish(db, "links")
   -- Seven runs that use only `one`: `two` is still there for a revert to find.
   for _ = 1, 7 do
-    run_using(db, "k", { "one" })
+    run_using(db, "links", { "one" })
   end
-  run_using(db, "k", { "one", "two" })
+  run_using(db, "links", { "one", "two" })
   -- Eight more without it: it goes, and the row of another kind stays.
   for _ = 1, 8 do
-    run_using(db, "k", { "one" })
+    run_using(db, "links", { "one" })
   end
-  assert(check_memo.get(db, "k", "two") == nil and check_memo.get(db, "k", "one") == "1")
-  assert(check_memo.get(db, "other", "one") == "x")
+  assert(check_memo.get(db, "links", "two") == nil and check_memo.get(db, "links", "one") == "1")
+  assert(check_memo.get(db, "markers", "one") == "x")
+  assert(db:close())
+end
+
+--- A row of a kind no check has any more goes with the first whole run of any kind; a partial run leaves it.
+local function test_a_whole_run_drops_the_rows_of_a_kind_that_is_gone()
+  local db = assert(Sqlite.memory())
+  local function kinds_kept(): string
+    local names: mut {string} = {}
+    for _, row in ipairs((assert(db:rows("SELECT kind FROM check_memo ORDER BY kind")))) do
+      names[#names + 1] = row:text(1)
+    end
+    return table.concat(names, " ")
+  end
+  assert(check_memo.prepare(db, "links"))
+  assert(db:run("INSERT INTO check_memo (kind, key, value, used) VALUES ('gone', 'one', 'x', 1)"))
+  check_memo.put(db, "markers", "one", "1")
+  check_memo.put(db, "links", "one", "1")
+  check_memo.finish(db, "links", nil, true)
+  assert(kinds_kept() == "gone links markers", kinds_kept())
+  run_using(db, "links", { "one" })
+  assert(kinds_kept() == "links markers", kinds_kept())
+  Test.raises(function() local _, _ = check_memo.prepare(db, "gone") end, "does not list the kind gone")
   assert(db:close())
 end
 
@@ -114,17 +137,17 @@ local function test_a_memo_without_rowids_is_made_again()
   local db = assert(Sqlite.memory())
   assert(db:run("CREATE TABLE check_memo (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, " ..
       "used INTEGER NOT NULL, PRIMARY KEY (kind, key)) WITHOUT ROWID"))
-  assert(db:run("INSERT INTO check_memo VALUES ('k', 'old', 'v', 1)"))
-  assert(check_memo.prepare(db, "k"))
-  assert(check_memo.get(db, "k", "old") == nil, "a row of the old table was kept")
-  check_memo.put(db, "k", "new", "1")
-  check_memo.finish(db, "k")
+  assert(db:run("INSERT INTO check_memo VALUES ('links', 'old', 'v', 1)"))
+  assert(check_memo.prepare(db, "links"))
+  assert(check_memo.get(db, "links", "old") == nil, "a row of the old table was kept")
+  check_memo.put(db, "links", "new", "1")
+  check_memo.finish(db, "links")
   local schema = assert(db:rows("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'check_memo'"))
   local sql = assert(schema[1]):text(1)
   assert(sql:find("WITHOUT ROWID", 1, true) == nil, sql)
-  assert(check_memo.prepare(db, "k"))
-  assert(check_memo.get(db, "k", "new") == "1")
-  check_memo.finish(db, "k")
+  assert(check_memo.prepare(db, "links"))
+  assert(check_memo.get(db, "links", "new") == "1")
+  check_memo.finish(db, "links")
   assert(db:close())
 end
 
@@ -132,31 +155,31 @@ end
 local function test_a_used_key_of_any_bytes_is_kept()
   local db = assert(Sqlite.memory())
   local odd = 'a"b\\c\td\0e'
-  assert(check_memo.prepare(db, "k"))
-  check_memo.put(db, "k", odd, "1")
-  check_memo.put(db, "k", "plain", "2")
-  check_memo.finish(db, "k")
+  assert(check_memo.prepare(db, "links"))
+  check_memo.put(db, "links", odd, "1")
+  check_memo.put(db, "links", "plain", "2")
+  check_memo.finish(db, "links")
   for _ = 1, 8 do
-    run_using(db, "k", { odd })
+    run_using(db, "links", { odd })
   end
-  assert(check_memo.get(db, "k", odd) == "1", "a used key with odd bytes was dropped")
-  assert(check_memo.get(db, "k", "plain") == nil, "an unused key was kept")
+  assert(check_memo.get(db, "links", odd) == "1", "a used key with odd bytes was dropped")
+  assert(check_memo.get(db, "links", "plain") == nil, "an unused key was kept")
   assert(db:close())
 end
 
 --- A run that judged only some files keeps the rows it did not use, for the next whole run.
 local function test_a_partial_run_drops_no_row()
   local db = assert(Sqlite.memory())
-  assert(check_memo.prepare(db, "k"))
-  check_memo.put(db, "k", "one", "1")
-  check_memo.put(db, "k", "two", "2")
-  check_memo.finish(db, "k")
+  assert(check_memo.prepare(db, "links"))
+  check_memo.put(db, "links", "one", "1")
+  check_memo.put(db, "links", "two", "2")
+  check_memo.finish(db, "links")
   for _ = 1, 9 do
-    assert(check_memo.prepare(db, "k"))
-    assert(check_memo.get(db, "k", "one") == "1")
-    check_memo.finish(db, "k", nil, true)
+    assert(check_memo.prepare(db, "links"))
+    assert(check_memo.get(db, "links", "one") == "1")
+    check_memo.finish(db, "links", nil, true)
   end
-  assert(check_memo.get(db, "k", "two") == "2", "a partial run dropped a row it did not use")
+  assert(check_memo.get(db, "links", "two") == "2", "a partial run dropped a row it did not use")
   assert(db:close())
 end
 
@@ -167,10 +190,10 @@ local function test_a_row_one_checkout_wrote_stands_in_another_of_the_same_code(
   local path = tmp .. "/checks.db"
   assert(check_memo.share(path, { code = "a" }))
   local first = assert(Sqlite.memory())
-  assert(check_memo.prepare(first, "k"))
-  check_memo.put(first, "k", "one", "1")
-  check_memo.put(first, "other", "one", "x")
-  check_memo.finish(first, "k")
+  assert(check_memo.prepare(first, "links"))
+  check_memo.put(first, "links", "one", "1")
+  check_memo.put(first, "markers", "one", "x")
+  check_memo.finish(first, "links")
   assert(check_memo.prepare(first, "read"))
   check_memo.put(first, "read", "one", "here")
   check_memo.finish(first, "read")
@@ -187,33 +210,33 @@ local function test_a_row_one_checkout_wrote_stands_in_another_of_the_same_code(
   assert(check_memo.prepare(second, "c"))
   assert(check_memo.get(second, "c", "one") == "clean", "a result of the C check was not shared")
   check_memo.finish(second, "c")
-  assert(check_memo.prepare(second, "k"))
-  assert(check_memo.get(second, "k", "one") == "1", "a sibling's row was not taken")
-  assert(check_memo.get(second, "k", "none") == nil)
-  -- A kind is shared as it finishes: `other` never did.
-  assert(check_memo.get(second, "other", "one") == nil, "a row of a kind that did not finish was shared")
+  assert(check_memo.prepare(second, "links"))
+  assert(check_memo.get(second, "links", "one") == "1", "a sibling's row was not taken")
+  assert(check_memo.get(second, "links", "none") == nil)
+  -- A kind is shared as it finishes: `markers` never did.
+  assert(check_memo.get(second, "markers", "one") == nil, "a row of a kind that did not finish was shared")
   assert(check_memo.get(second, "read", "two") == nil, "a row of a kind no checkout shares was taken")
-  check_memo.finish(second, "k")
+  check_memo.finish(second, "links")
   assert(not check_memo.share(nil))
-  assert(check_memo.prepare(second, "k"))
-  assert(check_memo.get(second, "k", "one") == "1", "the row taken was not kept in the checkout's own memo")
-  check_memo.finish(second, "k")
+  assert(check_memo.prepare(second, "links"))
+  assert(check_memo.get(second, "links", "one") == "1", "the row taken was not kept in the checkout's own memo")
+  check_memo.finish(second, "links")
   local third = assert(Sqlite.memory())
-  assert(check_memo.prepare(third, "k"))
-  assert(check_memo.get(third, "k", "one") == nil, "a run that shares none took a row")
-  check_memo.finish(third, "k")
+  assert(check_memo.prepare(third, "links"))
+  assert(check_memo.get(third, "links", "one") == nil, "a run that shares none took a row")
+  check_memo.finish(third, "links")
   -- Another code's checkout: the row is not its to stand on, and what it writes under the key is its own.
   assert(check_memo.share(path, { code = "b" }))
   local other = assert(Sqlite.memory())
-  assert(check_memo.prepare(other, "k"))
-  assert(check_memo.get(other, "k", "one") == nil, "a row stood under code that did not earn it")
-  check_memo.put(other, "k", "one", "2")
-  check_memo.finish(other, "k")
+  assert(check_memo.prepare(other, "links"))
+  assert(check_memo.get(other, "links", "one") == nil, "a row stood under code that did not earn it")
+  check_memo.put(other, "links", "one", "2")
+  check_memo.finish(other, "links")
   assert(check_memo.share(path, { code = "a" }))
   local back = assert(Sqlite.memory())
-  assert(check_memo.prepare(back, "k"))
-  assert(check_memo.get(back, "k", "one") == "1", "another code's write replaced the row")
-  check_memo.finish(back, "k")
+  assert(check_memo.prepare(back, "links"))
+  assert(check_memo.get(back, "links", "one") == "1", "another code's write replaced the row")
+  check_memo.finish(back, "links")
   assert(not check_memo.share(nil))
   for _, db in ipairs({ first, second, third, other, back }) do
     assert(db:close())
@@ -225,19 +248,19 @@ end
 local function test_a_row_answered_by_the_checkouts_own_memo_is_not_shared(tmp: string)
   local own = assert(Sqlite.memory())
   assert(not check_memo.share(nil))
-  assert(check_memo.prepare(own, "k"))
-  check_memo.put(own, "k", "one", "1")
-  check_memo.finish(own, "k")
+  assert(check_memo.prepare(own, "links"))
+  check_memo.put(own, "links", "one", "1")
+  check_memo.finish(own, "links")
   assert(check_memo.share(tmp .. "/checks.db", { code = "a" }))
-  assert(check_memo.prepare(own, "k"))
-  assert(check_memo.get(own, "k", "one") == "1")
-  check_memo.put(own, "k", "two", "2")
-  check_memo.finish(own, "k")
+  assert(check_memo.prepare(own, "links"))
+  assert(check_memo.get(own, "links", "one") == "1")
+  check_memo.put(own, "links", "two", "2")
+  check_memo.finish(own, "links")
   local fresh = assert(Sqlite.memory())
-  assert(check_memo.prepare(fresh, "k"))
-  assert(check_memo.get(fresh, "k", "one") == nil, "a row another tool may have made was shared under this one's code")
-  assert(check_memo.get(fresh, "k", "two") == "2")
-  check_memo.finish(fresh, "k")
+  assert(check_memo.prepare(fresh, "links"))
+  assert(check_memo.get(fresh, "links", "one") == nil, "a row another tool may have made was shared under this one's code")
+  assert(check_memo.get(fresh, "links", "two") == "2")
+  check_memo.finish(fresh, "links")
   assert(not check_memo.share(nil))
   assert(own:close())
   assert(fresh:close())
@@ -249,15 +272,15 @@ local function shared_run(path: string, now: integer, wrote: {string}, took: {st
                           size?: integer): {string:boolean}
   assert(check_memo.share(path, { code = "a", kept_bytes = kept_bytes }))
   local db = assert(Sqlite.memory())
-  assert(check_memo.prepare(db, "k"))
+  assert(check_memo.prepare(db, "links"))
   local found: mut {string:boolean} = {}
   for _, key in ipairs(took) do
-    found[key] = check_memo.get(db, "k", key) ~= nil
+    found[key] = check_memo.get(db, "links", key) ~= nil
   end
   for _, key in ipairs(wrote) do
-    check_memo.put(db, "k", key, string.rep("v", size or 1))
+    check_memo.put(db, "links", key, string.rep("v", size or 1))
   end
-  check_memo.finish(db, "k", now)
+  check_memo.finish(db, "links", now)
   assert(db:close())
   return found
 end
@@ -323,10 +346,10 @@ local function test_a_damaged_shared_file_is_emptied(tmp: string)
   damage()
   assert(check_memo.share(path, { code = "a" }))
   local db = assert(Sqlite.memory())
-  assert(check_memo.prepare(db, "k"))
-  assert(check_memo.get(db, "k", "key1") == nil)
+  assert(check_memo.prepare(db, "links"))
+  assert(check_memo.get(db, "links", "key1") == nil)
   assert(empty(), "a lookup left the file damaged")
-  check_memo.finish(db, "k", 2 * day)
+  check_memo.finish(db, "links", 2 * day)
   assert(db:close())
   assert(stands())
   damage()
@@ -362,10 +385,10 @@ local function test_a_shared_file_that_cannot_be_trusted_is_done_without(tmp: st
   opened, why = check_memo.share(tmp .. "/link.db", { code = "a" })
   assert(not opened and why:find("a symbolic link", 1, true) ~= nil, why)
   local db = assert(Sqlite.memory())
-  assert(check_memo.prepare(db, "k"))
-  check_memo.put(db, "k", "one", "1")
-  assert(check_memo.get(db, "k", "one") == "1" and check_memo.get(db, "k", "none") == nil)
-  check_memo.finish(db, "k")
+  assert(check_memo.prepare(db, "links"))
+  check_memo.put(db, "links", "one", "1")
+  assert(check_memo.get(db, "links", "one") == "1" and check_memo.get(db, "links", "none") == nil)
+  check_memo.finish(db, "links")
   assert(db:close())
 end
 
@@ -461,6 +484,32 @@ local function test_a_salt_moves_with_the_code_each_module_loads(tmp: string)
   assert(unnamed ~= declared and unnamed ~= salt(), "a tool that cannot name the code gave a salt that matches")
 end
 
+--- A salt of a projection moves with the source of each module its modules reach, however far and round a circle, and
+--- with the version, and not with a module they do not reach. A table that cannot be read gives none.
+local function test_a_closure_salt_moves_with_each_module_reached()
+  local db = assert(Sqlite.memory())
+  assert(db:exec("CREATE TABLE modules (path TEXT PRIMARY KEY, source_hash BLOB NOT NULL) WITHOUT ROWID; " ..
+      "CREATE TABLE imports (path TEXT NOT NULL, requires TEXT NOT NULL, PRIMARY KEY (path, requires)) WITHOUT ROWID; " ..
+      "INSERT INTO modules VALUES ('a', X'01'), ('b', X'02'), ('c', X'03'), ('apart', X'04'); " ..
+      "INSERT INTO imports VALUES ('a', 'b'), ('b', 'a'), ('b', 'c'), ('b', 'declared'), ('apart', 'a')"))
+  local function salt(version?: string): string
+    return (assert(check_memo.closure_salt(db, { "a" }, version or "v")))
+  end
+  local base = salt()
+  assert(base == salt() and base ~= salt("w"))
+  assert(db:exec("UPDATE modules SET source_hash = X'05' WHERE path = 'apart'"))
+  assert(salt() == base, "a module that is not reached moved the salt")
+  assert(db:exec("UPDATE modules SET source_hash = X'05' WHERE path = 'c'"))
+  assert(salt() ~= base, "an edit to a module reached through another left the salt as it was")
+  assert(db:exec("DROP TABLE modules"))
+  local none, why = check_memo.closure_salt(db, { "a" }, "v")
+  assert(none == nil and why:find("reading the modules: ", 1, true) == 1, why)
+  assert(db:exec("DROP TABLE imports"))
+  none, why = check_memo.closure_salt(db, { "a" }, "v")
+  assert(none == nil and why:find("reading the imports: ", 1, true) == 1, why)
+  assert(db:close())
+end
+
 --- Turns buffered writes off as it closes, so that a test that fails leaves them off.
 local class Unbuffering
   function __close(self)
@@ -478,36 +527,36 @@ local function test_buffered_writes_hold_no_lock_and_give_way_to_a_writer(tmp: s
   other:busy_timeout(0)
   local _unbuffering <close>: Unbuffering = {}
   check_memo.buffer_writes(true)
-  assert(check_memo.prepare(db, "k"))
-  check_memo.put(db, "k", "one", "1")
-  assert(check_memo.get(db, "k", "one") == "1", "a buffered row is not read back")
-  assert(check_memo.peek(db, "k", "one") == "1", "a buffered row is not peeked")
+  assert(check_memo.prepare(db, "links"))
+  check_memo.put(db, "links", "one", "1")
+  assert(check_memo.get(db, "links", "one") == "1", "a buffered row is not read back")
+  assert(check_memo.peek(db, "links", "one") == "1", "a buffered row is not peeked")
   -- nothing holds the file: another run writes it at once
   assert(other:exec("BEGIN IMMEDIATE"))
   assert(other:exec("COMMIT"))
-  check_memo.finish(db, "k", nil, true)
-  assert(check_memo.prepare(db, "k"))
-  assert(check_memo.get(db, "k", "one") == "1", "the buffered row was not written at its finish")
-  check_memo.put(db, "k", "two", "2")
-  assert(check_memo.prepare(db, "j"))
-  check_memo.put(db, "j", "three", "3")
-  assert(check_memo.prepare(db, "idle"))
+  check_memo.finish(db, "links", nil, true)
+  assert(check_memo.prepare(db, "links"))
+  assert(check_memo.get(db, "links", "one") == "1", "the buffered row was not written at its finish")
+  check_memo.put(db, "links", "two", "2")
+  assert(check_memo.prepare(db, "example"))
+  check_memo.put(db, "example", "three", "3")
+  assert(check_memo.prepare(db, "tree-run"))
   -- another run holds the write lock: the finish does not wait, and its row is dropped; a kind with nothing to write
   -- takes no lock at all
   assert(other:exec("BEGIN IMMEDIATE"))
-  check_memo.finish(db, "k", nil, true)
-  check_memo.finish(db, "idle", nil, true)
+  check_memo.finish(db, "links", nil, true)
+  check_memo.finish(db, "tree-run", nil, true)
   assert(other:exec("COMMIT"))
   -- the other kind on the same handle still goes in once the lock is free
-  check_memo.finish(db, "j", nil, true)
+  check_memo.finish(db, "example", nil, true)
   check_memo.buffer_writes(false)
-  assert(check_memo.prepare(db, "k"))
-  assert(check_memo.get(db, "k", "two") == nil, "a row was written while another run held the lock")
-  assert(check_memo.get(db, "k", "one") == "1")
-  check_memo.finish(db, "k", nil, true)
-  assert(check_memo.prepare(db, "j"))
-  assert(check_memo.get(db, "j", "three") == "3", "a kind finished after another's drop was not written")
-  check_memo.finish(db, "j", nil, true)
+  assert(check_memo.prepare(db, "links"))
+  assert(check_memo.get(db, "links", "two") == nil, "a row was written while another run held the lock")
+  assert(check_memo.get(db, "links", "one") == "1")
+  check_memo.finish(db, "links", nil, true)
+  assert(check_memo.prepare(db, "example"))
+  assert(check_memo.get(db, "example", "three") == "3", "a kind finished after another's drop was not written")
+  check_memo.finish(db, "example", nil, true)
   assert(other:close())
   assert(db:close())
 end

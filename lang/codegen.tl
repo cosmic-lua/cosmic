@@ -237,8 +237,11 @@ end
 --- Appends `s`, which may hold line breaks (a long string), and counts them.
 local function put_counted(out: Output, s: string)
   put(out, s)
-  local _, breaks = s:gsub("\n", "")
-  out.h = out.h + breaks
+  -- Almost every piece is a token on one line, which a plain find tells at half the cost of a gsub.
+  if s:find("\n", 1, true) ~= nil then
+    local _, breaks = s:gsub("\n", "")
+    out.h = out.h + breaks
+  end
 end
 
 --- A piece that is `s` alone, on line `y`.
@@ -282,28 +285,31 @@ local function parenthesize(out: Output)
   put(out, ")")
 end
 
---- A piece being flattened and the index of its next part.
-local record Walk
-  out: Output
-  mut at: integer
-end
-
 --- The text of `out` and what it holds, with an explicit stack: a chain of a hundred thousand operands nests that deep.
+--- The stack is two tables, the pieces around the one being read and the index of the next part of each, so that a piece
+--- makes no table.
 local function flatten(root: Output): string
   local pieces: mut {string} = {}
-  local stack: mut {Walk} = { { out = root, at = 1 } }
-  while #stack > 0 do
-    local walk = stack[#stack]
-    local part = walk.out.parts[walk.at]
+  local around: mut {integer: {string | Output}} = {}
+  local places: mut {integer: integer} = {}
+  local depth = 0
+  local parts: {string | Output} = root.parts
+  local at = 1
+  while true do
+    local part = parts[at]
     if part == nil then
-      stack[#stack] = nil
-    else
-      walk.at = walk.at + 1
-      if part is string then
-        pieces[#pieces + 1] = part
-      else
-        stack[#stack + 1] = { out = part, at = 1 }
+      if depth == 0 then
+        break
       end
+      parts, at = assert(around[depth]), assert(places[depth])
+      depth = depth - 1
+    elseif part is string then
+      pieces[#pieces + 1] = part
+      at = at + 1
+    else
+      depth = depth + 1
+      around[depth], places[depth] = parts, at + 1
+      parts, at = part.parts, 1
     end
   end
   return table.concat(pieces)
