@@ -16,7 +16,9 @@ local Test = require("cosmic.test")
 --- on its closure alone would lack.
 Test.policy{
   profiles = { "cosmic" },
-  grants = { { path = "o/bin", letters = "rx" } },
+  -- The zig a boot runs, and zig's caches, stay the host's: an unsandboxed worker that declares no host cache gets a
+  -- HOME of its own, where the boot would install zig again.
+  grants = { { path = "o/bin", letters = "rx" }, { path = "/cache/zig", letters = "rwxc" } },
   env = {
     "COSMIC_FIXTURE_PRODUCT",
     "COSMIC_FIXTURE_SOURCE",
@@ -99,6 +101,8 @@ local function test_the_product_boots_its_own_tree_to_itself(tmp: string)
   Fixture.mkdir(diagnostics)
   -- The tree the product was booted from (COSMIC_FIXTURE_SOURCE).
   Fixture.source_tree(tree)
+  -- Without its tests: the tool the boot writes carries none.
+  Fixture.leave_out_tests(tree)
 
   Fixture.succeeded("self-driven-boot", Fixture.call_with_environment(
     "self-driven-boot", { tree .. "/bin/zig", "build", "boot", "-Dboot-cores=all" }, tree,

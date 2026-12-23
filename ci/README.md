@@ -178,7 +178,7 @@ The `self-rebuild` phase makes what that fixture reads, the product, the hook
 cores and the fixture runtime, and leaves out the format check, the launcher,
 the checked suite and the other fixtures, which `assemble` and `fixtures`
 still run. On four cores, with the zig caches warm, it takes about 3 minutes
-(157 s of them the fixture); `ci/run-local self-rebuild` runs it again on the
+(86 s of them the fixture); `ci/run-local self-rebuild` runs it again on the
 last candidate, for a fixture edit. It remakes the product and the runtime, so run `assemble` again before a later `fixtures` or `portable`. A change to `internal/build/reboot`,
 `internal/build/identity`, the seed or the startup handshake can pass the suite
 and `cosmic check` and still fail this fixture.
