@@ -85,6 +85,11 @@ local record DerpMap
     --- Whether Tailscale's own servers are left out, for only those of
     --- `regions`.
     omit_default_regions: boolean
+    --- Internal: the JSON of `regions` and of the region score, which
+    --- [`DerpMap.equal`] compares.
+    regions_text: string
+    --- Internal: as `regions_text`.
+    score_text: string
   end
 end
 
@@ -93,9 +98,9 @@ end
 -- records from it.
 
 local record WireNode
-  Name: string
-  RegionID: integer
-  HostName: string
+  Name?: string
+  RegionID?: integer
+  HostName?: string
   CertName?: string
   IPv4?: string
   IPv6?: string
@@ -108,7 +113,6 @@ local record WireNode
 end
 
 local record WireRegion
-  RegionID: integer
   RegionCode?: string
   RegionName?: string
   Latitude?: number
@@ -132,16 +136,15 @@ local MAP_SHAPE <const> = Shape.record_of("WireMap")
 
 --- A region id written as a JSON object's key, or nil where it is none.
 local function region_id(text: string): integer?
-  if not text:match("^%d+$") or #text > 16 then return nil end
+  if not text:match("^-?%d+$") or #text > 16 then return nil end
   return math.tointeger(tonumber(text))
 end
 
---- `value`, a DERP map's JSON, with no region of its `Regions` null: Go
+--- `o`, a DERP map's JSON, with no region of its `Regions` null: Go
 --- drops those ("against the control server accidentally sending null").
-local function without_null_regions(value: Json.Value): Json.Value
-  local o = Json.object_of(value)
-  local regions = if o ~= nil then Json.object_of(o["Regions"]) else nil end
-  if o == nil or regions == nil then return value end
+local function without_null_regions(o: {string: Json.Value}): {string: Json.Value}
+  local regions = Json.object_of(o["Regions"])
+  if regions == nil then return o end
   local kept: mut {string: Json.Value} = {}
   for id, region in pairs(regions) do
     if region ~= Json.null then kept[id] = region end
@@ -154,27 +157,36 @@ local function without_null_regions(value: Json.Value): Json.Value
   return out
 end
 
+--- The JSON of `o`'s `name`, "" where it is missing.
+local function text_at(o: {string: Json.Value}, name: string): string
+  local value = o[name]
+  return if value ~= nil then assert(Json.encode(value)) else "" end
+end
+
 --- The DERP map `value` holds: a tailcfg.DERPMap as JSON text, or
 --- already decoded (the `DERPMap` of a map response that
---- [`cosmic.json`] read). A region must give its RegionID, and a node
---- its Name, RegionID and HostName; other
---- fields the map does not give are their zero values, as Go reads
---- them, and a region sent as `null` is left out. Nil and a [`Failure`]
---- naming the field where it does not fit (a required one missing, a
---- `null` node), or where a region's key is not its id.
+--- [`cosmic.json`] read). A region's id is its key in `Regions`,
+--- whatever its RegionID says: a tailnet's own map may leave that out,
+--- and Go goes by the key. Fields the map does not give are their zero
+--- values, as Go reads them, and a region sent as `null` is left out.
+--- Nil and a [`Failure`] naming the field where one is of the wrong
+--- type, or a key is no number.
 ---
 ---     local derp_map = assert(DerpMap.decode(text))
 ---     for id, region in pairs(derp_map.regions or {}) do print(id, region.region_code, #region.nodes) end
 function DerpMap.decode(value: string | Json.Value): (DerpMap.Map) | (nil, Failure)
   local given = value
   if value is string then
-    local read, why = Json.decode(value)
-    if read == nil then
+    local decoded, why = Json.decode(value)
+    if decoded == nil then
       return nil, Failure.new("derp_map: the DERP map is not JSON: " .. why.message)
     end
-    given = read
+    given = decoded
   end
-  local wire, bad = MAP_SHAPE:into(without_null_regions(given))
+  local o = Json.object_of(given)
+  if o == nil then return nil, Failure.new("derp_map: the DERP map is not an object") end
+  local read = without_null_regions(o)
+  local wire, bad = MAP_SHAPE:into(read)
   if wire == nil then return nil, Failure.new("derp_map: the DERP map does not fit: " .. bad) end
   local home_params: DerpMap.HomeParams? = nil
   local home = wire.HomeParams
@@ -200,13 +212,13 @@ function DerpMap.decode(value: string | Json.Value): (DerpMap.Map) | (nil, Failu
     local by_id: mut {integer: DerpMap.Region} = {}
     for key, r in pairs(wire_regions) do
       local id = region_id(key)
-      if id == nil or id ~= r.RegionID then
-        return nil, Failure.new("derp_map: the region at key " .. key .. " is not region " .. key)
+      if id == nil then
+        return nil, Failure.new("derp_map: a key of Regions is no region id: " .. key)
       end
       local nodes: mut {DerpMap.Node} = {}
       for _, n in ipairs(r.Nodes or {}) do
         nodes[#nodes + 1] = {
-          name = n.Name, region_id = n.RegionID, host_name = n.HostName, cert_name = n.CertName, ipv4 = n.IPv4,
+          name = n.Name or "", region_id = n.RegionID or id, host_name = n.HostName or "", cert_name = n.CertName, ipv4 = n.IPv4,
           ipv6 = n.IPv6, stun_port = n.STUNPort or 0, stun_only = n.STUNOnly == true, derp_port = n.DERPPort or 0,
           insecure_for_tests = n.InsecureForTests == true, stun_test_ip = n.STUNTestIP,
           can_port80 = n.CanPort80 == true,
@@ -220,7 +232,10 @@ function DerpMap.decode(value: string | Json.Value): (DerpMap.Map) | (nil, Failu
     end
     regions = by_id
   end
-  return { home_params = home_params, regions = regions, omit_default_regions = wire.omitDefaultRegions == true }
+  return {
+    home_params = home_params, regions = regions, omit_default_regions = wire.omitDefaultRegions == true,
+    regions_text = text_at(read, "Regions"), score_text = text_at(Json.object_of(read["HomeParams"]) or {}, "RegionScore"),
+  }
 end
 
 --- `new`, a map control sent after `last`, over it, as Go merges them: a
@@ -236,7 +251,16 @@ function DerpMap.merge(new: DerpMap.Map, last?: DerpMap.Map): DerpMap.Map
     regions = if own then new.regions else last.regions end,
     omit_default_regions = if own then new.omit_default_regions else last.omit_default_regions end,
     home_params = params,
+    regions_text = if own then new.regions_text else last.regions_text end,
+    score_text = if params == old then last.score_text else new.score_text end,
   }
+end
+
+--- Whether two maps say the same: a control server sends its map again,
+--- unchanged, on each new connection and with other changes.
+function DerpMap.equal(a: DerpMap.Map, b: DerpMap.Map): boolean
+  return a.regions_text == b.regions_text and a.score_text == b.score_text and
+    a.omit_default_regions == b.omit_default_regions
 end
 
 return DerpMap

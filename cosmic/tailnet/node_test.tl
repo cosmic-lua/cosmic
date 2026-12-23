@@ -205,9 +205,12 @@ local class FakeSock is Tailnet.Sock
   receive: function(datagram: string, endpoint: string, public?: string)
   mut peers: {Tailnet.SockPeer}
   mut derp: integer
+  --- How many DERP maps it was given.
+  mut derp_maps: integer
   mut closed: boolean
 
   function set_derp_map(self, map: DerpMap.Map)
+    self.derp_maps = self.derp_maps + 1
     self.derp = 0
     for id in pairs(map.regions or {}) do
       self.derp = self.derp + id
@@ -729,7 +732,7 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
       return client
     end,
     sock = e.sock or function(o: Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
-      local sock: FakeSock = { world = world, public = o.node.public.bytes, receive = o.receive, peers = {}, derp = 0,
+      local sock: FakeSock = { world = world, public = o.node.public.bytes, receive = o.receive, peers = {}, derp = 0, derp_maps = 0,
         closed = false }
       world.socks[sock.public] = sock
       local on = o.on_endpoints
@@ -1331,6 +1334,9 @@ local function test_a_map_change_adds_and_removes_a_peer()
       local _, _ = Clock.sleep(Clock.ms(10))
     end
     assert(#sock.peers == 1 and sock.peers[1]!.public == assert(c:netmap()).node_key)
+    -- Control sent its DERP map again with c, unchanged: the socket is not
+    -- given it again, which would start its STUN round over.
+    assert(sock.derp_maps == 1, tostring(sock.derp_maps))
     local conn <close> = assert(a:dial("c", 7, { timeout_ns = WAIT }))
     assert(conn:write("hi"))
     assert(conn:read() == "echo hi")

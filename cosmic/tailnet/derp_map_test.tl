@@ -53,9 +53,9 @@ local function test_map_reads_a_decoded_value_and_an_update()
 end
 
 local function test_map_refuses_what_does_not_fit()
-  local m, why = DerpMap.decode('{"Regions": {"1": {"RegionID": 2, "RegionCode": "x", "RegionName": "x"}}}')
+  local m, why = DerpMap.decode('{"Regions": {"one": {"RegionID": 1, "RegionCode": "x", "RegionName": "x"}}}')
   assert(m == nil and why.message ~= "")
-  m, why = DerpMap.decode('{"Regions": {"1": {"RegionID": "one"}}}')
+  m, why = DerpMap.decode('{"Regions": {"1": {"RegionID": 1, "Nodes": 7}}}')
   assert(m == nil and why!.message ~= "")
   m, why = DerpMap.decode('{"HomeParams": {"RegionScore": {"x": 1}}}')
   assert(m == nil and why!.message ~= "")
@@ -68,6 +68,23 @@ local function test_a_null_region_is_left_out()
   local m = assert(DerpMap.decode('{"Regions": {"1": {"RegionID": 1}, "9": null}}'))
   local regions = m.regions!
   assert(regions[9] == nil and regions[1]!.region_code == "" and regions[1]!.region_name == "")
+end
+
+--- A map a person wrote for their own server may leave out what Go never
+--- does, or get a region's id wrong: the key is the id, as Go goes by it.
+local function test_a_region_is_the_one_its_key_names()
+  local m = assert(DerpMap.decode('{"Regions": {"900": {"RegionID": 9, "Nodes": [{"HostName": "derp.example"}]}}}'))
+  local region = m.regions![900]!
+  assert(region.region_id == 900 and region.nodes[1]!.host_name == "derp.example")
+  assert(region.nodes[1]!.region_id == 900 and region.nodes[1]!.name == "")
+end
+
+local function test_equal_compares_what_the_maps_hold()
+  local function map(text: string): DerpMap.Map return assert(DerpMap.decode(text)) end
+  local first = map(MAP_JSON)
+  assert(DerpMap.equal(first, map(MAP_JSON)) and DerpMap.equal(map("{}"), map("{}")))
+  assert(not DerpMap.equal(first, map("{}")) and not DerpMap.equal(map("{}"), first))
+  assert(not DerpMap.equal(first, map((MAP_JSON:gsub("10%.0%.0%.6", "10.0.0.7")))))
 end
 
 --- As Go merges: only what the new map gives replaces the last.

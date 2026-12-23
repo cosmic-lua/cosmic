@@ -1703,7 +1703,8 @@ local class Node is WebTailnet.Node
     self.by_address = by_address
     local sock = assert(self.sock)
     local derp_map = map.derp_map
-    if derp_map ~= nil and derp_map ~= self.derp_map then
+    local had = self.derp_map
+    if derp_map ~= nil and (had == nil or not DerpMap.equal(derp_map, had)) then
       self.derp_map = derp_map
       sock:set_derp_map(derp_map)
     end
@@ -2092,8 +2093,9 @@ local class Node is WebTailnet.Node
   --- Internal: the code of DERP region `id`; "" for 0.
   function derp_code(self, id: integer): string
     if id == 0 then return "" end
-    local map = self.derp_map
-    local region = if map ~= nil then (map.regions or {})[id] else nil end
+    local map = self.map
+    local derp_map = if map ~= nil then map.derp_map else nil end
+    local region = if derp_map ~= nil then (derp_map.regions or {})[id] else nil end
     local code = if region ~= nil then region.region_code else "" end
     return if code ~= "" then code else tostring(id) end
   end
