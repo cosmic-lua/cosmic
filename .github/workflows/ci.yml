@@ -211,7 +211,8 @@
     # A platform leg, whole (part `all`) or one part of it. A pull request
     # runs linux-x86_64's native suite in two halves (its longest job when
     # it was one: 8.3 min for 11.2) and, at once, `check` (the format
-    # check of what it changed and the root caller's tests) and `product`
+    # check of what it changed, the root caller's tests and the proof of
+    # ci/run-local where that changed) and `product`
     # (linux-x86_64's assemble and regressions, and the tests of the checked
     # core the change reaches). A train runs the three parts alike, the native
     # suites of the two other Linux legs, alpine-x86_64's in halves too, and the
@@ -487,6 +488,16 @@
           "working-directory": ".",
           shell: "leg-shell --admin {0}",
           run: "sh .github/scripts/root-tests.sh",
+        },
+        # The proof a train's suites run above, where the pull request changed
+        # what it proves or that is not known, so a break fails before a train.
+        {
+          name: "prove the changed local runner as root",
+          if: "!cancelled() && steps.boot.outcome == 'success' && github.event_name == 'pull_request' && matrix.part == 'check'",
+          "working-directory": ".",
+          shell: "leg-shell --root {0}",
+          env: {COSMIC_CI_FORMAT_CHANGED: "${{ steps.changed.outputs.paths }}"},
+          run: "sh .github/scripts/run-local-proof.sh changed",
         },
         # What else a train or macOS alone would fail of a pull request's tests
         # (ci/changed_tests.tl): the test modules it changed, on a checked run

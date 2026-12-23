@@ -264,7 +264,7 @@ locally, are the branch's.
 
 a pull request runs four jobs. `check` runs `cosmic check` of what it
 changed, with the checks spanning files over the whole tree, the root
-caller's tests, and what of the change's tests the native suite does not say
+caller's tests, the proof of [`ci/run-local`] as root where that changed, and what of the change's tests the native suite does not say
 ([`ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
 with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
 regressions, and those tests of the checked core that load what the change changed.

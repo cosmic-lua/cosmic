@@ -1944,6 +1944,9 @@ local function test_the_credential_proof_follows_the_native_suite()
   assert(proved < ran, "local runner proof must follow the credential proof")
   assert(runner["if"] == compile["if"] and runner.shell == "leg-shell --root {0}" and
       runner["continue-on-error"] == nil, "local runner proof lost its required privileged Linux gate")
+  local early = step_running(steps, "run-local-proof.sh changed")
+  assert(early["if"]!:find("github.event_name == 'pull_request' && matrix.part == 'check'", 1, true) ~= nil and
+      early.shell == runner.shell and early["continue-on-error"] == nil, "a pull request does not prove its local runner")
 end
 
 --- `leg-shell --admin` runs a step as root in the leg's container that
