@@ -114,15 +114,15 @@ test_child.register("overlay", function(args: {string}): integer
 end)
 
 --- What hides a part of an overlay's upper directory `args[1]/up`, by the
---- name in `args[3]`: the overlay itself, mounted within it (`within`) or on
---- it (`on`); a file system beneath it (`beneath`); or a bind of a directory on
+--- name in `args[3]`: the overlay itself, mounted within it (`within`), on it
+--- (`on`) or above it (`above`, where `up/at` is the upper directory); a file system beneath it (`beneath`); or a bind of a directory on
 --- itself, which hides nothing (`same`); or two file systems (`two`). Prints
 --- what the fake says of a grant of the path `args[5]` with a cap of each of
 --- `args[4]`, or `skip=<why>`. MS_BIND 0x1000.
 test_child.register("hidden", function(args: {string}): integer
   local base, fake, case = args[1]!, args[2]!, args[3]!
-  local at = if case == "within" then "up/at" elseif case == "on" then "up" else "shown" end
-  local why = overlaid(base, "up", at)
+  local at = if case == "within" then "up/at" elseif case == "on" or case == "above" then "up" else "shown" end
+  local why = overlaid(base, if case == "above" then "up/at" else "up" end, at)
   local over: mut {string} = {}
   if why == "" and (case == "beneath" or case == "same" or case == "two") then
     over[#over + 1] = base .. "/up/at"
@@ -156,7 +156,7 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
   local base = assert(sys.realpath(tmp))
   local fake = assert(Fake.build(base .. "/fake", "internal.build.caps_closed_fake"))
   for _, dir in ipairs({ "up/at/deep", "up/clear", "low", "work", "shown", "linked", "alone", "apart",
-      "up/kept", "up/tied", "up/plain" }) do
+      "up/kept", "up/tied", "up/pair", "up/plain" }) do
     assert(Fs.mkdirs(base .. "/" .. dir))
     searchable.open(base .. "/" .. dir)
   end
@@ -167,7 +167,7 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
   assert(Fs.write(base .. "/up/kept/file", "kept"))
   assert(Fs.write(base .. "/up/plain/file", "plain"))
   assert(Fs.write(base .. "/up/tied/file", "kept"))
-  assert(sys.link(base .. "/up/tied/file", base .. "/up/clear/file"))
+  assert(sys.link(base .. "/up/tied/file", base .. "/up/pair/file"))
   -- A case, its caps, its grant, and what is said: "" that the cap is held.
   local hides = ", which the mount at " .. base .. "/up"
   local cases: {{string}} = {
@@ -180,6 +180,8 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
     { "on", "up/kept", "up/plain", "" },
     { "on", "up/kept", "up", "up/at/deep/other, a file with 2 names" },
     { "on", "up/tied", "up", "another name of " .. base .. "/up/tied/file" },
+    { "above", "linked", "up", hides .. " hides" },
+    { "above", "linked", "up/deep", hides .. " hides" },
     { "beneath", "linked", "shown", hides .. "/at hides" },
     { "beneath", "linked", "shown/at/deep", hides .. "/at hides" },
     { "beneath", "linked", "shown/clear", "" },

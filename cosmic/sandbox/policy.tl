@@ -1599,11 +1599,19 @@ function rules.backing_files(block: string): mut {string}
 end
 
 --- The host paths a mount of type `kind` from `source` (mountinfo's field)
---- of device `dev` with super options `options` shows besides its device's
+--- of device `dev` with super options `options` at `point` shows besides its device's
 --- ([`Mount`]). A block device is told by its number, whatever name it was
 --- mounted by, and by its name where the file system has a number of its
---- own (btrfs). The second list is the mount's `written`.
-local function sources_of(kind: string, source: string, dev: string, options: string): ({string}, {string})
+--- own (btrfs). A directory the mount itself hides, being made above it, is
+--- named as given (not at `/`, where a container's names lead nowhere). The
+--- second list is the mount's `written`.
+local function sources_of(kind: string, source: string, dev: string, options: string,
+                          point: string): ({string}, {string})
+  local function real_of(path: string): string?
+    local real, _ = sys.realpath(path)
+    if real == nil and point ~= "/" and within(path, point) then return path end
+    return real
+  end
   local named: mut {string} = {}
   local in_place = true
   local upper: string? = nil
@@ -1612,8 +1620,7 @@ local function sources_of(kind: string, source: string, dev: string, options: st
     in_place = false
     local value = ("," .. options):match(",upperdir=([^,]*)")
     if value ~= nil then
-      local real, _ = sys.realpath(mount_field(value))
-      upper = real
+      upper = real_of(mount_field(value))
     end
   elseif kind == "ecryptfs" or kind == "shiftfs" then
     named = { mount_field(source) }
@@ -1642,7 +1649,7 @@ local function sources_of(kind: string, source: string, dev: string, options: st
   local out: mut {string} = {}
   for _, path in ipairs(named) do
     if path:sub(1, 1) == "/" then
-      local real, _ = sys.realpath(path)
+      local real = real_of(path)
       if real ~= nil then out[#out + 1] = real end
     end
   end
@@ -1673,7 +1680,9 @@ local function mounts_of(): {Mount}?
     if id ~= nil and parent ~= nil and dev ~= nil and root ~= nil and point ~= nil then
       local sources: {string} = {}
       local written: {string} = {}
-      if kind ~= nil then sources, written = sources_of(kind, source!, dev, options!) end
+      if kind ~= nil then
+        sources, written = sources_of(kind, source!, dev, options!, mount_field(point))
+      end
       local readonly = ("," .. (flags or "") .. ","):find(",ro,", 1, true) ~= nil
       local mount: Mount = { id = id, parent = parent, dev = dev, root = mount_field(root), point = mount_field(point),
         kind = kind or "", readonly = readonly, sources = sources, written = written }
@@ -2262,7 +2271,9 @@ local function roots_of(source: string, shown: string, mount: Mount, by_point: {
   local out: mut {Root} = {}
   local hidden_at: mut {string} = {}
   for _, each in ipairs(mounts) do
-    if within(each.point, top) and each ~= holds and (within(each.point, source) or within(source, each.point)) then
+    -- One above the directory hides it for certain only where it is the mount's own.
+    local at = within(each.point, top) or each.dev == mount.dev
+    if at and each ~= holds and (within(each.point, source) or within(source, each.point)) then
       if each.dev ~= holds.dev or each.root ~= joined(holds.root, tail_of(each.point, holds.point)) then
         hidden_at[#hidden_at + 1] = each.point
       elseif each.point ~= source and within(each.point, source) then
