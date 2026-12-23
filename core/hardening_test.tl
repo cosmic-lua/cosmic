@@ -1,4 +1,4 @@
---- The release core is built with the stack protector (build.zig's `harden`), in its own C and every vendored
+--- The release core is built with the stack protector (internal/build/vendor_libs.zig's `harden`), in its own C and every vendored
 --- library's: each function with an array or an address-taken local loads a canary from the thread pointer as it
 --- starts and again as it returns. Zig's module option (`stack_protector`) is what turns it on for every C file; this
 --- counts what it did, so an option that stops reaching C fails here, not in a bisect (one on 2026-11-28 took the

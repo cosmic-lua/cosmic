@@ -1168,7 +1168,7 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, su
   -- Audio kept by another provider (a resumed session) would only fail at the API, every turn.
   if not provider.takes_audio and s.holds_audio then
     return failed("this session holds audio, which the " .. provider.name .. " provider takes no audio of: " ..
-        "go on with --provider openrouter, or start a fresh session (without --continue)")
+        "go on with --provider openrouter, or start a fresh session with cosmic agent ask")
   end
   local input = input_of(s, warming, summing == true)
   local sum_up = provider.summary

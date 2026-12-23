@@ -1,7 +1,8 @@
 --- Which change of a failed train is at fault, found at once: a run of
 --- find.yml tests main and each commit of the train on it, all in parallel,
 --- with only the tests that failed. The first commit a test fails at holds
---- the change that broke it.
+--- the change that broke it. Where the compiler refuses the train, each commit
+--- is built and no test runs: the first that does not build holds that change.
 ---
 --- ci/train.tl asks for it with a branch, `find/<the train's name without
 --- train/run->`: the train and one empty commit, whose message
@@ -27,7 +28,7 @@ local record Find
   record Asked
     --- The leg the tests run on, one they failed on.
     leg: string
-    --- Each as `module name`.
+    --- Each as `module name`; none where the question is which commit does not build.
     tests: {string}
     --- Main first, then the train's commits, oldest first.
     points: {Point}
@@ -35,9 +36,9 @@ local record Find
   record Found
     --- The names of the points at fault, in their order.
     culprits: {string}
-    --- The tests they break, as [`Find.Asked`] names them.
+    --- The tests they break, as [`Find.Asked`] names them; none where they break the build.
     tests: {string}
-    --- Whether main fails one of the tests itself.
+    --- Whether main fails one of the tests, or to build, itself.
     main: boolean
   end
 end
@@ -85,7 +86,10 @@ end
 --- What to ask of a run that `failed`, at `points`; nil where no native
 --- suite named a test that failed. A leg that names one another job failed too
 --- is asked before the others. Where `agreed`, only such tests are asked about.
+--- One job that the compiler refused is enough to ask which commit does not build:
+--- the others refuse the same tree.
 function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}, agreed: boolean): Find.Asked?
+  if failed.unbuilt then return { leg = "linux-x86_64", tests = {}, points = points } end
   local twice = shared(failed)
   local other: Find.Asked? = nil
   for _, leg in ipairs(LEGS) do
@@ -109,6 +113,7 @@ end
 --- The message of the commit that asks for `asked` of the train `name`.
 function Find.message(name: string, asked: Find.Asked): string
   local lines: mut {string} = { "Find what broke " .. name, "", "Leg: " .. asked.leg }
+  if #asked.tests == 0 then lines[#lines + 1] = "Test: none, only the build" end
   for _, test in ipairs(asked.tests) do
     lines[#lines + 1] = "Test: " .. test
   end
@@ -129,7 +134,10 @@ function Find.named(message: string): Find.Asked?
   for name, sha in message:gmatch("\nAt: (#?%w+) (%x+)%f[\n]") do
     points[#points + 1] = { name = name, sha = sha }
   end
-  if leg == nil or #tests == 0 or #points == 0 or #points > MOST_POINTS then return nil end
+  local builds = message:find("\nTest: none, only the build\n", 1, true) ~= nil
+  if leg == nil or (#tests == 0) ~= builds or #points == 0 or #points > MOST_POINTS then
+    return nil
+  end
   return { leg = leg, tests = tests, points = points }
 end
 
@@ -148,14 +156,15 @@ function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Foun
   for _, job in ipairs(failed.jobs) do
     said[job.name] = job
   end
-  --- What the point `index` says of `test`: "passes", "fails", or "" for nothing.
-  local function at(index: integer, test: string): string
+  --- What the point `index` says of `test`, nil for the build: "passes", "fails", or "" for nothing.
+  local function at(index: integer, test?: string): string
     local point = asked.points[index + 1]
     if point == nil then return "" end
     local name = job_name(index, point)
     if failed.passed[name] == true then return "passes" end
     local job = said[name]
     if job == nil then return "" end
+    if test == nil then return if job.unbuilt then "fails" else "" end end
     local tests = named_in(job.said, MOST)
     for _, each in ipairs(tests) do
       if each == test then return "fails" end
@@ -167,7 +176,8 @@ function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Foun
   local main = false
   local guilty: mut {integer:boolean} = {}
   local broken: mut {string} = {}
-  for _, test in ipairs(asked.tests) do
+  --- Takes what the points say of `test`, nil for the build: whether a change broke it.
+  local function judged(test?: string): boolean
     local first: integer? = nil
     local flakes = false
     for index = 0, #asked.points - 1 do
@@ -175,14 +185,18 @@ function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Foun
       if first == nil and here == "fails" then first = index end
       flakes = flakes or (first ~= nil and here == "passes")
     end
-    if first ~= nil and not flakes then
-      if first == 0 then
-        main = true
-      elseif at(first - 1, test) == "passes" then
-        guilty[first] = true
-        broken[#broken + 1] = test
-      end
+    if first == nil or flakes then return false end
+    if first == 0 then
+      main = true
+      return false
     end
+    if at(first - 1, test) ~= "passes" then return false end
+    guilty[first] = true
+    return true
+  end
+  if #asked.tests == 0 then judged() end
+  for _, test in ipairs(asked.tests) do
+    if judged(test) then broken[#broken + 1] = test end
   end
   local culprits: mut {string} = {}
   for index, point in ipairs(asked.points) do

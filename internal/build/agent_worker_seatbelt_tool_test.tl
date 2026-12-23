@@ -60,6 +60,9 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   local why = tostring(answer["error"])
   assert(answer["ok"] == false and why:find("host: write: ", 1, true) ~= nil and
       why:find("cosmic is read-only", 1, true) ~= nil and why:find("--grant cosmic:rwc", 1, true) ~= nil, shown(answer))
+  -- So does a write by Fs whose failure ends the snippet.
+  local by_fs = assert(Worker.run(w, "Fs.append(\"cosmic/x.tl\", \"x\")!\n", { cwd = dir, policy = p, seconds = 60 }))
+  assert(by_fs["ok"] == false and tostring(by_fs["error"]):find("--grant cosmic:rwc", 1, true) ~= nil, shown(by_fs))
   -- Reopened by that grant, the same snippet writes.
   local open = assert(Policy.of(dir, { mode = "write", network = false,
     grants = { { path = dir .. "/cosmic", letters = "rwc" } } }))

@@ -14,7 +14,7 @@
 
 int main (int argc, char **argv) {
 #if defined(__linux__)
-  /* mimalloc is a Linux core's malloc (build.zig's vendorLibraries), and
+  /* mimalloc is a Linux core's malloc (internal/build/vendor_libs.zig), and
    * this reference is what links it. It hands a freed page back to the
    * kernel at once, where its own default waits 1 s: a delayed purge is
    * only scheduled, and runs when mimalloc next collects (an explicit

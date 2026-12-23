@@ -70,9 +70,13 @@ conflict with the parent's squash.
 - `bin/cosmic check .` when the change touches what the whole-tree
   checks read, or a stdlib API that `ci/` or a file of
   [`ci/bootstrap-files.txt`] uses: it also checks `ci/` on the pinned
-  release, from a staged copy ([`internal/build/fix/pinned_ci.tl`]). it takes 5 to 11 minutes (`timeout 2400`) where no
-  checkout of the host has checked the tree's files with the same
-  checking code, and about 3 where one has: what a check found of a file
+  release, from a staged copy ([`internal/build/fix/pinned_ci.tl`]). in a
+  fresh checkout it takes 1 to 2 minutes: a file, and the code that checks
+  it, that are as they were at the merge base with `origin/main` are taken
+  to have passed in CI, so its Teal layout and its C analysis are not run
+  again ([`internal/build/landed.tl`]). where the checking code, the
+  compiler or what the core declares changed, it is 3 to 11 minutes (`timeout 2400`). with `COSMIC_CORE_SALT=bytes` it takes
+  no verdict from main, as in CI. what a check found of a file
   is kept by the file's content, and the checkouts whose `cosmic fix`
   is the same bytecode on a core of the same declarations (on CI, the same core) share it
   ([`internal/build/check_memo.tl`]). it says which of its checks it is on.
@@ -274,14 +278,20 @@ push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
 the first builds a train of the ready, green pull requests it names, on the
 running train if no test of it has failed and it holds no suspects of a failed one, pushes it, which starts its tests, and prints
 its name. the second, once they passed, moves main to it: only where `ci`
-passed on that very commit, main did not move to anything else, and no pull request in it
-changed since, and never by force. where it refuses, it says why; build the train
+passed on that very commit, main did not move to anything else, and each pull request in it
+is open, no draft and still holds the commit that was tested, and never by force. where it refuses, it says why; build the train
 again. never push to main in any other way: GitHub does not stop an
 admin's push of an untested commit. the trains wait for one made by
 hand, but for the one it stands on, and the next closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
+
+a push to a pull request does not stop the train it is on: the tested commit
+lands, and the pull request stays open for the rest. the action merges
+main into its branch then, and says so in a comment: fetch the branch before
+the next push. to stop a train that would land a fault, make the
+pull request a draft.
 
 a train runs every Linux leg's native suite, linux-x86_64's
 assemble and regressions, the root caller's tests, and the format check of
@@ -311,7 +321,8 @@ to time a change on Linux or macOS runners, start `bench.yml` by hand: see
 a train tests each change with the others in it, so it can fail where each
 change passed alone. every job runs, unless two failed the same test, and a suite runs every
 test, so one run names most failures. but where the compiler refuses a
-file of the tree, each job ends at its boot, in minutes, and names the file. where tests failed,
+file of the tree, each job ends at its boot, in minutes, and names the file: each change of
+the train is then built alone on the ones before it, and the first one that does not build is put off. where tests failed,
 they alone run again on each change of the train, in some 5 minutes, and the first one they
 fail with is put off, with a comment; the others ride the next train. where that names none and the train fails again, it is halved until the change that
 fails is alone; where one of them was pushed to since, the rest first ride together once. the other pull requests land meanwhile, on a train of their own. a break in a share of the checked suites may land with a train that ran
@@ -428,6 +439,7 @@ the tool named can be older than the tree's generator.
 [`internal/build/ceilings_base.tl`]: ../internal/build/ceilings_base.tl
 [`internal/build/check_memo.tl`]: ../internal/build/check_memo.tl
 [`internal/build/fix/pinned_ci.tl`]: ../internal/build/fix/pinned_ci.tl
+[`internal/build/landed.tl`]: ../internal/build/landed.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl
 [`internal/build/paths.tl`]: ../internal/build/paths.tl
 [`internal/build/seed.tl`]: ../internal/build/seed.tl

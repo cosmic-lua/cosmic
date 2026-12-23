@@ -76,10 +76,12 @@ local record Store
     --- loaded as given, which nothing checks. See [`Store.attach`].
     unchecked_bytecode?: boolean
     --- Whether to carry the data the sealed names call for: the time zones
-    --- for [`cosmic.time`], the CA roots for [`cosmic.http`] and the files
-    --- of [`cosmic.web.htmx`]. True by default; `false` leaves them out,
+    --- for [`cosmic.time`], the CA roots for [`cosmic.http`] and
+    --- [`cosmic.tls`], and the files of [`cosmic.web.htmx`]. True by default; `false` leaves them out,
     --- for a program that requires those modules but never reads the data
-    --- (a time zone by name, a TLS peer's roots, a served file).
+    --- (a time zone by name, a TLS peer's roots, a served file). The
+    --- closure of [`cosmic.net`] holds what reads the roots too, so a
+    --- program that dials no TLS peer saves about 330 KB with `false`.
     data?: boolean
   end
 
@@ -692,9 +694,8 @@ local function write_database(names: {string}, file: string, main: string?,
           end
         end
         zones = data and (zones or name == "cosmic.time")
-        -- TODO: carry the roots for internal.cosmic.trust, by which cosmic.tls verifies: a program sealed with
-        -- cosmic.tls and not cosmic.http finds none. It waits on nothing.
-        roots = data and (roots or name == "cosmic.http")
+        -- internal.cosmic.trust reads them for cosmic.tls, which a program may hold without cosmic.http.
+        roots = data and (roots or name == "cosmic.http" or name == "internal.cosmic.trust")
         web = data and (web or name == "cosmic.web.htmx")
       end
       if script ~= nil then
@@ -797,7 +798,8 @@ end
 --- the names given go along. Nothing else of the store goes
 --- along -- no docs, tests, catalog or notices -- except the time zones,
 --- only when `names` holds [`cosmic.time`], and the CA roots, only when
---- it holds [`cosmic.http`]. `names` is taken as the whole program, so it
+--- it holds [`cosmic.http`] or [`cosmic.tls`]'s own reader of them (which the closure of that
+--- module has, and so that of [`cosmic.net`]). `names` is taken as the whole program, so it
 --- is usually [`Store.closure`]'s result: a module it requires but
 --- leaves out is one the program cannot load.
 ---

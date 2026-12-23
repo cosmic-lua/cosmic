@@ -217,7 +217,7 @@ function Attachment.fits_session(messages: {Json.Value}, items: {Attachment.Item
   return false, "the session already carries " .. String.counted(held, "byte") .. " of images and clips in base64, " ..
     "and these add " .. String.counted(adding, "byte") .. ": a session keeps at most " ..
     String.counted(Attachment.SESSION_MAX, "byte") .. ", since each request sends them all again and a request " ..
-    "takes at most 32 MB; start a fresh session (without --continue) for them, or go on without them"
+    "takes at most 32 MB; start a fresh session for them with cosmic agent ask, or go on without them"
 end
 
 --- Whether `items` may go with one prompt: true, or false and why (too many of a kind, too many bytes, or a media

@@ -394,24 +394,14 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
     end
     local extra = words[2]
     if extra ~= nil then
-      local spec = spec_for(requested)
-      local slot_of = if spec ~= nil and spec.own_line == true then spec.program_slot else nil end
       local named = if requested == "exit" or requested == "run" then requested else typed_name(requested) end
-      local beyond = words[3]
       if extra == "" then
         log:complain("help: " .. named .. " has no command named by an empty word" .. help_usage)
         return 2
-      elseif spec == nil or slot_of == nil then
-        log:complain("help: " .. named .. " has no command with help of its own, so not " .. extra ..
-            "; `cosmic help " .. requested .. "` is all of its help" .. help_usage)
-        return 2
-      elseif beyond ~= nil then
-        log:complain("help: " .. named .. " " .. extra .. " is asked about alone, not with " .. ("%q"):format(beyond) .. help_usage)
-        return 2
       end
-      -- A verb that reads its own line and names commands in it (`todos`) prints their help itself. One whose help
-      -- is the verb's (`todos list`) has no slot. The line is the command and `--help` alone, so it runs nothing.
-      if slot_of(words) ~= nil then return spec.run({ requested, extra, "--help" }) end
+      log:complain("help: " .. named .. " has no command with help of its own, so not " .. extra ..
+          "; `cosmic help " .. requested .. "` is all of its help" .. help_usage)
+      return 2
     end
     if requested == "exit" then
       local specs = verb_list.specs()

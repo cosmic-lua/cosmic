@@ -64,7 +64,7 @@ end
 --- What the core is built from besides core/ (internal/build/seeded_boot_test.tl compares): a path, or a directory, which
 --- ends in `/` (internal/build/seeded_boot.tl's `c_inputs`).
 local CORE <const>: {string} = { "patch/", "vendor/", "build.zig", "build.zig.zon", "bin/zig.pin",
-  "internal/build/aws_lc.zig", "internal/build/patch.tl" }
+  "internal/build/aws_lc.zig", "internal/build/vendor_libs.zig", "internal/build/patch.tl" }
 
 --- Whether the core, on any platform, is built from `path`.
 function TrainSuites.builds_core(path: string): boolean

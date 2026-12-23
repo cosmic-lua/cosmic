@@ -304,7 +304,7 @@ function relay_address.check(address: string, port: integer, grants: {string},
 end
 
 --- Every one of `answers` the relay may connect to on `port`, in the order
---- received: the candidates it tries one after another, and never an
+--- received: the candidates it races, and never an
 --- address outside them. Nil and every address's reason when none is
 --- allowed, so the refusal says why each was; an empty list is refused
 --- with its own reason.

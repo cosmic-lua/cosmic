@@ -1220,15 +1220,8 @@ static int put_break (struct encoding *e, int depth) {
 
 /* Sixteen bytes, as the compiler's vector extension holds them: one
  * SSE2 or NEON register, which every target cosmic ships has, so the
- * scans below take sixteen bytes a step with no runtime dispatch. */
+ * scan below takes sixteen bytes a step with no runtime dispatch. */
 typedef unsigned char bytes16 __attribute__((vector_size(16)));
-
-/* Whether any of the sixteen bytes at `s` is 0x80 or above. */
-static bool any_high (const unsigned char *s) {
-  bytes16 v;
-  memcpy(&v, s, sizeof v);
-  return __builtin_reduce_or(v >= 0x80) != 0;
-}
 
 /* Whether any of the sixteen bytes at `s` must be escaped in a JSON
  * string: a control byte, `"` or `\`, or, when `ascii`, one 0x80 or
@@ -1239,30 +1232,6 @@ static bool any_special (const unsigned char *s, bool ascii) {
   bytes16 hit = (bytes16)((v < 0x20) | (v == '"') | (v == '\\'));
   if (ascii) hit |= (bytes16)(v >= 0x80);
   return __builtin_reduce_or(hit) != 0;
-}
-
-/* Whether s[0..n) is UTF-8 (core/chars.h). A short string is read here,
- * its ASCII runs skipped sixteen bytes at a time; a long one goes to
- * simdutf (core/simd_text.h), whose call costs more than a short string
- * takes to read. */
-static bool is_utf8 (const unsigned char *s, size_t n) {
-  if (n >= COSMIC_SIMD_UTF8_MIN) return cosmic_simdutf_is_utf8((const char *)s, n);
-  size_t i = 0;
-  while (i < n) {
-    if (n - i >= 16 && !any_high(s + i)) {
-      i += 16;
-      continue;
-    }
-    if (s[i] < 0x80) {
-      i++;
-      continue;
-    }
-    uint32_t code;
-    size_t width = cosmic_utf8_decode(s + i, n - i, &code);
-    if (width == 0) return false;
-    i += width;
-  }
-  return true;
 }
 
 static const char hex[] = "0123456789abcdef";
@@ -1339,7 +1308,7 @@ static int put_utf8_string (struct encoding *e, const char *s, size_t n) {
 
 /* s[0..n) as a JSON string, refused when it is not UTF-8. */
 static int put_string (struct encoding *e, const char *s, size_t n) {
-  if (!is_utf8((const unsigned char *)s, n)) {
+  if (!cosmic_utf8_valid((const unsigned char *)s, n)) {
     return refuse(e, "cannot encode a string that is not UTF-8");
   }
   return put_utf8_string(e, s, n);
@@ -3274,9 +3243,78 @@ static enum same_kind same_kind_of (lua_State *L, int idx, lua_Integer *count,
   return marked || numbers > 0 ? SAME_ARRAY : SAME_OBJECT;
 }
 
-/* The value of the number at `idx`, a Lua number or a big number, as a
- * double: Json.diff compares numbers so, as tonumber reads a big one. */
-static lua_Number same_number (lua_State *L, int idx) {
+/* A JSON number's text taken apart: 0.d1d2d3... times ten to `point`,
+ * where d1, at `at`, is its first digit that is not 0. Zero has no such
+ * digit: `at` is `end`. A point may stand between two digits. */
+struct decimal {
+  const char *at, *end;
+  int64_t point;
+  bool negative;
+};
+
+/* The farthest an exponent is read: one past it is read as it. No text is
+ * long enough for its digits to bring such a number back, so it still
+ * compares right with every number whose exponent is nearer than it by
+ * more than a text can hold digits, but two past it are told apart by
+ * their digits alone. */
+#define MOST_EXPONENT INT64_C(1000000000000000000)
+
+/* The number `s[0..n)`, which is_json_number accepts, taken apart. */
+static struct decimal decimal_of (const char *s, size_t n) {
+  struct decimal d = { .at = s, .end = s + n, .point = 0, .negative = false };
+  if (n > 0 && *s == '-') {
+    d.negative = true;
+    d.at++;
+  }
+  const char *mark = d.at;
+  while (mark < d.end && *mark != 'e' && *mark != 'E') mark++;
+  int64_t exponent = 0;
+  if (mark < d.end) {
+    const char *c = mark + 1;
+    bool below = *c == '-';
+    if (*c == '-' || *c == '+') c++;
+    /* Under 10^18 there is room for one digit more: 10^19 - 1 fits. */
+    uint64_t size = 0;
+    for (; c < d.end && size < (uint64_t)MOST_EXPONENT; c++) size = size * 10 + (uint64_t)(*c - '0');
+    exponent = size > (uint64_t)MOST_EXPONENT ? MOST_EXPONENT : (int64_t)size;
+    if (below) exponent = -exponent;
+  }
+  d.end = mark;
+  bool fraction = false;
+  for (; d.at < d.end && (*d.at == '0' || *d.at == '.'); d.at++) {
+    if (*d.at == '.') {
+      fraction = true;
+    } else if (fraction) {
+      d.point--;
+    }
+  }
+  for (const char *c = d.at; !fraction && c < d.end && *c != '.'; c++) d.point++;
+  d.point += exponent;
+  return d;
+}
+
+/* How the numbers `a` and `b` compare, exactly: -1, 0 or 1. */
+static int compare_decimals (struct decimal a, struct decimal b) {
+  bool a_zero = a.at == a.end, b_zero = b.at == b.end;
+  if (a_zero && b_zero) return 0;
+  if (a_zero) return b.negative ? 1 : -1;
+  if (b_zero) return a.negative ? -1 : 1;
+  if (a.negative != b.negative) return a.negative ? -1 : 1;
+  int above = a.negative ? -1 : 1;
+  if (a.point != b.point) return a.point > b.point ? above : -above;
+  while (a.at < a.end || b.at < b.end) {
+    if (a.at < a.end && *a.at == '.') a.at++;
+    if (b.at < b.end && *b.at == '.') b.at++;
+    char x = a.at < a.end ? *a.at++ : '0';
+    char y = b.at < b.end ? *b.at++ : '0';
+    if (x != y) return x > y ? above : -above;
+  }
+  return 0;
+}
+
+/* The number at `idx`, a Lua number or a big number, as a double: a big
+ * one as tonumber reads its text. */
+static lua_Number nearest_double (lua_State *L, int idx) {
   if (lua_type(L, idx) == LUA_TNUMBER) return lua_tonumber(L, idx);
   lua_Number x = 0;
   if (lua_getiuservalue(L, idx, 1) == LUA_TSTRING && lua_stringtonumber(L, lua_tostring(L, -1)) != 0) {
@@ -3285,6 +3323,45 @@ static lua_Number same_number (lua_State *L, int idx) {
   }
   lua_pop(L, 1);
   return x;
+}
+
+/* The integer or big number at `idx` taken apart: the text of an integer
+ * is written to `buffer`. Pushes one value, which holds a big one's text. */
+static struct decimal push_decimal (lua_State *L, int idx, char buffer[32]) {
+  size_t n;
+  const char *s = buffer;
+  if (lua_isinteger(L, idx)) {
+    n = (size_t)snprintf(buffer, 32, LUA_INTEGER_FMT, (LUAI_UACINT)lua_tointeger(L, idx));
+    lua_pushnil(L);
+  } else {
+    lua_getiuservalue(L, idx, 1);
+    s = lua_tolstring(L, -1, &n);
+  }
+  return decimal_of(s, n);
+}
+
+/* How the numbers at `a` and `b`, each a Lua number or a big number,
+ * compare: -1, 0 or 1, or 2 where one is NaN. Exactly, but where one is a
+ * float: a float is the double nearest what a text said, so both are
+ * compared as doubles. */
+static int compare_numbers (lua_State *L, int a, int b) {
+  bool floats = (lua_type(L, a) == LUA_TNUMBER && !lua_isinteger(L, a)) ||
+                (lua_type(L, b) == LUA_TNUMBER && !lua_isinteger(L, b));
+  if (floats) {
+    lua_Number x = nearest_double(L, a), y = nearest_double(L, b);
+    if (x != x || y != y) return 2;
+    return x < y ? -1 : x > y;
+  }
+  if (lua_isinteger(L, a) && lua_isinteger(L, b)) {
+    lua_Integer x = lua_tointeger(L, a), y = lua_tointeger(L, b);
+    return x < y ? -1 : x > y;
+  }
+  char a_buffer[32], b_buffer[32];
+  struct decimal x = push_decimal(L, a, a_buffer);
+  struct decimal y = push_decimal(L, b, b_buffer);
+  int found = compare_decimals(x, y);
+  lua_pop(L, 2);
+  return found;
 }
 
 /* Whether the values at `a` and `b`, `level` tables deep, are one JSON
@@ -3301,8 +3378,11 @@ static int same_values (lua_State *L, int a, int b, int level) {
   if (ka == SAME_OTHER || kb == SAME_OTHER) return -1;
   if (ka != kb) return 0;
   if (ka == SAME_NUMBER) {
-    lua_Number x = same_number(L, a), y = same_number(L, b);
-    return x == y || (x != x && y != y);
+    int found = compare_numbers(L, a, b);
+    if (found != 2) return found == 0;
+    /* NaN is itself, so that no value differs from itself. */
+    lua_Number x = nearest_double(L, a), y = nearest_double(L, b);
+    return x != x && y != y;
   }
   if (ka == SAME_SCALAR) return lua_rawequal(L, a, b);
   if (level + 1 > MAX_DEPTH) return -1;
@@ -3391,6 +3471,25 @@ static int json_as_number (lua_State *L) {
   return 1;
 }
 
+/* compare_numbers(a, b): -1, 0 or 1 as `a` is below, equal to or above
+ * `b`, each a Lua number or a big number; nil where one is anything else,
+ * or NaN. */
+static int json_compare_numbers (lua_State *L) {
+  for (int i = 1; i <= 2; i++) {
+    if (lua_type(L, i) != LUA_TNUMBER && luaL_testudata(L, i, NUMBER_TYPE) == NULL) {
+      lua_pushnil(L);
+      return 1;
+    }
+  }
+  int found = compare_numbers(L, 1, 2);
+  if (found == 2) {
+    lua_pushnil(L);
+  } else {
+    lua_pushinteger(L, found);
+  }
+  return 1;
+}
+
 /* The text of the big number at `idx`, on the stack. */
 static int number_tostring (lua_State *L) {
   luaL_checkudata(L, 1, NUMBER_TYPE);
@@ -3425,6 +3524,7 @@ static const luaL_Reg module[] = {
   {"with_holes", json_with_holes}, {"classify", json_classify},
   {"same", json_same},
   {"number", json_number},     {"as_number", json_as_number},
+  {"compare_numbers", json_compare_numbers},
   {NULL, NULL},
 };
 

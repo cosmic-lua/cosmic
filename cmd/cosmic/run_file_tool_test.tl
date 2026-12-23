@@ -254,6 +254,12 @@ local function test_a_lua_file_is_refused_and_not_run(tmp: string)
   assert(other.code == 1 and other.stdout == "" and
       (other.stderr or ""):find("is not a Teal source: cosmic runs files that end in .tl", 1, true) ~= nil,
     tostring(other.stderr))
+  -- A directory that holds a program is refused with the file that runs it.
+  assert(Fs.mkdirs(root .. "/cmd/hi"))
+  assert(Fs.write(root .. "/cmd/hi/main.tl", "return function(): integer return 0 end\n"))
+  local program = run_in(root, "cmd/hi")
+  assert(program.code == 1 and (program.stderr or ""):find("; did you mean cmd/hi/main.tl?", 1, true) ~= nil,
+    tostring(program.stderr))
 end
 
 --- A `.lua` file beside a Teal module is no module of the program: the build stages Teal, so a `require` of it is

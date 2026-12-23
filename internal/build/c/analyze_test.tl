@@ -4,6 +4,9 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local c = require("internal.build.c")
+local gen_syscalls = require("internal.build.gen_syscalls")
+local type Landed = require("internal.build.landed")
+local landed_fixture = require("internal.build.landed_fixture")
 
 --- The pinned zig, which a check starts itself where it is installed, and the headers the core's C is read with.
 Test.policy{
@@ -87,4 +90,55 @@ local function test_a_dump_has_a_slot_until_none_is_left()
   assert(not c.analysis_next(3, 2, 3, 4), "the analyzer took the dumps' slot")
   assert(not c.analysis_next(3, 2, 0, 1), "with one slot the dumps go first")
   assert(c.analysis_next(0, 2, 0, 1))
+end
+
+--- A file whose compile reads what it read where main's checks ran passes the analyzer there, and is not analyzed; a
+--- tree whose every file is so is not compiled either. One file changed has the others dumped again and not analyzed.
+local function test_what_main_checked_is_not_checked_again(tmp: string)
+  local source = landed_fixture.new()
+  source:hold_code(tmp, { "internal.build.c" })
+  for _, path in ipairs({ "bin/zig.pin", "ci/cosmic-driver.pin" }) do
+    source:hold(tmp, path, assert(Fs.read(root .. "/" .. path)))
+  end
+  -- What only the analyzer finds, and what every dump finds under the core's warnings.
+  source:hold(tmp, "analyzed.c", dereferenced)
+  source:hold(tmp, "dumped.c", "int unread(void);\nint unread(void) {\n  int value = 1;\n  return 0;\n}\n")
+  local files = { "analyzed.c", "dumped.c" }
+  --- Whether each file passes in a run with a memo of its own, by its name.
+  local function passes(store: Sqlite.Handle, asked: boolean): {string: boolean}
+    local out: mut {string: boolean} = {}
+    local landed = if asked then function(): Landed? return source:landed(tmp) end else nil end
+    for _, outcome in ipairs(c.check(tmp, files, nil, nil, store, { ["analyzed.c"] = true }, true, landed)) do
+      local findings = outcome.findings
+      out[outcome.file] = findings ~= nil and #findings == 0
+    end
+    return out
+  end
+  local store = assert(Sqlite.open(":memory:", { writable = true }))
+  local none = passes(assert(Sqlite.open(":memory:", { writable = true })), false)
+  assert(none["analyzed.c"] ~= true and none["dumped.c"] ~= true, "the files hold nothing to find")
+  local all = passes(store, true)
+  assert(all["analyzed.c"] == true and all["dumped.c"] == true, "a file main checked was checked again")
+  -- The next run finds it in the memo, and asks no base.
+  local before = source.asked
+  all = passes(store, true)
+  assert(all["analyzed.c"] == true and all["dumped.c"] == true and source.asked == before)
+
+  assert(Fs.write(tmp .. "/analyzed.c", "/* changed */\n" .. dereferenced))
+  local one = passes(assert(Sqlite.open(":memory:", { writable = true })), true)
+  assert(one["analyzed.c"] ~= true, "a changed file was not analyzed")
+  assert(one["dumped.c"] ~= true, "what every file refers to was not read again")
+  assert(Fs.write(tmp .. "/analyzed.c", dereferenced))
+  -- The rules, the compiler, what every file is held to beside its own reads, and a file that is gone.
+  for _, path in ipairs({ "internal/build/c/rules.tl", "bin/zig.pin", gen_syscalls.targets[1]!.target.header, "vendor/gone.inc" }) do
+    local text = source.files[path]
+    if text == nil then
+      source.files[path] = ""
+    else
+      assert(Fs.write(tmp .. "/" .. path, text .. "\n"))
+    end
+    local moved = passes(assert(Sqlite.open(":memory:", { writable = true })), true)
+    assert(moved["analyzed.c"] ~= true and moved["dumped.c"] ~= true, "a change to " .. path .. " did not check the files")
+    if text ~= nil then assert(Fs.write(tmp .. "/" .. path, text)) end
+  end
 end
