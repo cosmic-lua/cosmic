@@ -200,7 +200,7 @@ local function read(v: Json.Value): string, {Json.Value}?, {string: Json.Value}?
   if v is string then return "string", nil, nil end
   if v is boolean then return "boolean", nil, nil end
   if v is number then
-    if math.type(v) == "integer" or (v == math.floor(v) and v > -2 ^ 63 and v < 2 ^ 63) then
+    if math.type(v) == "integer" or (v > -2 ^ 63 and v < 2 ^ 63 and v == math.floor(v)) then
       return "integer", nil, nil
     end
     return "number", nil, nil

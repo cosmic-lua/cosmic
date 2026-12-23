@@ -309,7 +309,10 @@ local function apply_pax(fields: {string:string}, f: Fields): (true) | (nil, Fai
       if n == nil or n < 0 then return nil, Failure.new("tar: bad pax size '" .. value .. "'") end
       f.size = n
     elseif key == "mtime" then
-      f.mtime = math.tointeger(math.floor(tonumber(value) or f.mtime)) or f.mtime
+      local seconds = tonumber(value)
+      if seconds ~= nil and seconds >= -2 ^ 63 and seconds < 2 ^ 63 then
+        f.mtime = math.floor(seconds)
+      end
     elseif key == "uid" then
       f.uid = math.tointeger(tonumber(value)) or f.uid
     elseif key == "gid" then

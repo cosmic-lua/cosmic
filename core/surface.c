@@ -1,6 +1,7 @@
 #include "surface.h"
 
 #include <errno.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -928,6 +929,31 @@ static bool mark_inert (lua_State *L) {
   return !full;
 }
 
+/* Returns `x` rounded by `round` as an integer, or raises: Lua's own
+ * `math.floor` and `math.ceil` return a float where no integer equals the
+ * result (1e300, an infinity, NaN), and their declared type is an integer. */
+static int whole (lua_State *L, lua_Number (*round)(lua_Number)) {
+  if (lua_isinteger(L, 1)) {
+    lua_settop(L, 1);
+    return 1;
+  }
+  lua_Number x = round(luaL_checknumber(L, 1));
+  /* False of a NaN too. */
+  if (!(x >= -0x1p63 && x < 0x1p63)) {
+    return luaL_argerror(L, 1, "number has no integer representation");
+  }
+  lua_pushinteger(L, (lua_Integer)x);
+  return 1;
+}
+
+static int surface_floor (lua_State *L) {
+  return whole(L, floor);
+}
+
+static int surface_ceil (lua_State *L) {
+  return whole(L, ceil);
+}
+
 lua_State *cosmic_surface_open (const char *logical_executable) {
   lua_State *L = luaL_newstate();
   if (L == NULL) {
@@ -951,6 +977,12 @@ lua_State *cosmic_surface_open (const char *logical_executable) {
   open_library(L, LUA_TABLIBNAME, luaopen_table, 1);
   open_library(L, LUA_STRLIBNAME, luaopen_string, 1);
   open_library(L, LUA_MATHLIBNAME, luaopen_math, 1);
+  lua_getglobal(L, LUA_MATHLIBNAME);
+  lua_pushcfunction(L, surface_floor);
+  lua_setfield(L, -2, "floor");
+  lua_pushcfunction(L, surface_ceil);
+  lua_setfield(L, -2, "ceil");
+  lua_pop(L, 1);
   open_library(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);
   lua_pushcfunction(L, cosmic_must);
   lua_setglobal(L, "must");

@@ -1299,7 +1299,7 @@ local class Socket
     local scores = (map.home_params or {}).region_score or {}
     local function scored(id: integer, d: integer): integer
       local score = scores[id]
-      if score ~= nil and score > 0 then return math.floor(d * score) end
+      if score ~= nil and score > 0 then return math.floor(math.min(d * score, 2.0 ^ 62)) end
       return d
     end
     local history: mut {Report} = {}

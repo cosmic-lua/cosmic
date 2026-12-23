@@ -42,8 +42,8 @@ returns and writes of a record's field. [`doc/testing.md`] has the
 limits. Of the open programs:
 
 - it fails the fixed field.
-- it reports the comparator, the computed pattern, the large float and
-  the field that is never given, and fails nothing.
+- it reports the comparator, the computed pattern and the field that is
+  never given, and fails nothing.
 - it misses the coroutine, because it does not check a parameter of the
   type `Yielder` (`lang-boundaries-thread-kind-for-coroutine`).
 - it misses the chunk of `load`, because Lua loaded at run time holds no
@@ -136,25 +136,6 @@ cosmic sort_shrinks.tl
 
 ```output
 nil	number
-```
-
-### math.floor and math.ceil return a float past the integers
-
-Todo `lang-floor-of-a-large-float`. Both are declared to return an
-`integer`. Lua returns a float where the rounded value fits no integer,
-as for `1e300`, an infinity and NaN.
-
-```teal file=floor.tl
-local most: integer = math.floor(1e300)
-print(math.type(most), math.type(math.ceil(1 / 0)))
-```
-
-```sh
-cosmic floor.tl
-```
-
-```output
-float	float
 ```
 
 ### a position capture of a computed pattern is an integer
@@ -467,6 +448,23 @@ cosmic metatable_kind.tl
 
 ```output
 nil
+```
+
+### math.floor and math.ceil return a float past the integers
+
+Both return an integer, or raise where no integer equals the result.
+Lua returns a float there.
+
+```teal file=floor.tl
+print(math.type(math.floor(1.5)), pcall(math.floor, 1e300))
+```
+
+```sh
+cosmic floor.tl
+```
+
+```output
+integer	false	bad argument #1 to 'math.floor' (number has no integer representation)
 ```
 
 [`doc/design.md`]: ../../design.md

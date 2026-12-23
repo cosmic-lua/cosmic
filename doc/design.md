@@ -406,6 +406,8 @@ either direction.
 the global environment holds Lua's pure libraries and nothing that
 reaches outside the process: `string`, `table`, `math`, `utf8`,
 `coroutine`, and the base functions minus `dofile` and `loadfile`.
+`math.floor` and `math.ceil` return an integer or raise: Lua's return a
+float where no integer equals the result.
 `package` keeps `loaded`, `preload`, and `searchers`, and the one
 searcher reads the database. `path`, `cpath`, `loadlib`, and
 `searchpath` do not exist. reading or writing one raises an error that

@@ -1345,8 +1345,12 @@ local class Client is Types.Source
     if err ~= nil and err ~= "" then
       return nil, Failure.new("tailscale: ping " .. address .. ": " .. err)
     end
+    local seconds = wire.LatencySeconds or 0
+    if not (seconds >= 0 and seconds < 1e9) then
+      return nil, Failure.new("tailscale: ping " .. address .. ": a latency of " .. tostring(seconds) .. " seconds")
+    end
     return {
-      latency_ns = math.floor((wire.LatencySeconds or 0) * 1e9 + 0.5),
+      latency_ns = math.floor(seconds * 1e9 + 0.5),
       endpoint = nonempty(wire.Endpoint),
       derp_region = nonempty(wire.DERPRegionCode),
       peer_relay = nonempty(wire.PeerRelay),
