@@ -340,6 +340,47 @@ local function test_a_gsub_function_of_a_computed_pattern_may_be_given_nil_after
   end
 end
 
+--- A function given by name, by a field or as a literal is held to the strings `gsub` passes for each parameter it has.
+local function test_every_parameter_of_a_gsub_function_takes_what_the_captures_give()
+  local head = "local p = \"(%w)(%w)(%w)(%w)\" .. (arg[1] or \"\")\nlocal record M end\n"
+  local function says(source: string, codes: string)
+    local r = run(head .. source)
+    assert(Programs.codes(r) == codes, Programs.codes(r) .. " for " .. source)
+  end
+  for _, given in ipairs({
+      { params = "", codes = "" }, { params = "a: string", codes = "" }, { params = "a: string, b?: string", codes = "" },
+      { params = "a: string, b: string?, c: string?, d: string?, e: string?", codes = "" },
+      { params = "...: string", codes = "" }, { params = "a: string?, ...: string?", codes = "" },
+      { params = "a: string, b?: integer", codes = "not_assignable" },
+      { params = "a: string, b?: string, c?: string, d?: integer", codes = "not_assignable" },
+      { params = "a: string, ...: integer", codes = "not_assignable" }, { params = "...: integer", codes = "not_assignable" },
+      { params = "a: string, b: string", codes = "nil_not_allowed" },
+  }) do
+    local body = "(" .. given.params .. "): string return \"x\" end"
+    says("print(((\"abcd\"):gsub(p, function" .. body .. ")))\n", given.codes)
+    says("local function f" .. body .. "\nprint((string.gsub(\"abcd\", p, f)))\n", given.codes)
+    says("function M.f" .. body .. "\nprint(((\"abcd\"):gsub(p, M.f, 1)))\n", given.codes)
+  end
+  says("print(((\"abcd\"):gsub(p, \"x\")))\nlocal t: {string: string} = {}\nprint(((\"abcd\"):gsub(p, t)))\n", "")
+end
+
+local function test_next_in_a_for_walks_a_map_and_says_what_walks_the_rest()
+  local head = "local record Row is {string}\n  size: integer\nend\nlocal record Plain\n  a: integer\nend\n" ..
+    "local enum E\n  \"a\"\n  \"b\"\nend\n"
+  local function told(given: string, fix: string)
+    local r = run(head .. "local function f(xs: " .. given .. ")\n  for k, v in next, xs do print(k, v) end\nend\nprint(f)\n")
+    local e = assert(r.errors[1], given)
+    assert(#r.errors == 1 and e.msg:find("`next` walks a map", 1, true) ~= nil and e.fix:find(fix, 1, true) ~= nil, e.msg .. e.fix)
+  end
+  told("{string}", "walk an array with `for i, v in ipairs(xs) do`")
+  told("{string}?", "walk an array with `for i, v in ipairs(xs) do`")
+  told("Row", "and read the named fields by name")
+  told("Plain", "read its fields by name")
+  told("E", "give `next` a map")
+  told("string", "give `next` a map")
+  assert(Programs.codes(run("local m: {string: integer} = {}\nfor k, v in next, m do print(k, v) end\n")) == "")
+end
+
 local function test_a_nil_that_a_function_given_meets_is_told_where_it_is()
   local function told(source: string, msg: string, fix: string)
     local r = run(source)
@@ -352,6 +393,10 @@ local function test_a_nil_that_a_function_given_meets_is_told_where_it_is()
       "print((\"abc\"):gsub(p, swap))\n", "may be called with nil as its argument 2", "declare that parameter `string?`")
   told("local function each(f: function(string?): string)\n  print(f(nil))\nend\neach(string.upper)\n",
     "may be called with nil as its argument 1", "pass a function of your own")
+  told("local up = string.upper\nlocal function each(f: function(string?): string)\n  print(f(nil))\nend\neach(up)\n",
+    "may be called with nil as its argument 1", "pass a function of your own")
+  told("local fs: {function(string): string} = { string.upper }\nlocal gs: {function(string?): string} = fs\nprint(gs)\n",
+    "a function in it takes `string` where it may be called with nil", "give a value of type")
   -- a nil deeper in the parameter is not the parameter's own
   told("local function each(f: function(function(): string?))\n  f(function(): string? return nil end)\nend\n" ..
       "each(function(get: function(): string) print(get()) end)\n", "a value in it that may be nil", "give a value of type")
