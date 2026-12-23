@@ -707,32 +707,26 @@ local function test_stopping_closes_idle_connections_at_once()
   local idle_ended: boolean = false
   local in_flight: Got? = nil
   local release: boolean = false
-  assert(Server.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
-    idle_ns = Clock.seconds(60),
-    handle = function(req: Server.Request): Server.Reply
-      if req.path == "/slow" then
-        while not release do assert(Clock.sleep(Clock.ms(5))) end
-      end
-      return { status = 200, body = "ok" }
-    end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local listening = assert(addresses[1], "the server listens")
-      local idle = peer(listening)
-      send(idle, get("/"))
-      assert(reply(idle).status == 200)
-      local busy = peer(listening)
-      send(busy, get("/slow"))
-      assert(Clock.sleep(Clock.ms(20)))
-      Poll.spawn(function()
-        idle_ended = ended(idle)
-        release = true
-        in_flight = reply(busy)
-        assert(ended(busy))
-      end)
-      server:stop()
-    end,
-  })
+  serving(function(req: Server.Request): Server.Reply
+    if req.path == "/slow" then
+      while not release do assert(Clock.sleep(Clock.ms(5))) end
+    end
+    return { status = 200, body = "ok" }
+  end, function(address: Net.Address)
+    local idle = peer(address)
+    send(idle, get("/"))
+    assert(reply(idle).status == 200)
+    local busy = peer(address)
+    send(busy, get("/slow"))
+    assert(Clock.sleep(Clock.ms(20)))
+    -- Read once the server stops, as it does when this returns.
+    Poll.spawn(function()
+      idle_ended = ended(idle)
+      release = true
+      in_flight = reply(busy)
+      assert(ended(busy))
+    end)
+  end, { idle_ns = Clock.seconds(60) })
   assert(idle_ended)
   local in_flight_value = in_flight
   assert(in_flight_value ~= nil, "the reply in flight never came")
