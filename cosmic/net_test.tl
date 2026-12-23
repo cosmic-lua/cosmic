@@ -771,6 +771,90 @@ local function test_in_a_run_a_waiting_read_ends_when_its_task_is_cancelled()
   assert(Test.chunk(p.accepted) == "after", "the connection is usable after the run")
 end
 
+--- A cancelled task's accept fails though a connection is queued, which it
+--- leaves for the next call.
+local function test_a_cancelled_tasks_accept_leaves_a_queued_connection()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local _client <close> = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+  assert(Poll.readable(server.fd, Clock.seconds(5)))
+  local kind = ""
+  Poll.run(function()
+    local task = Poll.spawn(function()
+      local slept, _ = Clock.sleep(Clock.seconds(5))
+      assert(not slept)
+      local conn, why = server:accept()
+      assert(conn == nil, "a cancelled task took a connection")
+      kind = why.kind
+    end)
+    assert(Clock.sleep(0))
+    task:cancel()
+    assert(task:join())
+  end)
+  assert(kind == "cancelled", kind)
+  local _conn <close> = assert(server:accept(0))
+end
+
+--- So does one whose wait has ended, but that is cancelled before it goes on.
+local function test_an_accept_cancelled_as_its_connection_comes_leaves_it()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local kind = ""
+  Poll.run(function()
+    -- Waits first, so the connection wakes it first, in the same turn.
+    local accepting: Poll.Task?
+    local cancelling = Poll.spawn(function()
+      assert(Poll.readable(server.fd, Clock.seconds(5)))
+      assert(accepting):cancel()
+    end)
+    assert(Clock.sleep(0))
+    local waiting = Poll.spawn(function()
+      local conn, why = server:accept()
+      assert(conn == nil, "a cancelled task took a connection")
+      kind = why.kind
+    end)
+    accepting = waiting
+    assert(Clock.sleep(0))
+    local _client <close> = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+    assert(cancelling:join())
+    assert(waiting:join())
+  end)
+  assert(kind == "cancelled", kind)
+  local _conn <close> = assert(server:accept(0))
+end
+
+--- A task that takes one queued connection after another gives the others
+--- a turn, so one of them can cancel it.
+local function test_an_accept_that_never_waits_can_be_cancelled()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local clients: mut {Net.Conn} = {}
+  for _ = 1, 20 do
+    local client = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+    clients[#clients + 1] = client
+  end
+  local kind = ""
+  Poll.run(function()
+    local taking = Poll.spawn(function()
+      for _ = 1, #clients do
+        local conn, why = server:accept()
+        if conn == nil then
+          kind = why.kind
+          return
+        end
+        assert(conn:close())
+        -- Work that waits for nothing, far longer in all than a task may hold the run.
+        local began = Clock.monotonic_ns()
+        while Clock.monotonic_ns() - began < Clock.ms(5) do end
+      end
+    end)
+    assert(Clock.sleep(Clock.ms(1)))
+    taking:cancel()
+    assert(taking:join())
+  end)
+  assert(kind == "cancelled", kind)
+  for _, client in ipairs(clients) do
+    local _, _ = client:close()
+  end
+end
+
 --- A read waiting in a task whose connection another task closes ends
 --- "net: the connection is closed", even where a new connection has taken the
 --- same descriptor number with data waiting, which it leaves alone.

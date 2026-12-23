@@ -8,7 +8,7 @@ The Linux lane runs the test suite on a checked core (ReleaseSafe, full
 undefined-behavior checking, Lua's own assertions), the static analyzer, and
 a walk of every allocation-failure path. Nothing checks memory safety: Zig
 ships no address sanitizer, so such a lane needs a compiler outside the
-pinned production toolchain. curl, c-ares and AWS-LC's TLS layer grew the C
+pinned production toolchain. c-ares and AWS-LC's TLS layer grew the C
 that faces the network.
 
 ## question

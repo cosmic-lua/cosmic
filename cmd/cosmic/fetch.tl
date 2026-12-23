@@ -144,8 +144,7 @@ function verb.redirect_protocols(url: string, allow_downgrade: boolean): {string
 end
 
 function verb.refusal(why: string, protocols: {string}?): string
-  if protocols ~= nil and (why:find('Protocol "http" is disabled (in redirect)', 1, true) ~= nil or
-      why:find("a redirect to http, a scheme opts.redirect_protocols does not allow", 1, true) ~= nil) then
+  if protocols ~= nil and why:find("a redirect to http, a scheme opts.redirect_protocols does not allow", 1, true) ~= nil then
     return "refused a redirect from https to http (--allow-downgrade follows it)"
   end
   return why
@@ -221,7 +220,7 @@ end
 --- `text` with every byte a terminal would act on -- below 0x20 but a
 --- tab and a newline, and 0x7f -- written `\xNN`, so a hostile server's
 --- header cannot inject an escape sequence or a line of its own. A
---- newline passes because it is harmless here: curl splits header lines
+--- newline passes because it is harmless here: header lines are split
 --- at it, and `fetch head` splits a joined Set-Cookie value at it and
 --- prefixes each piece with the header name, so a newline never starts a
 --- line the server chose.
@@ -334,7 +333,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if cacert ~= nil then
     local text, why = Flags.read(cacert)
     if text == nil then
-      complain("--cacert: " .. why)
+      complain("--cacert: " .. tostring(why))
       return bare.undone
     end
     ca = text

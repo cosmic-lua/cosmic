@@ -2272,18 +2272,89 @@ local u = 0
 return { State.ON, State.LOST, M.Code.OK, u }]])
 end
 
---- A `for x in list do` is a loop over `ipairs(list)` that the checker marked, written on the line it has.
-local function test_a_for_over_a_list_is_written_as_ipairs()
+--- A `for x in list do` that the checker marked is a numeric loop, on the lines it has.
+local function test_a_for_over_a_list_is_written_as_a_numeric_loop()
   local source = "local xs: {string} = {\"a\", \"b\"}\nfor s in xs do\n  print(s)\nend\nlocal ys: {{integer}} = {{1}}\n" ..
     "for row in ys do for v in row do print(v) end end\n"
   local checked = Programs.run(source)
   assert(#checked.before == 0 and Programs.codes(checked) == "", Programs.codes(checked))
   local lists = checked.result.lists
   local written = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, nil, nil, nil, lists).text
-  assert(written:find("for _, s in ipairs(xs) do", 1, true) ~= nil, written)
-  assert(written:find("for _, row in ipairs(ys) do for _, v in ipairs(row) do", 1, true) ~= nil, written)
+  assert(written:find("\ndo local __cosmic_list = xs for __cosmic_i = 1, 9223372036854775807 do " ..
+      "local s = __cosmic_list[__cosmic_i] if s == nil then break end\n   print(s)\nend end\n", 1, true) ~= nil, written)
+  assert(written:find("__cosmic_list = ys .* __cosmic_list = row .* print%(v%) end end end end") ~= nil, written)
   local plain = Codegen.generate(checked.chunk, checked.scoped).text
   assert(plain:find("for s in xs do", 1, true) ~= nil, plain)
+end
+
+--- Each way a loop over `ipairs` can end, nest, shadow and hold its array, with no `ipairs` left in the Lua.
+local function test_a_loop_over_ipairs_is_written_as_a_numeric_loop_that_means_the_same()
+  local source = program(
+    "local seen: {string} = {}",
+    "local function note(...: any) local t = {} for i = 1, select(\"#\", ...) do t[i] = tostring((select(i, ...))) end",
+    "  seen[#seen + 1] = table.concat(t, \" \") end",
+    "local calls = 0",
+    "local function made(): {integer}, string calls = calls + 1 return { 7, 8, nil, 9 }, \"more\" end",
+    "for i, x in ipairs(made()) do note(i, x) end",
+    "local xs = { 1, 2, 3, 4 }",
+    "for _, x in ipairs(xs) do if x == 2 then continue end if x == 4 then break end note(x) end",
+    "for i in ipairs(xs) do note(\"i\", i) if i == 2 then break end end",
+    "for _, xs in ipairs({ { 5 }, { 6 } }) do for _, x in ipairs(xs) do note(x) end end",
+    "for _, xs in ipairs(xs) do note(xs) end",
+    "for x, x in ipairs({ \"same\" }) do note(x) end",
+    "for __cosmic_list, x in ipairs({ \"index\" }) do note(__cosmic_list, x) end",
+    "for _, __cosmic_list_ in ipairs({ \"outer\" }) do for _, x in ipairs({ \"inner\" }) do note(__cosmic_list_, x) end end",
+    "for _, x in ipairs(xs) do xs = {} note(\"held\", x) end",
+    "for i, x in ipairs(setmetatable({}, { __index = function(_, k) return if k < 3 then k * 10 else nil end end })) do",
+    "  note(i, x) end",
+    "local fs = {}",
+    "for i, x in ipairs({ \"a\", \"b\" }) do fs[i] = function() return x end end",
+    "note(fs[1](), fs[2]())",
+    "local function first(ys) for _, y in ipairs(ys) do return y end end",
+    "note(first({ false }), first({}))",
+    "for _, x in ipairs({",
+    "  1,",
+    "}) do",
+    "  note(x)",
+    "end",
+    "return table.concat(seen, \",\"), calls")
+  local text = generated(source).text
+  assert(text:find("ipairs(", 1, true) == nil, text)
+  local seen, calls = assert(load(text, "=t", "t"))()
+  assert(seen == "1 7,2 8,1,3,i 1,i 2,5,6,1,2,3,4,same,1 index,outer inner,held 1,held 2,held 3,held 4,1 10,2 20,a b,false,1", tostring(seen))
+  assert(calls == 1, "the array is evaluated once")
+end
+
+--- A loop written over several lines keeps each piece on its line, and a `return` may end a body with a `continue`.
+local function test_a_loop_over_a_list_keeps_its_lines_and_its_continue()
+  local text = generated("for i,\n  x in\n  ipairs(\n    xs\n  )\ndo\n  if x then continue end\n  return i\nend\nlast()\n").text
+  local lines: mut {string} = {}
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
+  local function at(want: string): integer
+    for n, line in ipairs(lines) do
+      if line:find(want, 1, true) ~= nil then return n end
+    end
+    return 0
+  end
+  assert(at("xs") == 4 and at("goto continue") == 7 and at("do return i end") == 8 and at("::continue:: end end") == 9 and
+      at("last()") == 10, text)
+  assert(load(text, "=t", "t"), text)
+end
+
+--- A loop that is not over the global `ipairs` of one value, or that binds more than two names, is the generic one.
+local function test_a_loop_over_another_iterator_stays_generic()
+  for _, source in ipairs({
+      "local ipairs = pairs for i, x in ipairs({ 1 }) do print(i, x) end",
+      "ipairs = pairs for i, x in ipairs({ 1 }) do print(i, x) end",
+      "for i, x, y in ipairs({ 1 }) do print(i, x, y) end",
+      "for i, x in ipairs({ 1 }, 2) do print(i, x) end",
+      "for i, x in pairs({ 1 }) do print(i, x) end",
+  }) do
+    local text = generated(source).text
+    assert(text:find(" in %a+%({ 1 }.*%) do") ~= nil, text)
+  end
 end
 
 local function test_the_least_integer_is_written_so_that_it_reads_back_an_integer()

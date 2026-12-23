@@ -409,7 +409,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
   local _, _ = Fs.remove(building .. ".vacuumed")
   local opened, open_trouble = Sqlite.open(building, { writable = true })
   if opened == nil then
-    return nil, building .. ": " .. tostring(open_trouble)
+    return nil, tostring(open_trouble)
   end
   -- Written aside, read back whole and removed, and begun again from nothing if a build is cut short: a journal
   -- on disk and a sync at each commit would only cost time. MEMORY, not OFF, which a defensive handle refuses.

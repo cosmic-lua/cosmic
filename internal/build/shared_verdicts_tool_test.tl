@@ -560,6 +560,24 @@ local function test_a_row_whose_key_this_checkout_does_not_reach_does_not_stand(
   assert(second:find("host kernel %x+, host %x+, system %x+, runtime %x+") ~= nil, second)
 end
 
+--- A run whose workers nothing holds to what they declare shares through a cache it names, unless it was told to
+--- share only what a sandbox held: an edit of a file no test declares may move what such a test says.
+local function test_an_unsandboxed_run_may_be_told_to_share_nothing(tmp: string)
+  local env = environment()
+  env["COSMIC_TEST_SANDBOX"], env["FLAVOUR"], env["OUTSIDE"] = "0", "sweet", tmp
+  env["COSMIC_VERDICT_CACHE"] = tmp .. "/verdicts.db"
+  env["COSMIC_TEST_NO_SHARED"] = "unsandboxed"
+  checkout(tmp .. "/first", "one\n")
+  local told = run(tmp .. "/first", tmp .. "/first.out", env, { "suite/reads_test.tl" })
+  assert(told:find("sharing no verdicts", 1, true), told)
+  assert(not assert(Fs.status(tmp .. "/verdicts.db")).exists, "the run kept verdicts")
+  env["COSMIC_TEST_NO_SHARED"] = nil
+  checkout(tmp .. "/second", "one\n")
+  local untold = run(tmp .. "/second", tmp .. "/second.out", env, { "suite/reads_test.tl" })
+  assert(not untold:find("sharing no verdicts", 1, true), untold)
+  assert(assert(Fs.status(tmp .. "/verdicts.db")).exists, "the run kept no verdicts")
+end
+
 --- A cache whose pages are overwritten is said so once and done without: the run runs what it must, passes, and
 --- empties the file in its place, which the next run fills.
 local function test_a_damaged_cache_is_done_without_and_emptied(tmp: string)
