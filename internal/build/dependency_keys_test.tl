@@ -389,31 +389,43 @@ local function test_a_stage_of_a_template_moves_the_compile_key_with_the_module_
   end), "the module gone")
 end
 
---- A module with a declaration beside its source: the keys hold both, and what each requires. A build refuses the pair, so
---- the declaration's row is written here.
+--- A module with a declaration beside its source: the keys of one that requires it hold both, and what each requires. A
+--- build refuses the pair, so the declaration's row is written here.
 local function test_the_keys_of_a_module_hold_the_declaration_beside_its_source()
   local root = assert(Fs.mkdtemp("cosmic-dependency-keys-pair-"))
-  assert(Fs.write(root .. "/m1.tl", source_of(1, 0, 1, false)))
+  -- m2 requires m1, whose source requires m5; the declaration m4 requires m3.
+  assert(Fs.write(root .. "/m1.tl", source_of(1, 1 << 4, 1, false)))
   assert(Fs.write(root .. "/m2.tl", source_of(2, 1, 1, false)))
   assert(Fs.write(root .. "/m3.tl", source_of(3, 0, 1, false)))
-  assert(Fs.write(root .. "/m4.d.tl", source_of(4, 4, 1, true)))
+  assert(Fs.write(root .. "/m4.d.tl", source_of(4, 1 << 2, 1, true)))
+  assert(Fs.write(root .. "/m5.tl", source_of(5, 0, 1, false)))
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
   assert(importer.derive(handle))
-  local function key_of(): plans.Keys
+  local seen: mut {plans.Keys} = {}
+  -- The keys of m2 now, each other than any before.
+  local function fresh(what: string)
     local modules = assert(plans.collect(handle.db))
-    return assert(assert(plans.dependency_keys(handle.db, modules, "pair-test"))["m2"])
+    local now = assert(assert(plans.dependency_keys(handle.db, modules, "pair-test"))["m2"])
+    for _, before in ipairs(seen) do
+      assert(now.key ~= before.key, what .. " moved no compile key")
+      assert(now.graph ~= before.graph, what .. " moved no graph key")
+    end
+    seen[#seen + 1] = now
   end
-  local alone = key_of()
-  -- m4's declaration, which requires m3, is m1's too.
+  fresh("nothing")
+  -- m4's declaration is m1's too.
   assert(handle.db:run("INSERT INTO derived (path, file, kind, origin, from_hash, source, source_hash) " ..
       "SELECT 'm1', 'm1.d.tl', kind, origin, from_hash, source, source_hash FROM inputs WHERE path = 'm4'"))
-  local paired = key_of()
-  assert(paired.key ~= alone.key and paired.graph ~= alone.graph, "the declaration moved no key")
+  fresh("the declaration")
   assert(handle.db:run("DELETE FROM requires WHERE source_hash = (SELECT source_hash FROM inputs WHERE path = 'm4')"))
-  local without = key_of()
-  assert(without.graph ~= paired.graph, "what the declaration requires is not in the graph key")
+  fresh("what the declaration requires")
+  assert(handle.db:run("DELETE FROM requires WHERE source_hash = (SELECT source_hash FROM inputs WHERE file = 'm1.tl')"))
+  fresh("what the source requires")
+  -- Neither requires a module now, so the line of each is all that moves.
+  assert(handle.db:run("UPDATE derived SET source_hash = 'other' WHERE file = 'm1.d.tl'"))
+  fresh("the declaration's own text")
   assert(handle.db:run("UPDATE files SET sha256 = 'other' WHERE path = 'm1.tl'"))
-  assert(key_of().graph ~= without.graph, "the source is not in the graph key")
+  fresh("the source's own text")
   work.close(handle)
 end
