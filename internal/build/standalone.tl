@@ -499,10 +499,14 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
     log:complain("usage: cosmic --standalone <file.tl> [args...]")
     return 2
   end
+  if file == "" then
+    log:complain("--standalone: an empty file name")
+    return 2
+  end
   local source, read_trouble = Fs.read(file)
   if source == nil then
     log:complain(tostring(read_trouble))
-    return 1
+    return 5
   end
   local outcome: importer.Outcome = { refused = false }
   local chunk, trouble = standalone.compile(file, source, nil, nil, outcome, name)
@@ -511,17 +515,17 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
       local text, _ = Fs.read(named)
       return text
     end)
-    local _, _ = Fs.put(Fs.stderr, shown .. "\n")
+    local _, _ = Fs.put(Fs.stderr, require("internal.build.terminal_text").lines(shown) .. "\n")
     if why ~= nil then
-      local _, _ = Fs.put(Fs.stderr, "cosmic: " .. why .. "\n")
+      local _, _ = log:complain(why)
     end
     if outcome.refused then
       local hint = project_hint(file, source)
       if hint ~= "" then
-        local _, _ = Fs.put(Fs.stderr, "cosmic: " .. hint .. "\n")
+        local _, _ = log:complain(hint)
       end
     end
-    return if outcome.refused then exit_status.uncompiled else 1 end
+    return if outcome.refused then exit_status.uncompiled else 5 end
   end
   local arguments = standalone.set_arg(argv, file)
   -- The words are the `...` of the file's top level, as they are of a chunk of `cosmic -e`.

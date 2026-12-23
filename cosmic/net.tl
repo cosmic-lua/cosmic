@@ -580,9 +580,10 @@ local record Net
     --- [`ConnectOptions.timeout_ns`], each wait of the TLS handshake and
     --- any one read or write; nil for no limit.
     timeout_ns?: integer
-    --- How long looking the host up and connecting wait together, in
-    --- place of `timeout_ns`, which still bounds each wait after: for a
-    --- caller with one deadline over more steps than the dial.
+    --- How long looking the host up, connecting and the TLS handshake
+    --- wait together, in place of `timeout_ns`, which still bounds the
+    --- handshake with one address, and each wait after: for a caller with
+    --- one deadline over more steps than the dial.
     connect_ns?: integer
     --- Connects over TLS as this client, once a connection is made, as
     --- [`ConnectOptions.tls`] does. Nil to connect in the clear.
@@ -1798,6 +1799,20 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   }
 end
 
+--- A connection in its handshake, closed however that ends but by
+--- [`Securing.done`].
+local class Securing
+  mut conn?: Net.Conn
+
+  --- The handshake ended well: the connection is the caller's.
+  function done(self) self.conn = nil end
+
+  function __close(self)
+    local conn = self.conn
+    if conn ~= nil then local _, _ = conn:close() end
+  end
+end
+
 --- [`Net.dial`], its failure.
 local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net.Conn) | (nil, Failure)
   local timeout_ns = opts.timeout_ns
@@ -1827,10 +1842,18 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
     end
     local conn = Connection.new(socket, timeout_ns, true)
     if client == nil then return conn end
+    local securing <close>: Securing = { conn = conn }
+    if opts.connect_ns ~= nil then
+      local limit = Clock.left(deadline)
+      if limit ~= nil and (timeout_ns == nil or limit < timeout_ns) then conn:set_timeout(limit) end
+    end
     local secured, why = conn:start_tls(client, opts.server_name or host)
-    if secured then return conn end
+    if secured then
+      conn:set_timeout(timeout_ns)
+      securing:done()
+      return conn
+    end
     local unanswered = conn.unanswered
-    local _, _ = conn:close()
     local failure = Failure.of_words(why)
     if raced.trouble ~= "" then lost[#lost + 1] = raced.trouble end
     local reached = assert(raced.host)
@@ -1874,7 +1897,7 @@ end
 --- lookup [`ResolveOptions.complete`], are waited for whole.
 ---
 --- It fails with a [`Failure`] whose message starts with `host:port`:
---- of kind "timeout" once `opts.timeout_ns` passes, "cancelled" in a
+--- of kind "timeout" once `opts.timeout_ns` or `opts.connect_ns` passes, "cancelled" in a
 --- cancelled task or, outside a task, once the innermost
 --- [`Signal.guard`] catches a signal ("interrupted"), and otherwise
 --- naming why each address failed, in the order they were tried. A

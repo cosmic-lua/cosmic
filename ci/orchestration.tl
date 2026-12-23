@@ -1,5 +1,6 @@
 local BuildPaths = require("ci.build_paths")
 local Capabilities = require("ci.capabilities")
+local ChangedTests = require("ci.changed_tests")
 local Clock = require("cosmic.clock")
 local ContextEnv = require("ci.context")
 local Env = require("cosmic.env")
@@ -709,37 +710,12 @@ local self_rebuild_test_timeout_ns <const> = Clock.seconds(600)
 -- ([`seed_compiles`]), in seconds. The bound is above the case's own
 -- (`rebuild_timeout_ns` in fixtures/self_rebuild_test.tl, 270 s).
 local self_rebuild_per_test_timeout_s <const> = "300"
--- Each fixed-point test rebuilds the product twice from a fresh tree. The
--- compiler's three cases share no compiles with another case
--- (fixtures/fixed_point_test.tl says why): each takes the leg's compiles
--- back in its edited stage's first rebuild (COSMIC_FIXTURE_COMPILES) and
--- compiles the whole tree cold in each stage's settle, under the edited
--- compiler's identity and then the product's. On a four-core x86-64
--- host, with an every-core product and the tree of October 31 (1107
--- modules), they took 158 to 168 s beside the file's other tests, their
--- settles 58 to 61 s. The other four share one file of compiles made
--- afresh each run (COSMIC_FIXTURE_SHARED_COMPILES): the first compiles
--- the tree cold in 97 s, and the rest, started after it, only what their
--- edits move, in 32 to 36 s. So the file ends about when the last
--- compiler case does: 206 s on four workers. The x86-64 legs take 1.23
--- (linux-x86_64) to 1.28 (alpine-x86_64) times that host's time on a
--- cold rebuild (134 s on October 31 and 139 s on October 30, against
--- 109 s) and 1.30 to 1.35 times on a settle (84 to 87 s against 63 to 66
--- s). So on alpine-x86_64 the longest stage takes about 130 s, a
--- compiler case about 220 s and the file about 275 s. The bounds keep
--- 1.5 to 1.6 times that, as #2834 did for the suite's: the group's 440 s,
--- a test's 340 s, and a stage's 210 s (fixtures/fixed_point_test.tl),
--- which names a hung stage as long as the stage before it took under 130
--- s. The stage's 270 s, sized on October 9 from a first rebuild of 134 s
--- on a four-core x86-64 host, ended the compiler cases' edited stages on
--- alpine-x86_64 on October 30 and on both x86-64 legs on October 31,
--- where those stages compiled the tree cold twice and the identity
--- cases' parsed it again after.
--- The compiler cases still compile the whole tree cold, so the file's
--- cost follows the tree (about 5% a day the week of October 3) and these
--- bounds will be passed again. Each fixture says its time against its
--- bound, and warns from 75% of it ([`Orchestration.bound_lines`]), so the
--- growth shows on a run that passes.
+-- Each fixed-point test rebuilds the product twice from a fresh tree without its tests (fixtures/fixed_point_test.tl
+-- says why). Four settles compile that tree (970 modules on December 23, 2026) cold: both of the compiler case's and
+-- one of each identity case's; every other rebuild takes back what its edit leaves alone. So the file ends about when
+-- the compiler case does. Those settles' cost follows the tree, so these bounds can be passed again. Each fixture says
+-- its time against its bound, and warns from 75% of it ([`Orchestration.bound_lines`]), so the growth shows on a run
+-- that passes.
 local fixed_point_test_timeout_ns <const> = Clock.seconds(440)
 local fixed_point_per_test_timeout_s <const> = "340"
 --- The whole suite on the checked core: see [`checked_suite`]'s comment
@@ -879,6 +855,8 @@ local suite_margin_ns <const> = Clock.seconds(210)
 --- Bounds on what [`phase_named_suite`] runs, within find.yml's job's limit and tests.yml's.
 local named_timeout_ns <const> = Clock.seconds(900)
 local given_timeout_ns <const> = Clock.seconds(1800)
+--- The bound on each run of a pull request's changed tests ([`changed_run`]).
+local changed_timeout_ns <const> = Clock.seconds(600)
 --- The checked suites' margin: their tests are slower, and so is settling.
 local checked_margin_ns <const> = Clock.seconds(240)
 
@@ -999,11 +977,8 @@ end
 --- to the next, nor the boot's work taken back. A child a fixture starts
 --- takes none ([`Fixture.environment`]): what a fresh tree compiles, and
 --- what the tool built from it compiles again (fixed_point_test's
---- compiler cases' settles, self_rebuild_test's docs verb), it must
---- compile and parse. The other self-rebuild cases, and the fixed-point
---- compiler cases' first rebuild, take a copy of the leg's
---- ([`seed_compiles`]), and the other fixed-point cases share a file of
---- their own, made afresh for each run (COSMIC_FIXTURE_SHARED_COMPILES).
+--- cold settles), it must compile and parse. The self-rebuild and fixed-point
+--- cases' other rebuilds take a copy of the leg's ([`seed_compiles`]).
 ---
 --- Where the leg promises (COSMIC_TEST_PROMISES), each COSMIC_FIXTURE_* variable `env` sets is promised too (`env:`
 --- NAME): a fixture requires each it reads, and the leg's run fails one whose variable the driver did not set, rather
@@ -1791,6 +1766,26 @@ local function release_promises(values: {string:string}): {string:string}
   return Maps.with(values, { COSMIC_TEST_PROMISES = table.concat(promised, ",") })
 end
 
+--- 0 where the checked run `what`, whose stdout is the file `out`, carried checks, else 1, saying so. A run that prints no
+--- "run-time types" line (the summary of a checked run) was not one: its modules carried no checks. Nor was one whose
+--- compile wrote no check, however many of its tests stood: the line counts what the compile wrote (cache hits
+--- included), not what the workers met.
+local function carried_checks(what: string, out: string): integer
+  local text = read(out)
+  if text:find("test: run-time types:", 1, true) == nil then
+    local _, _ = Fs.put(Fs.stderr, what .. ": the run reported nothing of the checks, so it carried none\n")
+    return 1
+  end
+  local wraps, checks = text:match("test: run%-time types: (%d+) fact wraps? and (%d+) parameter checks? written")
+  if wraps == nil or wraps == "0" or checks == "0" then
+    local _, _ = Fs.put(Fs.stderr, what .. ": the compile wrote " ..
+        String.counted(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
+        String.counted(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
+    return 1
+  end
+  return 0
+end
+
 --- The whole suite on a checked run (`cosmic test --check-types`), on the
 --- linux-x86_64 target alone: each read the checker narrowed by a test is
 --- written as a check of the test's fact, and a test that meets a read
@@ -1826,23 +1821,7 @@ local function phase_checked_narrowing(p: PlatformContext): integer
   local status = logged(c, "checked narrowing", Orchestration.with_share(argv, named("COSMIC_CI_NARROWING_SHARD")), out,
     p.local_diagnostics .. "/checked-narrowing-test.err", checked_narrowing_timeout_ns, c.root,
     Orchestration.deadlined(values, checked_narrowing_timeout_ns, checked_margin_ns))
-  -- A run that prints no "run-time types" line (the summary of a checked
-  -- run) was not one: its modules carried no checks.
-  local text = read(out)
-  if status == 0 and text:find("test: run-time types:", 1, true) == nil then
-    local _, _ = Fs.put(Fs.stderr, "checked narrowing: the run reported nothing of the checks, so it carried none\n")
-    return 1
-  end
-  -- Nor was one whose compile wrote no check, however many of its tests stood: the line counts what the compile
-  -- wrote (cache hits included), not what the workers met.
-  local wraps, checks = text:match("test: run%-time types: (%d+) fact wraps? and (%d+) parameter checks? written")
-  if status == 0 and (wraps == nil or wraps == "0" or checks == "0") then
-    local _, _ = Fs.put(Fs.stderr, "checked narrowing: the compile wrote " ..
-        String.counted(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
-        String.counted(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
-    return 1
-  end
-  return status
+  return if status == 0 then carried_checks("checked narrowing", out) else status end
 end
 
 --- The native suite, on the tree `boot` built: the `build` phase
@@ -1899,6 +1878,105 @@ local function phase_named_suite(p: PlatformContext): integer
   local run = Orchestration.suite_run(Orchestration.suite_env("local", p.work, Env.all()))
   return logged(c, "named suite", argv, p.local_diagnostics .. "/named-test.out", p.local_diagnostics .. "/named-test.err",
     timeout, c.root, Orchestration.deadlined(run.env, timeout, suite_margin_ns))
+end
+
+--- The tests `pick` takes ([`ci.changed_tests`]) of the paths COSMIC_CI_FORMAT_CHANGED lists, over the projection of the
+--- booted tree. Where the list cannot be read it takes them of `otherwise`, or none, said on stderr, where that is
+--- nil. `what` names the run.
+local function changed_tests(p: PlatformContext, what: string, otherwise: string?,
+                             pick: function(db: Sqlite.Handle, listed: string): {string}): {string}
+  local read_list, trouble = Fs.read(named("COSMIC_CI_FORMAT_CHANGED") or "")
+  local listed = read_list or otherwise
+  if listed == nil then
+    local _, _ = Fs.put(Fs.stderr, what .. ": what changed is not known, so a train runs these first: " ..
+        tostring(trouble) .. "\n")
+    return {}
+  end
+  local db = assert(Sqlite.open(BuildPaths.directory(p.root) .. "/cosmic.db"))
+  local files = pick(db, listed)
+  assert(db:close())
+  if #files == 0 then
+    local _, _ = Fs.put(Fs.stderr, what .. ": this change reaches none\n")
+  end
+  return files
+end
+
+--- The test modules a pull request changed ([`ChangedTests.modules`]), for the run `what`.
+local function changed_modules(p: PlatformContext, what: string): {string}
+  return changed_tests(p, what, nil, function(db: Sqlite.Handle, listed: string): {string}
+    local chosen = ChangedTests.modules(db, listed)
+    if chosen.left_out > 0 then
+      local _, _ = Fs.put(Fs.stderr, what .. ": " .. String.counted(chosen.left_out, "changed test module") ..
+          " past the first " .. tostring(#chosen.files) .. " left to a train\n")
+    end
+    return chosen.files
+  end)
+end
+
+--- Where the output of the run `what` goes, less its extension.
+local function changed_stem(p: PlatformContext, what: string): string
+  return p.local_diagnostics .. "/" .. what:gsub(" ", "-")
+end
+
+--- Runs `files` by `cosmic`, a path under the build directory, as `what`, with `flags` after `test --all`, in `env`.
+local function changed_run(p: PlatformContext, what: string, cosmic: string, flags: {string}, files: {string},
+                           env: {string:string}): integer
+  local argv: mut {string} = { BuildPaths.directory(p.root) .. "/" .. cosmic, "test", "--all" }
+  for _, words in ipairs({ flags, files }) do
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
+  end
+  mkdir(p.local_diagnostics)
+  local stem = changed_stem(p, what)
+  return logged(p.operation, what, argv, stem .. ".out", stem .. ".err", changed_timeout_ns, p.root,
+    Orchestration.deadlined(env, changed_timeout_ns, checked_margin_ns))
+end
+
+--- The test modules a pull request changed, on a checked run, as a train's `checked-narrowing` phase runs them.
+local function phase_changed_types(p: PlatformContext): integer
+  local what = "changed tests with type checks"
+  local files = changed_modules(p, what)
+  if #files == 0 then return 0 end
+  local run = Orchestration.suite_run(Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
+    { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s }))
+  local status = changed_run(p, what, "bin/cosmic", { "--check-types" }, files, run.env)
+  return if status == 0 then carried_checks(what, changed_stem(p, what) .. ".out") else status end
+end
+
+--- The test modules a pull request changed, as the macOS leg runs them: unsandboxed, so a worker is given whole
+--- stores and sees the host's files, by a run that stands in for a platform without what only Linux has
+--- (COSMIC_TEST_PLATFORM), so that a module macOS does not run is n/a, under that leg's promises and test limits. A test
+--- that asks which system it is on still takes its Linux branch. As on that leg, a test that writes into the checkout fails the run.
+local function phase_changed_unsandboxed(p: PlatformContext): integer
+  local what = "changed tests unsandboxed"
+  local files = changed_modules(p, what)
+  if #files == 0 then return 0 end
+  local run = Orchestration.suite_run(Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
+    { COSMIC_WORKER = "macos-aarch64", COSMIC_CI_REQUIRE_SANDBOX = "0", COSMIC_TEST_SANDBOX = "0",
+      COSMIC_TEST_PLATFORM = "other" }))
+  local before, trouble = tree_now(p.root)
+  local status = changed_run(p, what, "bin/cosmic", {}, files, run.env)
+  local wrote = tree_written(p.root, what, before, trouble)
+  return if status == 0 then wrote else status end
+end
+
+--- The test modules that need the checked core and load what a pull request changed ([`ChangedTests.checked`]), on that
+--- core, which `assemble` built: all of them where what changed is not known, as for a change to the core. The run
+--- promises what the checked job's leg does, so it fails where the core is not the checked one. A failure may be
+--- main's: a train runs only a share of the checked suite.
+local function phase_changed_core(p: PlatformContext): integer
+  local what = "tests of the checked core"
+  local files = changed_tests(p, what, "build.zig\n", ChangedTests.checked)
+  if #files == 0 then return 0 end
+  local run = Orchestration.suite_run({ COSMIC_WORKER = "linux-x86_64-checked", COSMIC_VERDICT_CACHE = "0",
+    COSMIC_TEST_TIMEOUT = checked_suite_test_timeout_s })
+  local status = changed_run(p, what, "sanitized/bin/cosmic", {}, files, run.env)
+  if status ~= 0 then
+    local _, _ = Fs.put(Fs.stderr, what .. ": where the change is not at fault, main may fail them alone: a train that " ..
+        "leaves the core as it is runs a quarter of the checked suite\n")
+  end
+  return status
 end
 
 --- `boot`, then the native suite (`local-suite`): ci/run-local's first
@@ -2425,8 +2503,7 @@ local function phase_fixtures(p: PlatformContext): integer
   s = self_rebuild_fixture(p, source)
   if s ~= 0 then return s end
   -- The fixed-point regression is the slowest fixture on every leg
-  -- (about 275 s on the x86-64 legs: `fixed_point_test_timeout_ns` says
-  -- why), and what it checks, that the compiler compiles itself to
+  -- (`fixed_point_test_timeout_ns` says why), and what it checks, that the compiler compiles itself to
   -- itself, is the same on every platform. So no gating run runs it (ci.yml sets
   -- COSMIC_CI_FIXED_POINT=skip); main's Sunday scheduled run, and a
   -- dispatch with ci.yml's `fixed_point` input, run it on every leg.
@@ -2434,16 +2511,8 @@ local function phase_fixtures(p: PlatformContext): integer
     local _, _ = Fs.put(Fs.stderr, "fixture: fixed-point-regression: skipped on this leg " ..
         "(COSMIC_CI_FIXED_POINT=skip)\n")
   else
-    -- The compiles its sharing cases share, made afresh for each run.
-    local shared = work .. "/fixed-point-compiles"
-    s = step(c, "fixed-point compiles", function(): boolean, string
-      local removed, why = Fs.remove_tree(shared)
-      if not removed then return false, tostring(why) end
-      return true, ""
-    end)
-    if s ~= 0 then return s end
-    -- The leg's compiles, which the other cases' edited stages take back
-    -- (fixtures/fixed_point_test.tl's `seeded_compiles`).
+    -- The leg's compiles, which its rebuilds take back but where a case compiles cold (fixtures/fixed_point_test.tl's
+    -- `seeded_compiles`).
     local seed = work .. "/fixed-point-seed.db"
     s = step(c, "fixed-point compiles seed", function(): boolean, string
       if assert(Fs.status(seed)).exists then assert(Fs.remove(seed)) end
@@ -2454,7 +2523,6 @@ local function phase_fixtures(p: PlatformContext): integer
       fixed_point_test_timeout_ns, {
         COSMIC_FIXTURE_SOURCE = source,
         COSMIC_FIXTURE_PRODUCT = product,
-        COSMIC_FIXTURE_SHARED_COMPILES = shared .. "/cache.db",
         COSMIC_FIXTURE_COMPILES = seed,
         COSMIC_TEST_TIMEOUT = fixed_point_per_test_timeout_s,
       })
@@ -2616,6 +2684,12 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return phase_local_suite(p)
   elseif phase == "named-suite" then
     return phase_named_suite(p)
+  elseif phase == "changed-types" then
+    return phase_changed_types(p)
+  elseif phase == "changed-unsandboxed" then
+    return phase_changed_unsandboxed(p)
+  elseif phase == "changed-core" then
+    return phase_changed_core(p)
   elseif phase == "local-boundary" then
     return phase_local_boundary(p)
   elseif phase == "checked-narrowing" then

@@ -572,22 +572,20 @@ local record Sending
 end
 
 --- The next bytes of the reply, false at its end. The wait counts from the last write of `sending`, where one ended
---- meanwhile.
+--- meanwhile. It waits before each read, never in it: a read that comes after others in one turn of its task may give
+--- the sender a turn once it has the bytes, before they are known to end the connection.
 local function next_piece(lb: Testing.Loopback, sending: Sending): (string | false) | (nil, Failure)
-  while true do
-    local piece, why = lb.conn:read()
-    if piece ~= nil then return piece end
-    local limit_ns = lb.timeout_ns
-    if why.kind ~= "timeout" or limit_ns == nil then return nil, why end
-    while true do
-      -- What is left of the limit since the last write, and none where no write ended meanwhile.
-      local left = sending.moved_ns + limit_ns - Clock.monotonic_ns()
-      if left <= 0 then return nil, why end
-      local ready, ready_why = Poll.readable(lb.conn.fd, left)
-      if ready ~= nil then break end
-      if ready_why.kind ~= "timeout" then return nil, ready_why end
-    end
+  local limit_ns = lb.timeout_ns
+  local since = Clock.monotonic_ns()
+  while lb.conn.open do
+    local left: integer? = nil
+    if limit_ns ~= nil then left = math.max(since + limit_ns - Clock.monotonic_ns(), 0) end
+    local ready, why = Poll.readable(lb.conn.fd, left)
+    if ready then break end
+    if why.kind ~= "timeout" or sending.moved_ns <= since then return nil, why end
+    since = sending.moved_ns
   end
+  return lb.conn:read()
 end
 
 --- The reply to a request of `method`, read off the connection by
@@ -645,9 +643,13 @@ end
 --- How much of a request goes out in one write, after which the server's tasks and the reply's reader have a turn.
 local SEND_SLICE <const> = 64 * 1024
 
---- Writes `bytes` from `from` on, until `sending` is over.
+--- Writes `bytes` from `from` on, until `sending` is over: a write that waits for room by then still sends its slice.
 local function send_rest(conn: Net.Conn, bytes: string, from: integer, sending: Sending)
-  while from <= #bytes and not sending.over do
+  while from <= #bytes do
+    -- The reader of a reply that is there wakes first, since the poll sees to descriptors before sleeps.
+    local slept, _ = Clock.sleep(0)
+    if not slept then return end
+    if sending.over then return end
     local sent, why = conn:write(bytes:sub(from, from + SEND_SLICE - 1))
     if not sent then
       if why.kind ~= "cancelled" then sending.failure = why end
@@ -656,8 +658,6 @@ local function send_rest(conn: Net.Conn, bytes: string, from: integer, sending: 
     sending.moved_ns = Clock.monotonic_ns()
     from = from + SEND_SLICE
     if from > #bytes then sending.whole = true end
-    local slept, _ = Clock.sleep(0)
-    if not slept then return end
   end
 end
 

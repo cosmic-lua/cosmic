@@ -394,6 +394,35 @@ local function teal(call: function())
   assert(ok, tostring(why))
 end
 
+--- A server that drops the connection in the TLS handshake costs the
+--- request that address alone: the name's next is tried. A certificate
+--- that does not verify is the host's answer, and ends the request.
+local function test_a_request_whose_handshake_is_dropped_tries_the_names_next_address()
+  local presented = certs()
+  for _, way in ipairs({ "1.1", "2", "proxy" }) do
+    for _, dropped in ipairs({ true, false }) do
+      local taken = 0
+      Net.with_loopback(function(conn: Net.Conn)
+        taken = taken + 1
+        if not dropped then local _, _ = conn:serve_tls(presented) end
+      end, function(port: integer)
+        local at = "localhost:" .. tostring(port)
+        local through = way == "proxy"
+        with(if through then { https_proxy = "https://" .. at } else {} end, function()
+          local got, why = Http.get("https://" .. (if through then "node.a.test" else at end) .. "/",
+            { timeout_ns = Clock.seconds(10), roots = "none", ca = TlsFixture.read(if dropped then "ca.pem" else "b.pem" end),
+              version = if way == "2" then "2" else nil end })
+          local said = tostring(why)
+          local lead = if through then ("http: the proxy at localhost port %d, which https_proxy names: "):format(port) else "http: cannot connect: " end
+          assert(got == nil and said:find(lead .. at .. ": 127.0.0.1: tls: ", 1, true) == 1, said)
+          assert((said:find("; ::1: ", 1, true) ~= nil) == dropped and (said:find("is not trusted", 1, true) == nil) == dropped, said)
+        end)
+      end)
+      assert(taken == 1, way .. ": " .. tostring(taken) .. " connections")
+    end
+  end
+end
+
 --- An https proxy that is not trusted is sent nothing, not on a
 --- connection that a request which trusts it kept, either.
 local function test_an_https_proxy_is_held_to_whom_each_request_trusts()

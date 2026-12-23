@@ -59,7 +59,7 @@ local sys = require("cosmic.sys")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record worker
-  --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 1 where it could not start.
+  --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 5 where it could not start.
   --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil.
   --- What its sandbox holds read-only, each path a request's `held` names, is told as held where a write there is
   --- refused ([`Policy.held_why`]).
@@ -655,21 +655,47 @@ local REFUSED <const> = if Sandbox.on_macos() then sys.EPERM else 30 end
 
 --- What `value`, which a snippet raised, says: where that is a file and why a write of it was refused, as a call of Fs
 --- fails (`cosmic/x.tl: Read-only file system`), and the sandbox holds the file read-only beneath one of `held`, which
---- name holds it and the --grant that reopens it too, as Host.write says ([`Policy.held_why`]).
+--- name holds it and the --grant that reopens it too, as Host.write says ([`Policy.held_why`]). A rename into or out of
+--- what a mount holds fails as one between two file systems does, and still does under a grant of that name alone, so
+--- what to do then is said too.
 local function raised(value: any, held: {string}): string
   local said = String.as_utf8(tostring(value))
   local why = Failure.system(REFUSED)
-  local ending = ": " .. why.message
-  if said:sub(-#ending) ~= ending then return said end
-  -- What stands before it (`error("write: " .. why)`, which adds its line too) is no part of the path, though a name may
-  -- hold a colon: better no hint than that of another path.
-  local path = said:sub(1, -#ending - 1):gsub("^.*: ", "")
+  local before, crosses: string?, boolean = nil, false
+  for _, errno in ipairs({ REFUSED, sys.EXDEV }) do
+    local ending = ": " .. sys.errno_message(errno)
+    if said:sub(-#ending) == ending then
+      before, crosses = said:sub(1, -#ending - 1), errno == sys.EXDEV
+    end
+  end
+  if before == nil then return said end
+  -- What stands before a path (`error("write: " .. why)`, which adds its line too) is no part of it, though a name may
+  -- hold a colon, or the words of a rename: better no hint than that of another path.
+  local from, to = before:match("^(.-): rename to (.*)$")
+  local paths = { ((from or before):gsub("^.*: ", "")) }
+  if to ~= nil then
+    if to:find(": rename to ", 1, true) ~= nil then return said end
+    paths = { paths[1]!, to }
+  end
   -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as it is.
-  local ok, holds = pcall(function(): string?
-    return require("cosmic.agent.policy").held_why(".", path, why, held)
+  local copies = crosses
+  local ok, holds = pcall(function(): string
+    local policy = require("cosmic.agent.policy")
+    local told = ""
+    for _, path in ipairs(paths) do
+      local name = policy.held_why(".", path, why, held)
+      if name ~= nil then
+        if told:find(name, 1, true) == nil then told = told .. ": " .. name end
+        -- What no grant reopens takes no copy either, and an --uncap lifts the hold, so the rename itself works.
+        if name:find("running the agent with --grant ", 1, true) == nil then copies = false end
+      end
+    end
+    return told
   end)
-  if ok and holds ~= nil then return said .. ": " .. holds end
-  return said
+  if not ok or holds == "" then return said end
+  if not copies then return said .. holds end
+  return said .. holds .. "; with a grant of one name alone, a rename into or out of it still fails: write the file at " ..
+    "its new path and remove the old one"
 end
 
 --- The response line to the request `line` holds, checked by `kept` and run within `capture`, its calls sent on `channel`;
@@ -774,7 +800,7 @@ function worker.main(given?: {string}): integer
   local options, why = Pipeline.alone()
   if options == nil then
     local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. why .. "\n")
-    return 1
+    return 5
   end
   -- The requests come in on a copy of standard input, the response lines go out on a copy of standard output, and a
   -- snippet's output on a copy of standard error ([`Worker.mark`]); descriptors 0, 1 and 2 are /dev/null, but 1
@@ -786,7 +812,7 @@ function worker.main(given?: {string}): integer
   if input == nil or out == nil or output == nil or null == nil then
     local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. (input_why or "") .. (out_why or "") ..
         (output_why or "") .. (null_why or "") .. "\n")
-    return 1
+    return 5
   end
   local _, _ = sys.dup2(null, 0)
   local _, _ = sys.dup2(null, 1)

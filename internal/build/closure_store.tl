@@ -1019,7 +1019,7 @@ local function closed(uses_from: string, image: boolean, bare: boolean): {string
     -- store's docs as a project reads the binary's finds them.
     "INSERT INTO main.public_modules SELECT path FROM whole.public_modules " ..
       "WHERE path IN temp.wanted OR path IN temp.declared ORDER BY path",
-    -- The stubs (internal.build.stub) of its standard-library modules, which a
+    -- The stubs (internal.build.syntax_stub) of its standard-library modules, which a
     -- checker run in the worker (teal.standard_text) reads as a
     -- project's does.
     "INSERT INTO main.stubs SELECT * FROM whole.stubs WHERE path IN temp.wanted ORDER BY path",

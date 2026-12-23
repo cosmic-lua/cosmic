@@ -7,9 +7,9 @@
 ---
 --- Like `cosmic json` it prints no summary: its standard output is
 --- data (or, with `check`, the per-file lines), and its exit status is
---- the verdict: 0 all well, 1 a check failed or a listed file could not
---- be read, 2 a command line it refused, 5 a file to hash or a sums file it
---- cannot use, or a failed write to standard output. Complaints go to standard
+--- the verdict: 0 all well, 1 a check failed, 2 a command line it
+--- refused, 5 a file to hash, a listed file or a sums file it cannot use, or
+--- a failed write to standard output. Complaints go to standard
 --- error as `cosmic: hash: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 ---
 --- `check` differs from GNU's in three ways. A line it cannot read (a
@@ -408,14 +408,14 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
   if unread > 0 then
     complain(tostring(unread) .. " listed " .. (if unread == 1 then "file" else "files" end) .. " could not be read")
   end
-  if #sums.bad > 0 then return bare.undone end
-  return if failed > 0 or unread > 0 then bare.failed else bare.ok end
+  if failed > 0 then return bare.failed end
+  return if unread > 0 or #sums.bad > 0 then bare.undone else bare.ok end
 end
 
 --- `cosmic hash [options] [<file>|-]...` and `cosmic hash check [options] <sums>`:
---- returns the exit code: 0 all well, 1 a check failed or a listed file
---- could not be read, 2 a command line it refused, 5 a file to hash, a sums
---- file, or a write it cannot use.
+--- returns the exit code: 0 all well, 1 a check failed, 2 a command line
+--- it refused, 5 a file to hash, a listed file, a sums file, or a write it
+--- cannot use.
 --- @param argv the command line, `hash` at slot 1
 --- @param io where the text is read and written; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
@@ -436,7 +436,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "the files to digest",
-  exits = "`hash` prints digests, and exits 1 when a `check` fails, 2 for a command line it refused, 5 for a file or sums file it could not read, or a write that failed.",
+  exits = "`hash` prints digests, and exits 1 when a `check` fails, 2 for a command line it refused, 5 for a file, a listed one too, or a sums file it could not read, or a write that failed.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/hash_test.tl)",
 }
 

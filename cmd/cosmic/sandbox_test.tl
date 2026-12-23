@@ -19,6 +19,7 @@ local type sandbox_node = require("cmd.cosmic.sandbox_node")
 local type TsNode = require("cosmic.tailscale.node")
 local sys = require("cosmic.sys")
 local sandbox = require("cmd.cosmic.sandbox")
+local searchable = require("internal.build.searchable")
 local support = require("internal.build.test_support_fixture")
 local ShapeFixture = require("internal.build.shape_fixture")
 
@@ -438,7 +439,8 @@ local function test_database_sets_the_policys_database(tmp: string)
   assert(ran.code == 0 and ran.err == "", ran.err)
   assert(assert(assert(assert(ran.opts.policy).setup).database).path == real, tostring(assert(assert(assert(ran.opts.policy).setup).database).path))
   same(ran.argv, { (assert(Proc.executable())) })
-  local missing = refused({ "--database", tmp .. "/absent.db", "prog" })
+  local missing = run({ "--database", tmp .. "/absent.db", "prog" })
+  assert(missing.code == 125 and missing.argv == nil, missing.err)
   assert(missing.err:find("absent.db", 1, true), missing.err)
 end
 
@@ -590,6 +592,8 @@ end
 --- each, and starts nothing; a start that would be refused exits 125.
 local function test_explain_prints_the_layers_and_starts_nothing(tmp: string)
   local own = assert(Proc.executable())
+  -- The user a root caller's program runs as searches only what every user may.
+  searchable.open(tmp)
   local ran = run({ "--explain", "--grant", tmp, "--promise", "fork", "--cpu-seconds", "5", "--", own, "print hi" })
   if ran.code ~= 0 and assert(sys.uname()).sysname == "Darwin" then
     assert(ran.err:find("Seatbelt", 1, true) ~= nil, ran.err)

@@ -84,7 +84,7 @@
 ---   status is 4.
 --- - An import cycle, a `global` in a declaration file, or a source that
 ---   cannot be read stops the whole tree, and nothing is written.
---- - A failure to write exits 1, and the refusal is still named.
+--- - A failure to write exits 5, and the refusal is still named.
 --- @public
 
 local Flags = require("cosmic.flags")

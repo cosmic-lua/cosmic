@@ -34,6 +34,10 @@
 --- named with its file. `--list` prints the tests that the selectors choose,
 --- each as the selector that runs it, and runs none.
 ---
+--- It exits 1 when a test failed, and 4 when a module that the run needs
+--- did not compile, even when tests failed too: they ran on a tree that is
+--- not whole.
+---
 --- Each test runs in a process of its own. It fails when it runs past its
 --- timeout (`--timeout`; a module's `Test.policy { timeout = n }` makes it
 --- longer). What a failing test printed is shown beneath it, and

@@ -1075,6 +1075,24 @@ local function test_p256_signing_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "P-256 signing under refusal")
 end
 
+--- So with the ML-DSA bindings, whose signing key, freed by the collector,
+--- holds the key its seed expands to.
+local function test_mldsa_signing_leaves_nothing_whenever_an_allocation_fails()
+  local seed = string.rep("s", 32)
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    local key = Sign.mldsa_key(44, seed)
+    local public, expanded = Sign.mldsa_public(key), Sign.mldsa_expanded(key)
+    local signature = Sign.mldsa(key, hello)
+    assert(#public == 1312 and #expanded == 2560 and #signature == 2420)
+    assert(Sign.mldsa_verify(44, public, hello, signature))
+  end)
+  assert(ended > 0, "a key and a signature are each allocated")
+  collectgarbage("collect")
+  assert_c_heap(bytes, blocks, "ML-DSA signing under refusal")
+end
+
 --- So with the RSA bindings, whose signing key the collector frees, from a
 --- fixed key: drawing one is too slow to repeat once for every allocation
 --- the walk refuses, and it makes no allocation of the core's own before
@@ -1133,7 +1151,7 @@ end
 
 --- Sealing, opening and agreeing on a key hold no C memory of the core's
 --- own, and the library's context lives only between two calls into
---- Lua: a refusal of the scratch userdata (past the stack buffer), of
+--- Lua: a refusal of the scratch userdata (past the core's buffer), of
 --- the returned string or of one of AWS-LC's allocations raises and
 --- leaves nothing.
 local function test_cipher_leaves_nothing_whenever_an_allocation_fails()
@@ -1145,8 +1163,8 @@ local function test_cipher_leaves_nothing_whenever_an_allocation_fails()
     assert(Cipher.open("chacha20-poly1305", key, nonce, sealed, "aad") == hello)
     assert(Cipher.open("chacha20-poly1305", key, nonce, sealed, "other") == nil)
     assert(Cipher.open("chacha20-poly1305", key, nonce, "short") == nil)
-    -- Past the stack buffer, the scratch is a userdata.
-    local long = string.rep("l", 5000)
+    -- Past the core's buffer (`SCRATCH` in core/cipher.c), the scratch is a userdata.
+    local long = string.rep("l", 70000)
     assert(Cipher.open("chacha20-poly1305", key, nonce, Cipher.seal("chacha20-poly1305", key, nonce, long)) == long)
     -- A message in two parts, joined in that userdata.
     local parts = raw_cipher.seal("chacha20-poly1305", key, nonce, long:sub(1, 40), nil, "head", long:sub(41))

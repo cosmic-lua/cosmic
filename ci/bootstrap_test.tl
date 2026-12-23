@@ -496,7 +496,9 @@ local function test_a_stamp_another_user_owns_is_not_taken(tmp: string)
   assert(Fs.write(tmp .. "/good", script, 0x1ed))
   assert(Fs.write(tmp .. "/away", ""))
   local other = sys.geteuid() + 1
-  if not gave(tmp .. "/away", other) then Test.skip("this user cannot give a file to another") end
+  if not gave(tmp .. "/away", other) then
+    Test.skip("this user cannot give a file to another", "root")
+  end
   local env = { XDG_CACHE_HOME = tmp .. "/xdg", PATH = fake_curl(tmp), DOWNLOAD_SOURCE = tmp .. "/good",
     CALLS = tmp .. "/calls" }
   for _, given in ipairs({ "none", stamp, cached, cache }) do

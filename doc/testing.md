@@ -17,7 +17,8 @@ run that gives a test's name alone needs the whole tree):
 The status is 4 when tests failed too. So a script that tries a changed
 tree (a mutation run) tells a change the checker refused from one a test
 caught. A refusal in a module that a named run does not need leaves the
-run at 0 or 1. So does a failure to read, stage or write. `cosmic build`,
+run at 0 or 1. With no failed test and no refused module, a failure to
+read, stage or write is 5. `cosmic build`,
 a file run, `-e` and `--standalone` exit 4 for the same reason. A program
 that returns 4 itself looks the same. `cosmic help exit` lists every
 status.
@@ -212,7 +213,7 @@ stands on another checkout's pass.
   A failure of the environment (no portable core, a build directory that
   cannot be made) removes no executable of its own. But a program refused
   in the same run has had its executable removed before the failure is
-  found. A failure to read, stage or write is status 1. It outranks the
+  found. A failure to read, stage or write is status 5. It outranks the
   refusal, which is named all the same.
 
   The Teal a template compiles to is written in the new grammar
@@ -807,7 +808,8 @@ Each CI leg promises a list of requirements in
 [`ci/capabilities.json`]. Add a name to a leg's list in the same
 change where a module first requires it. `bin/cosmic check .`
 fails a requirement no leg promises, because a module that is n/a or
-skipped on every leg runs nowhere.
+skipped on every leg runs nowhere. A module that requires `root` runs only
+where [`.github/scripts/root-tests.sh`] names it, and the same check holds it to that.
 
 A leg's run (`COSMIC_TEST_LEG` names the leg) fails a module for an n/a or
 a skip of a requirement the leg promises. This is so on macOS too, where
@@ -1113,7 +1115,8 @@ on the scheduled run and a manual run of main, in three shares at once
 `-3`) on a manual run of a branch, and one share of four on a train
 (`linux-x86_64-checked-narrowing-2of4`), the next train the next. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
-(ci/README.md's "what runs where"). `bin/cosmic test --check-types` runs
+(ci/README.md's "what runs where"). A pull request runs so the test modules it
+changed ([`ci/changed_tests.tl`]). `bin/cosmic test --check-types` runs
 it anywhere.
 
 The wraps slow some code more than other code, so a speed test that
@@ -1628,7 +1631,9 @@ Other rules:
   `COSMIC_TEST_SANDBOX=1` or `COSMIC_CI_REQUIRE_SANDBOX=1`. CI's Linux legs hold theirs.
 - Never set `COSMIC_TEST_HARNESS_EPOCH`, `COSMIC_TEST_HARNESS_SALT` or
   `COSMIC_TEST_PLATFORM=other` to run a suite. They are for the runner's own tests
-  ([`internal.build.sandboxed_verdicts_test`]).
+  ([`internal.build.sandboxed_verdicts_test`]). The one exception is a pull
+  request's run of its changed tests as macOS runs them, which sets the last
+  so that a module that requires what only Linux has is n/a there.
 - A tool's database carries, as stamps, the identities a run keys by that
   are functions of the tool's own rows ([`internal.build.stamps`]).
   `COSMIC_STAMPS=0` has a run work them out instead, and reach the same
@@ -1650,11 +1655,13 @@ Other rules:
   worker as a user of its own. Where the kernel refuses a sandbox that
   deep, those tests call [`Test.skip`].
 
+[`.github/scripts/root-tests.sh`]: ../.github/scripts/root-tests.sh
 [`bin/cosmic`]: ../bin/cosmic
 [`bin/zig`]: ../bin/zig
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
 [`Child.Options`]: ../cosmic/child/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
+[`ci/changed_tests.tl`]: ../ci/changed_tests.tl
 [`Clock.sleep`]: ../cosmic/clock.tl
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl
