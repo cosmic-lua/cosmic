@@ -902,7 +902,6 @@ local function test_self_rebuild_fix_verb(tmp: string)
       "check: naming " .. named .. ": the note that the run goes on without the refused files is wrong:\n" .. said)
   end
 
-  -- A project's run, which names files of its own, writes none of the checkout's.
   -- A refused module the tool carries: no tool is written, and `check` writes nothing. `fix` writes the checker's rewrite,
   -- and goes on or, run again, passes.
   local path = tree .. "/cmd/cosmic/docs.tl"
@@ -912,12 +911,14 @@ local function test_self_rebuild_fix_verb(tmp: string)
   local checked = Fixture.call_with_environment("check-refused-module",
     { program, "check", "cmd/cosmic/docs.tl" }, tree, diagnostics, values, rebuild_timeout_ns)
   assert(checked.result.code == 3 and Fixture.read(path) == broken, "check: rewrote a refused module, or took it")
+  -- A project's run, which names files of its own, writes none of the checkout's.
   local project = case_root .. "/project"
   Fixture.mkdir(project .. "/cmd")
   Fixture.write(project .. "/cmd/a.tl", "print(1)\n")
   local elsewhere = Fixture.call_with_environment("fix-elsewhere", { program, "fix", "cmd" }, project, diagnostics, values,
     rebuild_timeout_ns)
   assert(Fixture.read(path) == broken, "fix: a project's run rewrote the checkout; it said:\n" .. Fixture.read(elsewhere.err))
+  Fixture.contains(elsewhere.err, "cmd/cosmic/docs.tl:")
   local mended = Fixture.call_with_environment("fix-refused-module",
     { program, "fix", "cmd/cosmic/docs.tl" }, tree, diagnostics, values, rebuild_timeout_ns)
   Fixture.contains(mended.err, "rewrote cmd/cosmic/docs.tl:")

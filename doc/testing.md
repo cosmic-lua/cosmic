@@ -251,13 +251,13 @@ stands on another checkout's pass.
 
   One run tells every finding it soundly can. A module that requires a
   refused one is checked all the same, and its own findings are told.
-  A stale tool that cannot be rebuilt from cosmic's own tree leaves such
-  modules unchecked and lists them; `cosmic check` checks them.
   That holds where the refused module parsed and its errors are in its
   bodies and in no `return`. Its declarations are then what the other
   module reads. Such a finding holds of those declarations as they are
   written. Its refusal says so, since a fix of the refused module that
-  changes one may settle it. A module the checker refuses is told its
+  changes one may settle it. A stale tool that cannot be rebuilt from
+  cosmic's own tree leaves such modules unchecked and lists them, and
+  `cosmic check` checks them. A module the checker refuses is told its
   breaches of the error-slot rules too, those in the top-level statements
   the checker typed whole. A file refused only for a `global` is told what
   the checker says of it with `local` in its place. A pool is refused with
