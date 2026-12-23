@@ -705,10 +705,10 @@ end
 --- through 599, and `why` as the reason phrase, which the program's error
 --- shows (`403 not granted: --connect api.github.com:443`). The phrase is
 --- cut to visible ASCII, `?` for any other byte, and to 200 bytes. A 405
---- names the method allowed, and a 407 asks for Basic credentials
---- (`Proxy-Authenticate: Basic realm="cosmic sandbox"`). Raises on a status
---- outside 400 through 599.
-function relay_wire.connect_refusal(status: integer, why: string): string
+--- names the method allowed, and a 407 asks for Basic credentials of
+--- `realm` ("proxy" where nil), which holds no quote. Raises on a
+--- status outside 400 through 599.
+function relay_wire.connect_refusal(status: integer, why: string, realm?: string): string
   if status < 400 or status > 599 then
     error("connect_refusal: status must be from 400 to 599", 2)
   end
@@ -720,13 +720,13 @@ function relay_wire.connect_refusal(status: integer, why: string): string
   if status == 405 then
     extra = "Allow: CONNECT\r\n"
   elseif status == 407 then
-    extra = "Proxy-Authenticate: Basic realm=\"cosmic sandbox\"\r\n"
+    extra = ("Proxy-Authenticate: Basic realm=\"%s\"\r\n"):format(realm or "proxy")
   end
   return ("HTTP/1.1 %d %s\r\n%sConnection: close\r\nContent-Length: 0\r\n\r\n"):format(status, phrase, extra)
 end
 
 --- The SOCKS5 greeting at the start of `buf`, whole.
-local function read_greeting(buf: string, password: boolean): relay_wire.SocksGreeting
+local function read_greeting(buf: string, secret: string?): relay_wire.SocksGreeting
   if #buf < 1 then
     return { status = "more", consumed = 0 }
   end
@@ -738,7 +738,7 @@ local function read_greeting(buf: string, password: boolean): relay_wire.SocksGr
     return { status = "more", consumed = 0 }
   end
   local count = String.byte_at(buf, 2)
-  local want = if password then 2 else 0 end
+  local want = if secret ~= nil then 2 else 0 end
   if count == 0 then
     return { status = "refused", consumed = 0, method = 255, reason = "no authentication method offered" }
   end
@@ -751,7 +751,7 @@ local function read_greeting(buf: string, password: boolean): relay_wire.SocksGr
     end
   end
   return { status = "refused", consumed = 0, method = 255,
-    reason = if password then "the sandbox's token needs username/password authentication (method 0x02)" else
+    reason = if secret ~= nil then secret .. " needs username/password authentication (method 0x02)" else
       "no-authentication (method 0x00) was not offered" end }
 end
 
@@ -926,14 +926,14 @@ local function small_reader<T>(read: function(string): T, decided: function(T): 
 end
 
 --- Reads the SOCKS5 greeting from the bytes fed to it and picks the method:
---- no authentication (0x00), or with `password` set, only username and
---- password (0x02), which carries the sandbox's token. A greeting that
---- offers neither is refused with method 255, and one of another version
---- with no method, for the caller to close.
-function relay_wire.socks_greeting_reader(password?: boolean): relay_wire.SocksGreetingReader
-  local want = password == true
+--- no authentication (0x00), or with `secret` given, only username and
+--- password (0x02), which carries it; `secret` is what a refusal calls it
+--- ("the sandbox's token"). A greeting that does not offer the method is
+--- refused with method 255, and one of another version with no method, for
+--- the caller to close.
+function relay_wire.socks_greeting_reader(secret?: string): relay_wire.SocksGreetingReader
   local step = small_reader(function(held: string): relay_wire.SocksGreeting
-    return read_greeting(held, want)
+    return read_greeting(held, secret)
   end, function(answer: relay_wire.SocksGreeting): boolean
     return answer.status ~= "more"
   end)
