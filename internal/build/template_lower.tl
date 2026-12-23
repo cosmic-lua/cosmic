@@ -18,6 +18,7 @@
 --- ([`SourceParse.original`] gives it back). A template that is refused is a problem at the literal, and the call is
 --- left as written: it raises if it runs.
 local Ast = require("lang.ast")
+local type Failure = require("cosmic.failure")
 local Lexer = require("lang.lexer")
 local Rewrite = require("lang.rewrite")
 local Scopes = require("lang.scopes")
@@ -177,6 +178,8 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
   local loose: mut {Ast.Exp} = {}
   local calls: mut {Site} = {}
   -- The literals of the calls that are in no function's body, which run as the module loads.
+  -- TODO: a call in a function that the module runs as it loads is not among them, and still overflows the stack at load
+  -- where its template has a stage of this module.
   local loading: mut {integer: boolean} = {}
   Ast.walk(chunk, function(node: Ast.Node): boolean
     if node.kind == "FunctionLit" or node.kind == "LocalFunction" or node.kind == "Function" then
@@ -238,16 +241,23 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
     local at = literal.first
     local y = Lexer.y(tokens, at)
     local made, why = Template.inline(literal.value, name .. ":" .. tostring(y), call.mode, modules)
+    -- Refused only without the module's own name: the template names a stage of it.
+    local early: Failure? = nil
+    if made ~= nil and loading[literal.first] == true then
+      local _, refusal = Template.inline(literal.value, name .. ":" .. tostring(y), call.mode, others)
+      early = refusal
+    end
     if data == nil and literal.value:find("{{", 1, true) == nil and not html then
       -- No slot and no data: the text is the template as it is, and the call stays as written.
     elseif data == nil and literal.value:find("{{", 1, true) ~= nil then
       refused[#refused + 1] = { message = "the template has slots and no data: give the value its slots read " ..
           "as the second argument", y = y, x = Lexer.x(tokens, at), offset = Lexer.offset(tokens, at),
         length = Lexer.length(tokens, at) }
-    elseif made ~= nil and loading[literal.first] == true and Template.inline(literal.value, name, call.mode, others) == nil then
-      refused[#refused + 1] = { message = "a stage of this template is a function of this module, which is not loaded " ..
-          "yet: the template fills as the module loads. Call the function on the value in place of the stage, or " ..
-          "fill the template in a function that runs after the module loads", y = y, x = Lexer.x(tokens, at),
+    elseif early ~= nil then
+      local ty, tx = source_place(tokens, at, early.line or 1, early.column or 1)
+      refused[#refused + 1] = { message = "this stage is a function of this module, which is not loaded yet: " ..
+          "the template fills as the module loads. Call the function on the value in place of the stage, " ..
+          "or fill the template in a function that runs after the module loads", y = ty, x = tx,
         offset = Lexer.offset(tokens, at), length = Lexer.length(tokens, at) }
     elseif made == nil then
       local ty, tx = source_place(tokens, at, why.line or 1, why.column or 1)
