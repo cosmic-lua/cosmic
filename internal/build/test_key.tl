@@ -292,9 +292,8 @@ end
 
 --- The environment every worker this process starts has
 --- ([`test_key.worker_environment`]), which is what a test's read of a
---- variable gives and so what its key holds (all but COSMIC_TEST_LAUNCHER
---- and COSMIC_TEST_SEALING, which a test may read but which only name the
---- program a key already holds): defined beside it.
+--- variable gives and so what its key holds (all but COSMIC_TEST_LAUNCHER,
+--- which a test may read but which only names the program a key already holds): defined beside it.
 local worker_view: function(): {string:string}
 
 --- What a lookup made inside [`Store.alone`], which hands nothing back,
@@ -1660,7 +1659,6 @@ function test_key.worker_environment(environment: {string:string}): {string:stri
   -- Nor how this run's own starter keyed the program, which names a file by what `lstat` says of it on this
   -- host: a worker that may run the program is given this run's (launcher_env), held by no key.
   out["COSMIC_TEST_LAUNCHER"] = nil
-  out["COSMIC_TEST_SEALING"] = nil
   -- Nor a rebuild lock handed to this run (internal.build.rebuild_lock): what a
   -- test starts holds none of this run's.
   return rebuild_lock.unhanded(out)
@@ -1806,22 +1804,6 @@ local function address_stores(rec: Recording, modules: {Module},
   return true, ""
 end
 
---- The name a sealed database of the closure store `name` (its address, and `-compiler` for one that holds the
---- compiler's identity) is kept under, with `key` ([`sealed_key`]) and `digest`, the SHA-256 of its bytes, which a
---- run checks again before it takes one.
-local function kept_name(name: string, key: string, digest: string): string
-  return name .. "." .. key .. "." .. digest .. ".db"
-end
-
---- The closure store's name, its key and its digest of a name [`kept_name`] wrote; nil for any other name, such as
---- one written aside and cut short.
-local function kept_parts(entry: string): (string, string, string) | (nil)
-  local name, key, digest = entry:match("^(%x+)%.(%x+)%.(%x+)%.db$")
-  if name == nil then name, key, digest = entry:match("^(%x+%-compiler)%.(%x+)%.(%x+)%.db$") end
-  if name == nil or key == nil or digest == nil then return nil end
-  return name, key, digest
-end
-
 --- Takes out of the stores directory every entry `stores`, the address of each module's
 --- store, does not name ([`address_stores`]): a closure edited since, or a module gone,
 --- leaves a store nothing will ask for again, and one cut short (a
@@ -1829,27 +1811,11 @@ end
 --- take one out costs only room, and is said once.
 local function sweep_stores(rec: Recording, stores: {string:string})
   local directory = stores_directory(rec.root)
-  local now = Clock.now_ns() // 1000000000
   local named: mut {string:boolean} = {}
   for _, address in pairs(stores) do
     named[address .. ".db"] = true
   end
   named[base_name(assert(rec.base_store))] = true
-  -- The sealed databases kept of a store no module names are not asked for again either.
-  local kept = build_paths.resolve(rec.root).sealed
-  local kept_listed, _ = Fs.list(kept)
-  for _, entry in ipairs(kept_listed or {}) do
-    -- A name as [`kept_name`] writes it, and no other: one cut short (`.building`) is taken out too, once an hour
-    -- old, since a run beside this one may be writing it.
-    local of, _, _ = kept_parts(entry)
-    local address = if of ~= nil then (of:gsub("%-compiler$", "")) else nil end
-    local cut_short = entry:match("%.building$") ~= nil
-    local st, _ = sys.lstat(kept .. "/" .. entry)
-    local fresh = cut_short and st ~= nil and now - st.mtime < 3600
-    if not fresh and (address == nil or named[address .. ".db"] ~= true) then
-      local _, _ = Fs.remove(kept .. "/" .. entry)
-    end
-  end
   local listed, _ = Fs.list(directory)
   for _, entry in ipairs(listed or {}) do
     -- One kept aside for a report ([`mismatch_path`]) stays until removed.
@@ -2052,18 +2018,16 @@ local closure_fill <const>: {string} = {
 --- file ([`artifact.database_in`]): the launcher and the cores ahead of it
 --- are most of an artifact that carries every core, and every run that
 --- seals would read them to drop them. `asked`, where given, is told each
---- range read of the file, for the test that holds it to those, and
---- `told`, where given, what `fstat` said of the file it read. Nil and
+--- range read of the file, for the test that holds it to those. Nil and
 --- why where the file cannot be opened or read, or is no artifact.
-function test_key.program_database(file: string, asked?: function(offset: integer, length: integer),
-                                   told?: function(st: sys.Stat)): artifact.Carried?, string
+function test_key.program_database(file: string,
+                                   asked?: function(offset: integer, length: integer)): artifact.Carried?, string
   local opened, open_trouble = Fs.open_read(file)
   if opened == nil then return nil, tostring(open_trouble) end
   local program <close> = opened
   local held: integer = program.fd
   local size_of, stat_trouble = sys.fstat(held)
   if size_of == nil then return nil, stat_trouble end
-  if told ~= nil then told(size_of) end
   local read_trouble = ""
   local carried, trouble = artifact.database_in(size_of.size, function(offset: integer, length: integer): string?
     if asked ~= nil then asked(offset, length) end
@@ -2076,18 +2040,6 @@ function test_key.program_database(file: string, asked?: function(offset: intege
     return nil, trouble .. (if read_trouble ~= "" then ": " .. read_trouble else "" end)
   end
   return carried, ""
-end
-
---- The SHA-256 in hex of `database`, the database of an artifact `said` names ([`declared_key.said`] of what
---- `fstat` said of the file it was read from), taken from `seeded` (the run that started this one's
---- COSMIC_TEST_SEALING, [`launcher_env`]) where that names a file said the same of and a digest: a nested `cosmic
---- test` would otherwise hash the program's whole database again (~0.1 s a run).
-function test_key.sealing_digest(database: string, said: string, seeded?: string): string
-  if seeded ~= nil and said ~= "" and seeded:sub(1, #said + 1) == said .. " " then
-    local digest = seeded:sub(#said + 2)
-    if #digest == 64 and digest:find("^[0-9a-f]+$") ~= nil then return digest end
-  end
-  return hex_sha256(database)
 end
 
 --- The base each sealed database of a run starts as ([`base_fill`]), by the path of the program's database it was
@@ -2193,16 +2145,11 @@ local function sealing_for(rec: Recording): Sealing?, string
   if file == nil then
     return refuse("this program is no portable artifact to take its database from")
   end
-  -- What `fstat` said of the file read, not of its path: a link at the path, or a file renamed over it as it is
-  -- read, names another file than the one whose database is digested.
-  local artifact_said = ""
   local carried: artifact.Carried? = nil
   local split_trouble = ""
   -- A copy for the workers, each of which tells what it reads of the database it runs on.
   local _ = artifact.copied(function(): boolean
-    local found, trouble = test_key.program_database(file, nil, function(st: sys.Stat)
-      artifact_said = declared_key.said(st)
-    end)
+    local found, trouble = test_key.program_database(file)
     carried, split_trouble = found, trouble
     return found ~= nil
   end)
@@ -2268,9 +2215,7 @@ local function sealing_for(rec: Recording): Sealing?, string
   local path = directory .. "/program.db"
   local written, write_trouble = Fs.write(path, database)
   if not written then return fail(tostring(write_trouble)) end
-  local digest = test_key.sealing_digest(database, artifact_said, Env.read("COSMIC_TEST_SEALING"))
-  rec.sealing = { directory = directory, program = path, program_digest = digest, artifact_said = artifact_said,
-    wholes = {} }
+  rec.sealing = { directory = directory, program = path }
   return rec.sealing, ""
 end
 
@@ -2649,135 +2594,6 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
   return true, ""
 end
 
---- What a kept sealed database's name says of how it is made: moved when what [`write_sealed`] reads of its inputs
---- changes in a way [`sealed_key`] does not digest (a new input), so no database kept before is taken.
-local sealed_kept_format <const> = "sealed-kept 2"
-
---- What the projection `whole` holds that a sealed database is made of: [`base_fill`] reads only the paths of its
---- modules, so the SHA-256 of those, in order (internal/build/sealed_kept_test.tl holds that a module the tree gains moves
---- it). Taken once a run for each path, as [`write_base`]'s base is: a run's projection does not change while it
---- runs. Nil and why where it cannot be read.
-local function whole_digest(sealing: Sealing, whole: string): string?, string
-  local kept = sealing.wholes[whole]
-  if kept ~= nil then return kept, "" end
-  local db, open_trouble = Sqlite.open(whole)
-  if db == nil then return nil, tostring(open_trouble) end
-  local rows, trouble = db:rows("SELECT path FROM modules ORDER BY path")
-  local _, _ = db:close()
-  if rows == nil then return nil, whole .. ": " .. tostring(trouble) end
-  local paths: mut {string} = {}
-  for i, row in ipairs(rows) do
-    paths[i] = row:text(1)
-  end
-  local digest = hex_sha256(table.concat(paths, "\n"))
-  sealing.wholes[whole] = digest
-  return digest, ""
-end
-
---- The key a sealed database is kept by between runs: the SHA-256 of all [`write_sealed`] makes it of. That is the
---- program's own database, which holds the code that writes it (this module, [`worker.loads`] and the statements)
---- and every row it copies; what it reads of the projection `whole` ([`whole_digest`]); the bytes of the closure
---- store at `store`; the modules of the `library` it holds ([`library_of`]); whether it holds the compiler's identity
---- and the image's; and the meta rows it holds, which hold the core that writes it. Nil and why where one of those
---- cannot be read.
-local function sealed_key(rec: Recording, sealing: Sealing, store: string, whole: string, with_compiler: boolean,
-                          with_image: boolean, library?: {string}): string?, string
-  local meta, meta_trouble = test_key.sealed_meta(with_compiler, with_image, Store.meta)
-  if meta == nil then return nil, meta_trouble end
-  local of_whole, whole_trouble = whole_digest(sealing, whole)
-  if of_whole == nil then return nil, whole_trouble end
-  local of_store = declared_key.store_digest(digests_of(rec), store)
-  if of_store == "missing" then return nil, store .. ": no closure store there" end
-  local parts: mut {string} = { sealed_kept_format, sealing.program_digest, of_whole, of_store,
-    if library ~= nil then ("of " .. table.concat(library, "\n")) else "whole" end,
-    if with_compiler then "compiler" else "" end, if with_image then "image" else "" end }
-  for _, pair in ipairs(meta) do
-    parts[#parts + 1] = pair[1] or ""
-    parts[#parts + 1] = pair[2] or ""
-  end
-  return hex_sha256(table.concat(parts, "\0")), ""
-end
-
---- A name to write `path` aside under, no other process's: a run beside this one writes the same file aside too.
-local function aside_of(path: string): string
-  return string.format("%s.%d-%d.building", path, sys.getpid(), Clock.monotonic_ns())
-end
-
---- Writes `bytes` to `to`, aside and moved into place, with `mode`. True, or false and why.
-local function put_in_place(bytes: string, to: string, mode: integer): boolean, string
-  local aside = aside_of(to)
-  local wrote, write_trouble = Fs.write(aside, bytes, mode)
-  if not wrote then
-    local _, _ = Fs.remove(aside)
-    return false, tostring(write_trouble)
-  end
-  -- Whatever the umask took of `mode`.
-  local set, chmod_trouble = sys.chmod(aside, mode)
-  if not set then
-    local _, _ = Fs.remove(aside)
-    return false, aside .. ": " .. tostring(chmod_trouble)
-  end
-  local moved, move_trouble = Fs.rename(aside, to)
-  if not moved then
-    local _, _ = Fs.remove(aside)
-    return false, tostring(move_trouble)
-  end
-  return true, ""
-end
-
---- The directory the sealed databases of the tree at `root` are kept in, made where it is not there (0700: no other
---- user writes there, nor reads what is copied out for one), or nil where it cannot be made or is not this user's
---- own directory: a database taken from it would stand for its inputs in every run after.
-local function kept_directory_of(root: string): string?
-  local directory = build_paths.resolve(root).sealed
-  local made, _ = Fs.mkdirs(directory, 0x1c0)
-  if not made then return nil end
-  local st, _ = sys.lstat(directory)
-  if st == nil or st.kind ~= "dir" or st.uid ~= sys.getuid() then return nil end
-  return directory
-end
-
---- The bytes of the sealed database of `name` kept by `key` in `directory`, where one is there whose bytes are what
---- its name says: a regular file of this user's, not a link. Nil otherwise.
-local function kept_bytes(sealing: Sealing, directory: string, name: string, key: string): string?
-  -- Listed once a run: what this run keeps since is of keys it has looked up already.
-  local listed = sealing.kept_listed
-  if listed == nil then
-    local found, _ = Fs.list(directory)
-    listed = found or {}
-    sealing.kept_listed = listed
-  end
-  for _, entry in ipairs(listed) do
-    local of, by, digest = kept_parts(entry)
-    if of == name and by == key and digest ~= nil then
-      local path = directory .. "/" .. entry
-      local st, _ = sys.lstat(path)
-      if st ~= nil and st.kind == "file" and st.uid == sys.getuid() then
-        local bytes, _ = Fs.read(path)
-        if bytes ~= nil and hex_sha256(bytes) == digest then return bytes end
-      end
-    end
-  end
-  return nil
-end
-
---- Keeps `bytes`, the sealed database of `name` made by `key`, in `directory`, and then takes out any kept before of
---- the same name: a name's closure store is edited, or the program moves, and the one kept before is not asked for
---- again. A failure to keep it costs only the next run's write, and is not said.
-local function keep_sealed(directory: string, name: string, key: string, bytes: string)
-  local digest = hex_sha256(bytes)
-  local entry_name = kept_name(name, key, digest)
-  local put, _ = put_in_place(bytes, directory .. "/" .. entry_name, 0x180) -- 0o600
-  if not put then return end
-  local listed, _ = Fs.list(directory)
-  for _, entry in ipairs(listed or {}) do
-    local of, _, _ = kept_parts(entry)
-    if of == name and entry ~= entry_name then
-      local _, _ = Fs.remove(directory .. "/" .. entry)
-    end
-  end
-end
-
 --- The path of the sealed database a worker of `m`'s tests runs on, made
 --- where it is not there yet in the run's directory ([`sealing_for`]), once
 --- per closure store however many modules share it: the modules of its
@@ -2805,28 +2621,9 @@ local function sealed_for(rec: Recording, m: Module): string?, string
   if store == nil then return nil, store_trouble end
   local path = sealing.directory .. "/" .. name .. ".db"
   local with_image = reads_image(rec, m)
-  -- One made of the same inputs by a run before is copied in its place: the copy is the run's own, so a worker
-  -- that could write to its database writes to none another run takes.
   local library = library_of(rec, sealing, m)
-  local key, _ = sealed_key(rec, sealing, store, projection_of(rec), with_compiler, with_image, library)
-  local kept_directory = if key ~= nil then kept_directory_of(rec.root) else nil end
-  if key ~= nil and kept_directory ~= nil then
-    local bytes = kept_bytes(sealing, kept_directory, name, key)
-    if bytes ~= nil then
-      local put, put_trouble = put_in_place(bytes, path, 0x1a4) -- 0o644, as write_sealed leaves one
-      if not put then return nil, "its sealed database: " .. put_trouble end
-      rec.sealed_reused = rec.sealed_reused + 1
-      rec.sealed_reused_bytes = rec.sealed_reused_bytes + #bytes
-      rec.sealed[name] = path
-      return path, ""
-    end
-  end
   local written, trouble = write_sealed(sealing, store, projection_of(rec), path, with_compiler, with_image, library)
   if not written then return nil, "its sealed database: " .. trouble end
-  if key ~= nil and kept_directory ~= nil then
-    local bytes, _ = Fs.read(path)
-    if bytes ~= nil then keep_sealed(kept_directory, name, key, bytes) end
-  end
   local wrote, stat_trouble = sys.stat(path)
   if wrote == nil then
     return nil, "its sealed database: " .. path .. ": " .. tostring(stat_trouble)
@@ -3865,7 +3662,7 @@ end
 --- one's too, and each is written again.
 function test_key.sweep_others(rec: Recording)
   local others, basis = rec.others, rec.basis
-  if others == nil or basis == nil or rec.written + rec.sealed_written == 0 then return end
+  if others == nil or basis == nil or rec.written == 0 then return end
   local stores: mut {string:string} = {}
   for _, m in ipairs(others.modules) do
     if has_store(m) then
@@ -4105,13 +3902,8 @@ end
 --- The environment `s` starts its worker with, with this run's
 --- [`State.Recording`]'s `launcher_seed` as COSMIC_TEST_LAUNCHER where
 --- the worker may run this program whole ([`tool_use`]), so a `cosmic
---- test` it starts takes it rather than read and hash the program again,
---- and the digest of the program's database its sealed databases are
---- kept by ([`State.Sealing`]'s) as COSMIC_TEST_SEALING, so that run does
---- not hash the database again either ([`test_key.sealing_digest`]); only
---- once a sealed worker of this run has made [`State.Sealing`], so a worker
---- started before then gives its nested run none, which hashes it.
---- No key holds either ([`test_key.worker_environment`]): each names the
+--- test` it starts takes it rather than read and hash the program again.
+--- No key holds it ([`test_key.worker_environment`]): it names the
 --- program by what `stat` said of its file and a digest its bytes give,
 --- which a run that finds the file otherwise reads and digests itself.
 local function launcher_env(s: Starting): {string:string}
@@ -4123,10 +3915,6 @@ local function launcher_env(s: Starting): {string:string}
     given[name] = value
   end
   given["COSMIC_TEST_LAUNCHER"] = seed
-  local sealing = s.rec.sealing
-  if sealing ~= nil and sealing.artifact_said ~= "" then
-    given["COSMIC_TEST_SEALING"] = sealing.artifact_said .. " " .. sealing.program_digest
-  end
   return given
 end
 

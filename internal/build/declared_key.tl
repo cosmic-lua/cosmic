@@ -410,12 +410,6 @@ local function signature(st: sys.Stat): string
     tostring(st.dev)
 end
 
---- What `stat` or `fstat` said of a file, as one line, the one a seed names a file by: its size, modification and
---- change times, inode and device, so a file with the same line is taken to have the same bytes.
-function declared_key.said(st: sys.Stat): string
-  return signature(st)
-end
-
 --- A run's digests of the tree at `root`, seeded with `remembered`, what
 --- `kept` returned in an earlier run -- absolute path, what `lstat` said,
 --- sha256.

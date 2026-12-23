@@ -670,7 +670,7 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- The build directory's files that hold every module of the tree by name, each by its name and where it
   -- resolves, and which of them `path` (a host path a read would bind) is or holds: nil for none.
   local whole_stores: mut {string} = {}
-  for _, path in ipairs({ store, layout.projection, layout.carried, layout.stores, layout.sealed }) do
+  for _, path in ipairs({ store, layout.projection, layout.carried, layout.stores }) do
     whole_stores[#whole_stores + 1] = path
     local real = confine.resolution(path)
     if real ~= "" and real ~= path then whole_stores[#whole_stores + 1] = real end

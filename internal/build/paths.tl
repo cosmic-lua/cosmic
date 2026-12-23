@@ -65,9 +65,6 @@ local record paths
     uses: string
     --- The stores of the test modules' import closures.
     stores: string
-    --- The sealed databases test runs keep by what each is made of
-    --- ([`internal.build.test_key`]'s `sealed_for`), to copy rather than write again.
-    sealed: string
     --- The executables a build writes, the tool among them.
     bin: string
     --- The tree's own tool, [`bin/cosmic`].
@@ -117,7 +114,6 @@ function paths.under(directory: string): paths.Layout
     translate_check = directory .. "/translate-check.db",
     uses = directory .. "/uses-by-source.db",
     stores = directory .. "/stores",
-    sealed = directory .. "/sealed",
     bin = directory .. "/bin",
     tool = directory .. "/bin/cosmic",
     cores = directory .. "/core",
