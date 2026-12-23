@@ -183,6 +183,18 @@ local function test_a_name_the_checker_could_not_resolve_points_at_what_cosmic_d
   local _, _ = db:close()
 end
 
+--- The docs a last build left may hold a module that is gone, so a refused `require` of it is not pointed at them.
+local function test_a_require_refused_is_not_pointed_at_the_docs_of_the_module_itself()
+  local hints, db = hinted()
+  assert(db:run(
+    "INSERT INTO docs (module, symbol, source_symbol, exported, kind, signature, text, file, line) " ..
+      "VALUES ('app.gone', '', '', 1, 'module', '', 'A module.', 'app/gone.tl', 1)"))
+  assert(db:exec("INSERT INTO docs_fts(docs_fts) VALUES ('rebuild')"))
+  local lines = ErrorRender.lines(result_of("local m = require(\"app.gone\")\nprint(m)\n"), hints)
+  assert(at(lines, 1):find("see also", 1, true) == nil, at(lines, 1))
+  local _, _ = db:close()
+end
+
 --- The name is read in the tree, whose text is longer than the file's where a call was completed in it.
 local function test_a_name_after_pieces_put_in_the_text_points_at_what_cosmic_docs_answers_for_it()
   local hints, db = hinted()

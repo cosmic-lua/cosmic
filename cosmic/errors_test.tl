@@ -59,7 +59,7 @@ local function row(message: string, text?: string, line?: integer): Row
     symbol = "Zorb.frob", file = "zorb.tl", line = line or 12 }
 end
 
-local function test_a_message_sharing_two_words_gets_the_rows_guidance()
+local function test_a_message_holding_a_rows_text_gets_its_guidance()
   local db = catalog({ row("the quuxifier refused the zorblax",
     "Frobs a zorblax.\nA second line.\n@param x ignored\nA third.") })
   local text = Errors.guidance_in(db, "frob: the quuxifier refused the zorblax at 3")
@@ -67,59 +67,76 @@ local function test_a_message_sharing_two_words_gets_the_rows_guidance()
       "cosmic:   A second line.\ncosmic:   A third.\n", tostring(text))
 end
 
---- One shared word is not enough, and a function word shared counts
---- for nothing: "not" and "the" alone relate nothing.
-local function test_one_word_or_function_words_are_not_enough()
+--- A row is matched by its own text, not by the words the two share, and
+--- text of one significant word says too little: "not" and "the" alone
+--- relate nothing.
+local function test_shared_words_are_not_enough()
   local db = catalog({ row("the quuxifier is not ready", "Guidance.") })
-  assert(Errors.guidance_in(db, "quuxifier is gone") == nil)
-  local matched = Errors.guidance_in(db, "the quuxifier is ready")
-  assert(matched ~= nil and matched:find("Guidance.", 1, true) ~= nil,
-    "two content words match: " .. tostring(matched))
-  assert(Errors.guidance_in(db, "the flarb is not here") == nil)
-  assert(Errors.guidance_in(db, "quuxifier is not") == nil,
-    "a function word beside one content word is one word")
+  local matched = Errors.guidance_in(db, "frob: the quuxifier is not ready yet")
+  assert(matched ~= nil and matched:find("Guidance.", 1, true) ~= nil, tostring(matched))
+  assert(Errors.guidance_in(db, "the quuxifier is ready") == nil)
+  assert(Errors.guidance_in(db, "ready: the quuxifier") == nil)
+  assert(Errors.guidance_in(db, "The quuxifier is not ready") == nil, "the text is told apart by case")
+  assert(Errors.guidance_in(catalog({ row("the quuxifier is not", "One.") }), "the quuxifier is not") == nil,
+    "one significant word says too little")
+  local three = catalog({ row("zorblax quuxifier gleeble", "Three.") })
+  assert(Errors.guidance_in(three, "zorblax quuxifier flarb") == nil, "two words of three")
 end
 
---- A word said twice is one word, and a word is matched whole, case
---- aside: "os" is not in "quuxos".
-local function test_words_count_once_and_whole()
-  local db = catalog({ row("quuxos zorblax", "Guidance.") })
-  assert(Errors.guidance_in(db, "zorblax zorblax ZORBLAX") == nil)
-  assert(Errors.guidance_in(db, "os zorblax") == nil)
-  assert(Errors.guidance_in(db, "QUUXOS Zorblax") ~= nil)
+--- A dynamic part of a row's message is a byte 1: every literal piece must be in the message, whole and in order. A
+--- path's words and a number are no part of a row's text.
+local function test_each_piece_of_a_rows_text_must_be_held_in_order()
+  local db = catalog({ row("bad zorblax \1s found in \1", "Pieces.") })
+  local text = Errors.guidance_in(db, "quux: bad zorblax 3s found in /tmp/x.toml")
+  assert(text ~= nil and text:find("Pieces.", 1, true) ~= nil, tostring(text))
+  assert(Errors.guidance_in(db, "s found in bad zorblax 3") == nil, "out of order")
+  assert(Errors.guidance_in(db, "bad zorblax found in x") == nil, "a piece not whole")
+  local read = catalog({ row("its quuxes cannot be read: \1", "Quuxes.") })
+  local errno = Errors.guidance_in(read, "cannot read x.toml: No such file or directory")
+  assert(errno == nil, tostring(errno))
 end
 
---- A row sharing two words with the message but holding many it lacks
---- is no match; a lower ranked row that fits is taken instead, and with
---- none, nothing is printed.
-local function test_a_row_with_words_the_message_lacks_is_passed_over()
-  local stray: Row = { message = "the zorblax quuxifier name holds a gleeble byte", text = "Stray.",
-    module = "zorb", symbol = "Zorb.stray", file = "zorb.tl", line = 3 }
-  local db = catalog({ stray })
-  assert(Errors.guidance_in(db, "zorb: invalid zorblax at quuxifier 4") == nil)
-  local fitting: Row = { message = "invalid zorblax at quuxifier", text = "Fitting.",
-    module = "zorb", symbol = "Zorb.parse", file = "zorb.tl", line = 9 }
-  local both = catalog({ stray, fitting })
-  local text = Errors.guidance_in(both, "zorb: invalid zorblax at quuxifier 4: name holds")
+--- Of the rows whose text a message holds, the one with the most of it is taken.
+local function test_the_row_with_the_most_text_is_taken()
+  local function held(message: string, text: string): Row
+    return { message = message, text = text, module = "zorb", symbol = "Zorb." .. text:sub(1, -2), file = "zorb.tl",
+      line = 3 }
+  end
+  -- The index ranks the short row of rare words first, and the long one holds more of the message.
+  local rows: mut {Row} = { held("zorblax flarb \1", "Stray."),
+    held("the quuxifier at the gleeble of the \1", "Fitting.") }
+  for i = 1, 8 do
+    rows[#rows + 1] = held("quuxifier gleeble filler " .. tostring(i), "Filler" .. tostring(i) .. ".")
+  end
+  local text = Errors.guidance_in(catalog(rows), "zorblax flarb the quuxifier at the gleeble of the 4")
   assert(text ~= nil and text:find("Fitting.", 1, true) ~= nil, tostring(text))
-  local short = catalog({ row("bad zorblax gleeble s found", "Short.") })
-  local glued = Errors.guidance_in(short, "bad zorblax gleeble 3s found")
-  assert(glued ~= nil and glued:find("Short.", 1, true) ~= nil, "all but one word fit: " .. tostring(glued))
-  assert(Errors.guidance_in(short, "bad zorblax") == nil, "two of four words are too few")
-  local numbered = catalog({ row("zorblax is not 1 or 2", "Numbered.") })
-  assert(Errors.guidance_in(numbered, "zorb: bad at line 1, column 2") == nil, "numbers are no evidence")
-  local most = Errors.guidance_in(both, "the zorblax quuxifier name holds a byte")
-  assert(most ~= nil and most:find("Stray.", 1, true) ~= nil, "five of six words fit: " .. tostring(most))
+end
+
+--- What says nothing of which failure it is matches no row: a limit, a type, and the words of an errno. A long path
+--- leaves room in the query for the words after it.
+local function test_words_of_anyones_message_match_no_row()
+  local db = catalog({ row("\1more than \1", "Limit."), row("\1: Permission denied", "Errno.") })
+  assert(Errors.guidance_in(db, "zorb: holds more than 65536 fields") == nil)
+  assert(Errors.guidance_in(db, "/srv/more than one/x.toml: No such file or directory") == nil)
+  assert(Errors.guidance_in(db, "x: Permission denied") == nil)
+  local own = catalog({ row("\1 build directory \1", "Own.") })
+  local kept = Errors.guidance_in(own, "no build directory /x: No such file or directory")
+  assert(kept ~= nil and kept:find("Own.", 1, true) ~= nil, "a row's words ahead of the errno count: " .. tostring(kept))
+  assert(Errors.guidance_in(catalog({ row("\1 must be a string", "Type.") }), "body must be a string") == nil)
+  local path = "/a1/bb/cc/dd/ee/ff/gg/hh/ii/jj/kk/ll/mm/nn/oo/pp/x.db: "
+  local found = Errors.guidance_in(catalog({ row("zorblax: expected a quuxifier", "Parse.") }),
+    path .. "zorblax: expected a quuxifier")
+  assert(found ~= nil and found:find("Parse.", 1, true) ~= nil, "a path takes none of the words: " .. tostring(found))
 end
 
 --- A row that shares only the words of a comparison with a message is no match, and those words still tell one row from
 --- another where a word beside them is shared too.
 local function test_the_words_of_a_comparison_are_not_enough()
-  local db = catalog({ row(" zorblax: want , got ", "One."), row("zorb: truncated: skipping ", "Skipping.", 13),
-    row("zorb: truncated: wanted , got ", "Truncated.", 14) })
+  local db = catalog({ row("\1 zorblax gleeble: want \1, got \1", "One."), row("zorb: truncated: skipping \1", "Skipping.", 13),
+    row("zorb: truncated: wanted \1, got \1", "Truncated.", 14) })
   assert(Errors.guidance_in(db, "x: want 1, got 2") == nil)
-  assert(Errors.guidance_in(catalog({ row(": want , got ", "Bare.") }), "x: want 1, got 2") == nil)
-  local one = Errors.guidance_in(db, "quuxifier zorblax: want 1, got 2")
+  assert(Errors.guidance_in(catalog({ row("\1: want \1, got \1", "Bare.") }), "x: want 1, got 2") == nil)
+  local one = Errors.guidance_in(db, "quuxifier zorblax gleeble: want 1, got 2")
   assert(one ~= nil and one:find("One.", 1, true) ~= nil, tostring(one))
   local truncated = Errors.guidance_in(db, "zorb: truncated: wanted 8, got 3")
   assert(truncated ~= nil and truncated:find("Truncated.", 1, true) ~= nil, tostring(truncated))
@@ -261,8 +278,8 @@ local function test_a_message_lua_wrote_gets_no_guidance()
   -- The same words in a message cosmic wrote, or one that only quotes
   -- Lua's, still match.
   assert(Errors.guidance_in(db, "the record has a nil value in its field") ~= nil)
-  assert(Errors.guidance_in(db, "wrapped: t.tl:7: attempt to concatenate a nil value " ..
-      "in its field of the record") ~= nil)
+  assert(Errors.guidance_in(db, "wrapped: t.tl:7: attempt to concatenate a nil value: " ..
+      "the record has a nil value in its field") ~= nil)
 end
 
 --- A level below 1 would name the wrapper or the binding, so it raises;
@@ -273,7 +290,7 @@ local function test_trace_refuses_a_level_below_one()
   assert(Errors.trace(nil, 1000) == "stack traceback:")
 end
 
---- The words of an errno a message ends with match no row by themselves, so a row is told only for the words before them.
+--- The words of an errno a message ends with are no row's text by themselves.
 local function test_a_row_is_matched_by_more_than_an_errno()
   local db = catalog({ row("no such project directory"), row("the vault could not be opened: Permission denied") })
   assert(Errors.guidance_in(db, "/me/project/a.txt: No such file or directory") == nil)
