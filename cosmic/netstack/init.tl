@@ -78,7 +78,7 @@ local Tickers = require("internal.cosmic.ticker")
 local tcp = require("cosmic.netstack.tcp")
 local Waits = require("internal.cosmic.waits")
 
---- Asked each time before accept or receive takes what is queued: one that finds
+--- Asked each time before accept, receive or read takes what is queued: one that finds
 --- something there never waits, where a cancel is otherwise seen, and
 --- one whose wait has ended may be cancelled before it goes on.
 local task_cancelled = assert(Waits.cancelled, "netstack: cosmic.poll sets cancelled as it loads")
@@ -257,7 +257,8 @@ local class Conn is Connection.Carrier
   --- What has arrived, at most `max_bytes` (64 KiB by default), once
   --- something has; `false` once the peer has ended what it sends. Nil
   --- and a [`Failure`]: "timeout" or "cancelled" takes nothing, and a
-  --- later read may succeed; a reset is every read's after.
+  --- later read may succeed; a cancelled task's fails so even where
+  --- something has arrived. A reset is every read's after.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes <= 0 then
       error("netstack: read's max_bytes must be positive", 2)
@@ -266,6 +267,7 @@ local class Conn is Connection.Carrier
     local limit = self.limit
     local deadline: integer? = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
     while true do
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if self.closed then return nil, Failure.new("netstack: the connection is closed") end
       local stack = self.stack
       stack.depth = stack.depth + 1
