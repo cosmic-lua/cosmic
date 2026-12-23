@@ -112,33 +112,6 @@ cosmic static_field.tl
 nil
 ```
 
-### a comparator of table.sort that shortens the array is given nil
-
-Todo `lang-sort-comparator-shortens-the-array`. `table.sort` reads
-elements by the length it took at the start.
-
-```teal file=sort_shrinks.tl
-local xs: mut {integer} = { 4, 3, 2, 1 }
-local _, _ = pcall(function()
-  table.sort(xs, function(a: integer, b: integer): boolean
-    if math.type(a) ~= "integer" then
-      print(type(a), type(b))
-      error("stop")
-    end
-    xs[#xs] = nil
-    return a < b
-  end)
-end)
-```
-
-```sh
-cosmic sort_shrinks.tl
-```
-
-```output
-nil	number
-```
-
 ### math.floor and math.ceil return a float past the integers
 
 Todo `lang-floor-of-a-large-float`. Both are declared to return an
@@ -360,6 +333,30 @@ cosmic next_field_kind.tl
 
 ```output
 number	string
+```
+
+### a comparator of table.sort that shortens the array is given nil
+
+Lua takes the length of the list once and sorts in place. So a
+comparator that took elements away was given nil. `table.sort` now sorts
+a copy and writes it back.
+
+```teal file=sort_shrinks.tl
+local xs: mut {integer} = { 4, 3, 2, 1 }
+table.sort(xs, function(a: integer, b: integer): boolean
+  if math.type(a) ~= "integer" then print(type(a), type(b)) end
+  xs[#xs] = nil
+  return a < b
+end)
+print(table.concat(xs, " "))
+```
+
+```sh
+cosmic sort_shrinks.tl
+```
+
+```output
+1 2 3 4
 ```
 
 ### gsub calls a function with fewer strings than it takes
