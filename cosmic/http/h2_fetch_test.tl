@@ -3,10 +3,10 @@
 --- chose `h2` by ALPN.
 
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
-local Fetch = require("cosmic.http.fetch")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -104,47 +104,72 @@ local function test_a_slow_response_fails_as_a_timeout()
   assert(#said == 0, table.concat(said, "\n"))
 end
 
-local function test_fail_status_and_unsupported_options_fail_with_a_reason()
+local function test_fail_status_fails_with_the_status()
   local said = serving(function(_: Server.Request): Server.Reply
     return { status = 410, body = "gone" }
   end, function(base: string)
     local got, why = Http.get(base .. "/x", { timeout_ns = TIMEOUT, version = "2", fail_status = true })
     assert(got == nil)
     assert(why.code == 410, tostring(why.code))
-    local retried, refused = Http.get(base .. "/x", { timeout_ns = TIMEOUT, version = "2", retry = { attempts = 2 } })
-    assert(retried == nil)
-    assert(refused.message:find("opts.retry", 1, true) ~= nil, refused.message)
   end)
   assert(#said == 0, table.concat(said, "\n"))
 end
 
-local function test_an_option_version_2_does_not_take_is_refused_and_nothing_is_sent()
-  local reached, dialed = 0, 0
-  local said = serving(function(_: Server.Request): Server.Reply
-    reached = reached + 1
-    return { status = 200, body = "" }
+local function test_retry_and_pace_hold_for_each_attempt()
+  local starts: mut {integer} = {}
+  local said = serving(function(req: Server.Request): Server.Reply
+    local now = Clock.monotonic_ns()
+    starts[#starts + 1] = now
+    if #starts < 3 then return { status = 429, headers = { ["Retry-After"] = "0" } } end
+    return { status = 200, body = Stream.read_all(req.body) or "" }
   end, function(base: string)
-    local function refused(opts: Http.GetOptions, name: string)
-      local got, why = Http.get(base .. "/", opts)
-      assert(got == nil, name)
-      assert(why.message:find("does not take opts." .. name, 1, true) ~= nil, why.message)
-    end
-    refused({ timeout_ns = TIMEOUT, version = "2", dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
-      dialed = dialed + 1
-      return nil, Failure.new("dialed")
-    end }, "dial")
-    refused({ timeout_ns = TIMEOUT, version = "2", via = Net.unix("/nowhere") }, "via")
-    refused({ timeout_ns = TIMEOUT, version = "2", script = { "" } }, "script")
-    refused({ timeout_ns = TIMEOUT, version = "2", pace = Http.pacer(1) }, "pace")
+    local got = assert(Http.request("POST", base .. "/", { timeout_ns = TIMEOUT, version = "2", body = "again",
+      retry = { attempts = 3 }, pace = Http.pacer(Clock.ms(60)) }))
+    assert(got.status == 200 and got.body == "again", got.body)
   end)
   assert(#said == 0, table.concat(said, "\n"))
-  assert(reached == 0 and dialed == 0, ("reached %d, dialed %d"):format(reached, dialed))
-  -- One no declaration names, as an option added later is at first.
-  local later = Fetch.untaken({ timeout_ns = 1, version = "2", added_later = true })
-  assert(later:find("does not take opts.added_later", 1, true) ~= nil, later)
-  assert(Fetch.untaken({ "dial" }):find("only named options", 1, true) ~= nil)
-  local taken = Fetch.untaken({ timeout_ns = 1, version = "2" })
-  assert(taken == "", taken)
+  assert(#starts == 3, tostring(#starts))
+  local took = starts[3]! - starts[1]!
+  assert(took >= Clock.ms(100), tostring(took))
+end
+
+local function test_a_dialed_request_goes_as_http2_in_the_clear_and_over_tls()
+  for _, secure in ipairs({ false, true }) do
+    local dials: mut {string} = {}
+    local said = serving(function(req: Server.Request): Server.Reply
+      return { status = 200, body = req.version }
+    end, function(base: string)
+      local port = assert(math.tointeger(tonumber(base:match("%d+$") or "")))
+      local function dial(host: string, asked: integer): (Net.Conn) | (nil, Failure)
+        dials[#dials + 1] = host .. ":" .. tostring(asked)
+        return Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = TIMEOUT })
+      end
+      local url = if secure then "https://localhost/" else "http://inside.test/" end
+      local got = assert(Http.get(url, { timeout_ns = TIMEOUT, version = "2", dial = dial, roots = "none", ca = TlsFixture.read("ca.pem") }))
+      assert(got.body == "HTTP/2", got.body)
+    end, if secure then { "h2" } else nil end)
+    assert(#said == 0, table.concat(said, "\n"))
+    assert(table.concat(dials, " ") == (if secure then "localhost:443" else "inside.test:80" end), table.concat(dials, " "))
+  end
+end
+
+local function test_the_urls_user_info_goes_as_authorization()
+  local said = serving(function(req: Server.Request): Server.Reply
+    return { status = 200, body = req.headers["authorization"] or "none" }
+  end, function(base: string)
+    local url = base:gsub("//", "//ann:s%%65cret@", 1) .. "/"
+    local got = assert(Http.get(url, { timeout_ns = TIMEOUT, version = "2" }))
+    assert(got.body == "Basic " .. Codec.base64("ann:secret"), got.body)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_script_is_no_version_2_connection()
+  local ok, why = pcall(function()
+    local _, _ = Http.get("http://a.test/", { timeout_ns = TIMEOUT, version = "2", script = { "" } })
+  end)
+  assert(not ok)
+  assert(tostring(why):find("h2_fetch_test", 1, true) ~= nil and tostring(why):find("opts.script takes no", 1, true) ~= nil, tostring(why))
 end
 
 local function test_open_outside_a_run_says_where_it_runs()
