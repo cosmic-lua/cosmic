@@ -266,9 +266,9 @@ native, per target:
   encryption, X25519, ML-KEM, big-integer arithmetic, and Ed25519,
   P-256 ECDSA, RSA and ML-DSA signatures.
 - sha1dc for SHA-1 with collision detection, as git names objects.
-- Wuffs to read deflate, zlib, xz and bzip2 and to hash CRC-32. its C
-  is generated from a language whose compiler proves that no index
-  leaves its bounds. it has no encoders, so miniz writes deflate, and
+- Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
+  CRC-32. its C is generated from a language whose compiler proves that
+  no index leaves its bounds. it has no encoders, so miniz writes deflate, and
   nothing writes xz or bzip2.
 - zstd both ways, yyjson for JSON, and expat for XML.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
@@ -2017,7 +2017,7 @@ target. a name marked intended is no module yet.
   is [`internal/build/embed.tl`].
 - **second**: [`cosmic.http`], [`cosmic.net`], [`cosmic.dns`],
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`],
-  [`cosmic.codec`], [`cosmic.bigint`], [`cosmic.url`],
+  [`cosmic.codec`], [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
   [`cosmic.stream`] and [`cosmic.template`]. SSE is
   [`cosmic.web.sse`]. a UUID is [`Rand.uuid`]. a fetch is the `cosmic
@@ -2179,6 +2179,7 @@ with the status `proposed`.
 [`cosmic.html`]: ../cosmic/html.tl
 [`cosmic.http.h1`]: ../cosmic/http/h1.tl
 [`cosmic.http.server`]: ../cosmic/http/server.tl
+[`cosmic.image`]: ../cosmic/image.tl
 [`cosmic.json`]: ../cosmic/json.tl
 [`cosmic.log`]: ../cosmic/log.tl
 [`cosmic.net`]: ../cosmic/net.tl
