@@ -224,6 +224,8 @@ local function end_all(running: {Running}, now_ms: function(): integer)
   while left > 0 and Clock.monotonic_ns() < deadline do
     left = 0
     for _, entry in ipairs(running) do
+      -- Asking of a child that left others in its group ends them first, which takes a while.
+      if Clock.monotonic_ns() >= deadline then break end
       if entry.outcome.end_ms == nil then
         local state, _ = entry.handle:try_wait()
         if state == nil or state.finished then
