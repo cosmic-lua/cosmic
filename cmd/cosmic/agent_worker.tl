@@ -384,7 +384,7 @@ local function provide(modules: Modules, code: string): string?
         return SNIPPET .. ": require(" .. Json.quote(module) .. "): " .. (tostring(why):gsub("^[^:\n]+:%d+: ", ""))
       end
       local made = McpModule.made(server, tools)
-      modules.teal[module] = made.teal
+      modules.teal[module] = made.checked
       modules.values[module] = value_of_module(server, made)
     end
   end

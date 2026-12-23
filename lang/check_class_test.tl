@@ -515,7 +515,7 @@ local function test_close_not_closable_says_an_interface_with_close_is_not_a_cla
       "a class or a userdata record", "declare `Closer` as a class with `function __close(self)`, or call its close function by hand")
   -- a type of another module is the library's to declare
   local modules: {string: string} = { lib = "local interface Closer\n  __close: function(self: Closer)\nend\n" ..
-      "local record Lib\n  type Closer = Closer\n  open: function(): Closer?, string\nend\nreturn Lib\n" }
+      "local record Lib\n  type Closer = Closer\n  open: function(): Closer?, string\nend\nLib.open = error()\nreturn Lib\n" }
   local head = "local Lib = require(\"lib\")\n"
   refused_with_fix(head .. "local x <close> = assert(Lib.open())\n", "`Closer` is not a class: it is an interface with", lib_fix, modules)
   -- the reason and the fix agree for an optional and for a union
@@ -554,7 +554,7 @@ local function test_a_close_local_holds_a_class_a_module_answers_with_a_failure(
   -- the record that sets its metatable by hand, the shape the signal guard had, is still no value to close
   local record_modules: {string: string} = { held = "local record Guard\n  n: integer\n  __close: function(Guard)\nend\n" ..
       "local record Held_module\n  type Guard = Guard\n  guard: function(): Guard?, string\nend\n" ..
-      "return Held_module\n" }
+      "Held_module.guard = error()\nreturn Held_module\n" }
   refused(head .. "local g <close> = assert(Held.guard())\n", "close_not_closable",
     "`Guard` is not a class: it is a record with a `__close`", record_modules)
 end

@@ -322,7 +322,7 @@ local record Ctx
   --- The fields of the module's table that a statement `M.f = v` of the chunk gives, which `pending` names as a function
   --- statement's are named; and whether a `return` of the chunk outside any function has been passed, which may have handed
   --- the table out before the last statement.
-  given: mut {string: boolean}
+  given: mut {Decl: mut {string: boolean}}
   mut handed: boolean
   --- The id of the function being walked, 0 in the chunk.
   mut within: integer

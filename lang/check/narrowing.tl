@@ -272,6 +272,12 @@ function Narrowing.index_read(ctx: Ctx, node: Ast.Index, object: Type): Type
         field_unknown(ctx, node.key, t, name)
         return ctx.invalid
       end
+      if t.value or t.decl.kind == "class" then
+        Fields.read_of_table(ctx, node, t, name)
+      end
+      if Fields.never_given(ctx, node, t, name) then
+        return ctx.invalid
+      end
       Writes.note_move(ctx, node, t, name)
       types[#types + 1] = put_in(ctx, t, list[1].type) -- checked: nil_not_allowed
     end

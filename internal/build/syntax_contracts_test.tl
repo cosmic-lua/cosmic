@@ -406,7 +406,7 @@ end
 --- an exported function that returns a bare boolean over one of its calls (rule 11) is a breach through it and none
 --- through a declaration without the line.
 local function test_a_declaration_that_declares_itself_a_binding_is_held_to_the_contract()
-  local declaration = "local record Drv\n  poke: function(string): boolean, string, integer\nend\nreturn Drv\n"
+  local declaration = "local record Drv\n  poke: function(string): boolean, string, integer\nend\nDrv.poke = error()\nreturn Drv\n"
   local call = "local drv = require('my.drv')\nlocal record M end\nfunction M.rm(p: string): boolean\n" ..
     "  local ok, _ = drv.poke(p)\n  return ok\nend\nreturn M\n"
   local plain = problems_of(call, nil, { ["my.drv"] = declaration })

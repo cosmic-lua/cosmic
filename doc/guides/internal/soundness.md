@@ -88,29 +88,6 @@ cosmic fixed_view.tl
 nil
 ```
 
-### a field of a module is read and never given
-
-Todo `lang-static-field-never-given`. A record that is a module, or a
-namespace, declares fields that nothing assigns. A function that is
-declared and not defined is the same hole: a call of it raises.
-
-```teal file=static_field.tl
-local record Limits
-  most: integer
-end
-
-local most: integer = Limits.most
-print(type(most))
-```
-
-```sh
-cosmic static_field.tl
-```
-
-```output
-nil
-```
-
 ### a comparator of table.sort that shortens the array is given nil
 
 Todo `lang-sort-comparator-shortens-the-array`. `table.sort` reads
@@ -465,6 +442,32 @@ cosmic floor.tl
 
 ```output
 integer	false	bad argument #1 to 'math.floor' (number has no integer representation)
+```
+
+### a field of a module is read and never given
+
+A record used as a value, such as a module, is a table that its module
+fills: `Limits.most = 8` or `function Limits.of(...)`. A declared field
+that no such statement gave was read as its type, and was nil. A read of
+it is refused, and so is a read that runs before the statement. The
+statement is one of the module itself, not of a block or a function,
+which may not run. For a record declared in a block or a function, any
+statement counts, and no read before it is refused.
+
+```teal file=static_field.tl
+local record Limits
+  most: integer
+end
+
+local most: integer = Limits.most
+print(type(most))
+```
+
+```sh
+cosmic static_field.tl # exits 4
+```
+
+```output
 ```
 
 [`doc/design.md`]: ../../design.md

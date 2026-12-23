@@ -50,6 +50,7 @@ local record Shape
   integer: Spec<integer>
   record_of: function<T is Some>(name: string, make?: function(mode: Mode): Spec<T>, node?: Node): Typed<T>
 end
+Shape.build, Shape.integer, Shape.record_of = error()
 return Shape
 ]],
   }

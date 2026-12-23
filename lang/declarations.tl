@@ -335,9 +335,11 @@ local record Declarations
     -- TODO: write the statics into the row of the declaration, once the rows of the new checker are written: a
     -- module that imports it reads them from the program until then.
     statics: mut {Decl: {string: Types.Field}}
-    --- The function fields of a record of a module in the new grammar that take a value of the record first, by name, which
-    --- no statement of the module gives the table of its functions (`function R.m(...)` or `R.m = ...` at the top level): a
-    --- field every value holds, such as `m: function(self: R, ...)` that the constructor fills, and absent from the module.
+    --- The fields of a record of a module in the new grammar that are never nil and that no statement of the module gives
+    --- the table of its functions (`function R.m(...)` or `R.m = ...` at the top level), by name: the table holds nil for
+    --- each. A value of the record holds them: `size: integer`, or `m: function(self: R, ...)` that the constructor fills.
+    --- False for one that a statement gives, but below a `return` that may hand the table out: only a module that requires
+    --- this one may find nil.
     absent: mut {Decl: {string: boolean}}
     --- The names of the parameters a function field of a declaration writes, by field name and in order, from the first
     --- declaration of it (`find: function(s: string, pattern: string)` gives `{ "s", "pattern" }`): "" where only a type
@@ -2377,45 +2379,77 @@ local function collect_statics(ctx: Ctx)
   end
 end
 
---- Notes the method-shaped function fields of the records of the module that no top-level statement gives the table of the
---- record ([`Declarations.Program.absent`]).
+--- Notes the fields of the records of the module that are never nil and that no statement gives the table of the record
+--- ([`Declarations.Program.absent`]): one at the top level, or, for a record of a block or a function, any.
 local function note_absent(ctx: Ctx)
   local given: {Decl: {string: boolean}} = {}
+  local function declared_by(head: Ast.Exp?): Decl?
+    local binding = if head ~= nil and (head.kind == "Name") then head.binding else nil end
+    local entry = if binding ~= nil then ctx.by_binding[binding] else nil end
+    return if entry ~= nil then entry.decl else nil end
+  end
+  local stats = ctx.input.chunk.body.stats
+  local last = stats[#stats]
+  -- The module's table, and whether a `return` above may have handed it out: `require` then answers it without what a
+  -- later statement would give it. `M` may be returned by another name, so any value counts but nil.
+  local exported = if last ~= nil and (last.kind == "Return") then declared_by(last.values[1]) else nil end
+  local handed = false
   local function note(head: Ast.Exp, field: string)
-    local binding: integer? = nil
-    if (head.kind == "Name") then
-      binding = head.binding
-    end
-    local entry = binding ~= nil and ctx.by_binding[binding] or nil -- checked: and_ternary
-    local decl = entry ~= nil and entry.decl or nil
+    local decl = declared_by(head)
     if decl ~= nil then
       local names = given[decl] or {}
-      names[field] = true -- checked: view_written
+      names[field] = names[field] == true or not (handed and decl == exported) -- checked: view_written
       given[decl] = names -- checked: view_written
     end
   end
-  for _, stat in ipairs(ctx.input.chunk.body.stats) do
+  local function note_statement(stat: Ast.Node)
     if (stat.kind == "Function") and #stat.path == 2 then
       note(assert(stat.path[1]), assert(stat.path[2]).text)
-    elseif (stat.kind == "Assign") and #stat.targets == 1 then
-      local target = assert(stat.targets[1])
-      if (target.kind == "Field") then
-        note(target.object, target.name)
+    elseif (stat.kind == "Assign") then
+      for _, target in ipairs(stat.targets) do
+        if (target.kind == "Field") then
+          note(target.object, target.name)
+        elseif (target.kind == "Index") and target.key.kind == "String" then
+          note(target.object, target.key.value)
+        end
       end
     end
   end
+  for _, stat in ipairs(stats) do
+    if (stat.kind == "Function") or (stat.kind == "Assign") then
+      note_statement(stat)
+    elseif exported ~= nil and not handed and ((stat.kind == "If") or (stat.kind == "Do") or (stat.kind == "Match") or
+        (stat.kind == "ForIn") or (stat.kind == "ForNum") or (stat.kind == "While") or (stat.kind == "Repeat")) then
+      Ast.walk(stat, function(node: Ast.Node): boolean
+        if (node.kind == "Return") then
+          local value = node.values[1]
+          handed = handed or (value ~= nil and value.kind ~= "Nil")
+        end
+        return node.kind ~= "FunctionLit" and node.kind ~= "LocalFunction"
+      end)
+    end
+  end
+  local walked = false
   for _, entry in pairs(ctx.by_binding) do
-    local decl = entry.module == ctx.module and entry.decl or nil -- checked: and_ternary
-    local body = decl ~= nil and decl.kind == "record" and decl.body or nil
-    for _, f in ipairs(body ~= nil and body.fields or {}) do -- checked: literal_needs_type
-      local ft = f.type
-      local first = (ft.tag == "fn") and ft.params[1] or nil
-      local receiver = first ~= nil and first.type or nil
-      if decl ~= nil and receiver ~= nil and (receiver.tag == "named") and receiver.decl == decl and
-          (given[decl] or {})[f.name] ~= true then
-        local names = ctx.program.absent[decl] or {}
-        names[f.name] = true -- checked: view_written
-        ctx.program.absent[decl] = names
+    -- A record of a block or a function has the place of that after an `@`.
+    local nested = entry.module:sub(1, #ctx.module + 1) == ctx.module .. "@"
+    local decl = if nested or entry.module == ctx.module then entry.decl else nil end
+    local body = if decl ~= nil and decl.kind == "record" then decl.body else nil end
+    if decl ~= nil and body ~= nil then
+      if nested and not walked then
+        walked = true
+        Ast.walk(ctx.input.chunk.body, function(node: Ast.Node): boolean
+          note_statement(node)
+          return true
+        end)
+      end
+      for _, f in ipairs(body.fields) do
+        local known = (given[decl] or {})[f.name]
+        if known ~= true and f.omittable ~= true and not nilable(f.type) then
+          local names = ctx.program.absent[decl] or {}
+          names[f.name] = known == nil -- checked: view_written
+          ctx.program.absent[decl] = names
+        end
       end
     end
   end

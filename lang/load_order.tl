@@ -212,8 +212,14 @@ function LoadOrder.implement(state: LoadOrder.State, interface: Types.Decl, clas
 end
 
 --- Notes that the static `name` of `decl` takes `value`: if that is a function, or a local that holds some, the static is
---- them and `value` is no mention.
+--- them and `value` is no mention. So are the functions a table literal holds, which code reaches by a read of the static.
 function LoadOrder.store(state: LoadOrder.State, decl: Types.Decl, name: string, value: Ast.Exp)
+  if (value.kind == "Table") then
+    for _, item in ipairs(value.items) do
+      LoadOrder.store(state, decl, name, item.value)
+    end
+    return
+  end
   local fns = functions_of(state, value)
   if fns == nil then
     return
