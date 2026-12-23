@@ -466,7 +466,7 @@ local function test_interfaces_lists_named_entries_with_the_loopbacks_address()
     assert(#entry.name > 0 and entry.index >= 1, entry.name)
     assert((entry.family == nil) == (entry.address == nil), entry.name)
     if entry.address == "127.0.0.1" then
-      assert(entry.loopback and entry.up and entry.family == "ipv4" and entry.index >= 1, entry.name)
+      assert(entry.loopback and entry.up and entry.family == "ipv4", entry.name)
       loopback = true
     end
   end
