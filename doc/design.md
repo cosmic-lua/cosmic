@@ -414,6 +414,12 @@ exists.
   for the same reasons. 64 chunks of 1 KiB took 205 us to read in Teal
   and take 40 us. Teal reads every other chunk, makes every refusal and
   keeps every limit.
+- git's deltas ([`core/delta.wuffs`]) are applied in Wuffs for the same
+  two reasons: a remote's pack holds one for every second object or so,
+  and nobody has checked it yet. a delta of a 60 KiB file, in 3,000
+  small steps, took 715 us in Teal and takes 42 us; a pack of 25 MB with
+  4,100 deltas took 2.5 s to index and takes 1.7 s. Teal keeps the limit
+  on a result's size and the walk from a delta to its base.
 
 the benchmark harness, not taste, moves a module across the line in
 either direction.
@@ -2176,6 +2182,7 @@ with the status `proposed`.
 
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/chunks.wuffs`]: ../core/chunks.wuffs
+[`core/delta.wuffs`]: ../core/delta.wuffs
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`core/xml.c`]: ../core/xml.c

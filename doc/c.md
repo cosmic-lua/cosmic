@@ -31,12 +31,13 @@ symbol: <name>` for one of them, add it there.
 
 ## a parser in Wuffs
 
-A loop over a peer's bytes that is too slow in Teal can move into the core
-in [Wuffs] rather than C, as [`core/hpack.wuffs`] did. Its compiler
-refuses a program unless it can prove that no index leaves its bounds and
-no sum overflows by accident. It does not prove that a loop ends or that
-the answer is right: tests do that. Measure first: a loop gains where many
-bytes become few Lua values.
+A loop over a peer's bytes that is too slow in Teal can move into the
+core in [Wuffs] rather than C, as [`core/hpack.wuffs`] and
+[`core/delta.wuffs`] did. Its compiler refuses a program unless it can
+prove that no index leaves its bounds and no sum overflows by accident.
+It does not prove that a loop ends or that the answer is right: tests do
+that. Measure first: a loop gains where many bytes become few Lua
+values.
 
 - `core/NAME.wuffs` is the parser: bytes in, bytes and numbers out. It
   allocates nothing.
@@ -46,7 +47,9 @@ bytes become few Lua values.
 
 After an edit of a `.wuffs` file, run
 `bin/cosmic internal/build/write_wuffs_parsers.tl` with Go on `PATH`, and
-commit both files. A build needs no Go.
+commit both files. A build needs no Go. For a new parser, do this before
+`core/NAME.c` and its row in [`core/store.c`] are there: that script runs on
+the core, which does not build until the header is written.
 [`internal/build/wuffs_parsers_test.tl`] fails where the header was made
 from another text.
 
@@ -108,9 +111,11 @@ A change to C also runs [`ci/run-local`] ([`doc/contributing.md`]).
 [`ci/run-local`]: ../ci/run-local
 [`core/allocation_test.tl`]: ../core/allocation_test.tl
 [`core/check.h`]: ../core/check.h
+[`core/delta.wuffs`]: ../core/delta.wuffs
 [`core/fail.h`]: ../core/fail.h
 [`core/guard.h`]: ../core/guard.h
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
+[`core/store.c`]: ../core/store.c
 [`core/syscalls.h`]: ../core/syscalls.h
 [`core/vendor_symbols.zig`]: ../core/vendor_symbols.zig
 [`doc/contributing.md`]: contributing.md
