@@ -132,8 +132,13 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   assert(Fs.write(dir .. "/cosmic/held.tl", "x"))
   for _, code_of in ipairs({ "Fs.rename(\"free.tl\", \"cosmic/b.tl\")!\n", "Fs.rename(\"cosmic/held.tl\", \"b.tl\")!\n" }) do
     local moved = assert(Worker.run(w, code_of, { cwd = dir, policy = p, seconds = 60 }))
-    assert(moved["ok"] == false and tostring(moved["error"]):find("--grant cosmic:rwc", 1, true) ~= nil, shown(moved))
+    assert(moved["ok"] == false and tostring(moved["error"]):find("--grant cosmic:rwc", 1, true) ~= nil and
+        tostring(moved["error"]):find("write the file at its new path", 1, true) ~= nil, shown(moved))
   end
+  -- A name that holds the words of a rename is not taken for another path.
+  local odd = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"/usr/a: rename to cosmic/b\")!\n",
+    { cwd = dir, policy = p, seconds = 60 }))
+  assert(odd["ok"] == false and tostring(odd["error"]):find("--grant", 1, true) == nil, shown(odd))
   local away = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"/usr/b.tl\")!\n", { cwd = dir, policy = p, seconds = 60 }))
   assert(away["ok"] == false and tostring(away["error"]):find("--grant", 1, true) == nil, shown(away))
   -- What stands before the path names no other: here the place of an error of a held module.
@@ -151,6 +156,10 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   local wrote = assert(Worker.run(w, code, { cwd = dir, policy = open, seconds = 60 }))
   local made, _ = Fs.read(dir .. "/cosmic/x.tl")
   assert(wrote["ok"] == true and made == "x", shown(wrote))
+  -- What a refused rename says to do works under that grant.
+  local copied = assert(Worker.run(w, "Fs.write(\"cosmic/b.tl\", Fs.read(\"free.tl\")!)!\nFs.remove(\"free.tl\")!\n",
+    { cwd = dir, policy = open, seconds = 60 }))
+  assert(copied["ok"] == true and Fs.read(dir .. "/cosmic/b.tl") == "x", shown(copied))
   -- Such an error of a path the grant reopened is not told as held.
   local other = assert(Worker.run(w, "error(\"cosmic/x.tl: Read-only file system\")\n", { cwd = dir, policy = open, seconds = 60 }))
   assert(other["ok"] == false and tostring(other["error"]):find("--grant", 1, true) == nil, shown(other))
