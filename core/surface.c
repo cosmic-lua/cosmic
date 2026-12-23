@@ -663,8 +663,9 @@ static const char internal_prefix[] = "internal.cosmic";
  * which core/load_env_test.tl holds this list to). */
 static const char *const tree_loaders[] = {
   "internal.build.load_module", "internal.build.standalone",
-  "internal.build.test_worker", "cmd.cosmic.dispatch", "cmd.cosmic.main",
-  NULL,
+  "internal.build.test_worker", "cmd.cosmic.agent_worker",
+  "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.invoke",
+  "cmd.cosmic.main", NULL,
 };
 
 /* Whether `name` is a module served only to the tree's own code: one
@@ -719,10 +720,11 @@ static bool asked_by_tree (lua_State *L) {
  * The checker refuses a `require` of one in a project's code
  * (internal/build/project_refusals.tl), but no checker read the text a
  * program hands to `load`, which may name any module through a `require`
- * its environment holds. A public module that requires its raw table on such a chunk's behalf is its own caller, and is served. What
- * counts is the source a chunk carries, which a stripped dump drops ("=?",
- * refused) and bytecode attached unchecked may name as it likes; such
- * bytecode is trusted whole already. */
+ * its environment holds. A public module that requires its raw table on
+ * such a chunk's behalf is its own caller, and is served. What counts is
+ * the source a chunk carries, which a stripped dump drops ("=?", refused)
+ * and bytecode attached unchecked may name as it likes; such bytecode is
+ * trusted whole already. */
 static int surface_require (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   if (tree_only(name) && !asked_by_tree(L))

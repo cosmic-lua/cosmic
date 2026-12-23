@@ -70,8 +70,8 @@ local record ProjectRefusals
 end
 
 ProjectRefusals.loaders = {
-  "internal.build.load_module", "internal.build.standalone", "internal.build.test_worker", "cmd.cosmic.dispatch",
-  "cmd.cosmic.main",
+  "internal.build.load_module", "internal.build.standalone", "internal.build.test_worker",
+  "cmd.cosmic.agent_worker", "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.invoke", "cmd.cosmic.main",
 }
 
 --- The prefix of the modules a project may not require: the tool's own, which are not its interface.

@@ -38,7 +38,9 @@ local function test_a_require_of_a_module_under_cosmic_internal_is_refused()
   refused("\nlocal g = require(\"internal/cosmic/globals\")\nreturn g\n", 2, "internal/cosmic/globals")
   refused("local g = require(\"internal.cosmic\")\nreturn g\n", 1, "internal.cosmic")
   -- Each runs a name or a text it is handed as a chunk of the tree, which reaches them.
-  refused("local l = require(\"internal.build.load_module\")\nreturn l\n", 1, "internal.build.load_module")
+  for _, name in ipairs(ProjectRefusals.loaders) do
+    refused("local l = require(\"" .. name .. "\")\nreturn l\n", 1, name)
+  end
   refused("local ok, s = pcall(require, \"internal/build/standalone\")\nreturn ok, s\n", 1, "internal/build/standalone")
 end
 
