@@ -709,27 +709,41 @@ entrypoint before `setpriv`. Or run the session with `--sandbox off`,
 which makes the container the only boundary: the agent's commands can
 then read and change all of `/work`, the key too.
 
-In Docker, `serve`, `ask` and `chat` start with the two options below.
-The first unmasks `/proc`; the second lets a user namespace be made
-and given a root, which Docker's own profile refuses. It drops the
-rest of that profile too, so a profile that adds only `unshare`,
-`mount`, `umount2`, `mount_setattr`, `open_tree`, `move_mount` and
-`pivot_root` is better:
+In Docker, `serve`, `ask` and `chat` need the two options below. The
+first unmasks `/proc`, which also lets the container's root write
+`/proc/sys`. The second lets a user namespace be made and given a root,
+which Docker's own profile refuses:
 
 ```text
 docker run --security-opt systempaths=unconfined \
   --security-opt seccomp=unconfined ... \
-  sh -c 'chown -R 1000:1000 /repo /home/agent && cd /repo &&
+  sh -c 'mkdir -p /home/agent &&
+    chown -R 1000:1000 /repo /home/agent && cd /repo &&
     exec env HOME=/home/agent setpriv --reuid=1000 --regid=1000 \
       --clear-groups cosmic agent ask "what is here?"'
 ```
 
-The agent starts as an ordinary user there, not as root. As root its
-commands run as another user, never root, who reaches root's files
-only through an idmapped mount. The container's own file system (an
-overlay) refuses that mount, and so does the start. To start as root,
-add `--cap-add SYS_ADMIN`, and keep both the checkout and root's home
-on volumes: `-v repo:/repo -v home:/root`.
+- `cosmic` must be where that user may run it, so not beneath `/root`.
+- On a bind mount, `chown` changes the host's files. Leave it out, and
+  start as the user who owns them.
+- `seccomp=unconfined` drops all of Docker's profile. Its default with
+  only `unshare`, `mount`, `umount2`, `mount_setattr`, `open_tree`,
+  `move_mount` and `pivot_root` added is enough, and better:
+  `.github/scripts/seccomp-profile.sh` writes it.
+- A host with AppArmor (Ubuntu, Debian) also needs
+  `--security-opt apparmor=PROFILE`: Docker's profile with `mount`,
+  `umount`, `pivot_root` and `userns` allowed, as
+  `.github/scripts/leg-container.sh` loads. Where the host's
+  `kernel.apparmor_restrict_unprivileged_userns` is 1, set it to 0.
+
+Start the agent as an ordinary user there, not as root. As root, its
+commands still run as another user, who can use what only root may (the
+checkout, to write it; the agent's home) only through an idmapped
+mount. An overlay, as the container's own file system usually is,
+refuses that mount, and so the start fails. A start as root needs
+`--cap-add SYS_ADMIN`, and both the checkout and root's home on volumes:
+`-v repo:/repo -v home:/root`. The container's root is then close to
+the host's root, so do this only on a machine you can lose.
 
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl

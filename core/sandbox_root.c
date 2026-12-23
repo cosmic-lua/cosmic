@@ -369,10 +369,12 @@ void staged_message (int stage, int number, const char *path, char *message,
     snprintf(message, room,
              "an idmapped mount of %s was refused (%s): the sandbox's user must write or read "
              "what its owner alone may, which needs CAP_SYS_ADMIN, Linux 5.12 and a file system "
-             "that supports idmapped mounts (ext4, xfs, btrfs and tmpfs do; an overlay, as a "
-             "container's root is, does not): start as the files' owner, not as root (env HOME=DIR "
-             "setpriv --reuid=1000 --regid=1000 --clear-groups cosmic ...), or keep them on a "
-             "volume (docker run -v NAME:DIR ...)",
+             "that supports idmapped mounts (ext4, xfs, btrfs and tmpfs do; an overlay, as a Docker "
+             "container's root usually is, does not, and a network file system may not): give the "
+             "files to an ordinary user and start as that user (chown -R 1000:1000 FILES; env "
+             "HOME=HOME_DIR setpriv --reuid=1000 --regid=1000 --clear-groups cosmic ...), or, as "
+             "root, keep them on a volume and add the capability (docker run --cap-add SYS_ADMIN "
+             "-v NAME:FILES ...), which brings the container's root near the host's",
              path != NULL ? path : "a grant", what);
   } else if (stage == STAGE_KIND) {
     snprintf(message, room,
