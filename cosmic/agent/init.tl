@@ -1547,7 +1547,8 @@ local function nearly_spent(s: Agent.Session, spent: Spent): string?
     "you have."
 end
 
---- How many times a turn may send a refused request again only to ask for a shorter reply.
+--- How many times a turn may send a refused request again only because the model is now known to take less. It may send
+--- one refused for the credit left as many times in a row.
 local SHORTER_MOST <const> = 3
 
 --- Runs the loop from where `s` is, until the model ends its turn, or
@@ -1619,7 +1620,7 @@ end
 --- the price of a whole reply: most replies are far shorter.
 local CHEAP_TOKENS <const> = 8000
 --- The least a reply is asked for on the credit left: with fewer, a turn gets nowhere.
-local LEAST_CHEAP <const> = 1000
+local LEAST_CHEAP <const> = 2000
 
 --- Has `s` ask for shorter replies this turn, once `r` was refused as one the credit left does not pay for: as many
 --- tokens as the refusal says it does (`You requested up to 32000 tokens, but can only afford 6174`), of
@@ -1735,6 +1736,8 @@ local function loop(s: Agent.Session): boolean, string
   local cut_off_before = false
   -- How many times one was sent again only to ask for fewer tokens.
   local shorter = 0
+  -- How many times in a row one was sent again for fewer tokens on the credit left.
+  local cheaper = 0
   -- Whether the last request was sent once more, as its reply failed before any piece of it came.
   local sent_again = false
   s.affordable = nil
@@ -1797,8 +1800,8 @@ local function loop(s: Agent.Session): boolean, string
         end
       end
       -- One refused for the credit left cost nothing either, and a shorter reply may be paid for.
-      if summary_over == nil and shorter < SHORTER_MOST and not stopped(s) and learn_afford(s, request) then
-        shorter = shorter + 1
+      if summary_over == nil and cheaper < SHORTER_MOST and not stopped(s) and learn_afford(s, request) then
+        cheaper = cheaper + 1
         local _, _ = keep_request(s, request)
         continue
       end
@@ -1820,7 +1823,7 @@ local function loop(s: Agent.Session): boolean, string
       end
       return false, why
     end
-    s.refused, sent_again = false, false
+    s.refused, sent_again, cheaper = false, false, 0
     local content, _ = Json.to_array(reply["content"])
     local said = Json.array(content or {})
     -- An empty reply is no turn: the API takes no empty assistant message back.
@@ -2010,7 +2013,9 @@ local function loop(s: Agent.Session): boolean, string
     if stop_reason == "refusal" then return finish(s, false, "the model refused") end
     -- A call that max_tokens cut off is told to the model, which sends it again: the turn goes on.
     if stop_reason == "max_tokens" and next(bad_calls) == nil then
-      return finish(s, false, "the reply ran past max_tokens")
+      return finish(s, false, "the reply ran past max_tokens" ..
+          (if s.affordable == request.max_tokens then ", which a refusal for the credit left lowered to " ..
+              tostring(s.affordable) else "" end))
     end
     if #results == 0 then
       if stopped(s) then return stop(s) end
