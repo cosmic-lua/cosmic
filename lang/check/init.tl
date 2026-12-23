@@ -566,7 +566,8 @@ local function spine_child(node: Ast.Exp): Ast.Exp?
 end
 
 --- The type of the read of a name: the type the facts hold of it, else the type it was declared with. A local that
---- no path has assigned yet is refused (`not_assigned`) and taken as assigned from there on.
+--- no path has assigned yet is refused (`not_assigned`) and taken as assigned from there on. Where no path comes, as in the
+--- condition of a `repeat` whose body always returns, none leaves it unassigned.
 local function read_name(ctx: Ctx, e: Ast.Name, expected: Type?): Type
   if ctx.unfilled_n > 0 then
     Unfilled.read(ctx, e, expected)
@@ -579,7 +580,7 @@ local function read_name(ctx: Ctx, e: Ast.Name, expected: Type?): Type
   if ctx.load.waiting > 0 and ((t.tag == "fn") or (t.tag == "union")) and ctx.load.given[e.id] ~= true then
     LoadOrder.mention(ctx.load, ctx.within, e, LoadOrder.of_local(id, quoted(e.text)))
   end
-  if ctx.flow.unsets > 0 and ctx.flow.unset[id] == true then
+  if ctx.flow.live and ctx.flow.unsets > 0 and ctx.flow.unset[id] == true then
     local v = ctx.scoped.vars[id]
     local tokens = ctx.tokens
     local name = quoted(e.text)
