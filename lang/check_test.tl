@@ -2840,7 +2840,6 @@ local function test_a_read_at_the_index_of_a_counted_loop_stays_optional_where_t
     assert(got == want, got .. " in\n" .. loop)
   end
   -- the loop does not count the keys of the array read
-  stays("for i = 1, #xs, 2 do\n  total = xs[i]\nend\n")
   stays("for i = 0, #xs do\n  total = xs[i]\nend\n")
   stays("for i = 1, #ys do\n  total = xs[i]\nend\n")
   stays("for i = 1, 3 do\n  total = xs[i]\nend\n")
@@ -2896,6 +2895,27 @@ local function test_a_read_beside_the_index_of_a_counted_loop_is_not_optional_wh
       "    s = s + (v[i - 1] + v[i] + v[i + 1]) / 3\n  end\n  return s\nend\n", "")
 end
 
+local function test_a_loop_that_counts_down_or_by_more_than_one_holds_the_keys_between_its_bounds()
+  for _, loop in ipairs({ "for i = #xs, 1, -1 do\n  total = xs[i]", "for i = #xs, 2, -1 do\n  total = xs[i] + xs[i - 1]",
+      "for i = #xs - 1, 1, -2 do\n  total = xs[i] + xs[i + 1]", "for i = math.min(total, #xs), 1, -1 do\n  total = xs[i]",
+      "for i = #xs, 1, -1 do\n  xs[i] = 0", "for i = 1, #xs - 1, 2 do\n  total = xs[i] + xs[i + 1]",
+      "for i = 2, #xs, 3 do\n  total = xs[i - 1]" }) do
+    local got = counted(loop .. "\nend\n")
+    assert(got == "", got .. " in\n" .. loop)
+  end
+  for _, loop in ipairs({ "for i = #xs, 0, -1 do\n  total = xs[i]", "for i = #xs, 1, -1 do\n  total = xs[i - 1]",
+      "for i = #xs, 1, -1 do\n  total = xs[i + 1]", "for i = #xs + 1, 1, -1 do\n  total = xs[i]",
+      "for i = #ys, 1, -1 do\n  total = xs[i]",
+      -- it counts up from the length, or down to it, or by a step of no known sign
+      "for i = #xs, 1 do\n  total = xs[i]", "for i = #xs, 9, 1 do\n  total = xs[i]", "for i = 1, #xs, -1 do\n  total = xs[i]",
+      "for i = 1, #xs, total do\n  total = xs[i]", "for i = #xs, 1, -total do\n  total = xs[i]",
+      -- the body shortens the array, whose later passes are at lower keys all the same
+      "for i = #xs, 1, -1 do\n  table.remove(xs)\n  total = xs[i]", "for i = #xs, 1, -1 do\n  xs[#xs] = nil\n  total = xs[i]" }) do
+    local got = counted(loop .. "\nend\n")
+    assert(got == "index_may_be_nil", got .. " in\n" .. loop)
+  end
+end
+
 local function test_a_read_beside_the_index_of_a_counted_loop_stays_optional_where_the_bounds_do_not_hold_it()
   local function stays(loop: string, also?: string)
     local got = counted("local k: integer = 1\n" .. loop)
@@ -2918,13 +2938,9 @@ local function test_a_read_beside_the_index_of_a_counted_loop_stays_optional_whe
   stays("for i = 2, #xs do\n  total = xs[i - k]\nend\n")
   assert(counted("for i = 1, #xs - 1 do\n  total = xs[i + 1.0]\nend\n") == "index_may_be_nil float_key")
   stays("for i = 1, #xs - 1 do\n  total = xs[i * 1]\nend\n")
-  -- a loop from 0, by a step other than 1, or down
+  -- a loop from 0
   stays("for i = 0, #xs do\n  total = xs[i]\nend\n")
   stays("for i = 0, #xs - 1 do\n  total = xs[i + 1]\nend\n")
-  stays("for i = 1, #xs - 1, 2 do\n  total = xs[i + 1]\nend\n")
-  stays("for i = 2, #xs - 1, 2 do\n  total = xs[i]\nend\n")
-  stays("for i = #xs, 1, -1 do\n  total = xs[i]\nend\n")
-  stays("for i = #xs - 1, 1, -1 do\n  total = xs[i + 1]\nend\n")
   -- another array than the one the loop counts, and a field
   stays("for i = 2, #xs - 1 do\n  total = ys[i + 1]\nend\n")
   stays("for i = 2, #ys - 1 do\n  total = xs[i - 1]\nend\n")

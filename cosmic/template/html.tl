@@ -26,6 +26,7 @@
 --- It is a module apart from [`cosmic.template`], which the build's own template compiler is, so that compiler does not
 --- reach [`cosmic.html`].
 --- @public
+--- @computes
 
 local Html = require("cosmic.html")
 -- What a lowered call's function requires. The build follows a module's requires as they are written, before it lowers

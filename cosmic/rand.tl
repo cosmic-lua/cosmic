@@ -30,6 +30,7 @@
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Number = require("cosmic.number")
 local sys = require("cosmic.sys")
 
 local record Rand
@@ -122,12 +123,12 @@ function Rand.uniform(draw: function(): integer, min: integer, max: integer): in
   end
   -- The width minus one, as unsigned, past `math.maxinteger` where the range is that wide.
   local wide = min < 0 and max > min + math.maxinteger
-  local span = if wide then sys.wrapping_sub(max, min) else max - min end
+  local span = if wide then Number.wrapping_sub(max, min) else max - min end
   local mask = mask_for(span)
   while true do
     local candidate = draw() & mask
     if not math.ult(span, candidate) then
-      return if wide then sys.wrapping_add(min, candidate) else min + candidate end
+      return if wide then Number.wrapping_add(min, candidate) else min + candidate end
     end
   end
 end

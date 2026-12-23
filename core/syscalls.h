@@ -57,6 +57,8 @@ const char *cosmic_path (lua_State *L, int index);
 
 /* Opens the table as the [`cosmic.sys`] module. */
 int cosmic_open_syscalls (lua_State *L);
+/* The table behind [`internal.cosmic.errnos`]. */
+int cosmic_open_errnos (lua_State *L);
 
 /* Whether `text`, `used` bytes of a /proc/<pid>/mountinfo, lists the
  * filesystem on `device` ("major:minor", as its third field writes it)
@@ -761,30 +763,6 @@ COSMIC_SYSCALL(rand_bits, 1);
  * ---@return {number} values the values
  */
 COSMIC_SYSCALL(rand_draw, 5);
-
-/*
- * --- `a + b` in 64 bits, as two's complement: a result that does not fit loses its high bits.
- * ---@param a integer the first
- * ---@param b integer the second
- * ---@return integer sum the low 64 bits
- */
-COSMIC_SYSCALL(wrapping_add, 2);
-
-/*
- * --- `a - b` in 64 bits, as two's complement: a result that does not fit loses its high bits.
- * ---@param a integer the first
- * ---@param b integer the second
- * ---@return integer difference the low 64 bits
- */
-COSMIC_SYSCALL(wrapping_sub, 2);
-
-/*
- * --- `a * b` in 64 bits, as two's complement: a result that does not fit loses its high bits.
- * ---@param a integer the first
- * ---@param b integer the second
- * ---@return integer product the low 64 bits
- */
-COSMIC_SYSCALL(wrapping_mul, 2);
 
 /*
  * --- Replaces the process with another program. It returns only on failure.

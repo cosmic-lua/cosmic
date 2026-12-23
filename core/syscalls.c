@@ -805,21 +805,6 @@ COSMIC_SYSCALL(rand_draw, 5) {
   return 1;
 }
 
-COSMIC_SYSCALL(wrapping_add, 2) {
-  lua_pushinteger(L, luaL_intop(+, luaL_checkinteger(L, 1), luaL_checkinteger(L, 2)));
-  return 1;
-}
-
-COSMIC_SYSCALL(wrapping_sub, 2) {
-  lua_pushinteger(L, luaL_intop(-, luaL_checkinteger(L, 1), luaL_checkinteger(L, 2)));
-  return 1;
-}
-
-COSMIC_SYSCALL(wrapping_mul, 2) {
-  lua_pushinteger(L, luaL_intop(*, luaL_checkinteger(L, 1), luaL_checkinteger(L, 2)));
-  return 1;
-}
-
 COSMIC_SYSCALL(umask, 1) {
   int mask = cosmic_checkint(L, 1);
   luaL_argcheck(L, mask >= 0 && mask <= 0777, 1, "the mask is not permission bits");
@@ -1943,6 +1928,19 @@ COSMIC_SYSCALL(getifaddrs, 0) {
 int cosmic_open_process (lua_State *L) {
   lua_newtable(L);
 #include "process.h"
+  return 1;
+}
+
+/* What an errno is called and says, apart from the calls that give one:
+ * [`cosmic.failure`] reads both, and most modules require it, so with these
+ * in the table of every system call no decoder could be shown to reach none. */
+int cosmic_open_errnos (lua_State *L) {
+  static const luaL_Reg module[] = {
+    {"name", cosmic_sys_errno_name},
+    {"message", cosmic_sys_errno_message},
+    {NULL, NULL},
+  };
+  luaL_newlib(L, module);
   return 1;
 }
 

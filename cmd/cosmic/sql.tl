@@ -51,6 +51,7 @@ local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local work = require("internal.build.work")
 local TerminalText = require("internal.build.terminal_text")
+local plural = require("internal.build.plural")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
 local _ = require("internal.build.reads.all")
 
@@ -454,8 +455,7 @@ local function stream(db: Sqlite.Handle, statement: string,
   local wanted = prepared:parameters()
   if wanted > 0 then
     prepared:close()
-    return nil, "the statement takes " .. tostring(wanted) ..
-      (if wanted == 1 then " parameter" else " parameters" end) .. "; cosmic sql binds none"
+    return nil, "the statement takes " .. plural.count(wanted, "parameter") .. "; cosmic sql binds none"
   end
   local names = prepared:names()
   local width = #names
@@ -816,7 +816,7 @@ end
 local function describe(db: Sqlite.Handle, tables: {dataset.Table}): {string}?, string
   local lines: mut {string} = {}
   for _, each in ipairs(tables) do
-    lines[#lines + 1] = each.name .. ": " .. tostring(each.count) .. (if each.count == 1 then " row" else " rows" end)
+    lines[#lines + 1] = each.name .. ": " .. plural.count(each.count, "row")
     local width = 0
     for _, column in ipairs(each.columns) do
       width = math.max(width, #plain(column))
@@ -940,7 +940,7 @@ local function describe_database(db: Sqlite.Handle): Described?, string
       lines[#lines + 1] = plain(name) .. ": unreadable: " .. plain(tostring(count_trouble))
     else
       local count = first:integer(1)
-      lines[#lines + 1] = plain(name) .. ": " .. tostring(count) .. (if count == 1 then " row" else " rows" end)
+      lines[#lines + 1] = plain(name) .. ": " .. plural.count(count, "row")
       local columns, _ = db:rows("SELECT name, type FROM pragma_table_info(" .. Sqlite.literal(name) .. ")")
       local width = 0
       for _, column in ipairs(columns or {}) do
@@ -1014,7 +1014,7 @@ local function run_files(inputs: {sql.Input}, statement: string, to: sql.Output,
         return fail(source .. ": " .. write_trouble)
       end
     end
-    counted = tostring(#tables) .. (if #tables == 1 then " table" else " tables" end)
+    counted = plural.count(#tables, "table")
   else
     local whole = true
     for _, each in ipairs(tables) do
@@ -1029,7 +1029,7 @@ local function run_files(inputs: {sql.Input}, statement: string, to: sql.Output,
     if rows == nil then
       return fail(source .. ": " .. hinted(statement_trouble, tables) .. dot_hint(statement, false))
     end
-    counted = tostring(rows) .. (if rows == 1 then " row" else " rows" end)
+    counted = plural.count(rows, "row")
   end
   local _, _ = db:close()
   summarize(counted .. " from " .. source)
@@ -1079,9 +1079,9 @@ local function run_database(source: sql.Source, statement: string, root: string,
         return 5
       end
     end
-    local counted = tostring(described.tables) .. (if described.tables == 1 then " table" else " tables" end)
+    local counted = plural.count(described.tables, "table")
     if described.views > 0 then
-      counted = counted .. " and " .. tostring(described.views) .. (if described.views == 1 then " view" else " views" end)
+      counted = counted .. " and " .. plural.count(described.views, "view")
     end
     summarize(counted .. " from " .. source.name)
     return 0
@@ -1094,7 +1094,7 @@ local function run_database(source: sql.Source, statement: string, root: string,
     complain(source.name .. ": " .. trouble .. table_hint(trouble, named) .. dot_hint(statement, in_build_directory(root, source.path)))
     return 5
   end
-  summarize(tostring(rows) .. (if rows == 1 then " row" else " rows" end) .. " from " .. source.name)
+  summarize(plural.count(rows, "row") .. " from " .. source.name)
   return 0
 end
 

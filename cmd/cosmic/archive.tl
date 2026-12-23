@@ -295,8 +295,7 @@ local function note_clash(clashes: Clashes, name: string)
 end
 
 local function overwrite_refusal(dest: string, clashes: Clashes): Outcome
-  return fail(bare.failed, "would overwrite " .. tostring(clashes.count) .. " existing " ..
-      (if clashes.count == 1 then "path" else "paths" end) .. " under " .. dest .. " (" ..
+  return fail(bare.failed, "would overwrite " .. plural.count(clashes.count, "existing path") .. " under " .. dest .. " (" ..
       table.concat(clashes.first, ", ") .. (if clashes.count > 5 then ", ..." else "" end) ..
       "); nothing written, use --force to replace")
 end
