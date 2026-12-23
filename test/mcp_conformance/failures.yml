@@ -1,0 +1,21 @@
+# The checks of the MCP conformance suite that cosmic.mcp fails, as
+# `<scenario>:<check>`, read by test/mcp_conformance/run.tl. The run fails
+# where one listed here passes, so that this list stays true.
+server:
+  # A server on cosmic.mcp asks its client for no sampling and no roots:
+  # server.tl has no tool that does.
+  - input-required-result-basic-sampling:sep-2322-sampling-incomplete
+  - input-required-result-basic-list-roots:sep-2322-list-roots-incomplete
+  - input-required-result-multiple-input-requests:sep-2322-multiple-inputs-incomplete
+  - input-required-result-capability-check:sep-2322-respect-client-capabilities
+  - server-stateless:sep-2575-server-rejects-undeclared-capability
+  - server-stateless:sep-2575-missing-capability-http-400
+client:
+  # The client speaks one version: none is left to try again with.
+  - request-metadata:sep-2575-client-retry-supported-version
+  # It does not register itself (dynamic client registration is deprecated).
+  - auth/metadata-default:client-registration
+  - auth/metadata-var1:client-registration
+  - auth/metadata-var2:client-registration
+  - auth/metadata-var3:client-registration
+  - auth/authorization-server-migration:sep-2352-reregister-on-as-change

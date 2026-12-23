@@ -23,9 +23,9 @@ local KNOWN_FEATURES <const>: {string:{string:boolean}} = {
     avx512f = true, avx512ifma = true, avx512vl = true, avx_vnni = true, bmi1 = true, bmi2 = true, movbe = true,
     genuine_intel = true, osxsave = true, pclmulqdq = true, sha_ni = true, sse4_1 = true, ssse3 = true, vaes = true,
     vpclmulqdq = true, xcr0_ymm = true, xcr0_zmm = true, xsave = true },
-  aarch64 = { aes = true, asimd = true, crc32 = true, pmull = true, sha1 = true, sha2 = true,
+  aarch64 = { aes = true, asimd = true, pmull = true, sha1 = true, sha2 = true,
     sha3 = true, sha512 = true },
-  arm64 = { aes = true, asimd = true, crc32 = true, pmull = true, sha1 = true, sha2 = true,
+  arm64 = { aes = true, asimd = true, pmull = true, sha1 = true, sha2 = true,
     sha3 = true, sha512 = true },
 }
 

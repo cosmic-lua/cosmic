@@ -15,7 +15,7 @@ local raw_compress = require("internal.cosmic.compress")
 
 Test.policy{ cpu_features = true }
 
-local formats: {Compress.Format} = { "raw", "zlib", "gzip" }
+local formats: {Compress.EncodeFormat} = { "raw", "zlib", "gzip" }
 
 -- Feeds `data` through `stream` in pieces of `size` bytes (the whole of
 -- it in one piece when `size` is nil), draining each piece's held
@@ -47,7 +47,7 @@ local function drive(stream: Compress.Stream, data: string, size?: integer): str
   return table.concat(parts), ""
 end
 
-local function roundtrip(format: Compress.Format, plain: string, chunk_size?: integer)
+local function roundtrip(format: Compress.EncodeFormat, plain: string, chunk_size?: integer)
   local enc = assert(Compress.encoder(format))
   local packed, enc_trouble = drive(enc, plain, chunk_size)
   assert(enc_trouble == "", enc_trouble)
@@ -161,7 +161,8 @@ local function test_a_gzip_header_with_reserved_flags_is_refused()
 end
 
 local function test_zlib_and_raw_truncated_input_errors_on_finish()
-  for _, format in ipairs({ "raw", "zlib" } as {Compress.Format}) do -- checked: cast_refused
+  local both: {Compress.EncodeFormat} = { "raw", "zlib" }
+  for _, format in ipairs(both) do
     local enc = assert(Compress.encoder(format))
     local packed = assert(drive(enc, string.rep("abcdefgh", 200)))
     local dec = assert(Compress.decoder(format))
@@ -298,8 +299,8 @@ end
 
 -- A gzip member whose deflate body is a dynamic block with no codes at
 -- all: every code-length code's length is zero, so every literal's is
--- too. tinfl decoded that as literal 0 of zero bits, forever, from
--- these bytes (the head of the input a fuzz run of cosmic.archive
+-- too. An earlier decoder took that as literal 0 of zero bits, forever,
+-- from these bytes (the head of the input a fuzz run of cosmic.archive
 -- found). The zeros after the block's first bytes are input to spare,
 -- so the decoder takes its fast path rather than waiting for more.
 local NO_CODES_GZIP <const> = "\31\139\8\0\0\0\0\0\0\255\237\211" .. string.rep("\0", 12)
@@ -311,13 +312,14 @@ local NO_CODES_GZIP <const> = "\31\139\8\0\0\0\0\0\0\255\237\211" .. string.rep(
 local EOB_ONLY <const> = "\5\224\129\8\0\0\0\0\32\248\91"
 
 local function test_a_block_with_no_codes_is_refused_rather_than_decoded_forever()
-  for _, format in ipairs({ "gzip", "raw" } as {Compress.Format}) do -- checked: cast_refused
+  local both: {Compress.EncodeFormat} = { "gzip", "raw" }
+  for _, format in ipairs(both) do
     local bytes = if format == "gzip" then NO_CODES_GZIP else NO_CODES_GZIP:sub(11) end
     local dec = assert(Compress.decoder(format))
     -- One update is enough: before, it returned a full megabyte of
     -- zeros, and every update after it another.
     local out, trouble = dec:update(bytes)
-    assert(out == nil and tostring(trouble) == "compress: corrupt compressed data (invalid code lengths code)", format .. ": " .. tostring(out and #out))
+    assert(out == nil and tostring(trouble) == "compress: corrupt compressed data (no Huffman codes)", format .. ": " .. tostring(out and #out))
     local one_shot, why = Compress.decode(format, bytes)
     assert(one_shot == nil and tostring(why):find("^compress: ") ~= nil, format)
   end
@@ -332,18 +334,17 @@ local function test_bits_that_name_no_code_are_refused()
   assert(out == "" and trouble == "", trouble)
   -- The bits no code has, followed by 8 bytes (read on the fast
   -- path), 2 or 3 (the slow path, which has enough to decode with), or
-  -- none: then the decoder waits for more, and `finish` finds the stream
-  -- cut short. One update each, so a decoder returning zeros for them
+  -- none. One update each, so a decoder returning zeros for them
   -- fails here rather than looping.
   local record Case
     tail: string
     want: string
   end
   local cases: {Case} = {
-    { tail = string.rep("\0", 8), want = "compress: corrupt compressed data (invalid literal/length code)" },
-    { tail = string.rep("\0", 2), want = "compress: corrupt compressed data (invalid literal/length code)" },
-    { tail = string.rep("\0", 3), want = "compress: corrupt compressed data (invalid literal/length code)" },
-    { tail = "", want = "truncated" },
+    { tail = string.rep("\0", 8), want = "compress: corrupt compressed data (bad Huffman code)" },
+    { tail = string.rep("\0", 2), want = "compress: corrupt compressed data (bad Huffman code)" },
+    { tail = string.rep("\0", 3), want = "compress: corrupt compressed data (bad Huffman code)" },
+    { tail = "", want = "compress: corrupt compressed data (bad Huffman code)" },
   }
   for _, case in ipairs(cases) do
     local tail, want = case.tail, case.want
@@ -354,16 +355,12 @@ local function test_bits_that_name_no_code_are_refused()
       got, why = dec:finish()
     end
     out, trouble = got, tostring(why)
-    -- The patch's own words, not the ratio check's, which would also
-    -- stop a decoder returning zeros, but only after a window of them.
-    assert(out == nil and (trouble == want or want == "truncated" and trouble:find(want, 1, true) ~= nil),
-      tostring(#tail) .. ": " .. trouble)
+    assert(out == nil and trouble == want, tostring(#tail) .. ": " .. trouble)
   end
 end
 
 --- Raw deflate streams zlib refuses, each made by hand and checked
---- against zlib's own inflate (its message is the one here): tinfl took
---- every one of them as data before the patches under patch/miniz/.
+--- against zlib's own inflate.
 --- Each is refused whole and a byte at a time, so a check that counts
 --- what came before a match holds across updates too.
 local function test_what_zlib_refuses_is_refused()
@@ -374,23 +371,23 @@ local function test_what_zlib_refuses_is_refused()
   end
   local cases: {Case} = {
     { name = "fixed literal/length symbol 286", bytes = "\27\3\0\0\0\0\0\0\0\0",
-      why = "invalid literal/length code: symbol 286 or 287" },
+      why = "bad Huffman code" },
     { name = "fixed distance symbol 30", bytes = "\75\4\62\0\0\0\0\0\0\0\0",
-      why = "invalid distance code: symbol 30 or 31" },
+      why = "bad Huffman code" },
     { name = "a distance past the first byte", bytes = "\75\4\66\0",
-      why = "invalid distance too far back" },
+      why = "bad distance" },
     { name = "HLIT of 287", bytes = "\245\0\0\0\0\0\0\0\0\0\0",
-      why = "too many length or distance symbols" },
+      why = "bad literal/length code count" },
     { name = "HDIST of 32", bytes = "\5\31\0\0\0\0\0\0\0\0\0",
-      why = "too many length or distance symbols" },
+      why = "bad distance code count" },
     { name = "one distance code two bits long",
       bytes = "\5\192\1\4\0\0\0\128\32" .. string.rep("\0", 12) .. "\1" .. string.rep("\0", 19) .. "\45" .. string.rep("\0", 8),
-      why = "invalid code lengths set: incomplete, of one code" },
+      why = "bad Huffman code (under-subscribed)" },
     { name = "a code-length table of one code", bytes = "\5\0\0\4\0\0\0\0\0\0\0\0",
-      why = "invalid code lengths set: incomplete, of one code" },
+      why = "bad Huffman code (under-subscribed)" },
     { name = "no end-of-block code",
       bytes = "\5\192\1\4\0\0\0\0\16" .. string.rep("\0", 12) .. "\3" .. string.rep("\0", 19) .. "\1" .. string.rep("\0", 8),
-      why = "invalid code -- missing end-of-block" },
+      why = "missing end-of-block code" },
   }
   for _, case in ipairs(cases) do
     for _, size in ipairs({ #case.bytes, 1 }) do
@@ -434,12 +431,12 @@ local function count_out(dec: Compress.Stream, packed: string, size: integer): i
   return total + #last, ""
 end
 
-local function test_the_ratio_check_passes_deflates_most_compressible_stream()
-  -- Zeros at level 9 come near deflate's largest ratio (1032 to 1),
-  -- which inflate_step refuses to pass; whole and a byte at a time, so
-  -- tinfl's read-ahead meets the check at every split.
+local function test_deflates_most_compressible_stream_decodes()
+  -- Zeros at level 9 come near deflate's largest ratio (1032 to 1), so
+  -- one byte of input gives many matches; whole and a byte at a time.
   local size = 100 << 20
-  for _, format in ipairs({ "raw", "gzip" } as {Compress.Format}) do -- checked: cast_refused
+  local both: {Compress.EncodeFormat} = { "raw", "gzip" }
+  for _, format in ipairs(both) do
     local enc = assert(Compress.encoder(format, { level = 9 }))
     local parts: mut {string} = {}
     local zeros = string.rep("\0", 1 << 20)
@@ -543,7 +540,7 @@ local function test_xz_unsupported_check_is_refused()
     "fd377a585a00000570e6b331020021010c0000008f98419c01000d68656c6c6f2c20636f736d696321" ..
       "000000c3e7e165d353587a0001260e081be0048986f40a010000000005595a"))
   local _, trouble = drive(assert(Compress.decoder("xz")), reserved)
-  assert(trouble == "compress: unsupported xz integrity check", trouble)
+  assert(trouble == "compress: cannot read xz data (unsupported checksum algorithm)", trouble)
   -- A stream with no check at all (`xz --check=none`) is the format's own
   -- choice, and still decodes.
   local none = assert(Codec.unhex(
@@ -553,7 +550,7 @@ local function test_xz_unsupported_check_is_refused()
   assert(why == "" and out == "hello, cosmic!", why)
   -- Each stream of a file is held to it, not the first alone.
   local _, later = drive(assert(Compress.decoder("xz")), none .. reserved)
-  assert(later == "compress: unsupported xz integrity check", later)
+  assert(later == "compress: cannot read xz data (unsupported checksum algorithm)", later)
 end
 
 local function test_xz_corrupt_magic_is_refused()
@@ -644,6 +641,58 @@ local function drain(stream: Compress.Stream, data: string, max_bytes: integer):
   local last = assert(stream:finish())
   parts[#parts + 1] = last
   return table.concat(parts), last
+end
+
+--- 1008 bytes: a line of text 912 bytes long, then instructions that each
+--- of xz's processor filters rewrites (calls and jumps of x86, PowerPC, Arm,
+--- Thumb, SPARC, 64-bit Arm and IA-64).
+local BCJ_BLOCK <const> = ("every rule of the road bends once and then it is a habit, says the clerk. "):rep(20):sub(1, 912) ..
+  assert(Codec.unhex("e810200000909090e94433ffff9090904800010148000101102000eb102000eb00f010f800f010f840001000400010001000009410000094100000901000009016008c0400140018090028003012005016008c04001400180900280030120050"))
+
+local function test_each_processor_filter_decodes_in_pieces()
+  -- 70 of the block by `xz --check=crc32 --<name> --lzma2=dict=128KiB`: more
+  -- than the decoder's 64 KiB of output room, so even one call decodes it
+  -- in two steps. A filter holds its last bytes back between two steps. RISC-V's
+  -- filter is not here: xz 5.4, which made these, does not write it.
+  local filtered: {string: string} = {
+    x86 = "/Td6WFoAAAFpIt42AgEEACEBCgBQ20L54ROfAlpdADKdiM7hh3QabKuZmRYAk6iIOIX+PrJLDnBsYXH1nWAtkMz5XzYlJZizBzgHIXVXob3DkMiSGRQFlaoe3WF68cobqSufAi7J3d5xG/AtKbMoD66XCRj4OstLL2SUAxz8j6ARFsii+ckyP20IEUWmCJ8aAicktUENm8mhJY/xpv17MyBOEvwbM0oAAfUFpZufzCNSHBglR0u4oQxwMJaZn6d/OJkJ/xtWSJMuWcEaLPTUzL0xfvEmU2mIkd+ONIYySTk90Yl3rS2MeLvYgJ2CsZnqr2SWeXGWebjY/MsNzP1Dcuj+3N74m3vXertrvlx3dhn0jled0ewxErXevurBOvp7L5XV6SwcT7oRXAawO/VY/5ZFHlqoVlbpUDQS8gsGt0GJF/gTMrc9pBa6iWjyd4Lyy5mLARlIVJYMGPB4Ll/CjfYuBUJ597n+x1Mb52R94ohHdKJgZ0TcQFa8Q8c8qqrpLRoV7UqQMcc8hyy2Rqz+lkVBHOvGbhXOJy6Ki9bEUwst1izmphjInELU865JC8JfR1Rugzdi1wMcMaANcys5ifdF3thHk1T4zy1sfMt0di77y/pU3N3n6/Irj2NzXf5LZnL70m4ijQ0TOJk6HMCMhnWDxAu7+1L3flz6PBvyh2ojsnXsZCBnun5nuGA0EHaFii3MUGaDIzWUJDkm+2/jhax1CmjXd4d4Xd6PiDBF8D/EMfMVK7+i0AZSK4q11129k4UY6KazKDAd/CtHqnFFAUzOAp+jLXh7fVjDtcuZuW+FLq6zGQJbAvOitCMI2ZWTLcop9RdIVCAAAAAAeUZWwAAB8gSgpwQA612/mz4wDYsCAAAAAAFZWg==",
+    powerpc = "/Td6WFoAAAFpIt42AgEFACEBCgD1CB4y4ROfAfVdADKdiM7hh3QabKuZmRYAk6iIOIX+PrJLDnBsYXH1nWAtkMz5XzYlJZizBzgHIXVXob3DkMiSGRQFlaoe3WF68cobqSufAi7J3d5xG++HCVIIEH0H+EQJffdM4LYSDlyb/rYJzwVopJ3tuuoQFLxSbWDEB4N5b32lUmtTcsbr0oXiQPs1QxoVzXNZMP6eqZeCOlpKABiq90LOwENL9kij/QvxaYdxX5imnYSRs3YW0Prob5+MnpMiq1IvLK6enSg7BAQoGH1a8zXGxkWYWeVMAB28AdSowCNgC3l8tGVk3ktL01K5IWL6k+qpQJsZMYNZWFiPwML8you4eVz68LIg9/oFTUW4kXokcFgCfWp7F8cUeFwVF6NIew0QOLiakwDZUkCcKY16ko1hffccdeMQ5MDLLWoMm2YDjpBzIkRlGWLJEJ4/qKusAp3RSRESVwGvMGtSl2LAZuS5ZkWJEtHaeM2fJTmdy7PtmzzU7BIQ4c6LDbOYUyh5CfyyvKuu3qteVr87gz5kQEWWzVOSjUqW+Aa8T/4qe7Z52WqOOKxoBDK2iH/4rNIkMqifApHBizXUhIIGZH4hA6kAZqv/hGB1PS3GXoVyV6eiJfD0sux01oL0J+CVIByzDZMUHKJwMQ63oYMpt43lQWzihVNa/JD/g5ocTYHgAAAAAAB5RlbAAAGNBKCnBAD/4sthPjANiwIAAAAAAVla",
+    ia64 = "/Td6WFoAAAFpIt42AgEGACEBCgBbeoq04ROfBDldADKdiM7hh3QabKuZmRYAk6iIOIX+PrJLDnBsYXH1nWAtkMz5XzYlJZizBzgHIXVXob3DkMiSGRQFlaoe3WF68cobqSufAi7J3d5xG++HCVIIEH0H+EQJffdM4LYSA4CA1l0+Ti4eQIDIhTCHDXA8umx+SNLwaE9tmvCChE5KSikOELvKjAnJGJhm3KmGjaShmXrELW9tP1eYGzgLBOfTjPeF3UcTLbRYgTn/035ceGuSsuNL46c2KxHPck+sVvC+m2h1SasjTw/iZ29jdhMoe3KDxxn7N+AaLF9ZgFrz/BY/PmL9UDzTkC49g6bd9Dp9asXguJQtLx6qNwcLAZu5+zHXLNdqhQBQxYK2FlAsNDl52T+GSCavSp3oFpwvUoOPmwfIgPNlh7jPlObEJSP9olwcczi1hX6WdrRmBf3hSNDKcRGeE9igs7qgudOzTMAaEuSp2SFIiamQu69UhiZyAaHY8Ul9qjCq6XnGDJLdQgvgSEqupDvyIJms2e0VDgeTJMExo00Er8MgQA2Tx3EG2PO2NMzF5hMKivFY6cvVTWUmXwgE4IFd7HT4axinDx2j8JKdW/x48F1USmdBNpmhAv534XGC0LzKUc30v/8cgMUx7PIcxzxdmqjydoNkhQVr48iIUjE9nq39oV3+B9FOp/C6BXx5JnzM/jLPHk8f01KJxdi7CgmBeLEWdFurVhTJHs8eRSHCcQt/v2Wmqggqa5mjKHDhYCZ0yxrHvxyxcasYOYNZFVCKO1/r+ZkokWVu73RwUeTtu+NHYmctUg8tBB/B9cssvRwvo3St//DU8ZDI3v34Xr8ioGGB1CRdSqi+lK2Lh98Rz23F5/0nmJoEhn8MWg6sYQ/Iszg/lDiwybukeBNgwoR1Q6FmfooKClyavI/y3L+5m1Mhd374yPCiFN+Eio0rxWEwshrxPmaJmgAMkT/OO5HEzNA1oQhlZBhtO+qLnC5NaUAXT8B07gtUzHg0u5Sduhzx+3ixR/KutZlxBdNEDZvTuqlvBeWzVT0fjdPSQUdB8s+Sxs5T3bfJE6Ls+vztyN30z1z37ZdKjWTzMGmwwLBdD3Va/YhuxSO3aPluAl5xnIfL+JkwIyr2rPrQuluzHF9eam7Bi+1k4unm5eiSZ56FfK/QImvc8zMGLuQNvyLKQis2P/UT2GS/MpVgpvkoEBbNo1H1/L97zR+a6kPLQ7K+tHITXfQBU86NGNCaRx+ZsyNX1mlQka74pzvMJBS0YYqiVp3FMH4L7RkKVU2OF5YXucZV4xTQ7NYwwMybdpdn0CuuRufpwKlDMn/+VkPu23kqSkTt5EMHdRZkM/bt7FEz2TyM0Y/ia9Bm4wlRD+gu0SkPww4v/CW2QGWM2aLt2/cbEz4Xv8bqc83d+Gtn/19v5d+fYWrmPaAp70hoIsFxylKVCqJu1Akn1xIb76Ij/RXIBMAAAAAAeUZWwAAB0QigpwQAcsd33z4wDYsCAAAAAAFZWg==",
+    arm = "/Td6WFoAAAFpIt42AgEHACEBCgD+qdZ/4ROfAkRdADKdiM7hh3QabKuZmRYAk6iIOIX+PrJLDnBsYXH1nWAtkMz5XzYlJZizBzgHIXVXob3DkMiSGRQFlaoe3WF68cobqSufAi7J3d5xG++HCVIIEH0H+EQJffdM4LYSA4CA1IRpQcIBE6Auw0XeID6SmRJnysv32DuPOmhXDLAWOB2nJObSpX4cMXA0t7ha0mdqTyefbKst49h5YEmrIbKQVl9xOrFJeD5Nm5sMvCgCC/7pktLZ5AZcosR+cOjFiADfRyBDepdxxhtWxZFFvFEqANssZMJi3BlTKG94mYB9OtH1h7go9Yo4W35u1sLPTMccJe9X+bVmz7t0FwTIWWCW7Stv68mo6x2M3ldb5L7FW4CriZKOo43XWvyNlv3yv8VXydKS1t6++fLTKt/gwWNUeq+6Ta/93iejhC8vO6Gfowu/ZehT1wl8j1grB3GWWFa2r8zRke+ENwrAu+bD3NBEhcqxy3/rxXHCKhCbJ3E4a8gy0gPEeFH46vzXwTJ8uVnzZsAMZaG6sWPvTnfMb1zYLO6rkRZC8BCm77d4VrfBjCa3uNiZwKU/JHaO7Dyag32NAs2BRh87UN2ekzcgqaCcgHohhLnYPvrFUBBpzim/lBDyxU1CUoP44tMCAFqrK2GFZ+OPf6DONVl7boXlcWYswqLKbixTugHB5UT6i4yvYItdd2/aItKjNMvxWhx5KJoCHFGM3mGIluL9uwJ/7be4Sta4q6q3hEQdYsLEIfc/QilDPvYhRkCPqEbw4NE2AjY4jbE3QAAAeUZWwAAB3ASgpwQArTkZpj4wDYsCAAAAAAFZWg==",
+    armthumb = "/Td6WFoAAAFpIt42AgEIACEBCgArG4CO4ROfAmddADKdiM7hh3QabKuZmRYAk6iIOIX+PrJLDnBsYXH1nWAtkMz5XzYlJZizBzgHIXVXob3DkMiSGRQFlaoe3WF68cobqSufAi7J3d5xG++HCVIIEH0H+EQJffdM4LYSA4CA1l0+Ti4eRlG0YHhBYqM/UnVL9N2Bcks21QdDAqLJqXU3runcuvzgIMtzj50+3xTtZsnO8tePVt+fYclJmiRi9Q1mF9oTzS4gMwG820ecoJDiQvCjWCm5475jJ5WgrOisP6M4G1iBkCZt3Zyv+ZqXT4xVbeh/NIucf3mIwW+AZ777gqbFzy+2VZ47OwfH+568N/427exgpPOqVLiB9Pm6gdTsiANKwoNbdz62BN/UhMZ+1tyi8jimEJCy18ggW9uCnAVxhEtMqUmHJF0PlfV8FEN1znj+WhYRcX2xxKMZCNZCjZ6oWsVAdoj/ySOZ8xh1kzAgq0MZJd9jfG44fCROESeFnqr2gcSrlljctUFD/8hcRPRgygXUx/XuOC65F8g0cZl/aeIO7kTcyBXheMOg96KaD+DtJ85vAPuLLl2gkyeq1P6CnJSub559hU1fYR8EdVsjl3VKwMKcMtOIEksqM0e1F+YkHWBKTK9nZMRHhvbMDBqimon4txSHbhzjQLL4yNPsIW06oBMFtsbfSTEgHOsshNgM8qCYPQD8AWQ0bS5Nxv6UA6F2xwLpqTlUQ9uHvbJBcC9dQg0SKyFi168V+YpZxfyoSecva/Ch1NOUHJnJJg0nMq1BsZAJbO6iXBVj9leB6UDIJEn1YH5DELSdI+6zo1vCZfZZyVyY0gO4mCeM0qfgYBfAAAAAeUZWwAAB/wSgpwQANU4hJz4wDYsCAAAAAAFZWg==",
+    sparc = "/Td6WFoAAAFpIt42AgEJACEBCgCOyNxF4ROfAhxdADKdiM7hh3QabKuZmRYAk6iIOIX+PrJLDnBsYXH1nWAtkMz5XzYlJZizBzgHIXVXob3DkMiSGRQFlaoe3WF68cobqSufAi7J3d5xG++HCVIIEH0H+EQJffdM4LYSA4CA1l0+Ti4eQIDIhTCHGkijK5YbVw7rXFHFPkyYd7ntmpMIqdMaUC7G8CZYM3bPHMyhxCh0j+0HhPSBSRxX/DDpn+IY9nF9Xq5C59rV9q17B4r4pndULdBRHEHn4q4xwsETvNEPt0KzQgLsk+MdXZvSlLvxaerjcB9V4vdY1JpVsfkuRuFYSFe3OvQm9iZHI7PpOg9ubcJuqvqXR3/F4OdlmtuTbgVogw+hO+g0I17R4CtaoGCnKFfsyQwmDbF/dVlPA8Vj/XNCZWSOIVjCAlmhFPAkOeJAogvA9aktjZgSFpcGQiMLjkpImf2SkfsJPjBaaMoJvNkSJu4ZDDc3U9pTV/6UnZYvyuJRIsS4JLuMXlaHLt2uHD1YLSipLkBnAGI/0fxSYUD/H/ro9k7g3X6vANKS5x0hgCxFPNCbqx7/qXwp+813JeHQxPCEvZIQSpvEUPKbBLoTEqZrBLnEejJc29bxacx6mB/vwXAW2aY1nCtU/iYRsmDnm5QhWajOzBNZFLncV5IV5ycbmSFzQ7sf/LyCMSv4R2QEfOdGmbeGDjSaOUTypYDvLiOXT3VN9fI6rHmvGVhE9XqO1vOvQAB5RlbAAAG0BKCnBACatL5CPjANiwIAAAAAAVla",
+    arm64 = "/Td6WFoAAAFpIt42AgEKACEBCgAgukjD4ROfAqddADKdiM7hh3QabKuZmRYAk6iIOIX+PrJLDnBsYXH1nWAtkMz5XzYlJZizBzgHIXVXob3DkMiSGRQFlaoe3WF68cobqSufAi7J3d5xG++HCVIIEH0H+EQJffdM4LYSA4CA1l0+Ti4eQIDIhTCHDXBSfifU0C30kk2o5RLEamvXtK8y+QNJ0exv5QIi28KOXZowXMlLWY6aZAJp/H6rFmCxB8w56IDH5T4jApiC7epkc1Usi5WKrQQ1AyvhBaGf6xHRdmRaL74eB1YcMP/bSq3dFEmQif2znCRqD8pYDSq7jVyX6VxW81vhIBfOr599rfh0BUEaxkmPoNOn92kGN4m6k/MaOXk7SjJmd3IQfB9ajv95uiD8gTbZq9NIXKmnjW7xA7Isi87CHv3bDkGaYqMLlfKiqsVIWGFBcSpnwfiDPUF4fpnMo+XxyOkmVf39YoEymT96iDCPQzga5xUgj2jHle1HNSvkGVCRzTsU192PbA8Yk2tvDYjdzmHz4fYd0IZcBKC/sjF2AXc9+RMRu8K9h8e41aFHkcPNxYDnOyU+3RInQFYIgSCHv9zBLqnTfrYIoc/+VJ1J97OeuAXS2GkIhjUuLGT/V2JtBHeh5GYAw9MdOcPIo+5XOPRgo4LiQMteDBZhFlh9RfIwwKcwRNzJ+oQo/JLe2aQHL2XvuqYYwVaD9G4zEN2bM8UCvQghO34rEu0t1QcPbr8f1feVe6rx+j0C/7u+c06U908l6V35G501E/8oQRsErbZr1wETKSjjx19187LoXywusUgUKwJNMPH5Cd8KTFxn2LSOv4WfY2jRhlMKLPhceDQefVLZV/iOP0uGN1Ek1bXdhX84yF1igO6GhkIpLvRrKiOuIL+Grbmo1KbX1slT5lPhX6lvGZEV+nyIZC2N4AAAAHlGVsAAAb8FoKcEAOltGRU+MA2LAgAAAAABWVo=",
+  }
+  local plain = BCJ_BLOCK:rep(70)
+  for name, text in pairs(filtered) do
+    local packed = assert(Codec.unbase64(text))
+    assert(assert(Compress.decode("xz", packed)) == plain, name)
+    for _, size in ipairs({ 1, 7, 100 }) do
+      local out, trouble = drive(assert(Compress.decoder("xz")), packed, size)
+      assert(trouble == "" and out == plain, ("%s, %d at a time: %s"):format(name, size, trouble))
+    end
+    assert(drain(assert(Compress.decoder("xz")), packed, 11) == plain, name .. ", 11 out at a time")
+  end
+end
+
+local function test_a_processor_filter_starts_anew_in_each_block()
+  -- Three of the block by `xz --check=none --block-size=1008 --x86`.
+  local packed = assert(Codec.unbase64(
+    "/Td6WFoAAAD/EtlBAgEEACEBAADaM60D4APvAItdADKdiM7hh3QabKuZmRYAk6iIOIX+PrJLDnBsYXH1nWAtkMz5XzYlJZizBzgHIXVXob3DkMiSGRQFlaoe3WF68cobqSufAi7J3d5xG/AtKbMoD66XCRj4OstLL2SUAxz8j6ARFsii+ckyP20IEUWmCJ8aAicktUENm8mhJY/xpv17MyBOEvwbM0au7QAAAAIBBAAhAQAA2jOtA+AD7wCLXQAynYjO4Yd0GmyrmZkWAJOoiDiF/j6ySw5wbGFx9Z1gLZDM+V82JSWYswc4ByF1V6G9w5DIkhkUBZWqHt1hevHKG6krnwIuyd3ecRvwLSmzKA+ulwkY+DrLSy9klAMc/I+gERbIovnJMj9tCBFFpgifGgInJLVBDZvJoSWP8ab9ezMgThL8GzNGru0AAAACAQQAIQEAANozrQPgA+8Ai10AMp2IzuGHdBpsq5mZFgCTqIg4hf4+sksOcGxhcfWdYC2QzPlfNiUlmLMHOAchdVehvcOQyJIZFAWVqh7dYXrxyhupK58CLsnd3nEb8C0psygPrpcJGPg6y0svZJQDHPyPoBEWyKL5yTI/bQgRRaYInxoCJyS1QQ2byaElj/Gm/XszIE4S/BszRq7tAAAAAAOfAfAHnwHwB58B8AcAAKEE3bG141MqBAAAAAAAWVo="))
+  assert(assert(Compress.decode("xz", packed)) == BCJ_BLOCK:rep(3))
+  local out, trouble = drive(assert(Compress.decoder("xz")), packed, 1)
+  assert(trouble == "" and out == BCJ_BLOCK:rep(3), trouble)
+end
+
+local function test_a_processor_filter_beside_another_is_refused()
+  -- `printf abcdefghij | xz --check=none --x86 --delta=dist=4`: the decoder
+  -- cannot undo both, and no check would tell.
+  local both = assert(Codec.unbase64("/Td6WFoAAAD/EtlBAwIEAAMBAyEBAAAADBK9twEACWFiY2QEBAQEBAQAAAAAAR4K6mMSFAZynnoBAAAAAABZWg=="))
+  local _, trouble = drive(assert(Compress.decoder("xz")), both)
+  assert(trouble == "compress: cannot read xz data (unsupported filter combination)", trouble)
+  -- Two delta filters are undone.
+  local deltas = assert(Codec.unbase64("/Td6WFoAAAFpIt42AwIDAQADAQMhAQAAmhMzDAEACWEBAQGgAAAAAAAAAAA6cIE5AAEiChUa4WeQQpkNAQAAAAABWVo="))
+  assert(assert(Compress.decode("xz", deltas)) == "abcdefghij")
 end
 
 local function test_a_decompression_bomb_comes_out_in_bounded_pieces()
@@ -897,7 +946,7 @@ local function test_xz_memory_limit_is_enforced()
 end
 
 local function test_raw_and_zlib_truncation_is_reported_as_truncation()
-  local stream_formats: {Compress.Format} = { "raw", "zlib" }
+  local stream_formats: {Compress.EncodeFormat} = { "raw", "zlib" }
   for _, format in ipairs(stream_formats) do
     local enc = assert(Compress.encoder(format))
     local packed = assert(enc:update(string.rep("abcdefgh", 200))) .. assert(enc:finish())
@@ -1336,174 +1385,134 @@ local function test_zstd_encoder_throws_after_finish()
   assert(enc:pending() == false)
 end
 
--- The text `xz -c` was run over to make the digests below: 6000 words of
--- a twelve-word vocabulary from a fixed generator, 33483 bytes.
-local function xz_sample(): string
-  local words: {string} = { "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota",
-    "kappa", "lambda", "mu" }
-  local parts: mut {string} = {}
-  local x = 12345
-  for i = 1, 6000 do
-    x = (x * 1103515245 + 12345) % 2147483648
-    parts[#parts + 1] = assert(words[(x >> 8) % #words + 1]) .. (if i % 7 == 0 then "\n" else " " end)
-  end
-  return table.concat(parts)
-end
+-- 200000 bytes of one 1500-letter text over and over, as `xz
+-- --check=sha256 --lzma2=dict=4KiB` and `bzip2 -1` write them: every
+-- match reaches 1500 bytes back, so the output passes the 4 KiB
+-- dictionary's end and the decoder's 64 KiB slice at many offsets, and
+-- bzip2 needs three blocks.
+local period_xz = assert(Codec.unbase64(
+  "/Td6WFoAAArh+wyhAgAhAQAAAAA3J5fW4w0/BBhdADedyx+QpBVbDTUhCTwWysF5qv4PcxMf9rABiDDxv+7F6FDtvUm6OG6K1wkh" ..
+    "AOYpRhiOiu4xBzG/4iMW+3F2a70tXzG8I5oiKabvpKR6e4BQiy8ylwfXy8LCFapt9OFz1uDGFfuTlgZBoPPbH4TqVFTAGXrf1s9O" ..
+    "Aey5/Vo7UgAHyO1HiJ2wbsxqtr4n+Vz0a7uAvb2aw7VL5Z8WdpVCE2TtmPi2u12BMPFXf0SKspoVhidcewhtslvZRDD1H6i3DZLZ" ..
+    "KWy2GqiBGqsD3BlzRRuZO3ne9WOTRJrxjj6CqkxG/esK81k8gxKuY0aGKJDy+vOfn/CuWBAjhe+ZGCr49+LZUZLNLQ8LYkVI4yl4" ..
+    "fwb525tDA8+7iMoqvA4ybOO0q2DDf4OsbtJFXhDhw5nSXx/BLRghk3VeqVTHYWOMC3jMyXU5MGrdn3u8atwifOWZwpj8bk3dwR9r" ..
+    "FWfhMT+J+4vzVTassQ8AUVG6/LRKlB28Hvu1+vrrrI2Ih44e1FFfJCYwVx35M+nbOxAFrWBA+uUveSapPlkJBAce4pOiuEBmwmiM" ..
+    "EgOhxJYknQQmX2/NoQvFMibeDnP9wrZjhZqFo0Aho0meGPsZKgpRfVqqtubYRnyYLLD5hvNgHQiB0X2W76Gv+ftO6h4vP8RIgmmo" ..
+    "HgnxtEeT6jO2RvKqZZxH/RwaoaTZ2JMtJJxrgZFApJKfHsl0speVQslNnJlUZJuL6rY3taxhWQqHPxJbjOGFefxBwvaj3Y6NvPrK" ..
+    "mSV9Pf5btWlHQLkDYnwfswuGbS65cwJrQaLoa9lQm0x4Ij07SsHGITCI7D1Q+QrY7qkUkLMDkZisoAfmfgMtsMq8bWIPlRURaVUN" ..
+    "PHs23bbe+lPRJNfMEGsGa0hCENincWZx0zBjcoh/M2S3ayN1nL+erWkVEK2Kyu69j3Yw02O6uhK6X91lp62SlFqcC9+I3NhAixy4" ..
+    "l5kdytQS9pYP/zTzgWTbf4ShBzrfi4uKUCZZid5R4L9ZVrrl150iPlVsYfHGxbkqJqXQGNyLau3MlgDlPLhQ7oHvptMrSn2kgQlo" ..
+    "Qtam7A6vE98n8Vrph0tRtabV/RRDmlm79GeAHHRo8Z9GDLs1ploSUBFt2VmY9DWUX2l4KXSByvl4y6qLaXmeIj4FgUDOvP4AImQl" ..
+    "A48ZexavuvVauWAcFUoIu7QKD5W54qtLZdr71ZAANDbeLFAx+5jSlpyo6Ykp/splZnazTyi0yIWL/fUE9KiJS/TIA8rbZ0KeWMfi" ..
+    "h0T3bap/HROolzPovHPJfJo8NFOKmrZG/wviHu8NDzms6dIKvDrr8N6xDRcF0ViMyEjKt3WDBLz0GHSd5GL6UVjf/ac71LIoJkyN" ..
+    "SlkZebpvtdAw6PJTP2sBEkFrIuqJ/SveDKbMVAAAuTZaKtAXpudQO/sA4POr5KSA4mjB8eJ3msSC/XSRkT4AAcwIwJoMAP/dc7+2" ..
+    "6d8cAgAAAAAKWVo="))
+local period_bz2 = assert(Codec.unbase64(
+  "QlpoMTFBWSZTWVwjE1wAbsWBgD////BgGV8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgAADJkFAAAGTIKAAAMmQUAAAZMgoAAA" ..
+    "yZAUqo00TyGhoGk+UHdB8oPlBjQZ0H5QeqDdQaIOVBmg7IPqDJB6oMkHKg+0GtBwQeUHGg1QaINkHNBuoPtBlQfqD5QcqD5QfaD1" ..
+    "QbIPNB4oPKDGg3UHygyoNKDSgwoPaDgg/INiDRB+oNqDCg5oNqDJB2oPFB7oNUHpB8oPVBig7UHug/UH8gwoMaDOg4UGqDwg6UGi" ..
+    "Dsg/kHqg60H2gyQbUHZBnQeEG+gwoPqDzQaUG+g9IOtBxQdaDzQfqDJB4QYUGVB5oOdBsgyoOVB9QcKDtQY0Hyg1oMEHGg40HGg8" ..
+    "0HdB5QcaD6g5UH9QZUHag+UG+g+0Hug+IOFBig6oNaDkgzoPVBsg30G9BrQd0GdB8oM6DSg80HWgyoOVB7QbqD8g1oO6D7QaIMqD" ..
+    "Og4UGlB1oOlB/UGdBuoPqDBBhQaIP1B1Qe0HSgwoO9B2oNyD9QbUHqg2oPVB6oPiDVBnQZIMqDyg9IPFB4Qa0GdBhQeqDHvQeaD2" ..
+    "g8IMaDfQfyDKg/UHqg5oMaD7Qb1ByoM6DrQYoMKD3IOiD+oPsg/UGxB7oNEGaD7Qd5B9oPNB9INaDjQaKDzQdkH2g3qDRB8oN9Bq" ..
+    "gyoN1BrQaIOyD+Qb6DNB+oPNB+QfaDzIPdBxoOCDjQfqDqoPiDdIMqDrQfqD5QdkG6g5oOiDnQdqD8g9UHRB9oNaDog4UHag4IPV" ..
+    "B2oNaDsgzoOCDegyoN9Big4IM6D+QclBpQdaDnQaUHhBjQdEH6gzoM6DrQb6DpQaSDrQeqDig70Hmg8UG0g3UHRBzoPNB5QfqDrQ" ..
+    "bUGqDRB7oNqDRB4Qd0H9QZIPtBig+oNEHOg7UG6g5UGFBzoPtB+oNqDtQaUHug80HCg50H2g7UG9B5oMEHCg9oPVB6oP6g2oPyDx" ..
+    "QbUGFB2oO1B3kGtB1oOtBhQbqDWg3oPCDCgyoN9BlQbUHmg70GiDag80HxBog/UHWg8IN9ByoONB1oM0Gig9IMqDkQfEHSg9UG6g" ..
+    "xoO9BhQYIOlBrQcaDWg8qDGg3oOlBnQdkGCD1Qb6DagxoNUHGg+oOqDfQYoOKg/IPqDzQdUHxB9oNKDaQcEHyg5IOSDjQYUHig+U" ..
+    "GiDhQckHpBvQYUHRByQYIPtBvoNEHWg1Qf1BhEWKDgg2oOFBhQckHmg7UH9Qa0HWg80HNB3oMqDeg40Heg2oMKDVB8kGtB5QfyD5" ..
+    "QeqDGg50GVBwQdUHSgxoOVBwQaUGaDeg2oP1B+QaoNKDGgzoOCDRB+oPNBnQa0GNB8oNUHug5UG1BlQeKDrQd0G1BtQYUHRBlQYI" ..
+    "PhBrQdUHmg90HWg8yD9QaINKDGg1oONBnQcaDioMKD1QckHdQcKDtQa0HKgzoOiDJBwQfKDqg50H2g4oOlBog9UH8g9UGdBvoOaD" ..
+    "zQeaDSg70HCgzoOVB+oOyDlQaINKD7QcEGdBxoPFBhQblB9QeUH2g0oONBuoMUHCg5INqDgg+0H5B+QZUG6g6UH9QdkGdB8oPNBg" ..
+    "g/kGdB4QYIN6D5QZoNUH6gzoOtBxQekGaD+oPNBpQdaDgg2QfqDegyoOSg+0H6g1Qc6Dcg7oPCDSg50GCDvQb0HiQZoO1B/IMEHV" ..
+    "B0Qd0GqD0g50Hig4IMEHWgwQfZBlQZINyDhQckHJB9oMaDpQckHSg0QbIO1B4oOqDBB+oP5QbpB/UHugxQckGqD4g2QdEHWg3oO1" ..
+    "B5Qd6DdQa0G+g7oN1BlQaIMEHCg7UHBBtQe6DlQdKDfQY0GqDtIMKDvQa0G1BjQc6DnQdaDkg3IPyD3QeKDygxoOSD7Qb6Dug60G" ..
+    "yD8g+UHyg4oOFB7oOCDqg70Heg5IMkHJB0oO1B8QeaDmgyQdqDxQZoOyDjQfkGCDKgzoM6D9QbUHGg90H1BlQYUHBBlQcKDjQeqD" ..
+    "Cg30HmgwIO9BhIPhBuoMKDeg9IOiDxQa0Hqg/qDkgwQeEHSg+UHKg/qDrQd6DWg70GOyDagxQfaDGg40G5B1oM0GyDtQb6DSgzoO" ..
+    "NBig7oMaD6g1oPdBnQZIO1BjQdqDVB7QeaDCgzQdaDRByoM6DWg9KDdQdaDnQaUGSDtQZoP1B/UHFB3QaIPSDsg5UH2g5oNyDGg1" ..
+    "oPtBzQaINEG1B3oOKD5QY0HSg70HWgxQeKDxQb6DkgxQaIPdBwoNqDfQcUHNBvoMUGlBhQd6DNB0oOVBtQYUGtB6oNkG1BvoPVB+" ..
+    "QaUHNBvoNUGaDxIMqD1QeKDgg4UGFBkg7UG6g40GiDjQbkG6g1Qf1BvQc0H9QY0HCg3UH9QaoMkG+g6IONByoN1B1oPiDcoO9B/I" ..
+    "O6Dqg5UG1BggxQeaD1QbqDig+UH6g3qDhQZ0HWg5oPVB+oONB9oPlB7oNKDZB2QZUHOg3UHdB9oPdBig/UHGg8UHiQbqDWg4INEG" ..
+    "FB5oO1B3oNUHBB9oNEHmg1UGFB2Qc1B3oN1B0oPkgyoOtB2oOlBxoNkG1BzQZUHCgyQdEH5B4oPqD5Qe0Hig/qDmg40HOg5IOlB/" ..
+    "UHCg5UGdB5QfEHGg/SDsg+oMkH2g4oPFB3oNqDJB/UH2g40GSDfQeZBnQZUHCgxoMKD8g90GNBtQbqDog8UH6g70GNB/INkGqDRB" ..
+    "woPtBjQd6D3QeqDnIP1B2oNVB7oPKD9QfEHGg40HSg6UH9Qb6DGg80HSg0oM0GdBlQeqDFB3QdqDSg/qDxQY0Hag60HCg/UG1B1o" ..
+    "OlBggxoOKDag1oNFB+oOVBwoOVBxoN9B3QZ0HNB7oNKDfQfyDjQdaDigyoMKDrQf1BrQaIOVBzoOiDVBgg40HhBxoPaDSg/kG9B7" ..
+    "oOiDOg4UHmg7IOKDVB0QbUGKDZBxQeaDug80Heg0kGFBig8IONBtQbUG9B2oOSDlQbkHqg+qD2g50GtB7IOcgxoN1B3oP6g30GCD" ..
+    "5QeUG+gyoO6DfQcqDFBvoMkGVB/UGtByQfyDdQb0HOg3UHlByoOVBkgzoNaDRB5oNqDZB1oOigwoPlBgg5UGVBhQfUH1B0oPqDyg" ..
+    "60HdQeKDmg0oPFBqg9UHmg5UH1BvoPaD1QdkHKgyoOtBrQe6Dkg/qDCQbqDnIPVBwoNqDag9UHyg6oO9B2QZoNaD1QfqDjQaUHug" ..
+    "zQc6D7QZ0H6g+UHkg8qDFBnQeqDCg90HtB8QYoN6D+oPtB/UH9QbUGNBjQcaDxQaUHpBnQd6Dag90HSg40GNB+oMkHmgzQfaD9Qe" ..
+    "aD4g3UHugxoNkH1B6kGqDGg1QbkHtB3oPyg7oM6DCgwQaUHxBkgxoPCDGg3UHOg/UG5BwQYoNZBpQckHSg90Hug80GaDyg4oN1B0" ..
+    "oONB2oPVB1kHBBuoPFBvQb6DrQd0HCgxoN1BwoMaDjQcaD9QdaD+oPdBuUHCg9IOSDug1QfUGJBwQZIPFBnQb0GKD4g6oOFBwQcq" ..
+    "DFB1QcaDpQZUHWg7KDpQZUG6g60HxB4oO1B1oPaDtQfaDhINqDmg30H+YoKyTKayCgDTqgCzpQMAf///4MAyvgAAAAAAAAAAAAAA" ..
+    "AAAAAAAAAAAAAAAAAAAUAAAZMgoAAAyZBQAABkyCgAADJkFAAAGTIClVGIE2Q0GifKDvQfEHxBlQdKD8QekG6g0oOKDpQdqDag50" ..
+    "Hqg50HGg2Qa0GNB5oOCDWg0oPtB/UG5Bsg50H5B8QcUHxBsg9IPtB5QeKDzQZINyD5Qc0GlBpQYUHugxoP1B9UGlB+oPqDCg/qD7" ..
+    "Qc6DtQeEHug1oPVB8QeqDKg7UHug/IOVBhQZIOlBig1oPFB1oNKDtQcqD0gzoNkHOg+0Hag6UHig30GFBtQeaDRBvQeqDNBwoM6D" ..
+    "yg/UHOg8UGCDnQeUH8g+0HNBxoNqDFB2QZIPlBqgwoOFBwQcKDyg70Hmg4INqDjQckHNB2QfKDfQbUHug+UGNBlQZ0GqDjQdEHpB" ..
+    "9oN9BvoNUHeg6IPlB0QaUHlBmg5oOKD3QbqD9Qa0Heg2QaUHOg6IMaDSgzQdaDkg6INyDagwoMKDSg/IM6D3QdaDBB3QdqDdQfqD" ..
+    "7QeqD7QekHqg+UGtB0oOdBzQeaD0g8UHig1oOlBhQeqDvQeaD3QeKDFBvQcaDkg/IPSDpQZUGyDeQcaDogzoMqDBB7UHWg5INlB+" ..
+    "QfVB7QaUHSg2oO8g2QeqDZQa0HBBpIPNB2oNkG+QaUHxBvQa0HNBuQaoNKDtQcqDeg6UH6g8oP1BtQeZB7QcEGNBwQfqDOQfKDdI" ..
+    "OaDOg/IPlB2oNyD+oOtB/UHZB+oPVB1oNkGqDrQY0HagxoPVB2oNUHag6IMaDfQc0G9BlQY0HRByoOMg0oM0H8g0QeKDKg60H6g6" ..
+    "IOiDOg3oOtBpIM6D1QcKDug80Hig+yDdQdaD+QeaDzQfqDOg+0GtBpQe0H1BpQeKDvQcqDnQbIMqDag0oP5B2oNyDjQYUH9QbIP1" ..
+    "B9QdkGlB7QeUGKD+QbUHZBvoPKDCgxoPdB6oPSDlQfUH6g8IPqDCg7IOyDuoNaDOgzoMEG5BrQb6DxQYUHNBvoOdB9QeUHdBpQfa" ..
+    "Dyg+UGlB+oM0Hig30HGg4UGdB0oNCD1Qc0HFQfKDrQeqDcgyQd0GCDCg6oNUHCg1QeVBlQb6DrQdEHagwoPSDfQfaDKg1oOFBtQZ" ..
+    "0G9BlQcFB+oNqDzQZ0Hyg2oNKD7IMaD4g40HGg4IMKDwg+UGlBjQcaD1Qb6DBB1oONBhQbIN6DSgzQa0HJBhEWVBjQfUGKDCg40H" ..
+    "mg7UHJBqgzoPKD+oO9BzQb6DhQd6D6gwoNaD5INaDzQcqD5QekGSD+Qc6DGgzoOqDJBxoMaDRB0oN9B9QfkH6g1oNKDJB0oMaDSg" ..
+    "/UHmg6UGqDKg+INaD3QcUH2g5oPFBmg70H1B9QYIOtBzoMKD4oNaDOg80HugzoPKg/UGlBpQZUGtBwoOiDgg4SDCg9IONB3IMaDs" ..
+    "g1oOKDpQdaDnQY0HxBnQfyDag4UHVBpQekHKg9IOiDfQf1B5QeaDRB3oMaDpQcUH5B2oONBpQaUGyDGg6IOCDwgwQbiDag80G1Bp" ..
+    "QcEG6gyoMaDjQfUGNBsg/UH6g5oNyDrQckHag6IPiDygwoOVB0QeKDCg30Hyg6UGtB+oOlBmg4UHqg6UHKg80GiDNBjQfaD8g30H" ..
+    "NBxUG1B+oNaD+QbqDvQeKDSg/qDCg7oN9B4kHSg7IOVB7xQaUGdB4oPNB7oOtBqgxoMKDSgwoNlBzoOdBuoMaDjQcaDZBlQZ0HGg" ..
+    "zQdqD7Qd6DVBnQYUH6g5SDdIOVB8oMqDjQa0G1B+oOtBmg30HZB5oO6DdQaoN9B3oN1BzQaUGFBjQdqDGg/IPaDjQdaDfQZUGtB2" ..
+    "kGFB3QaoP1Bkg/kH8gzQcaDdQbUHtB4oPNBkg40G1BvQd6DOg+0H6g+IPiDhQYoPdBjQZ0HdB3oONBzoONB1QdqD5QeUH9Qc6DtQ" ..
+    "eEHSg7UHCg/UGFBzoOiDog/IPqDhQe0G1BzQYUGNBzoMUHCg9UGCDeg80GCg7oMJB8UG6gwQb6D1QdaDxQaoPSDlQcaDCg8UHVB8" ..
+    "oONByQZoO9BrQd6D7QfUGNBtQYoMkG6gzQdKD7QdkG+g0QdKDggyoO9BlQbUGtB7oOlBzoPFBlQdqDWg90HmgwQdKDNBpQcaDog1" ..
+    "QepBuoM0H9QaUHOg7UHSg/UHKg4UHeg0oPVB2oOKDZB/UG6gyQa0G1B/UGlBpQfUHeg4UHygyQdaDvQZ0GVB4QeEG9BxoMqDSg9o" ..
+    "MUH2g3oOFB/UG9BlQaUGCDug6UHVBxQfUGFBrQeqD7QfaDeg9IP1BpQf1BvoNaDpQeJBzQekHigxoMUGCDnQdqDcg4INKDhQbqDc" ..
+    "g1oOVBvoP6g5UGSDFBuQckGtBzoN9B1oOCDjQbkGaD5QblB3oOVB3oM6Dig+oOWNBwoPNB6oNyDjQfEH5BvkGKD+Qbs6DrQekH6g" ..
+    "4UGyD5Qe0GlB9oO1BzQdaDcg8UG1B7QZUH6g4IPCDxINyDWgxoNKDBB5oOyDug1oMaDZBpQeUGsgwoO1B/SDug3IOqDaQc0GaDtQ" ..
+    "daDhQfaDag/qDnQY0HOg60H6g8INqD4g90HhByoP6g4IP5BxoOqDlQYoOKDog80Hyg4UH5QdqDag50GyDhQeEHeg+oOdByoNqDgg" ..
+    "50G+g8yDog5oMUGSDBB+oPaDKg+oN1B1oPCD9Qd0GVByoPtBrQaUGKDZBlQd0HtB6oP5QfkHZBrIPaDzQfkHyg4IOCDrQdUHJBvo" ..
+    "MkHmg6oNKDpQdEHOg9UGVB3oO1BpQcqDxQZIOyDNBjQfkH2gzQdUGFBlQcKD6g1QaSD8g40GNBxQcKDeg70HSg/qD3QaUG+g5UHB" ..
+    "BnQcKDnQYUGaDlQa0GlBxoP6g60GtBhQcEHig4UHug0QcqDfQe6DrQdKDGg80Hag4UGtB1oPqDKg+0HCg8oO9B5Qd6DSQYIMqDxQ" ..
+    "cKD6g+0G+g7IONBxoN1B6oNiD3Qf1BrQe1B/KDJBuoO6DlQb6DCg+UHmg3oOaDvQb0HFBlQb6DnQc0HKg1oONByoNyDfQfyDdQea" ..
+    "DjQcaDnQdKDVBpQeUH2g+0GdB1kGFB8QYUHFBzQYUG1BtQdaDag80GaDuQeEH9QaIPFBrQekHlBxoNqDfQe6D0g7UHFBzQZoNaD2" ..
+    "g40HKgwkG6g/lB6oMUH2g+0Hqg+UGdB3QdqDpQa0Hqg/UHBBpQe0HSg/kGyDpQfkHxB5UHmQZUHSg9IMKD3Qe6D5QZUG+g5INqDl" ..
+    "QckH1BlQZIOCDxQaIPVB0Qd6D6g9oOqDhQZUH5BzoPKDpQbIPyDzQfKDdQe6DKg+0G1B6UGtBlQa0G6g90HdB+UHeg6IMEGFBpQf" ..
+    "KDnQZIPFBkg3UH8g/IN1BjQZUGqg0oONB1Qe0Hug80HSg80HCg3IOqDgg7UHpBnIMaDdQeKDfQb0GdB3oMUGSDcgxoMqDgg4IP1B" ..
+    "nQckHug3EGNB6oONB3oNaDagyUGNBzoPFB0Qb6DKg+UGdBjQY0HFBlQZ0HBB1Qc6DOg7SDrQc0G5Bmg+UHhB2QZ0Hug7INkGMg+o" ..
+    "P6g3oP8xQVkmU1lfAkEdAAAFAYA/Ob5wIAAiI9QGjI2oKZMTIMjItDAMuNg6RSj1Vn6COVnS5K79T4u5IpwoSBLHb+MA"))
 
-local function xz_encode(plain: string, preset?: integer, extreme?: boolean, size?: integer): string
-  local packed, trouble = drive(assert(Compress.encoder("xz", { level = preset, extreme = extreme })), plain, size)
-  assert(tostring(trouble) == "", trouble)
-  return packed
-end
-
--- Everything `enc` writes for `data` cut into pieces of `size` bytes.
-local function drive_bz2(enc: Compress.Stream, data: string, size?: integer): string
-  local packed, trouble = drive(enc, data, size)
-  assert(tostring(trouble) == "", trouble)
-  return packed
-end
-
-local function xz_decode(packed: string, size?: integer): string
-  local dec = assert(Compress.decoder("xz"))
-  local out, trouble = drive(dec, packed, size)
-  assert(tostring(trouble) == "", trouble)
-  assert(dec:done())
-  return out
-end
-
--- SHA-256 of `xz -c -<preset>` over xz_sample(), written once by the xz
--- command (5.4.5) and found byte for byte what the vendored liblzma
--- (5.8.5) writes at each preset.
-local record XzDigest
-  preset: integer
-  extreme: boolean
-  digest: string
-end
-
-local xz_digests: {XzDigest} = {
-  { preset = 0, extreme = false, digest = "60043a2d7fb5322f26a19c484cd98eaa529d6fa64c89eab83ef4f772c7c93cf8" },
-  { preset = 1, extreme = false, digest = "552a1b79e51063dd67a47790effa3c3bef25dcd75cb194bb1f7b2911220dd4a3" },
-  { preset = 2, extreme = false, digest = "b4df7970e3ceb31cc94544e808c275936bd24e2d3d5c661146e7da46075c1865" },
-  { preset = 3, extreme = false, digest = "1268f0b70004530c10da991bb3c4f4107f37ea60ad5b393ad85fce4689df49a1" },
-  { preset = 4, extreme = false, digest = "ebb4aa35e852588b5b568b9c140e696ce74e406f8112b8f57173913314b68828" },
-  { preset = 5, extreme = false, digest = "4e307496cf6a6ac04f85f8a2bb84a5f49192753926fef2649ffb8bd7b6e5812f" },
-  { preset = 6, extreme = false, digest = "3ecce4929e0a4f5d206f698ab0abe78a755f4d16d9be4b6bb2f0c91609fd77d0" },
-  { preset = 0, extreme = true, digest = "95f4d3684641589829d7176912c6c2bba39a1671936a455ef0fdd88f51cbb52b" },
-  { preset = 3, extreme = true, digest = "7716bcef7cf13a3bc61e4b631531462616db0df8fa564479d7030e6077b6c840" },
-  { preset = 5, extreme = true, digest = "0a65c82259390bc3839d8ec89f7d430657cf4fd29b15c450bebd8f2adbcd345c" },
-}
-
-local function test_xz_encoder_writes_what_the_xz_command_writes()
-  local plain = xz_sample()
-  assert(Hash.hex_sha256(plain) == "05da26ee65225954f8d39e6d9da87a97ab23490a73b7f31babc548a664d918c0")
-  -- Presets 0 to 6 (the memory of 7 to 9 is left out of a test run), and
-  -- the extremes that differ in what they change.
-  for _, case in ipairs(xz_digests) do
-    local packed = xz_encode(plain, case.preset, case.extreme)
-    assert(Hash.hex_sha256(packed) == case.digest,
-      "preset " .. tostring(case.preset) .. (if case.extreme then "e" else "" end) .. ": " .. tostring(#packed) .. " bytes")
-  end
-  -- The default is `xz`'s, preset 6.
-  assert(Hash.hex_sha256(xz_encode(plain)) == "3ecce4929e0a4f5d206f698ab0abe78a755f4d16d9be4b6bb2f0c91609fd77d0")
-end
-
-local function test_xz_encoder_empty_input_is_the_empty_stream()
-  -- `xz -c </dev/null`: header, an index of no blocks, footer.
-  local expected = assert(Codec.unhex(
-    "fd377a585a000004e6d6b446000000001cdf44211fb6f37d010000000004595a"))
-  local enc = assert(Compress.encoder("xz"))
-  assert(assert(enc:update("")) .. assert(enc:update("")) .. assert(enc:finish()) == expected)
-  assert(xz_decode(expected) == "")
-end
-
-local function test_xz_encoder_round_trips_at_presets_and_chunkings()
-  local noise: mut {string} = {}
-  for i = 1, 4096 do
-    noise[i] = string.char((i * 2654435761 >> 13) % 256)
-  end
-  local plain = xz_sample() .. table.concat(noise)
-  local presets: {integer} = { 0, 1, 3, 4, 6 }
-  local sizes: {integer} = { 100, 1000, #plain }
-  for _, preset in ipairs(presets) do
-    local whole = xz_encode(plain, preset)
-    assert(#whole < #plain, tostring(preset))
-    for _, size in ipairs(sizes) do
-      -- However the input is split, the stream is the same.
-      local packed = if size == #plain then whole else xz_encode(plain, preset, nil, size) end
-      assert(packed == whole, "preset " .. tostring(preset) .. ", chunks of " .. tostring(size))
-      assert(xz_decode(packed, size) == plain, tostring(preset) .. "/" .. tostring(size))
-    end
-  end
-  -- A byte at a time over the whole input, at the default preset.
-  local bytewise = xz_encode(plain, 6, nil, 1)
-  assert(bytewise == xz_encode(plain, 6), "chunks of 1")
-  assert(xz_decode(bytewise, 1) == plain)
-  local extreme = xz_encode(plain, 1, true)
-  assert(xz_decode(extreme) == plain)
-end
-
-local function test_xz_encoder_slides_its_window_past_the_dictionary()
-  -- Preset 0's dictionary is 256 KiB; ~600 KB of text drawn from a few
-  -- hundred generated words repeats a lot but never exactly, so matches
-  -- reach back across the window slide and the position normalisation.
-  local syllables: {string} = { "ka", "to", "mi", "re", "su", "lan", "dor", "vex", "pi", "no" }
-  local vocab: mut {string} = {}
+local function period(): string
+  local letters: mut {string} = {}
   local x = 777
-  for i = 1, 300 do
-    local word: mut {string} = {}
-    for _ = 1, 2 + i % 3 do
-      x = (x * 1103515245 + 12345) % 2147483648
-      word[#word + 1] = assert(syllables[(x >> 9) % #syllables + 1])
+  for i = 1, 1500 do
+    x = (x * 1103515245 + 12345) % 2147483648
+    letters[i] = string.char(97 + (x >> 16) % 26)
+  end
+  return table.concat(letters):rep(134):sub(1, 200000)
+end
+
+local function test_xz_and_bz2_decode_across_dictionaries_slices_and_blocks()
+  local plain = period()
+  local both: {Compress.Format: string} = { xz = period_xz, bz2 = period_bz2 }
+  for format, packed in pairs(both) do
+    for _, size in ipairs({ #packed, 100, 1 }) do
+      local out, trouble = drive(assert(Compress.decoder(format)), packed, size)
+      assert(trouble == "" and out == plain, format .. " in pieces of " .. tostring(size) .. ": " .. trouble)
     end
-    vocab[i] = table.concat(word)
+    -- An output limit smaller than any slice.
+    local dec = assert(Compress.decoder(format))
+    local parts: mut {string} = { (assert(dec:update(packed, 777))) }
+    while dec:pending() do
+      parts[#parts + 1] = assert(dec:update("", 777))
+      assert(#assert(parts[#parts]) <= 777)
+    end
+    assert(table.concat(parts) .. assert(dec:finish()) == plain, format)
+    -- One bit of the data changed fails the check, whatever it decodes to.
+    local middle = #packed // 2
+    local bent = packed:sub(1, middle - 1) .. string.char(packed:byte(middle)! ~ 1) .. packed:sub(middle + 1)
+    local bad, why = Compress.decode(format, bent)
+    assert(bad == nil and tostring(why):find("^compress: corrupt ") ~= nil, tostring(why))
   end
-  local parts: mut {string} = {}
-  local size = 0
-  local n = 0
-  while size < 600000 do
-    n = n + 1
-    x = (x * 1103515245 + 12345) % 2147483648
-    local piece = assert(vocab[(x >> 8) % #vocab + 1]) .. (if n % 9 == 0 then "\n" else " " end)
-    parts[#parts + 1] = piece
-    size = size + #piece
-  end
-  local plain = table.concat(parts)
-  assert(#plain > 2 * 262144)
-  local whole = xz_encode(plain, 0)
-  assert(#whole < #plain // 2, tostring(#whole))
-  for _, chunk in ipairs({ 1000, 65536, 300000, #plain }) do
-    assert(xz_decode(whole, chunk) == plain, "decode chunks of " .. tostring(chunk))
-    assert(xz_encode(plain, 0, nil, chunk) == whole, "encode chunks of " .. tostring(chunk))
-  end
-end
-
-local function test_xz_encoder_gives_output_past_one_slice()
-  -- Noise does not compress, so the stream is longer than the 64 KiB
-  -- slice the encoder is offered output room in: each call loops.
-  local noise: mut {string} = {}
-  local x = 1
-  for i = 1, 300000 do
-    x = (x * 1103515245 + 12345) % 2147483648
-    noise[i] = string.char((x >> 16) % 256)
-  end
-  local plain = table.concat(noise)
-  local enc = assert(Compress.encoder("xz", { level = 0 }))
-  local first = assert(enc:update(plain))
-  assert(#first >= 65536, tostring(#first))
-  local packed = first .. assert(enc:finish())
-  assert(#packed > 300000)
-  assert(xz_decode(packed) == plain)
-end
-
-local function test_xz_encoder_throws_after_finish()
-  local enc = assert(Compress.encoder("xz", { level = 0 }))
-  assert(enc:update("x"))
-  assert(enc:finish())
-  local updated, _ = pcall(function() local _, _ = enc:update("y") end)
-  assert(not updated)
-  local finished, _ = pcall(function() local _, _ = enc:finish() end)
-  assert(not finished)
-  assert(enc:pending() == false)
 end
 
 -- `bzip2 -c -1` and `bzip2 -c -9` of 40000 lines of "abcdefg", written
@@ -1519,130 +1528,98 @@ local abcdefg_bz2_9 = assert(Codec.unhex(
   "425a6839314159265359ea5990b9009c3fc10000103f8020007043020295007808546008546408546808546c08547008" ..
     "547408547808547c5dc914e14243a96642e4"))
 
-local function test_bz2_encoder_writes_what_the_bzip2_command_writes()
-  assert(drive_bz2(assert(Compress.encoder("bz2")), "hello, cosmic!") == hello_bz2)
+local function test_bz2_decodes_what_the_bzip2_command_writes()
   local plain = string.rep("abcdefg\n", 40000)
-  assert(drive_bz2(assert(Compress.encoder("bz2", { level = 1 })), plain) == abcdefg_bz2_1)
-  assert(drive_bz2(assert(Compress.encoder("bz2", { level = 9 })), plain) == abcdefg_bz2_9)
-  -- However the input is cut, the bytes are the same.
-  assert(drive_bz2(assert(Compress.encoder("bz2", { level = 1 })), plain, 777) == abcdefg_bz2_1)
-  -- Only the block size in the header differs for a small input.
-  local five = drive_bz2(assert(Compress.encoder("bz2", { level = 5 })), "hello, cosmic!")
-  assert(five == hello_bz2:sub(1, 3) .. "5" .. hello_bz2:sub(5), Codec.hex(five))
-end
-
-local function test_bz2_round_trips_at_every_level_and_chunking()
-  local noise: mut {string} = {}
-  for i = 1, 4096 do
-    noise[i] = string.char((i * 2654435761 >> 13) % 256)
-  end
-  -- Over 100 kB, so level 1 cuts it into blocks.
-  local plain = string.rep("the quick brown fox jumps over the lazy dog. ", 3000) .. table.concat(noise)
-  local levels: {integer} = { 1, 2, 5, 9 }
-  local sizes: {integer} = { 1000, 70000, #plain }
-  for _, level in ipairs(levels) do
-    for _, size in ipairs(sizes) do
-      local packed = drive_bz2(assert(Compress.encoder("bz2", { level = level })), plain, size)
-      assert(#packed < #plain, tostring(level) .. ": " .. tostring(#packed))
-      local out, trouble = drive(assert(Compress.decoder("bz2")), packed, size)
-      assert(tostring(trouble) == "", trouble)
-      assert(out == plain, tostring(level) .. "/" .. tostring(size) .. ": " .. tostring(#out))
-    end
-  end
-  -- A byte at a time.
-  local short = plain:sub(1, 3000)
-  local packed = drive_bz2(assert(Compress.encoder("bz2", { level = 3 })), short, 1)
-  local out, trouble = drive(assert(Compress.decoder("bz2")), packed, 1)
-  assert(tostring(trouble) == "" and out == short, trouble)
-end
-
-local function test_bz2_encoder_of_nothing_is_an_empty_stream()
+  assert(assert(Compress.decode("bz2", abcdefg_bz2_1)) == plain)
+  assert(assert(Compress.decode("bz2", abcdefg_bz2_9)) == plain)
   -- `bzip2 -c < /dev/null`: the header, the end-of-stream magic, a zero CRC.
-  local empty = drive_bz2(assert(Compress.encoder("bz2")), "")
-  assert(empty == assert(Codec.unhex("425a683917724538509000000000")), Codec.hex(empty))
-  local out, trouble = drive(assert(Compress.decoder("bz2")), empty)
-  assert(out == "" and trouble == "", trouble)
+  assert(assert(Compress.decode("bz2", assert(Codec.unhex("425a683917724538509000000000")))) == "")
 end
 
-local function test_bz2_encoder_update_of_nothing_is_not_a_failure()
-  -- bzlib returns BZ_PARAM_ERROR for a BZ_RUN call that takes and emits
-  -- nothing; an empty update must not surface it.
-  local fresh = assert(Compress.encoder("bz2", { level = 1 }))
-  assert(assert(fresh:update("")) == "")
-  -- Only empty updates, then finish: the 14 bytes of an empty stream.
-  assert(assert(fresh:update("")) == "")
-  local empty = assert(fresh:finish())
-  assert(empty == assert(Codec.unhex("425a683117724538509000000000")), Codec.hex(empty))
-  -- Between chunks, the stream is the one without the empty updates.
-  local enc = assert(Compress.encoder("bz2", { level = 1 }))
-  local parts: mut {string} = {}
-  for _, piece in ipairs({ "hello, ", "", "cosmic", "", "", "!" }) do
-    parts[#parts + 1] = assert(enc:update(piece))
+local function test_xz_decodes_the_empty_stream()
+  -- `xz -c </dev/null`: header, an index of no blocks, footer.
+  assert(assert(Compress.decode("xz", assert(Codec.unhex(
+    "fd377a585a000004e6d6b446000000001cdf44211fb6f37d010000000004595a")))) == "")
+end
+
+--- `n` as xz's variable-length integer: seven bits a byte, low first.
+local function xz_number(n: integer): string
+  local out: mut {string} = {}
+  while n >= 128 do
+    out[#out + 1] = string.char(n & 127 | 128)
+    n = n >> 7
   end
-  parts[#parts + 1] = assert(enc:finish())
-  local packed = table.concat(parts)
-  assert(packed == drive_bz2(assert(Compress.encoder("bz2", { level = 1 })), "hello, cosmic!"), Codec.hex(packed))
-  local out, trouble = drive(assert(Compress.decoder("bz2")), packed)
-  assert(out == "hello, cosmic!" and trouble == "", trouble)
+  return table.concat(out) .. string.char(n)
 end
 
-local function test_bz2_encoder_update_whose_output_fills_the_slice_exactly()
-  -- Found by search: at level 1 this input's first update emits exactly
-  -- 65536 bytes, one whole output slice, with all its input taken. The
-  -- call after that has nothing to do, which bzlib reports as an error.
+local function crc32_le(text: string): string
+  return string.pack("<I4", raw_compress.crc32(text))
+end
+
+--- An xz stream of `blocks` as `xz` writes data it cannot shrink, in
+--- uncompressed LZMA2 chunks: each block a text and the byte that names
+--- its dictionary's size (0 is 4 KiB, 18 is 2 MiB).
+local function stored_xz(blocks: {{string | integer}}): string
+  local flags = "\0\1"
+  local out: mut {string} = { "\2537zXZ\0" .. flags .. crc32_le(flags) }
+  local index: mut {string} = { "\0" .. xz_number(#blocks) }
+  for _, block in ipairs(blocks) do
+    local plain, dictionary = block[1], block[2]
+    assert(plain is string and dictionary is integer)
+    local header = "\2\0\33\1" .. string.char(dictionary) .. "\0\0\0"
+    local chunks: mut {string} = {}
+    for at = 1, #plain, 65536 do
+      local piece = plain:sub(at, at + 65535)
+      chunks[#chunks + 1] = (if at == 1 then "\1" else "\2" end) .. string.pack(">I2", #piece - 1) .. piece
+    end
+    local data = table.concat(chunks) .. "\0"
+    out[#out + 1] = header .. crc32_le(header) .. data .. ("\0"):rep(-#data % 4) .. crc32_le(plain)
+    index[#index + 1] = xz_number(#header + 4 + #data + 4) .. xz_number(#plain)
+  end
+  local indexed = table.concat(index)
+  indexed = indexed .. ("\0"):rep(-#indexed % 4)
+  local tail = string.pack("<I4", (#indexed + 4) // 4 - 1) .. flags
+  return table.concat(out) .. indexed .. crc32_le(indexed) .. crc32_le(tail) .. tail .. "YZ"
+end
+
+--- A block that begins with an uncompressed chunk asks for its dictionary
+--- too (patch/wuffs/01-uncompressed-chunk-asks-for-workbuf.txt): without
+--- it the stream failed at the first full slice. The second block's
+--- dictionary is larger than the first's.
+local function test_xz_decodes_uncompressed_chunks_and_a_growing_dictionary()
   local noise: mut {string} = {}
   local x = 1
-  for i = 1, 64778 do
+  for i = 1, 200000 do
     x = (x * 1103515245 + 12345) % 2147483648
     noise[i] = string.char((x >> 16) % 256)
   end
-  local plain = table.concat(noise) .. string.rep("abcdefg\n", 25000)
-  local enc = assert(Compress.encoder("bz2", { level = 1 }))
-  local first, why = enc:update(plain)
-  assert(first, why)
-  assert(#first == 65536, "the input no longer fills a slice: " .. tostring(#first))
-  local packed = first .. assert(enc:finish())
-  local out, trouble = drive(assert(Compress.decoder("bz2")), packed)
-  assert(tostring(trouble) == "" and out == plain, trouble)
-end
-
-local function test_bz2_encoder_level_out_of_range_raises()
-  Test.raises(function() local _, _ = Compress.encoder("bz2", { level = 0 }) end)
-  Test.raises(function() local _, _ = Compress.encoder("bz2", { level = 10 }) end)
-  assert((assert(Compress.encoder("bz2", { level = 1 }))))
-  assert((assert(Compress.encoder("bz2", { level = 9 }))))
-end
-
-local function test_bz2_encoder_throws_after_finish()
-  local enc = assert(Compress.encoder("bz2"))
-  assert(enc:update("x"))
-  assert(enc:finish())
-  local updated, _ = pcall(function() local _, _ = enc:update("y") end)
-  assert(not updated)
-  local finished, _ = pcall(function() local _, _ = enc:finish() end)
-  assert(not finished)
-  assert(enc:pending() == false)
-end
-
-local function test_xz_encoder_closed_at_scope_end_frees_its_codec()
-  do
-    local enc <close> = assert(Compress.encoder("xz", { level = 0 }))
-    assert(enc:update("abc"))
+  local plain = table.concat(noise)
+  local packed = stored_xz({ { plain, 0 }, { plain:reverse(), 18 }, { "tail", 0 } })
+  for _, size in ipairs({ #packed, 1000 }) do
+    local out, trouble = drive(assert(Compress.decoder("xz")), packed, size)
+    assert(trouble == "" and out == plain .. plain:reverse() .. "tail", trouble)
   end
-  -- An encoder never finished is collected too.
-  assert(Compress.encoder("xz", { level = 0 }))
-  collectgarbage("collect")
+  -- The limit holds for each block's dictionary, not the first's alone.
+  local out, why = Compress.decode("xz", packed, { max_memory = 1 << 20 })
+  assert(out == nil and tostring(why) == "compress: xz memory limit exceeded", tostring(why))
 end
 
-local function test_xz_encoder_presets_out_of_range_raise()
-  Test.raises(function() local _, _ = Compress.encoder("xz", { level = -1 }) end)
-  Test.raises(function() local _, _ = Compress.encoder("xz", { level = 10 }) end)
-  assert((assert(Compress.encoder("xz", { level = 0 }))))
+--- A CRC-32 carried on from any earlier one is that of the whole.
+local function test_crc32_continues_from_an_earlier_one()
+  assert(raw_compress.crc32("123456789") == 0xcbf43926)
+  assert(raw_compress.crc32("") == 0 and raw_compress.crc32("", 0xffffffff) == 0xffffffff)
+  local text = period():sub(1, 3000)
+  local whole = raw_compress.crc32(text)
+  for _, at in ipairs({ 1, 2, 7, 1499, 2999 }) do
+    assert(raw_compress.crc32(text:sub(at + 1), raw_compress.crc32(text:sub(1, at))) == whole, tostring(at))
+  end
 end
 
-local record Case
-  words: string
-  call: function()
+--- A zlib stream that wants a preset dictionary (RFC 1950's FDICT) is
+--- refused, and said to be whole.
+local function test_a_zlib_stream_that_wants_a_dictionary_is_refused()
+  local out, why = Compress.decode("zlib", "\120\187\0\0\0\1\3\0\0\0\0\1")
+  assert(out == nil and tostring(why) == "compress: cannot read compressed data (dictionary required)", tostring(why))
 end
 
 -- The message of what `f` raised, which names the line of this file
@@ -1655,15 +1632,26 @@ local function raised_here(f: function()): string
   return text
 end
 
+--- The two formats that are read and not written say so, and what to
+--- write.
+local function test_a_format_that_is_only_read_is_refused_by_the_encoders()
+  for _, format in ipairs({ "xz", "bz2" } as {Compress.EncodeFormat}) do -- checked: cast_refused
+    local want = "compress: cosmic reads " .. format .. " and does not write it; write zstd or gzip"
+    local text = raised_here(function() local _, _ = Compress.encode(format, "x") end)
+    assert(text:find(want, 1, true) ~= nil, text)
+    text = raised_here(function() local _, _ = Compress.encoder(format) end)
+    assert(text:find(want, 1, true) ~= nil, text)
+  end
+end
+
+local record Case
+  words: string
+  call: function()
+end
+
 --- An option the format does not read raises, blaming the caller.
 local function test_an_option_of_another_format_raises()
   local cases: {Case} = {
-    { words = "extreme is not an option of gzip", call = function()
-      local _, _ = Compress.encode("gzip", "x", { extreme = false })
-    end },
-    { words = "extreme is not an option of zstd", call = function()
-      local _, _ = Compress.encoder("zstd", { extreme = true })
-    end },
     { words = "max_memory is not an option of gzip", call = function()
       local _, _ = Compress.decode("gzip", "x", { max_memory = 5 })
     end },
@@ -1692,12 +1680,6 @@ local function test_a_value_out_of_range_raises_from_the_caller()
     { words = "zstd level must be 1 to 19, not 0", call = function()
       local _, _ = Compress.encoder("zstd", { level = 0 })
     end },
-    { words = "xz level must be 0 to 9, not 10", call = function()
-      local _, _ = Compress.encode("xz", "x", { level = 10 })
-    end },
-    { words = "bz2 level must be 1 to 9, not 0", call = function()
-      local _, _ = Compress.encoder("bz2", { level = 0 })
-    end },
     { words = "max_memory must be positive", call = function()
       local _, _ = Compress.decoder("xz", { max_memory = 0 })
     end },
@@ -1714,11 +1696,16 @@ local function test_a_value_out_of_range_raises_from_the_caller()
   end
 end
 
+-- `printf a | xz -c` and `printf a | bzip2 -c`.
+local a_xz = assert(Codec.unbase64("/Td6WFoAAATm1rRGAgAhARYAAAB0L+WjAQAAYQAAAAAFK2Uud4QCMwABGQGlLIHMH7bzfQEAAAAABFla"))
+local a_bz2 = assert(Codec.unbase64("QlpoOTFBWSZTWRmTm2sAAAABACAAIAAhGEaC7kinChIDMnNtYA=="))
+
 --- Bytes after the end of the compressed data fail, in every format.
 local function test_decode_refuses_trailing_bytes_in_every_format()
   local every_format: {Compress.Format} = { "raw", "zlib", "gzip", "zstd", "xz", "bz2" }
   for _, format in ipairs(every_format) do
-    local packed = assert(Compress.encode(format, "a"))
+    local packed = if format == "xz" then a_xz elseif format == "bz2" then a_bz2 else
+      assert(Compress.encode(format, "a")) end
     assert(assert(Compress.decode(format, packed)) == "a", format)
     local out, why = Compress.decode(format, packed .. "zz")
     assert(out == nil, format)
@@ -1739,7 +1726,7 @@ local function repeating_mib(): string
   return string.rep(one, 1 + MIB // #one):sub(1, MIB)
 end
 
-local function encoding(b: Bench.B, format: Compress.Format)
+local function encoding(b: Bench.B, format: Compress.EncodeFormat)
   local text = repeating_mib()
   b.bytes = MIB
   b.reset()
@@ -1748,19 +1735,21 @@ local function encoding(b: Bench.B, format: Compress.Format)
   end
 end
 
-local function decoding(b: Bench.B, format: Compress.Format)
-  local text = repeating_mib()
-  local packed = assert(Compress.encode(format, text))
-  b.bytes = MIB
+local function expanding(b: Bench.B, format: Compress.Format, packed: string)
+  b.bytes = #assert(Compress.decode(format, packed))
   b.reset()
   for _ = 1, b.n do
     local _ = Compress.decode(format, packed)!
   end
 end
 
+local function decoding(b: Bench.B, format: Compress.EncodeFormat)
+  expanding(b, format, assert(Compress.encode(format, repeating_mib())))
+end
+
 local function bench_encode_gzip_1_mib(b: Bench.B) encoding(b, "gzip") end
 local function bench_decode_gzip_1_mib(b: Bench.B) decoding(b, "gzip") end
 local function bench_encode_zstd_1_mib(b: Bench.B) encoding(b, "zstd") end
 local function bench_decode_zstd_1_mib(b: Bench.B) decoding(b, "zstd") end
-local function bench_encode_xz_1_mib(b: Bench.B) encoding(b, "xz") end
-local function bench_decode_xz_1_mib(b: Bench.B) decoding(b, "xz") end
+local function bench_decode_xz_1_mb(b: Bench.B) expanding(b, "xz", period_xz:rep(5)) end
+local function bench_decode_bz2_1_mb(b: Bench.B) expanding(b, "bz2", period_bz2:rep(5)) end

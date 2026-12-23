@@ -412,25 +412,13 @@ local function run_parsed(parsed: Flags.Parsed): integer
   return 0
 end
 
---- `cosmic pack`'s command line `argv`, `pack` at slot 1: parses it, then runs it as [`run_parsed`] does.
-local function run(argv: {string}): integer
-  local parsed, trouble = Flags.parse(argv, 2, assert(Verb.spec))
-  if parsed == nil then
-    return Flags.refuser(Verb, "cosmic pack", function(line: string)
-      log:complain("pack: " .. line)
-    end)(tostring(trouble))
-  end
-  return run_parsed(parsed)
-end
-
---- What `--refresh` copies is a binary, but its code is the tree's: in cosmic's own tree a stale tool rebuilds first,
---- so this verb reads its own line, once the tool is the tree's.
+--- What `--refresh` copies is a binary, but its code is the tree's: in cosmic's own tree a stale tool rebuilds first.
 pack.spec = {
   name = "pack",
   guide = "none: changes the form of a built binary, which `cosmic help pack` describes",
   tests = { "cmd.cosmic.pack_test", "cmd.cosmic.refresh_test", "cmd.cosmic.refresh_tool_test",
     "cmd.cosmic.refresh_store_test" },
-  run = function(argv: {string}): integer return run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_parsed(read.line) end,
   bare = false,
   fresh = true,
 }

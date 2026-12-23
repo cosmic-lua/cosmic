@@ -176,8 +176,6 @@ local record verb
   end
 end
 
-local subcommands = Verb.subcommands or {}
-
 -- What standard input holds past the last line read: `pending`, then the chunks of `unended`, none of which holds a
 -- newline, nor does `pending` while there is one. A line of many megabytes (an rpc prompt with images) is so joined
 -- once, not at each chunk.
@@ -1714,7 +1712,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local code = result.code or (128 + (result.signal or 0))
   -- The session wrote into a pipe, and ends by SIGPIPE or well: the loss is known here alone.
   if result.lost_output ~= nil then
-    r.complain("standard output: " .. result.lost_output)
+    r.complain(result.lost_output)
     if code == 0 or result.signal == sys.SIGPIPE then return bare.undone end
   end
   return code
@@ -1962,13 +1960,8 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   worker = worker,
 }
 
---- `cosmic agent <subcommand> ...`: runs it and returns the exit code:
---- 0 ok, 1 a turn that was stopped or spent its budget, 2 a command line
---- it refuses, 5 a request that failed, a session it cannot start or
---- output that was lost.
---- @param argv the command line, `agent` at slot 1
---- @param io where it reads and writes; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
+--- Runs the subcommand Flags.dispatch read (`read`), as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("agent", to.err)
   -- The process's own run takes the secrets another agent handed it, and
@@ -1983,28 +1976,17 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     end
     Auth.hide_secrets()
   end
-  local sub = argv[2]
-  local described = if sub == nil then nil else subcommands[sub] end
-  if sub == nil or described == nil then
-    complain((if sub == nil then "name ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker" else
-      "no such command: " .. sub end) .. "; " .. Flags.usage(Verb, "cosmic agent"))
-    return bare.refused
-  end
-  local got, trouble = Flags.parse(argv, 3, described.spec or {})
-  if got == nil then
-    complain(sub .. ": " .. tostring(trouble) .. "; " .. Flags.usage(Verb, "cosmic agent", { sub }))
-    return bare.refused
-  end
+  local sub = assert(read.path[1], "Flags.dispatch refuses a line that names no subcommand")
+  local parsed, argv = read.line, read.argv
   -- An unset shell variable gives these an empty value, which names nothing or, for --grant, the working directory.
   for _, option in ipairs({ "--audio", "--connect", "--grant", "--image", "--mcp", "--run-text", "--uncap" }) do
-    for _, value in ipairs(got.all[option] or {}) do
+    for _, value in ipairs(parsed.all[option] or {}) do
       if value == "" then
         complain(sub .. ": " .. option .. ": an empty value; " .. Flags.usage(Verb, "cosmic agent", { sub }))
         return bare.refused
       end
     end
   end
-  local parsed: Flags.Parsed = got
   local environment: mut {string: string} = {}
   for _, name in ipairs({ "HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME" }) do
     local value = to.env(name)
@@ -2076,13 +2058,26 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   error(code, 0)
 end
 
+--- `cosmic agent <subcommand> ...`: runs it and returns the exit code:
+--- 0 ok, 1 a turn that was stopped or spent its budget, 2 a command line
+--- it refuses, 5 a request that failed, a session it cannot start or
+--- output that was lost.
+--- @param argv the command line, `agent` at slot 1
+--- @param io where it reads and writes; the process's own when nil
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("agent", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, io)
+  end, function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `agent` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no
 --- tree, so it is never stale-checked.
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
   tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_ask_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read) end,
   bare = true,
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or what it prints could not be written.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
