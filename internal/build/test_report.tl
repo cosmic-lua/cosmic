@@ -303,8 +303,8 @@ end
 
 --- The not applicable tests (`<module> <test>: <why>`), counted in one line for each module and reason, sorted: a
 --- module requires what this platform never has, and its tests share that. An entry of another form is its own line.
---- Where some require the checked core, which a checkout can build, a last line says how to run them.
---- @param tool the tool running, in the build directory's `bin`
+--- Where some require the checked core and the tool running is a checkout's own, a last line says how to run them.
+--- @param tool the tool running, [`bin/cosmic`] of a build directory (which holds a `build.db`) where a checkout built it
 function test_report.nas(nas: {string}, tool?: string): {string}
   local lines: mut {string} = {}
   local checked = false
@@ -314,9 +314,12 @@ function test_report.nas(nas: {string}, tool?: string): {string}
   end
   if checked then
     local own, _ = Proc.executable()
-    local running = tool or own or "bin/cosmic"
-    lines[#lines + 1] = "  hint: the checked core runs what requires checked: bin/zig build sanitized, then " ..
-      shell_word(Fs.dirname(Fs.dirname(running)) .. "/sanitized/bin/cosmic") .. " test FILE"
+    local build_dir = Fs.dirname(Fs.dirname(tool or own or ""))
+    local database, _ = sys.stat(build_dir .. "/build.db")
+    if database ~= nil then
+      lines[#lines + 1] = "  hint: the checked core runs what requires checked: bin/zig build sanitized, then " ..
+        shell_word(build_dir .. "/sanitized/bin/cosmic") .. " test FILE"
+    end
   end
   return lines
 end

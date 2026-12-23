@@ -802,6 +802,10 @@ requirement and the fix. Run `bin/zig version` to install the pinned zig.
 A test of what only the checked (sanitized) core reaches, such as a
 refused allocation or a fault point, declares `requires = { "checked" }`.
 Every other core finds it not applicable. The checked leg promises it.
+To run one here, build that core with `bin/zig build sanitized`. Then run
+`sanitized/bin/cosmic test FILE` of the build directory. The line that a
+run ends its n/a tests with gives the whole path. No other tool is
+started by its path in the build directory.
 
 ### CI legs
 
