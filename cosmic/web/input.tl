@@ -85,14 +85,8 @@ local record Input
   --- What the readers and binders take: see [`Types.InputOptions`].
   type Options = Types.InputOptions
 
-  --- A Content-Type read by [`Input.media_type`].
-  record MediaType
-    --- The lowercase `type/subtype`; "" when the request sent no
-    --- Content-Type.
-    essence: string
-    --- The parameters by lowercase name, a quoted value unquoted.
-    params: {string:string}
-  end
+  --- A Content-Type read by [`Input.media_type`]: see [`Fields.MediaType`].
+  type MediaType = Fields.MediaType
 
   --- The urlencoded body once decoded, kept on the request by
   --- [`Input.form`] so that a middleware and the handler share one decode.
@@ -213,13 +207,7 @@ end
 --- @param req Types.Request The request
 --- @return Input.MediaType The media type and its parameters; `essence` is "" when none was sent
 function Input.media_type(req: Types.Request): Input.MediaType
-  local value = req.headers["content-type"]
-  if value == nil then return { essence = "", params = {} } end
-  local semicolon = value:find(";", 1, true)
-  local head = if semicolon == nil then value else value:sub(1, semicolon - 1) end
-  -- Lenient: a header no parameter of which can be read still names its type.
-  local params = assert(Fields.params(value, semicolon or #value + 1, { escapes = true }))
-  return { essence = (String.trim(head):lower()), params = params }
+  return Fields.media_type(req.headers["content-type"])
 end
 
 --- Whether the request has a body: a chunked one always does.
@@ -338,11 +326,6 @@ local function multipart_failed(why: Failure, limit: integer, of_source: boolean
   end
   if of_source then return read_failed(why) end
   return stop(400, "body", "", "malformed", tostring(why))
-end
-
---- The charset a part's Content-Type names, lowercase; "" for none.
-local function part_charset(content_type: string): string
-  return content_type:lower():match(";%s*charset%s*=%s*\"?([^\";%s]*)") or ""
 end
 
 --- What a Reader that counts ([`counted`]) has done so far.
@@ -588,7 +571,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
         pieces[#pieces + 1] = chunk
       end
       local value = table.concat(pieces)
-      local charset = part_charset(part.content_type)
+      local charset = (Fields.media_type(part.content_type).params["charset"] or ""):lower()
       if charset == "iso-8859-1" or charset == "latin1" then
         value = value:gsub("[\128-\255]", function(c: string): string
           return utf8.char(String.byte_at(c, 1))

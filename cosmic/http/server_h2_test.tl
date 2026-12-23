@@ -9,6 +9,7 @@ local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
+local h2_server = require("cosmic.http.h2_server")
 local Hpack = require("cosmic.http.hpack")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -425,6 +426,87 @@ local function test_stopping_sends_goaway_and_lets_a_request_in_flight_finish()
   assert(got[1] == 200, tostring(got[1]))
 end
 
+--- What a client in memory sends, then nothing until `over`.
+local class Sent is Stream.Reader
+  mut data: string
+  over: Poll.Notifier
+  skip?: function(Sent, n: integer): (true) | (nil, Failure)
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    local data = self.data
+    self.data = ""
+    if data ~= "" then return data end
+    local ok, why = self.over:wait()
+    if not ok then return nil, why end
+    return false
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- Takes each write slowly, so that the queue fills behind it, and
+--- wakes `over` once it has `want` bytes.
+local class Taking is Stream.Writer
+  over: Poll.Notifier
+  want: integer
+  mut taken: integer
+  mut largest: integer
+  mut writes: integer
+
+  function write(self, bytes: string): (true) | (nil, Failure)
+    assert(Clock.sleep(Clock.ms(1)))
+    self.taken = self.taken + #bytes
+    self.largest = math.max(self.largest, #bytes)
+    self.writes = self.writes + 1
+    if self.taken >= self.want then self.over:notify_all() end
+    return true
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- One write sends at most 64 KiB of a reply, however large the frames
+--- the client takes: `timeout_ns` bounds each write, so a client need
+--- only take that much in it, as over HTTP/1.1.
+local function test_a_reply_goes_64_kib_a_write()
+  local most, size = 0x7FFFFFFF, 1024 * 1024
+  local block = Hpack.encoder():encode({ { name = ":method", value = "GET" }, { name = ":scheme", value = "http" },
+    { name = ":authority", value = "a" }, { name = ":path", value = "/" } })
+  local body = ("x"):rep(size)
+  for _, whole in ipairs({ true, false }) do
+    Poll.run(function()
+      local over = Poll.notifier()
+      local source: Sent = { over = over, skip = nil, data = H2.PREFACE ..
+          H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = string.pack(">I2I4I2I4", 0x4, most, 0x5, size) }) ..
+          H2.frame({ type = H2.WINDOW_UPDATE, flags = 0, stream = 0, payload = string.pack(">I4", most - 65535) }) ..
+          H2.frame({ type = H2.HEADERS, flags = H2.END_HEADERS | H2.END_STREAM, stream = 1, payload = block }) }
+      local sink: Taking = { over = over, want = size, taken = 0, largest = 0, writes = 0 }
+      h2_server.serve(source, sink, "", {
+        handle = function(_: h2_server.Call): h2_server.Reply?
+          return { status = 200, body = if whole then body else Stream.from_string(body) end }
+        end,
+        report = function(trouble: string) error(trouble) end,
+        date = function(): string return "Mon, 21 Dec 2026 00:00:00 GMT" end,
+        idle = function(_: boolean) end,
+        started = function(_: function()) end,
+        max_streams = 4, head_bytes = 4096, max_headers = 20, line_bytes = 1024,
+        timeout_ns = TIMEOUT, idle_ns = TIMEOUT, body_ns = TIMEOUT,
+      })
+      assert(sink.taken >= size, tostring(sink.taken))
+      assert(sink.largest <= 64 * 1024, tostring(sink.largest))
+      assert(sink.writes <= 24, tostring(sink.writes) .. " writes")
+    end)
+  end
+end
+
 --- A Reader of `left` bytes of "x", in pieces of 16 KiB, with no size given.
 local class Unsized is Stream.Reader
   mut left: integer
@@ -536,15 +618,40 @@ local function test_a_body_that_stalls_gets_408()
 end
 
 local function test_an_idle_connection_gets_goaway_after_idle_ns()
-  local said = assert(Server.serving({ idle_ns = Clock.ms(100), handle = function(_: Server.Request): Server.Reply
+  local _time <close> = HeldClock.hold()
+  for _, ms in ipairs({ 100, 400 }) do
+    local said = assert(Server.serving({ idle_ns = Clock.ms(ms), handle = function(_: Server.Request): Server.Reply
+      return { status = 200 }
+    end }, function(address: Net.Address)
+      local started = Clock.monotonic_ns()
+      local r = raw(address)
+      local away = assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
+      local took = Clock.monotonic_ns() - started
+      assert(took >= Clock.ms(ms) and took < Clock.ms(ms + 50), ("%d ms took %d ns"):format(ms, took))
+      local _, code = string.unpack(">I4I4", away.payload)
+      assert(code == H2.NO_ERROR)
+      local f, _ = r.frames:next()
+      assert(f == false or f == nil, "the connection ends after it")
+      local _, _ = r.conn:close()
+    end))
+    assert(#said == 0, table.concat(said, "\n"))
+  end
+end
+
+--- A client's GOAWAY before its first stream ends the connection at once.
+local function test_a_clients_goaway_before_any_stream_ends_the_connection()
+  local _time <close> = HeldClock.hold()
+  local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
     return { status = 200 }
   end }, function(address: Net.Address)
     local r = raw(address)
-    local away = assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
-    local _, code = string.unpack(">I4I4", away.payload)
-    assert(code == H2.NO_ERROR)
-    local f, _ = r.frames:next()
-    assert(f == false or f == nil, "the connection ends after it")
+    local started = Clock.monotonic_ns()
+    send(r, H2.GOAWAY, 0, 0, string.pack(">I4I4", 0, H2.NO_ERROR))
+    while true do
+      local f, _ = r.frames:next()
+      if f == false or f == nil then break end
+    end
+    assert(Clock.monotonic_ns() - started < Clock.ms(100), "it waited for a request")
     local _, _ = r.conn:close()
   end))
   assert(#said == 0, table.concat(said, "\n"))
@@ -925,6 +1032,33 @@ local function test_a_full_server_closes_the_connection_that_goes_idle()
       for _, task in ipairs(readers) do
         assert(task:join(TIMEOUT))
       end
+    end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- A full server serves each of many clients that send one request soon
+--- after they connect, and one that sends nothing keeps no place from
+--- them.
+local function test_a_full_server_reads_a_new_connections_request_before_it_closes_it()
+  local said = assert(Server.serving({ limits = { connections = 2 }, idle_ns = Clock.seconds(60),
+    handle = function(req: Server.Request): Server.Reply
+      return { status = 200, body = req.path }
+    end }, function(address: Net.Address)
+      local quiet = raw(address)
+      local clients: mut {Poll.Task} = {}
+      for i = 1, 20 do
+        clients[i] = Poll.spawn(function()
+          local r = raw(address)
+          assert(Clock.sleep(Clock.ms(20)))
+          send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/" .. tostring(i)))
+          assert(until_frame(r, H2.HEADERS, 1), "a client was turned away")
+          local _, _ = r.conn:close()
+        end)
+      end
+      for _, task in ipairs(clients) do
+        assert(task:join(TIMEOUT))
+      end
+      local _, _ = quiet.conn:close()
     end))
   assert(#said == 0, table.concat(said, "\n"))
 end

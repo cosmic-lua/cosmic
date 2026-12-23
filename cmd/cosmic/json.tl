@@ -93,7 +93,7 @@ end
 --- What `argv` asks for, or nil and why it is refused.
 local function arguments(argv: {string}): verb.Request?, string
   local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then return nil, trouble end
+  if parsed == nil then return nil, tostring(trouble) end
   local modes: mut {string} = {}
   for _, name in ipairs({ "exists", "keys", "type", "flat" }) do
     if parsed.set["--" .. name] == true then modes[#modes + 1] = "--" .. name end

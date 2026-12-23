@@ -26,6 +26,33 @@ local function read_events(chunks: {string}, fail?: string, stop_after?: integer
   return seen, ok, if ok == nil then why else nil end
 end
 
+local function test_format_splits_data_on_every_line_ending()
+  assert(Sse.format({ data = "a\nb\r\nc\rd" }) == "data: a\ndata: b\ndata: c\ndata: d\n\n")
+  assert(Sse.format({ data = "a\n" }) == "data: a\ndata: \n\n", "a trailing newline keeps its empty line")
+  assert(Sse.format({ data = "" }) == "data: \n\n")
+  assert(Sse.format({ data = "x\n\nevent: evil" }) == "data: x\ndata: \ndata: event: evil\n\n")
+end
+
+local function test_format_writes_each_field_once_and_a_comment_alone()
+  assert(Sse.format({ id = "7", event = "tick", retry = 1500, data = " lead" }) ==
+      "event: tick\nid: 7\nretry: 1500\ndata:  lead\n\n")
+  assert(Sse.format({ comment = "ping" }) == ": ping\n\n")
+  assert(Sse.format({ comment = "a\nb" }) == ": a\n: b\n\n")
+  assert(Sse.format({}) == "" and Sse.format({ retry = 0 }) == "")
+  assert(Sse.format({ id = "" }) == "id: \n\n", "an empty id resets the client's")
+end
+
+local function test_format_refuses_a_field_that_would_start_another()
+  assert(Test.raises(function() local _ = Sse.format({ id = "1\nevent: x" }) end):find("id must not hold", 1, true))
+  assert(Test.raises(function() local _ = Sse.format({ id = "a\0b" }) end):find("NUL", 1, true))
+  assert(Test.raises(function() local _ = Sse.format({ event = "a\rb" }) end):find("event must not hold", 1, true))
+  assert(Test.raises(function() local _ = Sse.format({ retry = -1 }) end):find("retry", 1, true))
+end
+
+local function test_events_reads_back_what_format_writes()
+  assert(Sse.events(Sse.format({ event = "message", data = "a\r\nb" }))[1] == "a\nb")
+end
+
 local function test_read_cuts_events_at_blank_lines_whatever_the_chunks()
   local seen, ok = read_events({ "data: one\n", "\ndata: two\r", "\n\r\n", "data: a\ndata: b\n\n" })
   assert(ok == true and table.concat(seen, "|") == "one|two|a\nb", table.concat(seen, "|"))

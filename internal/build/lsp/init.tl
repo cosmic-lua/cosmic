@@ -239,7 +239,7 @@ function lsp.run(argv: {string}): integer
   local complain = bare.complainer("lsp", bare.err)
   local refuse = Flags.refuser(Verb, "cosmic lsp", complain)
   local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then return refuse(trouble) end
+  if parsed == nil then return refuse(tostring(trouble)) end
   local given = parsed.words[1]
   if given ~= nil then
     return refuse("takes no words, given " .. bare.shown(given))

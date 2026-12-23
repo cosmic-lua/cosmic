@@ -83,6 +83,30 @@ local function list(v: Json.Value?): {Json.Value}
   return assert(Json.to_array(v))
 end
 
+--- Over HTTP, a call that asks for progress is answered by an event stream, each message a `message` event.
+local function test_an_event_stream_frames_the_response_as_a_message_event()
+  local handle = adder():handler{ authorize = Server.anyone }
+  local body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add","arguments":{"a":1,"b":2},' ..
+    '"_meta":{"progressToken":"p","io.modelcontextprotocol/protocolVersion":"2026-07-28",' ..
+    '"io.modelcontextprotocol/clientCapabilities":{}}}}'
+  Poll.run(function()
+    local reply = handle({ gone = function(): boolean return false end,
+      wait_gone = function(_?: integer): boolean return false end, method = "POST", target = "/mcp", path = "/mcp",
+      query = "", version = "HTTP/1.1", headers = { ["content-type"] = "application/json",
+        accept = "application/json, text/event-stream", ["mcp-protocol-version"] = Mcp.VERSION,
+        ["mcp-method"] = "tools/call", ["mcp-name"] = "add" },
+      body = Stream.from_string(body), length = #body })
+    local events = reply.body
+    assert(reply.status == 200 and events ~= nil and not events is string, tostring(reply.status))
+    local frame = events:read()
+    assert(frame is string, "a frame")
+    local data = frame:match("^event: message\ndata: ([^\n]*)\n\n$")
+    assert(decoded(data)["id"] == 1, frame)
+    assert(events:read() == false)
+    assert(events:close())
+  end)
+end
+
 local function test_discover_names_the_version_and_the_features()
   local said = adder():answer(request(1, "server/discover"))
   assert(said.status == 200, tostring(said.status))
@@ -1186,4 +1210,24 @@ local function test_a_feature_offered_while_empty_is_announced_when_it_comes()
     assert(session:close())
     assert(served:join(Clock.seconds(20)))
   end)
+end
+
+--- The status an HTTP request that sends `accept` and `content_type` gets, one of 400 being past both checks.
+local function status_for(accept: string, content_type: string): integer
+  local handle = adder():handler{ authorize = Server.anyone }
+  return handle({ gone = function(): boolean return false end,
+    wait_gone = function(_?: integer): boolean return false end, method = "POST", target = "/mcp", path = "/mcp",
+    query = "", version = "HTTP/1.1", headers = { ["content-type"] = content_type, accept = accept },
+    body = Stream.from_string("{"), length = 1 }).status
+end
+
+local function test_http_reads_accept_with_its_weights_and_the_type_of_the_body()
+  for accept, status in pairs({ ["application/json"] = 400, ["Application/JSON;q=0.1"] = 400, ["text/html, */*"] = 400,
+      ["application/json;q=0"] = 406, ["application/json; q=0.000, */*"] = 406, ["*/*;q=0, application/*"] = 400,
+      ["application/json;q=0, application/json"] = 400, ["text/html"] = 406 }) do
+    assert(status_for(accept, "application/json") == status, accept)
+  end
+  assert(status_for("*/*", "application/json; charset=utf-8") == 400)
+  assert(status_for("*/*", "application/jsonx") == 415)
+  assert(status_for("*/*", "application/json charset=utf-8") == 415)
 end

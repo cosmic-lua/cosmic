@@ -75,6 +75,7 @@
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Json = require("cosmic.json")
 local Identities = require("cosmic.web.identity")
 local Login = require("cosmic.web.login")
@@ -468,8 +469,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
       Session.of(req):invalidate()
       return Response.redirect(after_logout, { status = 303 })
     end
-    local kind = (req:header("content-type") or ""):match("^%s*([^;%s]+)")
-    if kind == nil or kind:lower() ~= "application/json" then
+    if Fields.media_type(req:header("content-type")).essence ~= "application/json" then
       return Response.problem(415, "this takes JSON")
     end
     if step == "/register/begin" then return register_begin(req) end
