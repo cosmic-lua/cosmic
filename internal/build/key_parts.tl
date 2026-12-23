@@ -160,7 +160,7 @@ local meta_readers <const>: {string:key_parts.MetaReaders} = {
     },
   },
   image_hash = {
-    keys = { "image_hash" }, readers = { "internal.build.fresh_tool", "internal.build.identity", "internal.build.reboot", "internal.build.run_stamp" },
+    keys = { "image_hash" }, readers = { "internal.build.code_hash", "internal.build.fresh_tool", "internal.build.reboot", "internal.build.run_stamp" },
     carriers = { "internal.build.importer_boot_test", "internal.build.shared_parses_test", "internal.build.test_key",
       "cosmic.store", "cosmic.web.assets_test", "internal.build.writer" },
   },

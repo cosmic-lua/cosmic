@@ -145,7 +145,7 @@ local function test_a_damaged_cache_is_emptied(tmp: string)
   assert(empty(), "compressions")
   damage(4097)
   local build = assert(shared_compiles.for_build({ COSMIC_BUILD_CACHE = path }))
-  assert(#build.analyzers({ "hash" }) == 0)
+  assert(build.parse("analyzer", "hash", false) == nil)
   build.finish()
   assert(empty(), "compiles")
 end
@@ -167,8 +167,8 @@ local function test_a_query_failure_leaves_other_connections_and_files_alone(tmp
   end
   local bytes = assert(Fs.read(path))
   local wal = assert(Fs.read(path .. "-wal"))
-  assert(#build.analyzers({ "hash" }) == 0)
-  assert(#build.analyzers({ "hash" }) == 0)
+  assert(build.parse("analyzer", "hash", false) == nil)
+  assert(build.parse("analyzer", "hash", false) == nil)
   build.finish()
   build.finish()
   for index, file in ipairs(files) do

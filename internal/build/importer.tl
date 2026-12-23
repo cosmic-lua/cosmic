@@ -190,12 +190,6 @@ local record importer
     --- One parse: what a parse writes of a source in every table
     --- `analysis_tables` names.
     type Parse = derivation.Parse
-    --- The analyzers another checkout parsed every one of `hashes`
-    --- with, the most lately used first.
-    analyzers: function(hashes: {string}): {string}
-    --- What `analyzer` found each of `hashes` requires, by hash, of
-    --- those it parsed: a guess, read without its row's digest.
-    requires: function(analyzer: string, hashes: {string}): {string:{string}}
     --- The parse `analyzer` made of the source `hash`, its docs' lines
     --- `mapped` or not ([`internal.build.syntax_derivation`]'s `origin_lines`), or nil.
     parse: function(analyzer: string, hash: string, mapped: boolean): derivation.Parse?
@@ -298,13 +292,9 @@ importer.prune_references =
 importer.prune_stale =
   "DELETE FROM stale_marks WHERE key NOT IN (SELECT +key FROM compiled)"
 
---- The derivation, the parse and the extractors, generators and parser they call: the roots of
---- [`importer.analyzer_modules`] ([`internal.build.code_walk`]'s `analyzer_roots`). "The analyzer" in these names is that
---- whole set, of which the source analyzer [`internal.build.syntax_analyzer`] is one.
-local analyzer_roots: {string} = CodeWalk.analyzer_roots
-
---- The modules whose code decides what the analysis tables record: the
---- derivation, the parse ([`internal.build.parse_derive`]) and every module that
+--- The modules whose code decides what the analysis tables record, which
+--- "the analyzer" means here (the source analyzer [`internal.build.syntax_analyzer`] is
+--- one of them): the derivation, the parse ([`internal.build.parse_derive`]) and every module that
 --- their extractors, generators, lexer and parser reach through `require`,
 --- as `code` records it: the running binary's own `imports` table by
 --- default. What a source parses to is a function of these and of the
@@ -360,10 +350,9 @@ local analysis_tables = analysis_schema.tables
 --- database of `handle`: what [`importer.analyzer_modules`] and
 --- [`importer.analyzer_identity`] read of the binary a boot writes, read
 --- before that binary exists. A boot carries no database and runs the
---- tree's own code, so this is the code deriving in a boot. What a
---- module requires is what the last parse of its source found: before a
---- parse, a module whose source is new has none, but its source alone
---- already moves the identity. The runtime basis is the tree's pins
+--- tree's own code, so this is the code deriving in a boot. It is read
+--- from the sources alone ([`CodeHash.staged`]), so it is named before a
+--- parse as after one. The runtime basis is the tree's pins
 --- ([`identities.runtime_basis`]).
 function importer.tree_code(handle: work.Handle): importer.Code?, string
   local basis, trouble = identities.runtime_basis(handle.db)
@@ -401,6 +390,8 @@ local function analyzer_named(code?: importer.Code): string?, string
     if walk.withheld then return nil, walk.trouble end
     return CodeHash.whole(), ""
   end
+  -- A tree that holds none of the analyzer (a fixture's) names no code, so no parse is shared under it ([`nameless`]).
+  if code ~= nil and #modules == 0 then return CodeHash.whole(), "" end
   local read = if code ~= nil then code.read else CodeHash.carried(Store.source, Store.withheld) end
   -- Its code text ([`internal.build.code_text`]): an edit to a comment of the analyzer parses only the source it edits.
   return CodeHash.identity({
@@ -483,7 +474,7 @@ local function forget_analysis(db: Database): boolean, string
 end
 
 --- Forgets every derived row when the code that derives them has
---- changed since they were made, and returns whether it did. A row
+--- changed since they were made, and returns the name of that code. A row
 --- keyed by its source's hash is found again for as long as that
 --- source stands, which is right only while the analyzer stands too: an
 --- extractor that learns to see something new, or a generator that
@@ -497,7 +488,7 @@ end
 --- the analyzer's name is a function of the compiler, the pins and the
 --- Teal sources it reaches, and of nothing else, so a change to the
 --- core's C or build.zig does not move it, by design.
-local function forget_stale_analysis(handle: work.Handle): boolean?, string
+local function forget_stale_analysis(handle: work.Handle): string?, string
   local db = handle.db
   local identity, identity_trouble = running_analyzer(handle)
   if identity == nil then
@@ -508,7 +499,7 @@ local function forget_stale_analysis(handle: work.Handle): boolean?, string
     return nil, last_trouble
   end
   if last == identity then
-    return false, ""
+    return identity, ""
   end
   local forgot, forget_trouble = forget_analysis(db)
   if not forgot then
@@ -518,173 +509,18 @@ local function forget_stale_analysis(handle: work.Handle): boolean?, string
   if not recorded then
     return nil, record_trouble
   end
-  return true, ""
-end
-
---- What a boot names its analyzer ([`running_analyzer`]) with `guessed`,
---- by hash, written as `requires` rows for the while, then taken back.
-local function named_over(handle: work.Handle, guessed: {string:{string}}): string?, string
-  local db = handle.db
-  local begun, begin_trouble = db:exec("SAVEPOINT shared_analyzer")
-  if not begun then return nil, tostring(begin_trouble) end
-  local function named(): string?, string
-    for hash, names in pairs(guessed) do
-      for ordinal, name in ipairs(names) do
-        local ok, why = db:run(
-          "INSERT OR REPLACE INTO requires (source_hash, ordinal, name) VALUES (?1, ?2, ?3)",
-          { text(hash), { integer = ordinal }, text(name) })
-        if not ok then return nil, tostring(why) end
-      end
-    end
-    return running_analyzer(handle)
-  end
-  local identity, identity_trouble = named()
-  local _, _ = db:exec("ROLLBACK TO shared_analyzer")
-  local _, _ = db:exec("RELEASE shared_analyzer")
-  if identity == nil then return nil, identity_trouble end
   return identity, ""
 end
 
---- The analyzer whose shared parses of `sources` are this tree's own:
---- "" for none.
----
---- A tool names the analyzer running it by what it carries
---- ([`importer.analyzer_identity`]), which no parse here moves, so its
---- name stands before the parse as after it, and its parses are the
---- ones to take. A boot names it by the tree ([`importer.tree_code`]),
---- whose `requires` rows decide which modules the name covers, so
---- before a parse it is inexact: on a fresh working database it covers
---- the roots alone. So a boot asks the cache instead, for a fixed point.
---- For each analyzer X that parsed this tree's own
---- analyzer roots (`analyzer_roots`) -- few: one
---- per state of those roots the cache keeps -- it writes the `requires`
---- rows X found of these sources, names the tree's analyzer over them,
---- and takes those rows back. When the name is X, X's parses are this
---- tree's:
----
---- - X is a digest of the runtime basis and of each analyzer module's name
----   and source, so naming it again over
----   this tree's sources lists the same modules and sources X did, on the
----   same basis: X's code is the code this boot runs.
---- - A parse is a function of that code and the source alone, so X's
----   parse of each of these sources, `requires` rows included, is the
----   parse this boot would make, and the rows that named X are what the
----   boot's own parse would have written -- a fixed point: parsing with
----   X yields the rows that name X.
----
---- The `requires` rows it guesses by are read without their rows'
---- digests, so they can only lead astray to a name that is not X,
---- which declines X, or to X where some row is damaged: that row's
---- digest fails when it is taken, the source is parsed here, and
---- [`importer.derive`] checks the name again after the parse, forgetting
---- every row and parsing the tree afresh if it moved. Where no X names
---- itself -- the cache holds no parse of the tree's analyzer as it is
---- here -- every source is parsed here, and its rows are offered under
---- the name the whole parse settles on.
----
---- Before that trial, which costs tens of milliseconds, X is passed over
---- where the modules its `requires` rows reach from the roots include
---- one it holds no parse of (`unguessed`): the roots change less often
---- than what they reach, so X's of several states of the rest can
---- gather. Only the trial accepts an X.
--- Nothing but the pins and the analyzer's Teal sources is
--- in X, by design ([`forget_stale_analysis`]): the core's C, which runs
--- the parse, is not, so a branch whose C parses otherwise shares rows
--- with main under the same X, as compiles do under their keys, and as
--- one checkout switching between the two keeps its rows. The semantic
--- row encoding belongs to internal.build.derivation, in X; the outer shared-cache
--- format is versioned by internal.build.shared_compiles' `parsed_version`.
-local function shared_analyzer(handle: work.Handle, shared: importer.Shared,
-                               sources: {Source}): string?, string
-  if not Store.booting() then
-    return running_analyzer(handle)
-  end
-  local db = handle.db
-  local roots: mut {string} = {}
-  for _, name in ipairs(analyzer_roots) do
-    roots[#roots + 1] = name
-  end
-  local found, trouble = db:rows(
-    "SELECT DISTINCT source_hash FROM inputs WHERE " .. analysis_schema.not_declaration("kind") .. " " ..
-      "AND path IN (SELECT value FROM json_each(?1)) ORDER BY source_hash",
-    { text('["' .. table.concat(roots, '","') .. '"]') })
-  if found == nil then return nil, tostring(trouble) end
-  if #found == 0 then return "", "" end
-  local root_hashes: mut {string} = {}
-  for _, row in ipairs(found) do
-    root_hashes[#root_hashes + 1] = row:text(1)
-  end
-  local hashes: mut {string} = {}
-  local fresh: mut {string:boolean} = {}
-  for _, source in ipairs(sources) do
-    hashes[#hashes + 1] = source.source_hash
-    fresh[source.source_hash] = true
-  end
-  local planned, planned_trouble = db:rows(
-    "SELECT path, source_hash FROM inputs WHERE " .. analysis_schema.not_declaration("kind"))
-  if planned == nil then return nil, tostring(planned_trouble) end
-  local hash_of: mut {string:string} = {}
-  for _, row in ipairs(planned) do
-    hash_of[row:text(1)] = row:text(2)
-  end
-  -- A module the roots reach through `guessed`, and through the rows
-  -- the tables hold of what is parsed already, of which `guessed` has
-  -- no parse: "" for none.
-  local function unguessed(guessed: {string:{string}}): string?, string
-    local reached: mut {string:boolean} = {}
-    local stack: mut {string} = {}
-    for _, name in ipairs(roots) do
-      stack[#stack + 1] = name
-    end
-    while #stack > 0 do
-      local name = table.remove(stack)
-      local hash = if name ~= nil then hash_of[name] else nil end
-      if name ~= nil and reached[name] ~= true and hash ~= nil then
-        reached[name] = true
-        local names = guessed[hash]
-        if fresh[hash] == true and names == nil then return name, "" end
-        if names == nil then
-          local rows, rows_trouble = db:rows(
-            "SELECT name FROM requires WHERE source_hash = ?1 ORDER BY ordinal", { text(hash) })
-          if rows == nil then return nil, tostring(rows_trouble) end
-          names = {}
-          for _, row in ipairs(rows) do
-            local first = row:text(1)
-            names[#names + 1] = first -- checked: view_written
-          end
-        end
-        for _, next_name in ipairs(names) do
-          stack[#stack + 1] = next_name
-        end
-      end
-    end
-    return "", ""
-  end
-  for _, candidate in ipairs(shared.analyzers(root_hashes)) do
-    local guessed = shared.requires(candidate, hashes)
-    local missing, missing_trouble = unguessed(guessed)
-    if missing == nil then return nil, missing_trouble end
-    if missing == "" then
-      local identity, identity_trouble = named_over(handle, guessed)
-      if identity == nil then return nil, identity_trouble end
-      if identity == candidate then return candidate, "" end
-    end
-  end
-  return "", ""
-end
-
---- Takes the parse another checkout made of each of `sources` from
---- `shared`, where its analyzer is this tree's ([`shared_analyzer`]), and
+--- Takes the parse another checkout made of each of `sources` with the
+--- analyzer named `identity`, the one running, from `shared`, and
 --- writes it as the parse would have, counting it in `tally`; the rest
---- are left to [`parse_new`]. Returns that analyzer, "" for none.
-local function take_parses(handle: work.Handle, shared: importer.Shared, sources: {Source},
-                           tally: importer.Parses): string?, string
-  local identity, trouble = shared_analyzer(handle, shared, sources)
-  if identity == nil then return nil, trouble end
-  if identity == "" or nameless(identity) then return "", "" end
-  local db = handle.db
+--- are left to [`parse_new`].
+local function take_parses(db: Database, shared: importer.Shared, identity: string, sources: {Source},
+                           tally: importer.Parses): boolean, string
+  if #sources == 0 or nameless(identity) then return true, "" end
   local widths, widths_trouble = derivation.table_widths(db)
-  if widths == nil then return nil, widths_trouble end
+  if widths == nil then return false, widths_trouble end
   for _, source in ipairs(sources) do
     local found = shared.parse(identity, source.source_hash, source.mapped)
     local rows = if found ~= nil then derivation.unpacked_parse(found.rows, widths) else nil end
@@ -694,7 +530,7 @@ local function take_parses(handle: work.Handle, shared: importer.Shared, sources
       if put then tally.shared = tally.shared + 1 end
     end
   end
-  return identity, ""
+  return true, ""
 end
 
 --- Offers `shared` the parse of each of `made`, made here by the
@@ -792,52 +628,47 @@ end
 --- A source another checkout parsed is taken from `shared` rather than
 --- parsed ([`take_parses`]). Counts what it parsed and took in `tally`,
 --- lists what it parsed in `made`, and what does not parse in `broken`
---- when given ([`parse_new`]), and returns the analyzer whose parses it
---- took, "" for none.
-local function derive_new(handle: work.Handle, tally: importer.Parses,
+--- when given ([`parse_new`]). `identity` names the analyzer running.
+local function derive_new(handle: work.Handle, identity: string, tally: importer.Parses,
                           made: mut {Source}, shared: importer.Shared?,
-                          broken: mut {derivation.Broken}?, outcome: importer.Outcome?): string?, string
+                          broken: mut {derivation.Broken}?, outcome: importer.Outcome?): boolean, string
   local db = handle.db
   local swept, sweep_trouble = db:exec(
     "DELETE FROM derived WHERE origin <> 'vendor' AND NOT EXISTS " ..
       "(SELECT 1 FROM files f WHERE f.path = derived.file " ..
       "AND f.sha256 = derived.from_hash)")
   if not swept then
-    return nil, tostring(sweep_trouble)
+    return false, tostring(sweep_trouble)
   end
   local refusal: derivation.Refusal = { refused = false }
   local derived, derived_trouble = derivation.inputs(db, refusal)
   if not derived then
     if refusal.refused and outcome ~= nil then outcome.refused = true end
-    return nil, derived_trouble
+    return false, derived_trouble
   end
-  local taken = ""
   if shared ~= nil then
     local sources, sources_trouble = derivation.unparsed(db)
     if sources == nil then
-      return nil, sources_trouble
+      return false, sources_trouble
     end
-    if #sources > 0 then
-      local identity, take_trouble = take_parses(handle, shared, sources, tally)
-      if identity == nil then
-        return nil, take_trouble
-      end
-      taken = identity
+    local took, take_trouble = take_parses(db, shared, identity, sources, tally)
+    if not took then
+      return false, take_trouble
     end
+    parse_at_once(handle, tally, made, shared)
   end
-  if shared ~= nil then parse_at_once(handle, tally, made, shared) end
   local parsed, parse_trouble = parse_new(handle, tally, made, broken, outcome)
   if not parsed then
-    return nil, parse_trouble
+    return false, parse_trouble
   end
   for _, table_name in ipairs(analysis_tables) do
     local ok, trouble = db:exec("DELETE FROM " .. table_name ..
         " WHERE source_hash NOT IN (SELECT source_hash FROM inputs)")
     if not ok then
-      return nil, tostring(trouble)
+      return false, tostring(trouble)
     end
   end
-  return taken, ""
+  return true, ""
 end
 
 --- Brings `derived` and the parse tables up to the staged tree, inside
@@ -846,12 +677,10 @@ end
 --- row has no file and is Lua, so it is neither dropped nor parsed
 --- here; the plan carries it. What no input refers to any more is
 --- dropped, so the tables describe this tree and nothing older.
---- Both compile entry points do this once before planning modules. A
---- self-build records its identities afterward, since
---- [`identities.record_identities`] closes over the parsed `requires`.
+--- Both compile entry points do this once before planning modules.
 --- @param shared the parses every checkout shares, or nil for none: a
----   source another checkout's analyzer parsed, where that analyzer is
----   this one ([`shared_analyzer`]), is taken from them rather than
+---   source another checkout parsed with the analyzer this one runs is
+---   taken from them rather than
 ---   parsed, and every parse made here is offered them. This borrows the
 ---   cache; a compile entry point or the caller must finish it.
 --- @param broken where a source that does not parse is listed, rather
@@ -893,71 +722,15 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
 
   local tally: importer.Parses = { parsed = 0, shared = 0 }
   local made: mut {Source} = {}
-  local forgotten, forget_trouble = forget_stale_analysis(handle)
-  if forgotten == nil then
+  local identity, forget_trouble = forget_stale_analysis(handle)
+  if identity == nil then
     return nil, forget_trouble
   end
-  local taken, derive_trouble = derive_new(handle, tally, made, shared, broken, outcome)
-  if taken == nil then
+  local derived, derive_trouble = derive_new(handle, identity, tally, made, shared, broken, outcome)
+  if not derived then
     return nil, derive_trouble
   end
-  if not Store.booting() then
-    if shared ~= nil and #made > 0 then
-      local identity, identity_trouble = running_analyzer(handle)
-      if identity == nil then
-        return nil, identity_trouble
-      end
-      local offered, offer_trouble = offer_parses(db, shared, identity, made)
-      if not offered then
-        return nil, offer_trouble
-      end
-    end
-    return tally, ""
-  end
-  -- A boot names its analyzer again now that every source is parsed:
-  -- what an analyzer module whose source is new requires is found only
-  -- by this parse, and the tool the boot writes walks it
-  -- ([`importer.tree_code`]). A name the parse moved when nothing was
-  -- forgotten can only come of rows that were not the whole of a parse
-  -- (one cut short, say), and a name other than that of the analyzer
-  -- whose shared parses were taken only of one of them that was not
-  -- what it seemed ([`shared_analyzer`]), so the rows are forgotten and
-  -- the tree parsed again, here, rather than kept under a name they do
-  -- not hold to.
-  local before, before_trouble = recorded_analyzer(db)
-  if before == nil then
-    return nil, before_trouble
-  end
-  local after, after_trouble = running_analyzer(handle)
-  if after == nil then
-    return nil, after_trouble
-  end
-  if (after ~= before and not forgotten) or (taken ~= "" and after ~= taken) then
-    local forgot, forgot_trouble = forget_analysis(db)
-    if not forgot then
-      return nil, forgot_trouble
-    end
-    -- What this pass parses is all the derive parsed, and none of it
-    -- another checkout's.
-    made = {}
-    tally.parsed, tally.shared = 0, 0
-    if broken ~= nil then
-      while #broken > 0 do table.remove(broken) end
-    end
-    local again, again_trouble = derive_new(handle, tally, made, nil, broken, outcome)
-    if again == nil then
-      return nil, again_trouble
-    end
-    after, after_trouble = running_analyzer(handle)
-    if after == nil then
-      return nil, after_trouble
-    end
-  end
-  local recorded, record_trouble = record_analyzer(db, after)
-  if not recorded then
-    return nil, record_trouble
-  end
-  local offered, offer_trouble = offer_parses(db, shared, after, made)
+  local offered, offer_trouble = offer_parses(db, shared, identity, made)
   if not offered then
     return nil, offer_trouble
   end
@@ -2151,7 +1924,7 @@ end
 local type Choose = function(identities.Identities): string?, string
 
 --- A self-build chooses the compiler that actually runs only after the
---- analyzer has stabilized and the complete tree identities are recorded.
+--- complete tree identities are recorded.
 local function prepare_compile(handle: work.Handle, tool: string,
                                unjudged: boolean?, shared: importer.Shared?,
                                choose: Choose?,
