@@ -1502,7 +1502,7 @@ local class StepParser is wire.Parser
         local want = self.left
         if most ~= nil and most < want then want = most end
         -- Held to what is here first: a length of `math.maxinteger`, which
-        -- one of more than 18 digits is read as, wraps where it is added to.
+        -- one of more than 18 digits is read as, would overflow where it is added to.
         want = math.min(want, size - pos + 1)
         local piece = if pos == 1 and want == size then chunk else chunk:sub(pos, pos + want - 1) end
         pos = pos + #piece

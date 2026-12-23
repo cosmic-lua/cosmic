@@ -766,7 +766,7 @@ local class PrependReader is Stream.Reader
     if self.closed then return nil, Failure.of_words(closed_reader) end
     local prefix, at = self.prefix, self.at
     if at <= #prefix then
-      -- Held to what is left first: a huge `max_bytes` wraps where it is added to.
+      -- Held to what is left first: a huge `max_bytes` would overflow where it is added to.
       local want = math.min(max_bytes or math.maxinteger, #prefix - at + 1)
       local chunk = prefix:sub(at, at + want - 1)
       self.at = at + #chunk
@@ -882,7 +882,7 @@ end
 ---     local body, over = assert(Stream.read_at_most(reader, 1024))
 ---     if over then print("longer than 1024 bytes") end
 function Stream.read_at_most(reader: Stream.Reader, n: integer): (string, boolean) | (nil, Failure)
-  -- No string is longer than `math.maxinteger`, and one more would wrap.
+  -- No string is longer than `math.maxinteger`, and one more would raise.
   local most = if n < math.maxinteger then n + 1 else n end
   local data, trouble = Stream.read_all(Stream.limit(reader, most))
   if data == nil then return nil, trouble end

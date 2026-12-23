@@ -2280,7 +2280,7 @@ local function test_table_unpack_gives_the_element_type_only_where_its_range_is_
   gives("local function f(): {integer}, integer, integer\n  return xs, 0, 9\nend\ntakes(table.unpack(f()))\n", "nil_not_allowed")
   gives("local function f(): {integer}\n  return xs\nend\ntakes(table.unpack(f()))\n", "")
   gives("local function f(...: integer)\n  takes(table.unpack(xs, ...))\nend\nf(0)\n", "nil_not_allowed")
-  -- a sum that wraps to a range short enough for Lua to take
+  -- a sum past the largest integer
   gives("takes(table.unpack(xs, math.max(k, 1) + 9223372036854775807))\n", "nil_not_allowed")
   gives("for i = 1, #xs do\n  takes(table.unpack(xs, i + 1, #xs))\n  takes(table.unpack(xs, i + 1, #xs - 9223372036854775807))\nend\n",
     "nil_not_allowed")

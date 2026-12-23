@@ -516,9 +516,8 @@ local function parse_header(self: EntryReader, block: string, typeflag: string, 
     name, linkname, size, mtime, uid, gid, sparse = f.name, f.linkname, f.size, f.mtime, f.uid, f.gid, f.sparse
   end
   if size < 0 then return refuse("negative entry size") end
-  -- Its padding added, a size this near the integer limit could wrap
-  -- negative, and `next` would skip none of its body; a block below the
-  -- limit is a bound no padding crosses.
+  -- Its padding added, a size this near the integer limit would overflow
+  -- in `next`; a block below the limit is a bound no padding crosses.
   if size > math.maxinteger - BLOCK then
     return refuse("entry size " .. tostring(size) .. " is too large")
   end

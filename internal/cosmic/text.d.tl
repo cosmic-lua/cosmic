@@ -29,8 +29,8 @@ local record text
   -- (digits, then optionally a `+` and any digits) spelled as its
   -- distance from where the run before it ended (0 before the first), the
   -- rest kept. A run ends at its first plus the digits after its `+`.
-  -- Digits past the largest integer read as 0, and distances wrap as Lua
-  -- integers do. Every other line is kept as it is.
+  -- Digits past the largest integer read as 0, and distances wrap as
+  -- [`Number.wrapping_sub`] does. Every other line is kept as it is.
   packed: function(text: string): string
   -- A new list of the strings of `list`, sorted by their bytes as
   -- `LC_ALL=C sort` orders them.
