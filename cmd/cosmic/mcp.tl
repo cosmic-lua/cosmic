@@ -250,12 +250,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     return bare.undone
   end
   local tool_error = flag_or_why == true
-  local text, bad = Json.encode(value)
-  if text == nil then
-    complain("the answer cannot be printed as JSON: " .. tostring(bad))
-    return bare.undone
-  end
-  local written = bare.written(complain, to.out(text .. "\n"))
+  local written = bare.print_json(to.out, complain, value)
   if written ~= bare.ok then return written end
   if not closed then
     complain(tostring(close_why))

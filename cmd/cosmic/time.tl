@@ -331,12 +331,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local function print_seen(seen: Seen, digits?: integer): integer
     if as_json then
-      local encoded, why = Json.encode(record_of(seen), { layout = "expanded" })
-      if encoded == nil then
-        complain(tostring(why))
-        return bare.refused
-      end
-      return written(encoded .. "\n")
+      return bare.print_json(to.out, complain, record_of(seen), "expanded")
     end
     return written(shown(seen, format, digits) .. "\n")
   end
@@ -454,16 +449,11 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     value = if unit == "months" then (span.years or 0) * 12 + (span.months or 0) else Time.format_duration(span) end
   end
   if as_json then
-    local encoded, why = Json.encode({
+    return bare.print_json(to.out, complain, {
       unit = unit, value = value,
       from = record_of({ ns = first.ns, zone = calendar }),
       to = record_of({ ns = second.ns, zone = calendar }),
-    }, { layout = "expanded" })
-    if encoded == nil then
-      complain(tostring(why))
-      return bare.refused
-    end
-    return written(encoded .. "\n")
+    }, "expanded")
   end
   return written(tostring(value) .. "\n")
 end
