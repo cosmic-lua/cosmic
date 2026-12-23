@@ -72,7 +72,8 @@ local function check_alone(files: {string}, layout: boolean): integer
         voice.say("FAIL  " .. laid.why)
       elseif text ~= nil and text ~= source then
         unlaid = unlaid + 1
-        voice.say("FAIL  not laid out  " .. file .. "\n" .. fix.layout_diff(file, source, text))
+        voice.say("FAIL  " .. (if why ~= "" then fix.unlaid_and_refused(file) else
+          "not laid out  " .. file .. "\n" .. fix.layout_diff(file, source, text) end))
       end
     end
   end

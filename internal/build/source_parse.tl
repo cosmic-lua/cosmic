@@ -87,7 +87,7 @@ local record SourceParse
     other?: Scopes.Place
     --- Whether the fix is what to write instead of a name cosmic removed ([`internal.build.removed_fix`]), in place of the checker's own.
     removed: boolean
-    --- The fix of a syntax error as a respelling that moves no token ([`Parser.Repair`]), where it is one.
+    --- The fix of a syntax error as a respelling ([`Parser.Repair`]), where it is one.
     repair?: Parser.Repair
     --- The call whose argument the checker refused, for an error filed for a value given to a parameter ([`Codes.Argument`]); nil
     --- for any other problem.
@@ -226,8 +226,10 @@ local record SourceParse
   parse: function(source: Source): Parsed
 
   --- The text of `source`, which `read` parsed with errors, with the fix of each error written in: nil where it has none,
-  --- and unless every error has a fix that moves no token ([`Parser.Repair`]) and the text with them all parses.
-  repaired: function(source: Source, read: Parsed): string?
+  --- and unless every error has a fix that is a respelling ([`Parser.Repair`]) and the text with them all parses.
+  --- Each fix is as long as what it replaces, padded with spaces, so that every place stays; `tight` leaves the padding
+  --- out, for a text that is written to the file.
+  repaired: function(source: Source, read: Parsed, tight?: boolean): string?
 
   --- The line over what the checker says of the repaired text of `file`, under the syntax errors.
   repaired_heading: function(file: string): string
@@ -424,14 +426,24 @@ function SourceParse.parse(source: SourceParse.Source): SourceParse.Parsed
   return { text = read.text, chunk = read.chunk, syntax = syntax }
 end
 
-function SourceParse.repaired(source: SourceParse.Source, read: SourceParse.Parsed): string?
+--- The text of `repair`, a fix written in `text`, without its padding but for a space where two words would join.
+local function tightened(text: string, repair: Parser.Repair): string
+  local fix = repair.text:gsub(" +$", "")
+  local before = if fix ~= "" then fix else text:sub(repair.offset - 1, repair.offset - 1) end
+  local after = repair.offset + #repair.text
+  if before:find("[%w_]$") ~= nil and text:find("^[%w_]", after) ~= nil then return fix .. " " end
+  return fix
+end
+
+function SourceParse.repaired(source: SourceParse.Source, read: SourceParse.Parsed, tight?: boolean): string?
   if #read.syntax == 0 then return nil end
   local splices: mut {Rewrite.Splice} = {}
   local from = 1
   for _, p in ipairs(read.syntax) do
     local repair = p.repair
     if repair == nil or repair.offset < from then return nil end
-    splices[#splices + 1] = { offset = repair.offset, length = #repair.text, text = repair.text }
+    splices[#splices + 1] = { offset = repair.offset, length = #repair.text,
+      text = if tight == true then tightened(read.text, repair) else repair.text end }
     from = repair.offset + #repair.text
   end
   local repaired = Rewrite.splice(read.text, splices)
