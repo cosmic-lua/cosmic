@@ -13,7 +13,10 @@ Test.policy{
   },
 }
 
-local LOG_MODULES <const>: {string: string} = { ["cosmic.log"] = Fixture.LOG }
+local LOG_MODULES <const>: {string: string} = {
+  ["cosmic.log"] = Fixture.LOG,
+  ["cosmic.failure"] = "local class Failure\n  message: string\nend\nreturn Failure\n",
+}
 
 --- What the checker says of `body` after the prelude: its problems.
 local function problems_of(body: string, given?: Rules.Exemptions, modules?: {string: string}): {string}
@@ -180,14 +183,22 @@ end
 
 local function test_a_quiet_records_method_may_stand_alone_and_a_record_named_like_it_may_not()
   local source = 'local Log = require("cosmic.log")\nlocal logger = Log.new()\n'
-  keeps({ source .. "logger:say('hello')", source .. "do logger:say('trouble') end" })
-  breaches("its error slot is dropped", { source .. "use(logger:say('hello'))" })
+  keeps({ source .. "logger:say('hello')", source .. "do logger:say('trouble') end", source .. "use(logger:say('hello'))" })
   breaches("its failure is ignored", {
     source .. "logger:flush()",
-    "local record Logger\n  say: function(Logger, string): boolean, string\nend\n" ..
-      "local logger: Logger = { say = function(_: Logger, _l: string): boolean, string return true, '' end }\n" ..
+    "local Failure = require('cosmic.failure')\nlocal record Logger\n  say: function(Logger, string): Failure?\nend\n" ..
+      "local logger: Logger = { say = function(_: Logger, _l: string): Failure? return nil end }\n" ..
       "logger:say('hello')",
   })
+end
+
+local function test_a_lone_failure_is_not_dropped_by_a_statement()
+  local flush = 'local Log = require("cosmic.log")\nlocal logger = Log.new()\n'
+  keeps({
+    flush .. "local why = logger:flush()\nuse(why)", flush .. "local _ = logger:flush()", flush .. "use(logger:flush())",
+    flush .. "local function f(): boolean return logger:flush() == nil end\nuse(f)",
+  })
+  breaches("its failure is ignored", { flush .. "logger:flush()", flush .. "if true then logger:flush() end" })
 end
 
 local function test_a_reason_is_never_read_for_what_it_says()
