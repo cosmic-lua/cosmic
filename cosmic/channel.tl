@@ -27,6 +27,14 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
+local Waits = require("internal.cosmic.waits")
+
+--- Asked before each item is queued or taken: a call that finds room or an item never waits, where a cancel is
+--- otherwise seen, and one woken may be cancelled before it goes on.
+local task_cancelled = assert(Waits.cancelled, "channel: cosmic.poll sets cancelled as it loads")
+
+--- Called before a send or receive, so that a loop that never waits lets another task run, to cancel it.
+local give_way = assert(Waits.give_way, "channel: cosmic.poll sets give_way as it loads")
 
 local record Channel
   --- What a full queue does with the next item: "block" makes
@@ -55,7 +63,9 @@ local record Channel
   --- carries only `true`. A call that has to
   --- wait does so in a [`Poll.Notifier`] wait: it raises outside a task,
   --- and returns nil and a [`Failure`] of kind "timeout" or "cancelled"
-  --- as every wait does.
+  --- as every wait does. In a cancelled task [`send`] and [`receive`] fail
+  --- so even where they would not wait, and queue or take nothing;
+  --- [`try_send`] still queues.
   ---
   --- Waiters are noticed longest first, but a notice is no reservation:
   --- a task that does not wait ([`try_send`], or a [`send`] or
@@ -196,7 +206,13 @@ function State.send<T is Some>(self: State<T>, item: T, timeout_ns?: integer): (
   need_item(item)
   Poll.checked_ns(timeout_ns, "channel", "timeout_ns", 2)
   local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+  give_way()
   while true do
+    if task_cancelled() then
+      -- The room this was woken for, if it was, is another's.
+      if self.count < self.capacity then self.not_full:notify_one() end
+      return nil, Failure.cancelled(Poll.CANCELLED)
+    end
     local result = offer(self, item)
     if result == "queued" then return true end
     if result == "closed" then return false end
@@ -213,7 +229,14 @@ end
 function State.receive<T is Some>(self: State<T>, timeout_ns?: integer): (T | false) | (nil, Failure)
   Poll.checked_ns(timeout_ns, "channel", "timeout_ns", 2)
   local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
-  while self.count == 0 do
+  give_way()
+  while true do
+    if task_cancelled() then
+      -- The item this was woken for, if it was, is another's.
+      if self.count > 0 then self.not_empty:notify_one() end
+      return nil, Failure.cancelled(Poll.CANCELLED)
+    end
+    if self.count > 0 then break end
     if self.is_closed then return false end
     local left: integer? = nil
     if deadline ~= nil then

@@ -234,6 +234,80 @@ local function test_a_cancelled_waiter_answers_cancelled_and_loses_nothing()
   end)
 end
 
+--- A loop that always finds an item, or room, lets the task that cancels it run, and then ends.
+local function test_a_loop_that_never_waits_can_be_cancelled()
+  Poll.run(function()
+    local queue: Channel.Queue<integer> = Channel.new({ capacity = 2 })
+    assert(queue:send(1))
+    local loops: {function(): (true) | (nil, Failure)} = {
+      function(): (true) | (nil, Failure)
+        local item, why = queue:receive()
+        if item == nil then return nil, why end
+        assert(queue:try_send(1))
+        return true
+      end,
+      function(): (true) | (nil, Failure)
+        local ok, why = queue:send(1)
+        if ok == nil then return nil, why end
+        assert(took(queue) == "1")
+        return true
+      end,
+    }
+    for i, step in ipairs(loops) do
+      local ended: Failure? = nil
+      local task = Poll.spawn(function()
+        local started = Clock.monotonic_ns()
+        while Clock.monotonic_ns() - started < Clock.seconds(5) do
+          local ok, why = step()
+          if ok == nil then
+            ended = why
+            return
+          end
+        end
+      end)
+      -- The loop starts, and gives this task a turn.
+      assert(Clock.sleep(0))
+      task:cancel()
+      assert(task:join())
+      assert(assert(ended).kind == "cancelled", "loop " .. tostring(i) .. ": " .. tostring(ended))
+      assert(queue:len() == 1, "loop " .. tostring(i) .. " took or queued an item once cancelled")
+    end
+  end)
+end
+
+--- What each of two waiting tasks got, in words.
+local record SaidBy
+  mut first: string
+  mut second: string
+end
+
+--- A receiver, and a sender, cancelled in the turn that wakes it takes nothing, and the next one waiting gets what it
+--- was woken for.
+local function test_a_waiter_cancelled_as_it_is_woken_hands_on()
+  Poll.run(function()
+    local queue: Channel.Queue<integer> = Channel.new({ capacity = 1 })
+    local said_by: SaidBy = { first = "", second = "" }
+    local first = Poll.spawn(function() said_by.first = took(queue) end)
+    local second = Poll.spawn(function() said_by.second = took(queue) end)
+    assert(Clock.sleep(0))
+    assert(queue:send(7))
+    first:cancel()
+    assert(second:join(Clock.seconds(2)))
+    assert(first:join())
+    assert(said_by.first == Poll.CANCELLED and said_by.second == "7", said_by.first .. ", " .. said_by.second)
+
+    assert(queue:send(0))
+    first = Poll.spawn(function() said_by.first = gave(queue, 1) end)
+    second = Poll.spawn(function() said_by.second = gave(queue, 2) end)
+    assert(Clock.sleep(0))
+    assert(took(queue) == "0")
+    first:cancel()
+    assert(second:join(Clock.seconds(2)))
+    assert(first:join())
+    assert(said_by.first == Poll.CANCELLED and said_by.second == "true" and took(queue) == "2", said_by.first .. ", " .. said_by.second)
+  end)
+end
+
 local function test_a_receiver_that_loses_its_item_still_times_out_on_time()
   local _time <close> = Testing.hold()
   Poll.run(function()
