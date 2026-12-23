@@ -650,6 +650,10 @@ local function carried_digest(database: string, kept: string, apart?: mut {strin
             local named = '"' .. column:text(1):gsub('"', '""') .. '"'
             if not unread then
               parts[#parts + 1] = spelled_cell(named)
+            elseif apart ~= nil then
+              -- Apart, under a name no process tells a read by, for the digest of the program whole ([`program`]).
+              local keys, keys_trouble = digest_of(db, { "quote(path)", spelled_cell(named) }, quoted, "")
+              if keys == nil then trouble = keys_trouble else apart["keys of modules"] = keys end
             end
           end
           local where = if row:text(2) == "meta" then (" WHERE " .. kept) else "" end
@@ -690,11 +694,9 @@ local function carried_digest(database: string, kept: string, apart?: mut {strin
   return answer, ""
 end
 
---- The digest `compute` makes of the regular file `name` names after
---- its first NUL, which `st` describes, remembered in `digests` under
---- `name` by what `lstat` said, as `contents` remembers a file's hash.
-local function remembered(digests: declared_key.Digests, name: string, st: sys.Stat,
-                          compute: function(data: string): string): string
+--- What `digests` remembers under `name` of a file `st` describes, by what `lstat` said, as `contents` remembers a
+--- file's hash; nil for nothing.
+local function recalled(digests: declared_key.Digests, name: string, st: sys.Stat): string?
   local said = signature(st)
   digests.used[name] = true
   -- This run's first: a file rewritten since an earlier run kept its
@@ -702,97 +704,54 @@ local function remembered(digests: declared_key.Digests, name: string, st: sys.S
   for _, was in ipairs({ digests.this_run[name] or "", digests.hashed[name] or "" }) do
     if was:sub(1, #said + 1) == said .. "\0" then return was:sub(#said + 2) end
   end
-  local file = assert(name:match("^[^\0]*\0(.*)$"), "a remembered name holds a NUL before its file's path")
-  -- Read to be named by a digest alone, so a test that started this run is not told it read every module of the
-  -- program where `file` is the program's ([`artifact.copied`]): a digest only names it in this run's keys.
-  local held: string? = nil
-  local _ = artifact.copied(function(): boolean
-    local read, _ = Fs.read(file)
-    held = read
-    return read ~= nil
-  end)
-  local data = held
-  digests.read = digests.read + 1
-  if data == nil then return "unreadable" end
-  local hash = compute(data)
+  return nil
+end
+
+--- Remembers `hash` in `digests` under `name` for [`recalled`], of a file `st` describes.
+local function remember(digests: declared_key.Digests, name: string, st: sys.Stat, hash: string)
+  local kept = signature(st) .. "\0" .. hash
   if st.mtime * 1000000000 + st.mtime_ns < now_ns() - settle_ns then
-    digests.hashed[name] = said .. "\0" .. hash
+    digests.hashed[name] = kept
   else
     -- Too fresh to keep for a later run, but a program just rebuilt is
     -- keyed again as each test ends: this run takes it again by the
     -- same `lstat`, a rebuild publishing a new file, not a rewrite.
-    digests.this_run[name] = said .. "\0" .. hash
+    digests.this_run[name] = kept
   end
+end
+
+--- The bytes of the program at `path`. Read to be named by a digest alone, so a test that started this run is not told
+--- it read every module of the program where `path` is the program's ([`artifact.copied`]): a digest only names it in
+--- this run's keys.
+local function bytes_of(digests: declared_key.Digests, path: string): string?
+  local held: string? = nil
+  local _ = artifact.copied(function(): boolean
+    local read, _ = Fs.read(path)
+    held = read
+    return read ~= nil
+  end)
+  digests.read = digests.read + 1
+  return held
+end
+
+--- The digest `compute` makes of the regular file `name` names after
+--- its first NUL, which `st` describes, remembered in `digests` under
+--- `name`.
+local function remembered(digests: declared_key.Digests, name: string, st: sys.Stat,
+                          compute: function(data: string): string): string
+  local known = recalled(digests, name, st)
+  if known ~= nil then return known end
+  local file = assert(name:match("^[^\0]*\0(.*)$"), "a remembered name holds a NUL before its file's path")
+  local data = bytes_of(digests, file)
+  if data == nil then return "unreadable" end
+  local hash = compute(data)
+  remember(digests, name, st, hash)
   return hash
 end
 
---- The name `digests` remembers the parts of the program at `path` under, whose version moves as "program-v4" does.
+--- The name `digests` remembers the parts of the program at `path` under, whose version moves as "program-v5" does.
 local function parts_name(path: string): string
-  return "program-parts-v1\0" .. path
-end
-
---- What the regular file at `path`, which `st` describes, runs as, for
---- a key: where it is an artifact ([`artifact.split`]), the digest of
---- everything ahead of its database -- the launcher, the cores and
---- their manifest, each core that carries debug information by its
---- image ([`artifact.keyed_head`]) -- whether it is a host program, and
---- the rows it carries ([`carried_digest`]), which is all a run of it can
---- turn on; else the digest of its contents, or of its image where it
---- is a core that carries debug information (internal.build.core_image), as
---- the checked core a run extracts is. Remembered in `digests` as a file's
---- hash is, under a name of its own.
----
---- So a program rebuilt from a tree whose edit moved nothing it carries
---- keys the same, though the rows [`held_meta`] leaves out moved every
---- byte of its database's meta. A tool no longer carries `projected`,
---- which moves with an edit to a test ([`internal.build.writer`]'s
---- `carried`), so a boot after one writes the same bytes; `boot_hash`
---- moves with any other file of the tree, carried or not. What reads
---- those rows, and why none can turn a verdict, is in
---- [`internal.build.meta_keys`].
----
---- And every sandboxed worker runs this same core. One whose module
---- declares neither `store` nor `tool` runs it on a sealed database of its
---- closure (internal.build.test_key's `sealed_for`), which holds none of these rows,
---- while one that declares `store` or `tool` has the program's database in
---- reach, which its key holds by the projection's contents or by this
---- identity, but for these.
--- The names "program-v4", "launcher-v2" and "projection-v3" version the formulas below:
--- a change to one takes a new name, so what the old one remembered
--- is not read.
-local function program(digests: declared_key.Digests, path: string, st: sys.Stat): string
-  local name = "program-v4\0" .. path
-  local seeded = digests.seeded_program
-  local said = signature(st)
-  -- A run that keys the program and runs no test of it keeps its parts for the run that does.
-  digests.used[parts_name(path)] = true
-  if seeded ~= nil and seeded:sub(1, #said + 1) == said .. "\0" then
-    digests.this_run[name] = seeded
-    digests.used[name] = true
-    return seeded:sub(#said + 2)
-  end
-  return remembered(digests, name, st, function(data: string): string
-    local split, _ = artifact.split(data)
-    if split == nil then
-      -- A core that carries debug information, as the checked core
-      -- does, by its image (internal.build.core_image).
-      local image = core_image.digest(data)
-      return hex_sha256(if image ~= nil then ("image\n" .. image) else ("file\n" .. data) end)
-    end
-    -- A `cosmic test` a worker starts in a tree of its own takes this
-    -- from the run that started it ([`launcher_seed`]) rather than digest
-    -- the whole carried database again (~0.25 s on a 4-core host).
-    -- TODO: remember this beyond one tree's build.db, keyed by the
-    -- program's bytes, as shared_verdicts' `stores_v1` remembers a
-    -- store's digest by its address, for a run no seed reaches: the
-    -- first run of a fresh checkout, or a nested run whose parent keyed
-    -- no program.
-    local carried, _ = carried_digest(split.database, held_meta)
-    -- Unreadable, it is keyed by its bytes alone, as any other file --
-    -- not by why, which may name a scratch path no other run shares.
-    return hex_sha256(if carried ~= nil then ("artifact\n" .. tostring(split.host) .. "\n" ..
-      hex_sha256(artifact.keyed_head(split.head)) .. "\n" .. carried) else ("unread\n" .. data) end)
-  end)
+  return "program-parts-v2\0" .. path
 end
 
 --- What [`declared_key.program_parts`] returns for the program whose bytes are `data`. Nil and why where it is no
@@ -810,7 +769,7 @@ local function parts_of_data(data: string): declared_key.ProgramParts?, string
     end
     rows[name] = hex_sha256(value)
   end
-  return { rest = hex_sha256("parts-v3\n" .. tostring(split.host) .. "\n" ..
+  return { rest = hex_sha256("parts-v4\n" .. tostring(split.host) .. "\n" ..
       hex_sha256(artifact.keyed_head(split.head)) .. "\n" .. carried), rows = rows }, ""
 end
 
@@ -840,20 +799,93 @@ local function parsed_parts(spelled: string): declared_key.ProgramParts?
   return { rest = rest, rows = rows }
 end
 
--- TODO: digest the program and its parts in one pass: a run that needs both of a new program digests its database
--- twice. It waits on nothing.
+--- The parts of the program at `path`, which `st` describes, as [`spelled_parts`] spells them; or, where it has none,
+--- "whole ", the digest it is keyed by and, on a line of its own, why. Nil where it cannot be read. Remembered, so a run after an edit to a test,
+--- which moves no program, digests none of it.
+local function spelled_program(digests: declared_key.Digests, path: string, st: sys.Stat): string?
+  local name = parts_name(path)
+  local known = recalled(digests, name, st)
+  if known ~= nil then return known end
+  local data = bytes_of(digests, path)
+  if data == nil then return nil end
+  -- TODO: remember this beyond one tree's build.db, keyed by the program's bytes, as shared_verdicts' `stores_v1`
+  -- remembers a store's digest by its address, for a run no seed reaches ([`launcher_seed`]): the first run of a fresh
+  -- checkout, or a nested run whose parent keyed no program.
+  local parts, trouble = parts_of_data(data)
+  local spelled: string
+  if parts ~= nil then
+    spelled = spelled_parts(parts)
+  else
+    -- A core that carries debug information, as the checked core does, by its image (internal.build.core_image).
+    -- An artifact whose database cannot be read is keyed by its bytes alone, as any other file, not by why, which may
+    -- name a scratch path no other run shares.
+    local split, _ = artifact.split(data)
+    local image = if split == nil then core_image.digest(data) else nil end
+    spelled = "whole " .. hex_sha256(if image ~= nil then ("image\n" .. image) else ("file\n" .. data) end) ..
+      "\n" .. trouble
+  end
+  remember(digests, name, st, spelled)
+  return spelled
+end
 
---- The parts of the program at `path`, which `st` describes ([`declared_key.program_parts`]), or nil and why. Remembered
---- as [`program`] is, so a run after an edit to a test, which moves no program, digests none of it.
+--- The parts of the program at `path`, which `st` describes ([`declared_key.program_parts`]), or nil and why.
 local function remembered_parts(digests: declared_key.Digests, path: string,
                                 st: sys.Stat): declared_key.ProgramParts?, string
-  local spelled = remembered(digests, parts_name(path), st, function(data: string): string
-    local parts, trouble = parts_of_data(data)
-    return if parts ~= nil then spelled_parts(parts) else trouble end
-  end)
+  local spelled = spelled_program(digests, path, st)
+  if spelled == nil then return nil, "unreadable" end
   local parts = parsed_parts(spelled)
-  if parts == nil then return nil, spelled end
+  if parts == nil then return nil, (spelled:gsub("^whole %x+\n", "")) end
   return parts, ""
+end
+
+--- What the regular file at `path`, which `st` describes, runs as, for
+--- a key: where it is an artifact ([`artifact.split`]), the digest of
+--- everything ahead of its database -- the launcher, the cores and
+--- their manifest, each core that carries debug information by its
+--- image ([`artifact.keyed_head`]) -- whether it is a host program, and
+--- the rows it carries ([`carried_digest`]), which is all a run of it can
+--- turn on, as its parts hold them ([`spelled_program`]); else the digest of its contents, or of its image where it
+--- is a core that carries debug information (internal.build.core_image), as
+--- the checked core a run extracts is. Remembered in `digests` as a file's
+--- hash is, under a name of its own.
+---
+--- So a program rebuilt from a tree whose edit moved nothing it carries
+--- keys the same, though the rows [`held_meta`] leaves out moved every
+--- byte of its database's meta. A tool no longer carries `projected`,
+--- which moves with an edit to a test ([`internal.build.writer`]'s
+--- `carried`), so a boot after one writes the same bytes; `boot_hash`
+--- moves with any other file of the tree, carried or not. What reads
+--- those rows, and why none can turn a verdict, is in
+--- [`internal.build.meta_keys`].
+---
+--- And every sandboxed worker runs this same core. One whose module
+--- declares neither `store` nor `tool` runs it on a sealed database of its
+--- closure (internal.build.test_key's `sealed_for`), which holds none of these rows,
+--- while one that declares `store` or `tool` has the program's database in
+--- reach, which its key holds by the projection's contents or by this
+--- identity, but for these.
+-- The names "program-v5", "launcher-v2" and "projection-v3" version the formulas below:
+-- a change to one takes a new name, so what the old one remembered
+-- is not read.
+local function program(digests: declared_key.Digests, path: string, st: sys.Stat): string
+  local name = "program-v5\0" .. path
+  local seeded = digests.seeded_program
+  local said = signature(st)
+  -- A run that keys the program and runs no test of it keeps its parts for the run that does.
+  digests.used[parts_name(path)] = true
+  if seeded ~= nil and seeded:sub(1, #said + 1) == said .. "\0" then
+    digests.this_run[name] = seeded
+    digests.used[name] = true
+    return seeded:sub(#said + 2)
+  end
+  local known = recalled(digests, name, st)
+  if known ~= nil then return known end
+  -- Of its parts, so a run that needs both digests the database once.
+  local spelled = spelled_program(digests, path, st)
+  if spelled == nil then return "unreadable" end
+  local whole = spelled:match("^whole (%x+)\n") or hex_sha256(spelled)
+  remember(digests, name, st, whole)
+  return whole
 end
 
 --- What the program at `path`, which `st` describes, runs as, as
@@ -959,7 +991,7 @@ function declared_key.launcher_seed(digests: declared_key.Digests, path: string,
   end
   local launcher = known("launcher-v2\0" .. path)
   if launcher == nil then return nil end
-  local program_known = known("program-v4\0" .. (program_path or path))
+  local program_known = known("program-v5\0" .. (program_path or path))
   local said = launcher:match("^(.*) %x+$")
   if program_known ~= nil and said ~= nil and program_known:sub(1, #said + 1) == said .. " " then
     return launcher .. program_known:sub(#said + 1)
