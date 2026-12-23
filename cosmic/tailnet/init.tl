@@ -107,7 +107,7 @@ local Cert = require("cosmic.tailnet.cert")
 local Clock = require("cosmic.clock")
 local Control = require("cosmic.tailnet.control")
 local type ControlMap = require("cosmic.tailnet.control_map")
-local Derp = require("cosmic.tailnet.derp")
+local DerpMap = require("cosmic.tailnet.derp_map")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -197,7 +197,7 @@ local type SockOptions = Magicsock.Options
 --- ([`cosmic.tailnet.magicsock.Socket`]), or a stand-in of a test.
 local interface Sock
   --- Takes the DERP map control sent.
-  set_derp_map: function(Sock, map: Derp.Map)
+  set_derp_map: function(Sock, map: DerpMap.Map)
   --- Takes the peers, all of them each time.
   set_peers: function(Sock, peers: {SockPeer})
   --- Sends `datagram` to the peer whose node key is `public`, or with
@@ -711,10 +711,8 @@ local class Node is WebTailnet.Node
   tsmp_asked: mut {string: TsmpAsked}
   --- Internal: the nodes by the bytes of each address, self included.
   mut by_address: {string: ControlMap.Node}
-  --- Internal: the DERP map last given the socket, as JSON.
-  mut derp_text: string
-  --- Internal: the code of each region of that map, by id.
-  mut derp_codes: {integer: string}
+  --- Internal: the DERP map last given the socket.
+  mut derp_map?: DerpMap.Map
   --- Internal: the login URL a person is to visit, while the node waits
   --- on them; "" else.
   mut auth_url: string
@@ -1035,7 +1033,7 @@ local class Node is WebTailnet.Node
     for public in pairs(self.configured) do
       self.configured[public] = nil
     end
-    self.derp_text = ""
+    self.derp_map = nil
     self:watch_expiry("")
     -- The new device has no peers until the next map.
     self.peer_expiry = nil
@@ -1705,22 +1703,10 @@ local class Node is WebTailnet.Node
     self.by_address = by_address
     local sock = assert(self.sock)
     local derp_map = map.derp_map
-    if derp_map ~= nil then
-      local text = assert(Json.encode(derp_map))
-      if text ~= self.derp_text then
-        local read, why = Derp.map(derp_map)
-        if read ~= nil then
-          self.derp_text = text
-          local codes: mut {integer: string} = {}
-          for id, r in pairs(read.regions or {}) do
-            codes[id] = r.region_code
-          end
-          self.derp_codes = codes
-          sock:set_derp_map(read)
-        else
-          self.log("the DERP map: " .. why.message)
-        end
-      end
+    local had = self.derp_map
+    if derp_map ~= nil and (had == nil or not DerpMap.equal(derp_map, had)) then
+      self.derp_map = derp_map
+      sock:set_derp_map(derp_map)
     end
     local client = self.client
     self.version = if client ~= nil then client.version else Control.CAPABILITY_VERSION end
@@ -2107,7 +2093,11 @@ local class Node is WebTailnet.Node
   --- Internal: the code of DERP region `id`; "" for 0.
   function derp_code(self, id: integer): string
     if id == 0 then return "" end
-    return self.derp_codes[id] or tostring(id)
+    local map = self.map
+    local derp_map = if map ~= nil then map.derp_map else nil end
+    local region = if derp_map ~= nil then (derp_map.regions or {})[id] else nil end
+    local code = if region ~= nil then region.region_code else "" end
+    return if code ~= "" then code else tostring(id) end
   end
 
   --- Internal: `n` of the map as a status lists it.
@@ -2712,7 +2702,7 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = function(line: string) log(shown(line)) end, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
+    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     tagged = false,
