@@ -27,7 +27,7 @@
 ---   for goes on until that is known, and so does one whose jobs run again, or that failed for good, since
 ---   its change at fault would fail the next train too; one that failed once with nobody named, or
 ---   as main does, is built again. One that holds a pull request which was closed or made a draft
----   is dropped at once, but for one of suspects, or whose change at fault is looked for. One of suspects goes on too, as
+---   is dropped at once, but for one of suspects, or whose change at fault is looked for; one on top of another only once that is over. One of suspects goes on too, as
 ---   what it fails still says who is at fault; where it passes, its pull
 ---   requests are suspects no more;
 --- - one whose run is going is left to it, but where two of its jobs failed the
@@ -1014,7 +1014,7 @@ local record Going
   numbers: {integer}
   --- How the trains hold them: all of one train are held alike.
   stands: Standing
-  --- Whether it can still land, and is in its first attempt.
+  --- Whether it can still land, is in its first attempt and failed nothing yet.
   sound: boolean
   --- Whether it is no train of suspects, and failed, and none made by hand waits on it: others go on beside it.
   failed: boolean
@@ -1425,6 +1425,11 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
       below = train
     end
   end
+  -- Beside one made by hand on the same train, one of the two would be built again.
+  if below ~= nil and below.sound then
+    local first = by_hand_first(c, below.sha)
+    if first ~= "" then return first .. " goes first: no train on " .. below.name end
+  end
   local others, suspects: mut {PullItem}, mut {PullItem} = {}, {}
   local said: mut {string} = {}
   local suspects_share: TrainSuites.Share = { number = 0, wide = false }
@@ -1487,12 +1492,6 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
       untried = untried or tried[pull.number] ~= true
     end
     if counted(going) + made >= AT_ONCE or not untried or by_hand ~= "" then return nil end
-    -- Beside one made by hand on the same train, one of the two would be built again.
-    if under ~= nil then by_hand = by_hand_first(c, base) end
-    if by_hand ~= "" then
-      said[#said + 1] = by_hand .. " goes first: no train on " .. (under or "")
-      return nil
-    end
     git(c, { "checkout", "--quiet", "--detach", "--force", base })
     local on: mut {string} = {}
     local numbers: mut {integer} = {}
@@ -1674,7 +1673,7 @@ local record Settled
   over: boolean
   --- What the step did, or why the train goes on.
   said: string
-  --- Whether it goes on, can still land, and is in its first attempt.
+  --- Whether it goes on, can still land, is in its first attempt and failed nothing yet.
   sound?: boolean
   --- Whether it goes on, and failed: it runs again, or the step looks for who is at fault.
   failed?: boolean
@@ -1730,9 +1729,12 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     return { over = true, said = name .. " started no run of ci: " .. took_apart(c, name, members, nil, pulls, share, "", aboard) }
   end
   if run.status ~= "completed" then
+    local fine = run.run_attempt == 1
     -- What two jobs failed will not pass in the others, so they need not end first.
     if run.run_attempt == 1 and #members > 1 and held == "" then
       local so_far = FailedJobs.of(c.client, c.repository, run.id)
+      -- What one failed most often fails again.
+      fine = next(so_far.messages) == nil
       local search: Search = if next(so_far.messages) ~= nil then searched(c, name, sha, members, so_far, true) else { waiting = "" } end
       if search.waiting ~= "" or search.found ~= nil then
         cancelled(c, name, sha)
@@ -1740,7 +1742,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
           failed = true, again = true }
       end
     end
-    return { over = false, said = name .. " is in its run " .. tostring(run.id) .. ": " .. run.status, sound = not past and run.run_attempt == 1,
+    return { over = false, said = name .. " is in its run " .. tostring(run.id) .. ": " .. run.status, sound = not past and fine,
       failed = run.run_attempt > 1, again = run.run_attempt > 1 }
   end
   if run.conclusion == "success" then
@@ -1972,9 +1974,20 @@ function Train.step(c: Train.Context): string
   local pulls = open_pulls(c)
   local going: mut {Going} = {}
   local over: mut {string:boolean} = {}
+  --- Ends what stands on `train`, which `why` keeps from landing.
+  local function ended(train: Branch, why: string)
+    for _, upper in ipairs(running) do
+      if upper.below ~= nil and upper.below.name == train.name and over[upper.branch.name] ~= true then
+        cancelled(c, upper.branch.name, upper.branch.sha)
+        deleted(c, upper.branch)
+        over[upper.branch.name] = true
+        said[#said + 1] = upper.branch.name .. " is built again: " .. train.name .. " " .. why
+      end
+    end
+  end
   for i, each in ipairs(running) do
     local train, below = each.branch, each.below
-    if below ~= nil and over[below.name] ~= true then
+    if below ~= nil and over[below.name] ~= true and over[train.name] ~= true then
       said[#said + 1] = train.name .. " stands on " .. below.name .. ", which goes on"
       going[#going + 1] = { name = train.name, sha = train.sha, numbers = each.numbers,
         stands = held_as(c, members_of(c, train.sha) or {}), sound = false, failed = false }
@@ -1991,6 +2004,10 @@ function Train.step(c: Train.Context): string
       local made = settled(c, train.name, train.sha, pulls, new, aboard)
       said[#said + 1] = made.said
       if not made.over then
+        -- It is kept to find what is at fault, but will not land: what stands on it would hold the others back for nothing.
+        if made.failed == true and (made.again ~= true or not c.git({ "merge-base", "--is-ancestor", MAIN, train.sha }).ok) then
+          ended(train, "will not land")
+        end
         local stands = held_as(c, members_of(c, train.sha) or {})
         -- One made by hand on it would be overtaken.
         local free = made.again ~= true or by_hand_first(c, train.sha) == ""
@@ -2000,14 +2017,7 @@ function Train.step(c: Train.Context): string
         over[train.name] = true
         if not c.git({ "merge-base", "--is-ancestor", train.sha, MAIN }).ok then
           -- What stands on it cannot land. Before its own branch goes, for a step that stops here to be taken up.
-          for _, upper in ipairs(running) do
-            if upper.below ~= nil and upper.below.name == train.name then
-              cancelled(c, upper.branch.name, upper.branch.sha)
-              deleted(c, upper.branch)
-              over[upper.branch.name] = true
-              said[#said + 1] = upper.branch.name .. " is built again: " .. train.name .. " did not land"
-            end
-          end
+          ended(train, "did not land")
         end
         deleted(c, train)
       end
