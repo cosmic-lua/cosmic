@@ -1057,6 +1057,89 @@ local function test_one_declaration_is_one_answer_and_two_spelled_alike_are_told
     "return RunDb")), {})
 end
 
+--- A declaration a module keeps to itself is linked by its last names from its own file alone, so one new in a file makes
+--- no other file's link ambiguous; from elsewhere it is linked in full. A file's own declaration is meant before another
+--- module's of the same last names.
+local function test_a_private_declaration_is_linked_by_its_last_names_from_its_own_file_alone(dir: string)
+  local db = fixture.database(dir, {
+    ["lib/words.tl"] = lines(
+      "--- Words.",
+      "local record words",
+      "  --- What is declared.",
+      "  record Declared",
+      "    --- Its names.",
+      "    names: integer",
+      "  end",
+      "end",
+      "return words"),
+    ["lib/more.tl"] = lines(
+      "--- More.",
+      "local record more",
+      "  --- What is declared.",
+      "  record Said",
+      "    --- Its names.",
+      "    names: integer",
+      "  end",
+      "  --- What is declared here.",
+      "  record Twice",
+      "    --- Its names.",
+      "    names: integer",
+      "  end",
+      "end",
+      "return more"),
+    ["lib/store.tl"] = lines(
+      "--- Stores.",
+      "local record store",
+      "  --- What is declared here.",
+      "  record Twice",
+      "    --- Its names.",
+      "    names: integer",
+      "  end",
+      "end",
+      "--- Kept here.",
+      "local record Declared",
+      "  --- Its names.",
+      "  names: integer",
+      "  --- One inside.",
+      "  record Inner",
+      "    --- Its depth.",
+      "    depth: integer",
+      "  end",
+      "end",
+      "local d: Declared = { names = 1 }",
+      "assert(d.names == 1)",
+      "--- A box, handed out.",
+      "local class Box",
+      "  size: integer",
+      "  --- Grows it.",
+      "  function grow(self): integer",
+      "    return self.size + 1",
+      "  end",
+      "end",
+      "--- A box.",
+      "function store.box(): Box",
+      "  return Box{ size = 1 }",
+      "end",
+      "return store"),
+  })
+  local context = links.context(dir, function(): Doc.View?, string
+    return docs.view({ db })
+  end, function(): string? return nil end)
+  -- [`Declared.names`] names the one handed out; a private one is refused with the spelling that links it.
+  same(checked(context, dir .. "/a.md", "markdown", lines(
+    "[`Declared.names`] [`lib.store.Declared.names`] [`lib.store.Declared.Inner.depth`]",
+    "[`Inner.depth`]",
+    "[`Twice.names`]")), {
+      dir .. "/a.md:2: link: Inner.depth does not resolve (only a declaration that its module keeps to itself has that " ..
+        "name; write it in full: lib.store.Declared.Inner.depth)",
+      dir .. "/a.md:3: link: Twice.names does not resolve (it names 2: lib.more.Twice.names, lib.store.Twice.names; " ..
+        "link the one meant in full)",
+    })
+  same(checked(context, dir .. "/lib/store.tl", "teal", lines(
+    "-- [`Inner.depth`] and [`Twice.names`].",
+    "return {}")), {})
+end
+
 --- A member a type takes from another module's, through the name its
 --- own module binds that module to (`B`, no spelling of `cosmic.base`),
 --- resolves, by alias and by base, and so do a type nested in it and a

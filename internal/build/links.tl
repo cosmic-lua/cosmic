@@ -46,7 +46,11 @@
 ---    module: it links to a declaration of its own file, the standard
 ---    library or a file, and another module's symbol is written in
 ---    full, so that a link does not come to name another thing when
----    some module documents a name of its own;
+---    some module documents a name of its own. A name in full, and a
+---    symbol of the linking file, come before a symbol another module
+---    hands out by those last names; what a module keeps to itself
+---    (a `local` declaration it never hands out) is linked from
+---    another file only in full;
 --- 3. a file or directory of the tree, relative to the linking file's
 ---    directory and then to the project's root (a leading `/`: the root
 ---    alone), inside the root once links are followed and not under
