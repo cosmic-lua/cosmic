@@ -106,9 +106,14 @@ local record h2_connection
     --- The size of `queue`.
     mut queued: integer
     --- Wakes the writer task.
-    wake_writer: Poll.Notifier
+    mut wake_writer: Poll.Notifier
     --- Woken as `queue` drains.
-    room: Poll.Notifier
+    mut room: Poll.Notifier
+    --- Whether the peer's first frame, its SETTINGS, has come.
+    mut greeted: boolean
+    --- Whether [`h2_connection.read`] is to return, the connection still
+    --- open and no frame lost.
+    mut stopping: boolean
     --- Why the connection ended.
     mut failed?: Failure
     --- The stream of the header block being read, 0 for none.
@@ -194,7 +199,7 @@ function h2_connection.new<X is h2_connection.Exchange>(serving: boolean, max_li
     streams = {}, peer_window = h2_rules.START_WINDOW, peer_frame_size = START_FRAME_SIZE, peer_streams = math.maxinteger,
     flow = { send_window = h2_rules.START_WINDOW, receive_window = window, unacked = 0 },
     window = window, stream_window = stream_window, queue = {}, queued = 0,
-    wake_writer = Poll.notifier(), room = Poll.notifier(), failed = nil,
+    wake_writer = Poll.notifier(), room = Poll.notifier(), greeted = false, stopping = false, failed = nil,
     block_stream = 0, block_parts = {}, block_size = 0, block_ends = false,
     tokens = BUDGET_MOST, tokens_at = Clock.monotonic_ns(), owed = 0,
   }
@@ -508,17 +513,18 @@ local function on_frame<X is h2_connection.Exchange>(c: h2_connection.Core<X>, r
   return spend(c)
 end
 
---- Reads `frames` until the connection ends. A peer that sends and does
+--- Reads `frames` until the connection ends, or `stopping` is set and
+--- the task cancelled. A peer that sends and does
 --- not read what it is answered is read no further until it does, for
 --- at most `patience_ns` (no limit when nil).
 function h2_connection.read<X is h2_connection.Exchange>(c: h2_connection.Core<X>, role: h2_connection.Role<X>, frames: h2_connection.Frames, patience_ns?: integer)
   local peer = if c.serving then "client" else "server" end
-  local first, quiet = true, false
-  while c.failed == nil do
+  local quiet = false
+  while c.failed == nil and not c.stopping do
     while c.queued >= REPLIES_MOST and c.failed == nil do
       local ok, late = c.room:wait(patience_ns)
       if not ok then
-        if c.failed == nil then role:fail(late) end
+        if c.failed == nil and not c.stopping then role:fail(late) end
         return
       end
     end
@@ -526,6 +532,7 @@ function h2_connection.read<X is h2_connection.Exchange>(c: h2_connection.Core<X
     local f, why = frames:next()
     if c.failed ~= nil then return end
     if f == nil then
+      if c.stopping and why.kind == "cancelled" then return end
       if why.kind == "timeout" then
         role:on_quiet(quiet)
         quiet = true
@@ -536,10 +543,10 @@ function h2_connection.read<X is h2_connection.Exchange>(c: h2_connection.Core<X
       end
     elseif f == false then
       role:on_end()
-    elseif first and (f.type ~= SETTINGS or f.flags & ACK ~= 0) then
+    elseif not c.greeted and (f.type ~= SETTINGS or f.flags & ACK ~= 0) then
       role:break_off(PROTOCOL_ERROR, "the " .. peer .. "'s first frame is not its SETTINGS")
     else
-      first, quiet = false, false
+      c.greeted, quiet = true, false
       local trouble = on_frame(c, role, f)
       if trouble ~= nil then role:break_off(trouble.code, trouble.words) end
     end

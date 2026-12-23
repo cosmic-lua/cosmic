@@ -334,6 +334,8 @@ local function test_a_request_goes_through_a_proxy_by_connect_over_tls_and_in_th
         assert(got ~= nil, tostring(why))
         assert(got.body == "HTTP/2 node.a.test:8443", got.body)
       end))
+      -- The request's connection is kept, so its tunnel stays open.
+      proxy:cancel()
       assert(proxy:join())
       assert(asked:find("CONNECT node.a.test:8443 HTTP/1.1\r\n", 1, true) == 1, asked)
     end, if scheme == "https" then { "h2" } else nil end)
@@ -528,4 +530,268 @@ local function test_a_redirect_to_another_origin_fails_with_a_pin()
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(table.concat(seen, ", ") == "/", table.concat(seen, ", "))
+end
+
+--- Serves `handle` over HTTP/2 while `fn` runs with the base URL, and
+--- returns how many connections the requests came on.
+local function connections(handle: function(Server.Request): Server.Reply, fn: function(base: string), alpn?: {string}): integer
+  local peers: mut {string: boolean} = {}
+  local n = 0
+  local said = serving(function(req: Server.Request): Server.Reply
+    local peer = tostring(req.peer!.port)
+    if peers[peer] == nil then
+      peers[peer], n = true, n + 1
+    end
+    return handle(req)
+  end, fn, alpn)
+  assert(#said == 0, table.concat(said, "\n"))
+  return n
+end
+
+local function ok(_: Server.Request): Server.Reply
+  return { status = 200, body = "ok" }
+end
+
+local function test_requests_one_after_another_use_one_connection()
+  assert(connections(ok, function(base: string)
+    for i = 1, 5 do
+      local got = assert(Http.get(base .. "/" .. tostring(i), { timeout_ns = TIMEOUT, version = "2" }))
+      assert(got.body == "ok", got.body)
+    end
+    local post = assert(Http.request("POST", base .. "/", { timeout_ns = TIMEOUT, version = "2", body = ("x"):rep(200000) }))
+    assert(post.status == 200)
+  end) == 1)
+  local ca = TlsFixture.read("ca.pem")
+  assert(connections(ok, function(base: string)
+    for _ = 1, 3 do
+      assert(assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = ca })).body == "ok")
+    end
+  end, { "h2" }) == 1)
+end
+
+local function test_requests_at_one_time_share_a_connection()
+  local together, most = 0, 0
+  assert(connections(function(_: Server.Request): Server.Reply
+    together = together + 1
+    most = math.max(most, together)
+    local _, _ = Clock.sleep(Clock.ms(50))
+    together = together - 1
+    return { status = 200, body = "ok" }
+  end, function(base: string)
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 8 do
+      tasks[i] = Poll.spawn(function()
+        assert(assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" })).body == "ok")
+      end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+  end) == 1)
+  assert(most > 1, "no two were served at one time")
+end
+
+local function test_requests_with_other_options_share_no_connection()
+  assert(connections(ok, function(base: string)
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT }))
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+      return Net.connect(Net.tcp(host, port))
+    end }))
+  end) == 3)
+end
+
+--- The first response is closed, and the third request timed out, before
+--- its stream ended.
+local function test_a_connection_whose_stream_did_not_end_serves_no_later_request()
+  assert(connections(function(req: Server.Request): Server.Reply
+    if req.path == "/slow" then local _, _ = Clock.sleep(Clock.ms(300)) end
+    return { status = 200, body = if req.path == "/large" then ("x"):rep(8 << 20) else "ok" end }
+  end, function(base: string)
+    local opened = assert(Http.open(base .. "/large", { timeout_ns = TIMEOUT, version = "2" }))
+    assert(opened:close())
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+    local late, why = Http.get(base .. "/slow", { timeout_ns = Clock.ms(50), version = "2" })
+    assert(late == nil and why!.kind == "timeout", tostring(why))
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+  end) == 3)
+end
+
+--- A request's timeout ends its stream, not the ones beside it.
+local function test_a_timeout_leaves_the_other_requests_of_its_connection()
+  local n = connections(function(_: Server.Request): Server.Reply
+    local _, _ = Clock.sleep(Clock.ms(300))
+    return { status = 200, body = "ok" }
+  end, function(base: string)
+    local beside = ""
+    local task = Poll.spawn(function()
+      beside = assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" })).body
+    end)
+    local _, _ = Clock.sleep(Clock.ms(50))
+    local late, why = Http.get(base .. "/", { timeout_ns = Clock.ms(50), version = "2" })
+    assert(late == nil and why!.kind == "timeout", tostring(why))
+    assert(task:join())
+    assert(beside == "ok", beside)
+  end)
+  assert(n == 1, tostring(n))
+end
+
+local function test_a_body_read_to_its_end_stays_ended()
+  local _ = connections(ok, function(base: string)
+    local response <close> = assert(Http.open(base .. "/", { timeout_ns = TIMEOUT, version = "2" }))
+    assert(assert(Stream.read_all(response)) == "ok")
+    for _ = 1, 2 do
+      assert(response:read() == false)
+    end
+  end)
+end
+
+--- Runs `fn` with an address where each connection is served by
+--- `serve`, given its number.
+local function peers(serve: function(conn: Net.Conn, n: integer), fn: function(base: string)): integer
+  local n = 0
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  Poll.run(function()
+    local accepting = Poll.spawn(function()
+      while true do
+        local conn, _ = listener:accept()
+        if conn == nil then return end
+        n = n + 1
+        local mine = n
+        local _ = Poll.spawn(function()
+          conn:set_timeout(TIMEOUT)
+          serve(conn, mine)
+          local _, _ = conn:close()
+        end)
+      end
+    end)
+    fn(("http://127.0.0.1:%d/"):format(listener.address.port!))
+    accepting:cancel()
+  end)
+  return n
+end
+
+--- The next frame, nil at the connection's end.
+local function received(frames: H2.Frames): H2.Frame?
+  local f, _ = frames:next()
+  return if f ~= nil and f ~= false then f else nil end
+end
+
+--- Reads the preface and frames up to `count` requests of no body, and
+--- answers each with a 200 of no body.
+local function answer_some(conn: Net.Conn, count: integer): H2.Frames
+  local preface = ""
+  while #preface < #H2.PREFACE do
+    local more, why = conn:read(#H2.PREFACE - #preface)
+    if more == nil or more == false then error("no preface: " .. tostring(why)) end
+    preface = preface .. more
+  end
+  local frames = H2.frames(conn, 1 << 20)
+  assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" })))
+  local left = count
+  while left > 0 do
+    local f = assert(received(frames))
+    if f.type == H2.HEADERS then
+      left = left - 1
+      -- 0x88 is ":status 200" of HPACK's static table.
+      assert(conn:write(H2.frame({ type = H2.HEADERS, flags = H2.END_STREAM | H2.END_HEADERS, stream = f.stream, payload = "\x88" })))
+    end
+  end
+  return frames
+end
+
+--- The server ends the kept connection: seen before the next request is
+--- sent, it goes on a new one.
+local function test_a_kept_connection_the_server_ended_gives_way_to_a_new_one()
+  local n = peers(function(conn: Net.Conn, _: integer)
+    local _ = answer_some(conn, 1)
+    assert(conn:write(H2.frame({ type = H2.GOAWAY, flags = 0, stream = 0, payload = string.pack(">I4I4", 1, 0) })))
+  end, function(base: string)
+    for _ = 1, 2 do
+      assert(assert(Http.get(base, { timeout_ns = TIMEOUT, version = "2" })).status == 200)
+      local _, _ = Clock.sleep(Clock.ms(30))
+    end
+  end)
+  assert(n == 2, tostring(n))
+end
+
+--- The server takes the second request and ends the connection: a GET
+--- goes again, a POST does not, but where a GOAWAY says that the server
+--- did not act on it.
+local function test_only_a_request_the_server_did_not_act_on_goes_again()
+  for _, case in ipairs({
+      { method = "GET", refuses = false, served = true },
+      { method = "POST", refuses = false, served = false },
+      { method = "POST", refuses = true, served = true },
+  }) do
+    local n = peers(function(conn: Net.Conn, n: integer)
+      local frames = answer_some(conn, 1)
+      if n == 1 then
+        while true do
+          local f = received(frames)
+          if f == nil or f.type == H2.HEADERS then break end
+        end
+        if case.refuses then
+          assert(conn:write(H2.frame({ type = H2.GOAWAY, flags = 0, stream = 0, payload = string.pack(">I4I4", 1, 0) })))
+        end
+      end
+    end, function(base: string)
+      local opts: Http.RequestOptions = { timeout_ns = TIMEOUT, version = "2" }
+      assert(Http.request(case.method, base, opts))
+      local got, why = Http.request(case.method, base, opts)
+      assert((got ~= nil) == case.served, case.method .. ": " .. tostring(why))
+    end)
+    assert(n == (if case.served then 2 else 1 end), case.method .. ": " .. tostring(n))
+  end
+end
+
+--- Outside a run each request has a run of its own, and the connection
+--- outlives the first.
+local function test_a_kept_connection_serves_a_later_run_and_holds_none()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local base = ("http://127.0.0.1:%d/"):format(listener.address.port!)
+  local taken: Net.Conn? = nil
+  local frames: H2.Frames? = nil
+  for round = 1, 2 do
+    Poll.run(function()
+      local server = Poll.spawn(function()
+        local conn = taken
+        if conn == nil then
+          conn = assert(listener:accept())
+          taken = conn
+          frames = answer_some(conn, 1)
+          return
+        end
+        while true do
+          local f = assert(received(assert(frames)))
+          if f.type == H2.HEADERS then
+            assert(f.stream == 3, tostring(f.stream))
+            assert(conn:write(H2.frame({ type = H2.HEADERS, flags = H2.END_STREAM | H2.END_HEADERS, stream = 3, payload = "\x88" })))
+            return
+          end
+        end
+      end)
+      local got, why = Http.get(base, { timeout_ns = TIMEOUT, version = "2" })
+      assert(got ~= nil and got.status == 200, tostring(round) .. ": " .. tostring(why))
+      assert(server:join())
+    end)
+  end
+  assert(assert(taken):close())
+end
+
+--- A killed request lets go of its connection, which ends with it.
+local function test_a_killed_request_holds_no_run()
+  local n = peers(function(conn: Net.Conn, _: integer)
+    local frames = answer_some(conn, 0)
+    while true do
+      if received(frames) == nil then return end
+    end
+  end, function(base: string)
+    local task = Poll.spawn(function()
+      local _, _ = Http.get(base, { timeout_ns = Clock.seconds(60), version = "2" })
+    end)
+    local _, _ = Clock.sleep(Clock.ms(50))
+    task:kill()
+  end)
+  assert(n == 1, tostring(n))
 end
