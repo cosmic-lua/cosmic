@@ -722,6 +722,16 @@ function Sandbox.rlimits(limits?: Sandbox.Limits): mut {string:integer}
   return rules.rlimits(limits)
 end
 
+--- The size in bytes of the /tmp of a sandbox's own under a policy's
+--- `limits`: its [`tmp_bytes`], or 256 MiB.
+---
+---     print(Sandbox.tmp_bytes({ tmp_bytes = 65536 })) -- 65536
+--- @param limits Limits The policy's limits
+--- @return integer The size in bytes
+function Sandbox.tmp_bytes(limits?: Sandbox.Limits): integer
+  return rules.tmp_bytes(limits)
+end
+
 --- How deep a chain of `#!` interpreters [`Sandbox.loaders`] follows,
 --- as the kernel does (it follows four).
 local MAX_CHAIN <const> = 4
@@ -1159,6 +1169,9 @@ local function not_in_process(merged: Sandbox.Policy): string
   if (merged.limits or {}).processes ~= nil then
     return "limits.processes counts the processes of a user namespace of its own, which only " ..
       "a child has"
+  end
+  if (merged.limits or {}).tmp_bytes ~= nil then
+    return "limits.tmp_bytes is the size of a /tmp of a sandbox's own, which only a child has"
   end
   local user = setup.user
   local group = setup.group

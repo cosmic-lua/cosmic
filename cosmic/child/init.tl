@@ -364,9 +364,9 @@ local record Options
   ---   link is in a granted directory, or is a grant's name), else by its
   ---   real path. Beside them the root has a /proc of its own
   ---   (see `proc`), the links /dev/fd and /dev/stdin, /dev/stdout and
-  ---   /dev/stderr into it, and, with `tmp`, a /tmp that is a tmpfs of 256
-  ---   MiB, noexec unless a grant of "/tmp" with no `from` has the letters
-  ---   `rwxc`, `TMPDIR` naming it (or a `set_env` TMPDIR beneath /tmp,
+  ---   /dev/stderr into it, and, with `tmp`, a /tmp that is a tmpfs of
+  ---   `limits.tmp_bytes` (256 MiB with none given), noexec unless a
+  ---   grant of "/tmp" with no `from` has the letters `rwxc`, `TMPDIR` naming it (or a `set_env` TMPDIR beneath /tmp,
   ---   which the program makes, or one in a directory granted `w` and
   ---   `c`), gone with the sandbox. Landlock
   ---   holds the same grants from inside, with the root's own /proc and
