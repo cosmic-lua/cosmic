@@ -62,6 +62,10 @@ local function test_post_sends_a_secret_as_basic_credentials()
   -- RFC 6749 section 2.3.1: each half form-encoded, then joined.
   assert(one.headers["Authorization"] == "Basic " .. Codec.base64("id%3Ax:s+e%2Bcret"), one.headers["Authorization"])
   assert(one.form["client_id"] == nil)
+  assert(Oauth.post("https://auth.example/token", {}, { client_id = "id:x", client_secret = "s e+cret", secret_in_form = true,
+    timeout_ns = Clock.seconds(1), request = sender(seen, reply(200, "{}")) }))
+  local two = assert(seen[2])
+  assert(two.headers["Authorization"] == nil and two.form["client_id"] == "id:x" and two.form["client_secret"] == "s e+cret")
 end
 
 local function test_document_reads_an_object_and_leaves_a_status_to_the_caller()

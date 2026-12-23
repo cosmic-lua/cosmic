@@ -81,6 +81,9 @@ local record Seen
   mut root_at_path?: boolean
   --- The path a 401 names as `resource_metadata` in root mode (none where nil); the root metadata is served there.
   mut named?: string
+  --- The client secret the token endpoint asks for, and whether it takes it in the form alone.
+  mut secret?: string
+  mut secret_in_form?: boolean
   --- Whether the root metadata names no authorization server.
   mut no_servers?: boolean
 end
@@ -124,6 +127,10 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
       local doc: mut {string: Json.Value} = { issuer = base, authorization_endpoint = base .. "/authorize",
         token_endpoint = base .. "/token", authorization_response_iss_parameter_supported = true,
         code_challenge_methods_supported = Json.array(if seen.no_s256 then { "plain" } else { "S256" } end) }
+      if seen.secret ~= nil then
+        doc["token_endpoint_auth_methods_supported"] =
+          Json.array({ if seen.secret_in_form == true then "client_secret_post" else "client_secret_basic" end })
+      end
       for name, value in pairs(seen.metadata or {}) do
         doc[name] = value
       end
@@ -178,6 +185,15 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
       local body = assert(Stream.read_up_to(req.body, 65536))
       local form = assert(Url.decode_query(body))
       local kind = Url.query_first(form, "grant_type")
+      local secret = seen.secret
+      local basic = if secret ~= nil then "Basic " .. Codec.base64("test-client:" .. secret) else nil end
+      if seen.secret_in_form == true then
+        if Url.query_first(form, "client_secret") ~= secret or req.headers["authorization"] ~= nil then
+          return json_reply(401, { error = "invalid_client" })
+        end
+      elseif req.headers["authorization"] ~= basic or Url.query_first(form, "client_secret") ~= nil then
+        return json_reply(401, { error = "invalid_client" })
+      end
       assert(Url.query_first(form, "resource") == (seen.root_resource or resource))
       if kind == "authorization_code" then
         local grant = codes[Url.query_first(form, "code") or ""]
@@ -204,8 +220,9 @@ end
 --- `tamper` changing the redirect first where given; `opened` counts the sign-ins shown. With `disturbed`, requests that
 --- are not the redirect come before the first one.
 local function client(resource: string, opened: mut {integer}, tamper?: function(string): string,
-                      disturbed?: boolean): Client.Session
-  return Client.http(resource, { timeout_ns = WAIT, oauth = { client_id = "test-client", timeout_ns = WAIT, wait_ns = WAIT,
+                      disturbed?: boolean, secret?: string, issuer?: string): Client.Session
+  return Client.http(resource, { timeout_ns = WAIT, oauth = { client_id = "test-client", client_secret = secret,
+    issuer = issuer, timeout_ns = WAIT, wait_ns = WAIT,
     open = function(url: string): (true) | (nil, Failure)
       opened[1] = (opened[1] or 0) + 1
       Poll.spawn(function()
@@ -365,6 +382,90 @@ local function test_a_client_signs_in_refreshes_and_steps_up()
     assert(pwhy ~= nil and pwhy.message:find("S256", 1, true) ~= nil and plain[1] == 0, tostring(pwhy))
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+--- A client with a secret sends it as the token endpoint takes it, at the sign-in and at a refresh, and to the issuer the
+--- options name alone: an endpoint that names another shows the person nothing.
+local function test_a_client_secret_goes_to_its_issuer_as_that_takes_it()
+  local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
+  for _, form in ipairs({ false, true }) do
+    local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
+      no_s256 = false, refuse_refreshed = false, secret = "s3cret", secret_in_form = form }
+    local troubles = assert(HttpServer.serving({
+      handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
+    }, function(address: Net.Address)
+      local base = "http://127.0.0.1:" .. tostring(address.port)
+      handle = serving(base, seen)
+      local resource = base .. "/mcp"
+      local opened: mut {integer} = { 0 }
+      local session = client(resource, opened, nil, nil, "s3cret", base)
+      assert(session:call("read", {}))
+      seen.revoked[seen.issued[1]!] = true
+      assert(session:call("read", {}))
+      assert(seen.refreshes == 1 and opened[1] == 1, tostring(seen.refreshes))
+      -- With no secret, or for another issuer, there is no token.
+      local none, why = client(resource, opened):call("read", {})
+      assert(none == nil and why.message:find("invalid_client", 1, true) ~= nil, tostring(why))
+      assert(opened[1] == 2)
+      local refused, other = client(resource, opened, nil, nil, "s3cret", "https://auth.example.com"):call("read", {})
+      assert(refused == nil and other.message:find("does not name the authorization server", 1, true) ~= nil, tostring(other))
+      seen.metadata = { token_endpoint_auth_methods_supported = Json.array({ "private_key_jwt" }) }
+      local unmet, taken = client(resource, opened, nil, nil, "s3cret", base):call("read", {})
+      assert(unmet == nil and taken.message:find("takes no client secret", 1, true) ~= nil, tostring(taken))
+      assert(opened[1] == 2)
+    end))
+    assert(#troubles == 0, table.concat(troubles, "\n"))
+  end
+end
+
+--- A client ID that is a metadata document's URL goes only to a server that says it takes one.
+local function test_a_metadata_document_needs_a_server_that_takes_it()
+  local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
+  local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
+    no_s256 = false, refuse_refreshed = false }
+  local troubles = assert(HttpServer.serving({
+    handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    handle = serving(base, seen)
+    local shown = 0
+    local auth = McpOAuth.new(base .. "/mcp", { client_id = "https://client.example.com/id", timeout_ns = WAIT,
+      open = function(_: string): (true) | (nil, Failure)
+        shown = shown + 1
+        return nil, Failure.new("not shown")
+      end })
+    local challenge = 'Bearer resource_metadata="' .. base .. '/.well-known/oauth-protected-resource/mcp"'
+    local none, why = auth.challenged(401, challenge)
+    assert(none == nil and why.message:find("client ID metadata document", 1, true) ~= nil and shown == 0, tostring(why))
+    seen.metadata = { client_id_metadata_document_supported = true }
+    local _, _ = auth.challenged(401, challenge)
+    assert(shown == 1)
+    -- One with a secret is registered, whatever its ID looks like. What another issuer granted is not asked of this one.
+    seen.metadata = nil
+    local url = ""
+    local kept: McpOAuth.Tokens = { access_token = "a", scopes = { "a:admin" }, issuer = "https://old.example.com",
+      token_endpoint = "https://old.example.com/token" }
+    local moved = McpOAuth.new(base .. "/mcp", { client_id = "https://client.example.com/id", client_secret = "s", issuer = base,
+      timeout_ns = WAIT,
+      open = function(at: string): (true) | (nil, Failure)
+        url = at
+        return nil, Failure.new("not shown")
+      end,
+      store = {
+        load = function(_: string): McpOAuth.Tokens? return kept end,
+        save = function(_: string, _: McpOAuth.Tokens) end,
+      } })
+    local _, _ = moved.challenged(401, challenge)
+    assert(url:find("files", 1, true) ~= nil and url:find("admin", 1, true) == nil, url)
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+--- A secret with no issuer to send it to is refused where the auth is made.
+local function test_a_client_secret_without_an_issuer_raises()
+  local ok, why = pcall(McpOAuth.new, "https://mcp.example.com/mcp", { client_id = "a", client_secret = "b",
+    open = function(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end })
+  assert(not ok and tostring(why):find("client_secret needs opts.issuer", 1, true) ~= nil, tostring(why))
 end
 
 --- An empty client_id is refused where the auth is made: no sign-in could name the client.
@@ -606,9 +707,12 @@ local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
     assert(none == nil and past.message:find("private", 1, true) == nil, tostring(past))
   end
   for _, resource in ipairs({ "https://mcp.example.com/mcp", "http://127.0.0.1:1/mcp" }) do
-    Test.raises(function()
-      local _ = McpOAuth.new(resource, { client_id = "test-client", open = never, private_hosts = { "auth.internal:8443" } })
-    end, "no host with no port")
+    for _, host in ipairs({ "auth.internal:8443", "https://auth.internal:8443", "auth.internal/x", "[::1]:80", "" }) do
+      Test.raises(function()
+        local _ = McpOAuth.new(resource, { client_id = "test-client", open = never, private_hosts = { host } })
+      end, "with no port")
+    end
+    assert(McpOAuth.new(resource, { client_id = "test-client", open = never, private_hosts = { "a", "::1", "[::1]", "10.0.0.1" } }))
   end
   -- An endpoint named so is on this machine too, and may name it.
   assert(McpOAuth.new("https://localhost:1/mcp", { client_id = "test-client", open = never }))

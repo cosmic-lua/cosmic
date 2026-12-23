@@ -72,6 +72,10 @@ local record Oauth
     --- The client's secret, sent with `client_id` as HTTP Basic
     --- credentials (RFC 6749 section 2.3.1). Nil for a public client.
     client_secret?: string
+    --- Sends `client_id` and `client_secret` in the form instead
+    --- (`client_secret_post`), for a server that takes no Basic ones.
+    --- False by default.
+    secret_in_form?: boolean
     --- The most bytes of the reply taken (64 KiB).
     max_bytes?: integer
     --- Sends the request: [`Http.request`] when nil.
@@ -181,11 +185,14 @@ function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Ht
   local id, secret = opts.client_id, opts.client_secret
   if secret ~= nil then
     if id == nil then error("oauth: client_secret needs a client_id", 2) end
+  end
+  if secret ~= nil and id ~= nil and opts.secret_in_form ~= true then
     -- RFC 6749 section 2.3.1: each half form-encoded before it is joined.
     local function enc(s: string): string return (Url.escape(s):gsub("%%20", "+")) end
     headers["Authorization"] = "Basic " .. Codec.base64(enc(id) .. ":" .. enc(secret))
   elseif id ~= nil then
     pairs_[#pairs_ + 1] = { name = "client_id", value = id }
+    if secret ~= nil then pairs_[#pairs_ + 1] = { name = "client_secret", value = secret } end
   end
   local send: Oauth.Request = opts.request or Http.request
   local got, why = send("POST", url, { timeout_ns = opts.timeout_ns, follow = false,

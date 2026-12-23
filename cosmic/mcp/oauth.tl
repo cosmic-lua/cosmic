@@ -24,21 +24,25 @@
 --- A 401 that says the token is refused (`invalid_token`) refreshes it
 --- first, where there is a refresh token; a refresh that fails drops
 --- the refresh token, and signs in. A token the refresh gave that is
---- refused too signs in. A sign-in asks for the scopes already granted
---- with those the challenge names, so a 403 of `insufficient_scope`
---- steps up. A request is sent again once after a refresh, once after a
+--- refused too signs in. A sign-in asks for the scopes its issuer
+--- already granted with those the challenge names, so a 403 of
+--- `insufficient_scope` steps up. A request is sent again once after a refresh, once after a
 --- 401's sign-in and once after a 403's, so a server that takes no
 --- token ends it.
 --- Requests of a session in flight at once sign in once: the others
 --- wait for that sign-in, and use what it got.
 ---
 --- The client has a `client_id` already: one the authorization server
---- registered, or a client ID metadata document's URL. It neither
---- registers itself nor serves the document. The redirect URI is
+--- registered, with a `client_secret` where it gave one, or the https URL
+--- of a client ID metadata document. It neither registers itself (dynamic
+--- client registration, which the specification deprecates) nor serves the
+--- document, and a server that does not say it takes such a document is
+--- refused where the ID is a URL. The redirect URI is
 --- `http://127.0.0.1:<port>/callback`, on a port the kernel chooses, so
 --- the authorization server must take any port for a loopback redirect,
---- as RFC 8252 says. Only the first authorization server the metadata
---- names is used.
+--- as RFC 8252 says. The authorization server used is
+--- [`McpOAuth.Options.issuer`], which the metadata must then name, or the
+--- first the metadata names.
 ---
 --- Security: every URL of the flow must be https, or http to a loopback
 --- address; one on this machine (a loopback or unspecified address,
@@ -52,8 +56,9 @@
 --- environment names. The authorization URL is the browser's to open, and
 --- is not looked up.
 --- The access token is sent only to the endpoint, and the refresh token
---- only to the token endpoint of the issuer that gave it; no redirect is
---- followed. The listener for the redirect responds to a request at another
+--- only to the token endpoint of the issuer that gave it; a client secret
+--- goes only to that of the issuer the options name, as an endpoint may name
+--- any. No redirect is followed. The listener for the redirect responds to a request at another
 --- path, or one with another `state` (a page that guesses the port), and
 --- keeps waiting; each connection has 5 seconds to send its request.
 --- [`McpOAuth.Options.store`] keeps tokens between runs: what it writes is a
@@ -96,6 +101,9 @@ local record McpOAuth
     resource?: string
     --- Its token endpoint, where `refresh_token` goes.
     token_endpoint: string
+    --- Whether that takes a client secret in the form alone, not as Basic
+    --- credentials; nil for no.
+    secret_in_form?: boolean
   end
 
   --- Where a client keeps tokens between runs.
@@ -112,6 +120,14 @@ local record McpOAuth
     --- The client's ID at the authorization server: one registered
     --- there, or the https URL of its client ID metadata document.
     client_id: string
+    --- The secret that authorization server gave with the ID, sent to its
+    --- token endpoint as Basic credentials, or in the form where it says it
+    --- takes only that; nil for a public client. It needs `issuer`.
+    client_secret?: string
+    --- The authorization server to sign in at, by its issuer URL: an
+    --- endpoint whose metadata does not name it is refused. Nil takes the
+    --- first the metadata names.
+    issuer?: string
     --- Shows the person `url`, where they sign in and consent: print
     --- it, or open it in a browser. It returns once shown, before the
     --- person is done; the redirect comes to the client.
@@ -295,10 +311,31 @@ local record Issuer
   token_endpoint: string
   --- Whether the redirect carries `iss`, which must then be there.
   iss_required: boolean
+  --- Whether its token endpoint takes a client secret in the form alone.
+  secret_in_form: boolean
 end
 
---- The metadata of the authorization server `issuer`, its URLs tried in the order the spec gives.
-local function issuer_of(issuer: string, reach: Reach): (Issuer) | (nil, Failure)
+--- Whether `list` holds `value`.
+local function holds_text(list: {string}, value: string): boolean
+  for _, each in ipairs(list) do
+    if each == value then return true end
+  end
+  return false
+end
+
+--- Whether the token endpoint of the metadata `doc` takes the client secret in the form alone, or why it takes none: RFC
+--- 8414 has a server that lists no methods take Basic credentials.
+local function in_form(doc: {string: Json.Value}, issuer: string): (boolean) | (nil, Failure)
+  local methods = strings_of(doc["token_endpoint_auth_methods_supported"])
+  if methods == nil or holds_text(methods, "client_secret_basic") then return false end
+  if holds_text(methods, "client_secret_post") then return true end
+  return nil, Failure.new("mcp: oauth: the authorization server " .. issuer ..
+      " takes no client secret: leave client_secret out of the oauth options, or register a client there that has one")
+end
+
+--- The metadata of the authorization server `issuer`, its URLs tried in the order the spec gives, for the client `opts`
+--- names.
+local function issuer_of(issuer: string, opts: McpOAuth.Options, reach: Reach): (Issuer) | (nil, Failure)
   local parts, why = secure(issuer, "the issuer", reach.local_ok)
   if parts == nil then return nil, why end
   if parts.query ~= nil then
@@ -324,12 +361,19 @@ local function issuer_of(issuer: string, reach: Reach): (Issuer) | (nil, Failure
             clip(tostring(doc["issuer"]), 200) .. ", not " .. Json.quote(issuer))
       end
       local methods = strings_of(doc["code_challenge_methods_supported"]) or {}
-      local s256 = false
-      for _, m in ipairs(methods) do
-        if m == "S256" then s256 = true end
-      end
-      if not s256 then
+      if not holds_text(methods, "S256") then
         return nil, Failure.new("mcp: oauth: the authorization server " .. issuer .. " does not say it takes PKCE's S256")
+      end
+      if opts.client_secret == nil and opts.client_id:find("^https://") ~= nil and
+          doc["client_id_metadata_document_supported"] ~= true then
+        return nil, Failure.new("mcp: oauth: the authorization server " .. issuer .. " does not say it takes a client ID " ..
+            "metadata document (client_id_metadata_document_supported): register a client there, and give its ID as client_id")
+      end
+      local form = false
+      if opts.client_secret ~= nil then
+        local taken, mwhy = in_form(doc, issuer)
+        if taken == nil then return nil, mwhy end
+        form = taken
       end
       local authorize, token = doc["authorization_endpoint"], doc["token_endpoint"]
       if not authorize is string or not token is string then
@@ -340,7 +384,8 @@ local function issuer_of(issuer: string, reach: Reach): (Issuer) | (nil, Failure
       local t, twhy = secure(token, "token_endpoint", reach.local_ok)
       if t == nil then return nil, twhy end
       return { issuer = issuer, authorization_endpoint = authorize, token_endpoint = token,
-        iss_required = doc["authorization_response_iss_parameter_supported"] == true }
+        iss_required = doc["authorization_response_iss_parameter_supported"] == true,
+        secret_in_form = form }
     end
   end
   return nil, Failure.new("mcp: oauth: no authorization server metadata for " .. issuer)
@@ -523,14 +568,15 @@ local function tokens_of(got: Http.Reply, scopes: {string}, server: Issuer, reso
   local life = made.expires_in
   return { access_token = made.access_token, refresh_token = made.refresh_token or refresh,
     expires = if life ~= nil then Clock.now_ns() // 1000000000 + life else nil end, scopes = made.scopes or scopes,
-    issuer = server.issuer, token_endpoint = server.token_endpoint, resource = resource }
+    issuer = server.issuer, token_endpoint = server.token_endpoint,
+    secret_in_form = if server.secret_in_form then true else nil end, resource = resource }
 end
 
---- Posts the form `pairs_` to the token endpoint of `server`, as the client `client_id`.
-local function token_request(server: Issuer, pairs_: {Url.Pair}, client_id: string, reach: Reach):
+--- Posts the form `pairs_` to the token endpoint of `server`, as the client `opts` names.
+local function token_request(server: Issuer, pairs_: {Url.Pair}, opts: McpOAuth.Options, reach: Reach):
     (Http.Reply) | (nil, Failure)
-  local got, why = Oauth.post(server.token_endpoint, pairs_, { client_id = client_id,
-    timeout_ns = reach.timeout_ns, request = sender(reach) })
+  local got, why = Oauth.post(server.token_endpoint, pairs_, { client_id = opts.client_id,
+    client_secret = opts.client_secret, secret_in_form = server.secret_in_form, timeout_ns = reach.timeout_ns, request = sender(reach) })
   if got == nil then return nil, Failure.within(why, "mcp") end
   return got
 end
@@ -573,14 +619,21 @@ local function sign_in(opts: McpOAuth.Options, endpoint: string, resource: strin
     { name = "redirect_uri", value = redirect },
     { name = "code_verifier", value = pkce.verifier },
     { name = "resource", value = resource },
-  }, opts.client_id, reach)
+  }, opts, reach)
   if got == nil then return nil, twhy end
   return tokens_of(got, scopes, server, if resource ~= endpoint then resource else nil end)
 end
 
 --- The sign-in state of the endpoint `resource` (its URL, as the client uses it), signing in as `opts` says.
 function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
-  if opts.client_id == "" then error("mcp: oauth: opts.client_id is empty", 2) end
+  if opts.client_id == "" then
+    error("mcp: oauth: opts.client_id is empty: give the ID the authorization server registered, or the https URL of a " ..
+        "client ID metadata document; this client does not register itself", 2)
+  end
+  if opts.client_secret ~= nil and opts.issuer == nil then
+    error("mcp: oauth: opts.client_secret needs opts.issuer, the authorization server that gave it: the endpoint may name " ..
+        "any, and the secret goes to that one alone", 2)
+  end
   local endpoint, ewhy = Url.parse(resource)
   if endpoint == nil then error("mcp: oauth: " .. ewhy.message, 2) end
   -- http, and URLs on this machine, only for an endpoint on this machine.
@@ -589,9 +642,9 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   if usable == nil then error(uwhy.message, 2) end
   local private_hosts: mut {string} = { endpoint.host }
   for _, host in ipairs(opts.private_hosts or {}) do
-    -- One colon, or one past a bracket, is before a port.
-    if host == "" or host:find("^[^:]*:[^:]*$") ~= nil or host:find("]:", 1, true) ~= nil then
-      error("mcp: oauth: opts.private_hosts holds " .. Json.quote(host) .. ", which is no host with no port", 2)
+    -- A colon is an IPv6 address's, or is before a port.
+    if not host:find("^[^/%s]+$") or (host:find(":", 1, true) ~= nil and Ip.address(host:match("^%[(.*)%]$") or host) == nil) then
+      error("mcp: oauth: opts.private_hosts holds " .. Json.quote(host) .. ", which is no name or address alone, with no port", 2)
     end
     private_hosts[#private_hosts + 1] = host
   end
@@ -622,17 +675,18 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     local refresh = held.refresh_token
     if refresh == nil then return false end
     -- What the store gave is checked as discovery would have: the refresh token goes nowhere else.
+    if opts.issuer ~= nil and held.issuer ~= opts.issuer then return false end
     local at, _ = secure(held.token_endpoint, "token_endpoint", local_ok)
     if at == nil then return false end
     local server: Issuer = { issuer = held.issuer, token_endpoint = held.token_endpoint, authorization_endpoint = "",
-      iss_required = false }
+      iss_required = false, secret_in_form = held.secret_in_form == true }
     local got: Http.Reply? = nil
     local function ask()
       local body, _ = token_request(server, {
         { name = "grant_type", value = "refresh_token" },
         { name = "refresh_token", value = refresh },
         { name = "resource", value = held.resource or resource },
-      }, opts.client_id, reach)
+      }, opts, reach)
       got = body
     end
     -- A request cancelled while it refreshes still takes the answer: the server may have spent the refresh token
@@ -647,7 +701,8 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     if fresh == nil then
       -- Not tried again on every request: the next challenge signs in.
       tokens = { access_token = held.access_token, refresh_token = nil, expires = held.expires, scopes = held.scopes,
-        issuer = held.issuer, token_endpoint = held.token_endpoint, resource = held.resource }
+        issuer = held.issuer, token_endpoint = held.token_endpoint, secret_in_form = held.secret_in_form,
+        resource = held.resource }
       return false
     end
     keep(fresh)
@@ -667,13 +722,18 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     end
     local found, why = resource_of(resource, said.resource_metadata, reach)
     if found == nil then return nil, why end
-    local server, swhy = issuer_of(assert(found.authorization_servers[1]), reach)
+    local issuer = opts.issuer or assert(found.authorization_servers[1])
+    if not holds_text(found.authorization_servers, issuer) then
+      return nil, Failure.new("mcp: oauth: the endpoint's metadata does not name the authorization server " ..
+          Json.quote(issuer) .. " of the oauth options, but " .. clip(found.authorization_servers[1]!, 200))
+    end
+    local server, swhy = issuer_of(issuer, opts, reach)
     if server == nil then return nil, swhy end
     local none: {string} = {}
     local wanted = said.scope or found.scopes or opts.scopes or none
-    -- With the scopes already granted, so a new token does not lose them.
+    -- With the scopes this issuer already granted, so a new token does not lose them.
     local held = tokens
-    if held ~= nil then wanted = union(held.scopes, wanted) end
+    if held ~= nil and held.issuer == issuer then wanted = union(held.scopes, wanted) end
     local got, gwhy = sign_in(opts, resource, found.resource, server, wanted, reach)
     if got == nil then return nil, gwhy end
     keep(got)
