@@ -211,6 +211,13 @@ local function test_a_syntax_error_in_a_guide_example_is_told_at_the_guide_s_lin
     ["lib.tl"] = "local n: integer = 1\nreturn n\n",
   })
   assert(ruled:find("doc/guides/g.md:3:1: ", 1, true) == 1 and ruled:find(" on line 3,", 1, true) ~= nil, ruled)
+  -- one that parses, and that the build cannot read
+  local _, unread = compile_project(tmp, "guide-unread", {
+    ["doc/guides/g.md"] = "# g\n\n<!-- policy: bogus = 1 -->\n\n```teal\nprint(0)\n```\n",
+    ["lib.tl"] = "local n: integer = 1\nreturn n\n",
+  })
+  assert(unread:find("doc/guides/g.md:3:1: test.policy: has no field bogus", 1, true) == 1 and
+      select(2, unread:gsub("g%.md", "")) == 1 and unread:find("(policy_unread)", 1, true) ~= nil, unread)
 end
 
 --- Every module's own name is the way to share, so a project that

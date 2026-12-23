@@ -10,7 +10,7 @@ local ParseDerive = require("internal.build.parse_derive")
 local Scopes = require("lang.scopes")
 local RecordCalls = require("internal.build.syntax_record_calls")
 local RecordSplices = require("internal.build.syntax_record_splices")
-local type SourceParse = require("internal.build.source_parse")
+local SourceParse = require("internal.build.source_parse")
 local SyntaxNode = require("internal.build.syntax_node")
 local positions = require("internal.build.positions")
 local gen_syscalls = require("internal.build.gen_syscalls")
@@ -157,7 +157,7 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
   local found = RecordSplices.splices(build, module, file, read.text)
   local refusal = found.refusal
   if refusal ~= nil then
-    return nil, { text = ParseDerive.line(file, refusal), file = file, problem = refusal }
+    return nil, { text = SourceParse.line(file, refusal), file = file, problem = refusal }
   end
   if #found.splices == 0 then
     return {}

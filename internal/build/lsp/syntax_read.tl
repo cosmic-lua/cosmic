@@ -20,7 +20,7 @@ local plan = require("internal.build.lsp.plan")
 local type build_module = require("internal.build.module")
 local type Derivation = require("internal.build.syntax_derivation")
 local type Driver = require("internal.build.driver")
-local type SourceParse = require("internal.build.source_parse")
+local SourceParse = require("internal.build.source_parse")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record syntax_read
@@ -148,7 +148,9 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
   local scoped = Node.scope(chunk, name)
   local analysis, trouble = SyntaxAnalyzer.analysis_of(chunk, scoped, text, name)
   if analysis == nil then
-    table.insert(refusals, plan.refusal_of(trouble))
+    for _, refusal in ipairs(syntax_read.refusals_of({ { text = SourceParse.line(name, trouble), file = name, problem = trouble } })) do
+      refusals[#refusals + 1] = refusal
+    end
     return { plan = nil, refusals = refusals, halted = true, parsed = true, requires = requires, chunk = chunk,
       known = nil }
   end
