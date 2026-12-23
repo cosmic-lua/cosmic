@@ -461,6 +461,18 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
     m:discard()
     return remember({ invalid = invalid_ })
   end
+  -- The body could not be read: a later reader of the bytes is told the
+  -- same where the source failed (its limit, a timeout), and that they
+  -- are read already where the parser refused them.
+  local function read_stopped(why: Failure): Types.Parsed<Input.Multipart>
+    if req.body_text == nil and not why.message:find("^multipart: ") then
+      -- The limit is this read's, which the caller may have set, not the server's.
+      req.body_failure = if why == OVER_LIMIT then
+        Failure.coded(("http: the multipart body was over the limit, max_bytes = %d"):format(limit), 413)
+        else why end
+    end
+    return stop_with(multipart_failed(why, limit))
+  end
   local function storage_failed(why: string): Types.Parsed<Input.Multipart>
     m:discard()
     error("input: cannot store an upload: " .. why, 0)
@@ -471,7 +483,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   local parts = 0
   while true do
     local part, why = reader:next_part()
-    if part == nil then return stop_with(multipart_failed(why, limit)) end
+    if part == nil then return read_stopped(why) end
     if part == false then break end
     parts = parts + 1
     if parts > max_parts then
@@ -485,7 +497,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
       -- file input is a part with no filename and no bytes, which keeps
       -- nothing and makes no directory.
       local first, fwhy = part.body:read(CHUNK)
-      if first == nil then return stop_with(multipart_failed(fwhy, limit)) end
+      if first == nil then return read_stopped(fwhy) end
       if first ~= false or part.filename ~= "" then
         local into: string
         if dir == nil then
@@ -533,7 +545,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
         spooling.writer = nil
         if verdict == "disk" then return storage_failed(detail) end
         if verdict == "source" and rwhy ~= nil then
-          return stop_with(multipart_failed(rwhy, limit))
+          return read_stopped(rwhy)
         end
         if verdict == "over" then
           return stop_with(stop(413, "body", "", "too_large",
@@ -551,7 +563,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
       local size = 0
       while true do
         local chunk, rwhy = part.body:read(CHUNK)
-        if chunk == nil then return stop_with(multipart_failed(rwhy, limit)) end
+        if chunk == nil then return read_stopped(rwhy) end
         if chunk == false then
           break
         end
