@@ -40,7 +40,7 @@ The statuses keep four failures apart:
 
 A form re-renders on 422 with every field's error. An API responds with
 `application/problem+json`, each error with the JSON Pointer of the value
-that failed (a JSON body reports its first failure). A route's `on_invalid`
+that failed. A route's `on_invalid`
 turns the refusal into whatever the route wants, as `refuse` does below;
 [`Input.errors_by_field`] gives the messages and [`Input.value`] the text the
 person typed (leave a password out with `secret`). A rule no spec can state,
