@@ -1150,18 +1150,18 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
     end
     local escaped, unescaped = opts.escape(Url.resolve(shown(hop), location))
     if escaped == nil then return nil, Failure.new(unescaped) end
-    local nexts, unparsed = Url.parse(escaped)
-    if nexts == nil then return nil, unparsed end
-    if not listed(allowed, nexts.scheme) then
+    local next_parts, unparsed = Url.parse(escaped)
+    if next_parts == nil then return nil, unparsed end
+    if not listed(allowed, next_parts.scheme) then
       return nil, Failure.new(("http: a redirect to %s, a scheme opts.redirect_protocols does not allow")
-          :format(nexts.scheme))
+          :format(next_parts.scheme))
     end
-    local origin = origin_of(nexts)
+    local origin = origin_of(next_parts)
     local crossed = hop.origin ~= origin
     if crossed and opts.pin ~= nil then
       return nil, Failure.new("http: a redirect to another origin, whose key opts.pin does not pin")
     end
-    hop.parts, hop.first, hop.origin, hop.authority = nexts, origin == first, origin, authority_of(nexts)
+    hop.parts, hop.first, hop.origin, hop.authority = next_parts, origin == first, origin, authority_of(next_parts)
     local again: boolean
     hop.method, again = redirected(status, hop.method)
     local body = hop.sent.body
@@ -1185,7 +1185,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
       -- The caller's own is gone, and no longer bars the Location's.
       names["authorization"] = nil
     end
-    local still_unsigned = sign(nexts, fields, names)
+    local still_unsigned = sign(next_parts, fields, names)
     if still_unsigned ~= nil then return nil, still_unsigned end
   end
 end

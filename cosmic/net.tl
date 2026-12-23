@@ -2677,7 +2677,7 @@ end
 ---     end, function(port: integer)
 ---       local client <close> = assert(Net.connect(Net.tcp("127.0.0.1", port)))
 ---       assert(client:write("hello\n"))
----       assert(Stream.lines(client):read() == "hello")
+---       assert(Stream.lines(client):next() == "hello")
 ---     end)
 ---
 --- `body` runs where [`Poll.within`] calls it: in the calling task where

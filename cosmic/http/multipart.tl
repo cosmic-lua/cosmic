@@ -128,7 +128,7 @@ local class BodyReader is Stream.Reader
     end
     if self.finished then return false end
     if self.parsed_generation() ~= self.generation then
-      return nil, Failure.new("multipart: the part was passed by next")
+      return nil, Failure.new("multipart: `next` went past the part")
     end
     local state = self.state()
     local failed = self.failure()
