@@ -132,8 +132,9 @@ local RETRY_NS <const> = Clock.seconds(120)
 local GRACE_NS <const> = Clock.seconds(5)
 
 --- How long a listener that starts again waits for the addresses it had. On macOS the connections it ended hold its port
---- for 30 s more (TIME_WAIT), and [`Net.listen`] takes no such port there.
-local AGAIN_NS <const> = Clock.seconds(40)
+--- for 30 s more (TIME_WAIT), or longer where an editor does not close its end, and [`Net.listen`] takes no such port
+--- there. A signal meanwhile ends the process, as it does while the tool is rebuilt.
+local AGAIN_NS <const> = Clock.seconds(70)
 
 --- How long it waits between two tries.
 local TRY_NS <const> = Clock.ms(200)

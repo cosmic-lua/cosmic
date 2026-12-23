@@ -11,8 +11,10 @@ local build_paths = require("internal.build.paths")
 local protocol = require("internal.build.lsp.protocol")
 local session_fixture = require("internal.build.lsp.session_fixture")
 
---- The program itself, the system's shell, which runs its launcher, and a loopback a listener listens on.
+--- The program itself, the system's shell, which runs its launcher, and a loopback a listener listens on. The time is for
+--- macOS, where a stopped listener's port is in use for 30 s more, twice in one test.
 Test.policy{
+  timeout = 120,
   profiles = { "cosmic", "system" },
   grants = { { path = "o/bin", letters = "rx" } },
   loopback = { "127.0.0.1" },
