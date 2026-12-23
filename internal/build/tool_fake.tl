@@ -17,10 +17,10 @@
 ---   which it says so and ends with status 4);
 --- - `started`: writes that file, empty: whatever `trap` holds is held;
 --- - `starts`: starts the program at that path, in its own process group,
----   and sends it nothing before the end of this one, whose own end
----   sends it SIGTERM where it still runs;
+---   which this one's own end sends SIGTERM where it still runs;
 --- - `sleep_ms`: sleeps that long, and where `trap` ends the sleep, writes
----   the number of the signal it caught to `trapped`, where given.
+---   the number of the signal it caught to `trapped`, where given, and
+---   gives what `starts` started ten seconds to end first.
 ---
 --- Then it ends with `code`, 0 when not given. A key it does not know
 --- is refused, with status 1.
@@ -130,6 +130,13 @@ local function main(argv: {string}): integer
   if given.sleep_ms ~= nil and slept_into_a_signal(Clock.ms(given.sleep_ms), guard) then
     if given.trapped ~= nil and guard ~= nil then
       assert(Fs.write(given.trapped, tostring(guard:cancelled())))
+    end
+    -- The SIGTERM of this one's end, close behind a signal sent to both, would be the last one the other caught.
+    local deadline = Clock.monotonic_ns() + Clock.seconds(10)
+    while begun ~= nil and Clock.monotonic_ns() < deadline do
+      local state, _ = begun:try_wait()
+      if state == nil or state.finished then break end
+      local _, _ = Clock.sleep(Clock.ms(5))
     end
     return given.trap or 0
   end
