@@ -1,4 +1,4 @@
---- `cosmic todos [--overlay DIR] <command>`: the TODOs of the tree, and
+--- `cosmic todos [--overlay DIR] [--oldest | <command> ...]`: the TODOs of the tree, and
 --- optionally a folder of JSON items beside them. `list [path | words...]`
 --- shows every `TODO:` comment in the tree, as file:line, with the date and commit git blames its
 --- first line on -- in a git repository only: elsewhere git is not
@@ -21,17 +21,19 @@
 --- also shows the items there, one JSON file each for an idea, a
 --- friction or a flaky test, and the other commands read and write them
 --- (`add`, `search`, `show`, `done`, `promote` for a TODO ... : `cosmic
---- todos <command> --help`). `cosmic todos` alone names no command and
---- fails. The tree is found as `test` finds it.
+--- todos <command> --help`). `cosmic todos` alone is `cosmic todos list`,
+--- and takes its `--oldest`.
+--- The tree is found as `test` finds it.
 --- @public
 
 local Flags = require("cosmic.flags")
+local TodoItems = require("internal.build.todo_items_cli")
 
 local command: Flags.Command = {
   about = "TODOs of the tree, and a folder of items",
-  usage = "[--overlay DIR] <command> [path | words...]",
+  usage = "[--overlay DIR] [--oldest | <command> [words...]]",
   examples = {
-    { line = "list", about = "every TODO of the tree" },
+    { line = "", about = "every TODO of the tree" },
     { line = "--overlay ideas list perf", about = "TODOs and items about perf" },
     { line = "--overlay ideas show agent-sort-lines", about = "one item in full" },
   },
@@ -41,21 +43,7 @@ local command: Flags.Command = {
       about = "a folder of JSON items to show and change beside the TODOs (default: $TODO_DIR; \"\" for none)",
     },
   },
-  -- The command and its words are read by `cosmic todos <command> --help` itself.
-  rest = function(argv: {string}, from: integer): integer?
-    local slot = from
-    while argv[slot] ~= nil do
-      local word = argv[slot]
-      if word == "--overlay" then
-        slot = slot + 2
-      elseif word:sub(1, 10) == "--overlay=" then
-        slot = slot + 1
-      else
-        return slot
-      end
-    end
-    return nil
-  end,
+  subcommands = TodoItems.commands,
 }
 
 return command

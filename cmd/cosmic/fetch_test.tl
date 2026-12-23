@@ -97,6 +97,15 @@ local function test_a_matching_digest_delivers_the_body(tmp: string)
   assert(assert(Fs.read(path)) == "hello")
 end
 
+--- A private file that a fetch writes again stays private.
+local function test_a_file_written_over_keeps_its_permissions(tmp: string)
+  local path = tmp .. "/private.txt"
+  assert(Fs.write(path, "old", 0x180)) -- 0600
+  local filed = run({ url, "-o", path }, { reply("200 OK", "", "hello") })
+  assert(filed.code == 0 and assert(Fs.read(path)) == "hello", filed.err)
+  assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
+end
+
 local function test_a_digest_mismatch_names_both_and_sends_nothing(tmp: string)
   local wrong = string.rep("0", 64)
   local right = Hash.hex_sha256("hello")

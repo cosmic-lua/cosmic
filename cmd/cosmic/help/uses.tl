@@ -1,4 +1,4 @@
---- `cosmic uses <sym> [path...]`: every place that refers to a
+--- `cosmic uses [options] <symbol> [path...]`: every place that refers to a
 --- symbol, as file:line -- only those under the paths, when given --
 --- each link to it, in a comment or a Markdown file, marked `link`.
 --- A place is a read or a call of a member, through its module, an
@@ -28,7 +28,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "every place that refers to a symbol",
-  usage = "<symbol> [path...] | --unused [path...]",
+  usage = "[options] <symbol> [path...] | --unused [path...]",
   examples = {
     { line = "Fs.read", about = "every place that refers to Fs.read" },
     { line = "--unused", about = "each exported function no other file uses, tests and main left out" },

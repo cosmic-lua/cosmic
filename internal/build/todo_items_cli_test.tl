@@ -1,7 +1,7 @@
 local Code = require("internal.build.todo_code")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Items = require("internal.build.todo_items_cli")
+local Items = require("internal.build.todo_items_cli").run
 local Test = require("cosmic.test")
 
 --- Nothing beyond its closure: the tests write only to their own temp folders.
