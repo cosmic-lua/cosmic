@@ -417,21 +417,24 @@ local function send_body(conn: Net.Conn, meter: Meter.Gauge, body: string | Stre
     sending.ended = true
     return
   end
-  meter:ask()
-  local whole, trouble = Upload.pour(body, length, function(chunk: string): boolean
-    if chunk == "" then return true end
-    if length == nil then chunk = ("%x\r\n"):format(#chunk) .. chunk .. "\r\n" end
-    meter:given()
-    local wrote = push(conn, meter, chunk)
+  local upload = Upload.body(body, length)
+  local whole: boolean? = nil
+  while whole == nil and upload.trouble == nil do
     meter:ask()
-    return wrote
-  end)
-  meter:given()
+    local chunk, _ = upload:read()
+    meter:given()
+    if chunk == false then
+      whole = true
+    elseif chunk ~= nil then
+      if length == nil then chunk = ("%x\r\n"):format(#chunk) .. chunk .. "\r\n" end
+      if not push(conn, meter, chunk) then whole = false end
+    end
+  end
   if whole == true and length == nil then whole = push(conn, meter, "0\r\n\r\n") end
   if whole ~= nil then
     sending.whole = whole
   elseif not sending.over then
-    sending.trouble = trouble
+    sending.trouble = upload.trouble
     -- Before the body's end, so the server never takes it as whole,
     -- and the exchange's read ends.
     local _, _ = conn:abort()
