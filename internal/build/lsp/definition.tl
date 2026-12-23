@@ -5,7 +5,7 @@
 ---
 --- - A name that refers to a local, a parameter, a function or a type of the document: where that binding is declared.
 --- - A type path ([`Stream.Reader`]) at its last name: the declaration of the type it names, in the module that declares it.
---- - A field, a method or an enum value (`shapes.sides`, `r:area()`, `{ sides = 3 }`, [`Color.red`]): where the type the
+--- - A field, a method or an enum value (`shapes.sides`, `r:area()`, `{ sides = 3 }`, `Color.red`): where the type the
 ---   object has (or the interface it lists) declares it, or the `function R.f()` that adds it, in the module that
 ---   declares the type.
 --- - A name that is declared where it stands (a binding, the name in a `function R.f`): itself.
@@ -32,8 +32,8 @@
 --- tool carries ([`source.places`]), and its location is a file the tool writes below the build directory with the
 --- module's text, or the header of a module generated from one ([`source.extracted`]), the binary having no source tree to
 --- point at.
---- A place in the document is found in the text the checker read, which a build rewrites (the `splices` of
---- [`check.Reading`]), and put back in the document's own text.
+--- A place in the document is found in the text the checker read, which a build rewrites, and put back in the document's
+--- own text ([`Driver.read_byte`], [`Driver.placed`]).
 
 local Ast = require("lang.ast")
 local Driver = require("internal.build.driver")
@@ -41,13 +41,11 @@ local Lexer = require("lang.lexer")
 local Node = require("internal.build.syntax_node")
 local Places = require("internal.build.syntax_places")
 local Report = require("internal.build.syntax_report")
-local ShapeSpecs = require("internal.build.syntax_shape_specs")
 local Types = require("lang.types")
 local check = require("internal.build.lsp.check")
 local lines = require("internal.build.lsp.lines")
 local protocol = require("internal.build.lsp.protocol")
 local source = require("internal.build.lsp.source")
-local syntax_read = require("internal.build.lsp.syntax_read")
 
 local record definition
   --- A module's text, and what its sites are in.
@@ -55,12 +53,10 @@ local record definition
     module: string
     --- The text the person has: the document's own, or the module's file.
     original: string
-    --- What was put in `original` to make the text its sites are bytes of, as [`check.Reading`] has it: none for a file.
-    splices: {ShapeSpecs.Splice}
     uri: string
   end
 
-  --- Where a name is declared: the byte `offset` of the text of `place` (as spliced) its `length` bytes start at.
+  --- Where a name is declared: the byte `offset` of the text of `place` its `length` bytes start at.
   record Site
     place: Place
     offset: integer
@@ -91,7 +87,8 @@ local base_of <const> = Ast.base
 --- The site of the token `token` of the chunk the document's check read.
 local function site_of_token(request: Request, token: integer): Site
   local tokens = request.outcome.chunk.tokens
-  return { place = request.here, offset = Lexer.offset(tokens, token), length = Lexer.length(tokens, token) }
+  local at = Driver.placed(request.outcome, Lexer.offset(tokens, token), Lexer.length(tokens, token))
+  return { place = request.here, offset = at.offset, length = at.length }
 end
 
 --- The site of `spot`, a place in the module `module` whose places are `placed` ([`source.places`]).
@@ -111,14 +108,14 @@ local function spot_site(request: Request, module: string, placed: source.Placed
     local character = spot.column - 1
     local range = protocol.range({ line = spot.line - 1, character = character },
       { line = spot.line - 1, character = character + spot.length })
-    return { place = { module = module, original = "", splices = {}, uri = uri }, offset = 0, length = spot.length,
+    return { place = { module = module, original = "", uri = uri }, offset = 0, length = spot.length,
       range = range }
   end
   local text = placed.text()
   if text == nil then return nil end
   local start = lines.checker_starts(text)[spot.line]
   if start == nil then return nil end
-  return { place = { module = module, original = text, splices = {}, uri = uri },
+  return { place = { module = module, original = text, uri = uri },
     offset = start + spot.column - 1, length = spot.length }
 end
 
@@ -241,12 +238,14 @@ local function chain(chunk: Ast.Chunk, tok: integer): {Ast.Node}
   end
 end
 
---- The tokens the byte `offset` of the checker's text is in, or at the end of: the one it is in first.
-local function tokens_at(tokens: Lexer.Tokens, offset: integer): {integer}
+--- The tokens that hold the byte `next_byte` of the checker's text, then the byte `last_byte`: those of the byte the cursor is before and
+--- of the one it is after, each nil where the checker's text has none.
+local function tokens_at(tokens: Lexer.Tokens, next_byte: integer?, last_byte: integer?): {integer}
   local out: mut {integer} = {}
   local count = Lexer.count(tokens)
   --- The last token that starts at or before `at`, if `at` is one of its bytes.
-  local function holding(at: integer): integer?
+  local function holding(at: integer?): integer?
+    if at == nil then return nil end
     local low, high = 1, count
     local found: integer = 0
     while low <= high do
@@ -263,9 +262,9 @@ local function tokens_at(tokens: Lexer.Tokens, offset: integer): {integer}
     end
     return found
   end
-  local here = holding(offset)
+  local here = holding(next_byte)
   if here ~= nil then out[#out + 1] = here end
-  local before = holding(offset - 1)
+  local before = holding(last_byte)
   if before ~= nil and before ~= here then out[#out + 1] = before end
   return out
 end
@@ -341,8 +340,8 @@ local function range_of(request: Request, site: Site): protocol.Range
   local last = first + math.max(site.length, 1) - 1
   local split = lines.lines_of(place.original)
   return protocol.range(
-    lines.position(split, syntax_read.unspliced(place.splices, first), request.encoding),
-    lines.position(split, syntax_read.unspliced(place.splices, last) + 1, request.encoding))
+    lines.position(split, first, request.encoding),
+    lines.position(split, last + 1, request.encoding))
 end
 
 --- The location of the declaration of the name at `where` in `document`, whose characters count in `encoding`'s units, or
@@ -355,13 +354,13 @@ function definition.at(checker: check.Checker, document: check.Document, where: 
   local line = split.texts[where.line + 1]
   local start = split.starts[where.line + 1]
   if line == nil or start == nil then return nil end
-  local offset = check.checker_offset(reading, start + lines.byte_of(line, where.character, encoding) - 1)
   local outcome = reading.outcome
+  local offset = start + lines.byte_of(line, where.character, encoding) - 1
   local request: Request = {
     checker = checker, outcome = outcome, encoding = encoding,
-    here = { module = outcome.module, original = document.text, splices = reading.splices, uri = document.uri },
+    here = { module = outcome.module, original = document.text, uri = document.uri },
   }
-  for _, tok in ipairs(tokens_at(outcome.chunk.tokens, offset)) do
+  for _, tok in ipairs(tokens_at(outcome.chunk.tokens, Driver.read_byte(outcome, offset), Driver.read_byte(outcome, offset - 1))) do
     local site = target(request, tok)
     if site ~= nil then return { uri = site.place.uri, range = range_of(request, site) } end
   end

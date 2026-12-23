@@ -276,7 +276,7 @@ local class Conn is Connection.Carrier
       stack:settle()
       if ok and chunk is string then return chunk end
       if tcb.read_shut or tcb.fin_received then return false end
-      if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
+      if tcb.failure ~= "" then return nil, tcb:failed() end
       if tcb.state == "CLOSED" then return false end
       local waited, why = tcb.waiters:wait(Clock.left(deadline))
       if waited == nil then return nil, why end
@@ -294,7 +294,7 @@ local class Conn is Connection.Carrier
     local at = 1
     while true do
       if self.closed then return nil, Failure.new("netstack: the connection is closed") end
-      if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
+      if tcb.failure ~= "" then return nil, tcb:failed() end
       if tcb.fin_queued or tcb.state == "CLOSED" then
         return nil, Failure.new("netstack: the connection is shut for writing")
       end
@@ -309,7 +309,7 @@ local class Conn is Connection.Carrier
           local ok, err = pcall(tcb.push, tcb, piece, stack.clock())
           if not ok then stack:broke(tcb, err) end
           stack:settle()
-          if not ok then return nil, Failure.of_words(tcb.failure) end
+          if not ok then return nil, tcb:failed() end
         end
       end
       -- The peer's ACKs may have come within the push (a peer that
@@ -1338,7 +1338,7 @@ local class Stack
         return nil, waiting
       end
     end
-    if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
+    if tcb.failure ~= "" then return nil, tcb:failed() end
     if tcb.state == "CLOSED" then
       return nil, Failure.new("netstack: the connection closed as it opened")
     end

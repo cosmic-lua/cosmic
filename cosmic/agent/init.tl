@@ -380,6 +380,9 @@ local record Agent
     output: number
     --- USD a million tokens read from the cache.
     cache_read: number
+    --- The prices of a whole request whose prompt is over 100,000 tokens, those read from and written to the cache
+    --- included: nil where a long prompt costs no more a token.
+    long?: Agent.Price
   end
 
   --- An agent: one conversation, how it calls the API, and how it is
@@ -493,6 +496,9 @@ local record Agent
     --- Whether the last request was refused as one that does not fit the model's context is, however few tokens it
     --- counts for here.
     mut refused: boolean
+    --- The most tokens a reply may be for the rest of the turn, once a request was refused as one the credit left does
+    --- not pay for in whole (HTTP 402); nil where none was.
+    mut affordable?: integer
     --- The most each turn may spend ([`Agent.Budget`]); nil for no limit.
     mut budget?: Budget
 
@@ -524,7 +530,7 @@ local record Agent
     settle: function(Session): boolean, string
     --- Sends the conversation as the last request sent it, to the user's
     --- last word, asking for no reply: the cache keeps it 5 minutes more,
-    --- for 0.05x of its input price, where writing it again costs 1.25x.
+    --- for 0.05x of its input price (0.1x on Haiku), where writing it again costs 1.25x.
     --- Call it while the user is idle, before 5 minutes pass from
     --- `sent_ns`: true, or false and why. Nothing is sent, and true
     --- comes back, where `sent_ns` is nil.
@@ -575,7 +581,7 @@ Agent.BUDGET_SPENT = "the turn's budget is spent"
 local RESTARTS <const> = 5
 --- Why a turn ended, where the user stopped it.
 local STOPPED <const> = "stopped by the user"
--- The list prices, 2026-11 (`cosmic docs cosmic.agent.sessions` says how a request's cost is kept),
+-- The list prices, 2026-12 (`cosmic docs cosmic.agent.sessions` says how a request's cost is kept),
 -- with the models `fallbacks = "default"` can serve in their place: Opus 5
 -- and Opus 4.8 for Opus 5.5, Sonnet 5 for Sonnet 5.5.
 --- The prices, by the model as the API names it.
@@ -585,8 +591,11 @@ local PRICES <const>: {string: Agent.Price} = {
   ["claude-opus-5"] = { input = 5, output = 25, cache_read = 0.5 },
   ["claude-opus-4-8"] = { input = 5, output = 25, cache_read = 0.5 },
   ["claude-sonnet-5"] = { input = 2, output = 10, cache_read = 0.2 },
-  ["claude-haiku-5-5"] = { input = 0.1, output = 0.5, cache_read = 0.01 },
+  ["claude-haiku-5-5"] = { input = 0.1, output = 0.5, cache_read = 0.01,
+    long = { input = 0.5, output = 2.5, cache_read = 0.05 } },
 }
+--- The most tokens a prompt may hold before [`Agent.Price`]'s `long` prices apply.
+local SHORT_PROMPT <const> = 100000
 
 local MAX_TOKENS <const> = 32000
 --- The most a summary of the conversation may be, where the provider's server compacts none.
@@ -1102,6 +1111,7 @@ local function input_of(s: Agent.Session, upto?: integer, cut?: integer): Provid
   elseif cut ~= nil then
     most = SUMMARY_TOKENS
   end
+  most = math.min(most, s.affordable or most)
   return { model = s.model, effort = s.effort, system = s.system, where = s.where,
     tools = Tools.definitions(s.tools, s.commands), messages = sent,
     max_tokens = most,
@@ -1117,8 +1127,8 @@ end
 
 --- What `usage` costs on `model`, in USD: nil for a model with no price.
 function Agent.cost(model: string, usage: {string: Json.Value}): number?
-  local p = PRICES[model]
-  if p == nil then return nil end
+  local listed = PRICES[model]
+  if listed == nil then return nil end
   local function n(v?: Json.Value): number return if v is number then v else 0 end end
   local input, output, read = n(usage["input_tokens"]), n(usage["output_tokens"]), n(usage["cache_read_input_tokens"])
   local five, hour = n(usage["cache_creation_input_tokens"]), 0.0
@@ -1126,14 +1136,16 @@ function Agent.cost(model: string, usage: {string: Json.Value}): number?
   if split ~= nil then
     five, hour = n(split["ephemeral_5m_input_tokens"]), n(split["ephemeral_1h_input_tokens"])
   end
+  local p = if input + read + five + hour > SHORT_PROMPT then listed.long or listed else listed end
   return (input * p.input + output * p.output + read * p.cache_read + five * 1.25 * p.input + hour * 2 * p.input) / 1e6
 end
 
 --- What a reply's `usage` costs, in USD, where `model` sent it:
 --- after a fallback, each attempt of `usage.iterations` at its own
 --- model's price, the declined ones too (an upper bound: some declines
---- before any output are not billed). Nil where an attempt's model has
---- no price.
+--- before any output are not billed). An attempt's prompt is taken as a
+--- request's own, where a long prompt costs more ([`Agent.Price`]'s
+--- `long`). Nil where an attempt's model has no price.
 function Agent.billed(model: string, usage: {string: Json.Value}): number?
   local attempts, _ = Json.to_array(usage["iterations"])
   if attempts == nil or #attempts == 0 then return Agent.cost(model, usage) end
@@ -1543,7 +1555,8 @@ local function nearly_spent(s: Agent.Session, spent: Spent): string?
     "you have."
 end
 
---- How many times a turn may send a refused request again only because the model is now known to take less.
+--- How many times a turn may send a refused request again only because the model is now known to take less. It may send
+--- one refused for the credit left as many times in a row.
 local SHORTER_MOST <const> = 3
 
 --- Runs the loop from where `s` is, until the model ends its turn, or
@@ -1608,6 +1621,24 @@ local function learn_refused(s: Agent.Session, r: Sessions.Request, reads: integ
   if context >= (s.context or math.maxinteger) then return false end
   -- The next turn asks the API again where none is named.
   s.context, s.context_of = context, if named ~= nil then model_of(s) else nil end
+  return true
+end
+
+--- The most tokens a reply may be once the provider refused to serve a longer one on the credit left, which it counts at
+--- the price of a whole reply: most replies are far shorter.
+local CHEAP_TOKENS <const> = 8000
+--- The least a reply is asked for on the credit left: with fewer, a turn gets nowhere.
+local LEAST_CHEAP <const> = 2000
+
+--- Has `s` ask for shorter replies this turn, once `r` was refused as one the credit left does not pay for: as many
+--- tokens as the refusal says it does (`You requested up to 32000 tokens, but can only afford 6174`), of
+--- [`CHEAP_TOKENS`]. Whether that is fewer than `r` asked for.
+local function learn_afford(s: Agent.Session, r: Sessions.Request): boolean
+  if r.status ~= 402 then return false end
+  local named = (r.reply or ""):match("can only afford (%d+)")
+  local most = math.min(CHEAP_TOKENS, (if named ~= nil then math.tointeger(tonumber(named)) else nil end) or CHEAP_TOKENS)
+  if most < LEAST_CHEAP or most >= r.max_tokens then return false end
+  s.affordable = most
   return true
 end
 
@@ -1713,8 +1744,11 @@ local function loop(s: Agent.Session): boolean, string
   local cut_off_before = false
   -- How many times one was sent again only to ask for fewer tokens.
   local shorter = 0
+  -- How many times in a row one was sent again for fewer tokens on the credit left.
+  local cheaper = 0
   -- Whether the last request was sent once more, as its reply failed before any piece of it came.
   local sent_again = false
+  s.affordable = nil
   learn_context(s)
   learn_read(s)
   while true do
@@ -1773,6 +1807,12 @@ local function loop(s: Agent.Session): boolean, string
           continue
         end
       end
+      -- One refused for the credit left cost nothing either, and a shorter reply may be paid for.
+      if summary_over == nil and cheaper < SHORTER_MOST and not stopped(s) and learn_afford(s, request) then
+        cheaper = cheaper + 1
+        local _, _ = keep_request(s, request)
+        continue
+      end
     end
     spend(spent, request)
     if reply == nil then
@@ -1791,7 +1831,7 @@ local function loop(s: Agent.Session): boolean, string
       end
       return false, why
     end
-    s.refused, sent_again = false, false
+    s.refused, sent_again, cheaper = false, false, 0
     local content, _ = Json.to_array(reply["content"])
     local said = Json.array(content or {})
     -- An empty reply is no turn: the API takes no empty assistant message back.
@@ -1981,7 +2021,9 @@ local function loop(s: Agent.Session): boolean, string
     if stop_reason == "refusal" then return finish(s, false, "the model refused") end
     -- A call that max_tokens cut off is told to the model, which sends it again: the turn goes on.
     if stop_reason == "max_tokens" and next(bad_calls) == nil then
-      return finish(s, false, "the reply ran past max_tokens")
+      return finish(s, false, "the reply ran past max_tokens" ..
+          (if s.affordable == request.max_tokens then ", which a refusal for the credit left lowered to " ..
+              tostring(s.affordable) else "" end))
     end
     if #results == 0 then
       if stopped(s) then return stop(s) end
@@ -2097,6 +2139,7 @@ local class AgentSession is Agent.Session
   mut holds_audio: boolean
   mut summary_failures: integer
   mut refused: boolean
+  mut affordable?: integer
   mut budget?: Agent.Budget
 
   function prompt(self, text: string, attachments?: {Attachment.Item}): boolean, string
@@ -2173,7 +2216,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
     sent_ns = nil, read = nil, read_to = nil, context = nil, context_of = nil,
-    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false,
+    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false, affordable = nil,
     budget = options.budget,
   }
   return agent

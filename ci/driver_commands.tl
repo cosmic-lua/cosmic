@@ -27,35 +27,16 @@ local PrereleaseFollow = require("ci.prerelease_follow")
 local PrereleaseGate = require("ci.prerelease_gate")
 local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
-local Runner = require("ci.runner")
 local Runs = require("ci.runs")
-local Report = require("ci.report")
 local State = require("ci.state")
 local Train = require("ci.train")
 local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
 local RefCaches = require("ci.ref_caches")
 local Verdicts = require("ci.verdicts")
+local ZigCopy = require("ci.zig_copy")
 local ZigMirrors = require("ci.zig_mirrors")
-local ZigPrune = require("ci.zig_prune")
 local ZigRestat = require("ci.zig_restat")
-
-local function run(argv: {string}): integer
-  local phase, timeout_text, executable = argv[1], argv[2], argv[3]
-  assert(phase and timeout_text and executable,
-    "usage: driver.tl run PHASE TIMEOUT_NS -- EXECUTABLE [ARG...]")
-  local timeout = math.tointeger(tonumber(timeout_text))
-  assert(timeout ~= nil and timeout >= 0, "timeout must be a non-negative integer")
-  local context = Context.read()
-  local command: mut {string} = { executable }
-  for index, argument in ipairs(argv) do
-    if index >= 4 then command[#command + 1] = argument end
-  end
-  local runner: Runner.Context = { database = context.db, worker = context.worker,
-    run = context.run, attempt = context.attempt, candidate = context.root }
-  return Runner.operation(runner, phase, { argv = command, cwd = context.root,
-    timeout_ns = timeout }).code
-end
 
 local function clean(value: string): string
   local without_pipes = value:gsub("|", "\\|")
@@ -95,9 +76,7 @@ local function summarize(_argv: {string}): integer
       end
       lines[#lines + 1] = "| " .. table.concat(cells, " | ") .. " |\n"
     end
-    -- Each suite's row (orchestration's `record_suite`), for a reader
-    -- and for `report`, which reads the same rows from the uploaded
-    -- database.
+    -- Each suite's row (orchestration's `record_suite`).
     if #suites > 0 then
       lines[#lines + 1] = "\n## Cosmic CI suites\n\n"
       lines[#lines + 1] = SuiteOutput.markdown(suites)
@@ -111,7 +90,7 @@ end
 --- its handler, which gets the words after the command. A command that
 --- takes options names them in `spec` and is run by `options`, given what
 --- its line held; the rest take none, so a word that begins with "-" goes
---- after a "--": `run`'s command line does.
+--- after a "--": `identity-run`'s command line does.
 local record DriverCommands
   record Command
     about: string
@@ -126,8 +105,6 @@ end
 local type Command = DriverCommands.Command
 
 local commands: {string:Command} = {
-  run = { about = "run a command as one recorded operation of the phase",
-    usage = "PHASE TIMEOUT_NS -- EXECUTABLE [ARG...]", handler = run },
   summarize = { about = "write the operations recorded so far as a table",
     usage = "", handler = summarize },
   failures = { about = "say again what the job's failed commands said of why, at the end of its log",
@@ -146,8 +123,6 @@ local commands: {string:Command} = {
     usage = "LEG SHA FILE", handler = Carry.keys_command },
   ["github-reach"] = { about = "fail where the pinned driver gets no answer from GitHub's API",
     usage = "", handler = GithubReach.command },
-  ["zig-prune"] = { about = "remove the zig build outputs no manifest of a current step vouches for",
-    usage = "", handler = ZigPrune.prune_command },
   ["zig-restat"] = { about = "take restored zig caches' new inodes into their manifests",
     usage = "", handler = ZigRestat.restat_command },
   ["ceilings-base"] = { about = "name the merge base of this commit with main, which the format check holds the markers to",
@@ -167,7 +142,7 @@ local commands: {string:Command} = {
   ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in the new grammar, each alone",
     usage = "[ROOT]", handler = Islands.command },
   platform = { about = "run one phase of this worker's platform job",
-    usage = "PHASE [ARG]", handler = Orchestration.platform },
+    usage = "PHASE", handler = Orchestration.platform },
   provenance = { about = "check that every worker tested the same bytes",
     usage = "", handler = Orchestration.provenance },
   ["prerelease-stage"] = { about = "check every worker's product and stage the prerelease",
@@ -198,6 +173,8 @@ local commands: {string:Command} = {
     usage = "", handler = Images.build_command },
   ["image-publish"] = { about = "join one image's architectures under one tag",
     usage = "", handler = Images.publish_command },
+  ["zig-copy"] = { about = "publish this project's copy of the zig release bin/zig.pin names, where there is none yet",
+    usage = "", handler = ZigCopy.command },
   ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
     usage = "", handler = ZigMirrors.command },
   ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
@@ -207,8 +184,6 @@ local commands: {string:Command} = {
     options = function(got: Flags.Parsed): integer return HandOver.command(got) end },
   failed = { about = "say what the failed jobs of a run of ci.yml said failed, and which tests main's newest full run failed too, from GitHub's API",
     usage = "RUN", handler = function(words: {string}): integer return Failed.command(words) end },
-  report = { about = "print CI's recent runs' times and suites, from GitHub's API",
-    usage = "[options]", spec = Report.spec(), options = Report.command },
 }
 
 DriverCommands.commands = commands

@@ -1,7 +1,7 @@
---- The speed of the scope builder ([`lang.scopes`]), held to ratios and never
---- to a clock: a slow machine slows every side of a ratio alike. Building the
+--- The speed of the scope builder ([`lang.scopes`]), held to counts of its
+--- work and never to a clock. Building the
 --- scopes of a parsed program costs a fraction of parsing it, and four times
---- the input costs about four times the time, for each form that could cost
+--- the input costs about four times as much, for each form that could cost
 --- more than its length (a long chain, a block of many locals, many functions
 --- that capture one variable, many assignments to it, unknown names that each
 --- ask for the nearest name, types used before they are declared).
@@ -50,7 +50,7 @@ local function parsed(source: string): Parser.Parsed
 end
 
 local function test_building_scopes_costs_a_fraction_of_parsing()
-  local source = SAMPLE:rep(100)
+  local source = SAMPLE:rep(20)
   local lexed = Lexer.lex(source, "t.tl")
   local chunk = Parser.parse(lexed, "t.tl", "tl").chunk
   assert(#Scopes.build(chunk, "t.tl", GLOBALS).errors == 0, "the sample resolves clean")
@@ -58,7 +58,7 @@ local function test_building_scopes_costs_a_fraction_of_parsing()
     local _ = Parser.parse(lexed, "t.tl", "tl")
   end, function()
     local _ = Scopes.build(chunk, "t.tl", GLOBALS)
-  end, 2)
+  end, 1)
   assert(ok, "building " .. why)
 end
 
@@ -111,15 +111,15 @@ local FORMS <const>: {string: function(n: integer): string} = {
   end,
 }
 
-local function test_four_times_the_input_costs_about_four_times_the_time_for_each_form()
+local function test_four_times_the_input_costs_about_four_times_as_much_for_each_form()
   for name, form in pairs(FORMS) do
-    local small_chunk = parsed(form(15)).chunk
-    local large_chunk = parsed(form(60)).chunk
+    local small_chunk = parsed(form(5)).chunk
+    local large_chunk = parsed(form(20)).chunk
     local ok, why = Speed.within(function()
       local _ = Scopes.build(small_chunk, "t.tl", GLOBALS)
     end, function()
       local _ = Scopes.build(large_chunk, "t.tl", GLOBALS)
-    end, 10)
+    end, 6)
     assert(ok, name .. ": four times the input " .. why)
   end
 end

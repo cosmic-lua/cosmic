@@ -486,12 +486,22 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
   local before = #ctx.errors
   local tag = if (tested.tag == "named") and tested.decl.kind == "record" then Tests.record_tag(ctx, value, tested) else nil end
   local untold: Type? = nil
+  -- The class whose metatable the test reads: the type tested, or a member of the union it is an alias of that no test
+  -- there can tell.
+  local class: Types.Named? = nil
+  if (tested.tag == "named") and tested.decl.kind == "class" then
+    class = tested
+  end
   if (tested.tag == "union") then
     -- An alias of a union is tested for each member, and a record among them by a test the code generator writes for
     -- the alias wherever it is used: none is written, and the test is refused.
     for _, m in ipairs(members_of(store, tested)) do
       if untold == nil and (m.tag == "named") and m.decl.kind == "record" and not m.value then
         untold = m
+      end
+      if class == nil and (m.tag == "named") and m.decl.kind == "class" and
+          (#m.args > 0 or TableLiterals.out_of_reach(ctx, m.decl) ~= "") then
+        class = m
       end
     end
   end
@@ -518,12 +528,13 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
     else
       refuse((if word:sub(1, 1) == "i" then "an " else "a " end) .. word .. " leaves nothing to test")
     end
-  elseif (tested.tag == "named") and tested.decl.kind == "class" and TableLiterals.out_of_reach(ctx, tested.decl) ~= "" then
-    report(ctx, "class_scope", node, written .. " tests the metatable of " ..
-        TableLiterals.out_of_reach(ctx, tested.decl),
-      TableLiterals.reach_fix(ctx, tested.decl, "test in " .. quoted(tested.decl.module) .. " with a function of the class (`function " ..
-          tested.decl.name .. ".owns(v: any): boolean`), and call it here"), { show(ctx, tested) })
-  elseif (tested.tag == "named") and tested.decl.kind == "class" and #tested.args > 0 then
+  elseif class ~= nil and TableLiterals.out_of_reach(ctx, class.decl) ~= "" then
+    local decl = class.decl
+    report(ctx, "class_scope", node, written .. " tests the metatable of " .. TableLiterals.out_of_reach(ctx, decl),
+      TableLiterals.reach_fix(ctx, decl, "test in " .. quoted(decl.module) .. " with a function of the class (`function " ..
+          decl.name .. ".owns(v: any): boolean`), and call it here" ..
+          (if tested.tag == "union" then ", beside a test of each other member" else "" end)), { show(ctx, tested) })
+  elseif class ~= nil and #class.args > 0 then
     refuse("the metatable tells the class and not its type arguments")
   elseif (tested.tag == "fn") then
     refuse("a function type is tested as `function` and its parameters go unchecked")

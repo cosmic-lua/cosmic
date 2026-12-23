@@ -35,14 +35,10 @@ local record Context
     "COSMIC_CI_NAMED_TESTS"
     --- `I/N`, the share of the checked narrowing run this job runs.
     "COSMIC_CI_NARROWING_SHARD"
-    --- "skip" leaves out the suite on the portable artifact.
-    "COSMIC_CI_PORTABLE_SUITE"
     --- "1" keys a leg's unsandboxed workers by what their tests declare.
     "COSMIC_CI_DECLARED_KEYS"
     --- The run's event, as its suites take it (ci.orchestration's `stands`).
     "COSMIC_CI_EVENT"
-    --- "run" gives the fixtures lanes of their own.
-    "COSMIC_CI_FIXTURE_BUDGET"
     --- How many legs' products the provenance join expects.
     "COSMIC_CI_PRODUCTS"
     --- "1" makes an unheld sandbox a failure.

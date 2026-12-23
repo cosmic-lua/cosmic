@@ -15,8 +15,8 @@
 --- puts in the Teal, not the template, and which are published at its
 --- start.
 ---
---- The text is checked after the rewrite a build makes of it first
---- ([`internal.build.syntax_shape_specs`]), so a column is the document's own. A `require`
+--- The text is checked after the rewrites a build makes of it first
+--- ([`TreeProgram.splice`]), and each place is told as the document's own ([`Driver.placed`]). A `require`
 --- is resolved from an open document, then the working database
 --- ([`internal.build.lsp.source`]), then the binary's own `cosmic.*` modules.
 ---
@@ -44,12 +44,10 @@ local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Driver = require("internal.build.driver")
 local type Derivation = require("internal.build.syntax_derivation")
-local ErrorRender = require("internal.build.error_render")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Node = require("internal.build.syntax_node")
 local Pipeline = require("internal.build.pipeline")
-local ShapeSpecs = require("internal.build.syntax_shape_specs")
 local type SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local Template = require("cosmic.template")
@@ -123,13 +121,9 @@ local record check
     checked: Checked
   end
 
-  --- What one check of a document found: what the checker and a build refuse of it, and the text and splices they are
-  --- positioned in.
+  --- What one check of a document found: what the checker and a build refuse of it, each at its place in the document.
   record Checked
     refusals: {plan.Refusal}
-    --- The Teal checked, after the build's rewrite: a template's is the Teal it compiles to.
-    text: string
-    splices: {ShapeSpecs.Splice}
     --- Whether the places found are in a template's Teal, not in the
     --- document's own text.
     generated: boolean
@@ -146,9 +140,6 @@ local record check
     --- The program's result for the document's module: its tree, scopes and the type of each node. It is the document's
     --- ([`Document`]'s `kept`), and outlives the check of another document.
     outcome: Driver.Outcome
-    --- What a build put in the document's text before the checker read it (the `text` of the outcome), the last first
-    --- ([`ShapeSpecs.Splice`]).
-    splices: {ShapeSpecs.Splice}
     --- The program the outcome is of ([`Checked`]'s `program`).
     program: Declarations.Program
   end
@@ -542,7 +533,6 @@ end
 --- does not parse, or that it refuses for more than its types; a probe ([`check.probe`]) is of the types of such a text, so
 --- it is told none of that and is checked as far as the parser recovered it.
 local function checked_of(checker: Checker, document: Document): Checked
-  local none: {ShapeSpecs.Splice} = {}
   local generated = document.name:match("%.tmpl$") ~= nil
   local text = document.text
   local kept = document.reading
@@ -564,19 +554,17 @@ local function checked_of(checker: Checker, document: Document): Checked
   if generated then
     local compiled, trouble = Template.compile(document.text, document.name, { dialects = nil })
     if compiled == nil then
-      return { refusals = with_banner({ plan.refusal_of(tostring(trouble)) }), text = text, splices = none, generated = false,
+      return { refusals = with_banner({ plan.refusal_of(tostring(trouble)) }), generated = false,
         outcome = nil, program = nil }
     end
     text = compiled
   end
-  --- What was found, its places in `spliced` as spliced by `splices`.
-  local function checked(refusals: {plan.Refusal}, spliced: string, splices: {ShapeSpecs.Splice},
-                         outcome?: Driver.Outcome, declarations?: Declarations.Program): Checked
-    return { refusals = with_banner(refusals), text = spliced, splices = splices, generated = generated, outcome = outcome,
-      program = declarations }
+  --- What was found.
+  local function checked(refusals: {plan.Refusal}, outcome?: Driver.Outcome, declarations?: Declarations.Program): Checked
+    return { refusals = with_banner(refusals), generated = generated, outcome = outcome, program = declarations }
   end
   -- A file of a pair the stage refused, or a declaration that names no kind, is told so at its first line, whatever else it holds.
-  if told ~= nil then return checked({ plan.refusal_of(told) }, text, none) end
+  if told ~= nil then return checked({ plan.refusal_of(told) }) end
   local named = plan.named(document.name, text)
   local path, kind = named.path, named.kind
   local listed = source.module(checker.source, document.name)
@@ -587,44 +575,35 @@ local function checked_of(checker: Checker, document: Document): Checked
   local parse: SourceParse.Reading = if kept ~= nil and kept.text == text then kept else { text = text, parsed = Node.parsed(text, document.name) } end
   if document.probe == true then
     local probed = program_with(checker, document, path, kind, text, parse)
-    -- Where one call is refused, none is completed, and what they return has no type of its own.
-    local found = syntax_read.splices(probed.build, document.name, text, path, function() end, true)
-    local splices = if found.refusal == nil then found.splices else none end
-    local spliced = syntax_read.applied(text, splices)
-    if #splices > 0 then held.respell(probed, spliced) end
-    return checked({}, spliced, splices, probed.build:result(path, true, true), probed.build.program)
+    -- What a call that is not completed returns has no type of its own.
+    local _, _ = TreeProgram.splice(probed.build, path, document.name, true)
+    return checked({}, probed.build:result(path, true, true), probed.build.program)
   end
   local planned = syntax_read.plan_of(document.name, text, path, kind, own_tree, generated, parse)
   remember(checker, document, planned.requires, planned.parsed and not generated, planned.chunk, planned.known)
   local refusals = planned.refusals
   local subject = planned.plan
-  if planned.halted and subject == nil then return checked(refusals, text, none) end
+  if planned.halted and subject == nil then return checked(refusals) end
   -- A build checks where every module's requires reach before it checks
   -- any, a declaration's aside ([`plans.collect`]), and stops there.
   if subject ~= nil and not analysis_schema.is_declaration(kind) then
     local placed = graph.refusals(checker.source, document.name, path, kind, planned.requires,
       opened_requires(checker, document), check.open_files(checker))
-    if #placed > 0 then return checked(placed, text, none) end
+    if #placed > 0 then return checked(placed) end
   end
-  if planned.halted then return checked(refusals, text, none) end
+  if planned.halted then return checked(refusals) end
   -- A text that does not parse halts the plan, so there is one here.
   local program = program_with(checker, document, path, kind, text, parse)
   local tally = checker.source.tally
-  local resolution = syntax_read.splices(program.build, document.name, text, path, function()
-    tally.whole_splices = tally.whole_splices + 1
-  end)
-  local unresolved = resolution.refusal
-  if unresolved ~= nil then
-    local shown = { { text = ErrorRender.line(document.name, unresolved), file = document.name, problem = unresolved } }
-    for _, refusal in ipairs(syntax_read.refusals_of(shown)) do
+  if text:find("record_of(", 1, true) ~= nil then tally.whole_splices = tally.whole_splices + 1 end
+  local spliced, unresolved = TreeProgram.splice(program.build, path, document.name)
+  if spliced == nil then
+    for _, refusal in ipairs(syntax_read.refusals_of({ unresolved })) do
       refusals[#refusals + 1] = refusal -- checked: view_written
     end
-    return checked(refusals, text, none)
+    return checked(refusals)
   end
-  local splices = resolution.splices
-  local spliced = syntax_read.applied(text, splices)
-  if #splices > 0 then held.respell(program, spliced) end
-  local reading = held.built(program, document.name, spliced, path, kind == "test")
+  local reading = held.built(program, document.name, text, path, kind == "test")
   local compiled = syntax_read.generated(assert(subject), reading, importer_hints(checker), planned.requires,
     function(name: string): boolean return checker.source.modules[name] ~= nil end,
     function(name: string): string?
@@ -635,7 +614,7 @@ local function checked_of(checker: Checker, document: Document): Checked
   for _, refusal in ipairs(compiled.refusals) do
     refusals[#refusals + 1] = refusal -- checked: view_written
   end
-  return checked(refusals, spliced, splices, program.build:result(path, true), program.build.program)
+  return checked(refusals, program.build:result(path, true), program.build.program)
 end
 
 --- What the stage lists `document` as, and whether the tree is cosmic's own: what a check reads of the document's own file
@@ -808,23 +787,13 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
   end
   local checked = checked_now(checker, document)
   local text_lines = lines.lines_of(document.text)
-  local starts = lines.checker_starts(checked.text)
+  local starts = lines.checker_starts(document.text)
   local out: mut {string} = {}
-  --- The byte of the document that the byte `at` of the checked text stands for.
+  --- `at`, held to the document.
   local function document_byte(at: integer): integer
     -- A place in a template's Teal is none in the template.
     if checked.generated then return 1 end
-    return syntax_read.unspliced(checked.splices, math.min(math.max(at, 1), #checked.text + 1))
-  end
-  --- `message` with each place it names told as the document's, which the checked text's are not where calls were completed in it.
-  local function in_document(message: string): string
-    if checked.generated or #checked.splices == 0 then return message end
-    return Driver.retold(message, function(y: integer, x: integer): (integer, integer)
-      local start = starts[y]
-      if start == nil then return y, x end
-      local at = lines.position(text_lines, document_byte(start + x - 1), "utf-8")
-      return at.line + 1, at.character + 1
-    end)
+    return math.min(math.max(at, 1), #document.text + 1)
   end
   --- The diagnostic of `refusal`: over the span the checker gave it, or the word at its line and column where it gave none.
   local function add(refusal: plan.Refusal)
@@ -856,7 +825,7 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
       -- A build refuses a warning as it does an error; the editor shows which it is.
       severity = if refusal.severity == "warning" then 2 elseif refusal.severity == "hint" then 4 else 1 end,
       source = "cosmic",
-      message = in_document(refusal.message),
+      message = refusal.message,
       code = refusal.code,
       relatedInformation = related,
     }
@@ -883,7 +852,7 @@ function check.read(checker: Checker, document: Document): check.Reading?
   local found = checked.outcome
   local declarations = checked.program
   if found == nil or declarations == nil or checked.generated then return nil end
-  return { outcome = found, splices = checked.splices, program = declarations }
+  return { outcome = found, program = declarations }
 end
 
 --- What completion reads of `document` when its own check read nothing ([`check.read`]), as a text being typed does not
@@ -915,16 +884,6 @@ end
 --- The SHA-256 of the text of `document`.
 function check.hash(document: Document): string
   return hash_of(document)
-end
-
---- The byte `offset` (from 1) of the text the reading was of, as the checker's text has it: a build put text in the one
---- the person has before the checker read it, which moves the bytes after it ([`Reading`]'s `splices`).
-function check.checker_offset(reading: check.Reading, offset: integer): integer
-  local moved = offset
-  for _, splice in ipairs(reading.splices) do
-    if splice.at < offset then moved = moved + #splice.text end
-  end
-  return moved
 end
 
 return check

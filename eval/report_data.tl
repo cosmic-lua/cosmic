@@ -28,6 +28,28 @@ local record Data
     refused: number
   end
 
+  --- What a solved task cost one tool: the dollars of its graded runs, failed ones too, over those that passed.
+  record Solved
+    --- The tool's name.
+    tool: string
+    --- Dollars for each run that passed.
+    cost: number
+    --- That cost against the first tool's, with its 95% interval; nil for the first, or where one solved nothing.
+    against?: string
+    --- The mean tokens of a graded run's first request, where it is known.
+    start?: number
+    --- The mean dollars its subagents spent, where they spent any.
+    subagents?: number
+  end
+
+  --- Where the text one tool's model read came from.
+  record Printed
+    --- The tool's name.
+    tool: string
+    --- "source tokens, source tokens", most first: about how many tokens of a run each source printed.
+    sources: string
+  end
+
   --- One tool over the tasks of one set: the tuned tasks, or the tasks held out from tuning.
   record SetTotal
     --- The tool's name.
@@ -164,6 +186,10 @@ local record Data
     effort: string?
     --- Each tool over every task.
     totals: {Total}
+    --- What a solved task cost each tool that solved one.
+    solved: {Solved}
+    --- Where the text each tool's model read came from, for the tools whose calls printed any.
+    printed: {Printed}
     --- Each tool over each set of tasks, when some are held out and some are tuned.
     sets: {SetTotal}
     --- Each tool that is not a control, against the controls' spread, when there are controls.

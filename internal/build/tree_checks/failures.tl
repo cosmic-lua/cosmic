@@ -99,10 +99,6 @@ local worded: {string} = {
   "cosmic.agent.sessions shown",
   "cosmic.agent.sessions start",
   "cosmic.agent.stream message",
-  "cosmic.fuzz Property.check",
-  "cosmic.fuzz replay",
-  "cosmic.log Logger.complain",
-  "cosmic.log Logger.say",
 }
 
 --- Each public function of `db` that answers a failure as words ([`tree_failures.words`]) and is not of `held` (by

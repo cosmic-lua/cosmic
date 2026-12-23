@@ -32,9 +32,9 @@
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local String = require("cosmic.string")
 local Maps = require("ci.maps")
-local ZigPrune = require("ci.zig_prune")
 local sys = require("cosmic.sys")
 
 local record ZigRestat
@@ -54,6 +54,71 @@ local record ZigRestat
   record Seen
     stat?: sys.Stat
   end
+
+  --- What a command of the driver came to: its exit status and what it said on standard output and on standard error.
+  record Command
+    code: integer
+    out: string
+    err: string
+  end
+
+  --- One file a manifest lists (std/Build/Cache.zig's `Manifest.File`):
+  --- where its record starts in the manifest's bytes (1-based), the
+  --- stat zig took of it (`mtime` in nanoseconds), its 16-byte digest,
+  --- its flags and the prefix they hold, and its path under that prefix.
+  record Record
+    at: integer
+    size: integer
+    inode: integer
+    mtime: integer
+    digest: string
+    flags: integer
+    prefix: integer
+    path: string
+  end
+
+  --- zig's `hasher_init` key (std/Build/Cache.zig), which a zig that
+  --- changes its manifests' format changes too: what keys a file's digest
+  --- (SipHash128-1-3 of its bytes) and an output's name.
+  key: function(): string
+end
+
+local KEY <const> = string.char(0x02, 0xe9, 0xfa, 0xfe, 0xe0, 0x95, 0x81, 0x55,
+  0xf5, 0x5a, 0x15, 0xcb, 0x4a, 0xf4, 0x00, 0x09)
+
+function ZigRestat.key(): string
+  return KEY
+end
+
+--- SipHash128-1-3 of `message` under the 16-byte `k`: zig's
+--- `crypto.auth.siphash.SipHash128(1, 3)`, 16 raw bytes.
+function ZigRestat.siphash128(k: string, message: string): string
+  return Hash.siphash(k, message, { compression = 1, finalization = 3, size = 16 })
+end
+
+--- The files a manifest's bytes `text` list, in order: nil and why
+--- where they do not read as zig's (std/Build/Cache.zig's
+--- `Manifest.File`, one after another, then a zero byte: a file's size,
+--- inode and mtime, 8 bytes each, its 16-byte digest, a flags byte
+--- holding its prefix in the high six bits, and its path, ended by a
+--- zero byte).
+function ZigRestat.records(text: string): {ZigRestat.Record}?, string
+  local records: mut {ZigRestat.Record} = {}
+  local at = 1
+  while at < #text do
+    if at + 41 > #text then return nil, "a file cut short at byte " .. tostring(at) end
+    local ends = text:find("\0", at + 41, true)
+    if ends == nil then return nil, "a path with no end at byte " .. tostring(at) end
+    local size, inode, mtime = string.unpack("<i8i8i8", text, at)
+    local flags = text:byte(at + 40)
+    if flags == nil then return nil, "a file cut short at byte " .. tostring(at) end
+    records[#records + 1] = { at = at, size = size, inode = inode, mtime = mtime,
+      digest = text:sub(at + 24, at + 39), flags = flags, prefix = flags >> 2,
+      path = text:sub(at + 41, ends - 1) }
+    at = ends + 1
+  end
+  if at ~= #text or text:byte(at) ~= 0 then return nil, "no closing zero byte" end
+  return records, ""
 end
 
 -- A record's flags: bit 0 a directory, bit 1 a stat-only file, whose
@@ -64,7 +129,7 @@ local metadata_flag <const> = 2
 --- The path a record names: its own when absolute, else under the root
 --- of its prefix -- the manifest's own cache for 2, `roots[prefix]`
 --- otherwise -- or nil where no root is known.
-local function located(record: ZigPrune.Record, own: string,
+local function located(record: ZigRestat.Record, own: string,
                        roots: {integer:string}): string?
   if record.path:sub(1, 1) == "/" then return record.path end
   local root = roots[record.prefix]
@@ -74,14 +139,14 @@ local function located(record: ZigPrune.Record, own: string,
   return root .. "/" .. record.path
 end
 
---- Takes into every manifest of `caches` the stat of each file still
---- what the manifest says (the module's doc). `roots` names each prefix's
+--- Takes into every manifest of `caches`, zig's cache directories, the
+--- stat of each file still what the manifest says (the module's doc). `roots` names each prefix's
 --- directory but a cache's own (std/Build/Cache.zig's `prefixes`: 0 the
 --- directory zig ran in, 1 zig's lib directory, 3 the global cache, 4
 --- the build root); a file under a prefix it does not name is left.
 --- nil and why where a cache cannot be read or a manifest does not read
 --- as zig's, having rewritten none.
-function ZigRestat.restat(caches: {ZigPrune.Cache}, roots: {integer:string}): ZigRestat.Result?, string
+function ZigRestat.restat(caches: {string}, roots: {integer:string}): ZigRestat.Result?, string
   local result: ZigRestat.Result = { records = 0, adopted = 0, rehashed = 0, left = 0,
     manifests = 0 }
   -- Each path's stat, or false where there is none; each re-hashed
@@ -90,22 +155,22 @@ function ZigRestat.restat(caches: {ZigPrune.Cache}, roots: {integer:string}): Zi
   local digests: mut {string:string} = {}
   local writes: mut {{string}} = {}
   for _, cache in ipairs(caches) do
-    local names, names_trouble = Fs.list(cache.path .. "/h")
+    local names, names_trouble = Fs.list(cache .. "/h")
     if names == nil then return nil, tostring(names_trouble) end
     for _, name in ipairs(names) do
       if #name == 32 and name:match("^%x+$") ~= nil then
-        local path = cache.path .. "/h/" .. name
+        local path = cache .. "/h/" .. name
         local text, text_trouble = Fs.read(path)
         if text == nil then return nil, path .. ": " .. tostring(text_trouble) end
         -- An empty manifest, a step's that never finished, lists nothing.
         if text ~= "" then
-          local records, trouble = ZigPrune.records(text)
+          local records, trouble = ZigRestat.records(text)
           if records == nil then return nil, path .. ": " .. trouble end
           local pieces: mut {string} = {}
           local from = 1
           for _, record in ipairs(records) do
             result.records = result.records + 1
-            local file = located(record, cache.path, roots)
+            local file = located(record, cache, roots)
             local stat: sys.Stat? = nil
             if file ~= nil and record.flags & (directory_flag | metadata_flag) == 0 then
               local seen = stats[file]
@@ -129,7 +194,7 @@ function ZigRestat.restat(caches: {ZigPrune.Cache}, roots: {integer:string}): Zi
                 local digest = digests[file]
                 if digest == nil then
                   local bytes, _ = Fs.read(file)
-                  digest = bytes and ZigPrune.siphash128(ZigPrune.key(), bytes) or ""
+                  digest = bytes and ZigRestat.siphash128(ZigRestat.key(), bytes) or ""
                   digests[file] = digest
                 end
                 if digest == record.digest then
@@ -178,15 +243,15 @@ end
 --- fails (0): a cache it cannot read is left as it was and said so,
 --- since a cache left so costs only time.
 function ZigRestat.command(project: string, shared: string?, root: string,
-                           lib?: string): ZigPrune.Command
+                           lib?: string): ZigRestat.Command
   if not assert(Fs.status(project .. "/h")).is_dir then
     return { code = 0, out = "zig-restat: no zig cache at '" .. project .. "'; nothing to restat\n", err = "" }
   end
-  local caches: mut {ZigPrune.Cache} = { { path = project, prefix = 2 } }
+  local caches: mut {string} = { project }
   local roots: mut {integer:string} = { [0] = root, [4] = root }
   if lib ~= nil then roots[1] = lib end
   if shared ~= nil and assert(Fs.status(shared .. "/h")).is_dir then
-    caches[#caches + 1] = { path = shared, prefix = 3 }
+    caches[#caches + 1] = shared
     roots[3] = shared
   end
   local result, trouble = ZigRestat.restat(caches, roots)
@@ -204,7 +269,7 @@ end
 --- cache bin/zig names, so that asking makes no cache of its own --
 --- only where `project` holds manifests to restat, and leaving the files
 --- under the lib directory where zig cannot say.
-function ZigRestat.run(root: string, project: string, shared: string?): ZigPrune.Command
+function ZigRestat.run(root: string, project: string, shared: string?): ZigRestat.Command
   if not assert(Fs.status(project .. "/h")).is_dir then
     return ZigRestat.command(project, shared, root)
   end
@@ -220,7 +285,7 @@ end
 --- `driver.tl zig-restat`: [`ZigRestat.run`] for the checkout
 --- GITHUB_WORKSPACE names (else the working directory), over the caches CI restores, the `zig-cache` under
 --- COSMIC_ZIG_CACHE_SEED and the global cache COSMIC_ZIG_GLOBAL_CACHE
---- names, as `driver.tl zig-prune` takes them.
+--- names.
 function ZigRestat.restat_command(_argv: {string}): integer
   local seed = Env.read("COSMIC_ZIG_CACHE_SEED") or ""
   local shared = Env.read("COSMIC_ZIG_GLOBAL_CACHE")

@@ -1,5 +1,5 @@
---- The speed of the lowering ([`lang.declarations`]), held to ratios and never to a clock: four times the
---- declarations costs about four times the time, for each form of the tree's own that could cost more than its
+--- The speed of the lowering ([`lang.declarations`]), held to counts of its work and never to a clock: four times the
+--- declarations costs about four times as much, for each form of the tree's own that could cost more than its
 --- length: a union of many records told apart by a tag (the syntax tree's `Node`), a record that lists an
 --- interface of many parents, a record of many fields, and aliases that name each other.
 local Declarations = require("lang.declarations")
@@ -70,7 +70,7 @@ local FORMS <const>: {string: function(n: integer): string} = {
   end,
 }
 
-local function test_four_times_the_input_costs_about_four_times_the_time_for_each_form()
+local function test_four_times_the_input_costs_about_four_times_as_much_for_each_form()
   for name, form in pairs(FORMS) do
     local small = prepare(form(5))
     local large = prepare(form(20))
@@ -78,7 +78,8 @@ local function test_four_times_the_input_costs_about_four_times_the_time_for_eac
       lower(small)
     end, function()
       lower(large)
-    end, 10)
+    -- A linear form counts about 4 times; the interface of many parents, whose fields are looked for in each, 6.
+    end, 8)
     assert(ok, name .. ": four times the input " .. why)
   end
 end

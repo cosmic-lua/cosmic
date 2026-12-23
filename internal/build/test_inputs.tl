@@ -462,7 +462,7 @@ local function beneath(path: string, prefix: string): boolean
   -- Not String.starts_with: every worker loads this module, and
   -- [`worker.judge`] fails a test whose worker ran a module in neither its
   -- closure nor [`worker.loads`]. Naming cosmic.string there would move what
-  -- every worker loads, a harness change that needs an `epoch` bump.
+  -- every worker loads, and so every key.
   return path == prefix or path:sub(1, #prefix + 1) == prefix .. "/"
 end
 

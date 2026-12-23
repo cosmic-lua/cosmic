@@ -1,6 +1,6 @@
 --- The lines of the tree's own sources that the self-rebuild and fixed-point fixtures (ci/fixtures/self_rebuild_test.tl,
 --- ci/fixtures/fixed_point_test.tl) edit a copy of the tree at: each fixture finds its line, whole, and puts its edit
---- beside it. Those fixtures run only under the CI driver, the fixed-point one weekly, so a move or a rename of a line
+--- beside it. Those fixtures run only under the CI driver, the fixed-point one on no pull request, so a move or a rename of a line
 --- here would fail first in CI; ci/tree_markers_test.tl finds each in the tree on every local run instead. The lines the
 --- self-rebuild fixture puts in are here too ([`Markers.edits`]), so internal/build/tree_marker_edits_test.tl can type-check each
 --- edited file on every local run: an edit that uses a name its file no longer declares, or calls a function with a wrong
@@ -80,7 +80,7 @@ local step8: Markers.Edit = {
 }
 local docs_marker: Markers.Edit = {
   path = docs_run.path,
-  inserts = { { marker = docs_run, lines = { "  local _, _ = log:say(\"step8-docs-marker\")" } } },
+  inserts = { { marker = docs_run, lines = { "  log:say(\"step8-docs-marker\")" } } },
 }
 local fix_marker: Markers.Edit = {
   path = fix_run.path,
