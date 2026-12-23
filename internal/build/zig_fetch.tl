@@ -15,8 +15,9 @@
 --- The tarball `zig-<host>-<version>.tar.xz` is downloaded, checked by
 --- [`Http.download`]'s `digests` option, from this project's copy of the
 --- release, a few of zig's community mirrors and then
---- `https://ziglang.org/download/<version>/`, retried in rounds ([`ZigFetch.sources`], [`ZigFetch.fetch`]). It goes into a
---- uniquely named scratch wrapper under `cache`, is extracted with
+--- `https://ziglang.org/download/<version>/`, retried in rounds
+--- ([`ZigFetch.sources`], [`ZigFetch.fetch`]). It goes into a uniquely
+--- named scratch wrapper under `cache`, is extracted with
 --- [`cosmic.archive`], and is renamed to `install`, tolerating a
 --- concurrent winner, whose copy is the same bytes. The scratch directory
 --- is removed on every path out, and one a dead process left behind is
@@ -66,8 +67,8 @@ end
 --- makes once bin/zig.pin on main names the version (ci/zig_copy.tl). It
 --- is asked first: a host that reached GitHub for the bootstrap release
 --- reaches it too, where a network may refuse the mirrors, and
---- ziglang.org may serve a few hundred KB/s. It is trusted no more than a
---- mirror. A version with no copy yet costs an attempt a round.
+--- ziglang.org may serve a few hundred KB/s. A version with no copy yet
+--- costs an attempt a round.
 local COPIES <const> = "https://github.com/cosmic-lua/cosmic/releases/download/zig-"
 
 --- zig's community mirrors of `https://ziglang.org/download/`, copied
@@ -106,8 +107,9 @@ local ROUNDS <const> = 3
 --- The pause before round `n` is `(n - 1)` times this.
 local BACKOFF_NS <const> = 2 * SECOND
 
---- What bounds the attempts. The limits are there to stop a slow or
---- hostile mirror, not a slow link, which slows every source alike:
+--- What bounds the attempts, this project's copy counted as a mirror.
+--- The limits are there to stop a slow or hostile mirror, not a slow
+--- link, which slows every source alike:
 ---
 --- - A mirror attempt gives up on no connection in 10 s, under 64 KiB/s
 ---   for 20 s straight, or no whole tarball in 3 minutes (a ~55 MB one
@@ -206,9 +208,9 @@ end
 
 --- Downloads the file whose sha256 is `sha256` to `path` from the first
 --- of `urls` that serves it, going over them up to `ROUNDS` times with a
---- growing pause between rounds. Every url but the last is a mirror,
---- held to the mirror limits and the budget; the last is the fallback
---- (ziglang.org), held only to a stall guard (see the limits above
+--- growing pause between rounds. Every url but the last, this project's
+--- copy among them, is held to the mirror limits and the budget; the
+--- last is the fallback (ziglang.org), held only to a stall guard (see the limits above
 --- `CONNECT_TIMEOUT_NS`). Once the budget is spent the mirrors are
 --- skipped and the fallback is tried one last time.
 ---
