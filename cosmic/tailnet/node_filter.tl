@@ -7,7 +7,7 @@
 ---
 ---     local filter = NodeFilter.new(netmap.packet_filter)
 ---     local header = assert(Packet.parse(packet))
----     if filter:allows_in(header) then stack:input(packet) end
+---     if NodeFilter.allows_in(filter, header) then stack:input(packet) end
 ---
 --- As in Go, a TCP segment that is no SYN passes (a connection can only
 --- be opened by one), an ICMP echo reply or error passes, as does any

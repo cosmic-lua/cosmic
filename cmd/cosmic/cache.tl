@@ -231,7 +231,6 @@ verb.spec = {
   name = "cache", bare = true,
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
-  takes = "nothing, or `clean` and the caches to remove",
   exits = "`cache` prints the caches, or what `clean` removed, and nothing after; it exits 0 when it did, 2 when it " ..
     "refuses its command line, and 5 when something that was to go stayed, or its output could not be written.",
   passthrough = "its list is data for a pipe; exit status says whether all that was to go went (cmd/cosmic/cache_test.tl)",

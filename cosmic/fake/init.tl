@@ -21,7 +21,7 @@
 ---     local program = assert(Fake.build(tmp .. "/fake", "my.git_fake"))
 ---     assert(Fake.place(program, tmp .. "/bin/git", "abc1234"))
 ---     local ran = assert(Child.run({ tmp .. "/bin/git", "rev-parse", "HEAD" },
----       { stdout = "capture" }))
+---       { timeout_ns = Child.FOREVER, stdout = "capture" }))
 ---     print(ran.stdout) -- abc1234
 ---
 --- A fake that only answers its first argument needs no module of its

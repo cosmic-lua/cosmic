@@ -636,7 +636,7 @@ end
 ---     local id = assert(Sessions.start(db, "/", "m", 0))
 ---     assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m"))
 ---     local history = assert(Sessions.read(db, id))
----     print(history.messages[1].parts[1].text) -- hi
+---     print(history.messages[1]!.parts[1]!.text) -- hi
 function Sessions.read(db: Sqlite.Handle, id: integer): Sessions.History?, string
   local found, why = db:rows([[SELECT cwd, datetime(started, 'unixepoch'), model,
       coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0)

@@ -165,7 +165,7 @@ and the body of a record or enum, which is copied as read. Lining
 those up is the author's judgement, not the tool's.]]
 
 --- What each verb's own text says of its command line, after its
---- options: what it takes and how it ends, from the verb's spec
+--- options: how it ends, from the verb's spec
 --- (cmd/cosmic/verb_spec.tl) and wrapped here.
 --- @param verb the verb's name
 --- @param spec the verb's spec, or nil for a verb that has none (a file
@@ -179,7 +179,6 @@ local function spec_notes(verb: string, spec: verb_spec.Spec?): string
   if verb == "fix" then
     paragraphs[1] = fix_layout
   end
-  paragraphs[#paragraphs + 1] = reflow.wrapped("Takes " .. spec.takes .. ".", help_width)
   local exits = spec.exits
   if exits ~= nil then
     paragraphs[#paragraphs + 1] = reflow.wrapped(exits, help_width)
@@ -431,7 +430,6 @@ help.spec = {
     "rebuild itself.",
   reads = true,
   recheck_on_refusal = false,
-  takes = "a verb, or `exit`",
 }
 
 --- Every text `cosmic help` prints, by what asks for it: `""` is the

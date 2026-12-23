@@ -8,7 +8,7 @@
 ---       local text = '{"a":1,"b":[true,false]}'
 ---       b.bytes = #text
 ---       b.reset()
----       for _ = 1, b.n do Json.decode(text) end
+---       for _ = 1, b.n do local _ = Json.decode(text)! end
 ---     end
 ---
 --- `cosmic test` calls it once, with `b.n` 1, as a test: it fails when it raises, so a bench cannot rot while no one

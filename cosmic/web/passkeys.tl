@@ -8,7 +8,7 @@
 ---     local Web = require("cosmic.web")
 ---
 ---     local app = Web.app{
----       routes = { ... },
+---       routes = routes,
 ---       middleware = {
 ---         Session.middleware{ store = assert(SessionSqlite.store(db)) },
 ---         Web.passkeys{
@@ -18,6 +18,7 @@
 ---             -- Who may add a passkey now: the account logged in, or
 ---             -- one this browser is making. Never one named by the
 ---             -- request alone: a registration logs in as its user.
+---             return account_of(req)
 ---           end,
 ---         },
 ---       },

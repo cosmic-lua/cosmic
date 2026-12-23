@@ -846,7 +846,6 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  takes = "the criteria a release must meet",
   exits = "`release` prints the release, the list or the cached path and nothing after, and exits 0 when it " ..
     "did what was asked, 1 when no release matches or one fails verification, 2 " ..
     "for a command line it refused, 5 when the releases could not be listed, one could not be fetched, or a file or its output " ..

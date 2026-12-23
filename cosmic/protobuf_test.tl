@@ -922,6 +922,14 @@ local function test_encode_refuses_a_field_that_is_none()
   refuses({ number = 2, wire = Protobuf.VARINT, value = "x" }, "field 2: wire type 0 holds no bytes")
   refuses({ number = 2, wire = Protobuf.LEN, value = 1 }, "field 2: a length%-delimited field holds bytes")
   refuses({ number = 2, wire = Protobuf.FIXED32, value = -1 << 32 }, "does not fit 32 bits")
+  refuses({ number = 2, wire = Protobuf.FIXED32, value = -2147483649 }, "does not fit 32 bits")
+
+  -- The first field that cannot be written decides why, whatever follows it.
+  local bytes, why = Protobuf.encode({
+    { number = 1, wire = Protobuf.FIXED32, value = 1 << 40 },
+    { number = 0, wire = Protobuf.VARINT, value = 1 },
+  })
+  assert(bytes == nil and why!.message == "protobuf: field 1: 1099511627776 does not fit 32 bits", why)
 end
 
 local function test_encode_writes_each_wire_type()

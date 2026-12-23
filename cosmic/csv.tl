@@ -7,7 +7,7 @@
 ---     -- made.columns is { "id", "name" }, made.rows is { { id = "1", name = "Ann" } }
 ---     local found = assert(Csv.records('a,b\n\n"x\ny"\n'))
 ---     -- { {fields = {"a", "b"}, line = 1}, {fields = {"x\ny"}, line = 3} }
----     local records = Csv.read("people.csv")! -- a file, as `decode` reads it
+---     local people = Csv.read("people.csv")! -- a file, as `decode` reads it
 ---     local text = Csv.encode({ { "id", "name" }, { "1", "Smith, Ann" } })
 ---     -- 'id,name\n1,"Smith, Ann"\n'
 ---     local field = Csv.encode_field("Smith, Ann")
@@ -229,7 +229,7 @@ end
 --- exactly as `decode`.
 ---
 ---     local found = assert(Csv.records('id,name\n1\n2,Bob\n'))
----     assert(#found[2].fields == 1 and found[3].line == 3)
+---     assert(#found[2]!.fields == 1 and found[3]!.line == 3)
 function Csv.records(text: string, opts?: Csv.Options): ({Csv.Record}) | (nil, Failure)
   local records, lines, line, column = raw.records(text, delimiter_of(opts and opts.delimiter))
   if records == nil then

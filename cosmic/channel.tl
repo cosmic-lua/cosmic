@@ -9,7 +9,7 @@
 ---     Poll.run(function()
 ---       local queue: Channel.Queue<string> = Channel.new({ capacity = 8 })
 ---       Poll.spawn(function()
----         for i = 1, 3 do assert(queue:send("job " .. i)) end
+---         for i = 1, 3 do assert(queue:send("job " .. tostring(i))) end
 ---         queue:close()
 ---       end)
 ---       while true do

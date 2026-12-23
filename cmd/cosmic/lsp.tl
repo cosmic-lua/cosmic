@@ -30,7 +30,6 @@ verb.spec = {
   reads = true,
   recheck_on_refusal = nil,
   summarizes_failure = nil,
-  takes = "where to listen",
   exits = "`lsp` speaks the Language Server Protocol on its standard output and " ..
     "exits 0 after `shutdown`, at `exit` or the stream's end, 1 at an `exit` or an end " ..
     "with no `shutdown` before it or a stream that breaks; listening, it exits 0 when " ..

@@ -363,7 +363,8 @@ The other workflows, by job, run:
 
 A person runs `report` ([`ci/report.tl`]), `failed` ([`ci/failed.tl`]: what
 the jobs of a red run said failed, and which tests main's newest full run
-failed too) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
+failed too), `hand-over` ([`ci/hand_over.tl`]: check a branch, push it and open
+its pull request) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
 `check-islands` ([`ci/islands.tl`]).
 
 ## the workflow
@@ -719,6 +720,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
 [`ci/github_reach.tl`]: github_reach.tl
+[`ci/hand_over.tl`]: hand_over.tl
 [`ci/host_id.tl`]: host_id.tl
 [`ci/identity.tl`]: identity.tl
 [`ci/images.tl`]: images.tl

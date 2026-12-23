@@ -16,11 +16,12 @@
 ---   not tested for a table), and a value that is no name is evaluated once, in a function called on the spot.
 ---   An alias of `integer`, `true` or `false` tests for that.
 --- * An operand of a comparison that is a test is in parentheses.
---- * An `if` expression is `c and a or b` only where every value is truthy ([`generate`]). Otherwise, as the one value of
----   a `local`, a plain assignment to a name or a `return`, it is an `if` statement that assigns or returns in each arm;
----   anywhere else it is a function called on the spot. Both are right for a value that is false or nil.
+--- * An `if` expression is `c and a or b` only where every value is truthy ([`Codegen.Inputs`]'s `truthy`). Otherwise,
+---   as the one value of a `local`, a plain assignment to a name or a `return`, it is an `if` statement that assigns or
+---   returns in each arm; anywhere else it is a function called on the spot. Both are right for a value that is false
+---   or nil.
 --- * A method call `v:m(...)` of a record's function, which a value of the record does not hold, is the call
----   `R.m(v, ...)` on the record's table ([`generate`]'s `receivers`); a receiver that is a call is in parentheses.
+---   `R.m(v, ...)` on the record's table ([`Codegen.Inputs`]'s `receivers`); a receiver that is a call is in parentheses.
 --- * A `return` that ends a loop a `continue` jumps to the end of is `do return ... end`, since a label may not follow
 ---   a `return`.
 --- * A field, a key or a function of a record named `goto` or `global`, which Lua 5.5 reserves, is
@@ -41,7 +42,8 @@
 ---   patched parser ([`patch/lua/`]), which reads it only in a load of [`internal.cosmic.compiled`]: `{ ... } @ C`
 ---   is the table the constructor makes with `C` as its metatable, and `@v == C` is the test `v is C`, `@v` being
 ---   the metatable of `v`. Which table literals make a value of a class is the checker's to say ([`lang.check`]'s
----   [`Checked.literals`]), so [`generate`] is told; a literal it is not told of is a plain table.
+---   [`Checked.literals`]), so the caller names them ([`Codegen.Inputs`]'s `classes`); any other literal is a plain
+---   table.
 ---
 --- What the tree holds and Lua cannot yet say is refused with an [`Error`], and the text then lacks it: a `class`
 --- declared inside another type (`class_nested_refused`), which has no table of its own at run time.
@@ -50,9 +52,8 @@
 --- a `local record R` is written as `local R = {}` only where `R` is read
 --- as a value, and an `is` of a local enum or alias writes the Lua type it
 --- stands for. It reads nothing of other modules itself: what an `is` of an
---- imported type tests is what the caller passes ([`generate`]'s `enums`,
---- `kinds` and `classes`, which [`internal.build.compile_grammar`] takes from
---- the checker), and without them it is a test for a table.
+--- imported type tests is what the caller passes ([`Codegen.Inputs`]'s `enums`,
+--- `kinds` and `tags`), and without them it is a test for a table.
 ---
 --- The generator keeps its state in a table of its own, so it is not
 --- re-entrant: it runs one generation at a time, as the one thread of a cosmic
@@ -66,6 +67,9 @@
 -- has a use for one ([`lang.check`]'s `class_scope` refuses both): the table is the module's own local.
 --
 local type BoundaryChecks = require("lang.boundary_checks")
+local type Check = require("lang.check")
+local type Declarations = require("lang.declarations")
+local type Types = require("lang.types")
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
@@ -96,51 +100,69 @@ local record Codegen
     errors: {Error}
   end
 
-  --- Writes `chunk`, a parse of a program that has no errors and is scoped as `scoped`
-  --- ([`lang.scopes`]'s `build`), as Lua. `truthy` says of an expression whether it can be neither false nor nil;
-  --- an `if` expression whose values all are is `c and a or b`, and any other is a function called on the spot, which
-  --- is right for a value that is false or nil. By default only what the syntax shows is truthy
-  --- ([`Truthy.never_false`]). `classes` names the class of each table literal that makes a value of one, by the id of
-  --- its node: [`lang.check`]'s [`Checked.literals`] with the name of each class.
-  --- `enums` gives the values of the enum a type node stands for, by the id of the node, and `v is E`
-  --- is then a test of membership, `(v == "a" or v == "b")`, not for the kind (`type(v) ==
-  --- "string"`): a string is no member of an enum for being a string, and a program that is told otherwise is wrong.
-  --- `wraps` names, by the id of an expression, the arguments after its value of a call of `__fact` that wraps it:
-  --- `__fact(v, <arguments>)`, which a run that checks what [`lang.check`] concluded of a read defines. A chunk with any begins
-  --- with a definition of it that returns `v`, where none is (a process that installed no hook, a module loaded before the
-  --- worker installs its own), as `(__cosmic_tc or select)` returns it; a call that begins a line is no call of the
-  --- line above.
-  --- `kinds` says what [`lang.check`] resolved a type name to, by the id of the name: `integer`, `number`, `string`,
-  --- `boolean`, `function`, `true`, `false` or `nil`. A test `v is T` of a name of another module, whose declaration
-  --- this generator cannot see, is then a test for that, where without it the name is a table.
-  --- `served` says the Lua is for a build that serves every module: it drops every `local type`
-  --- import that the file does not read or write as a value. A file compiled alone drops only the imports it uses as a type
-  --- and keeps the `require` of the rest.
-  --- `checks` names, by the id of a function's node (an [`Ast.Fn`], or a class's [`Ast.Method`]), the statement that checks
-  --- its parameters ([`lang.boundary_checks`]). It is written on the line of the `)` that ends the parameters, after it, so
-  --- that no line of the program moves and the body is as written: nothing wraps a `return`, and a tail call stays one.
-  --- `spreads` names, by the id of a table literal that begins with a spread, the fields the spread copies, in the order
-  --- the record declares them ([`lang.check`]'s [`Checked.spreads`]): the literal is then a table of the fields of the
-  --- spread's name, or where the spread is no name a function called on the spot with its value and the other items'
-  --- values. Each is evaluated once and in the order written.
-  --- `returns` names, by the id of an [`Ast.Return`], the check of the values it gives ([`lang.boundary_checks`]): the values
-  --- up to the last one checked are bound to locals in a `do` block on the lines they are on, the statement checks them,
-  --- and the `return` gives the locals and the values after them.
-  --- `fields` names, by the id of an [`Ast.Assign`], the statement that checks the fields it writes
-  --- ([`lang.boundary_checks`]): an assignment on one line binds what its targets index and then its values to
-  --- `__cosmic_f1` on in a `do` block, the statement checks them, and the targets are assigned the locals. One over several
-  --- lines is written as it is. By the id of an [`Ast.Local`] it names the statement that checks the locals, written after it.
-  --- `lists` holds the id of each `for x in list do` ([`lang.check`]'s [`Checked.lists`]): a generic `for` that
-  --- loops over the values of an array, which is written as the numeric `for` that a loop over `ipairs(list)` is.
-  --- `receivers` names, by the id of a method call `v:m(...)` of a record's function ([`lang.check`]'s
-  --- [`Checked.receivers`]), the Lua that reaches the table of the record (`R`, `M.R`, `require("m")`): the call is written
-  --- as `R.m(v, ...)`, since a record's value holds only its fields.
-  generate: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
-                     classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
-                     kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
-                     spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean},
-                     returns?: {integer: BoundaryChecks.Bound}, fields?: {integer: string},
-                     receivers?: {integer: string}): Generated
+  --- What the generator is told of a program beyond its syntax. A field left out tells it nothing: the Lua is then
+  --- written by the syntax alone. A map is by the id of a node.
+  record Inputs
+    --- Whether an expression can be neither false nor nil. An `if` expression whose values all are is `c and a or b`, and
+    --- any other is a function called on the spot, which is right for a value that is false or nil. By default only what
+    --- the syntax shows is truthy ([`Truthy.never_false`]).
+    mut truthy?: function(e: Ast.Exp): boolean
+    --- The name of the class each table literal makes a value of, by the literal: the names of [`Check.Checked`]'s `literals`.
+    mut classes?: {integer: string}
+    --- The values of the enum a type node stands for, by the type node. `v is E` is then a test of membership, `(v == "a" or
+    --- v == "b")`, not for the kind (`type(v) == "string"`): a string is no member of an enum for being a string, and a
+    --- program that is told otherwise is wrong.
+    mut enums?: {integer: {string}}
+    --- The arguments after its value of a call of `__fact` that wraps an expression, by the expression: `__fact(v,
+    --- <arguments>)`, which a run that checks what [`lang.check`] concluded of a read defines. A chunk with any begins with a
+    --- definition of it that returns `v`, where none is (a process that installed no hook, a module loaded before the
+    --- worker installs its own), as `(__cosmic_tc or select)` returns it; a call that begins a line is no call of the line
+    --- above.
+    mut wraps?: {integer: string}
+    --- What [`lang.check`] resolved a type name to, by the name: `integer`, `number`, `string`, `boolean`, `function`,
+    --- `true`, `false` or `nil`. A test `v is T` of a name of another module, whose declaration this generator cannot see, is
+    --- then a test for that, where without it the name is a table.
+    mut kinds?: {integer: string}
+    --- Whether the Lua is for a build that serves every module: it drops every `local type` import that the file does not
+    --- read or write as a value. A file compiled alone drops only the imports it uses as a type and keeps the `require` of
+    --- the rest.
+    mut served?: boolean
+    --- The statement that checks the parameters of a function ([`lang.boundary_checks`]), by the function (an [`Ast.Fn`],
+    --- or a class's [`Ast.Method`]). It is written on the line of the `)` that ends the parameters, after it, so that no
+    --- line of the program moves and the body is as written: nothing wraps a `return`, and a tail call stays one.
+    mut checks?: {integer: string}
+    --- The fields the spread that begins a table literal copies, in the order the record declares them, by the literal
+    --- ([`Check.Checked`]'s `spreads`): the literal is then a table of the fields of the spread's name, or where the spread is
+    --- no name a function called on the spot with its value and the other items' values. Each is evaluated once and in
+    --- the order written.
+    mut spreads?: {integer: {string}}
+    --- How `v is R` tests a record by its tag, by the tested type's node ([`Check.Checked`]'s `tags`).
+    mut tags?: {integer: {string}}
+    --- Each `for x in list do` that loops over the values of an array ([`Check.Checked`]'s `lists`), which is written as the
+    --- numeric `for` that a loop over `ipairs(list)` is.
+    mut lists?: {integer: boolean}
+    --- The check of the values an [`Ast.Return`] gives ([`lang.boundary_checks`]): the values up to the last one checked are
+    --- bound to locals in a `do` block on the lines they are on, the statement checks them, and the `return` gives the locals
+    --- and the values after them.
+    mut returns?: {integer: BoundaryChecks.Bound}
+    --- The statement that checks the fields an [`Ast.Assign`] writes ([`lang.boundary_checks`]): an assignment on one line
+    --- binds what its targets index and then its values to `__cosmic_f1` on in a `do` block, the statement checks them, and
+    --- the targets are assigned the locals. One over several lines is written as it is. By an [`Ast.Local`], the statement
+    --- that checks the locals, written after it.
+    mut fields?: {integer: string}
+    --- The Lua that reaches the table of the record (`R`, `M.R`, `require("m")`) whose function a method call `v:m(...)`
+    --- calls, by the call ([`Check.Checked`]'s `receivers`): the call is written as `R.m(v, ...)`, since a record's value holds
+    --- only its fields.
+    mut receivers?: {integer: string}
+  end
+
+  --- Writes `chunk`, a parse of a program that has no errors and is scoped as `scoped` ([`lang.scopes`]'s `build`), as Lua,
+  --- by what `inputs` tells of it.
+  generate: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, inputs?: Inputs): Generated
+
+  --- The `classes`, `enums`, `spreads`, `tags` and `lists` of a program, from what the checker found of it (`checked`) and
+  --- the types its declarations were lowered to (`lowered`). The caller fills the other fields.
+  inputs_of: function(checked: Check.Checked, lowered: Declarations.Lowered): Inputs
 
   --- `lua`, the Lua of this generator, once the layout of a `continue` is set aside: the `::continue::` that ends a
   --- loop is deleted, and a line's trailing blanks are ignored. Two texts that are equal then are the same Lua, line for
@@ -199,7 +221,7 @@ local record State
   mut wraps: {integer: string}
   --- What the checker resolved a type name to, by the id of the name.
   mut kinds: {integer: string}
-  --- Whether the build serves every module ([`Codegen.generate`]'s `served`).
+  --- Whether the build serves every module ([`Codegen.Inputs`]'s `served`).
   mut served: boolean
   --- The statement that checks the parameters of a function, by the id of its node.
   mut checks: {integer: string}
@@ -2130,26 +2152,38 @@ stat = function(s: Ast.Stat): Output
   return new(1)
 end
 
-function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
-                          classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
-                          kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
-                          spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean},
-                          returns?: {integer: BoundaryChecks.Bound}, fields?: {integer: string},
-                          receivers?: {integer: string}): Codegen.Generated
+function Codegen.inputs_of(checked: Check.Checked, lowered: Declarations.Lowered): Codegen.Inputs
+  local classes: mut {integer: string} = {}
+  for id, decl in pairs(checked.literals) do
+    classes[id] = decl.name
+  end
+  local enums: mut {integer: {string}} = {}
+  for id, t in pairs(lowered.types) do
+    local body: Types.Body? = nil
+    if (t.tag == "named") and not t.value and t.decl.kind == "enum" then
+      body = t.decl.body
+    end
+    if body ~= nil then
+      enums[id] = body.values
+    end
+  end
+  return { classes = classes, enums = enums, spreads = checked.spreads, tags = checked.tags, lists = checked.lists }
+end
+
+--- Makes `inputs` what the generation reads, each field not given its default.
+local function take(inputs: Codegen.Inputs)
+  G.truthy, G.served = inputs.truthy or Truthy.never_false, inputs.served == true
+  G.classes, G.enums, G.kinds, G.tags = inputs.classes or {}, inputs.enums or {}, inputs.kinds or {}, inputs.tags or {}
+  G.wraps, G.checks = inputs.wraps or {}, inputs.checks or {}
+  G.returns, G.fields = inputs.returns or {}, inputs.fields or {}
+  G.spreads, G.lists, G.receivers = inputs.spreads or {}, inputs.lists or {}, inputs.receivers or {}
+end
+
+function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, inputs?: Codegen.Inputs): Codegen.Generated
+  take(inputs or {})
   G.tokens, G.scoped = chunk.tokens, scoped
-  G.receivers = receivers or {}
-  G.tags = tags or {}
-  G.checks = checks or {}
-  G.returns = returns or {}
-  G.fields = fields or {}
-  G.spreads = spreads or {}
-  G.lists = lists or {}
   G.hidden = Scopes.unused_name(scoped, "__cosmic_")
   G.held_match, G.held_value = Scopes.unused_name(scoped, "__m"), Scopes.unused_name(scoped, "__v")
-  G.served = served == true
-  G.truthy = truthy or Truthy.never_false
-  G.classes = classes or {}
-  G.enums, G.wraps, G.kinds = enums or {}, wraps or {}, kinds or {}
   G.guarded = nil
   G.indent, G.saved, G.errors, G.loops, G.declarations, G.matches = 0, {}, {}, {}, nil, 0
   G.body = chunk.body
@@ -2163,10 +2197,8 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
     written = "if not __fact then __fact = function(v) return v end end " .. written
   end
   local errors = G.errors
-  G.tokens, G.saved, G.errors, G.loops, G.declarations, G.body, G.classes =
-    NO_TOKENS, {}, {}, {}, nil, nil, {}
-  G.enums, G.wraps, G.kinds, G.served, G.checks, G.spreads, G.tags, G.lists = {}, {}, {}, false, {}, {}, {}, {}
-  G.returns, G.fields, G.receivers = {}, {}, {}
+  G.tokens, G.saved, G.errors, G.loops, G.declarations, G.body = NO_TOKENS, {}, {}, {}, nil, nil
+  take({})
   return { text = written, errors = errors }
 end
 

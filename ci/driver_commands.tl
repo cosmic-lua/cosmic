@@ -13,6 +13,7 @@ local Find = require("ci.find")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
+local HandOver = require("ci.hand_over")
 local HostId = require("ci.host_id")
 local GithubReach = require("ci.github_reach")
 local Identity = require("ci.identity")
@@ -201,6 +202,9 @@ local commands: {string:Command} = {
     usage = "", handler = ZigMirrors.command },
   ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
     usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
+  ["hand-over"] = { about = "merge main into this branch, check it, run its tests, and with --title and --body push it and open its pull request, ready for a train",
+    usage = "[--title TITLE --body FILE [--draft]]", spec = HandOver.spec(),
+    options = function(got: Flags.Parsed): integer return HandOver.command(got) end },
   failed = { about = "say what the failed jobs of a run of ci.yml said failed, and which tests main's newest full run failed too, from GitHub's API",
     usage = "RUN", handler = function(words: {string}): integer return Failed.command(words) end },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",

@@ -9,7 +9,8 @@
 ---
 ---     local sign = assert(Auth.from(Env.get, "https://api.anthropic.com"))
 ---     local agent = Agent.new({ sign = sign, cwd = cwd, model = Agent.MODELS.sonnet })
----     agent.on = Show.text(print, print)
+---     local function say(line: string) print(line) end
+---     agent.on = Show.text(say, say)
 ---     local ok, why = agent:prompt("what is in this directory?")
 ---     agent:close()
 ---

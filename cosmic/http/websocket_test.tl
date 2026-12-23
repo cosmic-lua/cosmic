@@ -366,7 +366,7 @@ end
 
 local function test_a_peer_that_never_answers_going_away_holds_the_stop_no_longer()
   local _time <close> = HeldClock.hold()
-  local started = Clock.monotonic_ns()
+  local waited = 0
   local status = 0
   assert(Server.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
@@ -379,12 +379,14 @@ local function test_a_peer_that_never_answers_going_away_holds_the_stop_no_longe
         local opcode, payload = p:frame()
         assert(opcode == 0x8 and string.unpack(">I2", payload) == 1001)
         -- Never answers; the server closes it once timeout_ns passes.
+        local told = Clock.monotonic_ns()
         assert(not p:fill(#p.buf + 1))
+        waited = Clock.monotonic_ns() - told
       end)
     end,
   })
   assert(status == 101)
-  assert(Clock.monotonic_ns() - started < Clock.seconds(5))
+  assert(waited > 0 and waited < Clock.seconds(1), tostring(waited))
 end
 
 local function test_any_origin_is_taken_where_listed_as_a_star()

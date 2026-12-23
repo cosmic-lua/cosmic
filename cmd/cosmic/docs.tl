@@ -104,7 +104,6 @@ docs_verb.spec = {
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
   reads = true,
-  takes = "words to search for",
 }
 
 return docs_verb

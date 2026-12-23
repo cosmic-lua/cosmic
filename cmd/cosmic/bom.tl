@@ -196,7 +196,6 @@ verb.spec = {
   tests = { "internal.build.bom_test", "cmd.cosmic.bom_verb_test" },
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
-  takes = "a subcommand, `list` (the default), `licenses` or `cyclonedx [-o <path>]`, and the binary to read, this one unless a file is named",
   fresh = true,
   reads = true,
 }

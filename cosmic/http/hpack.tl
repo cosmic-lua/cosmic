@@ -8,7 +8,8 @@
 ---     local decoder = Hpack.decoder()
 ---     local block = encoder:encode({ { name = ":method", value = "GET" }, { name = "x-id", value = "7" } })
 ---     local fields = assert(decoder:decode(block))
----     assert(fields[2].name == "x-id" and fields[2].value == "7")
+---     local field = fields[2]!
+---     assert(field.name == "x-id" and field.value == "7")
 ---
 --- A decoder that fails with [`Hpack.MALFORMED`] has lost its place in
 --- the table, so the connection it serves cannot go on (a
