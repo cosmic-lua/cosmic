@@ -4156,10 +4156,6 @@ local class Repository is Git.Repo
       return if fold then path:lower() else path end
     end
     for _, e in ipairs(index.entries) do
-                -- In a tracked file's place it is that file's change of type.
-                if tracked[key(path)] ~= nil and submodule_head(full .. "/" .. name) ~= nil then
-                  continue
-                end
       local epath = key(e.path)
       tracked[epath] = true
       if e.mode == 0xE000 then gitlinks[epath] = true end
