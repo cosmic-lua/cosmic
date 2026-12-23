@@ -1,7 +1,7 @@
 --- The launcher's choice of a target, run on the shell the template renders: the kernel names the machine, and
---- uname where it does not. The full launch, cache and all, is ci/fixtures/launcher_test.tl's. Also here: the
---- list of the host's programs the launcher runs, held to the launcher's text, and what the modules that run it
---- grant, held to that list.
+--- uname where it does not. The full launch, cache and all, is ci/fixtures/launcher_test.tl's. Also here: where
+--- the launcher keeps its cores, held to the Teal rule for it; the list of the host's programs the launcher runs, held
+--- to the launcher's text; and what the modules that run it grant, held to that list.
 
 local Child = require("cosmic.child")
 local artifact = require("internal.build.artifact")
