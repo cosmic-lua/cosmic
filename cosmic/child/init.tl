@@ -766,8 +766,8 @@ local record Options
   --- program closes or half-closes its connection, and when it ends; that,
   --- and what it raises, is a no. The relay keeps a "run" and no other answer: the next
   --- connection asks again. A start with it runs in a task of [`Poll.run`],
-  --- whose task serves the relay until the relay ends, and needs a policy
-  --- with a `connect`, or fails.
+  --- whose task serves the relay until the relay ends, and needs a policy.
+  --- One that grants no `connect` has a relay for the questions alone.
   ask_connect?: function(host: string, port: integer): Approval?
 end
 
@@ -3344,7 +3344,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local resolved, unresolved = tailnet_merged(joined, opts)
   if resolved == nil then return nil, unresolved end
   local merged = resolved.merged
-  local relayed = #require("cosmic.sandbox").connects(merged) > 0
+  local relayed = #require("cosmic.sandbox").connects(merged) > 0 or opts.ask_connect ~= nil
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
@@ -3608,7 +3608,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local merged = resolved.merged
   -- The profile holds the addresses the tailnet targets resolved to.
   policy = require("cosmic.sandbox.tailnet").applied(policy, merged)
-  local relayed = #require("cosmic.sandbox").connects(merged) > 0
+  local relayed = #require("cosmic.sandbox").connects(merged) > 0 or opts.ask_connect ~= nil
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end

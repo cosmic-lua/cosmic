@@ -784,8 +784,8 @@ local function test_an_ungranted_host_is_asked_of_the_starter(tmp: string)
   assert(#reached == 5, table.concat(reached, " | "))
 end
 
---- A start with `ask_connect` and no `connect` has no relay to ask, and one
---- outside a run nothing to answer it.
+--- A start with `ask_connect` outside a run has nothing to answer it, with a
+--- `connect` or without one.
 local function test_a_start_that_cannot_ask_is_refused(tmp: string)
   local options: Child.Options = { ...granting(sealed_client(tmp), 9), ask_connect = function(_: string, _: integer): Child.Approval?
     return nil
@@ -796,7 +796,7 @@ local function test_a_start_that_cannot_ask_is_refused(tmp: string)
   assert(tostring(why):find("in a task of Poll.run", 1, true) ~= nil, tostring(why))
   local bare: Child.Options = { ...options, policy = { ...assert(options.policy), grants = {} } }
   local none, no_connect = Child.start({ assert(Proc.executable()), "wait" }, bare)
-  assert(none == nil and tostring(no_connect):find("the policy grants no connect", 1, true) ~= nil, tostring(no_connect))
+  assert(none == nil and tostring(no_connect):find("in a task of Poll.run", 1, true) ~= nil, tostring(no_connect))
 end
 
 --- The reply of a name server that knows `svc.test` at 127.0.0.2 alone.
