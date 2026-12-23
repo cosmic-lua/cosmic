@@ -1646,6 +1646,61 @@ local function has_module_row(docs: {Entry}): boolean
   return false
 end
 
+--- The type `node` as a reader of another module spells it: a name read through a module the chunk requires
+--- (`markup_data.Token`) with that module's path ([`cosmic.web.markup_data.Token`]), any other as written. `modules` holds
+--- the path each name of the chunk is bound to.
+local function spelled_type(chunk: Ast.Chunk, lines: {string}, modules: {string: string}, node: Ast.Node): string
+  if node.kind == "TypeName" and #node.path == 2 then
+    local module = modules[nth(node.path, 1)]
+    if module ~= nil then return module .. "." .. nth(node.path, 2) end
+  end
+  local first, last = first_token(chunk, node), token_at(chunk.tokens, Node.base(node).last)
+  return (lines[first.y] or ""):sub(first.x, last.xend)
+end
+
+--- The entries of a template's module ([`cosmic.template`]), read from the source generated for it: the module, which
+--- says what it is, and each function it exports, `render` and one for each `{{define}}`, with the types it takes and
+--- returns by the path of their module. The rest of the source is the template compiled, which documents nothing.
+local function template_docs(chunk: Ast.Chunk, lines: {string}): mut {Entry}
+  local modules: mut {string: string} = {}
+  local functions: mut {Entry} = {}
+  local markup = false
+  for _, stat in ipairs(chunk.body.stats) do
+    if stat.kind == "Import" then
+      modules[stat.name.name] = stat.module
+    elseif stat.kind == "Local" then
+      local value = stat.values[1]
+      if value ~= nil and value.kind == "Call" and value.callee.kind == "Name" and value.callee.text == "require" then
+        local path = value.args[1]
+        if path ~= nil and path.kind == "String" then
+          modules[nth(stat.bindings, 1).name] = path.value
+        end
+      end
+    end
+    local name = member_of(stat)
+    if stat.kind == "LocalFunction" then name = stat.name.name end
+    if (stat.kind == "LocalFunction" and name == "render") or (stat.kind == "Function" and name ~= "") then
+      local given, made = stat.fn.params[1], stat.fn.rets
+      local takes = if given ~= nil then given.type else nil end
+      local gives = if made ~= nil then nth(nth(made.lists, 1), 1) else nil end
+      if takes ~= nil and gives ~= nil then
+        local result = spelled_type(chunk, lines, modules, gives)
+        markup = result ~= "string"
+        functions[#functions + 1] = { symbol = name, source_symbol = name, exported = true, kind = "function",
+          signature = "function " .. name .. "(d: " .. spelled_type(chunk, lines, modules, takes) .. "): " .. result,
+          text = "", line = line_of(chunk, stat) }
+      end
+    end
+  end
+  local out: mut {Entry} = { { symbol = "", source_symbol = "", exported = true, kind = "module", signature = "",
+    text = if markup then "A template: each function renders the record it takes as HTML, each value escaped for its place." else
+      "A template: each function renders the record it takes as text, with nothing escaped." end, line = 1 } }
+  for _, entry in ipairs(functions) do
+    out[#out + 1] = entry
+  end
+  return out
+end
+
 function Analyzer.analysis_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: string,
                               name: string): Analyzer.Analysis?, string
   local facts = facts_of(chunk)
@@ -1670,7 +1725,9 @@ function Analyzer.analysis_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: s
     module_signature = "local " .. export .. ": " .. surface
   end
   local docs = settle(entries, marks, module_signature)
-  if module_signature ~= nil and not has_module_row(docs) then
+  if name:match("%.tmpl$") ~= nil then
+    docs = template_docs(chunk, lines)
+  elseif module_signature ~= nil and not has_module_row(docs) then
     table.insert(docs, 1, { symbol = "", source_symbol = "", exported = true, kind = "module",
       signature = module_signature, text = "", line = 1 })
   end
