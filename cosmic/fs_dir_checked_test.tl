@@ -1,4 +1,4 @@
---- [`Fs.dir`]'s writes against I/O failures the checked core's fault
+--- [`Fs.dir`]'s writes and [`Fs.write_new`] against I/O failures the checked core's fault
 --- points make. Another core has no fault points, so this module requires
 --- `checked`.
 
@@ -22,4 +22,18 @@ local function test_a_failed_write_leaves_no_temporary_file(tmp: string)
     assert(table.concat(assert(Fs.list(tmp)), " ") == "a", point .. " left a file")
     assert(d:read("a") == "before", point)
   end
+end
+
+--- Where the file system has no move that never replaces, `write_new` links the new file into its place: it still
+--- replaces nothing and leaves no temporary file.
+local function test_write_new_without_the_move(tmp: string)
+  testing.fail_at("rename_new")
+  assert(Fs.write_new(tmp .. "/new", "first"))
+  assert(not testing.fail_at(), "rename_new was never reached")
+  testing.fail_at("rename_new")
+  local wrote, why = Fs.write_new(tmp .. "/new", "second")
+  assert(not testing.fail_at(), "rename_new was never reached again")
+  assert(wrote == nil and why.errno == sys.EEXIST, tostring(why))
+  assert(Fs.read(tmp .. "/new") == "first")
+  assert(table.concat(assert(Fs.list(tmp)), " ") == "new")
 end

@@ -8,8 +8,9 @@
 --- The key here is a digest of what those are made from, taken after the stage and before any derive:
 ---
 --- - every staged file, link file, tool file, zone and web asset;
---- - the inputs and the plan the last build left: a build that was refused, of a tree put back since, leaves others, and
----   the checks of the tree read what each compile of the plan kept ([`internal.build.tree_checks.checked`]);
+--- - the `derived` rows and the plan the last build left: a build that was refused, of a tree put back since, leaves
+---   others, and the checks of the tree read what each compile of the plan kept
+---   ([`internal.build.tree_checks.checked`]);
 --- - the links' digest, over the rows the last build planned;
 --- - the identities of the running binary: what compiles, writes, links against and boots;
 --- - the module the run names.

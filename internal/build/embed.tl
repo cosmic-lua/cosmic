@@ -384,19 +384,25 @@ local function copy_documentation(out: Sqlite.Handle, readable: Readable): boole
   return answered, ""
 end
 
---- Copies into `out` the standard library `binary`, the running program's database, holds: its modules, what each
---- requires, and every declaration. Read as the modules and declarations it copies, by name, so a test that builds a
---- program is told it read those, not every module of this one (the build's own among them): the lists of their names
---- are told apart. False and why where a table cannot be copied.
-local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle): boolean, string
-  local library = LibraryNames.where("path")
+--- The names of the modules and declarations [`copy_library`] copies of `binary`, the running program's database, and of
+--- every kind of module, as the edges it copies are. Nil and why where they cannot be listed.
+local function library_names(binary: Sqlite.Handle): {string}?, string
+  local listed, trouble = binary:rows("SELECT path FROM modules WHERE " .. LibraryNames.where("path") ..
+      " UNION ALL SELECT path FROM decls")
+  if listed == nil then return nil, tostring(trouble) end
   local names: mut {string} = {}
-  -- Of every kind, as the edges copied are.
-  local listed, trouble = binary:rows("SELECT path FROM modules WHERE " .. library .. " UNION ALL SELECT path FROM decls")
-  if listed == nil then return false, tostring(trouble) end
   for _, row in ipairs(listed) do
     names[#names + 1] = row:text(1)
   end
+  return names, ""
+end
+
+--- Copies into `out` the standard library `binary`, the running program's database, holds: its modules, what each
+--- requires, and every declaration. Read as `names` ([`library_names`]), by name, so a test that builds a
+--- program is told it read those, not every module of this one (the build's own among them): the lists of their names
+--- are told apart. False and why where a table cannot be copied.
+local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle, names: {string}): boolean, string
+  local library = LibraryNames.where("path")
   -- A binary written before `decl_imports` existed has no such table,
   -- and one written by a tool that lacked the rows has an empty one:
   -- the project's own rows fill in for any module it holds byte for byte.
@@ -421,6 +427,149 @@ local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle): boolean,
   end)
   if not copied then return false, why end
   return true, ""
+end
+
+--- A table every program carries whole or by a fixed choice of rows, and how they are read.
+local record CommonTable
+  name: string
+  columns: {string}
+  select: string
+end
+
+--- The tables beside the library's own that a program carries whatever its project holds.
+local common_tables: {CommonTable} = {
+  -- The time zones [`cosmic.time`] falls back on where the host has
+  -- none of its own.
+  { name = "zoneinfo", columns = { "name", "data" }, select = "SELECT name, data FROM zoneinfo ORDER BY name" },
+  -- The guidance a program's own errors can match: the standard
+  -- library's own extracted rows. It never runs the build, so a row
+  -- about the build could only ever match by accident. A row's text
+  -- is NULL when it has none of its own: the library's docs are not carried, and
+  -- [`Errors.guidance`] names the symbol for `cosmic docs` instead.
+  { name = "catalog", columns = catalog_columns, select = "SELECT kind, module, symbol, message, text, file, " ..
+      "line FROM catalog WHERE " .. LibraryNames.where("module") .. " ORDER BY id" },
+  -- The bill of materials ([`internal.build.bom`]): the program runs on the same
+  -- cores, so it carries the same components and the notices their
+  -- licenses ask to travel with a copy.
+  -- TODO: name the project itself in it, as `cosmic bom` names cosmic,
+  -- once a project declares a name and version a build can read.
+  { name = "components", columns = { "name", "kind", "version", "license", "url", "sha256", "sha3_256", "patches" },
+    select = "SELECT name, kind, version, license, url, sha256, sha3_256, patches FROM components ORDER BY name" },
+  { name = "notices", columns = { "component", "ordinal", "file", "text" },
+    select = "SELECT component, ordinal, file, text FROM notices ORDER BY component, ordinal" },
+  -- The CA roots ([`internal.build.roots`]): core/trust.c reads them out of the
+  -- program's own database, so without them it trusts no server.
+  { name = "ca_roots", columns = { "sha256", "label", "der", "distrust_after" },
+    select = "SELECT sha256, label, der, distrust_after FROM ca_roots ORDER BY sha256" },
+  -- And the certificates OneCRL revokes ([`internal.build.onecrl`]), which it
+  -- refuses in a chain.
+  { name = "ca_revoked", columns = { "kind", "name", "value" },
+    select = "SELECT kind, name, value FROM ca_revoked ORDER BY rowid" },
+}
+
+--- Copies into `out` the rows of `binary`, the running program's database, that a program carries whatever its project
+--- holds: the standard library (`names` of [`library_names`]) and [`common_tables`]. False and why where a table
+--- cannot be copied.
+local function copy_common(binary: Sqlite.Handle, out: Sqlite.Handle, names: {string}): boolean, string
+  local copied, copy_trouble = copy_library(binary, out, names)
+  if not copied then
+    return false, copy_trouble
+  end
+  for _, common in ipairs(common_tables) do
+    copied, copy_trouble = copy_rows(binary, out, common.name, common.columns, common.select)
+    if not copied then
+      return false, copy_trouble
+    end
+  end
+  return true, ""
+end
+
+--- What names the running program where the rows [`copy_common`] copies of it are kept: the file it was started from,
+--- by its identity and times, so another tool, or one that `cosmic pack --refresh` gave other CA roots, finds none of
+--- them. Nil where none may be kept: no file is retained, or the database read is not the one it carries, which alone
+--- names its boot (a test's closure store).
+local function program_identity(): string?
+  local boot = Store.meta("boot_hash") or ""
+  local file, _ = artifact.trusted_file(false)
+  if boot == "" or file == nil then return nil end
+  return table.concat({ boot, tostring(file.dev), tostring(file.ino), tostring(file.size), tostring(file.mtime),
+    tostring(file.mtime_ns), tostring(file.ctime), tostring(file.ctime_ns) }, " ")
+end
+
+--- A database at `building` that holds the rows of `binary` every program carries ([`copy_common`]), and no others yet.
+--- They are kept at `keeping` as the database file they make, under a first line that names the running program
+--- ([`program_identity`]) and digests that file. A build that finds it as it was kept begins from a copy; any other
+--- file there, one cut short or altered too, is written again. Nil and why where the database cannot be made.
+local function begun(binary: Sqlite.Handle, building: string, keeping: string): schema.Build?, string
+  local _, _ = Fs.remove(building)
+  local _, _ = Fs.remove(building .. ".vacuumed")
+  local names, names_trouble = library_names(binary)
+  if names == nil then
+    return nil, names_trouble
+  end
+  local identity = program_identity()
+  local held: string? = nil
+  if identity ~= nil then
+    local bytes, _ = Fs.read(keeping)
+    if bytes ~= nil and bytes:sub(1, #identity + 1) == identity .. " " then
+      local digest, start = bytes:match("^(%x+)\n()", #identity + 2)
+      local rows = if start ~= nil then bytes:sub(start) else "" end
+      if Hash.hex_sha256(rows) == digest then held = rows end
+    end
+  end
+  if held ~= nil then
+    -- Told as the reads it stands for: the library, by name, and each other table whole.
+    local told: mut {string} = {}
+    for _, name in ipairs(names) do
+      told[#told + 1] = name
+    end
+    for _, common in ipairs(common_tables) do
+      told[#told + 1] = "table " .. common.name
+    end
+    local _ = artifact.read_as(told, function(): boolean return true end)
+    local put, put_trouble = Fs.write(building, held)
+    if not put then
+      return nil, tostring(put_trouble)
+    end
+  end
+  local opened, open_trouble = Sqlite.open(building, { writable = true })
+  if opened == nil then
+    return nil, tostring(open_trouble)
+  end
+  -- Written aside, read back whole and removed, and begun again from nothing if a build is cut short: a journal
+  -- on disk and a sync at each commit would only cost time. MEMORY, not OFF, which a defensive handle refuses.
+  for _, statement in ipairs({ "PRAGMA journal_mode = MEMORY", "PRAGMA synchronous = OFF" }) do
+    local ok, failure = opened:exec(statement)
+    if not ok then
+      local _, _ = opened:close()
+      return nil, tostring(failure)
+    end
+  end
+  local out, hold_trouble = schema.hold(opened)
+  if out == nil then
+    local _, _ = opened:close()
+    return nil, building .. ": " .. tostring(hold_trouble)
+  end
+
+  if held == nil then
+    local copied, copy_trouble = out:transact(function(): (true) | (nil, Failure)
+      local ok, why = copy_common(binary, out, names)
+      if not ok then return nil, Failure.new(why) end
+      return true
+    end)
+    if not copied then
+      local _, _ = out:close()
+      return nil, tostring(copy_trouble)
+    end
+    if identity ~= nil then
+      -- Of the file as committed, which is what a build that finds it kept begins from: both write the same program.
+      local bytes, _ = Fs.read(building)
+      if bytes ~= nil then
+        local _, _ = Fs.write(keeping, identity .. " " .. Hash.hex_sha256(bytes) .. "\n" .. bytes)
+      end
+    end
+  end
+  return out, ""
 end
 
 --- The database one executable carries, as bytes: the project's own
@@ -448,86 +597,13 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
   end
   local basis: string = runtime_basis
   local building = project .. ".embed"
-  local _, _ = Fs.remove(building)
-  local _, _ = Fs.remove(building .. ".vacuumed")
-  local opened, open_trouble = Sqlite.open(building, { writable = true })
-  if opened == nil then
-    return nil, tostring(open_trouble)
-  end
-  -- Written aside, read back whole and removed, and begun again from nothing if a build is cut short: a journal
-  -- on disk and a sync at each commit would only cost time. MEMORY, not OFF, which a defensive handle refuses.
-  for _, statement in ipairs({ "PRAGMA journal_mode = MEMORY", "PRAGMA synchronous = OFF" }) do
-    local ok, failure = opened:exec(statement)
-    if not ok then
-      local _, _ = opened:close()
-      return nil, tostring(failure)
-    end
-  end
-  local out, hold_trouble = schema.hold(opened)
+  -- The rows of this tool first, so a project's row never stands in for a `cosmic.*` module.
+  local out, begin_trouble = begun(binary, building, project .. ".common")
   if out == nil then
-    local _, _ = opened:close()
-    return nil, building .. ": " .. tostring(hold_trouble)
+    return nil, begin_trouble
   end
 
   local made, trouble = out:transact(function(): (true) | (nil, Failure)
-    -- The standard library first, so a project's row never stands in
-    -- for a `cosmic.*` module; then the project's own modules.
-    local copied, copy_trouble = copy_library(binary, out)
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
-    -- The time zones [`cosmic.time`] falls back on where the host has
-    -- none of its own.
-    copied, copy_trouble = copy_rows(binary, out, "zoneinfo",
-      { "name", "data" }, "SELECT name, data FROM zoneinfo ORDER BY name")
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
-    -- The guidance a program's own errors can match: the standard
-    -- library's own extracted rows. It never runs the build, so a row
-    -- about the build could only ever match by accident. A row's text
-    -- is NULL when it has none of its own: the library's docs are not carried, and
-    -- [`Errors.guidance`] names the symbol for `cosmic docs` instead.
-    copied, copy_trouble = copy_rows(binary, out, "catalog", catalog_columns,
-      "SELECT kind, module, symbol, message, text, file, " ..
-        "line FROM catalog WHERE " .. LibraryNames.where("module") .. " ORDER BY id")
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
-    -- The bill of materials ([`internal.build.bom`]): the program runs on the same
-    -- cores, so it carries the same components and the notices their
-    -- licenses ask to travel with a copy.
-    -- TODO: name the project itself in it, as `cosmic bom` names cosmic,
-    -- once a project declares a name and version a build can read.
-    copied, copy_trouble = copy_rows(binary, out, "components",
-      { "name", "kind", "version", "license", "url", "sha256", "sha3_256", "patches" },
-      "SELECT name, kind, version, license, url, sha256, sha3_256, patches " ..
-        "FROM components ORDER BY name")
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
-    copied, copy_trouble = copy_rows(binary, out, "notices",
-      { "component", "ordinal", "file", "text" },
-      "SELECT component, ordinal, file, text FROM notices " ..
-        "ORDER BY component, ordinal")
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
-    -- The CA roots ([`internal.build.roots`]): core/trust.c reads them out of the
-    -- program's own database, so without them it trusts no server.
-    copied, copy_trouble = copy_rows(binary, out, "ca_roots",
-      { "sha256", "label", "der", "distrust_after" },
-      "SELECT sha256, label, der, distrust_after FROM ca_roots ORDER BY sha256")
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
-    -- And the certificates OneCRL revokes ([`internal.build.onecrl`]), which it
-    -- refuses in a chain.
-    copied, copy_trouble = copy_rows(binary, out, "ca_revoked", { "kind", "name", "value" },
-      "SELECT kind, name, value FROM ca_revoked ORDER BY rowid")
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
     local attached, attach_trouble = out:run(
       "ATTACH DATABASE ?1 AS project", { text(project) })
     if not attached then
@@ -698,7 +774,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       return nil, web_trouble
     end
     if #wants_web > 0 and #has_web > 0 then
-      copied, copy_trouble = copy_rows(binary, out, "web_assets",
+      local copied, copy_trouble = copy_rows(binary, out, "web_assets",
         { "name", "data", "sha256", "sha384", "version" },
         "SELECT name, data, sha256, sha384, version FROM web_assets ORDER BY name")
       if not copied then
