@@ -426,9 +426,11 @@ end
 local function type_signature(chunk: Ast.Chunk, lines: {string}, node: Ast.Node): string
   local declared = Node.declared(node)
   local supers: {Ast.TypeName} = if declared ~= nil then declared.supers else {} end
-  local last = supers[#supers]
-  if last == nil then return line_at(lines, line_of(chunk, node)) end
-  return head_text(chunk, lines, Node.base(node).first, last.last)
+  local listed: Ast.Node? = supers[#supers]
+  -- A record's array part comes before the interface it lists.
+  if listed == nil and node.kind == "Record" then listed = node.array end
+  if listed == nil then return line_at(lines, line_of(chunk, node)) end
+  return head_text(chunk, lines, Node.base(node).first, Node.base(listed).last)
 end
 
 --- The head of a function declaration `stat`.

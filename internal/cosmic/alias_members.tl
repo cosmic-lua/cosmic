@@ -62,8 +62,7 @@ function alias_members.references(declared: alias_members.Declared): {string}
     declared.signature:match("^[%a ]*interface [%w_]+ is ([%w_%.,%s]+)$")
   if bases ~= nil then
     for base in bases:gmatch("[%w_%.]+") do
-      -- `interface One is Base end`, with no member of its own.
-      if base ~= "end" then out[#out + 1] = base end
+      out[#out + 1] = base
     end
   end
   return out
