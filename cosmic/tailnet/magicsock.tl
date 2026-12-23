@@ -2208,6 +2208,8 @@ local record Magicsock
   type Socket = Socket
   --- Internal: a peer's direct path, as a socket keeps it.
   type Path = Path
+  --- Internal: what a socket made of a ping's source.
+  type Candidate = Candidate
   --- Internal: a disco ping not yet answered.
   type SentPing = SentPing
   --- Internal: what a socket keeps of a peer.
