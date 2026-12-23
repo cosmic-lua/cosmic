@@ -31,8 +31,8 @@
 --- It exits 0 once `<install>/zig` is in place. Otherwise it writes why
 --- on stdout, for internal/build/zig.tl to report as its own trouble, and exits 1
 --- (2 for words it cannot read). Each download it starts, and how it
---- ended, is a line on stderr: a slow link holds a first build for
---- minutes.
+--- ended, is a line on stderr, as is the unpacking: a slow link holds a
+--- first build for minutes.
 
 local Archive = require("cosmic.archive")
 local Clock = require("cosmic.clock")
