@@ -377,7 +377,7 @@ function plans.policy_refusal(kind: string,
   if inputs == nil or kind == "test" or kind == "example" then
     return nil
   end
-  return BuildCodes.placed("policy_unread", inputs.place or { y = 1, x = 1, offset = 0, length = 0 },
+  return BuildCodes.placed("policy_unread", assert(inputs.place, "a source's declaration has its place"),
     "test.policy: only a test or example module declares what its tests read",
     "move the call to each test module that requires this one")
 end

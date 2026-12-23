@@ -8,7 +8,7 @@
 --- Reading the call off a syntax tree is [`internal.build.syntax_analyzer`]'s: it ends
 --- in a [`policy_rules.PolicyData`] and the rules here.
 
-local type BuildCodes = require("internal.build.build_codes")
+local type Lexer = require("lang.lexer")
 local cache_names = require("internal.build.cache_names")
 local host_names = require("internal.build.host_names")
 -- A leaf that requires nothing, so it adds no module to what this one reaches.
@@ -22,7 +22,7 @@ local record policy_rules
   --- it does not make reads as one never declared.
   record Declared
     --- Where the call that declares it stands; nil for one no source holds.
-    mut place?: BuildCodes.Place
+    mut place?: Lexer.Place
     reads: mut {string}
     --- The paths of `reads` its tests may run ([`Test.policy`]'s grants of
     --- "rx" on a path of the tree); nil or empty for none.
@@ -71,7 +71,7 @@ local record policy_rules
 
   --- The declaration the policy `data` stands for ([`Test.needs_of`] of cosmic.test, whose refusals these are): nil and
   --- why where it is none. `place` is where the call that declares it stands.
-  declared: function(data: PolicyData, place?: BuildCodes.Place): Declared?, string
+  declared: function(data: PolicyData, place?: Lexer.Place): Declared?, string
 end
 
 --- The rule a policy's `loopback` is held to, as a refusal names it.
@@ -152,7 +152,7 @@ end
 --- The declaration the policy `data` stands for ([`test_policy.declared`],
 --- which [`Test.needs_of`] takes too, with the caches and the host's
 --- requirements the build knows): nil and why where it is none.
-function policy_rules.declared(data: policy_rules.PolicyData, place?: BuildCodes.Place): policy_rules.Declared?, string
+function policy_rules.declared(data: policy_rules.PolicyData, place?: Lexer.Place): policy_rules.Declared?, string
   local found, trouble = TestPolicy.declared(data, cache_fault)
   if found == nil then return nil, trouble end
   local fine, why = host_names.check(found.requires, { system = found.system, host = found.host, env = found.env })
