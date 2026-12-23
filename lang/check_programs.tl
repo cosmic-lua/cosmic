@@ -612,7 +612,15 @@ local function own_fact(v: any, kinds: string, name: string, strings?: {string},
     if tables ~= nil and not among(tables, getmetatable(v)) then
       fails("a table of another class than the checker proved")
     end
-    if tag ~= nil and tags ~= nil then
+    if tag == "" and tags is string then
+      local found = false
+      for _, field in ipairs(words_of(tags)) do
+        found = found or v[field] ~= nil
+      end
+      if not found then
+        fails("a table that has none of " .. tags .. ", the checker proved it has one")
+      end
+    elseif tag ~= nil and tags ~= nil then
       local field = v[tag]
       local listed = if tags is string then words_of(tags) else tags end
       if not among(listed, field) then -- checked: any_use

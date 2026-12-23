@@ -343,13 +343,32 @@ local function test_help_prints_what_each_spec_says(tmp: string)
     end
   end
   local exit = verbs_fixture.expect(tmp, "help", { "help", "exit" }, 0).stdout
-  local joined = " " .. exit:gsub("%s+", " ") .. " "
-  for _, spec in ipairs(verb_list.specs()) do
-    local exits = spec.exits
-    if exits ~= nil then
-      assert(joined:find(exits, 1, true), spec.name .. ": exits")
-    end
+  local lines = 0
+  for _ in exit:gmatch("\n") do
+    lines = lines + 1
   end
+  assert(lines < 25, "help exit is " .. tostring(lines) .. " lines")
+  for code = 0, 5 do
+    assert(exit:find("\n  " .. tostring(code) .. "  %l") ~= nil, tostring(code) .. " is not in the table:\n" .. exit)
+  end
+end
+
+--- An input file that is not there exits 5 whatever verb reads it, and a word that names nothing in what was read 1.
+local function test_a_missing_input_file_exits_5_everywhere(tmp: string)
+  local missing = tmp .. "/missing"
+  for _, words in ipairs({
+      { "pack", missing }, { "bom", "list", missing }, { "sql", "SELECT 1", missing .. ".db" }, { "sql", "SELECT 1", missing .. ".csv" },
+      { "archive", "list", missing .. ".tar" }, { "hash", missing }, { "json", "$", missing }, { "codec", "hex", missing },
+      { "qr", "read", missing }, { "compile", missing .. ".tl" }, { "profile", missing }, { "rand", "pick", missing },
+      { "check", missing .. ".tl" }, { "fix", missing .. ".tl" }, { "check", "--standalone", missing .. ".tl" }, { "test", missing .. "_test.tl" },
+      { missing .. ".tl" }, { "--standalone", missing .. ".tl" },
+      { "acme", "issue", "--account", missing, "--key", missing, "--webroot", tmp, "example.com" },
+  }) do
+    local ran = verbs_fixture.run(tmp, words)
+    assert(ran.code == 5, table.concat(words, " ") .. ": " .. tostring(ran.code) .. ": " .. ran.stdout .. ran.stderr)
+  end
+  local absent = verbs_fixture.run(tmp, { "docs", "zzqqx_nothing_named" })
+  assert(absent.code == 1, absent.stderr)
 end
 
 --- A tree with two programs and a module that reads a file.
@@ -375,10 +394,10 @@ local function test_build_takes_paths_to_narrow_it(tmp: string)
     assert(assert(Fs.status(support.build_dir(tree) .. "/bin/hi")).exists)
   end
   assert(not assert(Fs.status(support.build_dir(tree) .. "/bin/bye")).exists)
-  local refused = verbs_fixture.expect(tree, "build", { "build", "--host", "cmd/hi", "lib" }, 1)
+  local refused = verbs_fixture.expect(tree, "build", { "build", "--host", "cmd/hi", "lib" }, 5)
   assert(refused.stderr:find("no cmd/<name>/main.tl under lib; the programs are in cmd/bye and cmd/hi\n", 1, true) ~= nil,
     refused.stderr)
-  local named = verbs_fixture.expect(tree, "build", { "build", "--host", "hi" }, 1)
+  local named = verbs_fixture.expect(tree, "build", { "build", "--host", "hi" }, 5)
   assert(named.stderr:find("no cmd/<name>/main.tl under hi; did you mean cmd/hi?\n", 1, true) ~= nil, named.stderr)
   local bare = verbs_fixture.run(tree, { "bye" })
   assert(bare.stderr:find("no such verb or file: bye; did you mean cmd/bye/main.tl?", 1, true) ~= nil, bare.stderr)
@@ -389,7 +408,7 @@ local function test_build_takes_paths_to_narrow_it(tmp: string)
   -- A program named whole is the one meant, whatever it is near.
   assert(Fs.mkdirs(tree .. "/cmd/hit"))
   assert(Fs.write(tree .. "/cmd/hit/main.tl", "print(1)\n"))
-  local whole = verbs_fixture.expect(tree, "build", { "build", "--host", "hi" }, 1)
+  local whole = verbs_fixture.expect(tree, "build", { "build", "--host", "hi" }, 5)
   assert(whole.stderr:find("under hi; did you mean cmd/hi?\n", 1, true) ~= nil, whole.stderr)
 end
 
@@ -611,7 +630,7 @@ local function test_a_tool_of_no_checkout_loads_no_reboot(tmp: string)
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   local r = assert(Child.run(started.argv, started.options))
   local said = r.stderr or ""
-  assert(r.code == 1, tostring(r.code) .. ": " .. said:sub(-400))
+  assert(r.code == 5, tostring(r.code) .. ": " .. said:sub(-400))
   assert(said:find("no cmd/<name>/main.tl", 1, true), said:sub(-400))
   local loaded = tool_fixture.loaded(tmp .. "/prof")
   assert(loaded["internal.build.embed"] == true, "the profile names no load of internal.build.embed")

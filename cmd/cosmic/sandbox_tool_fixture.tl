@@ -40,10 +40,16 @@ end
 --- must reach.
 --- @param dir the directory it starts in
 --- @param words its command line after the program
-function sandbox_tool_fixture.sealing(dir: string, words: {string}): sandbox_tool_fixture.Ran
+--- @param tmpdir the TMPDIR it seals beneath, in place of the test's
+function sandbox_tool_fixture.sealing(dir: string, words: {string}, tmpdir?: string): sandbox_tool_fixture.Ran
   searchable.open(dir)
+  local env: mut {string:string} = {}
+  for name, value in pairs(Test.environment()) do
+    env[name] = value
+  end
+  if tmpdir ~= nil then env["TMPDIR"] = tmpdir end
   local started = Test.cosmic(words, {
-    cwd = dir, env = Test.environment(), stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120),
+    cwd = dir, env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120),
   })
   local result = assert(Child.run(started.argv, started.options))
   return { code = result.code or -1, out = result.stdout or "", err = result.stderr or "" }

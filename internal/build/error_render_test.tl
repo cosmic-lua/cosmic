@@ -67,8 +67,7 @@ end
 local function test_an_error_of_the_scope_builder_is_a_line_with_its_place_message_code_and_fix()
   assert(only("print(nothing_here)\n") ==
       "m.tl:1:7: `nothing_here` is not declared (unknown_variable): declare it with `local nothing_here = ...` above this " ..
-      "use, or require its module with `local nothing_here = require(\"...\")`; a program has no globals except the ones " ..
-      "a declaration file declares")
+      "use, or require its module with `local nothing_here = require(\"...\")`; a program declares no globals of its own")
   assert(only("local x = 1\nlocal function f(): integer\n  local x = 2\n  return x\nend\nprint(f(), x)\n") ==
       "m.tl:3:9: variable `x` shadows the variable `x` declared at 1:7 (shadows): rename the new `x` (the old one is " ..
       "declared at 1:7 and stays visible if this one has another name)")
@@ -313,4 +312,9 @@ local function test_annotated_shows_the_source_line_under_each_place()
   assert(got == want, got)
   local bare = ErrorRender.annotated("m.tl:1:7: one (unknown_variable): fix", read)
   assert(bare == "m.tl:1:7: one (unknown_variable): fix\n  1 | local a = 1\n    |       ^", bare)
+  -- What a terminal would act on is escaped, and the caret stands under the column of what is shown.
+  local hostile = ErrorRender.annotated("h.tl:1:3: one (unknown_variable): fix", function(_: string): string?
+    return "\27[x"
+  end)
+  assert(hostile == "h.tl:1:3: one (unknown_variable): fix\n  1 | \\x1B[x\n    |      ^", hostile)
 end

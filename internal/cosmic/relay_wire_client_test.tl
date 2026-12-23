@@ -69,7 +69,7 @@ end
 local function test_the_greeting_with_a_password_offers_it_alone_and_a_relay_with_a_token_selects_it()
   local greeting = Wire.socks_client_greeting(true)
   assert(greeting == "\5\1\2", "version 5, one method, username and password")
-  local seen = Wire.socks_greeting_reader(true):feed(greeting)
+  local seen = Wire.socks_greeting_reader("the token"):feed(greeting)
   assert(seen.status == "done" and seen.method == 2 and seen.consumed == 3, tostring(seen.reason))
   local without = Wire.socks_greeting_reader():feed(greeting)
   assert(without.status == "refused" and without.method == 255, "a relay with no token takes no password")
