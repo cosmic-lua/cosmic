@@ -503,12 +503,12 @@ local class Query
   --- writes it; [`Query.failure`] returns it.
   mut failed?: Failure
 
-  --- The next row; nil and nil after the last; nil and why when
-  --- stepping failed, the same again on every later read.
-  function read(self): Row?, Failure?
+  --- The next row; `false` after the last; nil and why when stepping
+  --- failed, the same again on every later read.
+  function read(self): (Row | false) | (nil, Failure)
     local earlier = self.failed
     if earlier ~= nil then return nil, earlier end
-    if self.ended then return nil, nil end
+    if self.ended then return false end
     if not self.open then return nil, Failure.coded("sqlite: the query is closed", MISUSE) end
     local kept = self.kept
     if kept ~= nil and kept.closed then
@@ -518,16 +518,15 @@ local class Query
       return nil, closed
     end
     local row, failure = step_row(self.statement, cells_of)
-    if row == nil then
-      if failure == nil then
-        self.ended = true
-      else
-        self.failed = failure
-      end
+    if row ~= nil then return row end
+    if failure == nil then
+      self.ended = true
       finish(self)
-      return nil, failure
+      return false
     end
-    return row, nil
+    self.failed = failure
+    finish(self)
+    return nil, failure
   end
 
   --- An iterator for a `for` loop over the rows still to come. It
@@ -535,6 +534,7 @@ local class Query
   function each(self): function(): Row?
     return function(): Row?
       local row, _ = self:read()
+      if row == false then return nil end
       return row
     end
   end
