@@ -1309,10 +1309,9 @@ local function test_a_decoded_body_read_to_its_end_stays_ended_past_the_time_lim
   assert(response:read() == false)
 end
 
---- One read, which finds nothing to give: a body of empty frames, all
---- here already.
-local function test_a_read_that_decodes_to_nothing_lets_the_other_tasks_go_on()
-  local empty = encoded("zstd", "")
+--- Reads `body`, all here already, to its end, and returns how often
+--- another task of the run had a turn meanwhile.
+local function turns_beside(body: string): integer
   local turns = 0
   Poll.run(function()
     local over = false
@@ -1322,13 +1321,38 @@ local function test_a_read_that_decodes_to_nothing_lets_the_other_tasks_go_on()
         local _, _ = Clock.sleep(Clock.ms(1))
       end
     end)
-    local response <close> = here(empty:rep((4 << 20) // #empty), Clock.seconds(60))
+    local response <close> = here(body, Clock.seconds(60))
     turns = 0
-    assert(response:read() == false)
+    while true do
+      local chunk, why = response:read(65536)
+      assert(chunk ~= nil, tostring(why))
+      if chunk == false then break end
+    end
     over = true
     assert(beside:join())
   end)
-  assert(turns > 1, tostring(turns))
+  return turns
+end
+
+--- The first body comes in many chunks, which all decode to nothing, and
+--- the second in one, which is decoded without a read of the connection.
+local function test_decoding_lets_the_other_tasks_of_the_run_go_on()
+  local empty = encoded("zstd", "")
+  for _, body in ipairs({ empty:rep((4 << 20) // #empty), encoded("zstd", ("\0"):rep(64 << 20)) }) do
+    local turns = turns_beside(body)
+    assert(turns > 1, tostring(#body) .. ": " .. tostring(turns))
+  end
+end
+
+--- The failure is of the bytes that follow, not of the body's end, which
+--- never comes.
+local function test_bytes_after_the_compressed_data_fail_before_the_end()
+  local packed = encoded("zstd", "x")
+  local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
+    script = { "HTTP/1.1 200 OK\r\nContent-Encoding: zstd\r\nContent-Length: 100000\r\n\r\n" .. packed .. "more" } }))
+  assert(Test.chunk(response) == "x")
+  local more, why = response:read()
+  assert(more == nil and tostring(why) == "http: cannot decode the zstd body: bytes follow the compressed data", tostring(why))
 end
 
 local function test_a_cancel_ends_a_read_of_a_body_being_decoded()

@@ -488,8 +488,8 @@ local record Http
     --- `identity` is no coding. A response that names any other coding,
     --- or two of them, fails the open (nil and why, the response closed).
     --- Corrupt data, or bytes after the compressed data, fail the read,
-    --- naming the coding. So does `timeout_ns`, which counts the
-    --- decoding too. `headers` stay as the server
+    --- naming the coding. A read past `timeout_ns` fails too, though all
+    --- of the body has come. `headers` stay as the server
     --- sent them, so a Content-Length counts the bytes before decoding;
     --- a download's `digests` are of the bytes after it.
     --- False by default, so a body comes as the server sent it.
@@ -799,7 +799,8 @@ local class DecodingReader is Stream.Reader
       else
         local chunk, why = self.source:read()
         if chunk == nil then
-          self.failed = why
+          -- As in `held`, a caught signal ends the read alone.
+          if Poll.in_task() or why.kind ~= "cancelled" then self.failed = why end
           return nil, why
         end
         if chunk == false then
