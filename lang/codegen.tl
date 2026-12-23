@@ -1253,7 +1253,7 @@ local function checked_read(e: Ast.Exp, out: Output): Output
     return out
   end
   local result = new(out.y)
-  put(result, "__fact(")
+  put(result, "_ENV.__fact(")
   add_child(result, out, "", G.indent)
   put(result, ", " .. arguments .. ")")
   return result
@@ -1891,6 +1891,10 @@ local function class_statement(s: Ast.Class): Output
     if (m.kind == "Method") then
       add_child(out, method_statement(s, m), "; ", G.indent)
     end
+  end
+  local named = G.fields[s.id]
+  if named ~= nil then
+    put(out, " " .. named)
   end
   return out
 end

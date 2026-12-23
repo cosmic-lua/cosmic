@@ -1842,34 +1842,6 @@ static int statement_wait_ns (lua_State *L) {
   return 1;
 }
 
-/* "row" or "done", with nothing allocated, or the failure as
- * push_outcome makes it. */
-static int statement_step_result (lua_State *L) {
-  struct statement *s = checked_statement(L);
-  lua_settop(L, 2);
-  struct handle *h = s->owner;
-  begin_parkable_wait(L, h, 2);
-  if (s->rowed || !s->parkable) h->parks = false;
-  /* A step on in a run's rows starts no transaction and waits for none. */
-  bool waits = !s->rowed && turn_taken(h, s);
-  int rc = SQLITE_BUSY;
-  if (!waits) {
-    rc = sqlite3_step(s->stmt);
-    settle(h, s, rc);
-    if (rc == SQLITE_ROW) {
-      s->rowed = true;
-    } else if (rc == SQLITE_DONE) {
-      s->rowed = false;
-    }
-  }
-  if (rc == SQLITE_ROW || rc == SQLITE_DONE) {
-    lua_pushvalue(L, lua_upvalueindex(rc == SQLITE_ROW ? 6 : 7));
-    return 1;
-  }
-  push_outcome(L, waits ? NULL : s->db, rc, h, 0);
-  return 1;
-}
-
 static int statement_step (lua_State *L) {
   struct statement *s = checked_statement(L);
   begin_wait(s->owner);
@@ -2075,13 +2047,11 @@ static int statement_release (lua_State *L) {
   return 0;
 }
 
-/* row(metatable): the row the statement stands on as one table, two
- * slots a column: its kind ("integer", "number", "text", "blob" or
- * "null"), then its value (false for NULL). The table takes
- * `metatable`. cosmic/sqlite.tl's rows read it. */
-static int statement_row (lua_State *L) {
-  struct statement *s = checked_statement(L);
-  luaL_checktype(L, 2, LUA_TTABLE);
+/* Pushes the row `s` stands on as one table, two slots a column: its kind
+ * ("integer", "number", "text", "blob" or "null"), then its value (false
+ * for NULL). The table takes the metatable at `metatable`, an absolute
+ * index. cosmic/sqlite.tl's rows read it. */
+static void push_row (lua_State *L, struct statement *s, int metatable) {
   int columns = sqlite3_data_count(s->stmt);
   lua_createtable(L, 2 * columns, 0);
   for (int i = 0; i < columns; i++) {
@@ -2102,7 +2072,7 @@ static int statement_row (lua_State *L) {
         int len = sqlite3_column_bytes(s->stmt, i);
         if (data == NULL && len > 0) {
           /* SQLite could not make the bytes: out of memory, not a value. */
-          return luaL_error(L, "sqlite: not enough memory");
+          luaL_error(L, "sqlite: not enough memory");
         }
         if (data == NULL) {
           lua_pushliteral(L, "");
@@ -2119,9 +2089,86 @@ static int statement_row (lua_State *L) {
     lua_rawseti(L, -3, 2 * i + 2);
     lua_rawseti(L, -2, 2 * i + 1);
   }
-  lua_pushvalue(L, 2);
+  lua_pushvalue(L, metatable);
   lua_setmetatable(L, -2);
+}
+
+/* Steps `s` once, in a call that has begun its wait: SQLITE_ROW or
+ * SQLITE_DONE, with nothing pushed or allocated, or any other code, with
+ * the failure pushed as push_outcome makes it. */
+static int stepped (lua_State *L, struct statement *s) {
+  struct handle *h = s->owner;
+  if (s->rowed || !s->parkable) h->parks = false;
+  /* A step on in a run's rows starts no transaction and waits for none. */
+  if (!s->rowed && turn_taken(h, s)) {
+    push_outcome(L, NULL, SQLITE_BUSY, h, 0);
+    return SQLITE_BUSY;
+  }
+  int rc = sqlite3_step(s->stmt);
+  settle(h, s, rc);
+  if (rc == SQLITE_ROW) {
+    s->rowed = true;
+  } else if (rc == SQLITE_DONE) {
+    s->rowed = false;
+  } else {
+    push_outcome(L, s->db, rc, h, 0);
+  }
+  return rc;
+}
+
+/* step_result(blocks): "row" or "done", with nothing allocated, or the
+ * failure as push_outcome makes it. */
+static int statement_step_result (lua_State *L) {
+  struct statement *s = checked_statement(L);
+  lua_settop(L, 2);
+  begin_parkable_wait(L, s->owner, 2);
+  int rc = stepped(L, s);
+  if (rc == SQLITE_ROW || rc == SQLITE_DONE)
+    lua_pushvalue(L, lua_upvalueindex(rc == SQLITE_ROW ? 6 : 7));
   return 1;
+}
+
+/* step_row(blocks, metatable): as step_result, with the row after "row",
+ * as push_row makes it. */
+static int statement_step_row (lua_State *L) {
+  struct statement *s = checked_statement(L);
+  lua_settop(L, 3);
+  luaL_checktype(L, 3, LUA_TTABLE);
+  begin_parkable_wait(L, s->owner, 2);
+  int rc = stepped(L, s);
+  if (rc == SQLITE_ROW) {
+    lua_pushvalue(L, lua_upvalueindex(6));
+    push_row(L, s, 3);
+    return 2;
+  }
+  if (rc == SQLITE_DONE) lua_pushvalue(L, lua_upvalueindex(7));
+  return 1;
+}
+
+/* rows_result(blocks, metatable): steps the statement to its end: "done"
+ * and the list of its rows, each as push_row makes it, or the failure of
+ * the step that ended them, as step_result returns it. The whole is one
+ * call, under one time limit and one wait at locks. No Lua code runs in
+ * the loop, a finalizer included (patch/lua/19-finalizers-at-calls-gc.txt),
+ * so nothing can close the statement under it, and no count of Lua's
+ * instructions (a fuzz case's budget) can stop it: only [`progress`] does. */
+static int statement_rows_result (lua_State *L) {
+  struct statement *s = checked_statement(L);
+  lua_settop(L, 3);
+  luaL_checktype(L, 3, LUA_TTABLE);
+  lua_pushvalue(L, lua_upvalueindex(7));
+  lua_newtable(L);
+  begin_parkable_wait(L, s->owner, 2);
+  lua_Integer n = 0;
+  int rc;
+  while ((rc = stepped(L, s)) == SQLITE_ROW) {
+    push_row(L, s, 3);
+    lua_rawseti(L, 5, ++n);
+    /* The first step may have met a lock and gone on without it: left
+     * set, a later BUSY would say it parked, and start the rows over. */
+    s->owner->parked = false;
+  }
+  return rc == SQLITE_DONE ? 2 : 1;
 }
 
 /* Disowns every connection this process has open through this module:
@@ -2156,6 +2203,8 @@ static const luaL_Reg statement_methods[] = {
   {"parameters", statement_parameters},
   {"step", statement_step},
   {"step_result", statement_step_result},
+  {"step_row", statement_step_row},
+  {"rows_result", statement_rows_result},
   {"bind_all", statement_bind_all},
   {"columns", statement_columns},
   {"name", statement_name},
@@ -2169,7 +2218,6 @@ static const luaL_Reg statement_methods[] = {
   {"wait_ns", statement_wait_ns},
   {"finalize", statement_finalize},
   {"release", statement_release},
-  {"row", statement_row},
   {NULL, NULL},
 };
 
