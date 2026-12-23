@@ -1190,7 +1190,9 @@ static int xz_encoder (lua_State *L) {
  * miniz's own window is fixed at 32 KiB, but a match reaches no further
  * back than `m_dict_size`, which grows by one for each byte a call codes:
  * the bytes it is given, and those looked ahead at before, fewer than
- * TDEFL_MAX_MATCH_LEN. A flush after it codes only what it left. */
+ * TDEFL_MAX_MATCH_LEN. A flush is given no bytes, and codes only those
+ * looked ahead at, so it needs no hold of its own. (miniz's faster path
+ * for level 1 looks 4096 bytes ahead; miniz.h compiles it out.) */
 static size_t hold_window (struct stream *s, size_t len) {
   if (s->window == TDEFL_LZ_DICT_SIZE) return len;
   size_t piece = s->window / 8;
