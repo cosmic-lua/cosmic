@@ -2,6 +2,7 @@
 --- [`Sqlite.Handle.map`] and [`Sqlite.Handle.query`] take one a release of the same SQL kept ([`raw_sqlite.Handle.prepare_cached_result`]) and give it
 --- back when done ([`raw_sqlite.Statement.release`]), rewound and with its bindings cleared.
 local Sqlite = require("cosmic.sqlite")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 local Failure = require("cosmic.failure")
 local type raw_sqlite = require("internal.cosmic.sqlite")
 
@@ -107,9 +108,7 @@ local function test_a_query_gives_its_statement_back()
   local sql = "SELECT name FROM t ORDER BY id"
   do
     local q <close> = assert(db:query(sql))
-    local row, trouble = q:read()
-    assert(row ~= nil, trouble)
-    assert(row ~= false and row:text(1) == "a")
+    assert(SqliteFixture.next_row(q):text(1) == "a")
   end
   local again <close> = assert(db:query(sql))
   local names: mut {string} = {}

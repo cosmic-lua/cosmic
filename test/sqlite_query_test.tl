@@ -1,4 +1,5 @@
 local Sqlite = require("cosmic.sqlite")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 
 local function numbers(count: integer): Sqlite.Handle
   local db = assert(Sqlite.memory())
@@ -10,23 +11,15 @@ local function numbers(count: integer): Sqlite.Handle
   return db
 end
 
---- The next row of `q`, which must have one.
-local function next_row(q: Sqlite.Query): Sqlite.Row
-  local row, why = q:read()
-  assert(row ~= nil, why)
-  assert(row ~= false, "the query ended")
-  return row
-end
-
 --- A query gives the rows `rows` gives, one at a time, then ends, and
 --- keeps ending; the statement is finalized, so the handle closes.
 local function test_a_query_reads_what_rows_reads()
   local db = numbers(3)
   local q = assert(db:query("SELECT n, label FROM t WHERE n >= ?1 ORDER BY n",
     { { integer = 2 } }))
-  local first = next_row(q)
+  local first = SqliteFixture.next_row(q)
   assert(first:integer(1) == 2 and first:text(2) == "n2")
-  local second = next_row(q)
+  local second = SqliteFixture.next_row(q)
   assert(second:integer(1) == 3 and second:text(2) == "n3")
   for _ = 1, 2 do
     local row, trouble = q:read()
@@ -68,7 +61,7 @@ local function test_a_close_variable_closes_a_query_at_the_end_of_its_block()
   local db = numbers(10)
   do
     local q <close> = assert(db:query("SELECT n FROM t"))
-    local _ = next_row(q)
+    local _ = SqliteFixture.next_row(q)
     local refused, _ = db:close()
     assert(not refused, "the open statement holds the handle")
   end
@@ -77,7 +70,7 @@ local function test_a_close_variable_closes_a_query_at_the_end_of_its_block()
   local other = numbers(10)
   local ok, _ = pcall(function()
     local q <close> = assert(other:query("SELECT n FROM t"))
-    local _ = next_row(q)
+    local _ = SqliteFixture.next_row(q)
     error("left early")
   end)
   assert(not ok)
@@ -88,7 +81,7 @@ end
 local function test_a_closed_query_fails_a_read()
   local db = numbers(2)
   local q = assert(db:query("SELECT n FROM t"))
-  local _ = next_row(q)
+  local _ = SqliteFixture.next_row(q)
   local _, _ = q:close()
   local _, _ = q:close()
   local row, trouble = q:read()
@@ -163,7 +156,7 @@ local function test_a_write_closed_early_answers_its_commit_failure()
   assert(db:exec("CREATE TABLE parent (id INTEGER PRIMARY KEY); " ..
       "CREATE TABLE child (parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)"))
   local q = assert(db:query("INSERT INTO child VALUES (1), (2) RETURNING parent_id"))
-  local _ = next_row(q)
+  local _ = SqliteFixture.next_row(q)
   local closed, why = q:close()
   assert(not closed and tostring(why):find("FOREIGN KEY", 1, true) ~= nil)
   assert(q:failure() == why)
