@@ -302,6 +302,9 @@ end
 --- SQLite's code for a lock another connection holds.
 local BUSY <const> = 5
 
+--- SQLite's code for a file it could not open.
+local CANTOPEN <const> = 14
+
 --- The first pause of a wait at a lock in a task, and the longest: each
 --- pause doubles, as the core's busy handler's do.
 local FIRST_PAUSE <const> = 1000000
@@ -1243,7 +1246,7 @@ local class Handle
   --- goes, and the file stays, an empty database. It reads none of the
   --- pages it drops, so it also empties a file whose pages are damaged
   --- ([`Sqlite.CORRUPT`]), which `DROP TABLE` cannot; one whose header is
-  --- no database's ([`Sqlite.NOTADB`]) may fail. SQLite's own locks hold,
+  --- no database's may fail ([`Sqlite.open`] refuses most). SQLite's own locks hold,
   --- waited for as [`Handle.busy_timeout`] says, so a file another
   --- connection has open is safe to erase, where removing it is not. It
   --- cannot be undone. Returns nil and why in a transaction, on a
@@ -1617,7 +1620,7 @@ end
 --- writable handle runs the DDL on it, in one transaction. Then each
 --- table the DDL creates must be in the file with the same columns, in
 --- the same order, of the same declared type, NOT NULL and key.
-local function hold_schema(handle: Handle, path: string, schema: Schema, writable: boolean): (true) | (nil, Failure)
+local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (true) | (nil, Failure)
   local wanted = declared(schema)
   local function objects(): (integer) | (nil, Failure)
     local row, why = handle:one("SELECT count(*) FROM main.sqlite_schema")
@@ -1636,7 +1639,7 @@ local function hold_schema(handle: Handle, path: string, schema: Schema, writabl
         if now ~= 0 then return true end
         local ran, ran_why = handle:exec(schema.ddl)
         if ran then return true end
-        local said = ("sqlite: schema: the DDL fails on %s: %s"):format(path, ran_why.message)
+        local said = "sqlite: schema: the DDL fails: " .. ran_why.message
         local code = ran_why.code
         if code == nil then return nil, Failure.new(said) end
         return nil, Failure.coded(said, code, ran_why.extended_code, ran_why.kind)
@@ -1658,8 +1661,8 @@ local function hold_schema(handle: Handle, path: string, schema: Schema, writabl
     end
   end
   if #differences == 0 then return true end
-  return nil, Failure.new(("sqlite: %s does not hold the schema: %s. A file another program made, or an older " ..
-    "one: migrate it on a handle given no schema ([`Handle.migrate`]), then give it the schema"):format(path, table.concat(differences, "; ")))
+  return nil, Failure.new(("sqlite: the database does not hold the schema: %s. A file another program made, or an older " ..
+    "one: migrate it on a handle given no schema ([`Handle.migrate`]), then give it the schema"):format(table.concat(differences, "; ")))
 end
 
 local record Sqlite
@@ -1879,11 +1882,42 @@ local function file_mode(path: string, mode: integer, create: boolean): (true) |
   return true
 end
 
+--- What more to say of an open SQLite refused with CANTOPEN, which it
+--- answers for every cause: why there is no file at `path`, and what
+--- would make one. "" where a file is there.
+local function missing_file(path: string, writable: boolean, create: boolean): string
+  local st, _, errno = sys.stat(path)
+  if st ~= nil or errno ~= sys.ENOENT then return "" end
+  local directory = path:match("^(.*)/[^/]*$") or "."
+  local _, _, directory_errno = sys.stat(if directory == "" then "/" else directory end)
+  if directory_errno == sys.ENOENT then
+    return ": there is no such file, nor the directory it would be in"
+  end
+  if not writable then
+    return ": there is no such file, and only an open with writable = true makes one"
+  end
+  if not create then return ": there is no such file, and create = false makes none" end
+  return ": there is no such file, and it could not be made"
+end
+
+--- The failure of an open of the file at `path` that SQLite refused as
+--- `outcome`.
+local function open_refusal(outcome: raw_sqlite.Outcome, path: string, writable: boolean, create: boolean): Failure
+  local why = failed(outcome)
+  local more = if outcome.code == CANTOPEN then missing_file(path, writable, create) else "" end
+  return Failure.coded(why.message .. more, outcome.code, outcome.extended_code, why.kind, path)
+end
+
 --- Opens the database file at `path`: read-only unless `opts.writable`
 --- is true, in which case a missing file is created unless `opts.create`
---- is false. Returns the handle, or `nil` and why, with SQLite's codes
---- ([`Failure`]'s `code` and `extended_code`): [`Sqlite.NOTADB`] for a
---- file that is no database. `opts` that is not a table raises.
+--- is false. Returns the handle, or `nil` and why, naming `path`, with
+--- SQLite's codes ([`Failure`]'s `code` and `extended_code`):
+--- [`Sqlite.NOTADB`] for a file that does not begin as a database does.
+--- An empty file is an empty database. With no option that runs a
+--- statement (`wal`, `synchronous`, `schema`), the open reads no more
+--- than that, so the first statement is what fails on a file damaged
+--- further on, on one a writer holds locked before its first page is
+--- written, and on a directory opened read-only. `opts` that is not a table raises.
 --- SQLite's special empty and `:memory:` paths still open temporary
 --- databases, including with `create = false`.
 ---
@@ -1994,13 +2028,15 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
       local _, _ = handle:close()
       error(opened, 0)
     end
-    return nil, Failure.coded("sqlite: " .. why, MISUSE)
+    return nil, Failure.coded("sqlite: " .. why, MISUSE, nil, nil, path)
   end
-  if opened.code ~= OK then return nil, failed(opened) end
+  if opened.code ~= OK then
+    return nil, open_refusal(opened, path, writable == true, create ~= false)
+  end
   local handle = handle_of(opened.handle)
   local function refused(why: Failure): nil, Failure
     local _, _ = handle:close()
-    return nil, why
+    return nil, Failure.about(why, path)
   end
   if wait ~= nil then handle:busy_timeout(wait) end
   if wal then
@@ -2013,7 +2049,7 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
   end
   local schema = opts and opts.schema
   if schema ~= nil then
-    local holds, why = hold_schema(handle, path, schema, writable == true)
+    local holds, why = hold_schema(handle, schema, writable == true)
     if not holds then return refused(why) end
   end
   if held then
@@ -2110,7 +2146,7 @@ end
 ---     assert(db:exec("PRAGMA page_size = 4096"))
 ---     local notes = assert(Sqlite.hold(db, Notes))
 function Sqlite.hold(db: Sqlite.Handle, schema: Sqlite.Schema): (Sqlite.Handle) | (nil, Failure)
-  local holds, why = hold_schema(db, "the database", schema, not db.connection:read_only())
+  local holds, why = hold_schema(db, schema, not db.connection:read_only())
   if not holds then return nil, why end
   return db
 end

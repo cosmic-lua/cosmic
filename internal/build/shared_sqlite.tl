@@ -76,7 +76,7 @@ function shared_sqlite.open(path: string, prepare: function(Sqlite.Handle): (boo
                             wait_ns?: integer): Sqlite.Handle?, string
   wait_ns = wait_ns or busy_ns
   local opened, trouble = Sqlite.open(path, { writable = true })
-  if opened == nil then return nil, path .. ": " .. tostring(trouble) end
+  if opened == nil then return nil, tostring(trouble) end
   local db: Sqlite.Handle = opened
   local function fail(why: string): Sqlite.Handle?, string
     local _, _ = db:close()

@@ -630,7 +630,7 @@ local function write_database(names: {string}, file: string, main: string?,
   end
   local out, open_trouble = Sqlite.open(file, { writable = true })
   if out == nil then
-    return false, file .. ": " .. tostring(open_trouble)
+    return false, tostring(open_trouble)
   end
   local db: Handle = out
   local function fill(): boolean, string
