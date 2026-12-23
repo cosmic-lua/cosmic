@@ -10,6 +10,7 @@ local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Tree = require("internal.build.tree")
 local build_paths = require("internal.build.paths")
+local fix = require("internal.build.fix")
 local tree_build = require("internal.build.tree_checks.build")
 local tree_checked = require("internal.build.tree_checks.checked")
 local tree_checks = require("internal.build.tree_checks")
@@ -251,4 +252,21 @@ local function test_a_working_database_replaced_since_the_build_is_made_again(di
   local lines = joined(tree_checks.named(root, standing, { [root .. "/" .. bad] = bad }, true))
   assert(lines:find("does not hold the schema", 1, true) == nil, lines)
   assert(lines:find("markers: " .. bad .. ":1: its marker holds 1 finding of not_assignable", 1, true) ~= nil, lines)
+  -- `cosmic fix` removes the stale markers of the files it is given, and of no other; `cosmic check` tells them
+  local function run(file: string, mends: boolean): string, string
+    local edited: mut {string} = {}
+    local failures: mut {string} = {}
+    local found = fix.named_checks(root, standing, { [root .. "/" .. file] = file }, mends, true, edited, failures)
+    assert(#failures == 0, joined(failures))
+    return joined(found), joined(edited)
+  end
+  local before = assert(Fs.read(root .. "/" .. bad))
+  local checked, written = run(bad, false)
+  assert(checked:find("its marker holds", 1, true) ~= nil and written == "", checked)
+  local other, unwritten = run("internal/build/importer.tl", true)
+  assert(other:find("its marker holds", 1, true) == nil and unwritten == "", other)
+  assert(Fs.read(root .. "/" .. bad) == before)
+  local mended, edited = run(bad, true)
+  assert(mended:find("its marker holds", 1, true) == nil and edited == bad, mended)
+  assert(assert(Fs.read(root .. "/" .. bad)):find(KEY, 1, true) == nil, "the marker is still there")
 end
