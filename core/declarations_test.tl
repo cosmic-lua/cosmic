@@ -13,8 +13,10 @@
 
 -- TODO: hold each function's result count to its declaration too, once
 -- something reads it from the C: this compares names and whether each is a
--- function, nothing of a function's signature. Nor is a field that a table
--- may lack held to its type where the one table made here lacks it.
+-- function, nothing of a function's signature. Not compared either: a
+-- field the one table made here lacks, what a list or map holds, an enum's
+-- words, a type that is an alias, an interface or another module's, and the
+-- records of `unbuilt`.
 
 local Fs = require("cosmic.fs")
 local Ast = require("lang.ast")
@@ -23,6 +25,7 @@ local gen_syscalls = require("internal.build.gen_syscalls")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local socket_fixture = require("internal.build.socket_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
@@ -65,6 +68,7 @@ Test.policy{
     { path = "core/process.h", letters = "r" },
     { path = "core/socket.h", letters = "r" },
     { path = "core/store.c", letters = "r" },
+    { path = "testdata/tls", letters = "r" },
   },
   loopback = { "127.0.0.1" },
 }
@@ -119,7 +123,7 @@ end
 --- nil where it may be one of several, or is of a type of another module.
 --- @param named what a value of each type the module declares is, by name
 local function held_as(declared_type: Ast.Type, named: {string: string}): string?
-  if declared_type.kind == "TypeName" then return named[declared_type.path[#declared_type.path] or ""] end
+  if declared_type.kind == "TypeName" then return if #declared_type.path == 1 then named[declared_type.path[1]!] else nil end end
   if declared_type.kind == "TypeOptional" or declared_type.kind == "TypeMut" then
     return held_as(declared_type.inner, named)
   end
@@ -245,7 +249,6 @@ local unbuilt <const>: {string: string} = {
   ["process.Credentials"] = "a caller builds it",
   ["process.Grant"] = "a caller builds it",
   ["process.PromiseOptions"] = "a caller builds it",
-  ["process.Relaunch"] = "which fields it has is by how the program started; cosmic/proc_tool_test.tl starts one",
   ["process.Relay"] = "a caller builds it",
   ["process.Restriction"] = "a caller builds it",
   ["process.Sandbox"] = "a caller builds it",
@@ -255,8 +258,8 @@ local unbuilt <const>: {string: string} = {
   ["process.ChildStatus"] = "it takes a child; core/syscalls_test.tl reads one",
   ["process.User"] = "it takes the host's accounts; core/proc_user_test.tl reads its uid",
   ["store.ArtifactFile"] = "it takes a retained artifact, which a worker on a sealed database has none of",
+  ["sqlite.Value"] = "a caller builds it, but for the empty `NULL`",
   ["tls.Pair"] = "a caller builds it",
-  ["tls.Peer"] = "it takes a handshake; cosmic/tls_client_test.tl reads what the wrapper makes of one",
 }
 
 --- The metamethods a declaration has no way to say, or no reason to:
@@ -345,29 +348,6 @@ local function reply(): string
   return "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 end
 
---- A certificate and its key for the tls maker: testdata/tls's a.pem
---- and a.key.
-local TLS_CERT <const> = [[
------BEGIN CERTIFICATE-----
-MIIBoTCCAUigAwIBAgIBBzAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5jb3NtaWMg
-dGVzdCBDQTAgFw0yNjAxMDEwMDAwMDBaGA8yMTI2MDEwMTAwMDAwMFowFDESMBAG
-A1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuqeslHBU
-8qYNECi65n7dfVGt/Wm0tVDBKis27JZR/ndHnJDFLIT4dhajLUuXhWMG3zrXnKsL
-z/OBRx5cycIOOqOBgzCBgDAeBgNVHREEFzAVgglsb2NhbGhvc3SCCCouYS50ZXN0
-MAkGA1UdEwQCMAAwEwYDVR0lBAwwCgYIKwYBBQUHAwEwHQYDVR0OBBYEFObRbyWV
-RijVWE5TyUq6xWuwexZbMB8GA1UdIwQYMBaAFFVNXgtPsw4jT0RKDGD26cus1Xi+
-MAoGCCqGSM49BAMCA0cAMEQCIDltxKh0LAnkdbeXKW2ivm6jiW/I88iQRK3oSOTj
-vBvPAiBFSszKo6W8Xg0FkmXfKFNXZ8h/GsRiR31QRANeZ3ZTSg==
------END CERTIFICATE-----
-]]
-local TLS_KEY <const> = [[
------BEGIN PRIVATE KEY-----
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg/6GCdzqgO8UveGK4
-6xkVvX4ER/xO5EeOWeFTIfi1eD+hRANCAAS6p6yUcFTypg0QKLrmft19Ua39abS1
-UMEqKzbsllH+d0eckMUshPh2FqMtS5eFYwbfOtecqwvP84FHHlzJwg46
------END PRIVATE KEY-----
-]]
-
 --- One of each userdata and table a raw module makes, by record name, and
 --- what releases them.
 local record Made
@@ -440,14 +420,29 @@ local makers: {string: function(raw: {string: any}): Made} = {
       end }
   end,
   tls = function(raw: {string: any}): Made
-    -- testdata/tls's a.pem and a.key, which guard nothing.
-    local pair = { cert = TLS_CERT, key = TLS_KEY }
-    local config = assert(call(raw["config"], { pair }))
-    -- The session never reads or writes its descriptor, so any will do.
-    local session = assert(call(raw["session"], config, 0))
-    return { instances = { Config = config, Session = session, Info = call(members(session)["info"], session),
-      Leaf = assert(call(raw["leaf"], TLS_CERT)) },
-      release = function() call(members(session)["free"], session) end }
+    local certificate = TlsFixture.read("a.pem")
+    local config = assert(call(raw["config"], { TlsFixture.pair("a") }))
+    local trusting = assert(call(raw["client"], TlsFixture.read("ca.pem")))
+    -- Two sessions over memory, carried by hand until the client has the server's certificate.
+    local server = assert(call(raw["session"], config, false))
+    local client = assert(call(raw["session"], trusting, false, "localhost"))
+    for _ = 1, 10 do
+      call(members(client)["handshake"], client)
+      call(members(server)["feed"], server, call(members(client)["drain"], client))
+      call(members(server)["handshake"], server)
+      call(members(client)["feed"], client, call(members(server)["drain"], server))
+      if members(call(members(client)["info"], client))["peer"] ~= nil then break end
+    end
+    local info = call(members(client)["info"], client)
+    return { instances = { Config = config, Session = client, Info = info, Peer = members(info)["peer"],
+      Leaf = assert(call(raw["leaf"], certificate)) },
+      release = function()
+        call(members(client)["free"], client)
+        call(members(server)["free"], server)
+      end }
+  end,
+  process = function(raw: {string: any}): Made
+    return { instances = { Relaunch = assert(call(raw["relaunch"], 3, 4)) }, release = nothing }
   end,
   regex = function(raw: {string: any}): Made
     return { instances = { Program = call(raw["compile"], "a") }, release = nothing }
@@ -464,7 +459,7 @@ local makers: {string: function(raw: {string: any}): Made} = {
     local handle = assert(call(raw["open"], ":memory:", true))
     local statement = assert(call(members(handle)["prepare"], handle, "SELECT 1"))
     local opened = call(raw["open_result"], ":memory:", true)
-    return { instances = { Handle = handle, Statement = statement, OpenResult = opened, Value = raw["NULL"],
+    return { instances = { Handle = handle, Statement = statement, OpenResult = opened,
       ExecResult = call(members(handle)["exec_result"], handle, "SELECT 1"),
       WalResult = call(members(handle)["wal_result"], handle),
       PrepareResult = call(members(handle)["prepare_result"], handle, "not SQL") },

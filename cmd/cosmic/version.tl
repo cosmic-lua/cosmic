@@ -82,7 +82,7 @@ local function file_digest(path: string): (string) | (nil, Failure)
     if hashed == nil then
       return nil, require("cosmic.failure").new(why, path)
     end
-    digest = hashed.sha256
+    digest = hashed.sha256!
     -- A file changed between the two looks is hashed as it is now, and its digest is not kept under the old key.
     if hashed.size ~= retained.size or hashed.mtime ~= retained.mtime or hashed.mtime_ns ~= retained.mtime_ns or
         hashed.ctime ~= retained.ctime or hashed.ctime_ns ~= retained.ctime_ns then
