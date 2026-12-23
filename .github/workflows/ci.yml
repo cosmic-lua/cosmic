@@ -508,13 +508,6 @@
           if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'suite')",
           run: "cosmic-ci platform assemble",
         },
-        # What a save of zig's caches would carry that no build of this tree
-        # reads (ci/zig_prune.tl): only before main's save.
-        {
-          name: "prune the zig build outputs no step vouches for",
-          if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor)))",
-          run: "cosmic-ci zig-prune",
-        },
         {
           name: "run runtime, launcher, rebuild, and identity regressions",
           if: "(matrix.part == 'all' || matrix.part == 'product')",
