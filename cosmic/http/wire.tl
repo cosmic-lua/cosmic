@@ -761,12 +761,12 @@ function wire.lines(headers?: {string: string | {string}}, skip?: string): {wire
   local given = headers or {}
   local names: mut {string} = {}
   for name in pairs(given) do
-    if name:lower() ~= skip then names[#names + 1] = name end
+    if skip == nil or name:lower() ~= skip then names[#names + 1] = name end
   end
   table.sort(names)
   local out: mut {wire.Line} = {}
-  for _, name in ipairs(names) do
-    out[#out + 1] = { name = name, value = assert(given[name]) }
+  for i, name in ipairs(names) do
+    out[i] = { name = name, value = given[name]! }
   end
   return out
 end
@@ -909,7 +909,7 @@ end
 local function framing(reply: wire.Reply, settled: integer | false): integer?, boolean, boolean
   local close = reply.close == true
   local size = if settled == false then reply.length else settled end
-  if bodiless(reply.status) then return reply.status == 304 and size or nil, false, close end -- checked: and_ternary
+  if bodiless(reply.status) then return (reply.status == 304 and size) or nil, false, close end -- checked: and_ternary
   local body = reply.body
   if body == nil or body == "" then return size or 0, false, close end
   if body is string then return #body, false, close end

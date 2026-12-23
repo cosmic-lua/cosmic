@@ -1352,6 +1352,14 @@ function fix.link_context(root: string, own: boolean,
   return source
 end
 
+--- A file whose exported functions are compared with the standard library's.
+local record Compared
+  file: string
+  --- The module it declares.
+  module: string
+  candidates: {near.Candidate}
+end
+
 --- `near`'s notes on the exported functions of `files`, each line
 --- prefixed with its file: a test, an example or a declaration file
 --- offers nothing to compare, nor does a file outside `root`. The module
@@ -1371,12 +1379,8 @@ function fix.notes(root: string, files: {string}, databases: {Sqlite.Handle},
   -- temporary directory is under /var, a link to /private/var.
   local resolved_root, _ = Fs.absolute(root)
   local base = resolved_root or root
-  local known, known_trouble = near.known(databases)
-  if known == nil then
-    return { "comparing with the standard library: " .. known_trouble }
-  end
-  local prepared = near.index(known)
-  local out: mut {string} = {}
+  local compared: mut {Compared} = {}
+  local all: mut {near.Candidate} = {}
   for _, file in ipairs(files) do
     local plain = FixRead.compared(file)
     local absolute, _ = Fs.absolute(file)
@@ -1397,9 +1401,19 @@ function fix.notes(root: string, files: {string}, databases: {Sqlite.Handle},
     end
     if candidates ~= nil and relative ~= nil then
       local module = relative:gsub("%.tl$", ""):gsub("/init$", ""):gsub("/", ".")
-      for _, note in ipairs(near.notes(module, candidates, known, prepared)) do
-        out[#out + 1] = file .. ":" .. note
-      end
+      compared[#compared + 1] = { file = file, module = module, candidates = candidates }
+      table.move(candidates, 1, #candidates, #all + 1, all)
+    end
+  end
+  local known, known_trouble = near.known(databases, all)
+  if known == nil then
+    return { "comparing with the standard library: " .. known_trouble }
+  end
+  local prepared = near.index(known)
+  local out: mut {string} = {}
+  for _, one in ipairs(compared) do
+    for _, note in ipairs(near.notes(one.module, one.candidates, known, prepared)) do
+      out[#out + 1] = one.file .. ":" .. note
     end
   end
   return out

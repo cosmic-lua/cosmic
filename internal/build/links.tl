@@ -357,7 +357,7 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
   local by_label: mut {string: {Brackets}} = {}
   local label_target: mut {string: string} = {}
   local refused: mut {string: boolean} = {}
-  local blocks = facts ~= nil and facts.blocks or reader.blocks(kind, body, file) -- checked: and_ternary
+  local blocks = (facts ~= nil and facts.blocks) or reader.blocks(kind, body, file) -- checked: and_ternary
   for _, block in ipairs(blocks) do
     local defined: mut {string: boolean} = {}
     if block.text:find("]:", 1, true) ~= nil then -- untyped: call
@@ -513,36 +513,71 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
 end
 
 --- The rows of `view` that `cosmic docs` shows, each from the database
---- that owns its module, held in memory.
+--- that owns its module, held in memory as a link's name asks for their
+--- module: a file's few links name a few modules of the library's
+--- hundreds.
 local function index_of(view: Doc.View): symbol_index.Index?, string
-  local out = symbol_index.new()
-  for module in pairs(view.owners) do
-    symbol_index.module(out, module)
-  end
+  -- The databases that hold docs, by place, and how each says a row is shown.
+  local shown: mut {integer: string} = {}
+  local holding: mut {integer} = {}
   for index, db in ipairs(view.databases) do
     local tables, tables_trouble = db:rows(
       "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'docs'")
     if tables == nil then return nil, tostring(tables_trouble) end
     if #tables > 0 then
+      holding[#holding + 1] = index
+      shown[index] = symbols.shown_in(db, "d", view.public[index] == true)
+    end
+  end
+  local loaded: mut {string: boolean} = {}
+  local function module(into: symbol_index.Index, name: string): string?
+    if loaded[name] == true then return nil end
+    loaded[name] = true
+    for _, index in ipairs(holding) do
       -- Every row, as [`cosmic.doc`] reads a type an alias stands for
       -- in any; only those shown, of the database that owns the
       -- module, resolve a name.
-      local rows, trouble = db:rows(
-        "SELECT d.module, d.symbol, d.source_symbol, d.file, d.kind, d.signature, d.exported, " ..
-          "d.id, " .. symbols.shown_docs("d", view.public[index] == true) .. " FROM docs d " ..
-          "ORDER BY d.module, d.id")
-      if rows == nil then return nil, tostring(trouble) end
+      local rows, trouble = assert(view.databases[index]):rows(
+        "SELECT d.symbol, d.source_symbol, d.file, d.kind, d.signature, d.exported, d.id, " ..
+          assert(shown[index]) .. " FROM docs d WHERE d.module = ?1 ORDER BY d.id", { { text = name } })
+      if rows == nil then return tostring(trouble) end
       for _, row in ipairs(rows) do
-        symbol_index.add(out, { module = row:text(1), symbol = row:text(2), source_symbol = row:text(3),
-          file = row:text(4), kind = row:text(5), signature = row:text(6), exported = row:integer(7) == 1,
-          shown = row:as_text(9) == "1" and view.owners[row:text(1)] == index, database = index,
-          id = row:integer(8) })
+        symbol_index.add(into, { module = name, symbol = row:text(1), source_symbol = row:text(2),
+          file = row:text(3), kind = row:text(4), signature = row:text(5), exported = row:integer(6) == 1,
+          shown = row:as_text(8) == "1" and view.owners[name] == index, database = index, id = row:integer(7) })
       end
     end
-    local bound, bound_trouble = symbol_index.add_bound(out, db, "")
+    return nil
+  end
+  local asked: mut {string: boolean} = {}
+  local function named(into: symbol_index.Index, query: string): string?
+    if asked[query] == true then return nil end
+    asked[query] = true
+    local dotted = query:gsub(":", ".")
+    for _, index in ipairs(holding) do
+      -- By the last name first, which has an index ([`internal.build.schema`]).
+      local rows, trouble = assert(view.databases[index]):rows(
+        "SELECT module FROM docs WHERE " .. symbols.last_name("symbol") .. " = ?1 AND " ..
+          "substr('.' || replace(symbol, ':', '.'), -length(?2) - 1) = '.' || ?2 " ..
+          "UNION SELECT module FROM docs WHERE source_symbol = ?3",
+        { { text = dotted:match("[^.]*$") or dotted }, { text = dotted }, { text = query } })
+      if rows == nil then return tostring(trouble) end
+      for _, row in ipairs(rows) do
+        local unread = module(into, row:text(1))
+        if unread ~= nil then return unread end
+      end
+    end
+    return nil
+  end
+  local index = symbol_index.new({ module = module, named = named })
+  for name in pairs(view.owners) do
+    symbol_index.module(index, name)
+  end
+  for _, db in ipairs(view.databases) do
+    local bound, bound_trouble = symbol_index.add_bound(index, db, "")
     if not bound then return nil, bound_trouble end
   end
-  return out, ""
+  return index, ""
 end
 
 --- A context over the project at `root` as it is on disk, with symbols
@@ -572,15 +607,23 @@ function links.context(root: string, open: function(): Doc.View?, string,
     ready_index[1] = indexed
     return indexed, ""
   end
+  -- `found` in `index`, or why the rows it was looked up in could not be read.
+  local function read_whole(index: symbol_index.Index, found: {link_resolve.Symbol}): {link_resolve.Symbol}?, string
+    local trouble = index.trouble
+    if trouble ~= nil then return nil, trouble end
+    return found, ""
+  end
   local function named(query: string): {link_resolve.Symbol}?, string
     local index, why = ready()
     if index == nil then return nil, why end
-    return symbol_index.named(index, query), ""
+    local found = symbol_index.named(index, query)
+    return read_whole(index, found)
   end
   local function member(module: string, name: string): {link_resolve.Symbol}?, string
     local index, why = ready()
     if index == nil then return nil, why end
-    return symbol_index.member(index, module, name), ""
+    local found = symbol_index.member(index, module, name)
+    return read_whole(index, found)
   end
   return link_resolve.on_disk(root, named, member, unbuilt)
 end

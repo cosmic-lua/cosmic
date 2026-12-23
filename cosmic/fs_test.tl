@@ -738,7 +738,7 @@ local function test_read_takes_a_file_in_the_one_read_its_size_asks_for(tmp: str
   assert(file_reads == 2, "one read for the bytes and one for the end, not " .. tostring(file_reads))
 end
 
---- `write_new` writes through a temporary neighbor and a link: the bytes and
+--- `write_new` writes through a temporary neighbor and a move that never replaces: the bytes and
 --- mode are those asked, nothing is left beside the file, and a name there
 --- (a file or a link) fails EEXIST, untouched.
 local function test_write_new_never_replaces_a_name(tmp: string)

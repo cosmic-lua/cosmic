@@ -458,6 +458,8 @@ local function test_a_binary_that_is_not_the_digest_leaves_nothing(tmp: string)
   assert(#assert(Fs.list(tmp)) == 0, "a temporary file was left")
   local pin = tmp .. "/pin"
   failed(run({ "pin", pin }, newest_then(sums(), source(newest), ok("other bytes"))), "sha256 mismatch")
+  local missing = run({ "pin", pin }, newest_then(sums(), source(newest), reply("404 Not Found", "")))
+  assert(missing.code == 5 and missing.err:find("HTTP 404", 1, true) ~= nil, tostring(missing.code) .. " " .. missing.err)
   assert(not assert(Fs.status(pin)).exists)
 end
 

@@ -1680,7 +1680,7 @@ local function test_sqlite_existing_only_open_releases_every_refused_allocation(
   local statements = testing.open_statements()
   local bytes, blocks = testing.c_heap()
   for _, present in ipairs({ true, false }) do
-    local target = present and path or (tmp .. "/missing.db") -- checked: and_ternary
+    local target = (present and path) or (tmp .. "/missing.db") -- checked: and_ternary
     local ended = AllocationFixture.under_every_failure(function()
       local db, why = Sqlite.open(target, { writable = true, create = false })
       if present then
@@ -1714,7 +1714,7 @@ local function test_full_fsync_preserves_its_descriptor_under_allocation_failure
   assert(sys.close(fd))
   AllocationFixture.under_every_failure(function()
     local ok, why, errno = sys.full_fsync(fd)
-    assert(ok == false and why ~= "" and errno == (darwin and sys.EBADF or sys.ENOSYS)) -- checked: and_ternary
+    assert(ok == false and why ~= "" and errno == ((darwin and sys.EBADF) or sys.ENOSYS)) -- checked: and_ternary
   end)
 end
 
@@ -1799,6 +1799,17 @@ local function test_sqlite_captured_operations_release_every_refused_allocation(
   assert(ended > 0)
   assert(testing.open_statements() == statements)
   assert_c_heap(bytes, blocks, "captured SQLite step")
+  -- A row that cannot be made raises out of the core's loop over the rows; the statement is the caller's still.
+  local listed = AllocationFixture.under_every_failure(function()
+    local statement = assert(db:prepare("SELECT value, 'text' || value, x'00', 0.5, NULL FROM generate_series(1, 9)"))
+    local whole, rows = pcall(statement.rows, statement)
+    statement:close()
+    if not whole then error(rows, 0) end
+    assert(#assert(rows) == 9)
+  end)
+  assert(listed > 0)
+  assert(testing.open_statements() == statements)
+  assert_c_heap(bytes, blocks, "SQLite rows")
   assert(db:close())
 end
 

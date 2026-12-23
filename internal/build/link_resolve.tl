@@ -83,6 +83,9 @@ local record link_resolve
     --- A digest of what `symbols` and `member` read, so that each answers a query as it did while the digest is the
     --- same; nil where the context cannot say, and asked of it again for each query.
     mut symbols_said?: function(): string?
+    --- Whether the caller reads only what a link names, not why it names nothing, so no question is asked for a hint
+    --- in that reason alone.
+    mut unexplained?: boolean
   end
 
   --- Resolves links, remembering what it looked up.
@@ -456,7 +459,7 @@ end
 --- does not hide the project's one. The link is left as written: only its writer knows whether that symbol is meant.
 local function moved(resolver: link_resolve.Resolver, dotted: string): string
   local last = dotted:match("%.([^.]+)$")
-  if last == nil then return "" end
+  if last == nil or resolver.context.unexplained == true then return "" end
   local every: mut {link_resolve.Symbol} = {}
   local own: mut {link_resolve.Symbol} = {}
   for _, symbol in ipairs(symbols_named(resolver, last)) do

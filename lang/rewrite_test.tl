@@ -193,7 +193,7 @@ end
 --- Operators whose order a reader must remember are given the parentheses that Lua reads there, so the program means the
 --- same: `a - (b - c)`, say, is never written for `a - b - c`.
 local function test_operators_that_mix_are_given_the_parentheses_lua_reads()
-  local head = "local a, b, c = 6, 3, 2\nlocal p, q, r = true, false, true\nlocal m: integer? = nil\nlocal u: any = 1\n"
+  local head = "local a, b, c = 6, 3, 2\nlocal p, q, r = true, false, true\nlocal m: integer? = nil\nlocal u: integer | string = 1\n"
   local cases: {{string}} = {
     { "a & b == c", "(a & b) == c" }, { "a == b | c", "a == (b | c)" }, { "a << b | c", "(a << b) | c" },
     { "a & b + c", "a & (b + c)" }, { "a ~ b | c", "(a ~ b) | c" }, { "a << b << c", "(a << b) << c" },
