@@ -133,6 +133,20 @@ local function test_it_refuses_to_boot_under_cosmic_auto_boot_0(tmp: string)
   assert(zig_calls(tmp) == "", zig_calls(tmp))
 end
 
+--- With no tool where COSMIC_BUILD_HOME moved the build directory, the line that says a boot starts, or is refused,
+--- names the variable; it does not where that is unset or empty.
+local function test_no_tool_names_the_build_home_that_moved_it(tmp: string)
+  local root, bootstrap = checkout(tmp)
+  local note = "/o/bin/cosmic (COSMIC_BUILD_HOME, which is set, moves this checkout's build directory there)"
+  local refused = run(tmp, root, bootstrap, root, { "test" },
+    { COSMIC_AUTO_BOOT = "0", COSMIC_BUILD_HOME = tmp .. "/builds" })
+  assert(refused.code == 3 and tostring(refused.stderr):find(note .. ", and", 1, true), tostring(refused.stderr))
+  local empty = run(tmp, root, bootstrap, root, { "test" }, { COSMIC_AUTO_BOOT = "0", COSMIC_BUILD_HOME = "" })
+  assert(empty.code == 3 and not tostring(empty.stderr):find("COSMIC_BUILD_HOME", 1, true), tostring(empty.stderr))
+  local booted = run(tmp, root, bootstrap, root, { "test" }, { COSMIC_BUILD_HOME = tmp .. "/builds" })
+  assert(booted.code == 0 and tostring(booted.stderr):find(note .. "; running", 1, true), tostring(booted.stderr))
+end
+
 --- After a boot that fails no tool runs, and it exits 3, the table's code for no tool ([`cmd.cosmic.help`]),
 --- whatever number the boot failed with; the status of one a signal ended is kept.
 local function test_a_failed_boot_answers_no_tool(tmp: string)
