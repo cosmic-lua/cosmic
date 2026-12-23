@@ -139,13 +139,39 @@ end
 --- `blob` gives the bytes of a blob of the commit or of a submodule's.
 local function reads_the_commit(root: string, top: string, prefix: string, files: {string:GitModule.TreeEntry},
                                 blob: function(oid: string): (string) | (nil, Failure)): (boolean) | (nil, Failure)
+  -- The names in each of the commit's directories, by the directory's place.
+  local names: mut {string: mut {string}} = { [""] = {} }
+  local not_at_commit: mut {string} = {}
+  for path, e in pairs(files) do
+    if e.mode == "160000" then not_at_commit[#not_at_commit + 1] = path end
+    local place = path
+    while place ~= "" do
+      local dir = place:match("^(.*)/[^/]*$") or ""
+      local held = names[dir]
+      names[dir] = held or {}
+      table.insert(names[dir]!, if dir == "" then place else place:sub(#dir + 2) end)
+      if held ~= nil then break end
+      place = dir
+    end
+  end
+  local function dir_then(place: string): boolean
+    if names[place] ~= nil then return true end
+    -- What a submodule holds that is not at its commit is not known.
+    for _, path in ipairs(not_at_commit) do
+      if under(place, path) then return true end
+    end
+    return false
+  end
   local function link_now(place: string): (string | false)?
     local target, _ = Fs.readlink(top .. "/" .. place)
     if target == nil then return nil end
     local e = files[place]
     return if e ~= nil and e.oid == blob_name(target) then target else false end
   end
+  --- Whether a way may go on through `place`, now and at the commit: through a directory that is only here, the build
+  --- reads what it would not read there.
   local function dir_now(place: string): boolean
+    if not dir_then(place) then return false end
     local st, _ = Fs.stat(top .. "/" .. place)
     return st ~= nil and st.kind == "dir"
   end
@@ -169,29 +195,7 @@ local function reads_the_commit(root: string, top: string, prefix: string, files
     end
   end
 
-  -- The same walk over the commit's files: the names in each of its directories, by the directory's place.
-  local names: mut {string: mut {string}} = { [""] = {} }
-  local not_at_commit: mut {string} = {}
-  for path, e in pairs(files) do
-    if e.mode == "160000" then not_at_commit[#not_at_commit + 1] = path end
-    local place = path
-    while place ~= "" do
-      local dir = place:match("^(.*)/[^/]*$") or ""
-      local held = names[dir]
-      names[dir] = held or {}
-      table.insert(names[dir]!, if dir == "" then place else place:sub(#dir + 2) end)
-      if held ~= nil then break end
-      place = dir
-    end
-  end
-  local function dir_then(place: string): boolean
-    if names[place] ~= nil then return true end
-    -- What a submodule holds that is not at its commit is not known.
-    for _, path in ipairs(not_at_commit) do
-      if under(place, path) then return true end
-    end
-    return false
-  end
+  -- The same walk over the commit's files.
   local unread: Failure? = nil
   local function link_then(place: string): (string | false)?
     local e = files[place]
@@ -244,6 +248,18 @@ local function reads_the_commit(root: string, top: string, prefix: string, files
     end
   end
   return true
+end
+
+--- What the link that the first of `repos` to hold it keeps as `oid` leads to.
+local function link_held(repos: {GitModule.Repo}, oid: string): (string) | (nil, Failure)
+  for _, from in ipairs(repos) do
+    if from:has(oid) then
+      local object, object_trouble = from:read(oid)
+      if object == nil then return nil, object_trouble end
+      return object.data
+    end
+  end
+  return nil, Failure.new("no repository here holds the link", oid)
 end
 
 --- The stamp of the project at `root`: `YYYYMMDD-<commit>`, the UTC day of
@@ -341,14 +357,7 @@ function commit_stamp.read(root: string, out?: string): string?, string
     end)
     if modified then return named(head, commit.committer.time) .. "+modified", "" end
     local same, trouble = reads_the_commit(here, top, prefix, held, function(oid: string): (string) | (nil, Failure)
-      for _, from in ipairs(repos) do
-        if from:has(oid) then
-          local object, object_trouble = from:read(oid)
-          if object == nil then return nil, object_trouble end
-          return object.data
-        end
-      end
-      return nil, Failure.new("no repository here holds the link " .. oid)
+      return link_held(repos, oid)
     end)
     if same == nil then
       return refused("the project's files cannot be listed: " .. tostring(trouble))
