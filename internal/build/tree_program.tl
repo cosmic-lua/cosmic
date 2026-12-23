@@ -74,9 +74,11 @@ local record TreeProgram
   --- refuses. `own` is whether the tree is cosmic's own, whose position rules are more.
   meant: function(index: Driver.Index, own: boolean): function(name: string, file: string): {string}
 
-  --- The size of the Lua heap, in KB, past which a build that holds the types of many modules collects in full: half again
-  --- what is live now, and 64 MB more, so a small heap is not collected after every module.
-  collected_limit: function(): number
+  --- Collects in full where the Lua heap has grown past a limit: half again what was live after the last collection made
+  --- here, and 64 MB more, so a small heap is not collected after every module. The first call only sets the limit. The
+  --- modules a build retires are old garbage, which the generational mode's minor collections never free, and which the
+  --- collector would leave until the heap doubled.
+  collect_grown: function()
 end
 
 -- Which files are sources, and under what names, decides what a parse stores: a parse and a compile share one result.
@@ -112,7 +114,7 @@ end
 --- end.
 function TreeProgram.lower_required(build: Driver.Build, module: string, rest: {string: boolean})
   local seen: mut {string: boolean} = {}
-  local limit = TreeProgram.collected_limit()
+  TreeProgram.collect_grown()
   local function visit(name: string)
     if seen[name] == true or build:retired(name) then
       return
@@ -132,12 +134,7 @@ function TreeProgram.lower_required(build: Driver.Build, module: string, rest: {
     if rest[outcome.module] ~= true then
       build:retire(name)
     end
-    -- A module retired is garbage the collector would leave until the heap doubled (old garbage, which the generational
-    -- mode's minor collections never free): collected in full once the heap is half again what was live.
-    if collectgarbage("count") > limit then
-      collectgarbage("collect")
-      limit = TreeProgram.collected_limit()
-    end
+    TreeProgram.collect_grown()
   end
   visit(module)
 end
@@ -207,9 +204,21 @@ local function required_by(source: Driver.Source): {string}
   return names
 end
 
-function TreeProgram.collected_limit(): number
-  return collectgarbage("count") * 3 / 2 + 64 * 1024
+local record Paced
+  --- The heap's limit, in KB; nil before the first call.
+  mut limit?: number
 end
+local paced: Paced = {}
+
+function TreeProgram.collect_grown()
+  local limit = paced.limit
+  if limit ~= nil and collectgarbage("count") <= limit then
+    return
+  end
+  if limit ~= nil then collectgarbage("collect") end
+  paced.limit = collectgarbage("count") * 3 / 2 + 64 * 1024
+end
+
 local function globals_of(prelude: string?, stdlib: string?): TreeProgram.Globals
   local sources: mut {Driver.Source} = {}
   if prelude ~= nil then
