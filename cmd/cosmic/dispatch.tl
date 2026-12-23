@@ -480,16 +480,6 @@ local function load_removed_catalog()
   local _, _ = pcall(require, "cosmic.removed")
 end
 
---- The flags of earlier releases that were the command line's first word, each with what replaced it. Only the first
---- word is asked: `cosmic test --check-types` is a current flag of a verb.
-local RETIRED_FLAGS <const>: {string: string} = {
-  ["--make"] = "use `cosmic build` to build a program, or `cosmic test` to run a tree's tests",
-  ["--docs"] = "use `cosmic docs`",
-  ["--check-types"] = "use `cosmic test`, which checks the tree's types as it builds (`cosmic test --check-types` also " ..
-    "checks the values at run time)",
-  ["--check-format"] = "use `cosmic check`",
-}
-
 --- `cosmic --profile <dir> <command...>`: runs the command with `COSMIC_PROFILE=<dir>`, so each cosmic process
 --- of it writes `<dir>/<pid>.prof` (`cosmic help profile`). The core reads the variable as it starts, before any
 --- Lua runs, so this process starts the tool again with it set, and exits as that child does (128 plus the signal
@@ -815,11 +805,6 @@ function Dispatch.main(argv: {string}): integer
     return logger.verdict(verb, code)
   end
   if verb:sub(1, 1) == "-" then
-    local retired = RETIRED_FLAGS[verb]
-    if retired ~= nil then
-      log:complain("cosmic " .. verb .. " was removed: " .. retired)
-      return 2
-    end
     local hint = require("cmd.cosmic.verb_list").hints[verb]
     if hint ~= nil then
       log:complain("no such option: " .. verb .. "; " .. hint)

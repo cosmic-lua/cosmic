@@ -70,9 +70,10 @@ function bare.out(text: string): boolean, string
   return true, ""
 end
 
---- Writes one complaint line to standard error, adding its newline.
+--- Writes one complaint line to standard error, adding its newline, with what a terminal would act on in it escaped
+--- ([`TerminalText.lines`]): one that no [`bare.complainer`] made may repeat a peer's or a file's words too.
 function bare.err(line: string)
-  local _, _ = Fs.put(Fs.stderr, line .. "\n")
+  local _, _ = Fs.put(Fs.stderr, TerminalText.lines(line) .. "\n")
 end
 
 --- The function a run of the verb `name` complains through: `line` goes

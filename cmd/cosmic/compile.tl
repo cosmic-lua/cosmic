@@ -36,6 +36,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("internal.build.bare")
 local exit_status = require("internal.build.exit_status")
+local plural = require("internal.build.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local type Grammar = require("internal.build.compile_grammar")
 local type Ast = require("lang.ast")
@@ -137,11 +138,6 @@ local function located(path: string, e: Grammar.Problem): string
       "if its name is rooted at another directory, set --root to that directory"
   end
   return line
-end
-
---- The count of `n` type errors, as a phrase.
-local function counted(n: integer): string
-  return tostring(n) .. (if n == 1 then " type error" else " type errors" end)
 end
 
 --- Runs the command line `argv`, `compile` at slot 1, and returns the
@@ -331,7 +327,7 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
       end
     end
     if count > 0 then
-      complain(compiled.path .. ": " .. counted(count) ..
+      complain(compiled.path .. ": " .. plural.count(count, "type error") ..
           (if compiled.declaration then ", a declaration file, which has no Lua" else ", the Lua is written anyway" end) ..
           (if request.errors then "" else " (--errors lists them)" end))
     end
