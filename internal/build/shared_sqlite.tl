@@ -10,6 +10,7 @@
 --- since the harness reaches no cosmic.clock.
 
 local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -31,30 +32,19 @@ local MS <const> = 1000 * 1000
 --- each cache's transactions are short.
 local busy_ns <const> = 10000 * MS
 
---- Puts `db` in write-ahead mode, so a run's reads never wait on
---- another's write. The switch is one statement that reads the file's
---- header, then writes it. When another connection holds the write lock
---- between those two, as two runs meeting a fresh cache do, SQLite
---- returns "database is locked" at once and calls no busy handler; when
---- another holds the file whole, the busy handler would wait out the
---- busy timeout on each try. So the switch runs with no busy timeout,
---- and a locked result is tried again every ten milliseconds until
---- `wait_ns` have passed since the first try, on the monotonic clock;
---- once the other's switch is written, this one reads the header and
---- has nothing to write. A captured guard cancellation stops the retry;
---- SQLite can refuse a lock without calling that handler. Any mode but
---- "wal" returned is a failure.
-local function to_wal(db: Sqlite.Handle, wait_ns: integer): boolean, string
+--- Runs `attempt` until it is done, every ten milliseconds while it
+--- fails for a lock another connection holds, by SQLite's code and not
+--- its words, until `wait_ns` have passed since the first try, on the
+--- monotonic clock. True and "", or false and why: a failure of another
+--- code, one a caught signal made, the clock's, or the lock's once the
+--- time is up.
+function shared_sqlite.while_locked(attempt: function(): (true) | (nil, Failure), wait_ns: integer): boolean, string
   local started, clock_trouble = sys.clock_gettime(sys.CLOCK_MONOTONIC)
   if started == nil then return false, clock_trouble end
   local deadline = started + wait_ns
   while true do
-    local rows, why = db:rows("PRAGMA journal_mode = WAL")
-    if rows ~= nil then
-      local mode = if rows[1] ~= nil then rows[1]:text(1) else "" end
-      if mode ~= "wal" then return false, "journal mode is " .. mode .. ", not wal" end
-      return true, ""
-    end
+    local done, why = attempt()
+    if done then return true, "" end
     if why.kind == "cancelled" or (why.code ~= Sqlite.BUSY and why.code ~= Sqlite.LOCKED) then
       return false, tostring(why)
     end
@@ -63,6 +53,26 @@ local function to_wal(db: Sqlite.Handle, wait_ns: integer): boolean, string
     if now >= deadline then return false, tostring(why) end
     local _, _ = sys.nanosleep(math.min(10 * MS, deadline - now))
   end
+end
+
+--- Puts `db` in write-ahead mode, so a run's reads never wait on
+--- another's write. The switch is one statement that reads the file's
+--- header, then writes it. When another connection holds the write lock
+--- between those two, as two runs meeting a fresh cache do, SQLite
+--- returns "database is locked" at once and calls no busy handler; when
+--- another holds the file whole, the busy handler would wait out the
+--- busy timeout on each try. So the switch runs with no busy timeout,
+--- and [`shared_sqlite.while_locked`] tries it again; once the other's
+--- switch is written, this one reads the header and has nothing to
+--- write. Any mode but "wal" returned is a failure.
+local function to_wal(db: Sqlite.Handle, wait_ns: integer): boolean, string
+  return shared_sqlite.while_locked(function(): (true) | (nil, Failure)
+    local rows, why = db:rows("PRAGMA journal_mode = WAL")
+    if rows == nil then return nil, why end
+    local mode = if rows[1] ~= nil then rows[1]:text(1) else "" end
+    if mode ~= "wal" then return nil, Failure.new("journal mode is " .. mode .. ", not wal") end
+    return true
+  end, wait_ns)
 end
 
 --- Opens the cache at `path`, which the caller has made ready (its
