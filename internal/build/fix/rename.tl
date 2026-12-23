@@ -10,18 +10,28 @@
 --- refuses because the record or class has nothing of the old name is renamed too: a key of a table literal, a read, a
 --- write, or a call of a class's method. A line left before is told where none of its places was renamed so. A place on a
 --- union is not renamed, because the name is that of its other members too: the build after names it.
+---
+--- A type that lists the interface of a renamed field, itself or through another interface, has the field too: it is
+--- renamed where such a type declares it, writes it as a method or defines it (`function M.old`), and at its places. A
+--- type that has the name from another interface as well keeps it, and the build after names that type.
+---
+--- A Teal code block of a Markdown file is not changed: each line of one that may name the member is told.
 local Ast = require("lang.ast")
 local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
+local Driver = require("internal.build.driver")
 local Fs = require("cosmic.fs")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
+local Types = require("lang.types")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
 local String = require("cosmic.string")
 local clock = require("internal.build.clock")
+local ignored = require("internal.build.fix.ignored")
+local link_files = require("internal.build.link_files")
 local voice = require("internal.build.fix_voice")
 
 local record Rename
@@ -227,14 +237,108 @@ local record Edited
   lines: {string: boolean}
 end
 
+--- The types a rename of a field covers: the record it is declared in, and each type below it.
+local record Covered
+  --- The declarations that are renamed where they declare the name.
+  decls: {Types.Decl: boolean}
+  --- The name of each covered type, as the checker's messages write it.
+  names: {string: boolean}
+end
+
+--- What the rename of `old` in the declaration `record` of the module `module` covers, of what `build` has lowered.
+local function covered(build: Driver.Build, module: string, record: string, old: string): Covered
+  local below: mut {Types.Decl: boolean} = {}
+  -- Whether `decl` is the renamed one or lists it, through others too. No declaration lists itself.
+  local function is_below(decl: Types.Decl): boolean
+    local known = below[decl]
+    if known ~= nil then return known end
+    local found = decl.module == module and decl.name == record
+    local body = decl.body
+    if not found and body ~= nil then
+      for _, super in ipairs(body.supers) do
+        if super.tag == "named" and is_below(super.decl) then found = true end
+      end
+    end
+    below[decl] = found
+    return found
+  end
+  -- Whether `decl` has `old` from an interface that is not renamed.
+  local function keeps(decl: Types.Decl): boolean
+    local body = decl.body
+    if body == nil then return false end
+    for _, super in ipairs(body.supers) do
+      if super.tag == "named" then
+        local above = super.decl.body
+        if above ~= nil and not is_below(super.decl) then
+          for _, field in ipairs(above.fields) do
+            if field.name == old then return true end
+          end
+        end
+        if keeps(super.decl) then return true end
+      end
+    end
+    return false
+  end
+  local decls: mut {Types.Decl: boolean} = {}
+  local names: mut {string: boolean} = { [record] = true }
+  for _, entry in pairs(build.program.entries) do
+    local decl = entry.decl
+    if decl ~= nil and is_below(decl) then
+      names[Types.decl_name(decl)] = true
+      if not keeps(decl) then decls[decl] = true end
+    end
+  end
+  return { decls = decls, names = names }
+end
+
+--- The offset of `old` at each place of `result`, a module lowered, that declares it in a type of `decls`: a field, a
+--- method of a class, or a `function R.old`.
+local function declared_at(result: Driver.Outcome, decls: {Types.Decl: boolean}, old: string): {integer}
+  local lowered = result.lowered
+  local out: mut {integer} = {}
+  if lowered == nil then return out end
+  local tokens = result.chunk.tokens
+  local paths: mut {string: boolean} = {}
+  for _, decl in pairs(lowered.decls) do
+    if decls[decl] == true then paths[decl.name] = true end
+  end
+  if next(paths) == nil then return out end
+  Ast.walk(result.chunk, function(node: Ast.Node): boolean
+    if node.kind == "Record" or node.kind == "Interface" or node.kind == "Class" then
+      local decl = lowered.decls[node.id]
+      if decl ~= nil and decls[decl] == true then
+        for _, member in ipairs(node.members) do
+          if (member.kind == "FieldDecl" or member.kind == "Method") and member.name.name == old then
+            local at = Lexer.offset(tokens, member.name.first)
+            out[#out + 1] = at
+          end
+        end
+      end
+    elseif node.kind == "Function" then
+      local names: mut {string} = {}
+      for _, part in ipairs(node.path) do
+        names[#names + 1] = part.text
+      end
+      local last = table.remove(names)
+      if last == old and paths[table.concat(names, ".")] == true then
+        local at = Lexer.offset(tokens, node.path[#node.path]!.first)
+        out[#out + 1] = at
+      end
+    end
+    return true
+  end)
+  return out
+end
+
 --- Renames `old` to `new` at each key of a table literal, each read, each write and each call of a method that the
 --- checker refuses, once the first edits are written, because `record` (`Invoice.Line`) has no field `old`: in each Teal
 --- file of the tree at `root` (its standing `own`) whose text names `old`. No row of `uses` gives these places as
---- [`Rename.run`] reads them. A place on a union is passed over, for the build after to name.
+--- [`Rename.run`] reads them. A place on a union is passed over, for the build after to name. Before that it renames each
+--- declaration of `old` left in `record`, which `declared` declares, and in each type that lists it ([`covered`]).
 ---
 --- The files are checked over the build the run staged, with the texts as they now stand, and a file that is changed is
 --- checked again: of `p:old():old()` the checker refuses the first call alone until it is renamed.
-local function refused_edits(root: string, own: boolean, record: string, old: string, new: string):
+local function refused_edits(root: string, own: boolean, declared: string, record: string, old: string, new: string):
     (Edited) | (nil, string)
   local options, options_trouble = Pipeline.options(root, own)
   if options == nil then return nil, options_trouble end
@@ -248,7 +352,9 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
   local due: mut {string} = {}
   local texts: mut {string: string} = {}
   local files: mut {string: string} = {}
+  local declaring = ""
   for _, source in ipairs(built.index.sources) do
+    if source.filename == declared then declaring = source.module end
     -- A template or a guide holds a module made from its text, which is not what the file holds.
     if source.dialect == "tl" and source.filename:find("%.tl$") ~= nil then
       local text, _ = Fs.read(root .. "/" .. source.filename)
@@ -263,11 +369,40 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
       end
     end
   end
-  local owner = "`" .. record .. "`"
   local field = "`" .. old .. "`"
   local edited: mut {string: string} = {}
   local lines: mut {string: boolean} = {}
   local count = 0
+  --- Makes `splices` in the file of `module`.
+  local function edit(module: string, splices: {Splice})
+    local text, file = texts[module]!, files[module]!
+    for _, splice in ipairs(splices) do
+      -- The line of the name, as `uses` gives it: an expression may start on one before.
+      local _, above = text:sub(1, splice.offset - 1):gsub("\n", "")
+      lines[file .. ":" .. tostring(above + 1)] = true
+    end
+    count = count + #splices
+    texts[module] = spliced(text, splices)
+    edited[file] = texts[module]!
+  end
+  build:lower(due)
+  local types = covered(build, declaring, record, old)
+  local redeclared: mut {string} = {}
+  for _, module in ipairs(due) do
+    local result = build:result(module, false)
+    if result == nil then continue end
+    local splices: mut {Splice} = {}
+    for _, at in ipairs(declared_at(result, types.decls, old)) do
+      splices[#splices + 1] = { offset = at, length = #old, text = new }
+    end
+    if #splices > 0 then
+      edit(module, splices)
+      redeclared[#redeclared + 1] = module
+    end
+  end
+  for _, module in ipairs(redeclared) do
+    local _ = build:replace(module, texts[module]!)
+  end
   while #due > 0 do
     build:lower(due)
     local again: mut {string} = {}
@@ -284,7 +419,11 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
         local at: integer? = nil
         -- The checker words the refusal of a union so: `open` is not a field of `Pot`, a member of `Jar | Pot`.
         local union = msg:find(", a member of `", 1, true) ~= nil
-        if not union and msg:find(owner, 1, true) ~= nil and msg:find(field, 1, true) ~= nil then
+        local ours = false
+        for name in msg:gmatch("`([^`]*)`") do
+          if types.names[name] == true then ours = true end
+        end
+        if not union and ours and msg:find(field, 1, true) ~= nil then
           if code == "literal_unknown" then
             -- A key of a table literal is where the error is.
             if text:find("^" .. old .. "%f[^%w_]", problem.offset) ~= nil then
@@ -300,15 +439,10 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
           met[at] = true
           local splice: Splice = { offset = at, length = #old, text = new }
           splices[#splices + 1] = splice
-          -- The line of the name, as `uses` gives it: the expression may start on one before.
-          local _, above = text:sub(1, at - 1):gsub("\n", "")
-          lines[file .. ":" .. tostring(above + 1)] = true
         end
       end
       if #splices > 0 then
-        count = count + #splices
-        texts[module] = spliced(text, splices)
-        edited[file] = texts[module]!
+        edit(module, splices)
         again[#again + 1] = module
       end
     end
@@ -318,6 +452,45 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
     due = again
   end
   return { texts = edited, places = count, lines = lines }
+end
+
+--- Each line of a Teal code block of a Markdown file below `root` that names `.old` or `:old`, as `file:line`, in the files
+--- that name one of `owners` (the module, or the type the member is of). nil and why where the files cannot be listed.
+local function block_lines(root: string, old: string, owners: {string}): ({string}) | (nil, string)
+  local files, trouble = link_files.walk(root)
+  if files == nil then return nil, trouble end
+  local left_alone = ignored.of(root)
+  local member = "[.:]" .. old .. "%f[^%w_]"
+  local out: mut {string} = {}
+  for _, file in ipairs(files) do
+    if not String.ends_with(file, ".md") or left_alone(file) then continue end
+    local text, _ = Fs.read(root .. "/" .. file)
+    if text == nil or text:find(member) == nil then continue end
+    local named = false
+    for _, owner in ipairs(owners) do
+      if text:find("%f[%w_]" .. owner:gsub("%p", "%%%0") .. "%f[^%w_]") ~= nil then named = true end
+    end
+    if not named then continue end
+    -- The run of marks that opened the block the line is in, and whether the block is Teal.
+    local fence: string? = nil
+    local teal = false
+    local y = 0
+    for line in String.lines(text) do
+      y = y + 1
+      local run, info = line:match("^%s*(```+)%s*([^`]*)$")
+      if run == nil then run, info = line:match("^%s*(~~~+)%s*(.*)$") end
+      if fence == nil then
+        if run ~= nil and info ~= nil then
+          fence, teal = run, info:match("^%w+") == "teal"
+        end
+      elseif run ~= nil and info == "" and run:sub(1, #fence) == fence then
+        fence = nil
+      elseif teal and line:find(member) ~= nil then
+        out[#out + 1] = file .. ":" .. tostring(y)
+      end
+    end
+  end
+  return out
 end
 
 --- Renames `old` (as `cosmic uses` takes it) to `new` in the tree at `root` (its standing `own`), from the last build's
@@ -448,7 +621,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
   -- each of them by the old name, at its place; one on a union stays for the build after.
   local record_name = entry.source_symbol:match("^(.+)[.:][%a_][%w_]*$")
   if record_name ~= nil and #written > 0 then
-    local more, more_trouble = refused_edits(root, own, record_name, last, new)
+    local more, more_trouble = refused_edits(root, own, entry.file, record_name, last, new)
     if more == nil then
       voice.say("--rename: no keys, writes nor calls of a method looked for: " .. more_trouble)
     else
@@ -475,6 +648,19 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
           if w == file then seen = true end
         end
         if not seen then written[#written + 1] = file end
+      end
+    end
+  end
+  if #written > 0 then
+    local owners: mut {string} = { entry.module:match("[^.]+$") or entry.module }
+    if record_name ~= nil then owners[#owners + 1] = record_name:match("[^.]+$") or record_name end
+    local blocks, blocks_trouble = block_lines(root, last, owners)
+    if blocks == nil then
+      voice.say("--rename: no Markdown files looked in: " .. blocks_trouble)
+    else
+      for _, place in ipairs(blocks) do
+        voice.say("--rename: " .. place .. ": a code block names ." .. last .. " or :" .. last ..
+            ", and is not changed: edit it by hand if it is this one")
       end
     end
   end
