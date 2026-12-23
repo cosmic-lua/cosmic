@@ -250,6 +250,50 @@ test_child.register("overlay", function(args: {string}): integer
   through("written", more .. "/under/at/kept", more .. "/fresh/kept")
   through("shown", more .. "/under/at/kept", more .. "/links/kept")
   through("beside", more .. "/under/at/kept", more .. "/fresh/beside")
+  through("twin", more .. "/under/at/kept", more .. "/fresh/other")
+  through("lowertwin", more .. "/under/at/kept", more .. "/links/paired")
+  through("owntwin", more .. "/under/at/kept", more .. "/under/at/other")
+  -- One mounted over the directory that holds its upper one shows that at a name of its own files.
+  local over_self, self_why = testing.mount("overlay", more .. "/self", "overlay", 0,
+    "lowerdir=" .. lower .. ",upperdir=" .. more .. "/self/up,workdir=" .. more .. "/self/work")
+  if not over_self then
+    print("skip=mount self overlay: " .. tostring(self_why))
+    return 0
+  end
+  through("self", more .. "/self/up", more .. "/links/side")
+  -- One mounted over its own lower directory hides the files it is made of, though a bind shows a part of them.
+  if not step(more .. "/base/kept/part", more .. "/base-part", nil, 4096) then return 0 end
+  local in_place, in_place_why = testing.mount("overlay", more .. "/base", "overlay", 0,
+    "lowerdir=" .. more .. "/base,upperdir=" .. more .. "/base-up,workdir=" .. more .. "/base-work")
+  if not in_place then
+    print("skip=mount base overlay: " .. tostring(in_place_why))
+    return 0
+  end
+  through("inplace", more .. "/base/kept", more .. "/base-other")
+  -- A mount made on a part of a lower directory hides it, also where a cap holds that directory itself.
+  local parted, parted_why = testing.mount("overlay", more .. "/parted", "overlay", 0,
+    "lowerdir=" .. more .. "/part,upperdir=" .. more .. "/part-up,workdir=" .. more .. "/part-work")
+  if not parted then
+    print("skip=mount parted overlay: " .. tostring(parted_why))
+    return 0
+  end
+  if not step("tmpfs", more .. "/part/hidden", "tmpfs", 0) then return 0 end
+  through("parted", more .. "/parted", more .. "/base-other")
+  print("both=" .. unreached({ grants = { { path = more .. "/parted", letters = "r" }, { path = more .. "/base-other",
+    letters = "rw" }, { at_most = more .. "/parted", letters = "r" }, { at_most = more .. "/part", letters = "r" } } }))
+  -- One whose upper directory lies in what its lower one shows writes, at one name, files that it shows at another.
+  local layers: {{string}} = {
+    { "first", "lowerdir=" .. lower .. ":" .. more .. "/deep" },
+    { "second", "lowerdir=" .. more .. "/first,upperdir=" .. more .. "/deep/kept,workdir=" .. more .. "/deep-work" },
+  }
+  for _, each in ipairs(layers) do
+    local done, why = testing.mount("overlay", more .. "/" .. each[1]!, "overlay", 0, each[2]!)
+    if not done then
+      print("skip=mount " .. each[1]! .. " overlay: " .. tostring(why))
+      return 0
+    end
+  end
+  through("within", more .. "/second/kept", more .. "/second/in")
   through("deeper", more .. "/top/plus", capped .. "/plus")
   -- One of a directory holds the mount beneath it, and so what that shows.
   if not step(more .. "/fresh", more .. "/outer/inner", nil, 4096) then return 0 end
@@ -319,7 +363,9 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
       more .. "/escaped", more .. "/linked", more .. "/moving", more .. "/moved", capped .. "/c:d", capped .. "/e,f",
       capped .. "/bound", more .. "/colon", more .. "/comma", more .. "/bound", more .. "/alias",
       more .. "/upper", more .. "/links", more .. "/work", more .. "/under/at", more .. "/work2",
-      more .. "/fresh/kept", more .. "/fresh/beside", more .. "/links/kept", more .. "/outer/inner", more .. "/top",
+      more .. "/fresh/kept", more .. "/fresh/beside", more .. "/fresh/other", more .. "/links/paired", more .. "/self/up/up", more .. "/self/work", more .. "/part/hidden", more .. "/part-up", more .. "/part-work", more .. "/parted",
+      more .. "/base/kept/part", more .. "/base-part", more .. "/base-up", more .. "/base-work", more .. "/base-other", more .. "/first",
+      more .. "/second", more .. "/deep/kept/in", more .. "/deep-work", more .. "/links/kept", more .. "/outer/inner", more .. "/top",
       more .. "/again", capped .. "/plus/plus", more .. "/upper-one", more .. "/upper-two", more .. "/work-one",
       more .. "/work-two", more .. "/pair/one", more .. "/pair/two", more .. "/links/side", more .. "/aside",
       more .. "/masked", more .. "/nest/cap", more .. "/proj/up/cap", more .. "/proj/work", more .. "/kept", more .. "/over",
@@ -332,6 +378,12 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
   assert(Fs.write(more .. "/masked/file", ""))
   assert(Fs.write(capped .. "/config", "kept"))
   assert(sys.link(capped .. "/config", more .. "/links/config"))
+  assert(Fs.write(more .. "/fresh/kept/twin", "twin"))
+  assert(sys.link(more .. "/fresh/kept/twin", more .. "/fresh/other/twin"))
+  assert(Fs.write(more .. "/base/kept/twin", "base"))
+  assert(sys.link(more .. "/base/kept/twin", more .. "/base-other/twin"))
+  assert(Fs.write(more .. "/links/kept/lower", "lower"))
+  assert(sys.link(more .. "/links/kept/lower", more .. "/links/paired/lower"))
   assert(sys.symlink(capped, more .. "/link"))
   local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_file_test", "overlay",
     { capped, base .. "/lower", capped .. "/upper", base .. "/merged", base .. "/work", base .. "/hiding", more }),
@@ -350,8 +402,17 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
     assert((got[name] or ""):find("which a mount makes another name of cap", 1, true) ~= nil, name .. ": " .. said)
   end
   assert(got["sibling"] == "" and got["hidden"] == "" and got["under"] == "" and got["beside"] == "", said)
-  assert(got["copied"] == "" and got["aside"] == "" and got["masked"] == "" and
+  assert(got["copied"] == "" and got["self"] == "" and got["aside"] == "" and got["masked"] == "" and
       got["lower"] == "", said)
+  -- A file a cap holds through an overlay has other names beside it in the overlay's directories.
+  assert((got["twin"] or ""):find("fresh/other/twin, another name of", 1, true) ~= nil, said)
+  assert((got["lowertwin"] or ""):find("links/paired/lower, another name of", 1, true) ~= nil, said)
+  assert((got["owntwin"] or ""):find("twin, another name of", 1, true) ~= nil, said)
+  assert((got["inplace"] or ""):find("base-other/twin, a file with 2 names, and a cap holds files of", 1, true) ~= nil, said)
+  for _, name in ipairs({ "parted", "both" }) do
+    assert((got[name] or ""):find("part with a part beneath the mount at", 1, true) ~= nil, name .. ": " .. said)
+  end
+  assert((got["within"] or ""):find("which holds files that a mount shows at a cap", 1, true) ~= nil, said)
   -- An overlay writes its upper directory's files, another name of a capped file among them.
   assert((got["upper"] or ""):find("more/links/config, another name of", 1, true) ~= nil, said)
 end

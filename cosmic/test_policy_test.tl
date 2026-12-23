@@ -162,7 +162,7 @@ local function test_a_policy_is_keyed_as_its_needs()
     assert(handed ~= nil, pair.policy .. ": " .. tostring(why_handed))
     assert(test_inputs.canonical(test_inputs.as_declared(handed)) ==
         test_inputs.canonical(from_needs), pair.policy .. ": the worker is handed another needs")
-    from_needs.line, from_policy.line = 0, 0
+    from_needs.place, from_policy.place = nil, nil
     for field, value in pairs(from_needs as {string:any}) do -- checked: cast_refused
       local other = (from_policy as {string:any})[field] -- checked: cast_refused
       if value is {string} and other is {string} then
